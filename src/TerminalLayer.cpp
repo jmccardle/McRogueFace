@@ -117,6 +117,18 @@ struct TerminalLayer::Callbacks {
             self->callback_failed_ = true;
         }
     }
+    // Answers CSI 14t / 16t / 18t / 19t and mode 2048: grid size in cells, and the texture's
+    // sprite size as the cell size in pixels. No texture means no pixel size to give, so the
+    // query is left unanswered (false) rather than reported as 0.
+    static bool size(GhosttyTerminal, void* userdata, GhosttySizeReportSize* out) {
+        auto* self = static_cast<TerminalLayer*>(userdata);
+        if (!self->texture) return false;
+        out->rows = static_cast<uint16_t>(self->grid_y);   // already the new size when a resize reports
+        out->columns = static_cast<uint16_t>(self->grid_x);
+        out->cell_width = static_cast<uint32_t>(self->texture->sprite_width);
+        out->cell_height = static_cast<uint32_t>(self->texture->sprite_height);
+        return true;
+    }
     static void renderHold(GhosttyTerminal, void* userdata, bool held) {
         auto* self = static_cast<TerminalLayer*>(userdata);
         if (held) {
@@ -177,6 +189,8 @@ void TerminalLayer::createTerminal(int cols, int rows) {
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                                 reinterpret_cast<const void*>(&Callbacks::writePty)),
            "ghostty_terminal_set(WRITE_PTY)");
+        ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SIZE, reinterpret_cast<const void*>(&Callbacks::size)),
+           "ghostty_terminal_set(SIZE)");
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
                                 reinterpret_cast<const void*>(&Callbacks::renderHold)),
            "ghostty_terminal_set(RENDER_HOLD)");
@@ -2510,7 +2524,8 @@ static PyMethodDef TL_methods[] = {
      MCRF_METHOD(TerminalLayer, write,
          MCRF_SIG("(data: bytes | str)", "None"),
          MCRF_DESC("Feed program output to the terminal: bytes (or any bytes-like object), or a str sent as UTF-8. "
-                   "Replies to queries in it (cursor position, device attributes, ...) go to on_output before this returns."),
+                   "Replies to queries in it (cursor position, device attributes, size queries CSI 14t/16t/18t/19t and mode 2048, ...) go to on_output before this returns. "
+                   "Size queries report the grid size in cells and the texture's sprite size as the cell size in pixels; a layer with no texture does not answer them."),
          MCRF_ARGS_START
          MCRF_ARG("data", "Bytes from the program")
          MCRF_RAISES("RuntimeError", "The layer has no size yet (no grid_size= and not attached to a Grid)")
