@@ -97,6 +97,8 @@ public:
     void setScrollOffset(long long rows_back);
     // #573: back to the live screen when scroll_on_input is set and the viewport is scrolled back.
     void snapToLive();
+    bool mouseReportingOn() const;
+    bool swallowMouseEvent(int button, int action, bool wheel);
 
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
@@ -203,6 +205,7 @@ private:
     int cursor_x_ = 0, cursor_y_ = 0, cursor_style_ = 1;
 
     unsigned mouse_buttons_down_ = 0;
+    unsigned swallowed_buttons_ = 0;   // buttons whose press was swallowed while scrolled back (#573)
 };
 
 namespace mcrfpydef {

@@ -20,13 +20,26 @@ FONT = mcrfpy.Font(os.path.join(FONTS, "DejaVuSansMono-Bold.ttf"))
 TEX = mcrfpy.Texture.from_font(FONT, 16)
 
 
+OUTS = {}
+
+
 def scrolled(modes=b"", **kw):
     out = []
     t = mcrfpy.TerminalLayer(texture=TEX, grid_size=(10, 3), scrollback=100, on_output=out.append, **kw)
     t.write(modes + b"\r\n".join(b"line%d" % i for i in range(10)))
     t.scroll(3)
     assert t.scroll_offset == 3
+    out.clear()   # replies to the setup are not what is under test
+    OUTS[id(t)] = out
     return t
+
+
+def sent(t):
+    """Bytes delivered to on_output since the last call."""
+    out = OUTS[id(t)]
+    b = b"".join(x if isinstance(x, bytes) else x.encode() for x in out)
+    out.clear()
+    return b
 
 
 K = mcrfpy.Key
@@ -58,7 +71,6 @@ case("key release", lambda t: t.key(K.UP, S.RELEASED), False)
 case("text", lambda t: t.text("a"), True)
 case("mouse press, reporting off", lambda t: t.mouse((1, 1), B.LEFT, S.PRESSED), False)
 REPORT = b"\x1b[?1000h\x1b[?1006h"
-case("mouse press, reporting on", lambda t: t.mouse((1, 1), B.LEFT, S.PRESSED), True, REPORT)
 case("mouse release, reporting on", lambda t: t.mouse((1, 1), B.LEFT, S.RELEASED), False, REPORT)
 case("wheel, reporting on", lambda t: t.mouse((1, 1), B.SCROLL_UP), False, REPORT)
 case("wheel, reporting off", lambda t: t.mouse((1, 1), B.SCROLL_UP), False)
@@ -71,6 +83,57 @@ case("paste", lambda t: t.paste("hi"), True)
 case("print (layer write)", lambda t: t.print("x"), False)
 case("move (layer write)", lambda t: t.move((0, 0)), False)
 case("clear (layer write)", lambda t: t.clear(), False)
+case("set (layer write)", lambda t: t.set((0, 0), 65), False)
+case("fill (layer write)", lambda t: t.fill(65), False)
+case("fill_rect (layer write)", lambda t: t.fill_rect((0, 0), (2, 2), 65), False)
+case("apply_threshold (layer write)", lambda t: t.apply_threshold(mcrfpy.HeightMap((10, 3)), (0.0, 1.0), 65), False)
+
+# --- mouse press with reporting on, scrolled back: swallowed (no bytes, no snap) -------------
+print("--- swallow ---")
+DRAG = b"\x1b[?1002h\x1b[?1006h"
+t = scrolled(REPORT)
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+test("press swallowed: no bytes", sent(t) == b"")
+test("press swallowed: no snap", t.scroll_offset == 3, f"{t.scroll_offset}")
+t.mouse((2, 1), B.LEFT)   # motion with the button held
+test("drag motion swallowed", sent(t) == b"" and t.scroll_offset == 3)
+t.mouse((2, 1), B.LEFT, S.RELEASED)
+test("paired release swallowed", sent(t) == b"" and t.scroll_offset == 3)
+t.scroll_offset = 0
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+b = sent(t)
+test("new press at live is reported", b.startswith(b"\x1b[<0;") and b.endswith(b"M"), repr(b))
+
+t = scrolled(REPORT)
+t.mouse((1, 1), B.SCROLL_UP)
+test("wheel is reported, no snap", sent(t) != b"" and t.scroll_offset == 3)
+t = scrolled(b"")
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+test("reporting off: no bytes, no snap", sent(t) == b"" and t.scroll_offset == 3)
+
+t = scrolled(REPORT); t.scroll_on_input = False
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+b = sent(t)
+test("scroll_on_input=False: press reported, no snap", b.startswith(b"\x1b[<0;") and t.scroll_offset == 3, repr(b))
+t.mouse((1, 1), B.LEFT, S.RELEASED)
+test("scroll_on_input=False: release reported", sent(t).endswith(b"m"))
+
+# the full sequence: swallowed press, text snaps, drag and release still swallowed, then live press
+t = scrolled(DRAG)
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+test("seq 1: press swallowed", sent(t) == b"" and t.scroll_offset == 3)
+t.text("a")
+test("seq 2: text sends 'a' and snaps", sent(t) == b"a" and t.scroll_offset == 0, f"{t.scroll_offset}")
+t.mouse((2, 1), B.LEFT)   # motion with the button held
+test("seq 3: drag motion at live swallowed", sent(t) == b"")
+t.mouse((2, 1), B.LEFT, S.RELEASED)
+test("seq 4: release at live swallowed", sent(t) == b"")
+t.mouse((1, 1), B.LEFT, S.PRESSED)
+b = sent(t)
+test("seq 5: new press at live reported", b.startswith(b"\x1b[<0;") and b.endswith(b"M"), repr(b))
+t.mouse((2, 1), B.LEFT)   # motion with the button held
+b = sent(t)
+test("seq 6: later drag is reported again", b.startswith(b"\x1b[<32;"), repr(b))
 
 t = scrolled()
 t.key(K.A, S.PRESSED)

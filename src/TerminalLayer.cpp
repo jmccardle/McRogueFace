@@ -821,6 +821,37 @@ void TerminalLayer::setScrollOffset(long long rows_back) {
     notifyGrid();
 }
 
+bool TerminalLayer::mouseReportingOn() const {
+    return modeEnabled(9, false) || modeEnabled(1000, false) || modeEnabled(1002, false) || modeEnabled(1003, false);
+}
+
+// #573: a button press made while scrolled back, with mouse reporting on, is swallowed: it
+// would reach the program at a row the user is not looking at, and it does not snap either.
+// Policy, each a single condition below:
+//  - Q1: only while scroll_on_input is set (off: reported as always);
+//  - Q2: the release and any motion that follow a swallowed press are swallowed too, until
+//    that button is released, even if the view has returned to live in between.
+// A swallowed button is never added to mouse_buttons_down_. A wheel step is not a press.
+bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
+    const bool has_button = !wheel && button > 0 && button < 32;
+    const unsigned bit = has_button ? 1u << button : 0u;
+    // Q2: the tail of an already swallowed press.
+    if (swallowed_buttons_ != 0) {
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) return true;
+        if (has_button && (swallowed_buttons_ & bit)) {
+            if (action == GHOSTTY_MOUSE_ACTION_RELEASE) swallowed_buttons_ &= ~bit;
+            return true;
+        }
+    }
+    // Q1 + the press itself.
+    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS && scroll_on_input && mouseReportingOn() &&
+        scrollOffset() > 0) {
+        swallowed_buttons_ |= bit;
+        return true;
+    }
+    return false;
+}
+
 void TerminalLayer::snapToLive() {
     if (scroll_on_input && term_ && scrollOffset() > 0) setScrollOffset(0);
 }
@@ -859,6 +890,7 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     const uint32_t ch = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_height)) : 1;
     // Wheel "buttons" (4-7) are not held; the others are tracked for motion reports.
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
+    if (swallowMouseEvent(button, action, wheel)) return;
     if (!wheel && button > 0 && button < 32) {
         if (action == GHOSTTY_MOUSE_ACTION_PRESS) mouse_buttons_down_ |= 1u << button;
         else if (action == GHOSTTY_MOUSE_ACTION_RELEASE) mouse_buttons_down_ &= ~(1u << button);
@@ -2561,7 +2593,7 @@ static PyMethodDef TL_methods[] = {
     {"mouse", (PyCFunction)TL_mouse, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, mouse,
          MCRF_SIG("(pos, button: MouseButton = None, state: InputState = None, mods=None)", "None"),
-         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off. A position outside the layer reports the nearest edge cell."),
+         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
          MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
@@ -2730,7 +2762,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
      MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen."), NULL},
     {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
-     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), a mouse button press while the program has mouse reporting on, and paste(). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), ...) do not snap, nor do scroll() and the scroll_offset setter."), NULL},
+     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
      MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: the emulator trims history by memory page, so it can hold many more rows than this (scrollback=1 held about 2000 short rows); 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
