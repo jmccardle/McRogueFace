@@ -1091,6 +1091,8 @@ submodule automation
   prop source: str (ro)
   meth set_uniform :: set_uniform(name: str, value: float|tuple) -> None
 [TerminalLayer]
+  prop alt_screen: bool (ro)
+  prop alternate_scroll: bool (ro)
   prop background: Color | None (rw)
   prop blink_interval: float | None (rw)
   prop chunk_repaints: int (ro)
@@ -1099,6 +1101,7 @@ submodule automation
   prop cursor_visible: bool (ro)
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
+  prop mouse_tracking: bool (ro)
   prop name: str (ro)
   prop on_output: Callable | None (rw)
   prop palette: list (rw)

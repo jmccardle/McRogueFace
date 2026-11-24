@@ -392,6 +392,13 @@ bool TerminalLayer::modeEnabled(uint16_t mode, bool ansi) const {
     return cfg.value;
 }
 
+bool TerminalLayer::altScreen() const {
+    if (!term_) return false;
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ck(ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen), "ghostty_terminal_get(ACTIVE_SCREEN)");
+    return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+}
+
 unsigned TerminalLayer::kittyKeyboardFlags() const {
     if (!term_) return 0;
     uint8_t flags = 0;
@@ -2154,6 +2161,26 @@ static PyObject* TL_get_cursor_visible(PyObject* self, void*) {
     return PyBool_FromLong(L->cursorVisible());
 }
 
+static PyObject* TL_get_alt_screen(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    try { return PyBool_FromLong(L->altScreen()); } catch (const std::exception& e) { raise_from(e); return nullptr; }
+}
+
+static PyObject* TL_get_mouse_tracking(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    try {
+        return PyBool_FromLong(L->modeEnabled(1000, false) || L->modeEnabled(1002, false) || L->modeEnabled(1003, false));
+    } catch (const std::exception& e) { raise_from(e); return nullptr; }
+}
+
+static PyObject* TL_get_alternate_scroll(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    try { return PyBool_FromLong(L->modeEnabled(1007, false)); } catch (const std::exception& e) { raise_from(e); return nullptr; }
+}
+
 static PyObject* TL_get_show_cursor(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L) return nullptr;
@@ -2612,6 +2639,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("rows", "Rows to scroll")
          MCRF_NOTE("While scrolled back, new output leaves the viewport where it is; scroll_offset = 0 returns to the live screen.")
+         MCRF_NOTE("On the alternate screen (alt_screen) there is no history and this does nothing; it does not raise.")
      )},
     {"at", (PyCFunction)TL_at, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, at,
@@ -2693,6 +2721,12 @@ static PyGetSetDef TL_getsetters[] = {
      MCRF_PROPERTY(cursor_style, "The cursor shape the program asked for: 'block', 'bar', 'underline' or 'block_hollow' (str, read-only)."), NULL},
     {"cursor_visible", TL_get_cursor_visible, NULL,
      MCRF_PROPERTY(cursor_visible, "Whether the program shows the cursor, set with DECTCEM (bool, read-only)."), NULL},
+    {"alt_screen", TL_get_alt_screen, NULL,
+     MCRF_PROPERTY(alt_screen, "Whether the program is on the alternate screen (modes 47/1047/1049) (bool, read-only). The alternate screen has no history: scroll() does nothing there."), NULL},
+    {"mouse_tracking", TL_get_mouse_tracking, NULL,
+     MCRF_PROPERTY(mouse_tracking, "Whether the program asked for mouse events with mode 1000, 1002 or 1003 (bool, read-only). If so, forward the wheel with mouse()."), NULL},
+    {"alternate_scroll", TL_get_alternate_scroll, NULL,
+     MCRF_PROPERTY(alternate_scroll, "Whether the program set alternate scroll, mode 1007 (bool, read-only): on the alternate screen the wheel should send Up/Down keys."), NULL},
     {"show_cursor", TL_get_show_cursor, TL_set_show_cursor,
      MCRF_PROPERTY(show_cursor, "Whether the layer draws the cursor at all (bool). Default True."), NULL},
     {"palette", TL_get_palette, TL_set_palette,
@@ -2770,6 +2804,11 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "The layer's own input (helpers, set, fill, ...) never splits a program sequence: if the\n"
         "program's last write() stopped inside one, it waits and is applied the moment that sequence\n"
         "completes in a later write(); reads show it only from then.\n\n"
+        "Mouse wheel: nothing is bound to it; the program decides what it means, and mouse_tracking,\n"
+        "alt_screen and alternate_scroll tell a handler which. In a wheel handler (up is True for SCROLL_UP):\n"
+        "    if term.mouse_tracking: term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)\n"
+        "    elif term.alt_screen and term.alternate_scroll: term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)\n"
+        "    else: term.scroll(3 if up else -3)   # a no-op on the alternate screen\n\n"
         "Example:\n"
         "    term = mcrfpy.TerminalLayer(grid_size=(80, 24))\n"
         "    grid = mcrfpy.Grid(grid_size=(80, 24), texture=term.texture, layers=[term])\n"

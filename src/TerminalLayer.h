@@ -86,6 +86,7 @@ public:
     int paste(const std::string& utf8, bool allow_unsafe);
     bool modeEnabled(uint16_t mode, bool ansi) const;
     unsigned kittyKeyboardFlags() const;
+    bool altScreen() const;
 
     std::string title() const;
     // Visible rows as UTF-8, trailing blanks removed, joined by '\n'.

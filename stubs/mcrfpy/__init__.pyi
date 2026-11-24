@@ -939,6 +939,9 @@ class TerminalLayer(TileLayer):
     cursor: Optional[Tuple[int, int]]   # Read-only; None when not in the viewport
     cursor_style: str                   # Read-only: 'block', 'bar', 'underline', 'block_hollow'
     cursor_visible: bool                # Read-only (DECTCEM)
+    alt_screen: bool                    # Read-only (modes 47/1047/1049); scroll() is a no-op there
+    mouse_tracking: bool                # Read-only (modes 1000/1002/1003)
+    alternate_scroll: bool              # Read-only (mode 1007)
     show_cursor: bool
     palette: List[Color]                # setting: 256 colours, or None for the built-in palette
     background: Optional[Color]         # None: default-background cells are transparent
