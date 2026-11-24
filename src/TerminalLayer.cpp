@@ -830,7 +830,9 @@ bool TerminalLayer::mouseReportingOn() const {
 // Policy, each a single condition below:
 //  - Q1: only while scroll_on_input is set (off: reported as always);
 //  - Q2: the release and any motion that follow a swallowed press are swallowed too, until
-//    that button is released, even if the view has returned to live in between.
+//    that button is released, even if the view has returned to live in between. While any
+//    button is swallowed, ALL motion is swallowed, including motion for another button that
+//    was pressed (and reported) before the scroll-back; that rare drag resumes after the release.
 // A swallowed button is never added to mouse_buttons_down_. A wheel step is not a press.
 bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
     const bool has_button = !wheel && button > 0 && button < 32;
