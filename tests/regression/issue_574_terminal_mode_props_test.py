@@ -21,6 +21,7 @@ def make():
 t, out = make()
 check("alt_screen default False", t.alt_screen is False)
 check("mouse_tracking default False", t.mouse_tracking is False)
+check("alternate_scroll default True (ghostty default)", t.alternate_scroll is True)
 for p in ("alt_screen", "mouse_tracking", "alternate_scroll"):
     check(p + " is bool", isinstance(getattr(t, p), bool))
     try:
