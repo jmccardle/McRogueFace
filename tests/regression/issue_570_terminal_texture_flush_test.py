@@ -75,9 +75,11 @@ except Boom:
 else:
     test("E: exception propagates from texture setter", False, "did not raise")
 
-# F: no report when the pixel size does not change
+# F: a same-pixel-size assignment still resizes the emulator, which answers with one report;
+# it is delivered by the assignment itself and nothing is left to prefix the next write()
 t, out = make()
 t.texture = mcrfpy.Texture.from_font(FONT, 16)
+test("F: same-size assignment delivers one report", b"".join(out) == report(TEX16), repr(out))
 n = len(out)
 t.write(b"x")
 test("F: later write() output is not prefixed", b"".join(out[n:]) == b"", repr(out))
