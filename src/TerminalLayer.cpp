@@ -2383,6 +2383,10 @@ static int TL_set_texture(PyObject* self, PyObject* value, void*) {
     if (!L) return -1;
     L->texture = tex;
     try { L->textureChanged(); } catch (const std::exception& e) { raise_from(e); return -1; }
+    // Invariant: every libghostty call reachable from Python is followed by a flush. The new
+    // pixel size makes the emulator answer an in-band size report (mode 2048); a Python caller
+    // is here, so it gets on_output's exception (flush, not flush_from_engine).
+    if (!flush(L)) return -1;
     return 0;
 }
 
