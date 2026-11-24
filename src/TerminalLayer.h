@@ -95,6 +95,8 @@ public:
     long long scrollOffset() const;
     void scrollBy(long long rows_back);
     void setScrollOffset(long long rows_back);
+    // #573: back to the live screen when scroll_on_input is set and the viewport is scrolled back.
+    void snapToLive();
 
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
@@ -119,6 +121,7 @@ public:
     bool cursorBlinking() const { return cursor_blinking_; }
     int cursorStyle() const { return cursor_style_; }         // GhosttyCursorStyle
     bool show_cursor = true;                                  // drawn by the layer at all
+    bool scroll_on_input = true;                              // input and layer writes snap the viewport to live (#573)
 
     // Cell attributes (stored beside `tiles`), for tests and the painter.
     const std::vector<sf::Color>& fgColours() const { return fg_; }

@@ -319,6 +319,7 @@ bool TerminalLayer::atGround() const {
 
 void TerminalLayer::submit(const std::string& body, bool placed) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    snapToLive();   // layer writes land on the live screen (#573)
     if (!queued_.empty() || !atGround()) {
         queued_.push_back({body, placed});
         return;
@@ -821,12 +822,17 @@ void TerminalLayer::setScrollOffset(long long rows_back) {
     notifyGrid();
 }
 
+void TerminalLayer::snapToLive() {
+    if (scroll_on_input && term_ && scrollOffset() > 0) setScrollOffset(0);
+}
+
 // =============================================================================
 // Input encoders
 // =============================================================================
 
 void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const std::string& utf8, uint32_t unshifted) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    if (action != GHOSTTY_KEY_ACTION_RELEASE) snapToLive();   // press and repeat (#573)
     ck(ghostty_key_encoder_set_from_terminal(key_enc_, term_), "ghostty_key_encoder_set_from_terminal");
     ck(ghostty_key_event_set_action(key_ev_, static_cast<GhosttyKeyAction>(action)), "ghostty_key_event_set_action");
     ck(ghostty_key_event_set_key(key_ev_, static_cast<GhosttyKey>(ghostty_key)), "ghostty_key_event_set_key");
@@ -852,6 +858,8 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     const uint32_t ch = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_height)) : 1;
     // Wheel "buttons" (4-7) are not held; the others are tracked for motion reports.
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
+    // A button press snaps to live (#573); a wheel step is not a button press.
+    if (!wheel && action == GHOSTTY_MOUSE_ACTION_PRESS) snapToLive();
     if (!wheel && button > 0 && button < 32) {
         if (action == GHOSTTY_MOUSE_ACTION_PRESS) mouse_buttons_down_ |= 1u << button;
         else if (action == GHOSTTY_MOUSE_ACTION_RELEASE) mouse_buttons_down_ &= ~(1u << button);
@@ -904,6 +912,7 @@ struct PasteSource {
 
 int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    snapToLive();   // pasted text is typed input (#573)
     static const char kMime[] = "text/plain;charset=utf-8";
     GhosttyString mime{reinterpret_cast<const uint8_t*>(kMime), sizeof(kMime) - 1};
     PasteSource src{&utf8};
@@ -2173,6 +2182,22 @@ static int TL_set_show_cursor(PyObject* self, PyObject* value, void*) {
     return 0;
 }
 
+static PyObject* TL_get_scroll_on_input(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return PyBool_FromLong(L->scroll_on_input);
+}
+
+static int TL_set_scroll_on_input(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete scroll_on_input"); return -1; }
+    int v = PyObject_IsTrue(value);
+    if (v < 0) return -1;
+    L->scroll_on_input = v != 0;
+    return 0;
+}
+
 static PyObject* TL_get_palette(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
@@ -2703,6 +2728,8 @@ static PyGetSetDef TL_getsetters[] = {
      MCRF_PROPERTY(blink_interval, "Seconds per blink phase on the engine clock (float | None). None draws blinking cells and a blinking cursor steady. Default 0.5. Costs nothing while nothing blinks."), NULL},
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
      MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen."), NULL},
+    {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
+     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. A key press or repeat, text(), a mouse button press (not a wheel step), paste(), and the layer's own writes (print(), move(), clear() ...) set scroll_offset to 0 first; key and button releases and mouse motion do not. scroll() and the scroll_offset setter never snap."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
      MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: the emulator trims history by memory page, so it can hold many more rows than this (scrollback=1 held about 2000 short rows); 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
