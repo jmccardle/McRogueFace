@@ -299,8 +299,6 @@ void TerminalLayer::textureChanged() {
            "ghostty_terminal_resize");
     }
     markDirty();
-    // The resize can produce output (mode 2048 report); deliver it as resize() does (last).
-    if (!pending_output.empty()) TerminalLayerAPI::flush_from_engine(shared_from_this());
 }
 
 // =============================================================================
