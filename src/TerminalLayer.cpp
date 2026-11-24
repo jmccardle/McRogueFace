@@ -1217,6 +1217,14 @@ bool require_size(const std::shared_ptr<TerminalLayer>& L) {
     return false;
 }
 
+// Input (key/text/mouse/paste/focus) is emit-only: it goes out through on_output, so with none
+// it would vanish. Checked before encoding, so the error does not depend on the event (#572).
+bool require_output(const std::shared_ptr<TerminalLayer>& L) {
+    if (L->on_output) return true;
+    PyErr_SetString(PyExc_RuntimeError, "on_output is None: TerminalLayer input has nowhere to go");
+    return false;
+}
+
 // Deliver pending output to on_output, in order. Re-entrant: a write() from inside the
 // callback only queues its replies, and this loop hands them over after the callback
 // returns. Holds the callable for the length of each call (the callback may replace it).
@@ -1230,7 +1238,7 @@ bool flush(const std::shared_ptr<TerminalLayer>& L) {
         std::string chunk;
         chunk.swap(L->pending_output);
         PyObject* cb = L->on_output;
-        if (!cb) continue;   // no on_output: the bytes are dropped (documented)
+        if (!cb) continue;   // no on_output: replies to write() are dropped (documented); input raises first (#572)
         Py_INCREF(cb);
         PyObject* data = PyBytes_FromStringAndSize(chunk.data(), static_cast<Py_ssize_t>(chunk.size()));
         PyObject* r = data ? PyObject_CallOneArg(cb, data) : nullptr;
@@ -1611,7 +1619,7 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     unsigned mods = 0;
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
-    if (!L || !require_size(L)) return nullptr;
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
     KeyEntry e;
     if (!lookup_key(key, &e)) {
         PyErr_Format(PyExc_ValueError, "key %d has no terminal encoding", static_cast<int>(key));
@@ -1646,7 +1654,7 @@ static PyObject* TL_text(PyObject* self, PyObject* arg) {
         return nullptr;
     }
     auto L = layer_of(self);
-    if (!L || !require_size(L)) return nullptr;
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
     const Py_ssize_t n = PyUnicode_GET_LENGTH(arg);
     for (Py_ssize_t i = 0; i < n; ++i) {
         const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
@@ -1730,7 +1738,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
     unsigned mods = 0;
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
-    if (!L || !require_size(L)) return nullptr;
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
     try {
         L->encodeMouse(x, y, button, action, mods);
     } catch (const std::exception& e) {
@@ -1751,7 +1759,7 @@ static PyObject* TL_paste(PyObject* self, PyObject* args, PyObject* kwds) {
     const char* s = PyUnicode_AsUTF8AndSize(text_obj, &n);
     if (!s) return nullptr;
     auto L = layer_of(self);
-    if (!L || !require_size(L)) return nullptr;
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
     int r;
     try {
         r = L->paste(std::string(s, static_cast<size_t>(n)), allow_unsafe != 0);
@@ -1773,7 +1781,7 @@ static PyObject* TL_focus(PyObject* self, PyObject* arg) {
     int gained = PyObject_IsTrue(arg);
     if (gained < 0) return nullptr;
     auto L = layer_of(self);
-    if (!L || !require_size(L)) return nullptr;
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
     try {
         L->encodeFocus(gained != 0);
     } catch (const std::exception& e) {
@@ -2540,8 +2548,9 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("key", "A Key, as on_key receives it")
          MCRF_ARG("state", "PRESSED, REPEATED or RELEASED (a release sends nothing unless the program asked for release events)")
          MCRF_ARG("mods", "None for the modifiers of the key event being handled (mcrfpy.keyboard), a str like 'ctrl+shift', or an iterable of 'shift', 'ctrl', 'alt', 'super'")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The key has no terminal encoding, or a modifier name is unknown")
-         MCRF_NOTE("The encoded bytes go to on_output; with on_output None they are dropped.")
+         MCRF_NOTE("The encoded bytes go to on_output.")
      )},
     {"text", (PyCFunction)TL_text, METH_O,
      MCRF_METHOD(TerminalLayer, text,
@@ -2549,6 +2558,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode."),
          MCRF_ARGS_START
          MCRF_ARG("text", "Printable text")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "text contains a control character (send keys with key())")
      )},
     {"mouse", (PyCFunction)TL_mouse, METH_VARARGS | METH_KEYWORDS,
@@ -2560,6 +2570,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
          MCRF_ARG("state", "PRESSED or RELEASED for a button event; None for motion (a wheel step is a press)")
          MCRF_ARG("mods", "As for key()")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite)")
      )},
     {"paste", (PyCFunction)TL_paste, METH_VARARGS | METH_KEYWORDS,
@@ -2569,6 +2580,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("text", "The text to paste")
          MCRF_ARG("allow_unsafe", "Send text that could run commands (see Raises)")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The text could run commands (a line break while bracketed paste is off, or a bracketed-paste end sequence) and allow_unsafe is False; nothing is sent")
      )},
     {"focus", (PyCFunction)TL_focus, METH_O,
@@ -2577,6 +2589,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_DESC("Report focus gained or lost to the program through on_output, if it turned focus reporting on (mode 1004); otherwise nothing is sent."),
          MCRF_ARGS_START
          MCRF_ARG("gained", "True when the terminal gained focus")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
      )},
     {"move", (PyCFunction)TL_move, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, move,
@@ -2701,7 +2714,7 @@ static PyMethodDef TL_methods[] = {
 
 static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
-     MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. None drops them."), NULL},
+     MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px)."), NULL},
     {"title", TL_get_title, NULL,
@@ -2769,7 +2782,7 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "    grid_size (tuple): (columns, rows). None or (0, 0): the size of the Grid it is attached to.\n"
         "    grid (Grid): Attach to this Grid at construction. Default: None\n"
         "    scrollback (int): Lines of history to keep (approximate, see scrollback). Default: 1000\n"
-        "    on_output (callable): Receives the bytes for the program. Default: None (dropped)\n\n"
+        "    on_output (callable): Receives the bytes for the program. Default: None (replies dropped; input methods raise RuntimeError)\n\n"
         "Drawing: one vertex array per chunk from the one atlas (backgrounds, glyphs, lines). Inverse swaps\n"
         "colours, faint halves the foreground, bold/italic use the atlas's faces or are faked (drawn twice /\n"
         "sheared), underline (single, double) / strike / overline are quads at the font's metrics, blink\n"

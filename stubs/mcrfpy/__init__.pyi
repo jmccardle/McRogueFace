@@ -933,7 +933,7 @@ class TerminalLayer(TileLayer):
                  scrollback: int = 1000,
                  on_output: Optional[Callable[[bytes], Any]] = None) -> None: ...
 
-    on_output: Optional[Callable[[bytes], Any]]   # replies to queries, and encoded input
+    on_output: Optional[Callable[[bytes], Any]]   # replies to queries, and encoded input; None drops write() replies, and key/text/mouse/paste/focus raise RuntimeError
     texture: Texture                    # from Texture.from_font; None assigns the shared default atlas
     title: str                          # Read-only
     cursor: Optional[Tuple[int, int]]   # Read-only; None when not in the viewport
