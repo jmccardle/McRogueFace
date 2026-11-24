@@ -1968,7 +1968,7 @@ void McRFPy_API::api_init(const McRogueFaceConfig& config) {
     
 }
 
-void McRFPy_API::executeScript(std::string filename, bool main_script)
+bool McRFPy_API::executeScript(std::string filename, bool main_script)
 {
     std::string script_path_str;
 
@@ -1998,23 +1998,56 @@ void McRFPy_API::executeScript(std::string filename, bool main_script)
     script_path_str = script_path.string();
 #endif
 
-    // Read with std::ifstream instead of PyRun_SimpleFile: a FILE* can't cross the
-    // MinGW/MSVC CRT boundary.
-    std::ifstream file(script_path_str);
-    if (!file.is_open()) {
-        std::cout << "Failed to open script: " << script_path_str << std::endl;
-        return;
-    }
+    std::string script_content;
+    bool from_directory = false;
+    if (!loadScriptFile(script_path_str, script_content, from_directory)) return false;
 
-    std::string script_content((std::istreambuf_iterator<char>(file)),
-                                std::istreambuf_iterator<char>());
-    file.close();
-
-    if (main_script && setMainScriptDir(script_path_str) < 0) {
+    // A directory runs as `python3 <dir>` runs it: the directory is sys.path[0], so its
+    // __main__.py imports its siblings (#580).
+    if ((main_script || from_directory) && setMainScriptDir(script_path_str) < 0) {
         PyErr_Print();
-        return;
+        return true;
     }
     runScriptSource(script_content, script_path_str);
+    return true;
+}
+
+bool McRFPy_API::loadScriptFile(std::string& path, std::string& source, bool& from_directory)
+{
+    from_directory = false;
+    std::error_code ec;
+    const std::filesystem::path given(path);
+    if (std::filesystem::is_directory(given, ec)) {
+        const std::filesystem::path main_py = given / "__main__.py";
+        if (!std::filesystem::is_regular_file(main_py, ec)) {
+            std::cerr << "mcrogueface: can't find '__main__' module in '" << path << "'"
+                      << std::endl;
+            return false;
+        }
+        path = main_py.string();
+        from_directory = true;
+    }
+
+    // Read into memory rather than PyRun_SimpleFile: a FILE* can't cross the MinGW/MSVC
+    // CRT boundary. libstdc++ throws std::ios_failure from a failed read (EISDIR, EIO)
+    // whatever the stream's exception mask, which is what aborted the engine in #580.
+    errno = 0;
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) {
+        const int err = errno ? errno : ENOENT;
+        std::cerr << "mcrogueface: can't open file '" << path << "': [Errno " << err << "] "
+                  << strerror(err) << std::endl;
+        return false;
+    }
+    try {
+        source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    } catch (const std::ios_base::failure&) {
+        const int err = errno ? errno : EIO;
+        std::cerr << "mcrogueface: can't read file '" << path << "': [Errno " << err << "] "
+                  << strerror(err) << std::endl;
+        return false;
+    }
+    return true;
 }
 
 int McRFPy_API::setMainScriptDir(const std::string& script_path)

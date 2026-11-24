@@ -252,7 +252,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     runtime.restart();
 }
 
-void GameEngine::executeStartupScripts()
+bool GameEngine::executeStartupScripts()
 {
     // Execute any --exec scripts in order
     // This is called ONCE from main.cpp after the final engine is set up
@@ -264,10 +264,13 @@ void GameEngine::executeStartupScripts()
 
         for (const auto& exec_script : config.exec_scripts) {
             std::cout << "Executing script: " << exec_script << std::endl;
-            McRFPy_API::executeScript(exec_script.string());
+            // A script that cannot be loaded ends the run (#580): carrying on without it
+            // ran the game (or the headless sys.exit() check) for a script that never ran.
+            if (!McRFPy_API::executeScript(exec_script.string())) return false;
         }
         std::cout << "All --exec scripts completed" << std::endl;
     }
+    return true;
 }
 
 void GameEngine::releasePythonReferences()
