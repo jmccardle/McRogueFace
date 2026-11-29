@@ -217,18 +217,26 @@ bool float_to_cell(double value, int& out, const char* what)
     return true;
 }
 
-void print_callback_exception()
-{
-    if (McRFPy_API::deferSystemExit()) return;
-    PyErr_Print();
-}
-
 void print_callback_error(const char* what)
 {
-    if (!PyErr_ExceptionMatches(PyExc_SystemExit)) {
+    const bool is_exit = PyErr_ExceptionMatches(PyExc_SystemExit);
+    if (McRFPy_API::deferCallbackError(what)) return;
+    if (what && !is_exit) {
         std::cerr << what << " callback raised an exception:" << std::endl;
     }
-    print_callback_exception();
+    PyErr_Print();   // a SystemExit outside a frame exits here (under -i it prints)
+    if (!is_exit) McRFPy_API::signalCallbackException();
+}
+
+void print_callback_exception()
+{
+    print_callback_error(nullptr);
+}
+
+void print_console_exception()
+{
+    if (PyErr_ExceptionMatches(PyExc_SystemExit) && McRFPy_API::deferCallbackError(nullptr)) return;
+    PyErr_Print();
 }
 
 int dict_steal(PyObject* dict, const char* key, PyObject* value)

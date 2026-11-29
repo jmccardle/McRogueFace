@@ -57,20 +57,25 @@ if r:
           "timer: step() and advance() both refused: %r" % seen)
     check("done" in r.stdout, "timer: the outer step() returned normally")
 
-# Uncaught: the traceback is the callback error; the engine survives it.
+# Uncaught in the callback: the refusal is the callback's error, and (#569) it leaves the
+# outer step() as that RuntimeError; the engine survives it and steps again.
 r = run("uncaught in timer", r'''
 import mcrfpy, sys
 def cb(timer, runtime):
     timer.stop()
     mcrfpy.step(0.1)
 mcrfpy.Timer("t", cb, 10)
+try:
+    mcrfpy.step(0.1)
+except RuntimeError as e:
+    print("outer step raised:", e)
 mcrfpy.step(0.1)
 print("survived")
 sys.exit(0)
 ''')
 if r:
-    check("survived" in r.stdout and "already in progress" in r.stderr,
-          "uncaught: engine survives, error reported on stderr")
+    check("survived" in r.stdout and "already in progress" in r.stdout,
+          "uncaught: the outer step() raises the refusal, engine survives")
 
 # Animation callback and Scene.update() run inside the frame too.
 r = run("animation + scene update", r'''

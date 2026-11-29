@@ -422,7 +422,7 @@ void PySceneClass::call_on_enter(PySceneObject* self)
         if (result) {
             Py_DECREF(result);
         } else {
-            mcrf::print_callback_exception();
+            mcrf::print_callback_error("Scene on_enter");
         }
         Py_DECREF(method);
     } else {
@@ -440,7 +440,7 @@ void PySceneClass::call_on_exit(PySceneObject* self)
         if (result) {
             Py_DECREF(result);
         } else {
-            mcrf::print_callback_exception();
+            mcrf::print_callback_error("Scene on_exit");
         }
         Py_DECREF(method);
     } else {
@@ -465,7 +465,7 @@ void PySceneClass::call_on_key(PySceneObject* self, const std::string& key, cons
         PyObject* key_enum = PyKey::get_enum_member(static_cast<int>(sfml_key));
         if (!key_enum) {
             std::cerr << "Failed to create Key enum for key: " << key << std::endl;
-            PyErr_Print();
+            mcrf::print_callback_exception();
             Py_DECREF(attr);
             PyGILState_Release(gstate);
             return;
@@ -476,7 +476,7 @@ void PySceneClass::call_on_key(PySceneObject* self, const std::string& key, cons
         if (!action_enum) {
             std::cerr << "Failed to create InputState enum for action: " << action << std::endl;
             Py_DECREF(key_enum);
-            PyErr_Print();
+            mcrf::print_callback_exception();
             Py_DECREF(attr);
             PyGILState_Release(gstate);
             return;
@@ -490,7 +490,7 @@ void PySceneClass::call_on_key(PySceneObject* self, const std::string& key, cons
         if (result) {
             Py_DECREF(result);
         } else {
-            mcrf::print_callback_exception();
+            mcrf::print_callback_error("Scene on_key");
         }
         Py_DECREF(attr);
     } else {
@@ -510,7 +510,7 @@ void PySceneClass::call_on_text(PySceneObject* self, const std::string& utf8)
     if (attr && PyCallable_Check(attr.get()) && attr.get() != Py_None) {
         mcrf::PyRef text(PyUnicode_DecodeUTF8(utf8.data(), utf8.size(), "strict"));
         mcrf::PyRef result(text ? PyObject_CallFunctionObjArgs(attr.get(), text.get(), NULL) : NULL);
-        if (!result) mcrf::print_callback_exception();
+        if (!result) mcrf::print_callback_error("Scene on_text");
     } else {
         PyErr_Clear();
     }
@@ -533,7 +533,7 @@ void PySceneClass::call_update(PySceneObject* self, float dt)
         if (result) {
             Py_DECREF(result);
         } else {
-            mcrf::print_callback_exception();
+            mcrf::print_callback_error("Scene update");
         }
         Py_DECREF(method);
     } else {
@@ -563,7 +563,7 @@ void PySceneClass::call_on_resize(PySceneObject* self, sf::Vector2u new_size)
         if (result) {
             Py_DECREF(result);
         } else {
-            mcrf::print_callback_exception();
+            mcrf::print_callback_error("Scene on_resize");
         }
         Py_DECREF(method);
     } else {

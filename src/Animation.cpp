@@ -561,12 +561,6 @@ void Animation::triggerCallback() {
 
     if (!result) {
         mcrf::print_callback_error("Animation");
-        PyErr_Clear();
-
-        // Check if we should exit on exception
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
     } else {
         Py_DECREF(result);
     }
