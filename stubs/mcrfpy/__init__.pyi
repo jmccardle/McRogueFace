@@ -924,7 +924,8 @@ class TerminalLayer(TileLayer):
     screen emulated by libghostty-vt: bytes in through write(), bytes for the program out
     through on_output. No I/O of its own. Every change to the cells is terminal input:
     set/fill/fill_rect/layer[x, y] = i/apply_* print the tile's glyph; edit() is read-only.
-    A layer is sized once, when it is attached to a grid; there is no live resize.
+    Size: set by grid_size= at construction, or by the first Grid a 0x0 layer is attached to.
+    An attached layer is never resized; detach it, resize(cols, rows), then attach.
     """
 
     def __init__(self, name: Optional[str] = None, z_index: int = -1,
@@ -973,6 +974,9 @@ class TerminalLayer(TileLayer):
     def clear_line(self, y: Optional[int] = None) -> None: ...
     def screen_text(self) -> str: ...
     def scroll(self, rows: int) -> None: ...
+    def resize(self, cols: int, rows: int) -> None:
+        """Resize a detached layer; the screen and scrollback reflow. Raises RuntimeError if attached."""
+        ...
     def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: int) -> None: ...
 
 class FOV:

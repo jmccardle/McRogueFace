@@ -2816,7 +2816,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"blink_interval", TL_get_blink_interval, TL_set_blink_interval,
      MCRF_PROPERTY(blink_interval, "Seconds per blink phase on the engine clock (float | None). None draws blinking cells and a blinking cursor steady. Default 0.5. Costs nothing while nothing blinks."), NULL},
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
-     MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen. A layer is sized once, when it is attached to a grid; there is no live resize, so the size never changes under a scrolled-back view."), NULL},
+     MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen. An attached layer is never resized (its size is its Grid's); resize() on a detached layer keeps the line at the top of a scrolled-back view and adjusts this to match."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
      MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: the emulator trims history by memory page, so it can hold many more rows than this (scrollback=1 held about 2000 short rows); 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
@@ -2856,7 +2856,9 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "Every change to the cells is terminal input. The curses-style helpers (move, print,\n"
         "clear, clear_line) write control sequences; the inherited set, fill, fill_rect, layer[x, y] = i\n"
         "and apply_* print the tile's glyph through the terminal; edit() is read-only.\n\n"
-        "Size: a layer is sized once, when it is attached to a grid; there is no live resize.\n\n"
+        "Size: set by grid_size= at construction, or by the first Grid a 0x0 layer is attached to.\n"
+        "An attached layer is never resized: its size is its Grid's, and attaching it to a Grid of\n"
+        "another size raises ValueError. To change it, detach the layer, resize(cols, rows), attach.\n\n"
         "Args:\n"
         "    name (str): Layer name for Grid.layer(name) lookup. Default: None\n"
         "    z_index (int): Render order relative to entities. Default: -1\n"
