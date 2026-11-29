@@ -597,6 +597,11 @@ void GameEngine::doFrame()
     // cleared/published around the render pass below.
     metrics.beginSimFrame();
 
+    // #564: a terminal key press held back for its text (none came) goes out now; this
+    // covers events injected between frames.
+    TerminalLayer::flushPendingKeys();
+    if (McRFPy_API::exitPending()) return;
+
     // #557: a callback that raises SystemExit stops the frame's dispatch; the frame
     // returns, and the loop exits at the top (see run()).
     currentScene()->update();
@@ -624,6 +629,8 @@ void GameEngine::doFrame()
 
     if (!headless) {
         sUserInput();
+        if (McRFPy_API::exitPending()) return;
+        TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;
 
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -963,6 +970,16 @@ void GameEngine::dispatchText(uint32_t cp)
     }
 }
 
+namespace {
+// #564: which callback is running, restored on the way out (an injected event may nest).
+struct KeystrokeScope {
+    GameEngine::Keystroke::Dispatch& slot;
+    GameEngine::Keystroke::Dispatch saved;
+    KeystrokeScope(GameEngine::Keystroke::Dispatch& s, GameEngine::Keystroke::Dispatch now) : slot(s), saved(s) { slot = now; }
+    ~KeystrokeScope() { slot = saved; }
+};
+}  // namespace
+
 void GameEngine::processEvent(const sf::Event& event)
 {
     std::string actionType;
@@ -1024,11 +1041,19 @@ void GameEngine::processEvent(const sf::Event& event)
     // processing. Independent of on_key, which keeps reporting physical keys.
     else if (event.type == sf::Event::TextEntered)
     {
+        KeystrokeScope ks(keystroke_.dispatching, Keystroke::TEXT);   // #564: same serial as its key
         dispatchText(event.text.unicode);
         return;
     }
     else
         return;
+
+    // #564: each key event starts a keystroke; the text typed after it belongs to it.
+    const bool key_event = event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased;
+    if (key_event) ++keystroke_.serial;
+    KeystrokeScope ks(keystroke_.dispatching,
+                      !key_event ? keystroke_.dispatching
+                      : event.type == sf::Event::KeyPressed ? Keystroke::KEY_PRESS : Keystroke::KEY_RELEASE);
 
     if (currentScene()->hasAction(actionCode))
     {
@@ -1383,6 +1408,10 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     // transitions never progressed or completed, and current_frame never advanced --
     // headless behaved measurably differently from a real frame.
     metrics.beginSimFrame();
+
+    // #564: a terminal key press held back for its text (none came) goes out now.
+    TerminalLayer::flushPendingKeys();
+    if (McRFPy_API::exitPending()) return actual_dt;
 
     // C++ scene update
     currentScene()->update();

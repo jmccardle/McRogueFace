@@ -426,6 +426,17 @@ public:
     bool keyEventIsRepeat() const { return key_event_repeat; }
     void dispatchText(uint32_t codepoint);  // #495
 
+    // #564: the keystroke the event being dispatched belongs to. Every key event (press,
+    // repeat, release) starts a new serial; the text it typed (TextEntered, after it) has the
+    // same serial. `dispatching` says which callback is running now, so a consumer (a
+    // TerminalLayer) can tell the text of the key it just encoded from text that arrives later.
+    struct Keystroke {
+        enum Dispatch : uint8_t { NONE, KEY_PRESS, KEY_RELEASE, TEXT };
+        uint64_t serial = 0;
+        Dispatch dispatching = NONE;
+    };
+    const Keystroke& keystroke() const { return keystroke_; }
+
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
@@ -449,6 +460,7 @@ private:
     std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
     bool key_event_repeat = false;                   // #549
     bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
+    Keystroke keystroke_;              // #564
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
