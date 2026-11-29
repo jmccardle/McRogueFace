@@ -7,7 +7,14 @@ This code is extracted from the McRogueFace documentation and can be
 run directly with: ./mcrogueface path/to/this/file.py
 """
 
+import math
 import mcrfpy
+
+scene = mcrfpy.Scene("demo")
+mcrfpy.current_scene = scene
+
+grid = mcrfpy.Grid(grid_size=(16, 12), pos=(0, 0), size=(512, 384))
+scene.children.append(grid)
 
 class PulsingCell:
     """A cell that continuously pulses until stopped."""
@@ -28,86 +35,51 @@ class PulsingCell:
         self.period = period
         self.max_alpha = max_alpha
         self.is_pulsing = False
-        self.pulse_id = 0
-        self.cell = None
+        self.layer = self._get_or_create_layer()
+        self.timer = None
+        self.t0 = None
 
-        self._setup_layer()
+    def _get_or_create_layer(self):
+        """Ensure a named color layer exists on the grid."""
+        existing = self.grid.layer("pulse")
+        if existing is not None:
+            return existing
+        layer = mcrfpy.ColorLayer(z_index=1, name="pulse")
+        self.grid.add_layer(layer)
+        return layer
 
-    def _setup_layer(self):
-        """Ensure color layer exists and get cell reference."""
-        color_layer = None
-        for layer in self.grid.layers:
-            if isinstance(layer, mcrfpy.ColorLayer):
-                color_layer = layer
-                break
-
-        if not color_layer:
-            self.grid.add_layer("color")
-            color_layer = self.grid.layers[-1]
-
-        self.cell = color_layer.at(self.x, self.y)
-        if self.cell:
-            self.cell.color = mcrfpy.Color(self.color[0], self.color[1],
-                                            self.color[2], 0)
+    def _tick(self, timer, runtime):
+        if not self.is_pulsing:
+            return
+        if self.t0 is None:
+            self.t0 = runtime
+        r, g, b = self.color
+        # Sine wave oscillating between 0 and max_alpha
+        t = (runtime - self.t0) / 1000.0
+        wave = (math.sin(2 * math.pi * t / self.period) + 1.0) / 2.0
+        alpha = int(self.max_alpha * wave)
+        self.layer.set((self.x, self.y), mcrfpy.Color(r, g, b, alpha))
 
     def start(self):
         """Start continuous pulsing."""
-        if self.is_pulsing or not self.cell:
+        if self.is_pulsing:
             return
-
         self.is_pulsing = True
-        self.pulse_id += 1
-        self._pulse_up()
-
-    def _pulse_up(self):
-        """Animate alpha increasing."""
-        if not self.is_pulsing:
-            return
-
-        current_id = self.pulse_id
-        half_period = self.period / 2
-
-        anim = mcrfpy.Animation("a", float(self.max_alpha), half_period, "easeInOut")
-        anim.start(self.cell.color)
-
-        def next_phase(timer_name):
-            if self.is_pulsing and self.pulse_id == current_id:
-                self._pulse_down()
-
-        mcrfpy.Timer(f"pulse_up_{id(self)}_{current_id}",
-                     next_phase, int(half_period * 1000), once=True)
-
-    def _pulse_down(self):
-        """Animate alpha decreasing."""
-        if not self.is_pulsing:
-            return
-
-        current_id = self.pulse_id
-        half_period = self.period / 2
-
-        anim = mcrfpy.Animation("a", 0.0, half_period, "easeInOut")
-        anim.start(self.cell.color)
-
-        def next_phase(timer_name):
-            if self.is_pulsing and self.pulse_id == current_id:
-                self._pulse_up()
-
-        mcrfpy.Timer(f"pulse_down_{id(self)}_{current_id}",
-                     next_phase, int(half_period * 1000), once=True)
+        self.t0 = None
+        self.timer = mcrfpy.Timer(f"pulse_{id(self)}", self._tick, 33)
 
     def stop(self):
-        """Stop pulsing and fade out."""
+        """Stop pulsing and clear the cell."""
         self.is_pulsing = False
-        if self.cell:
-            anim = mcrfpy.Animation("a", 0.0, 0.2, "easeOut")
-            anim.start(self.cell.color)
+        if self.timer is not None:
+            self.timer.stop()
+            self.timer = None
+        r, g, b = self.color
+        self.layer.set((self.x, self.y), mcrfpy.Color(r, g, b, 0))
 
     def set_color(self, color):
-        """Change pulse color."""
+        """Change pulse color for subsequent ticks."""
         self.color = color
-        if self.cell:
-            current_alpha = self.cell.color.a
-            self.cell.color = mcrfpy.Color(color[0], color[1], color[2], current_alpha)
 
 
 # Usage
