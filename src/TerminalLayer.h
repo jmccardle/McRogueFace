@@ -25,6 +25,9 @@ struct GhosttyKeyEncoderImpl;
 struct GhosttyKeyEventImpl;
 struct GhosttyMouseEncoderImpl;
 struct GhosttyMouseEventImpl;
+struct GhosttySelectionGestureImpl;
+struct GhosttySelectionGestureEventImpl;
+struct GhosttyTrackedGridRefImpl;
 
 class TerminalLayer : public TileLayer, public std::enable_shared_from_this<TerminalLayer> {
 public:
@@ -43,6 +46,7 @@ public:
         CF_UL_CURLY    = 1u << 13,
         CF_UL_DOTTED   = 1u << 14,
         CF_UL_DASHED   = 1u << 15,
+        CF_SELECTED    = 1u << 9,   // inside the selection: colours already swapped (#577)
     };
 
     // Throws std::runtime_error naming the libghostty call that failed.
@@ -128,6 +132,17 @@ public:
     bool mouseReportingOn() const;
     bool swallowMouseEvent(int button, int action, bool wheel);
 
+    // ---- selection (#577) -------------------------------------------------------------
+    // The selection is the emulator's (it tracks its cells through output, scrolling and
+    // reflow). False when there is none; otherwise `out` is the text ghostty copies: plain,
+    // soft-wrapped rows joined, trailing blanks trimmed.
+    bool selectedText(std::string& out);
+    void clearSelection();
+    // Set by a left release that completed a selection; on_select is called (by the binding)
+    // after the event has been handled. Taken (reset) by the caller.
+    bool select_completed = false;
+    PyObject* on_select = nullptr;   // strong ref, or nullptr
+
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
     std::vector<sf::Color> palette() const;
@@ -190,6 +205,13 @@ private:
     void fillChunkVertices(int chunk_x, int chunk_y, float cell_w, float cell_h,
                            float origin_x, float origin_y, float scale,
                            std::vector<sf::Vertex>& verts) const;
+    // A mouse event the selection gesture takes (it is then neither reported nor swallowed).
+    bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
+                        bool reporting);
+    void installSelection(const void* selection);   // const GhosttySelection*, or nullptr to clear
+    // True when a selection exists and its last cell has been pruned from the scrollback; the
+    // emulator then moves its ends to the oldest retained cell, which is not what was selected.
+    bool selectionPruned() const;
     void drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
                     float zoom, int cell_width, int cell_height);
 
@@ -239,6 +261,15 @@ private:
     PendingKey pending_key_{};          // #564
     bool has_pending_key_ = false;
     uint64_t encoded_keystroke_ = 0;    // #564: its text is dropped (0: none; serials start at 1)
+    GhosttySelectionGestureImpl* gesture_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_press_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_drag_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_release_ = nullptr;
+    bool selecting_ = false;          // a left press started a selection drag; its release ends it
+    bool selecting_alt_ = false;      // the screen it started on (a switch abandons the drag)
+    bool gesture_selected_ = false;   // the drag has produced a selection
+    bool drag_abandoned_ = false;     // the screen switched mid-drag: the rest of it is ignored
+    GhosttyTrackedGridRefImpl* selection_end_ = nullptr;   // follows the selection's last cell
 };
 
 namespace mcrfpydef {
