@@ -2904,7 +2904,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"blink_interval", TL_get_blink_interval, TL_set_blink_interval,
      MCRF_PROPERTY(blink_interval, "Seconds per blink phase on the engine clock (float | None). None draws blinking cells and a blinking cursor steady. Default 0.5. Costs nothing while nothing blinks."), NULL},
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
-     MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen."), NULL},
+     MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen. An attached layer is never resized (its size is its Grid's); resize() on a detached layer keeps the line at the top of a scrolled-back view and adjusts this to match."), NULL},
     {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
      MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
@@ -2946,6 +2946,9 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "Every change to the cells is terminal input. The curses-style helpers (move, print,\n"
         "clear, clear_line) write control sequences; the inherited set, fill, fill_rect, layer[x, y] = i\n"
         "and apply_* print the tile's glyph through the terminal; edit() is read-only.\n\n"
+        "Size: set by grid_size= at construction, or by the first Grid a 0x0 layer is attached to.\n"
+        "An attached layer is never resized: its size is its Grid's, and attaching it to a Grid of\n"
+        "another size raises ValueError. To change it, detach the layer, resize(cols, rows), attach.\n\n"
         "Args:\n"
         "    name (str): Layer name for Grid.layer(name) lookup. Default: None\n"
         "    z_index (int): Render order relative to entities. Default: -1\n"
