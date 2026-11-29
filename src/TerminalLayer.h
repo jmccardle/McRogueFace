@@ -39,6 +39,10 @@ public:
         CF_UNDERLINE2  = 1u << 6,   // double underline (with CF_UNDERLINE)
         CF_STRIKE      = 1u << 7,
         CF_OVERLINE    = 1u << 8,
+        // #565: the other SGR 4:x underline styles (with CF_UNDERLINE; at most one is set).
+        CF_UL_CURLY    = 1u << 13,
+        CF_UL_DOTTED   = 1u << 14,
+        CF_UL_DASHED   = 1u << 15,
     };
 
     // Throws std::runtime_error naming the libghostty call that failed.
@@ -85,6 +89,25 @@ public:
     // `action`: 0 press, 1 release, 2 motion. `button`: GhosttyMouseButton, 0 = none.
     void encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods);
     void encodeFocus(bool gained);
+
+    // #564: key() and text() wired straight to on_key / on_text, without sending a keystroke
+    // twice. A key() press that encodes a text key records its keystroke (the engine's
+    // Keystroke serial), and the text of that keystroke is then dropped. A press whose bytes
+    // depend on the text it types (Alt held: AltGr arrives as Ctrl+Alt, Alt+Shift+1 is ESC !;
+    // kitty "report all keys") is held back until that text arrives, the next key event, or
+    // the end of the frame's input (flushPendingKeys).
+    struct PendingKey { int gkey; int action; unsigned mods; uint32_t own; uint64_t serial; };
+    void holdKey(const PendingKey& k) { pending_key_ = k; has_pending_key_ = true; }
+    void markKeystrokeEncoded(uint64_t serial) { encoded_keystroke_ = serial; }
+    // Encode a held-back press as its key alone (no text came). No-op with none held.
+    void resolvePendingKey();
+    // The keystroke text `cp` (one code point, from on_text): true when it belongs to a
+    // keystroke key() has sent (dropped, or folded into the held-back press); false when it
+    // is to be sent as text. A held press of another keystroke is sent first.
+    bool takeKeystrokeText(uint32_t cp);
+    bool hasPendingKey() const { return has_pending_key_; }
+    // Called by the engine once its input for a frame is dispatched (and before a frame).
+    static void flushPendingKeys();
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);
     bool modeEnabled(uint16_t mode, bool ansi) const;
@@ -133,6 +156,7 @@ public:
     // Cell attributes (stored beside `tiles`), for tests and the painter.
     const std::vector<sf::Color>& fgColours() const { return fg_; }
     const std::vector<sf::Color>& bgColours() const { return bg_; }
+    const std::vector<sf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
     const std::vector<uint16_t>& cellFlags() const { return flags_; }
 
     // A texture swap: every cell is mapped to the new atlas at the next sync.
@@ -182,7 +206,7 @@ private:
     int term_cols_ = 0, term_rows_ = 0;
     size_t scrollback_;
 
-    std::vector<sf::Color> fg_, bg_;
+    std::vector<sf::Color> fg_, bg_, ul_;
     std::vector<uint16_t> flags_;
     std::vector<int> chunk_blink_;   // blinking cells per chunk
     int blink_cells_ = 0;
@@ -211,6 +235,10 @@ private:
 
     unsigned mouse_buttons_down_ = 0;
     unsigned swallowed_buttons_ = 0;   // buttons whose press was swallowed while scrolled back (#573)
+
+    PendingKey pending_key_{};          // #564
+    bool has_pending_key_ = false;
+    uint64_t encoded_keystroke_ = 0;    // #564: its text is dropped (0: none; serials start at 1)
 };
 
 namespace mcrfpydef {

@@ -156,6 +156,7 @@ TerminalLayer::TerminalLayer(int z_index, int cols, int rows, std::shared_ptr<Py
     : TileLayer(z_index, cols, rows, nullptr, std::move(tex)), scrollback_(scrollback)
 {
     fg_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
+    ul_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
     bg_.assign(static_cast<size_t>(cols) * rows, sf::Color::Black);
     flags_.assign(static_cast<size_t>(cols) * rows, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
@@ -273,6 +274,7 @@ void TerminalLayer::resizeTerminal(int new_grid_x, int new_grid_y) {
     std::fill(tiles.begin(), tiles.end(), -1);
     const size_t n = static_cast<size_t>(new_grid_x) * new_grid_y;
     fg_.assign(n, default_fg_);
+    ul_.assign(n, default_fg_);
     bg_.assign(n, default_bg_);
     flags_.assign(n, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
@@ -538,6 +540,9 @@ void TerminalLayer::sync(bool notify) {
                 const int ul = GHOSTTY_STYLE_UNDERLINE(style);
                 if (ul != GHOSTTY_SGR_UNDERLINE_NONE) fl |= CF_UNDERLINE;
                 if (ul == GHOSTTY_SGR_UNDERLINE_DOUBLE) fl |= CF_UNDERLINE2;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_CURLY) fl |= CF_UL_CURLY;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_DOTTED) fl |= CF_UL_DOTTED;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_DASHED) fl |= CF_UL_DASHED;
 
                 // Tile: the glyph in the face the style asks for.
                 int tile = -1;
@@ -594,16 +599,19 @@ void TerminalLayer::sync(bool notify) {
                     fg.g = static_cast<sf::Uint8>(fg.g / 2);
                     fg.b = static_cast<sf::Uint8>(fg.b / 2);
                 }
+                // #565: SGR 58 colours the underline; without it the line is the text's colour.
+                sf::Color ulc = fg;
+                style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
-                if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl) {
+                if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl || ul_[i] != ulc) {
                     const bool was_blink = flags_[i] & CF_BLINK, is_blink = fl & CF_BLINK;
                     if (was_blink != is_blink) {
                         const int c = getChunkIndex(x, y);
                         chunk_blink_[c] += is_blink ? 1 : -1;
                         blink_cells_ += is_blink ? 1 : -1;
                     }
-                    tiles[i] = tile; fg_[i] = fg; bg_[i] = bg; flags_[i] = fl;
+                    tiles[i] = tile; fg_[i] = fg; bg_[i] = bg; flags_[i] = fl; ul_[i] = ulc;
                     span0 = std::min(span0, x);
                     span1 = std::max(span1, x);
                 }
@@ -943,6 +951,81 @@ void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const 
         snapToLive();
 }
 
+// ---- keystroke de-duplication (#564) -------------------------------------------------
+
+namespace {
+std::vector<std::weak_ptr<TerminalLayer>>& pendingKeyRegistry() {
+    static std::vector<std::weak_ptr<TerminalLayer>> layers;
+    return layers;
+}
+}  // namespace
+
+static void registerPendingKey(const std::shared_ptr<TerminalLayer>& L) { pendingKeyRegistry().push_back(L); }
+
+namespace {
+// The text a key types itself: its character, or (a letter) the capital Shift makes.
+bool is_own_text(uint32_t cp, uint32_t own) {
+    return cp == own || (own >= 'a' && own <= 'z' && cp == own - 'a' + 'A');
+}
+}  // namespace
+
+void TerminalLayer::resolvePendingKey() {
+    if (!has_pending_key_) return;
+    has_pending_key_ = false;
+    std::string t;
+    appendUtf8(t, pending_key_.own);
+    encodeKey(pending_key_.gkey, pending_key_.action, pending_key_.mods, t, pending_key_.own);
+    encoded_keystroke_ = pending_key_.serial;
+}
+
+bool TerminalLayer::takeKeystrokeText(uint32_t cp) {
+    const GameEngine* g = McRFPy_API::game;
+    const bool in_text = g && g->keystroke().dispatching == GameEngine::Keystroke::TEXT;
+    const uint64_t serial = in_text ? g->keystroke().serial : 0;
+    if (has_pending_key_) {
+        if (serial != 0 && pending_key_.serial == serial) {
+            has_pending_key_ = false;
+            const PendingKey k = pending_key_;
+            // Ctrl+Alt typing something other than the key's own character is AltGr (or
+            // a layout's Ctrl+Alt level): that text is what was typed, and it goes as text.
+            if ((k.mods & GHOSTTY_MODS_CTRL) && (k.mods & GHOSTTY_MODS_ALT) && !is_own_text(cp, k.own))
+                return false;
+            // Otherwise the key is encoded with the text it typed (Alt+Shift+1 is ESC !).
+            std::string t;
+            appendUtf8(t, cp);
+            encodeKey(k.gkey, k.action, k.mods, t, k.own);
+            encoded_keystroke_ = serial;
+            return true;
+        }
+        resolvePendingKey();   // another keystroke's text: its press goes out first
+    }
+    return serial != 0 && encoded_keystroke_ == serial;
+}
+
+void TerminalLayer::flushPendingKeys() {
+    auto& reg = pendingKeyRegistry();
+    if (reg.empty()) return;
+    std::vector<std::weak_ptr<TerminalLayer>> layers;
+    layers.swap(reg);   // on_output may hold back a new press: it registers again
+    for (auto& w : layers) {
+        auto L = w.lock();
+        if (!L || !L->has_pending_key_) continue;
+        try {
+            L->resolvePendingKey();
+        } catch (const std::exception& e) {
+            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", L->name.c_str(), e.what());
+            mcrf::print_callback_exception();
+            if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+        }
+        if (!L->pending_output.empty()) TerminalLayerAPI::flush_from_engine(L);
+        if (McRFPy_API::exitPending()) {
+            // The rest stay held; the next flush (or their next key event) sends them.
+            for (auto& rest : layers) if (!rest.expired()) reg.push_back(rest);
+            return;
+        }
+    }
+}
+
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     auto menc = reinterpret_cast<GhosttyMouseEncoder>(mouse_enc_);
@@ -1096,7 +1179,8 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             if (fl & CF_FAKE_BOLD) glyph(tile, px + bold_dx, py, st, sb, fg_[i]);
         }
     }
-    // Pass 3: lines, in the foreground colour, at the font's metrics.
+    // Pass 3: lines at the font's metrics: underlines in the underline colour (SGR 58, else
+    // the text's), strike and overline in the text's.
     const float ul_h = std::max(1.0f, std::round(fa.underline_thickness * fit_y));
     const float ul_y = std::min(fa.underline_position * fit_y, ch - ul_h);
     // Double underline: a second stripe one stripe-gap below, or above when the cell has no room.
@@ -1114,8 +1198,32 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             const float px = (x - start_x) * cw;
             const sf::Color c = fg_[i];
             if (fl & CF_UNDERLINE) {
-                solid(px, py + ul_y, px + cw, py + ul_y + ul_h, c);
-                if (fl & CF_UNDERLINE2) solid(px, py + ul2_y, px + cw, py + ul2_y + ul_h, c);
+                const sf::Color u = ul_[i];
+                if (fl & CF_UL_CURLY) {
+                    // One wave per cell, a stripe deep: the cell's columns step down to the
+                    // middle and back up, so adjacent cells join.
+                    const float amp = ul_h;
+                    const float top = std::max(0.0f, std::min(ul_y, ch - ul_h - amp));
+                    const int cols = std::max(1, static_cast<int>(std::lround(cw)));
+                    for (int k = 0; k < cols; ++k) {
+                        const float phase = (k + 0.5f) / cols;   // 0..1 across the cell
+                        const float dy = std::round(amp * 0.5f * (1.0f - std::cos(6.28318531f * phase)));
+                        const float x0 = px + cw * k / cols, x1 = px + cw * (k + 1) / cols;
+                        solid(x0, py + top + dy, x1, py + top + dy + ul_h, u);
+                    }
+                } else if (fl & CF_UL_DOTTED) {
+                    // Square dots a stripe wide, a stripe apart.
+                    for (float x0 = 0; x0 < cw; x0 += 2 * ul_h)
+                        solid(px + x0, py + ul_y, px + std::min(cw, x0 + ul_h), py + ul_y + ul_h, u);
+                } else if (fl & CF_UL_DASHED) {
+                    // Two dashes per cell, each three quarters of its half.
+                    const float half = cw * 0.5f, dash = std::max(1.0f, std::round(half * 0.75f));
+                    solid(px, py + ul_y, px + dash, py + ul_y + ul_h, u);
+                    solid(px + half, py + ul_y, px + std::min(cw, half + dash), py + ul_y + ul_h, u);
+                } else {
+                    solid(px, py + ul_y, px + cw, py + ul_y + ul_h, u);
+                    if (fl & CF_UNDERLINE2) solid(px, py + ul2_y, px + cw, py + ul2_y + ul_h, u);
+                }
             }
             if (fl & CF_STRIKE) solid(px, py + st_y, px + cw, py + st_y + st_h, c);
             if (fl & CF_OVERLINE) solid(px, py, px + cw, py + ul_h, c);
@@ -1710,24 +1818,48 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
     KeyEntry e;
-    if (!lookup_key(key, &e)) {
+    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
+    // text it types arrives through text(), so on_key = term.key needs no filter for it.
+    const bool unknown = key == sf::Keyboard::Unknown;
+    if (!unknown && !lookup_key(key, &e)) {
         PyErr_Format(PyExc_ValueError, "key %d has no terminal encoding", static_cast<int>(key));
         return nullptr;
     }
     const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
                                                                             : GHOSTTY_KEY_ACTION_PRESS;
+    // #564: the keystroke this call is for, when it is on_key's own event (mods from the event).
+    const GameEngine* g = McRFPy_API::game;
+    const bool live = (!mods_obj || mods_obj == Py_None) && g &&
+                      g->keystroke().dispatching == GameEngine::Keystroke::KEY_PRESS &&
+                      action != GHOSTTY_KEY_ACTION_RELEASE;
+    const uint64_t serial = live ? g->keystroke().serial : 0;
     try {
-        if (e.text) {
+        L->resolvePendingKey();   // a press still waiting for its text: none came
+        if (unknown) {
+            // nothing to encode
+        } else if (e.text) {
+            const unsigned flags = L->kittyKeyboardFlags();
+            const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
             // A key that types a character sends it through text() (on_text); here it is
-            // encoded only as a combination (Ctrl, Alt, Super), as the encoder derives it
-            // from the key, so typing is never sent twice.
-            if (!(mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER))) Py_RETURN_NONE;
-            if ((mods & GHOSTTY_MODS_SHIFT) && L->kittyKeyboardFlags() == 0) mods &= ~GHOSTTY_MODS_SHIFT;
-            std::string t;
-            utf8_append(t, e.text);
-            L->encodeKey(e.gkey, action, mods, t, e.text);
+            // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
+            // program asked the kitty protocol to report all keys as escape codes.
+            const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
+            if (combo || report_all) {
+                if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
+                if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
+                    // Its bytes depend on the text this keystroke types: wait for it.
+                    L->holdKey(TerminalLayer::PendingKey{e.gkey, action, mods, e.text, serial});
+                    registerPendingKey(L);
+                } else {
+                    std::string t;
+                    utf8_append(t, e.text);
+                    L->encodeKey(e.gkey, action, mods, t, e.text);
+                    if (live) L->markKeystrokeEncoded(serial);
+                }
+            }
         } else {
             L->encodeKey(e.gkey, action, mods, std::string(), 0);
+            if (live) L->markKeystrokeEncoded(serial);
         }
     } catch (const std::exception& ex) {
         raise_from(ex);
@@ -1760,6 +1892,8 @@ static PyObject* TL_text(PyObject* self, PyObject* arg) {
     try {
         for (Py_ssize_t i = 0; i < n; ++i) {
             const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
+            // #564: the text of a keystroke key() already sent is not sent again.
+            if (L->takeKeystrokeText(cp)) continue;
             std::string t;
             utf8_append(t, cp);
             // No key identity: text from an input method or a layout we know nothing about.
@@ -2695,19 +2829,20 @@ static PyMethodDef TL_methods[] = {
      MCRF_METHOD(TerminalLayer, key,
          MCRF_SIG("(key: Key, state: InputState = InputState.PRESSED, mods=None)", "None"),
          MCRF_DESC("Encode a key event for the modes the program has set (application cursor keys, the Kitty keyboard protocol, ...) and send it through on_output. "
-                   "Keys that type a character (letters, digits, punctuation, space) are sent only as Ctrl/Alt/Super combinations: their text comes through text(), from on_text."),
+                   "Keys that type a character (letters, digits, punctuation, space) are sent only as Ctrl/Alt/Super combinations, or for every event when the program asked the Kitty protocol to report all keys; otherwise their text comes through text(), from on_text. "
+                   "scene.on_key = term.key with scene.on_text = term.text is the complete wiring: the text of a keystroke key() sent is not sent again, and Ctrl+Alt typing another character (AltGr) is sent as that text."),
          MCRF_ARGS_START
-         MCRF_ARG("key", "A Key, as on_key receives it")
+         MCRF_ARG("key", "A Key, as on_key receives it. Key.UNKNOWN (a dead key, a key the backend cannot name) sends nothing")
          MCRF_ARG("state", "PRESSED, REPEATED or RELEASED (a release sends nothing unless the program asked for release events)")
          MCRF_ARG("mods", "None for the modifiers of the key event being handled (mcrfpy.keyboard), a str like 'ctrl+shift', or an iterable of 'shift', 'ctrl', 'alt', 'super'")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The key has no terminal encoding, or a modifier name is unknown")
-         MCRF_NOTE("The encoded bytes go to on_output.")
+         MCRF_NOTE("The encoded bytes go to on_output. Called from on_key with mods=None, a character key with Alt held (or with the Kitty protocol reporting all keys) is sent once its text arrives, so it can carry that text (Alt+Shift+1 is ESC !): at the keystroke's text, its next key event, or the end of the frame's input.")
      )},
     {"text", (PyCFunction)TL_text, METH_O,
      MCRF_METHOD(TerminalLayer, text,
          MCRF_SIG("(text: str)", "None"),
-         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode."),
+         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode. Called from on_text, the text of a keystroke key() has already sent is dropped; text from any other source is always sent."),
          MCRF_ARGS_START
          MCRF_ARG("text", "Printable text")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
@@ -2960,7 +3095,8 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "    on_output (callable): Receives the bytes for the program. Default: None (replies dropped; input methods raise RuntimeError)\n\n"
         "Drawing: one vertex array per chunk from the one atlas (backgrounds, glyphs, lines). Inverse swaps\n"
         "colours, faint halves the foreground, bold/italic use the atlas's faces or are faked (drawn twice /\n"
-        "sheared), underline (single, double) / strike / overline are quads at the font's metrics, blink\n"
+        "sheared), underline (single, double, curly, dotted, dashed; in the SGR 58 colour if set) / strike /\n"
+        "overline are quads at the font's metrics, blink\n"
         "follows blink_interval on the engine clock. The cursor is drawn over the cached chunks.\n"
         "Glyph coverage: code page 437 is the baseline; glyphs beyond it are extras. Test the ones your\n"
         "program uses (Texture.missing / clipped) and ship a prebuilt texture if a font does not convert\n"
