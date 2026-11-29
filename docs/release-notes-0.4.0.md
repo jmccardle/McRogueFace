@@ -42,10 +42,24 @@ freeze. libghostty-vt is linked statically on Linux, Windows and the web, so not
   `selected_text()`, `on_select`, `clear_selection()` (#577).
 - **Drawing from game code** beside a program: `print(text, pos=...)`, `move`, `clear`,
   `clear_line`; placed drawing keeps the program's cursor, pen and saved cursor (#567).
+  `set`, `fill`, `fill_rect` and `layer[x, y] =` accept the box tile (0), drawing it as `print()`
+  does for a character the atlas lacks, so `term.set(pos, term.texture.index(ch))` works for any
+  `ch` (#597); `-1`, the white tile and an index past the atlas raise `ValueError`.
+- **Mouse**: `mouse(pos)` with no button is motion, reported with the button the layer saw pressed
+  and not yet released, so a drag reaches a program in mode 1002 and mode 1003 reports the held
+  button (#595). A button with `state=None` is a drag with that button held. A press or release
+  needs a button: `mouse(pos, None, InputState.PRESSED)` raises `ValueError` (#596).
+- **Keys**: every `Key` encodes or sends nothing; `key()` raises `ValueError` only for an unknown
+  modifier name (#598).
 - **Known limits**: no text shaping (combining marks and emoji sequences are kept in the text but
-  drawn as their base character, #589); the engine has no clipboard, window-focus or window-resize
-  callback, so paste, copy, focus reports and a terminal that follows the window are the embedder's
-  code. Hosting an OS program on a PTY is the embedder's code too (Linux: Python's `pty`); the web
+  drawn as their base character, #589); the engine has no clipboard (#592), window-focus (#591) or
+  window-resize callback, so paste, copy, focus reports and a terminal that follows the window are
+  the embedder's code. A drag released outside the Grid never completes: the Grid does not see the
+  release, so the button stays held (#590). Changing the font takes two assignments,
+  `term.texture` and `grid.texture` (#594). `scrollback` is approximate: history is trimmed a
+  memory page at a time, so the default 1000 can hold as few as about 430 rows at 80 columns; ask
+  for more than you need. The bundled font lacks 42 code page 437 characters (the card suits, the
+  smiley faces, the triangles); use a font that has them if you need them. Hosting an OS program on a PTY is the embedder's code too (Linux: Python's `pty`); the web
   build has no processes.
 
 The guide is [docs/terminal.md](terminal.md); snippets 510-515 show each part.

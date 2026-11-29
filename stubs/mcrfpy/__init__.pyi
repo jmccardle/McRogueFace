@@ -273,8 +273,11 @@ class Texture:
         codepoints defaults to [(0x20, 0x7E), (0x2500, 0x257F)]; ranges are inclusive. A bare (a, b) tuple
         raises TypeError: write [(a, b)] for a range or [a, b] for two codepoints.
         Tile 0 is the box tile (used for missing codepoints), tile 1 a solid white tile.
-        Coverage: code page 437 is the baseline; anything beyond it is an extra. Check the glyphs
-        you use (missing, clipped) and ship a prebuilt texture if a font does not convert cleanly.
+        Coverage: code page 437 is the baseline (the engine rasterises those characters correctly when
+        the font has them); anything beyond it is an extra. The bundled mcrfpy.default_font lacks 42 of
+        them (the card suits, the smiley faces, the triangles, ...): use a font that has them if you need
+        them. Check the glyphs you use (missing, clipped) and ship a prebuilt texture if a font does not
+        convert cleanly.
         """
         ...
 
@@ -949,7 +952,7 @@ class TerminalLayer(TileLayer):
     on_output: Optional[Callable[[bytes], Any]]   # replies to queries, and encoded input; None drops write() replies, and key/text/mouse/paste/focus raise RuntimeError
     texture: Texture                    # from Texture.from_font; None assigns the shared default atlas
     title: str                          # Read-only
-    cursor: Optional[Tuple[int, int]]   # Read-only; None when not in the viewport
+    cursor: Optional[Tuple[int, int]]   # Read-only; None while the cursor is scrolled out of view (still a position while cursor_visible is False)
     cursor_style: str                   # Read-only: 'block', 'bar', 'underline', 'block_hollow'
     cursor_visible: bool                # Read-only (DECTCEM)
     alt_screen: bool                    # Read-only (modes 47/1047/1049); scroll() is a no-op there
@@ -962,16 +965,25 @@ class TerminalLayer(TileLayer):
     scroll_offset: int                  # rows back into history; 0 = live
     scroll_on_input: bool               # input that sends bytes snaps to live (default True)
     on_select: Optional[Callable[[str], Any]]   # called with the text when a mouse selection completes (#577)
-    scrollback: int                     # Read-only
+    scrollback: int                     # Read-only; approximate: trimmed by memory page (~570 rows at 80 cols), so it can hold fewer rows than asked (the default 1000: ~430 to 1000 at 80 cols)
     scrollback_rows: int                # Read-only
     chunk_repaints: int                 # Read-only debug counter
 
     def write(self, data: Union[bytes, bytearray, memoryview, str]) -> None: ...
     def key(self, key: 'Key', state: 'InputState' = ...,
-            mods: Union[None, str, Iterable[str]] = None) -> None: ...
+            mods: Union[None, str, Iterable[str]] = None) -> None:
+        """Encode a key event for the program. Every Key encodes or sends nothing (a modifier alone,
+        Key.UNKNOWN, a release unless asked for). ValueError only for an unknown name in mods."""
+        ...
     def text(self, text: str) -> None: ...
     def mouse(self, pos: Union[Tuple[float, float], 'Vector'], button: Optional['MouseButton'] = None,
-              state: Optional['InputState'] = None, mods: Union[None, str, Iterable[str]] = None) -> None: ...
+              state: Optional['InputState'] = None, mods: Union[None, str, Iterable[str]] = None) -> None:
+        """Report a mouse event to the program (if it turned reporting on).
+        state PRESSED/RELEASED: a press or release of button (button None raises ValueError).
+        state None: motion. With a button, a drag with that button held; with button None, plain
+        motion, reported with the button the layer saw pressed and not yet released, if any.
+        A SCROLL_* button with state None is one wheel step. REPEATED raises ValueError."""
+        ...
     def paste(self, text: str, allow_unsafe: bool = False) -> None: ...
     def focus(self, gained: bool) -> None: ...
     @overload
@@ -995,15 +1007,17 @@ class TerminalLayer(TileLayer):
         """Resize a detached layer; the screen and scrollback reflow. Raises RuntimeError if attached."""
         ...
     # The cells belong to the terminal: these print a glyph tile of the layer's texture
-    # through it (term.texture.index("#")), and -1 or any non-glyph tile raises ValueError.
+    # through it (term.texture.index("#")). Tile 0 (the box, what index() returns for a character
+    # the atlas lacks) draws the box, as print() does; -1, the white tile (1) and an index past the
+    # atlas raise ValueError.
     def set(self, pos: Tuple[int, int], tile_index: int) -> None:
-        """Print the glyph of a tile index at a cell, through the terminal. -1 raises ValueError."""
+        """Print the glyph of a tile index at a cell, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
         ...
     def fill(self, tile_index: int) -> None:
-        """Print the glyph of a tile index in every cell, through the terminal. -1 raises ValueError."""
+        """Print the glyph of a tile index in every cell, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
         ...
     def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: int) -> None:
-        """Print the glyph of a tile index over a rectangle, through the terminal. -1 raises ValueError."""
+        """Print the glyph of a tile index over a rectangle, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
         ...
     @overload
     def at(self, pos: Union[Tuple[int, int], 'Vector']) -> int: ...
@@ -1012,7 +1026,8 @@ class TerminalLayer(TileLayer):
         """The tile index a cell shows; the right half of a wide glyph is index + 1; -1 for a cell with no text."""
         ...
     def edit(self) -> Any:
-        """Context manager yielding a READ-ONLY (height, width) int32 view of the tiles on screen; a writable buffer request raises BufferError."""
+        """Context manager yielding a READ-ONLY (height, width) int32 view of the tiles on screen. Writing through it fails:
+        TypeError from a memoryview, BufferError from a consumer that asks for a writable buffer."""
         ...
 
 class FOV:
