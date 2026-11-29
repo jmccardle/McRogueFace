@@ -1292,6 +1292,14 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
         if (action == GHOSTTY_MOUSE_ACTION_PRESS) mouse_buttons_down_ |= 1u << button;
         else if (action == GHOSTTY_MOUSE_ACTION_RELEASE) mouse_buttons_down_ &= ~(1u << button);
     }
+    // #595: motion with no button names the held one (the lowest, as ghostty's cursorPosCallback
+    // picks it), so a drag reaches a program in mode 1002 and mode 1003 reports the button.
+    // An explicit button wins. A swallowed press or a selecting press is never held (above).
+    if (action == GHOSTTY_MOUSE_ACTION_MOTION && button <= 0 && mouse_buttons_down_ != 0) {
+        for (int b = 1; b < 32; ++b) {
+            if (mouse_buttons_down_ & (1u << b)) { button = b; break; }
+        }
+    }
     ck(ghostty_mouse_encoder_set_from_terminal(menc, term_), "ghostty_mouse_encoder_set_from_terminal");
     GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
     size.screen_width = cw * static_cast<uint32_t>(grid_x);
@@ -1749,8 +1757,21 @@ bool printable_cp(uint32_t cp) {
     return !(cp < 0x20 || (cp >= 0x7F && cp <= 0x9F));
 }
 
+// #597: a codepoint the atlas's regular face lacks, printable and one cell wide, so printing it
+// draws the box tile exactly as print() does for a missing character: U+FFFD (the replacement
+// character, what the box means), else the first private-use codepoint the atlas lacks.
+bool box_codepoint(const FontAtlasData& fa, uint32_t* cp) {
+    auto lacks = [&](uint32_t c) { return fa.index.find(FontAtlasData::key(FontAtlasData::REGULAR, c)) == fa.index.end(); };
+    if (lacks(0xFFFD)) { *cp = 0xFFFD; return true; }
+    for (uint32_t c = 0xE000; c <= 0xF8FF; ++c) {
+        if (lacks(c)) { *cp = c; return true; }
+    }
+    return false;
+}
+
 // The codepoint and face of a tile index on a font texture. ValueError for an index that
-// has none: -1, out of range, the box, the white tile, a right half, padding.
+// has none: -1, out of range, the white tile, a right half, padding. The box tile (#597)
+// gives a codepoint the atlas lacks (box_codepoint), so it draws as a missing character does.
 bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t* cp, int* face, bool* wide) {
     const FontAtlasData* fa = L->texture ? L->texture->font_atlas.get() : nullptr;
     if (!fa) {
@@ -1758,6 +1779,17 @@ bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t
         return false;
     }
     const long long n = static_cast<long long>(fa->tiles.size());
+    if (index >= 0 && index < n && fa->tiles[index].kind == FontAtlasData::Tile::BOX) {
+        if (!box_codepoint(*fa, cp)) {
+            PyErr_Format(PyExc_ValueError,
+                         "tile index %lld is the box tile, and the atlas has every codepoint that could draw it "
+                         "(U+FFFD and all of U+E000-U+F8FF)", index);
+            return false;
+        }
+        *face = FontAtlasData::REGULAR;
+        *wide = false;
+        return true;
+    }
     if (index < 0 || index >= n || fa->tiles[index].kind != FontAtlasData::Tile::GLYPH) {
         const char* what = "outside the texture's tiles";
         if (index >= 0 && index < n) {
@@ -2070,8 +2102,11 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
     // text it types arrives through text(), so on_key = term.key needs no filter for it.
     const bool unknown = key == sf::Keyboard::Unknown;
+    // #598: the table covers every Key (0 to KeyCount - 1, on every backend), so a miss is an
+    // engine bug, not a user error: SystemError, and nothing is documented for it.
     if (!unknown && !lookup_key(key, &e)) {
-        PyErr_Format(PyExc_ValueError, "key %d has no terminal encoding", static_cast<int>(key));
+        PyErr_Format(PyExc_SystemError, "TerminalLayer: Key %d is missing from the terminal key table (engine bug)",
+                     static_cast<int>(key));
         return nullptr;
     }
     const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
@@ -2206,6 +2241,12 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         action = st == 0 ? GHOSTTY_MOUSE_ACTION_PRESS : GHOSTTY_MOUSE_ACTION_RELEASE;
     } else if (button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN) {
         action = GHOSTTY_MOUSE_ACTION_PRESS;   // a wheel step is a press
+    }
+    // #596: a press or release is of a button; button=None is motion only.
+    if (button == 0 && action != GHOSTTY_MOUSE_ACTION_MOTION) {
+        PyErr_SetString(PyExc_ValueError,
+                        "a mouse press or release needs a button (button=None with state=None is motion)");
+        return nullptr;
     }
     unsigned mods = 0;
     if (!parse_mods(mods_obj, &mods)) return nullptr;
@@ -3161,7 +3202,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("state", "PRESSED, REPEATED or RELEASED (a release sends nothing unless the program asked for release events)")
          MCRF_ARG("mods", "None for the modifiers of the key event being handled (mcrfpy.keyboard), a str like 'ctrl+shift', or an iterable of 'shift', 'ctrl', 'alt', 'super'")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
-         MCRF_RAISES("ValueError", "The key has no terminal encoding, or a modifier name is unknown")
+         MCRF_RAISES("ValueError", "A modifier name is unknown")
          MCRF_NOTE("The encoded bytes go to on_output. Called from on_key with mods=None, a character key with Alt held (or with the Kitty protocol reporting all keys) is sent once its text arrives, so it can carry that text (Alt+Shift+1 is ESC !): at the keystroke's text, its next key event, or the end of the frame's input.")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
@@ -3181,11 +3222,12 @@ static PyMethodDef TL_methods[] = {
                    "A left-button drag selects text instead (never sent, never swallowed, no snap) when reporting is off, or with Shift held when it is on; see 'Selection' in the class docstring."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
-         MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
-         MCRF_ARG("state", "PRESSED or RELEASED for a button event; None for motion (a wheel step is a press)")
+         MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None. With state None: the button held during the motion (a drag), or None for plain motion, which reports the button the layer last saw pressed and not yet released, if any")
+         MCRF_ARG("state", "PRESSED or RELEASED for a press or release, which needs a button; None for motion (a wheel step is a press)")
          MCRF_ARG("mods", "As for key()")
-         MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
-         MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite)")
+         MCRF_RAISES("RuntimeError", "on_output is None (checked after the arguments, whatever the event)")
+         MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite), state is REPEATED, or state is PRESSED or RELEASED with button None")
+         MCRF_NOTE("Motion is reported only in the modes that report it: 1002 while a button is held, 1003 always; 1000 and X10 (9) report presses and releases only. A release outside the layer is never seen if the caller does not deliver it, and the button then stays held for later motion (#590).")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"paste", (PyCFunction)TL_paste, METH_VARARGS | METH_KEYWORDS,
@@ -3297,11 +3339,11 @@ static PyMethodDef TL_methods[] = {
     {"set", (PyCFunction)TL_set, METH_VARARGS,
      MCRF_METHOD(TerminalLayer, set,
          MCRF_SIG("(pos, index: int)", "None"),
-         MCRF_DESC("Print the glyph of a tile index at a cell, through the terminal (cursor and attributes are left as they were), so it stays until the program overwrites it. A bold or italic tile prints in that style."),
+         MCRF_DESC("Print the glyph of a tile index at a cell, through the terminal (cursor and attributes are left as they were), so it stays until the program overwrites it. A bold or italic tile prints in that style. The box tile (0, what texture.index() returns for a character the atlas lacks) draws the box, as print() does for that character; the cell then holds U+FFFD as its text (a private-use codepoint if the atlas has U+FFFD)."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell as (x, y) tuple, list, or Vector")
-         MCRF_ARG("index", "A glyph tile of the layer's texture")
-         MCRF_RAISES("ValueError", "The index has no codepoint (-1, the box, the white tile, a right half, out of range), its codepoint has zero width (a combining mark cannot occupy a cell) or is a control, or it is a wide glyph at the last column")
+         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
+         MCRF_RAISES("ValueError", "The index has no codepoint (-1, the white tile 1, a right half, past the atlas), its codepoint has zero width (a combining mark cannot occupy a cell) or is a control, or it is a wide glyph at the last column")
          MCRF_RAISES("IndexError", "If coordinates are out of bounds")
      )},
     {"fill", (PyCFunction)TL_fill, METH_VARARGS,
@@ -3309,7 +3351,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_SIG("(index: int)", "None"),
          MCRF_DESC("Print the glyph of a tile index in every cell, through the terminal, as fill_rect over the whole layer."),
          MCRF_ARGS_START
-         MCRF_ARG("index", "A glyph tile of the layer's texture")
+         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
          MCRF_RAISES("ValueError", "As for set()")
      )},
     {"fill_rect", (PyCFunction)TL_fill_rect, METH_VARARGS | METH_KEYWORDS,
@@ -3319,7 +3361,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("pos", "Top-left corner: (x, y) tuple, list or Vector")
          MCRF_ARG("size", "Dimensions: (width, height) tuple, list or Vector")
-         MCRF_ARG("index", "A glyph tile of the layer's texture")
+         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
          MCRF_RAISES("ValueError", "As for set()")
      )},
     {"apply_threshold", (PyCFunction)TL_apply<PyGridLayerAPI::TileLayer_apply_threshold_impl>, METH_VARARGS | METH_KEYWORDS,
@@ -3347,7 +3389,7 @@ static PyMethodDef TL_methods[] = {
      MCRF_METHOD(TerminalLayer, edit,
          MCRF_SIG("()", "context manager"),
          MCRF_DESC("Context manager yielding a READ-ONLY (height, width) int32 view of the tile indices on screen. The terminal owns the cells: write through write(), print() or set()."),
-         MCRF_NOTE("Asking the view for a writable buffer (e.g. numpy with write access) raises BufferError.")
+         MCRF_NOTE("Writing through the view fails: TypeError from a memoryview (cannot modify read-only memory), BufferError from a consumer that asks for a writable buffer (e.g. numpy with write access).")
      )},
     {NULL}
 };
@@ -3362,7 +3404,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"title", TL_get_title, NULL,
      MCRF_PROPERTY(title, "The window title the program set with OSC 0/2 (str, read-only). The emulator keeps at most 1024 bytes of it; an OSC sequence of about 4 KB or more, or a title that is not valid UTF-8, is ignored and the previous title stays."), NULL},
     {"cursor", TL_get_cursor, NULL,
-     MCRF_PROPERTY(cursor, "The cursor's cell (x, y), or None when it is not in the viewport (scrolled back) (tuple | None, read-only)."), NULL},
+     MCRF_PROPERTY(cursor, "The cursor's cell (x, y), or None while the cursor is scrolled out of view (tuple | None, read-only). Still a position while the program hides the cursor (cursor_visible False)."), NULL},
     {"cursor_style", TL_get_cursor_style, NULL,
      MCRF_PROPERTY(cursor_style, "The cursor shape the program asked for: 'block', 'bar', 'underline' or 'block_hollow' (str, read-only)."), NULL},
     {"cursor_visible", TL_get_cursor_visible, NULL,
@@ -3386,7 +3428,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
      MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
-     MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: the emulator trims history by memory page, so it can hold many more rows than this (scrollback=1 held about 2000 short rows); 0 keeps none. Very large values are bounded only by memory."), NULL},
+     MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: history is trimmed a memory page at a time, and a page is about 570 rows at 80 columns (more when narrower). The layer holds at most scrollback rows or one page, whichever is larger, and up to one page fewer just after a trim: the default 1000 holds between about 430 and 1000 rows at 80 columns. Ask for more than you need; 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
      MCRF_PROPERTY(scrollback_rows, "Rows of history currently held (int, read-only)."), NULL},
     {"chunk_repaints", TL_get_chunk_repaints, NULL,
@@ -3441,9 +3483,12 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "sheared), underline (single, double, curly, dotted, dashed; in the SGR 58 colour if set) / strike /\n"
         "overline are quads at the font's metrics, blink\n"
         "follows blink_interval on the engine clock. The cursor is drawn over the cached chunks.\n"
-        "Glyph coverage: code page 437 is the baseline; glyphs beyond it are extras. Test the ones your\n"
-        "program uses (Texture.missing / clipped) and ship a prebuilt texture if a font does not convert\n"
-        "cleanly; a codepoint the atlas lacks draws the box tile.\n"
+        "Glyph coverage: code page 437 is the baseline, meaning the engine rasterises those characters\n"
+        "correctly when the font has them; glyphs beyond it are extras. The bundled font\n"
+        "(mcrfpy.default_font) does not have all of code page 437: 42 characters are missing, among them\n"
+        "the card suits, the smiley faces and the triangles; use a font that has them if you need them.\n"
+        "Test the ones your program uses (Texture.missing / clipped) and ship a prebuilt texture if a font\n"
+        "does not convert cleanly; a codepoint the atlas lacks draws the box tile.\n"
         "Default-background cells are transparent unless background is set. Reverse video (DECSCNM) swaps\n"
         "the default colours only; cells with explicit colours keep them (as Ghostty draws it).\n\n"
         "Placed drawing (set, fill, fill_rect, apply_*, print(pos=), clear_line) saves and restores the\n"
