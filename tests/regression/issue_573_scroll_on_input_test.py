@@ -161,6 +161,41 @@ b = sent(t)
 test("kitty: release sends bytes", b != b"", repr(b))
 test("kitty: release does not snap", t.scroll_offset == 3, f"offset {t.scroll_offset}")
 
+# --- a swallowed press whose release never arrives does not wedge the mouse ------------------
+print("--- lost release ---")
+ANY = b"\x1b[?1003h\x1b[?1006h"
+t = scrolled(ANY)
+t.mouse((1, 1), B.LEFT, S.PRESSED)                 # swallowed; its release is lost
+test("lost: press swallowed", sent(t) == b"" and t.scroll_offset == 3)
+t.scroll_offset = 0
+t.mouse((1, 1), B.LEFT, S.PRESSED)                 # a new press of it at live: the release was lost
+b = sent(t)
+test("lost: new press of the same button at live is reported", b.startswith(b"\x1b[<0;") and b.endswith(b"M"), repr(b))
+t.mouse((2, 1), B.LEFT, S.RELEASED)
+b = sent(t)
+test("lost: its release is reported", b.startswith(b"\x1b[<0;") and b.endswith(b"m"), repr(b))
+t.mouse((3, 1))
+b = sent(t)
+test("lost: hover motion is reported again", b.startswith(b"\x1b[<35;"), repr(b))
+
+t = scrolled(ANY)
+t.mouse((1, 1), B.LEFT, S.PRESSED)                 # swallowed; release lost
+t.write(b"\x1bc" + ANY)                             # program resets and turns reporting back on
+test("reset: back at live", t.scroll_offset == 0, f"{t.scroll_offset}")
+t.mouse((3, 1))
+b = sent(t)
+test("reset: hover motion is reported", b.startswith(b"\x1b[<35;"), repr(b))
+
+t = scrolled(ANY)
+t.mouse((1, 1), B.LEFT, S.PRESSED)                 # swallowed; release lost
+t.write(b"\x1b[?1003l")                             # reporting off: the swallow is forgotten
+t.mouse((3, 1))                                     # (nothing is reported with reporting off)
+t.write(ANY)
+t.scroll_offset = 0
+t.mouse((3, 1))
+b = sent(t)
+test("reporting off clears swallow: later hover reported", b.startswith(b"\x1b[<35;"), repr(b))
+
 t = scrolled()
 t.key(K.A, S.PRESSED)
 test("bare printable key() sends nothing, no snap", t.scroll_offset == 3, f"{t.scroll_offset}")

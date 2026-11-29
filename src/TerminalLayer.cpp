@@ -130,6 +130,10 @@ struct TerminalLayer::Callbacks {
         self->held_ = held;
         self->needs_sync_ = true;
     }
+    static void reset(GhosttyTerminal, void* userdata) {
+        // A full reset (RIS) starts the program's mouse state over: no swallowed press survives it (#573).
+        static_cast<TerminalLayer*>(userdata)->swallowed_buttons_ = 0;
+    }
 };
 
 // =============================================================================
@@ -180,6 +184,9 @@ void TerminalLayer::createTerminal(int cols, int rows) {
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
                                 reinterpret_cast<const void*>(&Callbacks::renderHold)),
            "ghostty_terminal_set(RENDER_HOLD)");
+        ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_RESET,
+                                reinterpret_cast<const void*>(&Callbacks::reset)),
+           "ghostty_terminal_set(RESET)");
         // Two limits apply, whichever is reached first; lift the byte limit when lines are asked for.
         size_t max_bytes = scrollback_ == 0 ? 0 : SIZE_MAX;
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes),
@@ -833,10 +840,16 @@ bool TerminalLayer::mouseReportingOn() const {
 //    that button is released, even if the view has returned to live in between. While any
 //    button is swallowed, ALL motion is swallowed, including motion for another button that
 //    was pressed (and reported) before the scroll-back; that rare drag resumes after the release.
+//  - Q3: a release can be lost (the pointer left the window). A new press of a swallowed
+//    button ends its swallow, and the press is then decided afresh; all swallow state is
+//    dropped when mouse reporting is off and when the program fully resets the terminal (RIS).
 // A swallowed button is never added to mouse_buttons_down_. A wheel step is not a press.
 bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
     const bool has_button = !wheel && button > 0 && button < 32;
     const unsigned bit = has_button ? 1u << button : 0u;
+    const bool reporting = mouseReportingOn();
+    if (!reporting) swallowed_buttons_ = 0;                                       // Q3
+    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS) swallowed_buttons_ &= ~bit;   // Q3
     // Q2: the tail of an already swallowed press.
     if (swallowed_buttons_ != 0) {
         if (action == GHOSTTY_MOUSE_ACTION_MOTION) return true;
@@ -846,7 +859,7 @@ bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
         }
     }
     // Q1 + the press itself.
-    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS && scroll_on_input && mouseReportingOn() &&
+    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS && scroll_on_input && reporting &&
         scrollOffset() > 0) {
         swallowed_buttons_ |= bit;
         return true;
@@ -935,8 +948,8 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     size_t n = 0;
     ck(ghostty_mouse_encoder_encode(menc, mev, buf, sizeof buf, &n), "ghostty_mouse_encoder_encode");
     pending_output.append(reinterpret_cast<const char*>(buf), n);
-    // A button press that sent bytes snaps to live (#573); a wheel step is not a button press.
-    if (!wheel && action == GHOSTTY_MOUSE_ACTION_PRESS && n > 0) snapToLive();
+    // Mouse events never snap (#573): a press that would send bytes while scrolled back was
+    // swallowed above, so one that gets here is made at live or with reporting off.
 }
 
 void TerminalLayer::encodeFocus(bool gained) {
