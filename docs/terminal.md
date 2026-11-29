@@ -847,16 +847,22 @@ The other drawing calls:
 | `term.move(pos)` | moves the cursor |
 | `term.clear()` | resets attributes, erases the screen, cursor home |
 | `term.clear_line(y=None)` | erases one line; cursor and attributes kept |
-| `term.set(pos, index)`, `term[x, y] = index` | prints the glyph of a tile at a cell |
-| `term.fill(index)`, `term.fill_rect(pos, size, index)` | prints a glyph over the layer or a rectangle |
+| `term.set(pos, ch)`, `term[x, y] = ch` | writes one character at a cell |
+| `term.fill(ch)`, `term.fill_rect(pos, size, ch)` | writes one character over the layer or a rectangle |
 
 `move()`, `clear_line(y)` and `at()` raise `IndexError` for a cell outside the layer.
 
-`set`, `fill`, `fill_rect` and `layer[x, y] =` take **tile indices of the atlas**, not
-characters: `term.texture.index("#")`. A terminal cell can only show a glyph: unlike on a
-`TileLayer`, `-1` raises `ValueError`, and so do the white tile (1) and an index past the
-atlas. The box tile (0) is accepted. `index()` returns 0 for a character the atlas lacks, so
-a missing character draws the box tile whether you use `set()` or `print()`.
+`set`, `fill`, `fill_rect` and `layer[x, y] =` take **a one-character str**, `term.set(pos, "#")`,
+or a tile index of the atlas. A str is written exactly as `print(ch, pos=pos)` writes it: a
+character the atlas lacks draws the box tile, `screen_text()` and `selected_text()` return the
+character, and an atlas that has it shows it once swapped in. A wide character takes two cells
+and raises `ValueError` at the last column; a str that is not one character (use `print()` for
+text), a control character or a zero-width one raises `ValueError` too. A tile index writes the
+character of that glyph, in its face (a bold tile prints bold). A terminal cell holds a
+character, so unlike on a `TileLayer`, `-1` raises `ValueError`, and so do the white tile (1),
+an index past the atlas and the box tile (0), which stands for no particular character. So
+`term.set(pos, term.texture.index(ch))` works only for a character the atlas has (`index()`
+returns 0 for one it lacks); `term.set(pos, ch)` works for any.
 
 <!-- snippet: 514_terminal_hud region=hud -->
 ```python
@@ -1056,7 +1062,7 @@ The terminal system was built in these issues: #550 (TerminalLayer), #564 (keybo
 properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), #578
 (`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic),
 #595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
-accepts the box tile), #598 (no unreachable key error).
+takes a character), #598 (no unreachable key error).
 
 Open: #589 (text shaping), #590 (drag released outside the Grid), #591 (window-focus
 callback), #592 (clipboard), #593 (multi-character strs in `codepoints`), #594 (font change

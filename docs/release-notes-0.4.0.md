@@ -42,9 +42,10 @@ freeze. libghostty-vt is linked statically on Linux, Windows and the web, so not
   `selected_text()`, `on_select`, `clear_selection()` (#577).
 - **Drawing from game code** beside a program: `print(text, pos=...)`, `move`, `clear`,
   `clear_line`; placed drawing keeps the program's cursor, pen and saved cursor (#567).
-  `set`, `fill`, `fill_rect` and `layer[x, y] =` accept the box tile (0), drawing it as `print()`
-  does for a character the atlas lacks, so `term.set(pos, term.texture.index(ch))` works for any
-  `ch` (#597); `-1`, the white tile and an index past the atlas raise `ValueError`.
+  `set`, `fill`, `fill_rect` and `layer[x, y] =` take a one-character str as well as a tile
+  index: `term.set(pos, ch)` writes `ch` exactly as `print(ch, pos=pos)` does, so it draws the box
+  tile while the atlas lacks it and `screen_text()` returns it (#597). The box tile (0) stands for
+  no character and raises `ValueError`, as do `-1`, the white tile and an index past the atlas.
 - **Mouse**: `mouse(pos)` with no button is motion, reported with the button the layer saw pressed
   and not yet released, so a drag reaches a program in mode 1002 and mode 1003 reports the held
   button (#595). A button with `state=None` is a drag with that button held. A press or release

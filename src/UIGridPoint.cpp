@@ -205,15 +205,14 @@ int UIGridPoint::setattro(PyUIGridPointObject* self, PyObject* name, PyObject* v
         return 0;
     } else if (layer->type == GridLayerType::Tile) {
         auto tile_layer = std::static_pointer_cast<TileLayer>(layer);
+        // #550: a TerminalLayer's cells are written through its terminal (#597: a tile
+        // index or a one-character str, as TerminalLayer.set takes)
+        if (auto term = std::dynamic_pointer_cast<TerminalLayer>(layer)) {
+            return TerminalLayerAPI::set_cell(term, x, y, value) ? 0 : -1;
+        }
         if (!PyLong_Check(value)) {
             PyErr_SetString(PyExc_TypeError, "Tile layer values must be integers");
             return -1;
-        }
-        // #550: a TerminalLayer's cells are written through its terminal
-        if (auto term = std::dynamic_pointer_cast<TerminalLayer>(layer)) {
-            long long index = PyLong_AsLongLong(value);
-            if (index == -1 && PyErr_Occurred()) return -1;
-            return TerminalLayerAPI::set_cell(term, x, y, index) ? 0 : -1;
         }
         tile_layer->at(x, y) = PyLong_AsLong(value);
         tile_layer->markDirty(x, y);  // Mark only the affected chunk

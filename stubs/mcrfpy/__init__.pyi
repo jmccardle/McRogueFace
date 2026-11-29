@@ -1006,18 +1006,23 @@ class TerminalLayer(TileLayer):
     def resize(self, cols: int, rows: int) -> None:
         """Resize a detached layer; the screen and scrollback reflow. Raises RuntimeError if attached."""
         ...
-    # The cells belong to the terminal: these print a glyph tile of the layer's texture
-    # through it (term.texture.index("#")). Tile 0 (the box, what index() returns for a character
-    # the atlas lacks) draws the box, as print() does; -1, the white tile (1) and an index past the
-    # atlas raise ValueError.
-    def set(self, pos: Tuple[int, int], tile_index: int) -> None:
-        """Print the glyph of a tile index at a cell, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
+    # The cells belong to the terminal: these write one character through it, given as a
+    # one-character str (written exactly as print(ch, pos=...) writes it: it draws the box tile
+    # while the atlas lacks it, and screen_text() returns it) or as a glyph tile of the layer's
+    # texture (its character, in its face). Tile 0 (the box, which stands for no character), -1,
+    # the white tile (1), an index past the atlas, a str that is not one character, a control or
+    # zero-width character, and a wide character at the last column raise ValueError.
+    def set(self, pos: Tuple[int, int], tile_index: Union[int, str]) -> None:
+        """Write one character (a one-character str, or a glyph tile's) at a cell, through the terminal."""
         ...
-    def fill(self, tile_index: int) -> None:
-        """Print the glyph of a tile index in every cell, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
+    def fill(self, tile_index: Union[int, str]) -> None:
+        """Write one character (a one-character str, or a glyph tile's) in every cell, through the terminal."""
         ...
-    def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: int) -> None:
-        """Print the glyph of a tile index over a rectangle, through the terminal. 0 draws the box; -1, 1 and past the atlas raise ValueError."""
+    def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: Union[int, str]) -> None:
+        """Write one character (a one-character str, or a glyph tile's) over a rectangle, through the terminal."""
+        ...
+    def __setitem__(self, pos: Tuple[int, int], tile_index: Union[int, str]) -> None:
+        """layer[x, y] = value: as set((x, y), value)."""
         ...
     @overload
     def at(self, pos: Union[Tuple[int, int], 'Vector']) -> int: ...

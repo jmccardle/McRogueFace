@@ -1122,8 +1122,8 @@ submodule automation
   meth clear_line :: clear_line(y: int = None) -> None
   meth clear_selection :: clear_selection() -> None
   meth edit :: edit() -> context manager
-  meth fill :: fill(index: int) -> None
-  meth fill_rect :: fill_rect(pos: tuple, size: tuple, index: int) -> None
+  meth fill :: fill(index: int | str) -> None
+  meth fill_rect :: fill_rect(pos: tuple, size: tuple, index: int | str) -> None
   meth focus :: focus(gained: bool) -> None
   meth key :: key(key: Key, state: InputState = InputState.PRESSED, mods=None) -> None
   meth mouse :: mouse(pos, button: MouseButton = None, state: InputState = None, mods=None) -> None
@@ -1134,7 +1134,7 @@ submodule automation
   meth screen_text :: screen_text() -> str
   meth scroll :: scroll(rows: int) -> None
   meth selected_text :: selected_text() -> str | None
-  meth set :: set(pos, index: int) -> None
+  meth set :: set(pos, index: int | str) -> None
   meth text :: text(text: str) -> None
   meth write :: write(data: bytes | str) -> None
 [TileMapFile]
