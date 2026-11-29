@@ -3148,6 +3148,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("data", "Bytes from the program")
          MCRF_RAISES("RuntimeError", "The layer has no size yet (no grid_size= and not attached to a Grid)")
          MCRF_NOTE("An exception raised by on_output propagates out of write(). Delivery is at most once: the bytes handed to a callback that raises are not delivered again. on_output may call write() itself: its replies are delivered after the callback returns, in order.")
+         MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"key", (PyCFunction)TL_key, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, key,
@@ -3162,6 +3163,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The key has no terminal encoding, or a modifier name is unknown")
          MCRF_NOTE("The encoded bytes go to on_output. Called from on_key with mods=None, a character key with Alt held (or with the Kitty protocol reporting all keys) is sent once its text arrives, so it can carry that text (Alt+Shift+1 is ESC !): at the keystroke's text, its next key event, or the end of the frame's input.")
+         MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"text", (PyCFunction)TL_text, METH_O,
      MCRF_METHOD(TerminalLayer, text,
@@ -3184,6 +3186,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("mods", "As for key()")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite)")
+         MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"paste", (PyCFunction)TL_paste, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, paste,
@@ -3280,6 +3283,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_RAISES("RuntimeError", "The layer is attached to a Grid: detach it, resize, then attach it to a Grid of the new size")
          MCRF_RAISES("ValueError", "cols or rows is not positive, or above 8192")
          MCRF_NOTE("A program that enabled the in-band size report (mode 2048) is sent the new size through on_output before this returns; an exception from on_output propagates.")
+         MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"at", (PyCFunction)TL_at, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, at,
@@ -3476,7 +3480,8 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "    term = mcrfpy.TerminalLayer(grid_size=(80, 24))\n"
         "    grid = mcrfpy.Grid(grid_size=(80, 24), texture=term.texture, layers=[term])\n"
         "    term.print('HP 12/20', pos=(0, 23), fg='green')\n"
-        "    term.write(b'\\x1b[1mbold\\x1b[0m')"),
+        "    term.write(b'\\x1b[1mbold\\x1b[0m')\n"
+        MCRF_LINK("docs/terminal.md", "TerminalLayer guide")),
     .tp_traverse = TL_traverse,
     .tp_clear = TL_clear_refs,
     .tp_weaklistoffset = offsetof(PyTileLayerObject, weakreflist),

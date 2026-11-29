@@ -451,6 +451,7 @@ When developing features that must work in WebGL:
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
 | Text kerning | ✅ Full | ❌ Diverges | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
+| TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
 | Multi-window / free-threading / numpy | ⚠️ Planned | ❌ Desktop-only | n/a (#62 / #336 / #337) |
 
 ### Development Workflow
@@ -1082,6 +1083,10 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 - **Run full suite before commits**: `cd tests && python3 run_tests.py`
 
 ## Documentation Guidelines
+
+The terminal system (`TerminalLayer`, `Texture.from_font`) has a user guide, `docs/terminal.md`,
+built on snippets 510-515; its callbacks and the PTY recipe are gated by
+`tests/integration/terminal_guide_recipes_test.py` and `terminal_pty_test.py`.
 
 ### Documentation Macro System
 
