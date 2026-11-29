@@ -71,7 +71,7 @@ public:
     // Terminal input written by the layer itself (the helpers, set/fill/...). Applied now if the
     // program's stream is at ground, otherwise queued until it is (a write() that ends inside a
     // sequence must not have the layer's bytes spliced into it). `placed`: wrap it so it lands
-    // at absolute cells and leaves the program's state as it was (see placementWrap).
+    // at absolute cells and leaves the program's state as it was (see writePlaced).
     void submit(const std::string& body, bool placed);
     bool hasQueuedInput() const { return !queued_.empty(); }
 
@@ -156,7 +156,7 @@ private:
     void writeRaw(const uint8_t* data, size_t len);
     void writeRaw(const std::string& s) { writeRaw(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
     bool atGround() const;
-    std::string placementWrap(const std::string& body);
+    void writePlaced(const std::string& body);
     void applyQueued();
     void applyDefaultColours();
     void freeAll() noexcept;

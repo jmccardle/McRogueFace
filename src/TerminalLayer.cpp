@@ -354,22 +354,26 @@ void TerminalLayer::submit(const std::string& body, bool placed) {
         queued_.push_back({body, placed});
         return;
     }
-    writeRaw(placed ? placementWrap(body) : body);
+    if (placed) writePlaced(body); else writeRaw(body);
 }
 
 void TerminalLayer::applyQueued() {
     std::vector<Queued> q;
     q.swap(queued_);
-    for (const auto& e : q) writeRaw(e.placed ? placementWrap(e.body) : e.body);
+    for (const auto& e : q) {
+        if (e.placed) writePlaced(e.body); else writeRaw(e.body);
+    }
 }
 
-// Wrap layer input so that it lands at absolute cells in plain ASCII, never writes outside
-// the cells it targets and leaves the program's state as it was: the cursor, its pen,
-// protection, pending wrap, origin mode and the character sets are saved (DECSC) and restored
-// (DECRC); insert mode, autowrap (DECAWM) and the left/right margins (DECLRMM), which DECSC
-// does not save, are switched off and restored exactly; DECSCA is off for the placed cells.
-// Called at ground only.
-std::string TerminalLayer::placementWrap(const std::string& body) {
+// Write layer input so that it lands at absolute cells in plain ASCII, never writes outside
+// the cells it targets and leaves the program's state as it was (#567). The cursor, its pen,
+// protection, pending wrap, origin mode, the character sets, the open OSC 8 hyperlink, the
+// character REP repeats and the program's own saved cursor (the DECSC/DECRC slot) are saved and
+// restored out of band (ghostty_terminal_cursor_state_*), so no sequence the program uses is
+// involved. Insert mode, autowrap (DECAWM) and the left/right margins (DECLRMM), which that
+// state does not hold, are switched off and restored exactly; DECSCA is off and no hyperlink is
+// open for the placed cells. Called at ground only.
+void TerminalLayer::writePlaced(const std::string& body) {
     const bool origin = modeEnabled(6, false);
     const bool insert = modeEnabled(4, true);
     const bool autowrap = modeEnabled(7, false);
@@ -389,19 +393,33 @@ std::string TerminalLayer::placementWrap(const std::string& body) {
         margins = m[1].str();
         pending_output.resize(before);
     }
-    std::string pre = "\x1b" "7";
+    std::string pre;
     if (origin) pre += "\x1b[?6l";
     if (insert) pre += "\x1b[4l";
     if (autowrap) pre += "\x1b[?7l";
     if (lr_margins) pre += "\x1b[?69l";
     pre += "\x1b[0\"q";
     pre += "\x1b(B\x0f";
+    pre += "\x1b]8;;\x1b\\";   // close an open hyperlink: placed cells are not part of it
     std::string post;
-    if (lr_margins) post += "\x1b[?69h\x1b[" + margins + "s";   // DECSLRM homes; DECRC moves back
+    if (lr_margins) post += "\x1b[?69h\x1b[" + margins + "s";   // DECSLRM homes; the restore moves back
     if (insert) post += "\x1b[4h";
     if (autowrap) post += "\x1b[?7h";
-    post += "\x1b" "8";
-    return pre + body + post;
+
+    GhosttyTerminalCursorState saved = nullptr;
+    ck(ghostty_terminal_cursor_state_save(term_, &saved), "ghostty_terminal_cursor_state_save");
+    struct Release {
+        GhosttyTerminalCursorState s;
+        ~Release() { ghostty_terminal_cursor_state_free(s); }
+    } release{saved};
+    try {
+        writeRaw(pre + body + post);
+    } catch (...) {
+        ghostty_terminal_cursor_state_restore(term_, saved);   // the write's error is the one reported
+        throw;
+    }
+    // Origin mode is restored here, after the post sequences (setting DECOM would home the cursor).
+    ck(ghostty_terminal_cursor_state_restore(term_, saved), "ghostty_terminal_cursor_state_restore");
 }
 
 void TerminalLayer::writeRaw(const uint8_t* data, size_t len) {
@@ -2968,10 +2986,10 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "Default-background cells are transparent unless background is set. Reverse video (DECSCNM) swaps\n"
         "the default colours only; cells with explicit colours keep them (as Ghostty draws it).\n\n"
         "Placed drawing (set, fill, fill_rect, apply_*, print(pos=), clear_line) saves and restores the\n"
-        "cursor, pen, protection, charsets, origin, insert, autowrap and left/right margins, and never\n"
-        "wraps or scrolls. Known limits, from what the emulator's API exposes: it uses DECSC/DECRC, so\n"
-        "the program's own saved cursor (ESC 7) is replaced by the placement's; REP after a placement\n"
-        "repeats the placed character; placed cells take an open OSC 8 hyperlink. While a synchronized-\n"
+        "cursor, pen, protection, charsets, origin, insert, autowrap, left/right margins, the open OSC 8\n"
+        "hyperlink (placed cells are not linked), the character REP repeats and the program's own saved\n"
+        "cursor (ESC 7 / CSI s), without any sequence the program uses, and never wraps or scrolls.\n"
+        "While a synchronized-\n"
         "output hold (mode 2026) lasts, reads (at, screen_text, cursor, edit, GridPoint) show the held\n"
         "frame, what is on screen, until it ends (by the program, or after 1 s of engine time).\n"
         "The layer's own input (helpers, set, fill, ...) never splits a program sequence: if the\n"
