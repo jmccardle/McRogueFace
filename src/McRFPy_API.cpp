@@ -1784,53 +1784,42 @@ PyStatus McRFPy_API::init_python_with_config(const McRogueFaceConfig& config)
     // Construct Python argv from config (replaces deprecated PySys_SetArgvEx)
     // Python convention:
     //   - Script mode: argv[0] = script_path, argv[1:] = script_args
-    //   - -c mode: argv[0] = "-c"
+    //   - -c mode: argv[0] = "-c", argv[1:] = script_args
     //   - -m mode: argv[0] = module_name, argv[1:] = script_args
     //   - Interactive only: argv[0] = ""
-    std::vector<std::wstring> argv_storage;
+    // #603: the arguments are the bytes the process was given. CPython decodes them
+    // (PyConfig_SetBytesArgv -> Py_DecodeLocale; UTF-8 mode is in force from the
+    // preconfig above, undecodable bytes become lone surrogates by surrogateescape),
+    // exactly as python3 does. Widening them byte by byte here made every non-ASCII
+    // byte an invalid wchar_t, and Py_InitializeFromConfig failed half way through.
+    std::vector<std::string> argv_storage;
 
     if (!config.script_path.empty()) {
-        // Script execution: argv[0] = script path
-        argv_storage.push_back(config.script_path.wstring());
-        for (const auto& arg : config.script_args) {
-            std::wstring warg(arg.begin(), arg.end());
-            argv_storage.push_back(warg);
-        }
+        argv_storage.push_back(config.script_path.string());
     } else if (!config.python_command.empty()) {
-        // -c command: argv[0] = "-c"
-        argv_storage.push_back(L"-c");
+        argv_storage.push_back("-c");
     } else if (!config.python_module.empty()) {
-        // -m module: argv[0] = module name
-        std::wstring wmodule(config.python_module.begin(), config.python_module.end());
-        argv_storage.push_back(wmodule);
-        for (const auto& arg : config.script_args) {
-            std::wstring warg(arg.begin(), arg.end());
-            argv_storage.push_back(warg);
-        }
+        argv_storage.push_back(config.python_module);
     } else if (!config.exec_scripts.empty()) {
         // --exec mode: argv[0] = last exec script path so sys.argv[0] matches the running
         // script, mirroring normal Python script-mode behavior. Any script_args populated
         // via the `--` passthrough marker (see CommandLineParser) become argv[1:] so
         // fuzzers/libFuzzer can receive their flags through atheris.Setup(sys.argv, ...).
-        argv_storage.push_back(config.exec_scripts.back().wstring());
-        for (const auto& arg : config.script_args) {
-            std::wstring warg(arg.begin(), arg.end());
-            argv_storage.push_back(warg);
-        }
+        argv_storage.push_back(config.exec_scripts.back().string());
     } else {
         // Interactive mode or no script: argv[0] = ""
-        argv_storage.push_back(L"");
+        argv_storage.push_back("");
+    }
+    argv_storage.insert(argv_storage.end(), config.script_args.begin(), config.script_args.end());
+
+    std::vector<char*> argv_ptrs;
+    for (auto& s : argv_storage) {
+        argv_ptrs.push_back(const_cast<char*>(s.c_str()));
     }
 
-    // Build wchar_t* array for PyConfig
-    std::vector<wchar_t*> argv_ptrs;
-    for (auto& ws : argv_storage) {
-        argv_ptrs.push_back(const_cast<wchar_t*>(ws.c_str()));
-    }
-
-    status = PyConfig_SetWideStringList(&pyconfig, &pyconfig.argv,
-                                         argv_ptrs.size(), argv_ptrs.data());
+    status = PyConfig_SetBytesArgv(&pyconfig, (Py_ssize_t)argv_ptrs.size(), argv_ptrs.data());
     if (PyStatus_Exception(status)) {
+        PyConfig_Clear(&pyconfig);
         return status;
     }
 
@@ -1940,7 +1929,10 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
     if (!Py_IsInitialized()) {
         PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
         // use full path version of argv[0] from OS to init python
-        init_python(narrow_string(executable_filename()).c_str(), config);
+        PyStatus status = init_python(narrow_string(executable_filename()).c_str(), config);
+        if (PyStatus_Exception(status)) {
+            Py_ExitStatusException(status);  // #603: never run on a half-initialised interpreter
+        }
     }
 
     //texture.loadFromFile("./assets/kenney_tinydungeon.png");

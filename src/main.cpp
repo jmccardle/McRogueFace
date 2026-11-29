@@ -66,8 +66,14 @@ int run_python_interpreter(const McRogueFaceConfig& config)
     // Create a game engine with the requested configuration
     GameEngine* engine = new GameEngine(config);
 
-    // Initialize Python with configuration (argv is constructed from config)
-    McRFPy_API::init_python_with_config(config);
+    // Initialize Python with configuration (argv is constructed from config).
+    // #603: a failed startup ends the process here, status 1 with CPython's message, as
+    // python3 does. Carrying on ran the engine on a half-initialised interpreter: the
+    // script form then hung in the frame loop, --exec aborted, others segfaulted.
+    PyStatus init_status = McRFPy_API::init_python_with_config(config);
+    if (PyStatus_Exception(init_status)) {
+        Py_ExitStatusException(init_status);
+    }
 
     // Import mcrfpy module and store reference
     McRFPy_API::mcrf_module = PyImport_ImportModule("mcrfpy");

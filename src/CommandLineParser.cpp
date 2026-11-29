@@ -53,6 +53,12 @@ CommandLineParser::ParseResult CommandLineParser::parse(McRogueFaceConfig& confi
             }
             config.python_command = argv[current_arg];
             current_arg++;
+            // -c terminates the option list, as in python3 (#603): everything after the
+            // command is sys.argv[1:], even when it looks like an option.
+            while (current_arg < argc) {
+                config.script_args.push_back(argv[current_arg]);
+                current_arg++;
+            }
             continue;
         }
         
