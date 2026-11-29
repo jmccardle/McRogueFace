@@ -50,7 +50,8 @@ def run_demo(runtime):
     adjacency = bsp.adjacency
     connected = set()
 
-    corridor_map = mcrfpy.HeightMap((GRID_WIDTH, GRID_HEIGHT), fill=0.0)
+    # Start high: dig_bezier lowers cells to the corridor floor (0.0) along each curve
+    corridor_map = mcrfpy.HeightMap((GRID_WIDTH, GRID_HEIGHT), fill=1.0)
 
     for leaf_idx in range(len(bsp)):
         leaf = bsp.get_leaf(leaf_idx)

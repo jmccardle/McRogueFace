@@ -111,24 +111,28 @@ def run_demo(runtime):
     terrain.rain_erosion(drops=1500, erosion=0.1, sedimentation=0.03, seed=42)
     terrain.normalize(0.0, 1.0)
 
-    # Step 7: Add lava rivers from craters
-    lava.dig_bezier(
+    # Step 7: Add lava rivers from craters. dig_bezier lowers cells to a floor height, so
+    # carve the rivers into a map that starts at 1.0, invert it (river cells become
+    # 1 - floor, everything else 0) and keep the hotter of the two maps.
+    rivers = mcrfpy.HeightMap((GRID_WIDTH, GRID_HEIGHT), fill=1.0)
+    rivers.dig_bezier(
         points=((GRID_WIDTH // 2, GRID_HEIGHT // 2 + 5),
                 (GRID_WIDTH // 2 - 5, GRID_HEIGHT // 2 + 15),
                 (GRID_WIDTH // 3, GRID_HEIGHT - 10),
                 (10, GRID_HEIGHT - 5)),
         start_radius=2, end_radius=3,
-        start_height=0.9, end_height=0.7
+        start_height=0.1, end_height=0.3
     )
 
-    lava.dig_bezier(
+    rivers.dig_bezier(
         points=((GRID_WIDTH // 2 + 3, GRID_HEIGHT // 2 + 3),
                 (GRID_WIDTH // 2 + 15, GRID_HEIGHT // 2 + 8),
                 (GRID_WIDTH - 15, GRID_HEIGHT // 2 + 5),
                 (GRID_WIDTH - 5, GRID_HEIGHT // 2 + 10)),
         start_radius=1.5, end_radius=2.5,
-        start_height=0.85, end_height=0.65
+        start_height=0.15, end_height=0.35
     )
+    lava.max(rivers.inverse())
 
     # Step 8: Render
     for y in range(GRID_HEIGHT):

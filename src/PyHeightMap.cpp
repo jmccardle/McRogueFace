@@ -347,13 +347,13 @@ PyMethodDef PyHeightMap::methods[] = {
     {"dig_hill", (PyCFunction)PyHeightMap::dig_hill, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, dig_hill,
          MCRF_SIG("(center, radius: float, target_height: float)", "HeightMap"),
-         MCRF_DESC("Construct a pit or crater with the specified center height."),
+         MCRF_DESC("Dig a flat-bottomed pit: every cell closer than radius to center that is above target_height is lowered to target_height."),
          MCRF_ARGS_START
          MCRF_ARG("center", "Center position as (x, y) tuple, list, or Vector")
-         MCRF_ARG("radius", "Radius of the crater in cells")
-         MCRF_ARG("target_height", "Height at the center of the pit")
+         MCRF_ARG("radius", "Radius of the pit in cells")
+         MCRF_ARG("target_height", "Floor height of the pit (an absolute height, any sign)")
          MCRF_RETURNS("HeightMap: self, for method chaining")
-         MCRF_NOTE("Only lowers cells; cells below target_height are unchanged")
+         MCRF_NOTE("Only lowers cells: a cell already at or below target_height is unchanged, never raised. To raise terrain, use add_hill.")
      )},
     {"add_voronoi", (PyCFunction)PyHeightMap::add_voronoi, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, add_voronoi,
@@ -389,15 +389,15 @@ PyMethodDef PyHeightMap::methods[] = {
     {"dig_bezier", (PyCFunction)PyHeightMap::dig_bezier, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, dig_bezier,
          MCRF_SIG("(points: tuple, start_radius: float, end_radius: float, start_height: float, end_height: float)", "HeightMap"),
-         MCRF_DESC("Construct a canal along a cubic Bezier curve with specified heights."),
+         MCRF_DESC("Dig a flat-bottomed channel along a cubic Bezier curve. Along the curve the radius and floor height run linearly from start_* to end_*; every cell within the radius that is above the floor height is lowered to it."),
          MCRF_ARGS_START
          MCRF_ARG("points", "Four control points as ((x0,y0), (x1,y1), (x2,y2), (x3,y3))")
-         MCRF_ARG("start_radius", "Radius at start of path")
-         MCRF_ARG("end_radius", "Radius at end of path")
-         MCRF_ARG("start_height", "Target height at start of path")
-         MCRF_ARG("end_height", "Target height at end of path")
+         MCRF_ARG("start_radius", "Channel radius at the start of the path")
+         MCRF_ARG("end_radius", "Channel radius at the end of the path")
+         MCRF_ARG("start_height", "Channel floor height at the start of the path (an absolute height, any sign)")
+         MCRF_ARG("end_height", "Channel floor height at the end of the path")
          MCRF_RETURNS("HeightMap: self, for method chaining")
-         MCRF_NOTE("Only lowers cells; cells below target height are unchanged")
+         MCRF_NOTE("Only lowers cells: a cell already at or below the floor is unchanged, never raised. Where the channel overlaps itself the lower floor wins.")
      )},
     {"smooth", (PyCFunction)PyHeightMap::smooth, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, smooth,
@@ -1419,6 +1419,30 @@ PyObject* PyHeightMap::add_hill(PyHeightMapObject* self, PyObject* args, PyObjec
     return (PyObject*)self;
 }
 
+// Lower every cell strictly within `radius` of (hx, hy) that is above `floor` to `floor` (#553).
+// libtcod's TCOD_heightmap_dig_hill takes a signed hill amplitude instead (a positive one RAISES
+// cells to a paraboloid, a negative one lowers them to a paraboloid that reaches 0 at the rim),
+// so dig_hill / dig_bezier do not call it: their heights are absolute floor heights. The cell
+// range uses the same casts as libtcod, which checkHill / dig_bezier keep within int range.
+static void digFlat(TCOD_heightmap_t* hm, float hx, float hy, float radius, float floor)
+{
+    if (!(radius > 0.0f)) return;
+    const float r2 = radius * radius;
+    const int minx = std::max((int)(hx - radius), 0);
+    const int miny = std::max((int)(hy - radius), 0);
+    const int maxx = (int)std::min(ceilf(hx + radius), (float)hm->w);
+    const int maxy = (int)std::min(ceilf(hy + radius), (float)hm->h);
+    for (int y = miny; y < maxy; y++) {
+        for (int x = minx; x < maxx; x++) {
+            const float dx = x - hx, dy = y - hy;
+            if (dx * dx + dy * dy < r2) {
+                float& v = hm->values[x + y * hm->w];
+                if (v > floor) v = floor;
+            }
+        }
+    }
+}
+
 // Method: dig_hill(center, radius, target_height) -> HeightMap
 PyObject* PyHeightMap::dig_hill(PyHeightMapObject* self, PyObject* args, PyObject* kwds)
 {
@@ -1451,7 +1475,7 @@ PyObject* PyHeightMap::dig_hill(PyHeightMapObject* self, PyObject* args, PyObjec
         }
     }
 
-    TCOD_heightmap_dig_hill(self->heightmap, cx, cy, radius, target_height);
+    digFlat(self->heightmap, cx, cy, (float)radius, (float)target_height);
 
     Py_INCREF(self);
     return (PyObject*)self;
@@ -1685,7 +1709,23 @@ PyObject* PyHeightMap::dig_bezier(PyHeightMapObject* self, PyObject* args, PyObj
         }
     }
 
-    TCOD_heightmap_dig_bezier(self->heightmap, px, py, start_radius, start_height, end_radius, end_height);
+    // Sample the curve as libtcod's dig_bezier does (1001 steps, integer positions, a new disc
+    // only when the position changes), but dig each disc with digFlat (#553). Unlike libtcod,
+    // the start point is dug too.
+    int x_from = 0, y_from = 0;
+    for (int i = 0; i <= 1000; ++i) {
+        const float t = i / 1000.f;
+        const float it = 1.0f - t;
+        const int x_to = (int)(px[0] * it * it * it + 3 * px[1] * t * it * it + 3 * px[2] * t * t * it + px[3] * t * t * t);
+        const int y_to = (int)(py[0] * it * it * it + 3 * py[1] * t * it * it + 3 * py[2] * t * t * it + py[3] * t * t * t);
+        if (i == 0 || x_to != x_from || y_to != y_from) {
+            const float radius = (float)(start_radius + (end_radius - start_radius) * t);
+            const float floor = (float)(start_height + (end_height - start_height) * t);
+            digFlat(self->heightmap, (float)x_to, (float)y_to, radius, floor);
+            x_from = x_to;
+            y_from = y_to;
+        }
+    }
 
     Py_INCREF(self);
     return (PyObject*)self;
