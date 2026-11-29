@@ -24,7 +24,9 @@ def transform_doc_links(docstring, format='html', base_url=''):
     if not docstring:
         return docstring
 
-    link_pattern = r'See also: ([^(]+) \(([^)]+)\)'
+    # The reference is the last parenthesised group on the line, so link text
+    # may hold parentheses of its own: "Bulk-edit convention (#328) (docs/x.md)".
+    link_pattern = r'See also: (.+) \(([^()\s]+)\)'
 
     def replace_link(match):
         text, ref = match.group(1).strip(), match.group(2).strip()
@@ -43,8 +45,10 @@ def transform_doc_links(docstring, format='html', base_url=''):
             return f'<p class="see-also">See also: <a href="{href}">{text_escaped}</a></p>'
 
         elif format == 'markdown':
-            # Markdown link
-            return f'\n**See also:** [{text}]({ref})'
+            # Markdown link. The generated Markdown is written into docs/, so a
+            # docs/foo.md reference is foo.md relative to it.
+            href = ref[len('docs/'):] if ref.startswith('docs/') else ref
+            return f'\n**See also:** [{text}]({href})'
 
         else:  # 'python' or default
             # Keep as plain text for Python docstrings
@@ -134,10 +138,17 @@ def parse_docstring(docstring):
             current_section = "example"
             continue
         elif line_lower.startswith("note:"):
-            # Notes go into description
+            # Notes go into description, and so does the text under them
+            # (it used to land in whatever section came before, e.g. Raises).
+            current_section = "description"
             if description_lines:
                 description_lines.append("")
             description_lines.append(line)
+            continue
+        elif line_lower.startswith("see also:"):
+            # MCRF_LINK lines go into description, where transform_doc_links
+            # turns them into links, whatever section they follow.
+            description_lines.append(line.strip())
             continue
 
         # Skip blank lines unless we're in example section
@@ -477,7 +488,7 @@ def generate_html_docs():
             html_content += f"            <p><em>Inherits from: {', '.join(class_info['bases'])}</em></p>\n"
         
         if class_info['doc']:
-            html_content += f"            <p>{html.escape(class_info['doc'])}</p>\n"
+            html_content += f"            <p>{transform_doc_links(class_info['doc'], format='html')}</p>\n"
         
         # Properties
         if class_info['properties']:
@@ -486,7 +497,7 @@ def generate_html_docs():
                 readonly = " (read-only)" if prop_info['readonly'] else ""
                 html_content += f"                <li><span class='property-name'>{prop_name}</span>{readonly}"
                 if prop_info['doc']:
-                    html_content += f": {html.escape(prop_info['doc'])}"
+                    html_content += f": {transform_doc_links(prop_info['doc'], format='html')}"
                 html_content += "</li>\n"
             html_content += "            </ul>\n"
         
@@ -622,7 +633,7 @@ def generate_markdown_docs():
             md_content += f"*Inherits from: {', '.join(class_info['bases'])}*\n\n"
         
         if class_info['doc']:
-            md_content += f"{class_info['doc']}\n\n"
+            md_content += f"{transform_doc_links(class_info['doc'], format='markdown')}\n\n"
         
         # Properties
         if class_info['properties']:
@@ -631,7 +642,7 @@ def generate_markdown_docs():
                 readonly = " *(read-only)*" if prop_info['readonly'] else ""
                 md_content += f"- `{prop_name}`{readonly}"
                 if prop_info['doc']:
-                    md_content += f": {prop_info['doc']}"
+                    md_content += f": {transform_doc_links(prop_info['doc'], format='markdown')}"
                 md_content += "\n"
             md_content += "\n"
         

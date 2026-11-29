@@ -305,12 +305,16 @@ class Texture:
     strikethrough_thickness: Optional[int]  # Read-only
 
 class Font:
-    """SFML Font Object for text rendering."""
+    """A font resource for rendering text in Caption elements."""
 
     def __init__(self, filename: str) -> None: ...
 
-    filename: str
-    family: str
+    family: str   # Read-only: family name from the font's metadata
+    source: str   # Read-only: the path used to load this font
+
+    def metrics(self, size: int) -> Tuple[float, float, float]:
+        """(ascent, descent, line_height) in px at a pixel size, as a Caption of that font_size lays it out."""
+        ...
 
 class SoundBuffer:
     """In-memory audio buffer for procedural audio generation and DSP effects.
@@ -915,11 +919,14 @@ class TileLayer:
         ...
 
     def set(self, pos: Tuple[int, int], tile_index: int) -> None:
-        """Set tile index at a specific cell. Use -1 for transparent."""
+        """Set tile index at a specific cell. Use -1 for transparent (not on a TerminalLayer: there -1 raises ValueError)."""
         ...
 
-    def get(self, pos: Tuple[int, int]) -> int:
-        """Get tile index at a specific cell."""
+    @overload
+    def at(self, pos: Union[Tuple[int, int], 'Vector']) -> int: ...
+    @overload
+    def at(self, x: int, y: int) -> int:
+        """Tile index at a cell, or -1 if no tile is set."""
         ...
 
 class TerminalLayer(TileLayer):
@@ -929,6 +936,7 @@ class TerminalLayer(TileLayer):
     set/fill/fill_rect/layer[x, y] = i/apply_* print the tile's glyph; edit() is read-only.
     Size: set by grid_size= at construction, or by the first Grid a 0x0 layer is attached to.
     An attached layer is never resized; detach it, resize(cols, rows), then attach.
+    See docs/terminal.md (the TerminalLayer guide).
     """
 
     def __init__(self, name: Optional[str] = None, z_index: int = -1,
@@ -986,7 +994,26 @@ class TerminalLayer(TileLayer):
     def resize(self, cols: int, rows: int) -> None:
         """Resize a detached layer; the screen and scrollback reflow. Raises RuntimeError if attached."""
         ...
-    def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: int) -> None: ...
+    # The cells belong to the terminal: these print a glyph tile of the layer's texture
+    # through it (term.texture.index("#")), and -1 or any non-glyph tile raises ValueError.
+    def set(self, pos: Tuple[int, int], tile_index: int) -> None:
+        """Print the glyph of a tile index at a cell, through the terminal. -1 raises ValueError."""
+        ...
+    def fill(self, tile_index: int) -> None:
+        """Print the glyph of a tile index in every cell, through the terminal. -1 raises ValueError."""
+        ...
+    def fill_rect(self, pos: Tuple[int, int], size: Tuple[int, int], index: int) -> None:
+        """Print the glyph of a tile index over a rectangle, through the terminal. -1 raises ValueError."""
+        ...
+    @overload
+    def at(self, pos: Union[Tuple[int, int], 'Vector']) -> int: ...
+    @overload
+    def at(self, x: int, y: int) -> int:
+        """The tile index a cell shows; the right half of a wide glyph is index + 1; -1 for a cell with no text."""
+        ...
+    def edit(self) -> Any:
+        """Context manager yielding a READ-ONLY (height, width) int32 view of the tiles on screen; a writable buffer request raises BufferError."""
+        ...
 
 class FOV:
     """Field of view algorithm enum.
