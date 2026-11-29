@@ -11,6 +11,7 @@
 #include <vector>   // For BSP node collection
 #include <algorithm>  // For std::min
 #include <cfloat>     // For FLT_MAX
+#include <cmath>      // For std::isfinite
 
 // =============================================================================
 // Region Parameter System - standardized handling of pos, source_pos, size
@@ -409,20 +410,31 @@ PyMethodDef PyHeightMap::methods[] = {
     // Convolution methods (libtcod 2.2.2+)
     {"sparse_kernel", (PyCFunction)PyHeightMap::sparse_kernel, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, sparse_kernel,
-         MCRF_SIG("(weights: dict[tuple[int, int], float])", "HeightMap"),
+         MCRF_SIG("(weights: dict[tuple[int, int], float], *, normalize: bool = True)", "HeightMap"),
          MCRF_DESC("Apply sparse convolution kernel, returning a NEW HeightMap with results."),
          MCRF_ARGS_START
          MCRF_ARG("weights", "Dict mapping (dx, dy) offsets to weight values")
+         MCRF_ARG("normalize", "Divide each cell by the sum of its in-bounds weights (default True). "
+                  "False applies the weights as given; out-of-bounds neighbours contribute 0")
          MCRF_RETURNS("HeightMap: new heightmap with convolution result")
+         MCRF_RAISES("ValueError", "normalize is True and a cell's in-bounds weights sum to zero "
+                     "(e.g. an edge-detect kernel); pass normalize=False")
+         MCRF_RAISES("OverflowError", "A result value is not finite")
      )},
     {"sparse_kernel_from", (PyCFunction)PyHeightMap::sparse_kernel_from, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(HeightMap, sparse_kernel_from,
-         MCRF_SIG("(source: HeightMap, weights: dict[tuple[int, int], float])", "None"),
-         MCRF_DESC("Apply sparse convolution from source heightmap into self (for reusing destination buffers)."),
+         MCRF_SIG("(source: HeightMap, weights: dict[tuple[int, int], float], *, normalize: bool = True)", "None"),
+         MCRF_DESC("Apply sparse convolution from source heightmap into self (for reusing destination buffers). "
+                   "On error self is left unchanged."),
          MCRF_ARGS_START
          MCRF_ARG("source", "Source HeightMap to convolve from")
          MCRF_ARG("weights", "Dict mapping (dx, dy) offsets to weight values")
+         MCRF_ARG("normalize", "Divide each cell by the sum of its in-bounds weights (default True). "
+                  "False applies the weights as given; out-of-bounds neighbours contribute 0")
          MCRF_RETURNS("None")
+         MCRF_RAISES("ValueError", "normalize is True and a cell's in-bounds weights sum to zero "
+                     "(e.g. an edge-detect kernel); pass normalize=False")
+         MCRF_RAISES("OverflowError", "A result value is not finite")
      )},
     // NOTE: kernel3 and kernel3_from removed - TCOD_heightmap_convolve3x3 was removed from libtcod.
     // Use sparse_kernel/sparse_kernel_from with a 3x3 dict instead.
@@ -1772,16 +1784,68 @@ static Py_ssize_t ParseWeightsDict(PyObject* weights_dict,
     return kernel_size;
 }
 
+// #561: sparse convolution of src into dst, all-or-nothing. Mirrors
+// TCOD_heightmap_kernel_transform_out (same loop order and float accumulation), except that:
+//   * normalize=false applies the weights as given (out-of-bounds neighbours contribute 0);
+//   * normalize=true divides by the in-bounds weight sum, and a zero sum at any cell is a
+//     ValueError (libtcod wrote inf/nan) -- the edge-detect kernel sums to 0 by design;
+//   * a non-finite result (overflow) is an OverflowError, never written.
+// The result is built in a scratch buffer and copied into dst only when every cell is finite,
+// so a failure leaves dst untouched, and src == dst is safe. Runs no Python code.
+// Returns false with an exception set on failure.
+static bool ApplySparseKernel(const TCOD_heightmap_t* src, TCOD_heightmap_t* dst,
+                              const std::vector<int>& dx, const std::vector<int>& dy,
+                              const std::vector<float>& weight, bool normalize)
+{
+    const int w = src->w, h = src->h;
+    const size_t kernel_size = weight.size();
+    std::vector<float> out(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            float val = 0.0f;
+            float total_weight = 0.0f;
+            for (size_t i = 0; i < kernel_size; i++) {
+                const int nx = x + dx[i];
+                const int ny = y + dy[i];
+                if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    val += weight[i] * src->values[nx + ny * w];
+                    total_weight += weight[i];
+                }
+            }
+            if (normalize) {
+                if (total_weight == 0.0f) {
+                    PyErr_Format(PyExc_ValueError,
+                                 "kernel weights in bounds at cell (%d, %d) sum to zero, so they cannot be "
+                                 "normalized; pass normalize=False to apply the weights as given "
+                                 "(e.g. for an edge-detect kernel)", x, y);
+                    return false;
+                }
+                val /= total_weight;
+            }
+            if (!std::isfinite(val)) {
+                PyErr_Format(PyExc_OverflowError,
+                             "sparse kernel result at cell (%d, %d) is not finite", x, y);
+                return false;
+            }
+            out[static_cast<size_t>(x) + static_cast<size_t>(y) * static_cast<size_t>(w)] = val;
+        }
+    }
+    std::copy(out.begin(), out.end(), dst->values);
+    return true;
+}
+
 // sparse_kernel_from - apply sparse convolution from source into self
 PyObject* PyHeightMap::sparse_kernel_from(PyHeightMapObject* self, PyObject* args, PyObject* kwds)
 {
     PyObject* source_obj = nullptr;
     PyObject* weights_dict = nullptr;
 
-    static const char* kwlist[] = {"source", "weights", nullptr};
+    int normalize = 1;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", const_cast<char**>(kwlist),
-                                     &source_obj, &weights_dict)) {
+    static const char* kwlist[] = {"source", "weights", "normalize", nullptr};
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$p", const_cast<char**>(kwlist),
+                                     &source_obj, &weights_dict, &normalize)) {
         return nullptr;
     }
 
@@ -1808,12 +1872,9 @@ PyObject* PyHeightMap::sparse_kernel_from(PyHeightMapObject* self, PyObject* arg
         return nullptr;
     }
 
-    // Apply the kernel transform
-    // NOTE: mask parameter added in libtcod feature/heightmap-convolution, pass nullptr for now
-    TCOD_heightmap_kernel_transform_out(source->heightmap, self->heightmap,
-                                        static_cast<int>(kernel_size),
-                                        dx.data(), dy.data(), weight.data(),
-                                        nullptr);
+    if (!ApplySparseKernel(source->heightmap, self->heightmap, dx, dy, weight, normalize != 0)) {
+        return nullptr;
+    }
 
     Py_RETURN_NONE;
 }
@@ -1823,10 +1884,12 @@ PyObject* PyHeightMap::sparse_kernel(PyHeightMapObject* self, PyObject* args, Py
 {
     PyObject* weights_dict = nullptr;
 
-    static const char* kwlist[] = {"weights", nullptr};
+    int normalize = 1;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(kwlist),
-                                     &weights_dict)) {
+    static const char* kwlist[] = {"weights", "normalize", nullptr};
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$p", const_cast<char**>(kwlist),
+                                     &weights_dict, &normalize)) {
         return nullptr;
     }
 
@@ -1858,12 +1921,10 @@ PyObject* PyHeightMap::sparse_kernel(PyHeightMapObject* self, PyObject* args, Py
         return nullptr;
     }
 
-    // Apply the kernel transform
-    // NOTE: mask parameter added in libtcod feature/heightmap-convolution, pass nullptr for now
-    TCOD_heightmap_kernel_transform_out(self->heightmap, result->heightmap,
-                                        static_cast<int>(kernel_size),
-                                        dx.data(), dy.data(), weight.data(),
-                                        nullptr);
+    if (!ApplySparseKernel(self->heightmap, result->heightmap, dx, dy, weight, normalize != 0)) {
+        Py_DECREF(result);
+        return nullptr;
+    }
 
     return (PyObject*)result;
 }
