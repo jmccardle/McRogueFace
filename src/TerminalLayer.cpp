@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <regex>
 #include <unordered_set>
+#include <utility>
 
 #include "EastAsianWide.h"
 #include "GameEngine.h"
@@ -27,7 +28,7 @@
 #include "Resources.h"
 #include "UIGridView.h"
 
-static_assert(TerminalLayer::CF_OVERLINE < (1u << 16), "cell flags fit 16 bits");
+static_assert(TerminalLayer::CF_SELECTED < (1u << 16), "cell flags fit 16 bits");
 
 // =============================================================================
 // Helpers
@@ -156,6 +157,7 @@ TerminalLayer::TerminalLayer(int z_index, int cols, int rows, std::shared_ptr<Py
     : TileLayer(z_index, cols, rows, nullptr, std::move(tex)), scrollback_(scrollback)
 {
     fg_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
+    ul_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
     bg_.assign(static_cast<size_t>(cols) * rows, sf::Color::Black);
     flags_.assign(static_cast<size_t>(cols) * rows, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
@@ -166,10 +168,20 @@ TerminalLayer::~TerminalLayer() {
     if (registered_) blinkRegistry().erase(this);
     freeAll();
     if (on_output && mcrf::python_alive()) Py_CLEAR(on_output);
+    if (on_select && mcrf::python_alive()) Py_CLEAR(on_select);
 }
 
 void TerminalLayer::freeAll() noexcept {
-    // Each handle is freed once and nulled; every free accepts NULL.
+    // Each handle is freed once and nulled; every free accepts NULL. The gesture releases its
+    // tracked references through the terminal, so it goes first.
+    ghostty_selection_gesture_event_free(gesture_release_);
+    ghostty_selection_gesture_event_free(gesture_drag_);
+    ghostty_selection_gesture_event_free(gesture_press_);
+    ghostty_selection_gesture_free(gesture_, term_);
+    ghostty_tracked_grid_ref_free(selection_end_);   // valid before or after the terminal's free
+    selection_end_ = nullptr;
+    gesture_release_ = nullptr; gesture_drag_ = nullptr; gesture_press_ = nullptr; gesture_ = nullptr;
+    selecting_ = false;
     ghostty_mouse_event_free(reinterpret_cast<GhosttyMouseEvent>(mouse_ev_));
     ghostty_mouse_encoder_free(reinterpret_cast<GhosttyMouseEncoder>(mouse_enc_));
     ghostty_key_event_free(key_ev_);
@@ -241,6 +253,13 @@ void TerminalLayer::createTerminal(int cols, int rows) {
         GhosttyMouseEvent mev = nullptr;
         ck(ghostty_mouse_event_new(nullptr, &mev), "ghostty_mouse_event_new");
         mouse_ev_ = reinterpret_cast<GhosttyMouseEventImpl*>(mev);
+        ck(ghostty_selection_gesture_new(nullptr, &gesture_), "ghostty_selection_gesture_new");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS),
+           "ghostty_selection_gesture_event_new(PRESS)");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG),
+           "ghostty_selection_gesture_event_new(DRAG)");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE),
+           "ghostty_selection_gesture_event_new(RELEASE)");
     } catch (...) {
         freeAll();
         throw;
@@ -259,7 +278,6 @@ void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
         // failing engine callback; the layer then reports the size mismatch when drawn.
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
     // A resize can produce output (an in-band size report, mode 2048). No Python caller
     // gets it from here, so it is delivered the way an engine callback is (last: the
@@ -273,6 +291,7 @@ void TerminalLayer::resizeTerminal(int new_grid_x, int new_grid_y) {
     std::fill(tiles.begin(), tiles.end(), -1);
     const size_t n = static_cast<size_t>(new_grid_x) * new_grid_y;
     fg_.assign(n, default_fg_);
+    ul_.assign(n, default_fg_);
     bg_.assign(n, default_bg_);
     flags_.assign(n, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
@@ -354,22 +373,26 @@ void TerminalLayer::submit(const std::string& body, bool placed) {
         queued_.push_back({body, placed});
         return;
     }
-    writeRaw(placed ? placementWrap(body) : body);
+    if (placed) writePlaced(body); else writeRaw(body);
 }
 
 void TerminalLayer::applyQueued() {
     std::vector<Queued> q;
     q.swap(queued_);
-    for (const auto& e : q) writeRaw(e.placed ? placementWrap(e.body) : e.body);
+    for (const auto& e : q) {
+        if (e.placed) writePlaced(e.body); else writeRaw(e.body);
+    }
 }
 
-// Wrap layer input so that it lands at absolute cells in plain ASCII, never writes outside
-// the cells it targets and leaves the program's state as it was: the cursor, its pen,
-// protection, pending wrap, origin mode and the character sets are saved (DECSC) and restored
-// (DECRC); insert mode, autowrap (DECAWM) and the left/right margins (DECLRMM), which DECSC
-// does not save, are switched off and restored exactly; DECSCA is off for the placed cells.
-// Called at ground only.
-std::string TerminalLayer::placementWrap(const std::string& body) {
+// Write layer input so that it lands at absolute cells in plain ASCII, never writes outside
+// the cells it targets and leaves the program's state as it was (#567). The cursor, its pen,
+// protection, pending wrap, origin mode, the character sets, the open OSC 8 hyperlink, the
+// character REP repeats and the program's own saved cursor (the DECSC/DECRC slot) are saved and
+// restored out of band (ghostty_terminal_cursor_state_*), so no sequence the program uses is
+// involved. Insert mode, autowrap (DECAWM) and the left/right margins (DECLRMM), which that
+// state does not hold, are switched off and restored exactly; DECSCA is off and no hyperlink is
+// open for the placed cells. Called at ground only.
+void TerminalLayer::writePlaced(const std::string& body) {
     const bool origin = modeEnabled(6, false);
     const bool insert = modeEnabled(4, true);
     const bool autowrap = modeEnabled(7, false);
@@ -389,19 +412,33 @@ std::string TerminalLayer::placementWrap(const std::string& body) {
         margins = m[1].str();
         pending_output.resize(before);
     }
-    std::string pre = "\x1b" "7";
+    std::string pre;
     if (origin) pre += "\x1b[?6l";
     if (insert) pre += "\x1b[4l";
     if (autowrap) pre += "\x1b[?7l";
     if (lr_margins) pre += "\x1b[?69l";
     pre += "\x1b[0\"q";
     pre += "\x1b(B\x0f";
+    pre += "\x1b]8;;\x1b\\";   // close an open hyperlink: placed cells are not part of it
     std::string post;
-    if (lr_margins) post += "\x1b[?69h\x1b[" + margins + "s";   // DECSLRM homes; DECRC moves back
+    if (lr_margins) post += "\x1b[?69h\x1b[" + margins + "s";   // DECSLRM homes; the restore moves back
     if (insert) post += "\x1b[4h";
     if (autowrap) post += "\x1b[?7h";
-    post += "\x1b" "8";
-    return pre + body + post;
+
+    GhosttyTerminalCursorState saved = nullptr;
+    ck(ghostty_terminal_cursor_state_save(term_, &saved), "ghostty_terminal_cursor_state_save");
+    struct Release {
+        GhosttyTerminalCursorState s;
+        ~Release() { ghostty_terminal_cursor_state_free(s); }
+    } release{saved};
+    try {
+        writeRaw(pre + body + post);
+    } catch (...) {
+        ghostty_terminal_cursor_state_restore(term_, saved);   // the write's error is the one reported
+        throw;
+    }
+    // Origin mode is restored here, after the post sequences (setting DECOM would home the cursor).
+    ck(ghostty_terminal_cursor_state_restore(term_, saved), "ghostty_terminal_cursor_state_restore");
 }
 
 void TerminalLayer::writeRaw(const uint8_t* data, size_t len) {
@@ -450,6 +487,14 @@ void TerminalLayer::sync(bool notify) {
     if (!term_ || grid_x <= 0 || grid_y <= 0) return;
     if (!needs_sync_ && !force_full_) return;
     if (held_ && engineNowMs() - hold_start_ms_ >= kHoldTimeoutMs) endHold();
+    // Output pruned the selected rows from the scrollback: the selection is gone (#577). Not
+    // installSelection(): this may run inside the render pass, which must not notify the grid.
+    if (selectionPruned()) {
+        ghostty_tracked_grid_ref_free(selection_end_);
+        selection_end_ = nullptr;
+        ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr), "ghostty_terminal_set(SELECTION)");
+        force_full_ = true;
+    }
     if (!held_) ck(ghostty_render_state_update(rs_, term_), "ghostty_render_state_update");
 
     const bool reverse = modeEnabled(5, false);   // DECSCNM: the whole screen in reverse video
@@ -507,6 +552,14 @@ void TerminalLayer::sync(bool notify) {
             ++rows_seen;
             ck(ghostty_render_state_row_get(row_it_, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells_),
                "ghostty_render_state_row_get(CELLS)");
+            // The selected columns of this row (#577), inclusive; none: sel0 > sel1.
+            int sel0 = 1, sel1 = 0;
+            {
+                GhosttyRenderStateRowSelection rsel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+                const GhosttyResult r = ghostty_render_state_row_get(row_it_, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &rsel);
+                if (r == GHOSTTY_SUCCESS) { sel0 = rsel.start_x; sel1 = rsel.end_x; }
+                else if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_render_state_row_get(SELECTION)");
+            }
 
             int x = 0, span0 = INT_MAX, span1 = -1;
             int prev_tile = -1;
@@ -538,6 +591,9 @@ void TerminalLayer::sync(bool notify) {
                 const int ul = GHOSTTY_STYLE_UNDERLINE(style);
                 if (ul != GHOSTTY_SGR_UNDERLINE_NONE) fl |= CF_UNDERLINE;
                 if (ul == GHOSTTY_SGR_UNDERLINE_DOUBLE) fl |= CF_UNDERLINE2;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_CURLY) fl |= CF_UL_CURLY;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_DOTTED) fl |= CF_UL_DOTTED;
+                else if (ul == GHOSTTY_SGR_UNDERLINE_DASHED) fl |= CF_UL_DASHED;
 
                 // Tile: the glyph in the face the style asks for.
                 int tile = -1;
@@ -588,22 +644,32 @@ void TerminalLayer::sync(bool notify) {
                     default_bg = false;
                 }
                 if (screen_reverse_) default_bg = false;
+                // The selection is drawn inverted, as SGR 7 is (so a selected inverse cell shows
+                // its normal colours). Applied after inverse, before faint.
+                if (x >= sel0 && x <= sel1) {
+                    std::swap(fg, bg);
+                    default_bg = false;
+                    fl |= CF_SELECTED;
+                }
                 if (default_bg) fl |= CF_DEFAULT_BG;
                 if (sflags & GHOSTTY_STYLE_FLAG_FAINT) {
                     fg.r = static_cast<sf::Uint8>(fg.r / 2);
                     fg.g = static_cast<sf::Uint8>(fg.g / 2);
                     fg.b = static_cast<sf::Uint8>(fg.b / 2);
                 }
+                // #565: SGR 58 colours the underline; without it the line is the text's colour.
+                sf::Color ulc = fg;
+                style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
-                if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl) {
+                if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl || ul_[i] != ulc) {
                     const bool was_blink = flags_[i] & CF_BLINK, is_blink = fl & CF_BLINK;
                     if (was_blink != is_blink) {
                         const int c = getChunkIndex(x, y);
                         chunk_blink_[c] += is_blink ? 1 : -1;
                         blink_cells_ += is_blink ? 1 : -1;
                     }
-                    tiles[i] = tile; fg_[i] = fg; bg_[i] = bg; flags_[i] = fl;
+                    tiles[i] = tile; fg_[i] = fg; bg_[i] = bg; flags_[i] = fl; ul_[i] = ulc;
                     span0 = std::min(span0, x);
                     span1 = std::max(span1, x);
                 }
@@ -653,7 +719,6 @@ void TerminalLayer::prepareRead() {
     } catch (const std::exception& e) {
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
 }
 
@@ -898,6 +963,194 @@ bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
     return false;
 }
 
+// =============================================================================
+// Selection (#577)
+// =============================================================================
+
+void TerminalLayer::installSelection(const void* selection) {
+    ghostty_tracked_grid_ref_free(selection_end_);
+    selection_end_ = nullptr;
+    if (selection) {
+        // Track the selection's last cell (in text order) beside the emulator's own copy: when
+        // it is pruned from the scrollback, the selection has nothing left in it (selectionPruned).
+        GhosttySelection ordered{};
+        ck(ghostty_terminal_selection_ordered(term_, static_cast<const GhosttySelection*>(selection),
+                                              GHOSTTY_SELECTION_ORDER_FORWARD, &ordered),
+           "ghostty_terminal_selection_ordered");
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+        ck(ghostty_terminal_point_from_grid_ref(term_, &ordered.end, GHOSTTY_POINT_TAG_SCREEN, &pt.value.coordinate),
+           "ghostty_terminal_point_from_grid_ref");
+        ck(ghostty_terminal_grid_ref_track(term_, pt, &selection_end_), "ghostty_terminal_grid_ref_track");
+    }
+    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SELECTION, selection), "ghostty_terminal_set(SELECTION)");
+    // The render state's per-row dirt does not cover a selection change: every row is re-read
+    // (only cells whose drawing changed repaint their chunk).
+    force_full_ = true;
+    needs_sync_ = true;
+    notifyGrid();
+}
+
+bool TerminalLayer::selectionPruned() const {
+    if (!selection_end_ || ghostty_tracked_grid_ref_has_value(selection_end_)) return false;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return false;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    return true;
+}
+
+void TerminalLayer::clearSelection() {
+    if (!term_) return;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    installSelection(nullptr);
+}
+
+namespace {
+bool appendToString(void* userdata, const uint8_t* data, size_t len) {
+    try {
+        static_cast<std::string*>(userdata)->append(reinterpret_cast<const char*>(data), len);
+        return true;
+    } catch (...) {
+        return false;   // reported by the formatter as GHOSTTY_IO_ERROR
+    }
+}
+}  // namespace
+
+bool TerminalLayer::selectedText(std::string& out) {
+    out.clear();
+    if (!term_) return false;
+    if (selectionPruned()) installSelection(nullptr);
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return false;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    GhosttyFormatter f = nullptr;
+    ck(ghostty_formatter_terminal_new(nullptr, &f, term_), "ghostty_formatter_terminal_new");
+    struct Free { GhosttyFormatter f; ~Free() { ghostty_formatter_free(f); } } guard{f};
+    // What ghostty copies to the clipboard: plain text, soft wraps joined, trailing blanks trimmed.
+    const GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    const bool unwrap = true, trim = true;
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EMIT, &emit), "ghostty_formatter_set(EMIT)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap), "ghostty_formatter_set(UNWRAP)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim), "ghostty_formatter_set(TRIM)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &sel), "ghostty_formatter_set(SELECTION)");
+    ck(ghostty_formatter_format(f, GhosttyWriter{&appendToString, &out}), "ghostty_formatter_format");
+    return true;
+}
+
+// Ghostty's rules (Surface.zig mouseButtonCallback), through its selection gesture:
+//  - with mouse reporting off a left drag selects; with it on, Shift+left drag does
+//    (mouse-shift-capture=false) and the program is sent none of it, its motion included;
+//  - a press of any button clears the selection (a left one that selects starts a new one);
+//    the wheel does not;
+//  - only cell-granular dragging: mouse() has no event time, so there are no double/triple
+//    clicks, and a drag past the edge is clamped to the layer (no autoscroll).
+// The drag works in the viewport, so scrolled-back rows are selectable; the selection is the
+// emulator's, so it then tracks its cells. Returns true when the event was the gesture's.
+bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action,
+                                   unsigned mods, bool reporting) {
+    const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
+    const bool left = button == GHOSTTY_MOUSE_BUTTON_LEFT;
+    auto ref_at = [&](GhosttyGridRef& ref) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+        pt.value.coordinate.x = static_cast<uint16_t>(std::clamp(static_cast<int>(px / cw), 0, grid_x - 1));
+        pt.value.coordinate.y = static_cast<uint32_t>(std::clamp(static_cast<int>(py / ch), 0, grid_y - 1));
+        ck(ghostty_terminal_grid_ref(term_, pt, &ref), "ghostty_terminal_grid_ref");
+    };
+    const GhosttySurfacePosition pos{px, py};
+
+    if (selecting_) {
+        // The program switched screens mid-drag: the gesture's anchor is on the other screen, so
+        // the rest of the drag is ignored (the switch itself clears the selection).
+        if (!drag_abandoned_ && altScreen() != selecting_alt_) {
+            ghostty_selection_gesture_reset(gesture_, term_);
+            drag_abandoned_ = true;
+            gesture_selected_ = false;
+        }
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+            if (drag_abandoned_) return true;
+            GhosttyGridRef ref{};
+            ref_at(ref);
+            GhosttySelectionGestureGeometry geom{static_cast<uint32_t>(grid_x), cw, 0, ch * static_cast<uint32_t>(grid_y)};
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+               "ghostty_selection_gesture_event_set(REF)");
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos),
+               "ghostty_selection_gesture_event_set(POSITION)");
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geom),
+               "ghostty_selection_gesture_event_set(GEOMETRY)");
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_drag_, &sel);
+            if (r == GHOSTTY_SUCCESS) {
+                installSelection(&sel);
+                gesture_selected_ = true;
+            } else if (r == GHOSTTY_NO_VALUE) {
+                if (gesture_selected_) installSelection(nullptr);   // back over the press point
+                gesture_selected_ = false;
+            } else {
+                ck(r, "ghostty_selection_gesture_event(DRAG)");
+            }
+            return true;
+        }
+        if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
+            if (!drag_abandoned_) {
+                GhosttyGridRef ref{};
+                ref_at(ref);
+                ck(ghostty_selection_gesture_event_set(gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+                   "ghostty_selection_gesture_event_set(REF)");
+                const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_release_, nullptr);
+                if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_selection_gesture_event(RELEASE)");
+            }
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+            if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
+            select_completed = !drag_abandoned_ && gesture_selected_ && r == GHOSTTY_SUCCESS;
+            selecting_ = false;
+            gesture_selected_ = false;
+            drag_abandoned_ = false;
+            return true;
+        }
+        if (left && action == GHOSTTY_MOUSE_ACTION_PRESS) {
+            // Its release was lost (the pointer left the window): this press is decided afresh.
+            selecting_ = false;
+            gesture_selected_ = false;
+            drag_abandoned_ = false;
+        }
+        // Other buttons go their usual way (and a press of one clears the selection, below).
+    }
+
+    if (wheel || button <= 0 || action != GHOSTTY_MOUSE_ACTION_PRESS) return false;
+    clearSelection();
+    if (!left || (reporting && !(mods & GHOSTTY_MODS_SHIFT))) return false;
+
+    // A new press of the button ends any swallow of it (#573 Q3); the program is not told of it.
+    swallowed_buttons_ &= ~(1u << button);
+    mouse_buttons_down_ &= ~(1u << button);
+    GhosttyGridRef ref{};
+    ref_at(ref);
+    ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+       "ghostty_selection_gesture_event_set(REF)");
+    ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos),
+       "ghostty_selection_gesture_event_set(POSITION)");
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_press_, &sel);
+    gesture_selected_ = false;
+    if (r == GHOSTTY_SUCCESS) {   // not for a single cell-granular click, but the gesture may say otherwise
+        installSelection(&sel);
+        gesture_selected_ = true;
+    } else if (r != GHOSTTY_NO_VALUE) {
+        ck(r, "ghostty_selection_gesture_event(PRESS)");
+    }
+    selecting_ = true;
+    selecting_alt_ = altScreen();
+    drag_abandoned_ = false;
+    return true;
+}
+
 // The keys ghostty's Key.modifier() names (src/input/key.zig): it snaps for none of them.
 bool TerminalLayer::isModifierKey(int ghostty_key) {
     switch (ghostty_key) {
@@ -939,8 +1192,86 @@ void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const 
     pending_output.append(reinterpret_cast<const char*>(buf), n);
     // A press or repeat that sent bytes snaps to live (#573). A modifier alone never does: under
     // the kitty protocol's "report all keys" it does send bytes (Shift+PageUp must not snap).
-    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key))
+    // Typing also clears the selection (#577; ghostty's selection-clear-on-typing).
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key)) {
         snapToLive();
+        clearSelection();
+    }
+}
+
+// ---- keystroke de-duplication (#564) -------------------------------------------------
+
+namespace {
+std::vector<std::weak_ptr<TerminalLayer>>& pendingKeyRegistry() {
+    static std::vector<std::weak_ptr<TerminalLayer>> layers;
+    return layers;
+}
+}  // namespace
+
+static void registerPendingKey(const std::shared_ptr<TerminalLayer>& L) { pendingKeyRegistry().push_back(L); }
+
+namespace {
+// The text a key types itself: its character, or (a letter) the capital Shift makes.
+bool is_own_text(uint32_t cp, uint32_t own) {
+    return cp == own || (own >= 'a' && own <= 'z' && cp == own - 'a' + 'A');
+}
+}  // namespace
+
+void TerminalLayer::resolvePendingKey() {
+    if (!has_pending_key_) return;
+    has_pending_key_ = false;
+    std::string t;
+    appendUtf8(t, pending_key_.own);
+    encodeKey(pending_key_.gkey, pending_key_.action, pending_key_.mods, t, pending_key_.own);
+    encoded_keystroke_ = pending_key_.serial;
+}
+
+bool TerminalLayer::takeKeystrokeText(uint32_t cp) {
+    const GameEngine* g = McRFPy_API::game;
+    const bool in_text = g && g->keystroke().dispatching == GameEngine::Keystroke::TEXT;
+    const uint64_t serial = in_text ? g->keystroke().serial : 0;
+    if (has_pending_key_) {
+        if (serial != 0 && pending_key_.serial == serial) {
+            has_pending_key_ = false;
+            const PendingKey k = pending_key_;
+            // Ctrl+Alt typing something other than the key's own character is AltGr (or
+            // a layout's Ctrl+Alt level): that text is what was typed, and it goes as text.
+            if ((k.mods & GHOSTTY_MODS_CTRL) && (k.mods & GHOSTTY_MODS_ALT) && !is_own_text(cp, k.own))
+                return false;
+            // Otherwise the key is encoded with the text it typed (Alt+Shift+1 is ESC !).
+            std::string t;
+            appendUtf8(t, cp);
+            encodeKey(k.gkey, k.action, k.mods, t, k.own);
+            encoded_keystroke_ = serial;
+            return true;
+        }
+        resolvePendingKey();   // another keystroke's text: its press goes out first
+    }
+    return serial != 0 && encoded_keystroke_ == serial;
+}
+
+void TerminalLayer::flushPendingKeys() {
+    auto& reg = pendingKeyRegistry();
+    if (reg.empty()) return;
+    std::vector<std::weak_ptr<TerminalLayer>> layers;
+    layers.swap(reg);   // on_output may hold back a new press: it registers again
+    for (auto& w : layers) {
+        auto L = w.lock();
+        if (!L || !L->has_pending_key_) continue;
+        try {
+            L->resolvePendingKey();
+        } catch (const std::exception& e) {
+            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", L->name.c_str(), e.what());
+            mcrf::print_callback_exception();
+            if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+        }
+        if (!L->pending_output.empty()) TerminalLayerAPI::flush_from_engine(L);
+        if (McRFPy_API::exitPending()) {
+            // The rest stay held; the next flush (or their next key event) sends them.
+            for (auto& rest : layers) if (!rest.expired()) reg.push_back(rest);
+            return;
+        }
+    }
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
@@ -949,6 +1280,11 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     auto mev = reinterpret_cast<GhosttyMouseEvent>(mouse_ev_);
     const uint32_t cw = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_width)) : 1;
     const uint32_t ch = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_height)) : 1;
+    // Clamped to the layer: a drag that leaves it reports the edge cell, as terminals do.
+    const float px = std::clamp(cell_x * static_cast<float>(cw), 0.0f, static_cast<float>(cw * grid_x) - 1.0f);
+    const float py = std::clamp(cell_y * static_cast<float>(ch), 0.0f, static_cast<float>(ch * grid_y) - 1.0f);
+    // A selection gesture (#577) is never reported, and comes before #573's swallowing.
+    if (selectionMouse(px, py, cw, ch, button, action, mods, mouseReportingOn())) return;
     // Wheel "buttons" (4-7) are not held; the others are tracked for motion reports.
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
     if (swallowMouseEvent(button, action, wheel)) return;
@@ -970,9 +1306,6 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     if (button > 0) ck(ghostty_mouse_event_set_button(mev, static_cast<GhosttyMouseButton>(button)), "ghostty_mouse_event_set_button");
     else ck(ghostty_mouse_event_clear_button(mev), "ghostty_mouse_event_clear_button");
     ck(ghostty_mouse_event_set_mods(mev, static_cast<GhosttyMods>(mods)), "ghostty_mouse_event_set_mods");
-    // Clamped to the layer: a drag that leaves it reports the edge cell, as terminals do.
-    const float px = std::clamp(cell_x * static_cast<float>(cw), 0.0f, static_cast<float>(size.screen_width) - 1.0f);
-    const float py = std::clamp(cell_y * static_cast<float>(ch), 0.0f, static_cast<float>(size.screen_height) - 1.0f);
     ck(ghostty_mouse_event_set_position(mev, GhosttyMousePosition{px, py}),
        "ghostty_mouse_event_set_position");
     uint8_t buf[128];
@@ -1025,6 +1358,7 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     if (r == GHOSTTY_REJECTED) return r;
     ck(r, "ghostty_terminal_paste");
     snapToLive();   // accepted pasted text is typed input (#573)
+    clearSelection();   // (#577)
     return r;
 }
 
@@ -1096,7 +1430,8 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             if (fl & CF_FAKE_BOLD) glyph(tile, px + bold_dx, py, st, sb, fg_[i]);
         }
     }
-    // Pass 3: lines, in the foreground colour, at the font's metrics.
+    // Pass 3: lines at the font's metrics: underlines in the underline colour (SGR 58, else
+    // the text's), strike and overline in the text's.
     const float ul_h = std::max(1.0f, std::round(fa.underline_thickness * fit_y));
     const float ul_y = std::min(fa.underline_position * fit_y, ch - ul_h);
     // Double underline: a second stripe one stripe-gap below, or above when the cell has no room.
@@ -1114,8 +1449,32 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             const float px = (x - start_x) * cw;
             const sf::Color c = fg_[i];
             if (fl & CF_UNDERLINE) {
-                solid(px, py + ul_y, px + cw, py + ul_y + ul_h, c);
-                if (fl & CF_UNDERLINE2) solid(px, py + ul2_y, px + cw, py + ul2_y + ul_h, c);
+                const sf::Color u = ul_[i];
+                if (fl & CF_UL_CURLY) {
+                    // One wave per cell, a stripe deep: the cell's columns step down to the
+                    // middle and back up, so adjacent cells join.
+                    const float amp = ul_h;
+                    const float top = std::max(0.0f, std::min(ul_y, ch - ul_h - amp));
+                    const int cols = std::max(1, static_cast<int>(std::lround(cw)));
+                    for (int k = 0; k < cols; ++k) {
+                        const float phase = (k + 0.5f) / cols;   // 0..1 across the cell
+                        const float dy = std::round(amp * 0.5f * (1.0f - std::cos(6.28318531f * phase)));
+                        const float x0 = px + cw * k / cols, x1 = px + cw * (k + 1) / cols;
+                        solid(x0, py + top + dy, x1, py + top + dy + ul_h, u);
+                    }
+                } else if (fl & CF_UL_DOTTED) {
+                    // Square dots a stripe wide, a stripe apart.
+                    for (float x0 = 0; x0 < cw; x0 += 2 * ul_h)
+                        solid(px + x0, py + ul_y, px + std::min(cw, x0 + ul_h), py + ul_y + ul_h, u);
+                } else if (fl & CF_UL_DASHED) {
+                    // Two dashes per cell, each three quarters of its half.
+                    const float half = cw * 0.5f, dash = std::max(1.0f, std::round(half * 0.75f));
+                    solid(px, py + ul_y, px + dash, py + ul_y + ul_h, u);
+                    solid(px + half, py + ul_y, px + std::min(cw, half + dash), py + ul_y + ul_h, u);
+                } else {
+                    solid(px, py + ul_y, px + cw, py + ul_y + ul_h, u);
+                    if (fl & CF_UNDERLINE2) solid(px, py + ul2_y, px + cw, py + ul2_y + ul_h, u);
+                }
             }
             if (fl & CF_STRIKE) solid(px, py + st_y, px + cw, py + st_y + st_h, c);
             if (fl & CF_OVERLINE) solid(px, py, px + cw, py + ul_h, c);
@@ -1235,7 +1594,6 @@ void TerminalLayer::render(sf::RenderTarget& target,
         // way a failing engine callback is reported.
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
         return;
     }
     if (!visible || !texture || !texture->font_atlas) return;
@@ -1663,7 +2021,6 @@ void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer) {
     PyErr_Fetch(&t, &v, &tb);
     if (!flush(layer)) {
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
     PyErr_Restore(t, v, tb);
 }
@@ -1710,24 +2067,48 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
     KeyEntry e;
-    if (!lookup_key(key, &e)) {
+    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
+    // text it types arrives through text(), so on_key = term.key needs no filter for it.
+    const bool unknown = key == sf::Keyboard::Unknown;
+    if (!unknown && !lookup_key(key, &e)) {
         PyErr_Format(PyExc_ValueError, "key %d has no terminal encoding", static_cast<int>(key));
         return nullptr;
     }
     const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
                                                                             : GHOSTTY_KEY_ACTION_PRESS;
+    // #564: the keystroke this call is for, when it is on_key's own event (mods from the event).
+    const GameEngine* g = McRFPy_API::game;
+    const bool live = (!mods_obj || mods_obj == Py_None) && g &&
+                      g->keystroke().dispatching == GameEngine::Keystroke::KEY_PRESS &&
+                      action != GHOSTTY_KEY_ACTION_RELEASE;
+    const uint64_t serial = live ? g->keystroke().serial : 0;
     try {
-        if (e.text) {
+        L->resolvePendingKey();   // a press still waiting for its text: none came
+        if (unknown) {
+            // nothing to encode
+        } else if (e.text) {
+            const unsigned flags = L->kittyKeyboardFlags();
+            const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
             // A key that types a character sends it through text() (on_text); here it is
-            // encoded only as a combination (Ctrl, Alt, Super), as the encoder derives it
-            // from the key, so typing is never sent twice.
-            if (!(mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER))) Py_RETURN_NONE;
-            if ((mods & GHOSTTY_MODS_SHIFT) && L->kittyKeyboardFlags() == 0) mods &= ~GHOSTTY_MODS_SHIFT;
-            std::string t;
-            utf8_append(t, e.text);
-            L->encodeKey(e.gkey, action, mods, t, e.text);
+            // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
+            // program asked the kitty protocol to report all keys as escape codes.
+            const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
+            if (combo || report_all) {
+                if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
+                if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
+                    // Its bytes depend on the text this keystroke types: wait for it.
+                    L->holdKey(TerminalLayer::PendingKey{e.gkey, action, mods, e.text, serial});
+                    registerPendingKey(L);
+                } else {
+                    std::string t;
+                    utf8_append(t, e.text);
+                    L->encodeKey(e.gkey, action, mods, t, e.text);
+                    if (live) L->markKeystrokeEncoded(serial);
+                }
+            }
         } else {
             L->encodeKey(e.gkey, action, mods, std::string(), 0);
+            if (live) L->markKeystrokeEncoded(serial);
         }
     } catch (const std::exception& ex) {
         raise_from(ex);
@@ -1760,6 +2141,8 @@ static PyObject* TL_text(PyObject* self, PyObject* arg) {
     try {
         for (Py_ssize_t i = 0; i < n; ++i) {
             const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
+            // #564: the text of a keystroke key() already sent is not sent again.
+            if (L->takeKeystrokeText(cp)) continue;
             std::string t;
             utf8_append(t, cp);
             // No key identity: text from an input method or a layout we know nothing about.
@@ -1834,7 +2217,55 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         raise_from(e);
         return nullptr;
     }
+    const bool completed = std::exchange(L->select_completed, false);   // taken even if flush fails
     if (!flush(L)) return nullptr;
+    // A completed selection (#577): on_select gets its text, after the event was handled.
+    if (completed) {
+        if (L->on_select) {
+            std::string text;
+            bool has = false;
+            try {
+                has = L->selectedText(text);
+            } catch (const std::exception& e) {
+                raise_from(e);
+                return nullptr;
+            }
+            if (has) {
+                mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
+                mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
+                if (!arg) return nullptr;
+                mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
+                if (!r) return nullptr;
+            }
+        }
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject* TL_selected_text(PyObject* self, PyObject* Py_UNUSED(args)) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    std::string s;
+    bool has = false;
+    try {
+        has = L->selectedText(s);
+    } catch (const std::exception& e) {
+        raise_from(e);
+        return nullptr;
+    }
+    if (!has) Py_RETURN_NONE;
+    return PyUnicode_DecodeUTF8(s.data(), static_cast<Py_ssize_t>(s.size()), "replace");
+}
+
+static PyObject* TL_clear_selection(PyObject* self, PyObject* Py_UNUSED(args)) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    try {
+        L->clearSelection();
+    } catch (const std::exception& e) {
+        raise_from(e);
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -2226,6 +2657,27 @@ static int TL_set_on_output(PyObject* self, PyObject* value, void*) {
         return -1;
     }
     Py_XSETREF(L->on_output, Py_NewRef(value));
+    return 0;
+}
+
+static PyObject* TL_get_on_select(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return Py_NewRef(L->on_select ? L->on_select : Py_None);
+}
+
+static int TL_set_on_select(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value || value == Py_None) {
+        Py_CLEAR(L->on_select);
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "on_select must be callable or None");
+        return -1;
+    }
+    Py_XSETREF(L->on_select, Py_NewRef(value));
     return 0;
 }
 
@@ -2653,13 +3105,16 @@ static void TL_dealloc(PyObject* self) {
     Py_TYPE(self)->tp_free(self);
 }
 
-// The layer owns on_output. Reported only while this wrapper is the layer's sole owner
+// The layer owns on_output and on_select. Reported only while this wrapper is the layer's sole owner
 // (#441): a grid that holds the layer keeps calling the callback after the wrapper dies.
 static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
     if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
-    if (L) Py_VISIT(L->on_output);
+    if (L) {
+        Py_VISIT(L->on_output);
+        Py_VISIT(L->on_select);
+    }
     return 0;
 }
 
@@ -2667,7 +3122,10 @@ static int TL_clear_refs(PyObject* self) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
     if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
-    if (L) Py_CLEAR(L->on_output);
+    if (L) {
+        Py_CLEAR(L->on_output);
+        Py_CLEAR(L->on_select);
+    }
     return 0;
 }
 
@@ -2695,19 +3153,20 @@ static PyMethodDef TL_methods[] = {
      MCRF_METHOD(TerminalLayer, key,
          MCRF_SIG("(key: Key, state: InputState = InputState.PRESSED, mods=None)", "None"),
          MCRF_DESC("Encode a key event for the modes the program has set (application cursor keys, the Kitty keyboard protocol, ...) and send it through on_output. "
-                   "Keys that type a character (letters, digits, punctuation, space) are sent only as Ctrl/Alt/Super combinations: their text comes through text(), from on_text."),
+                   "Keys that type a character (letters, digits, punctuation, space) are sent only as Ctrl/Alt/Super combinations, or for every event when the program asked the Kitty protocol to report all keys; otherwise their text comes through text(), from on_text. "
+                   "scene.on_key = term.key with scene.on_text = term.text is the complete wiring: the text of a keystroke key() sent is not sent again, and Ctrl+Alt typing another character (AltGr) is sent as that text."),
          MCRF_ARGS_START
-         MCRF_ARG("key", "A Key, as on_key receives it")
+         MCRF_ARG("key", "A Key, as on_key receives it. Key.UNKNOWN (a dead key, a key the backend cannot name) sends nothing")
          MCRF_ARG("state", "PRESSED, REPEATED or RELEASED (a release sends nothing unless the program asked for release events)")
          MCRF_ARG("mods", "None for the modifiers of the key event being handled (mcrfpy.keyboard), a str like 'ctrl+shift', or an iterable of 'shift', 'ctrl', 'alt', 'super'")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The key has no terminal encoding, or a modifier name is unknown")
-         MCRF_NOTE("The encoded bytes go to on_output.")
+         MCRF_NOTE("The encoded bytes go to on_output. Called from on_key with mods=None, a character key with Alt held (or with the Kitty protocol reporting all keys) is sent once its text arrives, so it can carry that text (Alt+Shift+1 is ESC !): at the keystroke's text, its next key event, or the end of the frame's input.")
      )},
     {"text", (PyCFunction)TL_text, METH_O,
      MCRF_METHOD(TerminalLayer, text,
          MCRF_SIG("(text: str)", "None"),
-         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode."),
+         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode. Called from on_text, the text of a keystroke key() has already sent is dropped; text from any other source is always sent."),
          MCRF_ARGS_START
          MCRF_ARG("text", "Printable text")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
@@ -2716,7 +3175,8 @@ static PyMethodDef TL_methods[] = {
     {"mouse", (PyCFunction)TL_mouse, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, mouse,
          MCRF_SIG("(pos, button: MouseButton = None, state: InputState = None, mods=None)", "None"),
-         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell."),
+         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell. "
+                   "A left-button drag selects text instead (never sent, never swallowed, no snap) when reporting is off, or with Shift held when it is on; see 'Selection' in the class docstring."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
          MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
@@ -2788,6 +3248,18 @@ static PyMethodDef TL_methods[] = {
          MCRF_SIG("()", "str"),
          MCRF_DESC("The text on screen (the viewport, so scrolled-back history when scroll_offset > 0): one line per row joined by newlines, trailing blanks removed, a wide character once."),
          MCRF_RETURNS("str")
+     )},
+    {"selected_text", (PyCFunction)TL_selected_text, METH_NOARGS,
+     MCRF_METHOD(TerminalLayer, selected_text,
+         MCRF_SIG("()", "str | None"),
+         MCRF_DESC("The text of the mouse selection, as ghostty copies it: a soft-wrapped line comes out as one line, rows end in newlines, trailing blanks of each row and blank rows at the end are removed, a wide character comes out once. Read from the cells now: if the program has rewritten selected cells, this is what they hold."),
+         MCRF_RETURNS("The text; '' for a selection of blank cells; None when nothing is selected")
+         MCRF_NOTE("What selects, and what clears a selection: see 'Selection' in the TerminalLayer class docstring.")
+     )},
+    {"clear_selection", (PyCFunction)TL_clear_selection, METH_NOARGS,
+     MCRF_METHOD(TerminalLayer, clear_selection,
+         MCRF_SIG("()", "None"),
+         MCRF_DESC("Remove the mouse selection and its highlight (for example after copying it). Nothing happens when there is none.")
      )},
     {"scroll", (PyCFunction)TL_scroll, METH_O,
      MCRF_METHOD(TerminalLayer, scroll,
@@ -2879,6 +3351,8 @@ static PyMethodDef TL_methods[] = {
 static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
      MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
+    {"on_select", TL_get_on_select, TL_set_on_select,
+     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something. Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px)."), NULL},
     {"title", TL_get_title, NULL,
@@ -2960,7 +3434,8 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "    on_output (callable): Receives the bytes for the program. Default: None (replies dropped; input methods raise RuntimeError)\n\n"
         "Drawing: one vertex array per chunk from the one atlas (backgrounds, glyphs, lines). Inverse swaps\n"
         "colours, faint halves the foreground, bold/italic use the atlas's faces or are faked (drawn twice /\n"
-        "sheared), underline (single, double) / strike / overline are quads at the font's metrics, blink\n"
+        "sheared), underline (single, double, curly, dotted, dashed; in the SGR 58 colour if set) / strike /\n"
+        "overline are quads at the font's metrics, blink\n"
         "follows blink_interval on the engine clock. The cursor is drawn over the cached chunks.\n"
         "Glyph coverage: code page 437 is the baseline; glyphs beyond it are extras. Test the ones your\n"
         "program uses (Texture.missing / clipped) and ship a prebuilt texture if a font does not convert\n"
@@ -2968,15 +3443,30 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "Default-background cells are transparent unless background is set. Reverse video (DECSCNM) swaps\n"
         "the default colours only; cells with explicit colours keep them (as Ghostty draws it).\n\n"
         "Placed drawing (set, fill, fill_rect, apply_*, print(pos=), clear_line) saves and restores the\n"
-        "cursor, pen, protection, charsets, origin, insert, autowrap and left/right margins, and never\n"
-        "wraps or scrolls. Known limits, from what the emulator's API exposes: it uses DECSC/DECRC, so\n"
-        "the program's own saved cursor (ESC 7) is replaced by the placement's; REP after a placement\n"
-        "repeats the placed character; placed cells take an open OSC 8 hyperlink. While a synchronized-\n"
+        "cursor, pen, protection, charsets, origin, insert, autowrap, left/right margins, the open OSC 8\n"
+        "hyperlink (placed cells are not linked), the character REP repeats and the program's own saved\n"
+        "cursor (ESC 7 / CSI s), without any sequence the program uses, and never wraps or scrolls.\n"
+        "While a synchronized-\n"
         "output hold (mode 2026) lasts, reads (at, screen_text, cursor, edit, GridPoint) show the held\n"
         "frame, what is on screen, until it ends (by the program, or after 1 s of engine time).\n"
         "The layer's own input (helpers, set, fill, ...) never splits a program sequence: if the\n"
         "program's last write() stopped inside one, it waits and is applied the moment that sequence\n"
         "completes in a later write(); reads show it only from then.\n\n"
+        "Selection (mouse(), as ghostty): a left drag selects when the program has mouse reporting off;\n"
+        "while it is on, Shift+left drag does and the program is sent none of it (a plain press while\n"
+        "scrolled back is still swallowed, see scroll_on_input). The drag works on what is shown, so\n"
+        "scrolled-back history is selectable. A cell joins the selection once the pointer passes its middle;\n"
+        "a drag past the edge stops at the edge (no autoscroll); no double/triple-click word or line\n"
+        "selection. Selected cells are drawn with foreground and background swapped. selected_text() reads\n"
+        "it (None when there is none), on_select is called with it when the drag ends, clear_selection()\n"
+        "removes it. It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
+        "it (it moves into history with its rows and reflows with them; it is gone once its rows are\n"
+        "pruned from the scrollback, though with scrollback=0 the emulator leaves it on whatever scrolls\n"
+        "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"
+        "Cleared by: a press of any mouse button (the wheel excepted), input typed to the program (a key\n"
+        "press or repeat that sends bytes, text(), paste()), clear_selection(), a full reset (RIS) and a\n"
+        "screen switch (alternate screen on or off; a drag in progress then selects nothing). The engine\n"
+        "does not write the system clipboard: copy the text in on_select.\n\n"
         "Mouse wheel: nothing is bound to it; the program decides what it means, and mouse_tracking,\n"
         "alt_screen and alternate_scroll tell a handler which. In a wheel handler (up is True for SCROLL_UP):\n"
         "    if term.mouse_tracking: term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)\n"

@@ -283,10 +283,6 @@ private:
     bool running = true;
     bool paused = false;
     int currentFrame = 0;
-    // #529: display-buffer bookkeeping, written only by renderScene(), doFrame() and
-    // runSimFrame(); read only by beginCapture().
-    bool frame_rendered = false;  // a complete frame has been rendered into the display buffer
-    bool render_stale = false;    // headless: a simulation frame finished after the last render
     bool in_frame = false;        // inside doFrame()/runSimFrame(): timers and callbacks run here
     bool render_in_progress = false;      // doFrame()/renderScene() is drawing: no capture now
     struct RenderScope {  // restores the previous value; end() leaves the render early
@@ -297,7 +293,9 @@ private:
         void end() { if (active) { flag = saved; active = false; } }
         ~RenderScope() { end(); }
     };
-    bool capture_present_pending = false; // windowed: first-frame render awaits its swap
+    // #568: windowed captures draw here, never into the window (whose back buffer is
+    // undefined after a swap, #554). Sized to the window; recreated when that changes.
+    std::unique_ptr<sf::RenderTexture> capture_target;
     sf::View visible;
     sf::Clock clock;
     float frameTime;
@@ -428,6 +426,17 @@ public:
     bool keyEventIsRepeat() const { return key_event_repeat; }
     void dispatchText(uint32_t codepoint);  // #495
 
+    // #564: the keystroke the event being dispatched belongs to. Every key event (press,
+    // repeat, release) starts a new serial; the text it typed (TextEntered, after it) has the
+    // same serial. `dispatching` says which callback is running now, so a consumer (a
+    // TerminalLayer) can tell the text of the key it just encoded from text that arrives later.
+    struct Keystroke {
+        enum Dispatch : uint8_t { NONE, KEY_PRESS, KEY_RELEASE, TEXT };
+        uint64_t serial = 0;
+        Dispatch dispatching = NONE;
+    };
+    const Keystroke& keystroke() const { return keystroke_; }
+
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
@@ -451,6 +460,7 @@ private:
     std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
     bool key_event_repeat = false;                   // #549
     bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
+    Keystroke keystroke_;              // #564
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
@@ -484,29 +494,17 @@ public:
     // an interval. Returns the milliseconds actually advanced (0 in windowed mode).
     int advance(int ms);
     int getSimulationTime() const { return simulation_time; }
-    // Render the current scene into the display buffer; zero simulation time. present=false
-    // (windowed only) leaves the frame un-swapped for a capture to read first.
-    void renderScene(bool present = true);
-    // #529: THE choke point every screenshot passes through, as a CaptureScope (below), before
-    // it reads the display buffer. Renders only when the buffer holds no complete frame to
-    // show: (1) none has ever been rendered (the first-frame "static rendering shortcut"), or
-    // (2) headless, where step()/advance() run frames without drawing (they must work with no
-    // display, #451), and a step has completed since the last render. Never renders from
-    // inside a frame (a Timer callback sees the previous complete frame), except case (1),
-    // which has no previous frame to show. Returns false with a Python RuntimeError set if
-    // called while any render pass (doFrame() or renderScene()) is running. Throws mcrf::NoDisplayError
-    // without a display. endCapture() presents a windowed first-frame render after the read.
-    bool beginCapture();
-    void endCapture();
-    struct CaptureScope {
-        GameEngine& engine;
-        bool ok;
-        explicit CaptureScope(GameEngine& e) : engine(e), ok(e.beginCapture()) {}
-        ~CaptureScope() { if (ok) engine.endCapture(); }
-        CaptureScope(const CaptureScope&) = delete;
-        CaptureScope& operator=(const CaptureScope&) = delete;
-    };
-    bool hasRenderedFrame() const { return frame_rendered; }
+    // Render the current scene into the current render target; zero simulation time.
+    void renderScene();
+    // #568: THE capture every screenshot goes through. Draw, then capture: renders the
+    // current state on demand into an offscreen target (headless: its RenderTexture;
+    // windowed: capture_target, never the window) and copies it into `out`, synchronously,
+    // wherever it is called -- inside a callback or outside, headless or windowed. A capture
+    // inside a callback therefore includes that callback's changes so far. No simulation time
+    // passes and the window is not touched. Overlays (profiler, ImGui console) are not drawn.
+    // Returns false with a Python RuntimeError set if called while a render pass is running
+    // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
+    bool captureFrame(sf::Image& out);
 
     // #219 - Thread synchronization for background threads
     FrameLock& getFrameLock() { return frameLock; }

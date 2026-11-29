@@ -144,7 +144,10 @@ PyGetSetDef PyEngineConfig::getsetters[] = {
          "never from the VIRTUAL_ENV variable. See docs/sys-path-order.md."), NULL},
     {"exit_on_exception", (getter)get_exit_on_exception, (setter)set_exit_on_exception,
      MCRF_PROPERTY(exit_on_exception,
-         "Whether an uncaught exception in a Python callback ends the process (bool). "
-         "False with --continue-after-exceptions. Assign a bool; anything else raises TypeError."), NULL},
+         "Whether an uncaught exception in a Python callback fails the run (bool, read when the "
+         "exception happens). True: inside a frame the exception stops it and is re-raised by "
+         "step()/advance() (windowed: printed once, exit status 1); outside a frame it is "
+         "printed and the exit status becomes 1. False (--continue-after-exceptions): each "
+         "exception is printed and the run goes on. Assign a bool; anything else raises TypeError."), NULL},
     {NULL}
 };

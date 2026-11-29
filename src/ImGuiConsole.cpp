@@ -176,8 +176,9 @@ _stderr_val = _console_stderr.getvalue()
         if (result == nullptr) {
             // Real error - capture it
             // The console runs what the user typed, inside doFrame(): a sys.exit() there exits
-            // at the top of the loop like any callback's (#557).
-            mcrf::print_callback_exception();  // prints to stderr, which we're capturing
+            // at the top of the loop like any callback's (#557); any other error is shown and
+            // the game carries on, as at a REPL (#569).
+            mcrf::print_console_exception();  // prints to stderr, which we're capturing
         }
     } else if (result != Py_None) {
         // Expression returned a non-None value - show its repr

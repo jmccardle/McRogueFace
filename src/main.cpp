@@ -115,7 +115,7 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             int result = PyRun_SimpleString(config.python_command.c_str());
             McRFPy_API::api_shutdown();
             delete engine;
-            return result;
+            return result == 0 ? 0 : 1;  // an uncaught exception exits 1, as python3 -c does (-1 was 255)
         }
     }
     else if (!config.python_module.empty()) {
@@ -127,7 +127,7 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         int result = PyRun_SimpleString(run_module_code.c_str());
         McRFPy_API::api_shutdown();
         delete engine;
-        return result;
+        return result == 0 ? 0 : 1;  // as python3 -m does (-1 was 255)
     }
     else if (!config.script_path.empty()) {
         // Execute script file (sys.argv already set at init time). A directory runs its

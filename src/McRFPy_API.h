@@ -140,14 +140,17 @@ public:
     static std::atomic<bool> exception_occurred;
     static std::atomic<int> exit_code;
 
-    // #557: a SystemExit raised by a callback inside a frame is recorded here instead of
-    // finalizing the interpreter under the frame. The frame code stops dispatching
-    // callbacks (exitPending()), unwinds, and the exit happens at the top:
-    // raisePendingExit() re-raises it, and PyErr_Print() (or the script's own top level)
-    // exits with the code a top-level sys.exit() would give. GIL-protected.
-    static bool deferSystemExit();   // true if the pending error was a SystemExit taken (or dropped)
+    // #557/#569: an exception raised by a callback inside a frame -- a SystemExit, or any
+    // other while config.exit_on_exception is set -- is recorded here instead of being
+    // printed (or finalizing the interpreter under the frame). The frame code stops
+    // dispatching callbacks (exitPending()), unwinds, and the exception surfaces at the
+    // top: step()/advance() re-raise the original exception into the script; the windowed
+    // loop prints it and exits (SystemExit: its code; anything else: 1). GIL-protected.
+    // `what` names the callback kind for a PEP 678 note (nullptr: no note).
+    static bool deferCallbackError(const char* what);  // true if the pending error was taken
     static bool exitPending();
-    static void raisePendingExit();  // sets the recorded SystemExit as the current error
+    static bool pendingIsSystemExit();
+    static void raisePendingExit();  // sets the recorded exception as the current error
     // For a binding that dispatches callbacks synchronously for its Python caller
     // (Grid.step(), Scene.activate(), the current_scene setter, the Scene constructor, the
     // automation.* event injectors): call it FIRST (an exit already requested is raised before
@@ -162,5 +165,8 @@ public:
     static int keepShutdownHookFirst();
 
     static void signalPythonException();  // Called by exception handlers
+    // A callback exception was printed, not raised (outside a frame): exit status 1 unless
+    // continue mode (exit_on_exception False) or -i.
+    static void signalCallbackException();
     static bool shouldExit();             // Checked by game loop
 };

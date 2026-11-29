@@ -699,7 +699,10 @@ class Grid(Drawable):
     layers: Tuple[Union['ColorLayer', 'TileLayer'], ...]  # Grid layers sorted by z_index
 
     # Appearance
-    texture: Texture  # Read-only
+    texture: Optional[Texture]  # The GridData's atlas; setting it sets cell_size unless cell_size was assigned (#579)
+    cell_size: Vector  # Pixels per cell: follows the texture's sprite size until assigned; None follows again
+    cell_width: int
+    cell_height: int
     fill_color: ColorLike  # Background fill color
 
     # Perspective/FOV
@@ -950,6 +953,7 @@ class TerminalLayer(TileLayer):
     blink_interval: Optional[float]     # seconds per phase; None draws blinking steady
     scroll_offset: int                  # rows back into history; 0 = live
     scroll_on_input: bool               # input that sends bytes snaps to live (default True)
+    on_select: Optional[Callable[[str], Any]]   # called with the text when a mouse selection completes (#577)
     scrollback: int                     # Read-only
     scrollback_rows: int                # Read-only
     chunk_repaints: int                 # Read-only debug counter
@@ -974,6 +978,10 @@ class TerminalLayer(TileLayer):
     def clear(self) -> None: ...
     def clear_line(self, y: Optional[int] = None) -> None: ...
     def screen_text(self) -> str: ...
+    def selected_text(self) -> Optional[str]:
+        """The mouse selection's text ('' for blank cells), or None when nothing is selected."""
+        ...
+    def clear_selection(self) -> None: ...
     def scroll(self, rows: int) -> None: ...
     def resize(self, cols: int, rows: int) -> None:
         """Resize a detached layer; the screen and scrollback reflow. Raises RuntimeError if attached."""

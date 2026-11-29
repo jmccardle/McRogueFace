@@ -12,7 +12,7 @@ name: Package
 # The Windows package is cross-compiled with MinGW-w64 and run under Wine, as
 # tools/release.sh does it (#538). Its libraries in __lib_windows/ come from
 # tools/build_deps_windows.sh: CPython is python.org's embeddable package, pinned by
-# sha256; SFML, libtcod and libghostty-vt (Zig cross-build) are built from the submodules.
+# sha256; FreeType, SFML, libtcod and libghostty-vt (Zig cross-build) are built from the submodules.
 #
 # Releases package here. .gitea/workflows/package.yaml is this file with the Forgejo
 # runner's label, manual-only (workflow_dispatch) there; keep the steps in step when one
@@ -35,7 +35,7 @@ env:
     libssl-dev libffi-dev libsqlite3-dev libbz2-dev liblzma-dev
     libreadline-dev libncurses-dev libgdbm-dev
   # CPython 3.15's Platforms/emscripten/config.toml pins this version.
-  EMSDK_VERSION: "4.0.19"
+  EMSDK_VERSION: "5.0.0"
   # MinGW-w64 cross compiler (the posix thread model, as the toolchain file names) and
   # Wine, which runs the Windows package's smoke test.
   WINDOWS_APT_PACKAGES: >-
@@ -245,7 +245,7 @@ jobs:
           tree=$(git ls-tree HEAD modules/)
           files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          win_tree=$(git ls-tree HEAD modules/SFML modules/libtcod-headless modules/cpython modules/ghostty)
+          win_tree=$(git ls-tree HEAD modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty)
           win_files=$(cat tools/build_deps_windows.sh tools/build_libghostty.sh tools/fetch_windows_python.sh cmake/toolchains/mingw-w64-x86_64.cmake /etc/os-release)
           # The compilers, headers and import libraries the dependencies are built with.
           win_tools=$(dpkg-query -W -f='${Package} ${Version}\n' g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64)
@@ -284,7 +284,7 @@ jobs:
             build-deps/zig-pkg
           key: windows-deps-${{ steps.deps-key.outputs.windows }}
 
-      - name: Build the Windows dependencies (CPython, SFML, libtcod, libghostty-vt)
+      - name: Build the Windows dependencies (CPython, FreeType, SFML, libtcod, libghostty-vt)
         run: make deps-windows
 
       - name: Save the Windows dependency builds

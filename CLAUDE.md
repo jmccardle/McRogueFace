@@ -827,7 +827,7 @@ this includes `PyErr_WarnEx`, which can run a user `warnings` hook -- goes throu
 `mcrf::print_callback_exception()` / `print_callback_error()`, never a bare `PyErr_Print()`
 (a bare one is right only for an engine-side failure that user code cannot cause, such as
 building a callback's argument). Inside a frame that records the `SystemExit`
-(`McRFPy_API::deferSystemExit`; outside a frame it still exits on the spot, as before) and:
+(`McRFPy_API::deferCallbackError`, which also records other exceptions, #569 below; outside a frame it still exits on the spot, as before) and:
 - **stops**: the rest of the frame (`exitPending()` checkpoints between the phases of
   `doFrame`/`runSimFrame`), further timers and the timer's catch-up loop, animation
   callbacks, the remaining queued input events in `sUserInput`, the rest of a hover walk,
@@ -853,6 +853,33 @@ frame unwinds. A binding entered with an exit already pending raises it first, b
 anything; every `automation.*` event injector and the `Scene` constructor are such bindings.
 Under `-i` a callback's `sys.exit()` is printed and the game continues, as a top-level one does
 in this engine. Gate: `tests/regression/issue_557_callback_sys_exit_test.py`.
+
+**Uncaught callback exceptions fail the run (#569).** The same machinery carries every
+callback exception, not only `SystemExit`. `print_callback_error(what)` /
+`print_callback_exception()` decide in one place (`McRFPy_API::deferCallbackError`):
+- **inside a frame, `config.exit_on_exception` set** (the default; read when the exception
+  happens): the exception is recorded, NOT printed, with its traceback and a PEP 678 note
+  (`raised in a Timer callback run by the engine`); the frame stops at the `exitPending()`
+  checkpoints; `step()`/`advance()` and the synchronous dispatchers re-raise the ORIGINAL
+  exception into the caller's Python code, which may catch it (then nothing else happens: a
+  caught exception does not change the exit status). Windowed, `exitForPendingSystemExit()`
+  prints it once, stops the loop and `run()` ends in `_Exit(exit_code)` (1) after flushing
+  `sys.stdout`/`sys.stderr` and stdio (#144's reason for `_Exit` stands; it used to be
+  `_Exit(0)` unconditionally). Under `-i` it is printed and the loop carries on. A background
+  clock owner (#411) gets it from its own `step()`; one raised for a non-owner stays pending
+  for the owner, as for `SystemExit`.
+- **outside a frame** (a callback fired by the script's own top-level `activate()`, an
+  automation call, a render outside a frame): printed with its `"<what> callback raised an
+  exception:"` header, and `signalCallbackException()` latches exit status 1 (not under `-i`):
+  the windowed loop stops at its next frame end, `main()` returns 1. A script that then calls
+  `sys.exit(0)` itself still exits 0 (nothing raised into it).
+- **continue mode** (`--continue-after-exceptions`, `exit_on_exception = False`): printed with
+  the header every time; nothing raised, no latch.
+Call sites only call `print_callback_error()`/`print_callback_exception()`: never follow them
+with `PyErr_Clear()` or `signalPythonException()` (a latch set for an exception the script
+caught would fail the run anyway). The ImGui console is a REPL, not a callback:
+`print_console_exception()` defers only `SystemExit`. Gate:
+`tests/regression/issue_569_callback_exception_exit_test.py`.
 
 **Frames do not nest (#551).** `step()`/`advance()` from inside any callback raise
 `RuntimeError`, windowed as well (it used to return 0.0 there): `GameEngine::inFrame()`,
@@ -967,7 +994,12 @@ timer = mcrfpy.Timer("test", run_test, 100)
 ```
 
 ### Key Testing Principles
-- **Timer callbacks are essential**: Screenshots only work after the render loop starts
+- **Screenshots draw, then capture (#568)**: `automation.screenshot()` / `Window.screenshot()`
+  render the current state into an offscreen target and save it, synchronously, wherever they
+  are called: inside a Timer callback or outside, headless or windowed. A shot inside a callback
+  includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
+  shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
+  and the ImGui console are not part of it. A shot from a warnings hook during a draw raises.
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing

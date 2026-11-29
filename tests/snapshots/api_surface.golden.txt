@@ -1104,6 +1104,7 @@ submodule automation
   prop mouse_tracking: bool (ro)
   prop name: str (ro)
   prop on_output: Callable | None (rw)
+  prop on_select: Callable | None (rw)
   prop palette: list (rw)
   prop scroll_offset: int (rw)
   prop scroll_on_input: bool (rw)
@@ -1119,6 +1120,7 @@ submodule automation
   meth at :: at(pos) -> int
   meth clear :: clear() -> None
   meth clear_line :: clear_line(y: int = None) -> None
+  meth clear_selection :: clear_selection() -> None
   meth edit :: edit() -> context manager
   meth fill :: fill(index: int) -> None
   meth fill_rect :: fill_rect(pos: tuple, size: tuple, index: int) -> None
@@ -1131,6 +1133,7 @@ submodule automation
   meth resize :: resize(cols: int, rows: int) -> None
   meth screen_text :: screen_text() -> str
   meth scroll :: scroll(rows: int) -> None
+  meth selected_text :: selected_text() -> str | None
   meth set :: set(pos, index: int) -> None
   meth text :: text(text: str) -> None
   meth write :: write(data: bytes | str) -> None

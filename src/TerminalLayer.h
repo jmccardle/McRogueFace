@@ -25,6 +25,9 @@ struct GhosttyKeyEncoderImpl;
 struct GhosttyKeyEventImpl;
 struct GhosttyMouseEncoderImpl;
 struct GhosttyMouseEventImpl;
+struct GhosttySelectionGestureImpl;
+struct GhosttySelectionGestureEventImpl;
+struct GhosttyTrackedGridRefImpl;
 
 class TerminalLayer : public TileLayer, public std::enable_shared_from_this<TerminalLayer> {
 public:
@@ -39,6 +42,11 @@ public:
         CF_UNDERLINE2  = 1u << 6,   // double underline (with CF_UNDERLINE)
         CF_STRIKE      = 1u << 7,
         CF_OVERLINE    = 1u << 8,
+        // #565: the other SGR 4:x underline styles (with CF_UNDERLINE; at most one is set).
+        CF_UL_CURLY    = 1u << 13,
+        CF_UL_DOTTED   = 1u << 14,
+        CF_UL_DASHED   = 1u << 15,
+        CF_SELECTED    = 1u << 9,   // inside the selection: colours already swapped (#577)
     };
 
     // Throws std::runtime_error naming the libghostty call that failed.
@@ -71,7 +79,7 @@ public:
     // Terminal input written by the layer itself (the helpers, set/fill/...). Applied now if the
     // program's stream is at ground, otherwise queued until it is (a write() that ends inside a
     // sequence must not have the layer's bytes spliced into it). `placed`: wrap it so it lands
-    // at absolute cells and leaves the program's state as it was (see placementWrap).
+    // at absolute cells and leaves the program's state as it was (see writePlaced).
     void submit(const std::string& body, bool placed);
     bool hasQueuedInput() const { return !queued_.empty(); }
 
@@ -85,6 +93,25 @@ public:
     // `action`: 0 press, 1 release, 2 motion. `button`: GhosttyMouseButton, 0 = none.
     void encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods);
     void encodeFocus(bool gained);
+
+    // #564: key() and text() wired straight to on_key / on_text, without sending a keystroke
+    // twice. A key() press that encodes a text key records its keystroke (the engine's
+    // Keystroke serial), and the text of that keystroke is then dropped. A press whose bytes
+    // depend on the text it types (Alt held: AltGr arrives as Ctrl+Alt, Alt+Shift+1 is ESC !;
+    // kitty "report all keys") is held back until that text arrives, the next key event, or
+    // the end of the frame's input (flushPendingKeys).
+    struct PendingKey { int gkey; int action; unsigned mods; uint32_t own; uint64_t serial; };
+    void holdKey(const PendingKey& k) { pending_key_ = k; has_pending_key_ = true; }
+    void markKeystrokeEncoded(uint64_t serial) { encoded_keystroke_ = serial; }
+    // Encode a held-back press as its key alone (no text came). No-op with none held.
+    void resolvePendingKey();
+    // The keystroke text `cp` (one code point, from on_text): true when it belongs to a
+    // keystroke key() has sent (dropped, or folded into the held-back press); false when it
+    // is to be sent as text. A held press of another keystroke is sent first.
+    bool takeKeystrokeText(uint32_t cp);
+    bool hasPendingKey() const { return has_pending_key_; }
+    // Called by the engine once its input for a frame is dispatched (and before a frame).
+    static void flushPendingKeys();
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);
     bool modeEnabled(uint16_t mode, bool ansi) const;
@@ -104,6 +131,17 @@ public:
     static bool isModifierKey(int ghostty_key);
     bool mouseReportingOn() const;
     bool swallowMouseEvent(int button, int action, bool wheel);
+
+    // ---- selection (#577) -------------------------------------------------------------
+    // The selection is the emulator's (it tracks its cells through output, scrolling and
+    // reflow). False when there is none; otherwise `out` is the text ghostty copies: plain,
+    // soft-wrapped rows joined, trailing blanks trimmed.
+    bool selectedText(std::string& out);
+    void clearSelection();
+    // Set by a left release that completed a selection; on_select is called (by the binding)
+    // after the event has been handled. Taken (reset) by the caller.
+    bool select_completed = false;
+    PyObject* on_select = nullptr;   // strong ref, or nullptr
 
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
@@ -133,6 +171,7 @@ public:
     // Cell attributes (stored beside `tiles`), for tests and the painter.
     const std::vector<sf::Color>& fgColours() const { return fg_; }
     const std::vector<sf::Color>& bgColours() const { return bg_; }
+    const std::vector<sf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
     const std::vector<uint16_t>& cellFlags() const { return flags_; }
 
     // A texture swap: every cell is mapped to the new atlas at the next sync.
@@ -156,7 +195,7 @@ private:
     void writeRaw(const uint8_t* data, size_t len);
     void writeRaw(const std::string& s) { writeRaw(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
     bool atGround() const;
-    std::string placementWrap(const std::string& body);
+    void writePlaced(const std::string& body);
     void applyQueued();
     void applyDefaultColours();
     void freeAll() noexcept;
@@ -166,6 +205,13 @@ private:
     void fillChunkVertices(int chunk_x, int chunk_y, float cell_w, float cell_h,
                            float origin_x, float origin_y, float scale,
                            std::vector<sf::Vertex>& verts) const;
+    // A mouse event the selection gesture takes (it is then neither reported nor swallowed).
+    bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
+                        bool reporting);
+    void installSelection(const void* selection);   // const GhosttySelection*, or nullptr to clear
+    // True when a selection exists and its last cell has been pruned from the scrollback; the
+    // emulator then moves its ends to the oldest retained cell, which is not what was selected.
+    bool selectionPruned() const;
     void drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
                     float zoom, int cell_width, int cell_height);
 
@@ -182,7 +228,7 @@ private:
     int term_cols_ = 0, term_rows_ = 0;
     size_t scrollback_;
 
-    std::vector<sf::Color> fg_, bg_;
+    std::vector<sf::Color> fg_, bg_, ul_;
     std::vector<uint16_t> flags_;
     std::vector<int> chunk_blink_;   // blinking cells per chunk
     int blink_cells_ = 0;
@@ -211,6 +257,19 @@ private:
 
     unsigned mouse_buttons_down_ = 0;
     unsigned swallowed_buttons_ = 0;   // buttons whose press was swallowed while scrolled back (#573)
+
+    PendingKey pending_key_{};          // #564
+    bool has_pending_key_ = false;
+    uint64_t encoded_keystroke_ = 0;    // #564: its text is dropped (0: none; serials start at 1)
+    GhosttySelectionGestureImpl* gesture_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_press_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_drag_ = nullptr;
+    GhosttySelectionGestureEventImpl* gesture_release_ = nullptr;
+    bool selecting_ = false;          // a left press started a selection drag; its release ends it
+    bool selecting_alt_ = false;      // the screen it started on (a switch abandons the drag)
+    bool gesture_selected_ = false;   // the drag has produced a selection
+    bool drag_abandoned_ = false;     // the screen switched mid-drag: the rest of it is ignored
+    GhosttyTrackedGridRefImpl* selection_end_ = nullptr;   // follows the selection's last cell
 };
 
 namespace mcrfpydef {

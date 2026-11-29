@@ -87,12 +87,6 @@ void PyClickCallable::call(sf::Vector2f mousepos, std::string button, std::strin
     if (!retval)
     {
         mcrf::print_callback_error("Click");
-        PyErr_Clear();
-
-        // Check if we should exit on exception
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
     } else if (retval != Py_None)
     {
         std::cout << "ClickCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
@@ -150,12 +144,6 @@ void PyKeyCallable::call(std::string key, std::string action)
     if (!retval)
     {
         mcrf::print_callback_error("Key");
-        PyErr_Clear();
-
-        // Check if we should exit on exception
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
     } else if (retval != Py_None)
     {
         std::cout << "KeyCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
@@ -178,7 +166,6 @@ void PyTextCallable::call(const std::string& utf8)
     mcrf::PyRef text(PyUnicode_DecodeUTF8(utf8.data(), utf8.size(), "strict"));
     if (!text) {
         mcrf::print_callback_error("Text");
-        PyErr_Clear();
         return;
     }
     mcrf::PyRef args(PyTuple_Pack(1, text.get()));
@@ -186,10 +173,6 @@ void PyTextCallable::call(const std::string& utf8)
     if (!retval)
     {
         mcrf::print_callback_error("Text");
-        PyErr_Clear();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
         return;
     }
     Py_DECREF(retval);
@@ -226,12 +209,6 @@ void PyHoverCallable::call(sf::Vector2f mousepos)
     if (!retval)
     {
         mcrf::print_callback_error("Hover");
-        PyErr_Clear();
-
-        // Check if we should exit on exception
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
     } else if (retval != Py_None)
     {
         std::cout << "HoverCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
@@ -277,12 +254,6 @@ void PyCellHoverCallable::call(sf::Vector2i cellpos)
     if (!retval)
     {
         mcrf::print_callback_error("Cell hover");
-        PyErr_Clear();
-
-        // Check if we should exit on exception
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
     } else if (retval != Py_None)
     {
         std::cout << "CellHoverCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;

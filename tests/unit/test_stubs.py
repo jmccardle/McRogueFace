@@ -126,7 +126,7 @@ def test_docstrings():
     for needle, label in (
         ('Type stubs for McRogueFace Python API', 'Module docstring'),
         ('A rectangular frame UI element', 'Frame class docstring'),
-        ('Take a screenshot', 'Method docstring'),
+        ('Render the current state and save it', 'Method docstring'),
     ):
         if needle in content:
             print(f"OK  {label} present")

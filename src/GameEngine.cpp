@@ -501,12 +501,19 @@ static void emscriptenMainLoopCallback(void* arg) {
 
 void GameEngine::exitForPendingSystemExit()
 {
+    const bool is_exit = McRFPy_API::pendingIsSystemExit();
     McRFPy_API::raisePendingExit();
     // PyErr_Print() on SystemExit runs atexit (the #468 release included), finalizes and
     // exits the process. In inspect mode (-i) CPython instead prints it and carries on --
     // that is what a top-level sys.exit() does there, and so does a callback's: we return
     // and the loop continues. Never _Exit() here: this is a user-reachable path.
+    // #569: any other exception is an uncaught one: printed once, here, and the loop
+    // stops with exit status 1 (run() ends in _Exit(exit_code)); under -i it carries on.
     PyErr_Print();
+    if (!is_exit && McRFPy_API::game && !McRFPy_API::game->getConfig().interactive_mode) {
+        McRFPy_API::signalPythonException();
+        McRFPy_API::game->quit();
+    }
 }
 
 void GameEngine::run()
@@ -559,13 +566,27 @@ void GameEngine::run()
     // #144: Quick exit to avoid cleanup segfaults in Python/C++ destructor ordering
     // This is a pragmatic workaround - proper cleanup would require careful
     // attention to shared_ptr cycles and Python GC interaction
-    std::_Exit(0);
+    // #569: _Exit skips stdio flushing and atexit, so flush what is buffered first, and
+    // exit with the status an uncaught callback exception set (it used to be always 0).
+    if (Py_IsInitialized()) {
+        PyGILState_STATE gstate = PyGILState_Ensure();
+        for (const char* name : {"stdout", "stderr"}) {
+            PyObject* stream = PySys_GetObject(name);  // borrowed
+            if (stream && stream != Py_None) {
+                mcrf::PyRef r(PyObject_CallMethod(stream, "flush", NULL));
+                if (!r) PyErr_WriteUnraisable(stream);  // reported, not hidden; we exit regardless
+            }
+        }
+        PyGILState_Release(gstate);
+    }
+    std::fflush(nullptr);
+    std::_Exit(McRFPy_API::shouldExit() ? McRFPy_API::exit_code.load() : 0);
 #endif
 }
 
 void GameEngine::doFrame()
 {
-    // #529: callbacks run in here; a screenshot they take shows the previous frame.
+    // Callbacks run in here; a screenshot they take draws the state as it is then (#568).
     struct FrameScope {  // restores what it found (always false now: a frame cannot be re-entered, #551)
         bool& flag;
         bool saved;
@@ -575,6 +596,11 @@ void GameEngine::doFrame()
     // #341: simulation metrics belong to this frame's sim pass; render counters are
     // cleared/published around the render pass below.
     metrics.beginSimFrame();
+
+    // #564: a terminal key press held back for its text (none came) goes out now; this
+    // covers events injected between frames.
+    TerminalLayer::flushPendingKeys();
+    if (McRFPy_API::exitPending()) return;
 
     // #557: a callback that raises SystemExit stops the frame's dispatch; the frame
     // returns, and the loop exits at the top (see run()).
@@ -603,6 +629,8 @@ void GameEngine::doFrame()
 
     if (!headless) {
         sUserInput();
+        if (McRFPy_API::exitPending()) return;
+        TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;
 
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -685,8 +713,6 @@ void GameEngine::doFrame()
         Py_END_ALLOW_THREADS
     }
     renderScope.end();
-    frame_rendered = true;  // #529
-    render_stale = false;
 
     // #219 - Safe window for background threads to modify UI
     // This runs AFTER display() but BEFORE the next frame's processing
@@ -944,6 +970,16 @@ void GameEngine::dispatchText(uint32_t cp)
     }
 }
 
+namespace {
+// #564: which callback is running, restored on the way out (an injected event may nest).
+struct KeystrokeScope {
+    GameEngine::Keystroke::Dispatch& slot;
+    GameEngine::Keystroke::Dispatch saved;
+    KeystrokeScope(GameEngine::Keystroke::Dispatch& s, GameEngine::Keystroke::Dispatch now) : slot(s), saved(s) { slot = now; }
+    ~KeystrokeScope() { slot = saved; }
+};
+}  // namespace
+
 void GameEngine::processEvent(const sf::Event& event)
 {
     std::string actionType;
@@ -1005,11 +1041,19 @@ void GameEngine::processEvent(const sf::Event& event)
     // processing. Independent of on_key, which keeps reporting physical keys.
     else if (event.type == sf::Event::TextEntered)
     {
+        KeystrokeScope ks(keystroke_.dispatching, Keystroke::TEXT);   // #564: same serial as its key
         dispatchText(event.text.unicode);
         return;
     }
     else
         return;
+
+    // #564: each key event starts a keystroke; the text typed after it belongs to it.
+    const bool key_event = event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased;
+    if (key_event) ++keystroke_.serial;
+    KeystrokeScope ks(keystroke_.dispatching,
+                      !key_event ? keystroke_.dispatching
+                      : event.type == sf::Event::KeyPressed ? Keystroke::KEY_PRESS : Keystroke::KEY_RELEASE);
 
     if (currentScene()->hasAction(actionCode))
     {
@@ -1348,7 +1392,7 @@ float GameEngine::step(float dt) {
 // exactly), while `dt_seconds` is the value the frame reports to animations and
 // Scene.update() -- step(float) still passes through the caller's own float unchanged.
 float GameEngine::runSimFrame(int ms, float actual_dt) {
-    // #529: timer callbacks run in here; a screenshot they take shows the last render.
+    // Timer callbacks run in here; a screenshot they take draws the state as it is then (#568).
     struct FrameScope {  // restores what it found (always false now: a frame cannot be re-entered, #551)
         bool& flag;
         bool saved;
@@ -1364,6 +1408,10 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     // transitions never progressed or completed, and current_frame never advanced --
     // headless behaved measurably differently from a real frame.
     metrics.beginSimFrame();
+
+    // #564: a terminal key press held back for its text (none came) goes out now.
+    TerminalLayer::flushPendingKeys();
+    if (McRFPy_API::exitPending()) return actual_dt;
 
     // C++ scene update
     currentScene()->update();
@@ -1428,7 +1476,6 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     }
 
     currentFrame++;
-    render_stale = true;  // #529: this frame is complete but undrawn; a screenshot draws it
 
     return actual_dt;
 }
@@ -1486,12 +1533,12 @@ int GameEngine::advance(int ms) {
     return ms;
 }
 
-// #153 - Force render the current scene (for synchronous screenshots)
-// Render the current state on demand, advancing NO simulation time (#341/#350).
+// #153 - Render the current state on demand, advancing NO simulation time (#341/#350).
 // Rendering is orthogonal to the clock: any state can be drawn at any moment. This is
 // the path a screenshot takes, and -- since step() deliberately never renders -- it is
-// how a headless script gets real render metrics without the clock moving.
-void GameEngine::renderScene(bool present) {
+// how a headless script gets real render metrics without the clock moving. Draws into the
+// current render target; captureFrame() points that at an offscreen texture first.
+void GameEngine::renderScene() {
     sf::RenderTarget& target = getRenderTarget();  // #451: created here when headless
 
     RenderScope renderScope(render_in_progress);
@@ -1508,23 +1555,10 @@ void GameEngine::renderScene(bool present) {
     }
 
     metrics.endRender();
-
-    // Present, as doFrame() does, so the buffer a screenshot reads is a complete frame.
-    // A windowed capture passes present=false and presents after it has read the frame:
-    // the GL back buffer is undefined once swapped (#529).
-    if (headless && headless_renderer) {
-        headless_renderer->display();
-    } else if (window && present) {
-        window->display();
-    }
-
-    renderScope.end();
-    frame_rendered = true;
-    render_stale = false;
 }
 
-// #529: see GameEngine.h. The one place that decides whether a screenshot needs a render.
-bool GameEngine::beginCapture() {
+// #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.
+bool GameEngine::captureFrame(sf::Image& out) {
     getRenderTarget();  // raises NoDisplayError here, before any state is touched
     if (render_in_progress) {
         // From inside a render pass (a warnings hook run by a first-draw TextureWarning, in
@@ -1535,20 +1569,38 @@ bool GameEngine::beginCapture() {
             "warnings hook): there is no complete frame to capture yet");
         return false;
     }
-    const bool no_frame_yet = !frame_rendered;
-    const bool headless_step_pending = headless && render_stale && !in_frame;
-    if (!(no_frame_yet || headless_step_pending)) return true;
 
-    renderScene(/*present=*/false);
-    // Headless presented inside renderScene (RenderTexture::display() is well defined).
-    // Windowed holds the swap until endCapture(), after the caller has read the frame.
-    capture_present_pending = !headless && window;
-    return true;
-}
-
-void GameEngine::endCapture() {
-    if (capture_present_pending) {
-        capture_present_pending = false;
-        window->display();
+    if (headless) {
+        // The headless target is already an offscreen texture.
+        renderScene();
+        headless_renderer->display();
+        out = static_cast<sf::RenderTexture&>(headless_renderer->getRenderTarget())
+                  .getTexture().copyToImage();
+        return true;
     }
+
+    // Windowed: draw into an offscreen texture the size of the window, through the same
+    // view (so letterboxing matches the window), and leave the window alone.
+    const sf::Vector2u size = window->getSize();
+    if (!capture_target || capture_target->getSize() != size) {
+        auto fresh = std::make_unique<sf::RenderTexture>();
+        if (!fresh->create(size.x, size.y)) {
+            PyErr_Format(PyExc_RuntimeError,
+                "screenshot: could not create a %ux%u offscreen render target", size.x, size.y);
+            return false;
+        }
+        capture_target = std::move(fresh);
+    }
+    capture_target->setView(gameView);
+
+    struct TargetSwap {  // restores the window as the render target, however the render ends
+        sf::RenderTarget*& slot;
+        sf::RenderTarget* saved;
+        TargetSwap(sf::RenderTarget*& s, sf::RenderTarget* t) : slot(s), saved(s) { slot = t; }
+        ~TargetSwap() { slot = saved; }
+    } swap(render_target, capture_target.get());
+    renderScene();
+    capture_target->display();
+    out = capture_target->getTexture().copyToImage();
+    return true;
 }

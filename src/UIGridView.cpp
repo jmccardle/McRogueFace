@@ -264,9 +264,6 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     // that reads it.
     if (!grid_data->ensureTextureForDrawing()) {
         mcrf::print_callback_exception();  // the TextureWarning goes through user warnings hooks
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-            McRFPy_API::signalPythonException();
-        }
         return;
     }
 
@@ -1595,7 +1592,6 @@ bool UIGridView::fireCellClick(sf::Vector2i cell, const std::string& button, con
             Py_DECREF(args);
             if (!result) {
                 mcrf::print_callback_error("Cell click");
-                PyErr_Clear();
             } else {
                 Py_DECREF(result);
             }
@@ -1618,9 +1614,7 @@ bool UIGridView::fireCellClick(sf::Vector2i cell, const std::string& button, con
                         Py_DECREF(method);
                         Py_DECREF(pyObj);
                         if (!result) {
-                            std::cerr << "Cell click method raised an exception:" << std::endl;
-                            mcrf::print_callback_exception();
-                            PyErr_Clear();
+                            mcrf::print_callback_error("Cell click method");
                         } else {
                             Py_DECREF(result);
                         }
@@ -1656,9 +1650,7 @@ bool UIGridView::fireCellEnter(sf::Vector2i cell) {
                         Py_DECREF(method);
                         Py_DECREF(pyObj);
                         if (!result) {
-                            std::cerr << "Cell enter method raised an exception:" << std::endl;
-                            mcrf::print_callback_exception();
-                            PyErr_Clear();
+                            mcrf::print_callback_error("Cell enter method");
                         } else {
                             Py_DECREF(result);
                         }
@@ -1694,9 +1686,7 @@ bool UIGridView::fireCellExit(sf::Vector2i cell) {
                         Py_DECREF(method);
                         Py_DECREF(pyObj);
                         if (!result) {
-                            std::cerr << "Cell exit method raised an exception:" << std::endl;
-                            mcrf::print_callback_exception();
-                            PyErr_Clear();
+                            mcrf::print_callback_error("Cell exit method");
                         } else {
                             Py_DECREF(result);
                         }
@@ -1921,7 +1911,9 @@ PyGetSetDef UIGridView::getsetters[] = {
     // docstring is kept type-neutral (accurate for either name).
     {"texture", (getter)UIGridView::get_texture, (setter)UIGridView::set_texture,
      MCRF_PROPERTY(texture, "The GridData's tile atlas (Texture | None); setting it sets the data's. "
-                            "Layers and entities with no texture of their own draw with it."), NULL},
+                            "Layers and entities with no texture of their own draw with it. Setting one "
+                            "sets cell_size to its sprite size unless cell_size was assigned; a view left at "
+                            "its default size follows the cells, grid_size does not change."), NULL},
     // UIDrawable base properties - applied to GridView (the rendered object)
     {"pos", (getter)UIDrawable::get_pos, (setter)UIDrawable::set_pos,
      MCRF_PROPERTY(pos, "Position of the grid as Vector (Vector)."), (void*)PyObjectsEnum::UIGRIDVIEW},

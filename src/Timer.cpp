@@ -81,14 +81,9 @@ bool Timer::test(int now)
 
         if (!retval)
         {
+            // #557/#569: a recorded exception stops the frame; the loop ends below either way
+            // (after a one-shot is retired, so it does not fire again on the next frame).
             mcrf::print_callback_error("Timer");
-            PyErr_Clear();
-            if (McRFPy_API::exitPending()) return fired;  // #557
-
-            // Check if we should exit on exception
-            if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) {
-                McRFPy_API::signalPythonException();
-            }
         } else if (retval.get() != Py_None)
         {
             std::cout << "Timer returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
