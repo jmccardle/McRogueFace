@@ -21,6 +21,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
+#include FT_OUTLINE_H
 #endif
 
 namespace {
@@ -188,14 +189,83 @@ struct Canvas {
     Canvas(int w_, int h_) : w(w_), h(h_), a((size_t)w_ * h_, 0) {}
 };
 
-// Renders cp (glyph index gi) with its origin at (0, baseline). Sets *clipped when a visible
-// pixel falls outside the canvas. False with a Python error on failure.
-bool render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& cv, bool* clipped)
+// Box drawing and block elements (#578): drawn stretched to the cell, as terminals do, so that
+// adjacent cells join with no gap whatever the cell size.
+bool is_cell_filling_codepoint(uint32_t cp)
 {
+    return cp >= 0x2500 && cp <= 0x259F;
+}
+
+// Loads cp (glyph index gi) as a coverage bitmap. A cell-filling glyph (is_cell_filling_codepoint)
+// is loaded as an unhinted outline and mapped so that the font's design cell -- its advance by
+// its ascender..descender -- fills the canvas exactly (w x h, the baseline `baseline` px from
+// the top). Box glyphs are drawn against that design cell, many overshooting it slightly so that
+// neighbours overlap; the overshoot falls outside the canvas and is cropped, which is what makes
+// the edges full and the tiles join. False with a Python error on failure.
+bool load_glyph_bitmap(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, int w, int h, bool fill_cell,
+                       bool* stretched)
+{
+    *stretched = false;
+    if (fill_cell) {
+        if (FT_Load_Glyph(r.face, gi, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0) {
+            PyErr_Format(PyExc_ValueError, "%s font: could not load U+%04X", r.label, cp);
+            return false;
+        }
+        FT_GlyphSlot g = r.face->glyph;
+        if (g->format == FT_GLYPH_FORMAT_OUTLINE) {
+            // Design cell in px at this size, unrounded (26.6 outline coordinates / 64).
+            double x_scale = r.face->size->metrics.x_scale / 65536.0 / 64.0;  // font units -> px
+            double y_scale = r.face->size->metrics.y_scale / 65536.0 / 64.0;
+            double adv = g->linearHoriAdvance / 65536.0;
+            if (adv <= 0) adv = r.face->max_advance_width * x_scale;
+            double asc = r.face->ascender * y_scale, desc = r.face->descender * y_scale;  // desc < 0
+            if (adv <= 0 || asc - desc <= 0) {
+                PyErr_Format(PyExc_ValueError, "%s font: no design cell to fit U+%04X to", r.label, cp);
+                return false;
+            }
+            double sx = w / adv, sy = h / (asc - desc);
+            FT_Matrix mx;
+            mx.xx = (FT_Fixed)std::lround(sx * 65536.0);
+            mx.xy = 0;
+            mx.yx = 0;
+            mx.yy = (FT_Fixed)std::lround(sy * 65536.0);
+            FT_Outline_Transform(&g->outline, &mx);
+            // the design bottom (desc * sy) goes to the bottom of the cell, (h - baseline) below the baseline
+            double dy = -(double)(h - baseline) - desc * sy;
+            FT_Outline_Translate(&g->outline, 0, (FT_Pos)std::lround(dy * 64.0));
+            if (FT_Render_Glyph(g, FT_RENDER_MODE_NORMAL) != 0) {
+                PyErr_Format(PyExc_ValueError, "%s font: could not rasterise U+%04X", r.label, cp);
+                return false;
+            }
+            *stretched = true;
+            return true;
+        }
+        // A bitmap-only glyph has no outline to stretch: it is drawn at its own size below, and
+        // anything outside the cell is reported as for any glyph.
+    }
     if (FT_Load_Glyph(r.face, gi, FT_LOAD_RENDER) != 0) {
         PyErr_Format(PyExc_ValueError, "%s font: could not rasterise U+%04X", r.label, cp);
         return false;
     }
+    return true;
+}
+
+// A pixel outside the cell makes the glyph "clipped" only when the glyph covers at least half of
+// it (#578). Fainter pixels are antialiasing fringe: some fonts draw '_' a few font units wider
+// than its advance so neighbours join (Liberation Mono, Noto Mono), and hinting leaves 1/255
+// slivers; cropping them moves no visible edge by half a pixel or more. Real overflow (a glyph
+// taller or wider than the cell) loses solid pixels and is still reported.
+constexpr uint8_t CLIP_COVERAGE = 128;
+
+// Renders cp (glyph index gi) with its origin at (0, baseline) into the canvas (one cell, or two
+// for a wide glyph). Sets *clipped when a pixel of at least CLIP_COVERAGE falls outside the canvas,
+// except for a glyph stretched to the cell, whose overshoot is cropped by design. False with a
+// Python error on failure.
+bool render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& cv, bool* clipped)
+{
+    bool stretched = false;
+    if (!load_glyph_bitmap(r, cp, gi, baseline, cv.w, cv.h, is_cell_filling_codepoint(cp), &stretched))
+        return false;
     FT_GlyphSlot g = r.face->glyph;
     FT_Bitmap& bm = g->bitmap;
     if (bm.pixel_mode != FT_PIXEL_MODE_GRAY && bm.pixel_mode != FT_PIXEL_MODE_MONO) {
@@ -219,7 +289,10 @@ bool render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& 
             if (!v) continue;
             int x = g->bitmap_left + (int)col;
             int y = baseline - g->bitmap_top + (int)row;
-            if (x < 0 || y < 0 || x >= cv.w || y >= cv.h) { *clipped = true; continue; }
+            if (x < 0 || y < 0 || x >= cv.w || y >= cv.h) {
+                if (!stretched && v >= CLIP_COVERAGE) *clipped = true;
+                continue;
+            }
             cv.a[(size_t)y * cv.w + x] = v;
         }
     }
@@ -336,7 +409,8 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
                 PyErr_Format(PyExc_ValueError, "font: could not measure U+%04X", cp);
                 return NULL;
             }
-            double adv = reg.face->glyph->advance.x / 64.0;
+            // unhinted: hinting rounds the advance to whole pixels, often down (#578)
+            double adv = reg.face->glyph->linearHoriAdvance / 65536.0;
             (e.wide ? max_wide_adv : max_adv) = std::max(e.wide ? max_wide_adv : max_adv, adv);
         }
         for (int f = 1; f < 3; f++)
@@ -352,7 +426,9 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         }
     }
 
-    // Cell: line height x widest (single-cell) advance, unless given.
+    // Cell (#578): ascent + descent tall, so that every glyph between the font's ascender and
+    // descender fits, by the ceiling of the widest (single-cell, unhinted) advance, unless given.
+    // Not the line height: FreeType rounds that separately and it can be less than the two.
     if (!reg.select()) return NULL;
     PyFont::Metrics m;
     if (!reg.font->metricsOrRaise((unsigned)size, m)) return NULL;
@@ -363,12 +439,14 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         return NULL;
     }
     int cw = req_cell_w ? req_cell_w : (int)std::ceil(adv_for_cell);
-    int ch = req_cell_h ? req_cell_h : (int)std::ceil(m.line_height);
+    int asc_px = (int)std::ceil(m.ascent), desc_px = (int)std::ceil(m.descent);
+    int ch = req_cell_h ? req_cell_h : asc_px + desc_px;
     if (cw < 1) cw = 1;
     if (ch < 1) ch = 1;
     data->cell_w = cw;
     data->cell_h = ch;
-    int baseline = (int)std::floor(m.ascent + (ch - m.line_height) / 2.0 + 0.5);
+    // ascent..descent centred in the cell (exactly the top of the default cell to the baseline)
+    int baseline = (int)std::floor(asc_px + (ch - (asc_px + desc_px)) / 2.0 + 0.5);
     data->ascent = baseline;
 
     // Line metrics, taken from the regular face at this size (px from the top of the cell).
