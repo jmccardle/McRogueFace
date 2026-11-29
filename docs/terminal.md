@@ -811,11 +811,21 @@ call. `term.clear_selection()` removes the selection.
 **Copying.** The engine never writes the system clipboard. Copy the text yourself in
 `on_select`.
 
-**A drag released outside the Grid does not finish** (#590). The Grid only receives mouse events
-over itself. If the player releases the button outside the Grid, the release never reaches
-`mouse()`: `on_select` is not called and the layer is still in the middle of the drag
-(`selected_text()` returns the partial selection). There is no scene-wide mouse callback to
-catch the release from instead.
+**A drag released outside the Grid finishes late** (#590). The Grid only receives mouse events
+over itself, so a release outside it never reaches `mouse()`, and there is no scene-wide mouse
+callback to catch it from. Until the next event, the layer is still in the middle of the drag
+(`selected_text()` returns the selection so far, and `on_select` has not been called). The drag
+then ends at the last position the layer saw, as a release there would have, and `on_select`
+is called with that text:
+
+- when the pointer comes back over the Grid with the button up (the first `mouse()` motion
+  after the engine received a left release anywhere), or
+- at the next left press, before that press is handled. A press clears the selection, so
+  `selected_text()` is then None, but `on_select` has had the text.
+
+Plain motion alone does not end a drag: `grid.on_move` delivers every drag's motion without a
+button. If the window never receives the release (some platforms drop it when the pointer
+leaves the window), only the next press ends the drag. The full fix, mouse capture, is planned.
 
 ---
 
@@ -996,8 +1006,8 @@ to time rendering.
 - **The bundled font lacks part of code page 437** (#600): 42 characters, among them the card
   suits, the smiley faces and the triangles (section 3).
 - **Selection:** no autoscroll while dragging, no word or line selection.
-- **A selection drag released outside the Grid never completes** (#590, section 9):
-  `on_select` is not called and the drag stays open.
+- **A selection drag released outside the Grid completes late** (#590, section 9): when the
+  pointer comes back with the button up, or at the next click. There is no mouse capture yet.
 - **No clipboard** (#592). The engine neither reads nor writes the system clipboard: `paste()` needs a
   string from your code, and copying is your code in `on_select`.
 - **No window-focus callback** (#591). Nothing tells you when the window gains or loses focus, so

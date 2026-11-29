@@ -55,8 +55,9 @@ freeze. libghostty-vt is linked statically on Linux, Windows and the web, so not
 - **Known limits**: no text shaping (combining marks and emoji sequences are kept in the text but
   drawn as their base character, #589); the engine has no clipboard (#592), window-focus (#591) or
   window-resize callback, so paste, copy, focus reports and a terminal that follows the window are
-  the embedder's code. A drag released outside the Grid never completes: the Grid does not see the
-  release, so the button stays held (#590). Changing the font takes two assignments,
+  the embedder's code. The Grid does not see a release outside it (#590): a selection drag
+  released there completes late, when the pointer comes back with the button up or at the next
+  click; a button the program was told about stays held. Mouse capture is the full fix. Changing the font takes two assignments,
   `term.texture` and `grid.texture` (#594). `scrollback` is approximate: history is trimmed a
   memory page at a time, so the default 1000 can hold as few as about 430 rows at 80 columns; ask
   for more than you need. The bundled font lacks 42 code page 437 characters (the card suits, the

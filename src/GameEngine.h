@@ -437,6 +437,16 @@ public:
     };
     const Keystroke& keystroke() const { return keystroke_; }
 
+    // #590: how many left-button releases the engine has received (real or injected), wherever
+    // the pointer was. A TerminalLayer whose selection drag never got its release (released
+    // outside the Grid) compares this with its value at the press to see that it happened.
+    // Counted by noteMouseRelease(), before any filtering or dispatch (sUserInput, and
+    // automation's injected events), so a release that is then delivered finds itself counted.
+    uint64_t leftReleaseCount() const { return left_releases_; }
+    void noteMouseRelease(const sf::Event& event) {
+        if (event.type == sf::Event::MouseButtonReleased && event.mouseButton.button == sf::Mouse::Left) ++left_releases_;
+    }
+
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
@@ -461,6 +471,7 @@ private:
     bool key_event_repeat = false;                   // #549
     bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
     Keystroke keystroke_;              // #564
+    uint64_t left_releases_ = 0;       // #590
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;

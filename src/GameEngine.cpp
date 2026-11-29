@@ -1128,6 +1128,7 @@ void GameEngine::sUserInput()
     {
         // #497: before any filtering below, so a key the console swallows still updates them
         noteKeyModifiers(event);
+        noteMouseRelease(event);   // #590: also a release the console or a dev hotkey takes
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
         // Process event through ImGui first (SFML builds only)
         if (imguiInitialized) {
