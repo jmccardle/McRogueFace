@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <regex>
 #include <unordered_set>
+#include <utility>
 
 #include "EastAsianWide.h"
 #include "GameEngine.h"
@@ -27,7 +28,7 @@
 #include "Resources.h"
 #include "UIGridView.h"
 
-static_assert(TerminalLayer::CF_OVERLINE < (1u << 16), "cell flags fit 16 bits");
+static_assert(TerminalLayer::CF_SELECTED < (1u << 16), "cell flags fit 16 bits");
 
 // =============================================================================
 // Helpers
@@ -166,10 +167,20 @@ TerminalLayer::~TerminalLayer() {
     if (registered_) blinkRegistry().erase(this);
     freeAll();
     if (on_output && mcrf::python_alive()) Py_CLEAR(on_output);
+    if (on_select && mcrf::python_alive()) Py_CLEAR(on_select);
 }
 
 void TerminalLayer::freeAll() noexcept {
-    // Each handle is freed once and nulled; every free accepts NULL.
+    // Each handle is freed once and nulled; every free accepts NULL. The gesture releases its
+    // tracked references through the terminal, so it goes first.
+    ghostty_selection_gesture_event_free(gesture_release_);
+    ghostty_selection_gesture_event_free(gesture_drag_);
+    ghostty_selection_gesture_event_free(gesture_press_);
+    ghostty_selection_gesture_free(gesture_, term_);
+    ghostty_tracked_grid_ref_free(selection_end_);   // valid before or after the terminal's free
+    selection_end_ = nullptr;
+    gesture_release_ = nullptr; gesture_drag_ = nullptr; gesture_press_ = nullptr; gesture_ = nullptr;
+    selecting_ = false;
     ghostty_mouse_event_free(reinterpret_cast<GhosttyMouseEvent>(mouse_ev_));
     ghostty_mouse_encoder_free(reinterpret_cast<GhosttyMouseEncoder>(mouse_enc_));
     ghostty_key_event_free(key_ev_);
@@ -241,6 +252,13 @@ void TerminalLayer::createTerminal(int cols, int rows) {
         GhosttyMouseEvent mev = nullptr;
         ck(ghostty_mouse_event_new(nullptr, &mev), "ghostty_mouse_event_new");
         mouse_ev_ = reinterpret_cast<GhosttyMouseEventImpl*>(mev);
+        ck(ghostty_selection_gesture_new(nullptr, &gesture_), "ghostty_selection_gesture_new");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS),
+           "ghostty_selection_gesture_event_new(PRESS)");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG),
+           "ghostty_selection_gesture_event_new(DRAG)");
+        ck(ghostty_selection_gesture_event_new(nullptr, &gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE),
+           "ghostty_selection_gesture_event_new(RELEASE)");
     } catch (...) {
         freeAll();
         throw;
@@ -450,6 +468,14 @@ void TerminalLayer::sync(bool notify) {
     if (!term_ || grid_x <= 0 || grid_y <= 0) return;
     if (!needs_sync_ && !force_full_) return;
     if (held_ && engineNowMs() - hold_start_ms_ >= kHoldTimeoutMs) endHold();
+    // Output pruned the selected rows from the scrollback: the selection is gone (#577). Not
+    // installSelection(): this may run inside the render pass, which must not notify the grid.
+    if (selectionPruned()) {
+        ghostty_tracked_grid_ref_free(selection_end_);
+        selection_end_ = nullptr;
+        ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr), "ghostty_terminal_set(SELECTION)");
+        force_full_ = true;
+    }
     if (!held_) ck(ghostty_render_state_update(rs_, term_), "ghostty_render_state_update");
 
     const bool reverse = modeEnabled(5, false);   // DECSCNM: the whole screen in reverse video
@@ -507,6 +533,14 @@ void TerminalLayer::sync(bool notify) {
             ++rows_seen;
             ck(ghostty_render_state_row_get(row_it_, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells_),
                "ghostty_render_state_row_get(CELLS)");
+            // The selected columns of this row (#577), inclusive; none: sel0 > sel1.
+            int sel0 = 1, sel1 = 0;
+            {
+                GhosttyRenderStateRowSelection rsel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+                const GhosttyResult r = ghostty_render_state_row_get(row_it_, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &rsel);
+                if (r == GHOSTTY_SUCCESS) { sel0 = rsel.start_x; sel1 = rsel.end_x; }
+                else if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_render_state_row_get(SELECTION)");
+            }
 
             int x = 0, span0 = INT_MAX, span1 = -1;
             int prev_tile = -1;
@@ -588,6 +622,13 @@ void TerminalLayer::sync(bool notify) {
                     default_bg = false;
                 }
                 if (screen_reverse_) default_bg = false;
+                // The selection is drawn inverted, as SGR 7 is (so a selected inverse cell shows
+                // its normal colours). Applied after inverse, before faint.
+                if (x >= sel0 && x <= sel1) {
+                    std::swap(fg, bg);
+                    default_bg = false;
+                    fl |= CF_SELECTED;
+                }
                 if (default_bg) fl |= CF_DEFAULT_BG;
                 if (sflags & GHOSTTY_STYLE_FLAG_FAINT) {
                     fg.r = static_cast<sf::Uint8>(fg.r / 2);
@@ -898,6 +939,194 @@ bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
     return false;
 }
 
+// =============================================================================
+// Selection (#577)
+// =============================================================================
+
+void TerminalLayer::installSelection(const void* selection) {
+    ghostty_tracked_grid_ref_free(selection_end_);
+    selection_end_ = nullptr;
+    if (selection) {
+        // Track the selection's last cell (in text order) beside the emulator's own copy: when
+        // it is pruned from the scrollback, the selection has nothing left in it (selectionPruned).
+        GhosttySelection ordered{};
+        ck(ghostty_terminal_selection_ordered(term_, static_cast<const GhosttySelection*>(selection),
+                                              GHOSTTY_SELECTION_ORDER_FORWARD, &ordered),
+           "ghostty_terminal_selection_ordered");
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+        ck(ghostty_terminal_point_from_grid_ref(term_, &ordered.end, GHOSTTY_POINT_TAG_SCREEN, &pt.value.coordinate),
+           "ghostty_terminal_point_from_grid_ref");
+        ck(ghostty_terminal_grid_ref_track(term_, pt, &selection_end_), "ghostty_terminal_grid_ref_track");
+    }
+    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SELECTION, selection), "ghostty_terminal_set(SELECTION)");
+    // The render state's per-row dirt does not cover a selection change: every row is re-read
+    // (only cells whose drawing changed repaint their chunk).
+    force_full_ = true;
+    needs_sync_ = true;
+    notifyGrid();
+}
+
+bool TerminalLayer::selectionPruned() const {
+    if (!selection_end_ || ghostty_tracked_grid_ref_has_value(selection_end_)) return false;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return false;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    return true;
+}
+
+void TerminalLayer::clearSelection() {
+    if (!term_) return;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    installSelection(nullptr);
+}
+
+namespace {
+bool appendToString(void* userdata, const uint8_t* data, size_t len) {
+    try {
+        static_cast<std::string*>(userdata)->append(reinterpret_cast<const char*>(data), len);
+        return true;
+    } catch (...) {
+        return false;   // reported by the formatter as GHOSTTY_IO_ERROR
+    }
+}
+}  // namespace
+
+bool TerminalLayer::selectedText(std::string& out) {
+    out.clear();
+    if (!term_) return false;
+    if (selectionPruned()) installSelection(nullptr);
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+    if (r == GHOSTTY_NO_VALUE) return false;
+    ck(r, "ghostty_terminal_get(SELECTION)");
+    GhosttyFormatter f = nullptr;
+    ck(ghostty_formatter_terminal_new(nullptr, &f, term_), "ghostty_formatter_terminal_new");
+    struct Free { GhosttyFormatter f; ~Free() { ghostty_formatter_free(f); } } guard{f};
+    // What ghostty copies to the clipboard: plain text, soft wraps joined, trailing blanks trimmed.
+    const GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    const bool unwrap = true, trim = true;
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EMIT, &emit), "ghostty_formatter_set(EMIT)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap), "ghostty_formatter_set(UNWRAP)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim), "ghostty_formatter_set(TRIM)");
+    ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &sel), "ghostty_formatter_set(SELECTION)");
+    ck(ghostty_formatter_format(f, GhosttyWriter{&appendToString, &out}), "ghostty_formatter_format");
+    return true;
+}
+
+// Ghostty's rules (Surface.zig mouseButtonCallback), through its selection gesture:
+//  - with mouse reporting off a left drag selects; with it on, Shift+left drag does
+//    (mouse-shift-capture=false) and the program is sent none of it, its motion included;
+//  - a press of any button clears the selection (a left one that selects starts a new one);
+//    the wheel does not;
+//  - only cell-granular dragging: mouse() has no event time, so there are no double/triple
+//    clicks, and a drag past the edge is clamped to the layer (no autoscroll).
+// The drag works in the viewport, so scrolled-back rows are selectable; the selection is the
+// emulator's, so it then tracks its cells. Returns true when the event was the gesture's.
+bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action,
+                                   unsigned mods, bool reporting) {
+    const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
+    const bool left = button == GHOSTTY_MOUSE_BUTTON_LEFT;
+    auto ref_at = [&](GhosttyGridRef& ref) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+        pt.value.coordinate.x = static_cast<uint16_t>(std::clamp(static_cast<int>(px / cw), 0, grid_x - 1));
+        pt.value.coordinate.y = static_cast<uint32_t>(std::clamp(static_cast<int>(py / ch), 0, grid_y - 1));
+        ck(ghostty_terminal_grid_ref(term_, pt, &ref), "ghostty_terminal_grid_ref");
+    };
+    const GhosttySurfacePosition pos{px, py};
+
+    if (selecting_) {
+        // The program switched screens mid-drag: the gesture's anchor is on the other screen, so
+        // the rest of the drag is ignored (the switch itself clears the selection).
+        if (!drag_abandoned_ && altScreen() != selecting_alt_) {
+            ghostty_selection_gesture_reset(gesture_, term_);
+            drag_abandoned_ = true;
+            gesture_selected_ = false;
+        }
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+            if (drag_abandoned_) return true;
+            GhosttyGridRef ref{};
+            ref_at(ref);
+            GhosttySelectionGestureGeometry geom{static_cast<uint32_t>(grid_x), cw, 0, ch * static_cast<uint32_t>(grid_y)};
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+               "ghostty_selection_gesture_event_set(REF)");
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos),
+               "ghostty_selection_gesture_event_set(POSITION)");
+            ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geom),
+               "ghostty_selection_gesture_event_set(GEOMETRY)");
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_drag_, &sel);
+            if (r == GHOSTTY_SUCCESS) {
+                installSelection(&sel);
+                gesture_selected_ = true;
+            } else if (r == GHOSTTY_NO_VALUE) {
+                if (gesture_selected_) installSelection(nullptr);   // back over the press point
+                gesture_selected_ = false;
+            } else {
+                ck(r, "ghostty_selection_gesture_event(DRAG)");
+            }
+            return true;
+        }
+        if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
+            if (!drag_abandoned_) {
+                GhosttyGridRef ref{};
+                ref_at(ref);
+                ck(ghostty_selection_gesture_event_set(gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+                   "ghostty_selection_gesture_event_set(REF)");
+                const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_release_, nullptr);
+                if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_selection_gesture_event(RELEASE)");
+            }
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+            if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
+            select_completed = !drag_abandoned_ && gesture_selected_ && r == GHOSTTY_SUCCESS;
+            selecting_ = false;
+            gesture_selected_ = false;
+            drag_abandoned_ = false;
+            return true;
+        }
+        if (left && action == GHOSTTY_MOUSE_ACTION_PRESS) {
+            // Its release was lost (the pointer left the window): this press is decided afresh.
+            selecting_ = false;
+            gesture_selected_ = false;
+            drag_abandoned_ = false;
+        }
+        // Other buttons go their usual way (and a press of one clears the selection, below).
+    }
+
+    if (wheel || button <= 0 || action != GHOSTTY_MOUSE_ACTION_PRESS) return false;
+    clearSelection();
+    if (!left || (reporting && !(mods & GHOSTTY_MODS_SHIFT))) return false;
+
+    // A new press of the button ends any swallow of it (#573 Q3); the program is not told of it.
+    swallowed_buttons_ &= ~(1u << button);
+    mouse_buttons_down_ &= ~(1u << button);
+    GhosttyGridRef ref{};
+    ref_at(ref);
+    ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+       "ghostty_selection_gesture_event_set(REF)");
+    ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos),
+       "ghostty_selection_gesture_event_set(POSITION)");
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_press_, &sel);
+    gesture_selected_ = false;
+    if (r == GHOSTTY_SUCCESS) {   // not for a single cell-granular click, but the gesture may say otherwise
+        installSelection(&sel);
+        gesture_selected_ = true;
+    } else if (r != GHOSTTY_NO_VALUE) {
+        ck(r, "ghostty_selection_gesture_event(PRESS)");
+    }
+    selecting_ = true;
+    selecting_alt_ = altScreen();
+    drag_abandoned_ = false;
+    return true;
+}
+
 // The keys ghostty's Key.modifier() names (src/input/key.zig): it snaps for none of them.
 bool TerminalLayer::isModifierKey(int ghostty_key) {
     switch (ghostty_key) {
@@ -939,8 +1168,11 @@ void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const 
     pending_output.append(reinterpret_cast<const char*>(buf), n);
     // A press or repeat that sent bytes snaps to live (#573). A modifier alone never does: under
     // the kitty protocol's "report all keys" it does send bytes (Shift+PageUp must not snap).
-    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key))
+    // Typing also clears the selection (#577; ghostty's selection-clear-on-typing).
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key)) {
         snapToLive();
+        clearSelection();
+    }
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
@@ -949,6 +1181,11 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     auto mev = reinterpret_cast<GhosttyMouseEvent>(mouse_ev_);
     const uint32_t cw = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_width)) : 1;
     const uint32_t ch = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_height)) : 1;
+    // Clamped to the layer: a drag that leaves it reports the edge cell, as terminals do.
+    const float px = std::clamp(cell_x * static_cast<float>(cw), 0.0f, static_cast<float>(cw * grid_x) - 1.0f);
+    const float py = std::clamp(cell_y * static_cast<float>(ch), 0.0f, static_cast<float>(ch * grid_y) - 1.0f);
+    // A selection gesture (#577) is never reported, and comes before #573's swallowing.
+    if (selectionMouse(px, py, cw, ch, button, action, mods, mouseReportingOn())) return;
     // Wheel "buttons" (4-7) are not held; the others are tracked for motion reports.
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
     if (swallowMouseEvent(button, action, wheel)) return;
@@ -970,9 +1207,6 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     if (button > 0) ck(ghostty_mouse_event_set_button(mev, static_cast<GhosttyMouseButton>(button)), "ghostty_mouse_event_set_button");
     else ck(ghostty_mouse_event_clear_button(mev), "ghostty_mouse_event_clear_button");
     ck(ghostty_mouse_event_set_mods(mev, static_cast<GhosttyMods>(mods)), "ghostty_mouse_event_set_mods");
-    // Clamped to the layer: a drag that leaves it reports the edge cell, as terminals do.
-    const float px = std::clamp(cell_x * static_cast<float>(cw), 0.0f, static_cast<float>(size.screen_width) - 1.0f);
-    const float py = std::clamp(cell_y * static_cast<float>(ch), 0.0f, static_cast<float>(size.screen_height) - 1.0f);
     ck(ghostty_mouse_event_set_position(mev, GhosttyMousePosition{px, py}),
        "ghostty_mouse_event_set_position");
     uint8_t buf[128];
@@ -1025,6 +1259,7 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     if (r == GHOSTTY_REJECTED) return r;
     ck(r, "ghostty_terminal_paste");
     snapToLive();   // accepted pasted text is typed input (#573)
+    clearSelection();   // (#577)
     return r;
 }
 
@@ -1834,7 +2069,55 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         raise_from(e);
         return nullptr;
     }
+    const bool completed = std::exchange(L->select_completed, false);   // taken even if flush fails
     if (!flush(L)) return nullptr;
+    // A completed selection (#577): on_select gets its text, after the event was handled.
+    if (completed) {
+        if (L->on_select) {
+            std::string text;
+            bool has = false;
+            try {
+                has = L->selectedText(text);
+            } catch (const std::exception& e) {
+                raise_from(e);
+                return nullptr;
+            }
+            if (has) {
+                mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
+                mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
+                if (!arg) return nullptr;
+                mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
+                if (!r) return nullptr;
+            }
+        }
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject* TL_selected_text(PyObject* self, PyObject* Py_UNUSED(args)) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    std::string s;
+    bool has = false;
+    try {
+        has = L->selectedText(s);
+    } catch (const std::exception& e) {
+        raise_from(e);
+        return nullptr;
+    }
+    if (!has) Py_RETURN_NONE;
+    return PyUnicode_DecodeUTF8(s.data(), static_cast<Py_ssize_t>(s.size()), "replace");
+}
+
+static PyObject* TL_clear_selection(PyObject* self, PyObject* Py_UNUSED(args)) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    try {
+        L->clearSelection();
+    } catch (const std::exception& e) {
+        raise_from(e);
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -2226,6 +2509,27 @@ static int TL_set_on_output(PyObject* self, PyObject* value, void*) {
         return -1;
     }
     Py_XSETREF(L->on_output, Py_NewRef(value));
+    return 0;
+}
+
+static PyObject* TL_get_on_select(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return Py_NewRef(L->on_select ? L->on_select : Py_None);
+}
+
+static int TL_set_on_select(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value || value == Py_None) {
+        Py_CLEAR(L->on_select);
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "on_select must be callable or None");
+        return -1;
+    }
+    Py_XSETREF(L->on_select, Py_NewRef(value));
     return 0;
 }
 
@@ -2653,13 +2957,16 @@ static void TL_dealloc(PyObject* self) {
     Py_TYPE(self)->tp_free(self);
 }
 
-// The layer owns on_output. Reported only while this wrapper is the layer's sole owner
+// The layer owns on_output and on_select. Reported only while this wrapper is the layer's sole owner
 // (#441): a grid that holds the layer keeps calling the callback after the wrapper dies.
 static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
     if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
-    if (L) Py_VISIT(L->on_output);
+    if (L) {
+        Py_VISIT(L->on_output);
+        Py_VISIT(L->on_select);
+    }
     return 0;
 }
 
@@ -2667,7 +2974,10 @@ static int TL_clear_refs(PyObject* self) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
     if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
-    if (L) Py_CLEAR(L->on_output);
+    if (L) {
+        Py_CLEAR(L->on_output);
+        Py_CLEAR(L->on_select);
+    }
     return 0;
 }
 
@@ -2716,7 +3026,8 @@ static PyMethodDef TL_methods[] = {
     {"mouse", (PyCFunction)TL_mouse, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, mouse,
          MCRF_SIG("(pos, button: MouseButton = None, state: InputState = None, mods=None)", "None"),
-         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell."),
+         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell. "
+                   "A left-button drag selects text instead (never sent, never swallowed, no snap) when reporting is off, or with Shift held when it is on; see 'Selection' in the class docstring."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
          MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
@@ -2788,6 +3099,18 @@ static PyMethodDef TL_methods[] = {
          MCRF_SIG("()", "str"),
          MCRF_DESC("The text on screen (the viewport, so scrolled-back history when scroll_offset > 0): one line per row joined by newlines, trailing blanks removed, a wide character once."),
          MCRF_RETURNS("str")
+     )},
+    {"selected_text", (PyCFunction)TL_selected_text, METH_NOARGS,
+     MCRF_METHOD(TerminalLayer, selected_text,
+         MCRF_SIG("()", "str | None"),
+         MCRF_DESC("The text of the mouse selection, as ghostty copies it: a soft-wrapped line comes out as one line, rows end in newlines, trailing blanks of each row and blank rows at the end are removed, a wide character comes out once. Read from the cells now: if the program has rewritten selected cells, this is what they hold."),
+         MCRF_RETURNS("The text; '' for a selection of blank cells; None when nothing is selected")
+         MCRF_NOTE("What selects, and what clears a selection: see 'Selection' in the TerminalLayer class docstring.")
+     )},
+    {"clear_selection", (PyCFunction)TL_clear_selection, METH_NOARGS,
+     MCRF_METHOD(TerminalLayer, clear_selection,
+         MCRF_SIG("()", "None"),
+         MCRF_DESC("Remove the mouse selection and its highlight (for example after copying it). Nothing happens when there is none.")
      )},
     {"scroll", (PyCFunction)TL_scroll, METH_O,
      MCRF_METHOD(TerminalLayer, scroll,
@@ -2879,6 +3202,8 @@ static PyMethodDef TL_methods[] = {
 static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
      MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
+    {"on_select", TL_get_on_select, TL_set_on_select,
+     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something. Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px)."), NULL},
     {"title", TL_get_title, NULL,
@@ -2977,6 +3302,21 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "The layer's own input (helpers, set, fill, ...) never splits a program sequence: if the\n"
         "program's last write() stopped inside one, it waits and is applied the moment that sequence\n"
         "completes in a later write(); reads show it only from then.\n\n"
+        "Selection (mouse(), as ghostty): a left drag selects when the program has mouse reporting off;\n"
+        "while it is on, Shift+left drag does and the program is sent none of it (a plain press while\n"
+        "scrolled back is still swallowed, see scroll_on_input). The drag works on what is shown, so\n"
+        "scrolled-back history is selectable. A cell joins the selection once the pointer passes its middle;\n"
+        "a drag past the edge stops at the edge (no autoscroll); no double/triple-click word or line\n"
+        "selection. Selected cells are drawn with foreground and background swapped. selected_text() reads\n"
+        "it (None when there is none), on_select is called with it when the drag ends, clear_selection()\n"
+        "removes it. It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
+        "it (it moves into history with its rows and reflows with them; it is gone once its rows are\n"
+        "pruned from the scrollback, though with scrollback=0 the emulator leaves it on whatever scrolls\n"
+        "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"
+        "Cleared by: a press of any mouse button (the wheel excepted), input typed to the program (a key\n"
+        "press or repeat that sends bytes, text(), paste()), clear_selection(), a full reset (RIS) and a\n"
+        "screen switch (alternate screen on or off; a drag in progress then selects nothing). The engine\n"
+        "does not write the system clipboard: copy the text in on_select.\n\n"
         "Mouse wheel: nothing is bound to it; the program decides what it means, and mouse_tracking,\n"
         "alt_screen and alternate_scroll tell a handler which. In a wheel handler (up is True for SCROLL_UP):\n"
         "    if term.mouse_tracking: term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)\n"
