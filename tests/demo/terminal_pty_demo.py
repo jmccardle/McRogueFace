@@ -134,11 +134,9 @@ def pump(timer, runtime):
             break
         except OSError:  # EIO: the program exited and the PTY closed
             data = b""
-        if not data:
-            try:
-                os.waitpid(pid, 0)
-            except ChildProcessError:  # already reaped
-                pass
+        if not data:  # the program ended: stop reading, reap it, quit
+            timer.stop()
+            os.waitpid(pid, 0)
             mcrfpy.exit()
             return
         term.write(data)
