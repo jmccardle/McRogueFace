@@ -436,9 +436,9 @@ test("set() leaves the cursor", t.cursor == (9, 2))
 t[2, 1] = I("#")
 test("layer[x, y] = i", t.at(2, 1) == I("#"))
 raises("set(-1)", ValueError, lambda: t.set((0, 0), -1), "no codepoint")
-_bt, _ = term(4, 1)
-_bt.set((0, 0), TEX.box_tile)   # #597: the box tile draws the box, as print() of a missing char
-test("set(box) draws the box tile", _bt.at(0, 0) == TEX.box_tile)
+raises("set(box)", ValueError, lambda: t.set((0, 0), TEX.box_tile), "box tile")   # #597: pass the char
+t.set((3, 1), "%")
+test("set(pos, ch) writes the character", lines(t)[1][3] == "%" and t.at(3, 1) == I("%"), repr(t.screen_text()))
 raises("set(white)", ValueError, lambda: t.set((0, 0), TEX.white_tile), "white")
 raises("set(out of range)", ValueError, lambda: t.set((0, 0), TEX.sprite_count + 5))
 raises("set outside", IndexError, lambda: t.set((10, 0), I("a")))

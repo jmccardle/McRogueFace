@@ -278,9 +278,9 @@ namespace mcrfpydef {
 
 // Python-facing pieces GridLayers.cpp and UIGridPoint.cpp need.
 namespace TerminalLayerAPI {
-    // Print the codepoint of `index` at (x, y) through the terminal (a GridPoint write).
-    // Returns false with a Python error set.
-    bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, long long index);
+    // Write `value` (a tile index or a one-character str, as TerminalLayer.set takes) at
+    // (x, y) through the terminal (a GridPoint write). Returns false with a Python error set.
+    bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, PyObject* value);
     // Hand pending_output to on_output where no Python caller can receive an error (a
     // resize from the grid): a failure is reported as engine callbacks report theirs.
     void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer);

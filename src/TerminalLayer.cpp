@@ -1757,21 +1757,9 @@ bool printable_cp(uint32_t cp) {
     return !(cp < 0x20 || (cp >= 0x7F && cp <= 0x9F));
 }
 
-// #597: a codepoint the atlas's regular face lacks, printable and one cell wide, so printing it
-// draws the box tile exactly as print() does for a missing character: U+FFFD (the replacement
-// character, what the box means), else the first private-use codepoint the atlas lacks.
-bool box_codepoint(const FontAtlasData& fa, uint32_t* cp) {
-    auto lacks = [&](uint32_t c) { return fa.index.find(FontAtlasData::key(FontAtlasData::REGULAR, c)) == fa.index.end(); };
-    if (lacks(0xFFFD)) { *cp = 0xFFFD; return true; }
-    for (uint32_t c = 0xE000; c <= 0xF8FF; ++c) {
-        if (lacks(c)) { *cp = c; return true; }
-    }
-    return false;
-}
-
 // The codepoint and face of a tile index on a font texture. ValueError for an index that
-// has none: -1, out of range, the white tile, a right half, padding. The box tile (#597)
-// gives a codepoint the atlas lacks (box_codepoint), so it draws as a missing character does.
+// has none: -1, out of range, the box (#597: it stands for no particular character, so the
+// caller is told to pass the character), the white tile, a right half, padding.
 bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t* cp, int* face, bool* wide) {
     const FontAtlasData* fa = L->texture ? L->texture->font_atlas.get() : nullptr;
     if (!fa) {
@@ -1780,21 +1768,15 @@ bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t
     }
     const long long n = static_cast<long long>(fa->tiles.size());
     if (index >= 0 && index < n && fa->tiles[index].kind == FontAtlasData::Tile::BOX) {
-        if (!box_codepoint(*fa, cp)) {
-            PyErr_Format(PyExc_ValueError,
-                         "tile index %lld is the box tile, and the atlas has every codepoint that could draw it "
-                         "(U+FFFD and all of U+E000-U+F8FF)", index);
-            return false;
-        }
-        *face = FontAtlasData::REGULAR;
-        *wide = false;
-        return true;
+        PyErr_Format(PyExc_ValueError,
+                     "tile %lld is the box tile and stands for no particular character; pass the "
+                     "character itself, e.g. set(pos, ch)", index);
+        return false;
     }
     if (index < 0 || index >= n || fa->tiles[index].kind != FontAtlasData::Tile::GLYPH) {
         const char* what = "outside the texture's tiles";
         if (index >= 0 && index < n) {
             switch (fa->tiles[index].kind) {
-                case FontAtlasData::Tile::BOX: what = "the box tile"; break;
                 case FontAtlasData::Tile::WHITE: what = "the white tile"; break;
                 case FontAtlasData::Tile::GLYPH_RIGHT: what = "the right half of a wide glyph"; break;
                 default: what = "a padding tile"; break;
@@ -1836,11 +1818,75 @@ std::string face_sgr(int face) {
     return "\x1b[0m";
 }
 
-// Print the glyph of `index` over the rectangle [x1, x2) x [y1, y2) (already clipped),
+// #597: what set / fill / fill_rect / layer[x, y] = write into a cell: a tile index of the
+// layer's texture (its glyph's character and face), or a one-character str, written as that
+// character exactly as print(ch, pos=...) writes it (regular face; it draws the box tile when
+// the atlas lacks it, and screen_text() returns it). Parsed before the layer is looked at
+// (an int's __index__ may run user code); resolved against the atlas by glyph_of_value().
+struct CellValue {
+    bool is_char = false;
+    long long index = 0;
+    uint32_t cp = 0;
+};
+
+bool parse_cell_value(PyObject* v, const char* fn, CellValue* out) {
+    if (PyUnicode_Check(v)) {
+        const Py_ssize_t len = PyUnicode_GET_LENGTH(v);
+        if (len != 1) {
+            PyErr_Format(PyExc_ValueError,
+                         "%s() takes one character, got a str of length %zd (use print(text, pos=...) for text)",
+                         fn, len);
+            return false;
+        }
+        const Py_UCS4 cp = PyUnicode_READ_CHAR(v, 0);
+        // print()'s rules for one character in a cell: no controls (tab and newline included:
+        // they are layout, not a cell), no surrogates, nothing zero-width (it has no cell).
+        if (!printable_cp(cp) || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            PyErr_Format(PyExc_ValueError,
+                         "%s(): U+%04X is a control character, which a terminal does not print "
+                         "(send control sequences with write())", fn, static_cast<unsigned>(cp));
+            return false;
+        }
+        if (terminal_zero_width(cp)) {
+            PyErr_Format(PyExc_ValueError,
+                         "%s(): U+%04X has zero width: it combines with the character before it and "
+                         "cannot occupy a cell by itself (print it after its base character)",
+                         fn, static_cast<unsigned>(cp));
+            return false;
+        }
+        out->is_char = true;
+        out->cp = cp;
+        return true;
+    }
+    if (PyBool_Check(v) || !PyIndex_Check(v)) {
+        PyErr_Format(PyExc_TypeError, "%s() takes a tile index (int) or a one-character str, not %.200s",
+                     fn, Py_TYPE(v)->tp_name);
+        return false;
+    }
+    mcrf::PyRef i(PyNumber_Index(v));
+    if (!i) return false;
+    out->is_char = false;
+    out->index = PyLong_AsLongLong(i.get());
+    return !(out->index == -1 && PyErr_Occurred());
+}
+
+bool glyph_of_value(const std::shared_ptr<TerminalLayer>& L, const CellValue& v, uint32_t* cp, int* face, bool* wide) {
+    if (!v.is_char) return glyph_of(L, v.index, cp, face, wide);
+    if (!L->texture || !L->texture->font_atlas) {
+        PyErr_SetString(PyExc_RuntimeError, "TerminalLayer's texture is not a font atlas");
+        return false;
+    }
+    *cp = v.cp;
+    *face = FontAtlasData::REGULAR;
+    *wide = terminal_wide(v.cp);   // the terminal's width, as print() places it
+    return true;
+}
+
+// Print the glyph of `value` over the rectangle [x1, x2) x [y1, y2) (already clipped),
 // one CUP + glyph + REP per row.
-bool fill_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x1, int y1, int x2, int y2, long long index) {
+bool fill_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x1, int y1, int x2, int y2, const CellValue& value) {
     uint32_t cp; int face; bool wide;
-    if (!glyph_of(L, index, &cp, &face, &wide)) return false;
+    if (!glyph_of_value(L, value, &cp, &face, &wide)) return false;
     if (x2 <= x1 || y2 <= y1) return true;
     const int w = x2 - x1;
     // A wide glyph fills the rectangle in pairs of cells; an odd last column is blanked.
@@ -1870,15 +1916,21 @@ bool check_cell(const std::shared_ptr<TerminalLayer>& L, int x, int y) {
 }
 
 // set(): one cell (two for a wide glyph, which must fit).
-bool set_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x, int y, long long index) {
+bool set_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x, int y, const CellValue& value) {
     if (!check_cell(L, x, y)) return false;
     uint32_t cp; int face; bool wide;
-    if (!glyph_of(L, index, &cp, &face, &wide)) return false;
+    if (!glyph_of_value(L, value, &cp, &face, &wide)) return false;
     if (wide && x + 1 >= L->grid_x) {
-        PyErr_Format(PyExc_ValueError, "tile index %lld is a wide glyph and does not fit at the last column", index);
+        if (value.is_char) {
+            PyErr_Format(PyExc_ValueError, "U+%04X is a wide character and does not fit at the last column",
+                         static_cast<unsigned>(cp));
+        } else {
+            PyErr_Format(PyExc_ValueError, "tile index %lld is a wide glyph and does not fit at the last column",
+                         value.index);
+        }
         return false;
     }
-    return fill_through_terminal(L, x, y, x + (wide ? 2 : 1), y + 1, index);
+    return fill_through_terminal(L, x, y, x + (wide ? 2 : 1), y + 1, value);
 }
 
 // mods: None (the modifiers of the key event being handled), a str like "ctrl+shift", or an
@@ -2042,9 +2094,11 @@ bool colour_sgr(PyObject* value, bool fg, std::string& out) {
 
 namespace TerminalLayerAPI {
 
-bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, long long index) {
+bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, PyObject* value) {
+    CellValue cell;
+    if (!parse_cell_value(value, "__setattr__", &cell)) return false;
     if (!require_size(layer)) return false;
-    return set_through_terminal(layer, x, y, index);
+    return set_through_terminal(layer, x, y, cell);
 }
 
 void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer) {
@@ -2545,42 +2599,46 @@ static PyObject* TL_at(PyObject* self, PyObject* args, PyObject* kwds) {
 }
 
 static PyObject* TL_set(PyObject* self, PyObject* args) {
-    PyObject* pos_obj;
-    long long index;
-    if (!PyArg_ParseTuple(args, "OL", &pos_obj, &index)) return nullptr;
+    PyObject *pos_obj, *value_obj;
+    if (!PyArg_ParseTuple(args, "OO", &pos_obj, &value_obj)) return nullptr;
     int x, y;
     if (!PyPosition_FromObjectInt(pos_obj, &x, &y)) return nullptr;
+    CellValue value;
+    if (!parse_cell_value(value_obj, "set", &value)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
-    if (!set_through_terminal(L, x, y, index)) return nullptr;
+    if (!set_through_terminal(L, x, y, value)) return nullptr;
     Py_RETURN_NONE;
 }
 
 static PyObject* TL_fill(PyObject* self, PyObject* args) {
-    long long index;
-    if (!PyArg_ParseTuple(args, "L", &index)) return nullptr;
+    PyObject* value_obj;
+    if (!PyArg_ParseTuple(args, "O", &value_obj)) return nullptr;
+    CellValue value;
+    if (!parse_cell_value(value_obj, "fill", &value)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
-    if (!fill_through_terminal(L, 0, 0, L->grid_x, L->grid_y, index)) return nullptr;
+    if (!fill_through_terminal(L, 0, 0, L->grid_x, L->grid_y, value)) return nullptr;
     Py_RETURN_NONE;
 }
 
 static PyObject* TL_fill_rect(PyObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"pos", "size", "index", NULL};
-    PyObject *pos_obj, *size_obj;
-    long long index;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OOL", const_cast<char**>(kwlist), &pos_obj, &size_obj, &index))
+    PyObject *pos_obj, *size_obj, *value_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OOO", const_cast<char**>(kwlist), &pos_obj, &size_obj, &value_obj))
         return nullptr;
     int x, y, w, h;
     if (!PyPosition_FromObjectInt(pos_obj, &x, &y, "pos")) return nullptr;
     if (!PyPosition_FromObjectInt(size_obj, &w, &h, "size")) return nullptr;
+    CellValue value;
+    if (!parse_cell_value(value_obj, "fill_rect", &value)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
     // Clipped like TileLayer.fill_rect (64-bit far edge, clamped on both sides).
     const int x1 = std::max(0, x), y1 = std::max(0, y);
     const int x2 = static_cast<int>(std::clamp<long long>(static_cast<long long>(x) + w, 0, L->grid_x));
     const int y2 = static_cast<int>(std::clamp<long long>(static_cast<long long>(y) + h, 0, L->grid_y));
-    if (!fill_through_terminal(L, x1, y1, x2, y2, index)) return nullptr;
+    if (!fill_through_terminal(L, x1, y1, x2, y2, value)) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2661,15 +2719,11 @@ static int TL_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
     }
     int x, y;
     if (!PyPosition_FromObjectInt(key, &x, &y, "Layer index")) return -1;
-    if (!PyLong_Check(value) || PyBool_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "tile index must be an int");
-        return -1;
-    }
-    long long index = PyLong_AsLongLong(value);
-    if (index == -1 && PyErr_Occurred()) return -1;
+    CellValue cell;
+    if (!parse_cell_value(value, "__setitem__", &cell)) return -1;
     auto L = layer_of(self);
     if (!L || !require_size(L)) return -1;
-    return set_through_terminal(L, x, y, index) ? 0 : -1;
+    return set_through_terminal(L, x, y, cell) ? 0 : -1;
 }
 
 static PyMappingMethods TL_mapping = {
@@ -3338,30 +3392,31 @@ static PyMethodDef TL_methods[] = {
      )},
     {"set", (PyCFunction)TL_set, METH_VARARGS,
      MCRF_METHOD(TerminalLayer, set,
-         MCRF_SIG("(pos, index: int)", "None"),
-         MCRF_DESC("Print the glyph of a tile index at a cell, through the terminal (cursor and attributes are left as they were), so it stays until the program overwrites it. A bold or italic tile prints in that style. The box tile (0, what texture.index() returns for a character the atlas lacks) draws the box, as print() does for that character; the cell then holds U+FFFD as its text (a private-use codepoint if the atlas has U+FFFD)."),
+         MCRF_SIG("(pos, index: int | str)", "None"),
+         MCRF_DESC("Write one character at a cell, through the terminal (cursor and attributes are left as they were), so it stays until the program overwrites it. A one-character str writes that character exactly as print(ch, pos=pos) does: screen_text() returns it, and it draws the box tile while the atlas lacks it. A tile index writes its glyph's character, in its face (a bold or italic tile prints in that style)."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell as (x, y) tuple, list, or Vector")
-         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
-         MCRF_RAISES("ValueError", "The index has no codepoint (-1, the white tile 1, a right half, past the atlas), its codepoint has zero width (a combining mark cannot occupy a cell) or is a control, or it is a wide glyph at the last column")
+         MCRF_ARG("index", "A one-character str, or a glyph tile of the layer's texture")
+         MCRF_RAISES("TypeError", "index is neither an int nor a str")
+         MCRF_RAISES("ValueError", "A str is not one character (use print() for text); the index has no character (-1, the box tile 0, the white tile 1, a right half, past the atlas); the character has zero width (a combining mark cannot occupy a cell) or is a control; or it is wide and pos is the last column")
          MCRF_RAISES("IndexError", "If coordinates are out of bounds")
      )},
     {"fill", (PyCFunction)TL_fill, METH_VARARGS,
      MCRF_METHOD(TerminalLayer, fill,
-         MCRF_SIG("(index: int)", "None"),
-         MCRF_DESC("Print the glyph of a tile index in every cell, through the terminal, as fill_rect over the whole layer."),
+         MCRF_SIG("(index: int | str)", "None"),
+         MCRF_DESC("Write one character in every cell, through the terminal, as fill_rect over the whole layer."),
          MCRF_ARGS_START
-         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
+         MCRF_ARG("index", "A one-character str, or a glyph tile of the layer's texture (as for set())")
          MCRF_RAISES("ValueError", "As for set()")
      )},
     {"fill_rect", (PyCFunction)TL_fill_rect, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, fill_rect,
-         MCRF_SIG("(pos: tuple, size: tuple, index: int)", "None"),
-         MCRF_DESC("Print the glyph of a tile index over a rectangle (clipped to the layer), through the terminal: one cursor move and a repeated character (REP) per row, with cursor, attributes and autowrap saved and restored. A wide glyph fills the rectangle in pairs of cells; an odd last column is left blank."),
+         MCRF_SIG("(pos: tuple, size: tuple, index: int | str)", "None"),
+         MCRF_DESC("Write one character over a rectangle (clipped to the layer), through the terminal: one cursor move and a repeated character (REP) per row, with cursor, attributes and autowrap saved and restored. A wide character fills the rectangle in pairs of cells; an odd last column is left blank."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Top-left corner: (x, y) tuple, list or Vector")
          MCRF_ARG("size", "Dimensions: (width, height) tuple, list or Vector")
-         MCRF_ARG("index", "A glyph tile of the layer's texture, or its box tile (0)")
+         MCRF_ARG("index", "A one-character str, or a glyph tile of the layer's texture (as for set())")
          MCRF_RAISES("ValueError", "As for set()")
      )},
     {"apply_threshold", (PyCFunction)TL_apply<PyGridLayerAPI::TileLayer_apply_threshold_impl>, METH_VARARGS | METH_KEYWORDS,
