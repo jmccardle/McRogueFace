@@ -138,6 +138,7 @@ EXTERNAL_INPUTS = {
     # `mcrf_project init` copies the stubs into typings/ (#513: its only fresh-clone failure)
     "integration/mcrf_project_test.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
     "packaging/network_stdlib_packaged_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
+    "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
 }
 
 
@@ -145,7 +146,8 @@ EXTERNAL_INPUTS = {
 # sit on the 10 s default's edge: they pass alone and time out under suite load (#513).
 # Timeouts here are a per-test budget, not a flake mask: each is still bounded.
 SLOW_TESTS = {
-    "regression/issue_478_caption_baseline_test.py": 40,  # 2 s alone, 12 s at load 23 even after the PNG crop
+    "regression/issue_478_caption_baseline_test.py": 40,
+    "regression/issue_566_windows_freetype_test.py": 180,  # starts a Wine engine (cold wineserver: ~20 s)  # 2 s alone, 12 s at load 23 even after the PNG crop
     # 5-7 s alone (software-rendered screenshots; llvmpipe uses every core), 10-15 s with
     # several engines rendering at once under -j N.
     "regression/issue_536_visible_chunk_range_test.py": 40,
