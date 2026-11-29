@@ -33,7 +33,6 @@ env:
     libgl-dev libopenal-dev libzstd-dev uuid-dev
     curl xz-utils ca-certificates zstd ccache
   # The web job's toolchain: the emsdk tools/release.sh built 0.3.6's WASM package with.
-  # (.github/workflows/package.yaml still pins 4.0.19.)
   EMSDK_VERSION: "5.0.0"
   WEB_APT_PACKAGES: >-
     build-essential cmake git python3 python3-venv pkg-config

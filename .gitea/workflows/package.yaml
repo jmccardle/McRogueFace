@@ -33,7 +33,7 @@ env:
     libssl-dev libffi-dev libsqlite3-dev libbz2-dev liblzma-dev
     libreadline-dev libncurses-dev libgdbm-dev
   # CPython 3.15's Platforms/emscripten/config.toml pins this version.
-  EMSDK_VERSION: "4.0.19"
+  EMSDK_VERSION: "5.0.0"
   # MinGW-w64 cross compiler (the posix thread model, as the toolchain file names) and
   # Wine, which runs the Windows package's smoke test.
   WINDOWS_APT_PACKAGES: >-
