@@ -106,12 +106,13 @@ SWITCH_INTERVAL = 1e-4
 # clobber could land, so the number is chosen for sensitivity, not for the gate.
 # The deadlines only stop a stuck loop; the gates are the counts. Scaled like the
 # runner's own timeout, so a loaded machine (CI: 6 runners on 12 cores) is not a
-# failure: section 3 managed 23 of 25 frames in 6 s at load average 50 (goblin 2057).
+# failure: section 3 managed 23 of 25 frames in 6 s at load average 50 (goblin 2057), and
+# again under run_tests -j 8 locally (2026-11-29), so its deadline is now 25 s (~1.5 s idle).
 _SLOW = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 S2_TARGET_ITERS = 200
 S2_DEADLINE = 3.0 * _SLOW
 S3_FRAMES = 25                # each frame forces a real render (~60 ms in headless)
-S3_DEADLINE = 6.0 * _SLOW
+S3_DEADLINE = 25.0 * _SLOW   # a stuck-loop detector under the runner's 40 s budget, not a speed gate
 
 failures = []
 scene_counter = [0]
