@@ -34,6 +34,23 @@ if [ "$SUBMODULES_ONLY" -eq 0 ] && ! command -v emcmake >/dev/null 2>&1; then
     exit 1
 fi
 
+# --- emsdk version (#512) -----------------------------------------------------
+# The toolchain releases are built and tested with (tools/release.sh, CI's web job,
+# EMSDK_VERSION in .gitea/workflows/ci.yaml). Others may work, but newer ones have broken
+# things before (6.0.12 hides Module.calledRun, which tests/wasm waits on). A mismatch is
+# reported, not refused: the build is still yours to try.
+EMSDK_PIN="5.0.0"
+if [ "$SUBMODULES_ONLY" -eq 0 ]; then
+    EMCC_VERSION="$(emcc --version 2>/dev/null | head -1 | sed -n 's/.*) \([0-9][0-9.]*\).*/\1/p')"
+    if [ "$EMCC_VERSION" != "$EMSDK_PIN" ]; then
+        echo "WARNING: active emsdk is ${EMCC_VERSION:-unknown}; McRogueFace pins $EMSDK_PIN." >&2
+        echo "         To match: ~/emsdk/emsdk install $EMSDK_PIN && ~/emsdk/emsdk activate $EMSDK_PIN" >&2
+        echo "         && source ~/emsdk/emsdk_env.sh; outputs built by another emcc must be rebuilt." >&2
+    else
+        log "emsdk $EMCC_VERSION (pinned)"
+    fi
+fi
+
 cd "$PROJECT_ROOT"
 # Every submodule the web build reads: SFML (stb_image, freetype headers), libtcod,
 # CPython, and the header-only RapidXML and json the engine includes on every
