@@ -1,14 +1,19 @@
 """A real program on a PTY in a TerminalLayer: the guide's recipe, gated (Linux).
 
-The layer does no I/O; hosting a program is the embedder's code: pty.fork(), the
-window size through TIOCSWINSZ, a non-blocking master fd, a Timer that reads it into
-term.write(), and on_output writing the encoded input back to it. This runs that
-recipe headless with a step() loop and a /bin/sh program that prints a prompt, reads a
-line and echoes it, and checks the whole round trip: the program's output reaches the
-screen, keys typed through scene.on_key / on_text (injected with `automation`) reach the
-program, and the program's exit is seen (EOF / EIO on the fd) and reaped with waitpid.
+The layer does no I/O; hosting a program is the embedder's code. That code is the
+listing in section 5.2 of docs/terminal.md, which is region `guide` of
+tests/demo/terminal_pty_demo.py (terminal_guide_sync_test.py holds them equal). This
+test runs THAT region, not a copy of it. The recipe sets window.resolution, which a
+headless engine refuses, so each case runs it in a windowed child engine
+(_terminal_pty_child.py; the suite runs under Xvfb) with a /bin/sh program:
 
-tests/demo/terminal_pty_demo.py is the interactive version; it is a demo, not a test.
+1. "type": the program prints a prompt, reads a line and echoes it. Its output reaches
+   the screen, keys typed through scene.on_key / on_text (injected with `automation`)
+   reach it, and its exit is seen (EOF / EIO on the fd), reaped, and answered with
+   mcrfpy.exit().
+2. "paste": 100,000 bytes pasted into a program that counts them. on_output must keep
+   what the PTY does not accept at once and send it later, or the count falls short
+   and the program waits forever.
 
 Linux only: Python's pty module needs a Unix PTY, and Windows (ConPTY) has no recipe.
 """
@@ -18,101 +23,55 @@ if not sys.platform.startswith("linux"):
     print(f"SKIP: the PTY recipe is Linux-only (sys.platform is {sys.platform!r})")
     sys.exit(0)
 
-import fcntl
+import ast
 import os
-import pty
-import signal
-import struct
-import termios
-import time
+import subprocess
 
-import mcrfpy
-from mcrfpy import automation
+CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_terminal_pty_child.py")
+DEADLINE_MS = 3000          # inside the child: the program must have ended by then
+TIMEOUT_S = 4.5             # the child engine as a whole; two cases stay under run_tests' 10 s
+PASTE = 100_000
 
-COLS, ROWS = 40, 8
-DEADLINE_S = 5.0                               # under run_tests.py's 10 s timeout, so a failure reports
-PROGRAM = 'printf "ready\\n"; read x; printf "got:%s\\n" "$x"'
 
-pid, fd = pty.fork()
-if pid == 0:                                   # the child: become the program
-    os.environ["TERM"] = "xterm-256color"
+def fail(msg):
+    print(f"FAIL: {msg}")
+    sys.exit(1)
+
+
+def run(case, program, **extra):
+    env = dict(os.environ, CASE_PTY=case, PROGRAM_PTY=program,
+               DEADLINE_PTY_MS=str(DEADLINE_MS), **extra)
     try:
-        os.execvp("/bin/sh", ["/bin/sh", "-c", PROGRAM])
-    finally:
-        os._exit(127)
+        r = subprocess.run([sys.executable, "--exec", CHILD], capture_output=True, text=True,
+                           timeout=TIMEOUT_S, env=env, cwd=os.getcwd())
+    except subprocess.TimeoutExpired as e:
+        fail(f"{case}: the child engine did not finish in {TIMEOUT_S} s\n{e.stdout}\n{e.stderr}")
+    lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
+    if r.returncode != 0 or len(lines) != 1:
+        fail(f"{case}: rc={r.returncode}, {len(lines)} RESULT lines\n{r.stdout}\n{r.stderr}")
+    out = ast.literal_eval(lines[0][len("RESULT "):])
+    if not out["current_scene"]:
+        fail(f"{case}: the recipe's scene is not the current one")
+    if not out["acted"]:
+        fail(f"{case}: the program's prompt never reached the screen: {out['screen']!r}")
+    if out["timed_out"]:
+        fail(f"{case}: the recipe did not see the program end within {DEADLINE_MS} ms "
+             f"({out['outbox']} bytes still in outbox): {out['screen']!r}")
+    if not out["reaped"]:
+        fail(f"{case}: the recipe called mcrfpy.exit() without reaping the program")
+    return out["screen"]
 
-status = []                                    # the child's wait status, once reaped
 
+# --- 1: type a line, read the answer, see the exit ----------------------------------
+screen = run("type", 'printf "ready\\n"; read x; printf "got:%s\\n" "$x"')
+if "got:hi" not in screen.splitlines():
+    fail(f"type: the typed line did not reach the program and come back: {screen!r}")
 
-def reap():
-    """waitpid the child (blocking): it has closed the PTY, so it has exited or is exiting."""
-    if not status:
-        status.append(os.waitpid(pid, 0)[1])
-
-
-try:
-    term = mcrfpy.TerminalLayer(grid_size=(COLS, ROWS), on_output=lambda data: os.write(fd, data))
-    tex = term.texture
-    fcntl.ioctl(fd, termios.TIOCSWINSZ,
-                struct.pack("HHHH", ROWS, COLS, COLS * tex.sprite_width, ROWS * tex.sprite_height))
-    os.set_blocking(fd, False)
-
-    scene = mcrfpy.Scene("pty")
-    grid = mcrfpy.Grid(grid_size=(COLS, ROWS), texture=tex, layers=[term])
-    scene.children.append(grid)
-    mcrfpy.current_scene = scene
-    scene.on_key = term.key
-    scene.on_text = term.text
-
-    def pump(timer, runtime):
-        while True:
-            try:
-                data = os.read(fd, 65536)
-            except BlockingIOError:
-                return                         # nothing more this tick
-            except OSError:                    # EIO: the program closed the PTY
-                data = b""
-            if not data:
-                timer.stop()
-                reap()
-                return
-            term.write(data)
-
-    timer = mcrfpy.Timer("pty_pump", pump, 16)
-
-    sent = False
-    deadline = time.monotonic() + DEADLINE_S
-    while not status and time.monotonic() < deadline:
-        mcrfpy.step(0.016)
-        time.sleep(0.005)
-        if not sent and "ready" in term.screen_text():
-            automation.typeText("hi")
-            automation.keyDown("enter")
-            automation.keyUp("enter")
-            sent = True
-
-    screen = term.screen_text()
-    if not sent:
-        print(f"FAIL: the program's prompt never reached the screen in {DEADLINE_S} s: {screen!r}")
-        sys.exit(1)
-    if not status:
-        print(f"FAIL: the program did not exit within {DEADLINE_S} s: {screen!r}")
-        sys.exit(1)
-    if "got:hi" not in screen.splitlines():
-        print(f"FAIL: the typed line did not reach the program and come back: {screen!r}")
-        sys.exit(1)
-    code = os.waitstatus_to_exitcode(status[0])
-    if code != 0:
-        print(f"FAIL: the program exited with {code}")
-        sys.exit(1)
-finally:
-    if not status:                             # failed early: leave no child behind
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        reap()
-    os.close(fd)
+# --- 2: a paste larger than the PTY accepts at once ---------------------------------
+screen = run("paste", f'stty raw -echo; printf "ready\\n"; head -c {PASTE} | wc -c',
+             PASTE_PTY=str(PASTE))
+if str(PASTE) not in screen.split():
+    fail(f"paste: the program counted something other than {PASTE} bytes: {screen!r}")
 
 print("PASS")
 sys.exit(0)

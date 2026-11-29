@@ -95,5 +95,63 @@ check(out == [b"\x1b[<0;3;4M", b"\x1b[<0;3;4m", b"\x1b[<64;1;1M"],
 check(term.scroll_offset == 0, "513: a reported wheel step does not scroll the history")
 check(term.selected_text() is None, "513: a click reported to the program cleared the selection")
 
+# A program in button-event mode (1002: tmux, vim, mc, htop) is told about a drag. The
+# snippet's on_move is plain motion, term.mouse(to_cell(pos)): the layer names the button
+# it saw pressed (#595), so the drag reaches the program as motion code 32.
+out.clear()
+term.write(b"\x1b[?1000l\x1b[?1002h")
+check(term.mouse_tracking, "513: mode 1002 turns mouse_tracking on")
+automation.mouseDown(cell_px(2, 3)); step()
+automation.moveTo(cell_px(6, 3)); step()
+automation.mouseUp(cell_px(6, 3)); step()
+automation.moveTo(cell_px(8, 3)); step()        # no button held: 1002 reports nothing
+check(out == [b"\x1b[<0;3;4M", b"\x1b[<32;7;4M", b"\x1b[<0;7;4m"],
+      f"513: a 1002 drag from cell (2, 3) to (6, 3) reported press, motion, release, got {out}")
+
+
+engine_cells = []
+grid.on_cell_click = lambda cell, button, state: engine_cells.append((int(cell.x), int(cell.y)))
+
+
+def click_cell(col, row):
+    """Click the middle of a cell wherever the grid is drawn (its parent's offset, its
+    zoom and its camera). The engine's own on_cell_click must agree that this pixel is
+    that cell, so the check does not rest on this test's arithmetic."""
+    origin = grid.global_position
+    x = origin.x + grid.w / 2 + ((col + 0.5) * cw - grid.center.x) * grid.zoom
+    y = origin.y + grid.h / 2 + ((row + 0.5) * ch - grid.center.y) * grid.zoom
+    out.clear()
+    engine_cells.clear()
+    automation.click((x, y)); step()
+    check(engine_cells == [(col, row), (col, row)],
+          f"513: the engine places pixel ({x}, {y}) in cell ({col}, {row}), got {engine_cells}")
+    return list(out)
+
+
+# The same grid inside a Frame: grid.x is relative to the Frame, the callbacks get window
+# pixels, and to_cell must follow global_position.
+frame = mcrfpy.Frame(pos=(100, 60), size=(700, 400))
+mcrfpy.current_scene.children.append(frame)
+frame.children.append(grid)                     # moves the grid out of the scene
+grid.pos = (20, 30)
+step()
+check(grid.global_position.x == 120 and grid.global_position.y == 90,
+      f"513: the grid is drawn at the Frame's offset, got {grid.global_position}")
+got = click_cell(4, 1)
+check(got == [b"\x1b[<0;5;2M", b"\x1b[<0;5;2m"],
+      f"513: a click on cell (4, 1) of a grid inside a Frame reports that cell, got {got}")
+
+# Zoomed, and with the camera moved: still the cell under the pointer.
+grid.zoom = 2.0
+step()
+got = click_cell(2, 3)
+check(got == [b"\x1b[<0;3;4M", b"\x1b[<0;3;4m"],
+      f"513: a click on cell (2, 3) at zoom 2 reports that cell, got {got}")
+grid.center = (grid.center.x + 3 * cw, grid.center.y + 2 * ch)
+step()
+got = click_cell(9, 5)
+check(got == [b"\x1b[<0;10;6M", b"\x1b[<0;10;6m"],
+      f"513: a click on cell (9, 5) at zoom 2 with the camera moved reports that cell, got {got}")
+
 print("PASS")
 sys.exit(0)

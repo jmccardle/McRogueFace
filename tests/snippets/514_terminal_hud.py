@@ -30,6 +30,6 @@ term.write("ls\r\n")
 row0 = term.screen_text().split("\n")[0]       # the text of the top row
 tile = term.at(39, 0)                           # the tile a cell shows
 codepoint, bold, italic = term.texture.glyph(tile)
-cursor = term.cursor                            # (x, y), or None when scrolled back
+cursor = term.cursor                            # (x, y); None while scrolled out of view
 # endregion
 term.print(f"cursor at {cursor}, top-right is {chr(codepoint)!r}", pos=(0, 6), faint=True)

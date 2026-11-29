@@ -18,9 +18,11 @@ for i in range(40):
 # region: mouse
 def to_cell(pos):
     """Pixel position from a Grid mouse callback -> terminal cell, with fractions.
-    For a grid at zoom 1 whose camera has not been moved."""
-    return ((pos.x - grid.x) / term.texture.sprite_width,
-            (pos.y - grid.y) / term.texture.sprite_height)
+    Follows the grid's position (also inside a Frame), its zoom and its camera."""
+    origin = grid.global_position
+    x = (pos.x - origin.x - grid.w / 2) / grid.zoom + grid.center.x
+    y = (pos.y - origin.y - grid.h / 2) / grid.zoom + grid.center.y
+    return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
 def on_click(pos, button, state):
