@@ -947,6 +947,7 @@ class TerminalLayer(TileLayer):
     background: Optional[Color]         # None: default-background cells are transparent
     blink_interval: Optional[float]     # seconds per phase; None draws blinking steady
     scroll_offset: int                  # rows back into history; 0 = live
+    scroll_on_input: bool               # input that sends bytes snaps to live (default True)
     scrollback: int                     # Read-only
     scrollback_rows: int                # Read-only
     chunk_repaints: int                 # Read-only debug counter

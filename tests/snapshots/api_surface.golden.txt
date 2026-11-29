@@ -1106,6 +1106,7 @@ submodule automation
   prop on_output: Callable | None (rw)
   prop palette: list (rw)
   prop scroll_offset: int (rw)
+  prop scroll_on_input: bool (rw)
   prop scrollback: int (ro)
   prop scrollback_rows: int (ro)
   prop show_cursor: bool (rw)

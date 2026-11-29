@@ -142,6 +142,10 @@ struct TerminalLayer::Callbacks {
         self->held_ = held;
         self->needs_sync_ = true;
     }
+    static void reset(GhosttyTerminal, void* userdata) {
+        // A full reset (RIS) starts the program's mouse state over: no swallowed press survives it (#573).
+        static_cast<TerminalLayer*>(userdata)->swallowed_buttons_ = 0;
+    }
 };
 
 // =============================================================================
@@ -194,6 +198,9 @@ void TerminalLayer::createTerminal(int cols, int rows) {
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
                                 reinterpret_cast<const void*>(&Callbacks::renderHold)),
            "ghostty_terminal_set(RENDER_HOLD)");
+        ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_RESET,
+                                reinterpret_cast<const void*>(&Callbacks::reset)),
+           "ghostty_terminal_set(RESET)");
         // Two limits apply, whichever is reached first; lift the byte limit when lines are asked for.
         size_t max_bytes = scrollback_ == 0 ? 0 : SIZE_MAX;
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes),
@@ -852,12 +859,69 @@ void TerminalLayer::setScrollOffset(long long rows_back) {
     notifyGrid();
 }
 
+bool TerminalLayer::mouseReportingOn() const {
+    return modeEnabled(9, false) || modeEnabled(1000, false) || modeEnabled(1002, false) || modeEnabled(1003, false);
+}
+
+// #573: a button press made while scrolled back, with mouse reporting on, is swallowed: it
+// would reach the program at a row the user is not looking at, and it does not snap either.
+// Policy, each a single condition below:
+//  - Q1: only while scroll_on_input is set (off: reported as always);
+//  - Q2: the release and any motion that follow a swallowed press are swallowed too, until
+//    that button is released, even if the view has returned to live in between. While any
+//    button is swallowed, ALL motion is swallowed, including motion for another button that
+//    was pressed (and reported) before the scroll-back; that rare drag resumes after the release.
+//  - Q3: a release can be lost (the pointer left the window). A new press of a swallowed
+//    button ends its swallow, and the press is then decided afresh; all swallow state is
+//    dropped when mouse reporting is off and when the program fully resets the terminal (RIS).
+// A swallowed button is never added to mouse_buttons_down_. A wheel step is not a press.
+bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
+    const bool has_button = !wheel && button > 0 && button < 32;
+    const unsigned bit = has_button ? 1u << button : 0u;
+    const bool reporting = mouseReportingOn();
+    if (!reporting) swallowed_buttons_ = 0;                                       // Q3
+    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS) swallowed_buttons_ &= ~bit;   // Q3
+    // Q2: the tail of an already swallowed press.
+    if (swallowed_buttons_ != 0) {
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) return true;
+        if (has_button && (swallowed_buttons_ & bit)) {
+            if (action == GHOSTTY_MOUSE_ACTION_RELEASE) swallowed_buttons_ &= ~bit;
+            return true;
+        }
+    }
+    // Q1 + the press itself.
+    if (has_button && action == GHOSTTY_MOUSE_ACTION_PRESS && scroll_on_input && reporting &&
+        scrollOffset() > 0) {
+        swallowed_buttons_ |= bit;
+        return true;
+    }
+    return false;
+}
+
+// The keys ghostty's Key.modifier() names (src/input/key.zig): it snaps for none of them.
+bool TerminalLayer::isModifierKey(int ghostty_key) {
+    switch (ghostty_key) {
+    case GHOSTTY_KEY_SHIFT_LEFT: case GHOSTTY_KEY_SHIFT_RIGHT:
+    case GHOSTTY_KEY_CONTROL_LEFT: case GHOSTTY_KEY_CONTROL_RIGHT:
+    case GHOSTTY_KEY_ALT_LEFT: case GHOSTTY_KEY_ALT_RIGHT:
+    case GHOSTTY_KEY_META_LEFT: case GHOSTTY_KEY_META_RIGHT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void TerminalLayer::snapToLive() {
+    if (scroll_on_input && term_ && scrollOffset() > 0) setScrollOffset(0);
+}
+
 // =============================================================================
 // Input encoders
 // =============================================================================
 
 void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const std::string& utf8, uint32_t unshifted) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    const size_t before = pending_output.size();
     ck(ghostty_key_encoder_set_from_terminal(key_enc_, term_), "ghostty_key_encoder_set_from_terminal");
     ck(ghostty_key_event_set_action(key_ev_, static_cast<GhosttyKeyAction>(action)), "ghostty_key_event_set_action");
     ck(ghostty_key_event_set_key(key_ev_, static_cast<GhosttyKey>(ghostty_key)), "ghostty_key_event_set_key");
@@ -873,6 +937,10 @@ void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const 
     ck(r, "ghostty_key_encoder_encode");
     ck(cleared, "ghostty_key_event_set_utf8(clear)");
     pending_output.append(reinterpret_cast<const char*>(buf), n);
+    // A press or repeat that sent bytes snaps to live (#573). A modifier alone never does: under
+    // the kitty protocol's "report all keys" it does send bytes (Shift+PageUp must not snap).
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key))
+        snapToLive();
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
@@ -883,6 +951,7 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     const uint32_t ch = texture ? static_cast<uint32_t>(std::max(1, texture->sprite_height)) : 1;
     // Wheel "buttons" (4-7) are not held; the others are tracked for motion reports.
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
+    if (swallowMouseEvent(button, action, wheel)) return;
     if (!wheel && button > 0 && button < 32) {
         if (action == GHOSTTY_MOUSE_ACTION_PRESS) mouse_buttons_down_ |= 1u << button;
         else if (action == GHOSTTY_MOUSE_ACTION_RELEASE) mouse_buttons_down_ &= ~(1u << button);
@@ -910,6 +979,8 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     size_t n = 0;
     ck(ghostty_mouse_encoder_encode(menc, mev, buf, sizeof buf, &n), "ghostty_mouse_encoder_encode");
     pending_output.append(reinterpret_cast<const char*>(buf), n);
+    // Mouse events never snap (#573): a press that would send bytes while scrolled back was
+    // swallowed above, so one that gets here is made at live or with reporting off.
 }
 
 void TerminalLayer::encodeFocus(bool gained) {
@@ -953,6 +1024,7 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     }
     if (r == GHOSTTY_REJECTED) return r;
     ck(r, "ghostty_terminal_paste");
+    snapToLive();   // accepted pasted text is typed input (#573)
     return r;
 }
 
@@ -2232,6 +2304,22 @@ static int TL_set_show_cursor(PyObject* self, PyObject* value, void*) {
     return 0;
 }
 
+static PyObject* TL_get_scroll_on_input(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return PyBool_FromLong(L->scroll_on_input);
+}
+
+static int TL_set_scroll_on_input(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete scroll_on_input"); return -1; }
+    int v = PyObject_IsTrue(value);
+    if (v < 0) return -1;
+    L->scroll_on_input = v != 0;
+    return 0;
+}
+
 static PyObject* TL_get_palette(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
@@ -2628,7 +2716,7 @@ static PyMethodDef TL_methods[] = {
     {"mouse", (PyCFunction)TL_mouse, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, mouse,
          MCRF_SIG("(pos, button: MouseButton = None, state: InputState = None, mods=None)", "None"),
-         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off. A position outside the layer reports the nearest edge cell."),
+         MCRF_DESC("Report a mouse event to the program, if it turned mouse reporting on, in the format it chose (X10, UTF-8 1005, SGR 1006, URxvt 1015, SGR-pixels 1016). Sent through on_output; nothing is sent while reporting is off, and a button press is swallowed (not sent, no snap) while the view is scrolled back and scroll_on_input is True. A position outside the layer reports the nearest edge cell."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
          MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None for motion with no button")
@@ -2817,6 +2905,8 @@ static PyGetSetDef TL_getsetters[] = {
      MCRF_PROPERTY(blink_interval, "Seconds per blink phase on the engine clock (float | None). None draws blinking cells and a blinking cursor steady. Default 0.5. Costs nothing while nothing blinks."), NULL},
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
      MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen."), NULL},
+    {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
+     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
      MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: the emulator trims history by memory page, so it can hold many more rows than this (scrollback=1 held about 2000 short rows); 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
