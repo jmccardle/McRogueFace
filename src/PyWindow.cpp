@@ -377,31 +377,11 @@ PyObject* PyWindow::screenshot(PyWindowObject* self, PyObject* args, PyObject* k
         return NULL;
     }
     
-    // Get the render target (#451: a headless one is created here, which needs a display)
+    // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("Window.screenshot()")) return NULL;
-    sf::RenderTarget* target = &game->getRenderTarget();
-    GameEngine::CaptureScope capture(*game);  // #529: same rule as automation.screenshot()
-    if (!capture.ok) return NULL;
-    
     sf::Image screenshot;
-    
-    // For RenderWindow
-    if (auto* window = dynamic_cast<sf::RenderWindow*>(target)) {
-        sf::Vector2u windowSize = window->getSize();
-        sf::Texture texture;
-        texture.create(windowSize.x, windowSize.y);
-        texture.update(*window);
-        screenshot = texture.copyToImage();
-    }
-    // For RenderTexture (headless mode)
-    else if (auto* renderTexture = dynamic_cast<sf::RenderTexture*>(target)) {
-        screenshot = renderTexture->getTexture().copyToImage();
-    }
-    else {
-        PyErr_SetString(PyExc_RuntimeError, "Unknown render target type");
-        return NULL;
-    }
-    
+    if (!game->captureFrame(screenshot)) return NULL;  // #568: same rule as automation.screenshot()
+
     // Save to file if filename provided
     if (filename) {
         if (!screenshot.saveToFile(filename)) {
@@ -633,11 +613,11 @@ PyMethodDef PyWindow::methods[] = {
     {"screenshot", (PyCFunction)PyWindow::screenshot, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Window, screenshot,
          MCRF_SIG("(filename: str = None)", "bytes | None"),
-         MCRF_DESC("Take a screenshot of the current window contents."),
+         MCRF_DESC("Render the current state and capture it at the window's resolution."),
          MCRF_ARGS_START
          MCRF_ARG("filename", "Optional path to save screenshot. If omitted, returns raw RGBA bytes.")
          MCRF_RETURNS("bytes | None: Raw RGBA pixel data if no filename given, otherwise None after saving")
-         MCRF_NOTE("Taken at the actual window resolution. Captures the last complete frame, never a mid-frame render: a second call after changing objects, with no frame in between, returns the same image, and in a Timer callback you get the previous frame. If no frame has been rendered yet in this process, the first call renders one, so a script that builds a scene and shoots at once gets the scene. Headless step() and advance() do not draw: a headless screenshot after a step draws the scene as it is at the time of the shot, and further calls with no step in between return that image again. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
+         MCRF_NOTE("Taken at the actual window resolution (headless: the game resolution). Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and ImGui console are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
      )},
     {NULL}
 };

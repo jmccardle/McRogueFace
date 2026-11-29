@@ -967,7 +967,12 @@ timer = mcrfpy.Timer("test", run_test, 100)
 ```
 
 ### Key Testing Principles
-- **Timer callbacks are essential**: Screenshots only work after the render loop starts
+- **Screenshots draw, then capture (#568)**: `automation.screenshot()` / `Window.screenshot()`
+  render the current state into an offscreen target and save it, synchronously, wherever they
+  are called: inside a Timer callback or outside, headless or windowed. A shot inside a callback
+  includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
+  shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
+  and the ImGui console are not part of it. A shot from a warnings hook during a draw raises.
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing

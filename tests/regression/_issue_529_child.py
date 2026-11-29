@@ -109,7 +109,7 @@ if CASE == "first":
     finish(px=px)
 
 elif CASE == "twice":
-    # (b) a mutation and no frame in between: the second shot is the first one again.
+    # (b) a mutation and no frame in between: the second shot shows it (#568: draw, then capture).
     p1, b1 = shot()
     green()
     p2, b2 = shot()
@@ -130,16 +130,13 @@ elif CASE == "frame":
         after_frames(3, lambda: (green(), after_frames(3, later, "later")), "mutate")
 
 elif CASE == "midframe":
-    # (d) a screenshot inside a timer callback is the previous complete frame, not a fresh
-    # render of the state the callback just changed.
+    # (d) a screenshot inside a timer callback draws the state as it is at the call,
+    # including what the callback just changed (#568), not the previous frame.
     p0, b0 = shot()
     got = {}
     if HEADLESS:
-        # Headless, a finished step() is drawn lazily. Leave one pending (render_stale), so
-        # the screenshot below, taken inside a SECOND step(), is only the previous image if
-        # the engine refuses to render from inside a frame. Without this the case could not
-        # tell a deleted in-frame check from a working one.
-        green()
+        # A step between the baseline and the callback's step, so a capture that returned
+        # any earlier image instead of drawing would be caught.
         mcrfpy.step(0.016)
 
     def in_callback():
@@ -156,7 +153,7 @@ elif CASE == "midframe":
 
 elif CASE == "nested":
     # A callback whose nested step() is refused (#551: a frame cannot be re-entered), then
-    # mutates and shoots, is STILL inside a frame: the refused call must not take it out.
+    # mutates and shoots: the refusal changes nothing, and the shot shows the mutation (#568).
     p0, b0 = shot()
     got = {}
 
@@ -187,9 +184,8 @@ elif CASE == "window":
         after_frames(3, lambda: finish(p1=p1, p2=p2, same=(b1 == b2), p3=shot("window")[0]), "w")
 
 elif CASE == "diff_i":
-    # KNOWN DIFFERENCE (i). Headless step() draws nothing: its frame is drawn when a screenshot
-    # asks, so step(); mutate; shot shows the mutation. Windowed, the frame was presented
-    # before the mutation, so the same sequence shows the old image.
+    # Formerly KNOWN DIFFERENCE (i), gone with #568: frame; mutate; shot shows the mutation in
+    # both modes, because a shot draws the state as it is then.
     p0, _ = shot()
     if HEADLESS:
         mcrfpy.step(0.016)
@@ -202,9 +198,9 @@ elif CASE == "diff_i":
         after_frames(3, mutate_and_shoot, "m")
 
 elif CASE == "diff_ii":
-    # KNOWN DIFFERENCE (ii). A first-ever screenshot taken inside a callback has no previous
-    # frame to show, so it renders the current state, mid-frame. Headless: inside a step().
-    # Windowed: inside the first frame, from Scene.update(), which runs before the first render.
+    # Formerly KNOWN DIFFERENCE (ii): a first-ever screenshot inside a callback renders the
+    # current state. Since #568 every capture does; this pins that the first one is no exception.
+    # Headless: inside a step(). Windowed: inside the first frame, from Scene.update().
     def first_in_callback():
         green()
         finish(px=shot()[0])

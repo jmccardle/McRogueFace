@@ -259,8 +259,8 @@ bool McRFPy_Automation::charToKeyStroke(Py_UCS4 ch, sf::Keyboard::Key* key, bool
     return false;
 }
 
-// Screenshot implementation. #529: captures the display buffer, i.e. the last complete
-// frame; GameEngine::beginCapture() renders first only when there is none to show.
+// Screenshot implementation. #568: draw, then capture -- GameEngine::captureFrame() renders
+// the current state on demand, wherever this is called (inside a callback or not).
 PyObject* McRFPy_Automation::_screenshot(PyObject* self, PyObject* args) {
     const char* filename;
     if (!PyArg_ParseTuple(args, "s", &filename)) {
@@ -273,36 +273,14 @@ PyObject* McRFPy_Automation::_screenshot(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-    // Get the render target (#451: a headless one is created here, which needs a display)
+    // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("automation.screenshot()")) return NULL;
-    sf::RenderTarget* target = &engine->getRenderTarget();
-    GameEngine::CaptureScope capture(*engine);
-    if (!capture.ok) return NULL;
-
-    // For RenderWindow (windowed mode), capture the current buffer
-    if (auto* window = dynamic_cast<sf::RenderWindow*>(target)) {
-        sf::Vector2u windowSize = window->getSize();
-        sf::Texture texture;
-        texture.create(windowSize.x, windowSize.y);
-        texture.update(*window);
-
-        if (texture.copyToImage().saveToFile(filename)) {
-            Py_RETURN_TRUE;
-        } else {
-            Py_RETURN_FALSE;
-        }
+    sf::Image image;
+    if (!engine->captureFrame(image)) return NULL;
+    if (image.saveToFile(filename)) {
+        Py_RETURN_TRUE;
     }
-    // For RenderTexture (headless mode)
-    else if (auto* renderTexture = dynamic_cast<sf::RenderTexture*>(target)) {
-        if (renderTexture->getTexture().copyToImage().saveToFile(filename)) {
-            Py_RETURN_TRUE;
-        } else {
-            Py_RETURN_FALSE;
-        }
-    }
-
-    PyErr_SetString(PyExc_RuntimeError, "Unknown render target type");
-    return NULL;
+    Py_RETURN_FALSE;
 }
 
 // Get current mouse position - returns Vector object
@@ -981,12 +959,12 @@ static PyMethodDef automationMethods[] = {
     {"screenshot", McRFPy_Automation::_screenshot, METH_VARARGS,
      MCRF_METHOD(automation, screenshot,
          MCRF_SIG("(filename: str)", "bool"),
-         MCRF_DESC("Save the last complete frame to the specified file."),
+         MCRF_DESC("Render the current state and save it to the specified file."),
          MCRF_ARGS_START
          MCRF_ARG("filename", "Path to the output image file (PNG, JPG, etc.)")
          MCRF_RETURNS("True if the file was saved successfully, False otherwise")
          MCRF_RAISES("RuntimeError", "If the game engine or render target is not initialized")
-         MCRF_NOTE("Captures the last complete frame, never a mid-frame render: a second call after changing objects, with no frame in between, returns the same image, and in a Timer callback you get the previous frame. If no frame has been rendered yet in this process, the first call renders one, so a script that builds a scene and shoots at once gets the scene. Headless step() and advance() do not draw: a headless screenshot after a step draws the scene as it is at the time of the shot, and further calls with no step in between return that image again. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
+         MCRF_NOTE("Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and ImGui console are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
      )},
 
     {"position", McRFPy_Automation::_position, METH_NOARGS,
