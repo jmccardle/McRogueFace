@@ -116,6 +116,13 @@ make python-wasm      # tools/build_python_wasm.sh: cross-builds modules/cpython
 make wasm-game        # or: make wasm / make playground
 ```
 
+The web build is pinned to **emsdk 5.0.0**, the toolchain releases are built and tested with
+(`EMSDK_PIN` in `tools/build_deps_wasm.sh`, which warns when the active emsdk differs, and
+`EMSDK_VERSION` in `.gitea/workflows/ci.yaml`). Install it once with
+`~/emsdk/emsdk install 5.0.0 && ~/emsdk/emsdk activate 5.0.0`. Everything built for the web
+(libtcod, CPython, the engine) must come from the same emcc: after switching versions, rebuild
+those outputs.
+
 `make python-windows` (the CPython step of `deps-windows`) needs the `modules/cpython` submodule (it reads the pinned
 version from `Include/patchlevel.h`), so the DLL and headers always match.
 
