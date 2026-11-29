@@ -1127,6 +1127,7 @@ submodule automation
   meth move :: move(pos) -> None
   meth paste :: paste(text: str, allow_unsafe: bool = False) -> None
   meth print :: print(text: str, pos=None, fg=None, bg=None, bold=False, italic=False, underline=False, blink=False, inverse=False, strike=False, faint=False) -> None
+  meth resize :: resize(cols: int, rows: int) -> None
   meth screen_text :: screen_text() -> str
   meth scroll :: scroll(rows: int) -> None
   meth set :: set(pos, index: int) -> None
