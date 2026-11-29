@@ -1,14 +1,12 @@
-"""#529 -- what automation.screenshot() shows.
+"""#529 / #568 -- what automation.screenshot() shows.
 
-The rule, headless and windowed alike:
-  * If no frame has been rendered in this process, a screenshot renders the first one (so a
-    script that builds a scene and immediately takes a screenshot gets the scene, not a
-    blank buffer).
-  * Otherwise it is the last complete frame, never a mid-frame render: a second shot after
-    changing objects, with no frame in between, is byte-identical to the first, and a shot
-    inside a Timer callback is the previous frame.
-  * Headless only: step() draws nothing (it must work with no display), so a step() that
-    finished since the last render is drawn when the next screenshot, outside a frame, asks.
+The rule, headless and windowed alike (#568, "draw, then capture"): a screenshot renders the
+scene's current state on demand into an offscreen target and saves that, synchronously,
+wherever it is called. So:
+  * a script that builds a scene and shoots at once gets the scene (#529's first frame);
+  * a second shot after changing objects shows the change, with or without a frame between;
+  * a shot inside a Timer callback (or Scene.update()) includes that callback's changes so far;
+  * a shot requested while a frame is being rendered (a warnings hook) raises RuntimeError.
 
 Each scenario runs in a child engine, once headless and once windowed (the suite runs under
 xvfb-run, so a display exists), driven by _issue_529_child.py. Windowed actions are
@@ -64,8 +62,8 @@ for windowed in (False, True):
     r = run("twice", windowed)
     if r:
         check(r["p1"] == RED, "%s (b) first shot shows the scene: %r" % (mode, r["p1"]))
-        check(r["p2"] == RED and r["same"],
-              "%s (b) mutation with no frame between: second shot is the first (%r, identical=%r)"
+        check(r["p2"] == GREEN and not r["same"],
+              "%s (b) mutation with no frame between: second shot shows it (%r, identical=%r)"
               % (mode, r["p2"], r["same"]))
 
     r = run("frame", windowed)
@@ -76,28 +74,27 @@ for windowed in (False, True):
     r = run("midframe", windowed)
     if r:
         check(r["p0"] == RED, "%s (d) baseline shot: %r" % (mode, r["p0"]))
-        check(r["in_cb"] == RED and r["in_cb_same"],
-              "%s (d) shot inside a timer callback is the previous frame, byte-identical: %r"
+        check(r["in_cb"] == GREEN and not r["in_cb_same"],
+              "%s (d) shot inside a timer callback shows the callback's change: %r"
               % (mode, r["in_cb"]))
         check(r["after"] == GREEN,
               "%s (d) after the frame the mutation shows: %r" % (mode, r["after"]))
 
-    # A nested step() inside a callback is refused (#551) and must not take the callback
-    # out of its frame.
+    # A nested step() inside a callback is refused (#551); the shot after it is drawn as usual.
     r = run("nested", windowed)
     if r:
         check(r["refused"], "%s nested step() inside a callback is refused" % mode)
-        check(r["in_cb"] == RED and r["in_cb_same"],
-              "%s nested step() then mutate then shot, all inside a callback: previous frame (%r)"
+        check(r["in_cb"] == GREEN and not r["in_cb_same"],
+              "%s nested step() then mutate then shot, all inside a callback: shows the mutation (%r)"
               % (mode, r["in_cb"]))
         check(r["after"] == GREEN, "%s nested: after the frame the mutation shows: %r" % (mode, r["after"]))
 
     # Window.screenshot() follows the same rules.
     r = run("window", windowed)
     if r:
-        check(r["p1"] == RED and r["p2"] == RED and r["same"],
-              "%s Window.screenshot(): first shot shows the scene, a mutation with no frame is not in "
-              "the second (%r, %r)" % (mode, r["p1"], r["p2"]))
+        check(r["p1"] == RED and r["p2"] == GREEN and not r["same"],
+              "%s Window.screenshot(): first shot shows the scene, the second shows a mutation made "
+              "with no frame between (%r, %r)" % (mode, r["p1"], r["p2"]))
         check(r["p3"] == GREEN, "%s Window.screenshot() after a frame shows the mutation: %r" % (mode, r["p3"]))
 
     # A screenshot taken while the first-frame capture is itself rendering raises, once.
@@ -118,24 +115,19 @@ for windowed in (False, True):
                   "%s%s midrender: a screenshot from a hook during a normal frame's render raised "
                   "RuntimeError: %r" % (mode, " --run-forever" if forever else "", r["inner"]))
 
-    # Known differences between the modes. DOCUMENTED BEHAVIOUR FOR NOW (the owner may change
-    # them); these pin it so a change is a decision, not an accident.
+    # Formerly known differences between the modes (#529); #568 removed them. Pinned so a
+    # divergence is a decision, not an accident.
     r = run("diff_i", windowed)
     if r:
-        if windowed:
-            check(r["px"] == RED,
-                  "%s (i) frame; mutate; shot shows the OLD frame (it was presented before the mutation): %r"
-                  % (mode, r["px"]))
-        else:
-            check(r["px"] == GREEN,
-                  "%s (i) step(); mutate; shot shows the MUTATION (step draws nothing; the shot draws the "
-                  "scene as it is then): %r" % (mode, r["px"]))
+        check(r["px"] == GREEN,
+              "%s (i) frame; mutate; shot shows the MUTATION (a shot draws the scene as it is then): %r"
+              % (mode, r["px"]))
 
     r = run("diff_ii", windowed)
     if r:
         check(r["px"] == GREEN,
-              "%s (ii) a first-ever shot inside a callback has no previous frame, so it renders the "
-              "current state mid-frame: %r" % (mode, r["px"]))
+              "%s (ii) a first-ever shot inside a callback renders the current state: %r"
+              % (mode, r["px"]))
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))
