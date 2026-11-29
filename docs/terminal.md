@@ -14,6 +14,13 @@ The examples come from the snippet library (`tests/snippets/510_terminal_hello.p
 `515_terminal_resize.py`), where each one runs as a test. In the examples, `term` is a
 `TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`.
 
+| I want to | Read |
+|---|---|
+| draw text in a terminal from game code | section 2, then section 10 |
+| host a shell or another program | section 5.2 |
+| draw a HUD next to a program's output | section 10 |
+| use my own font | section 3 |
+
 ---
 
 ## 1. What a TerminalLayer is
@@ -78,7 +85,10 @@ The constructor is
 - `grid_size=(columns, rows)` is the terminal's size in character cells.
 - `texture=None` uses a shared font atlas: `mcrfpy.default_font` at 16 pixels, with the
   default characters of `Texture.from_font` (printable ASCII and the box-drawing block). Its
-  cells are 10 x 21 pixels.
+  cells are 10 x 21 pixels. That is enough for ASCII text and line-drawn boxes. It has no
+  accented letters, arrows or block elements (`█ ░`): anything else a program prints draws the
+  box tile. For a hosted program, build your own atlas (section 3; the PTY recipe in section
+  5.2 does).
 - A `Grid` left at its default `size` is `grid_size` times the cell size in pixels: a 40 x 10
   terminal with the default atlas is 400 x 210 pixels.
 
@@ -135,6 +145,7 @@ term.print("no tile for these: ♥ Ω", pos=(0, 7))
 
 **`codepoints`** says which characters get a tile. It is either a `str` (every character in
 it), or a list whose items are ints, one-character strs, and inclusive `(first, last)` pairs.
+A pair may give its ends as ints or as one-character strs: `("a", "f")` is `(0x61, 0x66)`.
 
 > **Two rules that catch people out.**
 > A bare pair, `codepoints=(0x20, 0x7E)`, raises `TypeError`: it could mean two characters or
@@ -143,8 +154,8 @@ it), or a list whose items are ints, one-character strs, and inclusive `(first, 
 
 **The cell.** By default a tile is as tall as the font's ascent plus descent, and as wide as
 the widest advance among the requested characters, rounded up. Nothing between the ascender
-and the descender is clipped. Box-drawing and block characters (U+2500 to U+259F) are
-stretched to fill the cell, so lines and blocks join up. Pass `cell=(width, height)` to choose
+and the descender is clipped. Box-drawing and block characters (U+2500 to U+259F), in an
+atlas that holds them, are stretched to fill the cell, so lines and blocks join up. Pass `cell=(width, height)` to choose
 the size yourself. `atlas.sprite_width` and `atlas.sprite_height` are the cell size.
 
 **The tiles.** Tile 0 is the *box tile*, drawn for any character the atlas does not hold.
@@ -163,11 +174,23 @@ wide character (East Asian wide or fullwidth) takes two adjacent tiles.
 | `is_wide(codepoint)` | whether the character takes two cells |
 | `box_tile`, `white_tile` | 0 and 1 |
 
-Coverage: code page 437 (the original PC character set) is the baseline every font should
-convert cleanly. Anything beyond it is an extra: check the characters your program uses with
-`missing` and `clipped`, and ship a prebuilt texture if a font does not convert cleanly. For
-example, the atlas above (`mcrfpy.default_font` is JetBrains Mono) reports U+00AD and U+2665 as
-missing.
+**Coverage.** Code page 437 (the original PC character set) is the baseline: when a font has
+these characters, the engine rasterises them correctly into the cell. Whether the font has
+them is up to the font. Check the characters your program uses with `missing` and `clipped`,
+and ship a prebuilt texture if a font does not convert cleanly.
+
+The bundled font (`mcrfpy.default_font`, JetBrains Mono) does not have all of code page 437:
+42 characters are missing, among them the card suits, the smiley faces and the triangles, and
+one (U+2194, ↔) is clipped. The atlas above reports one of them, U+2665 (♥); its other missing
+character, U+00AD (soft hyphen), is not in code page 437. If you need them, use a font that has
+them, such as a PC-style bitmap font converted to TTF. To ask for the whole of code page 437
+and see what a font lacks:
+
+```python
+CP437 = bytes(range(0x80, 0x100)).decode("cp437") + "☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼⌂"
+atlas = mcrfpy.Texture.from_font(font, 16, codepoints=[(0x20, 0x7E), *CP437])
+print(atlas.missing, atlas.clipped)
+```
 
 Bold-italic is not a face of its own: `index(c, bold=True, italic=True)` gives the bold tile.
 When the atlas has no bold or italic face, the layer fakes it: bold is drawn twice, 1 pixel
@@ -180,6 +203,10 @@ apart, and italic is sheared.
 | `RuntimeError` | there is no display (run under a display server, or Xvfb, even with `--headless`) |
 | `ValueError` | a glyph is a colour bitmap (colour emoji fonts do not work), or the atlas would exceed the maximum texture size |
 | `TypeError` | the bare-pair and wrong-type cases above |
+
+A `TerminalLayer` needs an atlas made by `from_font`. Any other texture, such as
+`TerminalLayer(texture=mcrfpy.default_texture)`, raises
+`ValueError: a TerminalLayer needs a texture built by Texture.from_font`.
 
 ---
 
@@ -229,13 +256,13 @@ changes size:
 
 A program on a PTY learns its size from the PTY, not from the layer. After `resize()`, set
 the PTY's size with the `TIOCSWINSZ` ioctl; the kernel then sends the program `SIGWINCH` and
-it redraws (section 5.2 shows the call).
+it redraws. "Resizing a hosted program" in section 5.2 does all of it for the PTY recipe.
 
-**Changing the font takes two assignments.** `term.texture = new_atlas` re-maps the layer's
+**Changing the font takes two assignments** (#594). `term.texture = new_atlas` re-maps the layer's
 cells to the new atlas. `grid.texture = new_atlas` changes the Grid's cell size. Do both.
 
 With only the first, the larger characters are drawn scaled into the old cells. The Grid's
-cell size, `grid.grid_data.cell_size`, follows `grid.texture` until you assign it yourself;
+cell size, `grid.cell_size`, follows `grid.texture` until you assign it yourself;
 assigning None makes it follow again. A Grid left at its default
 size grows with its cells: a 40 x 10 grid going from a 10 x 21 to a 15 x 31 atlas becomes
 600 x 310 pixels.
@@ -314,20 +341,25 @@ Rules for `on_output`:
 | `on_output` is None, you call `key`, `text`, `mouse`, `paste` or `focus` | `RuntimeError("on_output is None: TerminalLayer input has nowhere to go")`, checked first, whatever the event. Mouse selection goes through `mouse()`, so it also needs `on_output`. |
 | `on_output` raises | the exception propagates out of the call that produced the bytes (`write()`, `key()`, ...). The bytes are not delivered again. |
 | `on_output` calls `term.write()` | allowed (the example above does it). Replies produced by that write are delivered after the callback returns, in order. |
+| `on_output` cannot deliver everything now (a PTY that is full) | keep the rest and send it later; the layer does not resend. The PTY recipe's `to_child` does this. |
 
 ### 5.2 A real program on a PTY
 
 On Linux, Python's standard library supplies the PTY. The pattern:
 
-1. `pty.fork()`. The child sets `TERM=xterm-256color` and `exec`s the program.
-2. The parent sets the PTY's size with `TIOCSWINSZ` and makes its end non-blocking.
-3. `on_output` writes to the PTY: the program's input.
-4. A 16 ms `Timer` reads everything available and calls `term.write()`: the program's output.
+1. `pty.fork()`. The child sets `TERM=xterm-256color`, sets the PTY's size with the
+   `TIOCSWINSZ` ioctl, and `exec`s the program.
+2. The parent makes its end of the PTY non-blocking.
+3. `on_output` writes to the PTY: the program's input. Whatever the PTY does not accept yet
+   waits in a buffer.
+4. A 16 ms `Timer` sends what is buffered, reads everything available and calls
+   `term.write()`: the program's output.
 5. End of file, or `OSError` (`EIO` on Linux), means the program exited.
 
 This is `tests/demo/terminal_pty_demo.py` with its screenshot code removed. It is not a
 snippet (snippets must run on the web build); `tests/integration/terminal_pty_test.py` tests
-the same pattern. Run it from the `build/` directory, where `assets/` is.
+the same pattern. Save it as `term.py` and run `./mcrogueface term.py` for your shell, or
+`./mcrogueface term.py -- htop` for another program.
 
 ```python
 import fcntl
@@ -340,54 +372,100 @@ import termios
 import mcrfpy
 
 if not sys.platform.startswith("linux"):
-    print("terminal_pty_demo.py needs Linux (pty.fork)")
+    print("this recipe needs Linux (pty.fork)")
     sys.exit(1)
 
 COLS, ROWS = 100, 30
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [os.environ.get("SHELL", "/bin/sh")]
 
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
-tex = mcrfpy.Texture.from_font(font, 16, codepoints=[(0x20, 0x7E), (0xA0, 0x17F), (0x2190, 0x21FF),
-                                                     (0x2500, 0x259F), (0x25A0, 0x25FF)])
+tex = mcrfpy.Texture.from_font(mcrfpy.default_font, 16,
+                               codepoints=[(0x20, 0x7E), (0xA0, 0x17F), (0x2190, 0x21FF),
+                                           (0x2500, 0x259F), (0x25A0, 0x25FF)])
+WIDTH, HEIGHT = COLS * tex.sprite_width, ROWS * tex.sprite_height
+WINSIZE = struct.pack("HHHH", ROWS, COLS, WIDTH, HEIGHT)
 
 # --- the PTY (Python side) -------------------------------------------------------------------
 pid, fd = pty.fork()
 if pid == 0:  # child: become the program, attached to the PTY's slave side
     os.environ["TERM"] = "xterm-256color"
-    os.environ["COLUMNS"], os.environ["LINES"] = str(COLS), str(ROWS)
+    os.environ.pop("COLUMNS", None)   # the program asks the PTY for its size
+    os.environ.pop("LINES", None)
     try:
+        fcntl.ioctl(0, termios.TIOCSWINSZ, WINSIZE)   # before the program starts
         os.execvp(argv[0], argv)
     finally:
         os._exit(127)
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, COLS * tex.sprite_width, ROWS * tex.sprite_height))
 os.set_blocking(fd, False)
+
+outbox = bytearray()   # input the PTY has not accepted yet
+
+
+def flush_outbox():
+    while outbox:
+        try:
+            sent = os.write(fd, outbox)   # may accept only part of it
+        except BlockingIOError:
+            return                        # the PTY is full: try again next tick
+        del outbox[:sent]
 
 
 def to_child(data):
-    os.write(fd, data)
+    outbox.extend(data)
+    flush_outbox()
 
 
 # --- the terminal (engine side) ----------------------------------------------------------------
 term = mcrfpy.TerminalLayer(texture=tex, grid_size=(COLS, ROWS), on_output=to_child)
 term.background = mcrfpy.Color(16, 16, 24)
 scene = mcrfpy.Scene("terminal")
-grid = mcrfpy.Grid(grid_size=(COLS, ROWS), texture=tex, pos=(0, 0),
-                   size=(COLS * tex.sprite_width, ROWS * tex.sprite_height), layers=[term])
-grid.center = (COLS * tex.sprite_width / 2, ROWS * tex.sprite_height / 2)
+grid = mcrfpy.Grid(grid_size=(COLS, ROWS), texture=tex, pos=(0, 0), layers=[term])
 scene.children.append(grid)
 
 window = mcrfpy.Window.get()
-window.resolution = (COLS * tex.sprite_width, ROWS * tex.sprite_height)
-window.console_key = None
+window.resolution = (WIDTH, HEIGHT)
+window.game_resolution = (WIDTH, HEIGHT)   # one terminal pixel is one window pixel
+window.console_key = None                  # `, F4 and F3 go to the program
 window.explorer_key = None
 window.profiler_key = None
 
-
 scene.on_key = term.key
 scene.on_text = term.text
+term.on_select = print
+
+
+def to_cell(pos):
+    """Pixel position from a Grid mouse callback -> terminal cell, with fractions.
+    Follows the grid's position (also inside a Frame), its zoom and its camera."""
+    origin = grid.global_position
+    x = (pos.x - origin.x - grid.w / 2) / grid.zoom + grid.center.x
+    y = (pos.y - origin.y - grid.h / 2) / grid.zoom + grid.center.y
+    return (x / term.texture.sprite_width, y / term.texture.sprite_height)
+
+
+def on_click(pos, button, state):
+    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
+        up = button == mcrfpy.MouseButton.SCROLL_UP
+        if term.mouse_tracking:                    # the program asked for the mouse
+            term.mouse(to_cell(pos), button)
+        elif term.alt_screen and term.alternate_scroll:
+            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
+        else:                                      # scroll the history
+            term.scroll(3 if up else -3)
+        return
+    # Buttons: reported to the program if it asked, otherwise a left drag selects.
+    term.mouse(to_cell(pos), button, state)
+
+
+def on_move(pos):
+    term.mouse(to_cell(pos))
+
+
+grid.on_click = on_click
+grid.on_move = on_move
 
 
 def pump(timer, runtime):
+    flush_outbox()
     while True:
         try:
             data = os.read(fd, 65536)
@@ -411,19 +489,78 @@ mcrfpy.Timer("pty", pump, 16)
 scene.activate()
 ```
 
-Read in 64 KiB chunks and loop until `BlockingIOError`, as `pump` does: a burst of output is
-then parsed in one tick and drawn once.
+Notes on the listing:
 
-**Developer hotkeys.** The engine's developer tools (the console, the explorer, the profiler)
-take their hotkeys before the scene sees them. A full-screen terminal switches them off, as
-above: `window.console_key = window.explorer_key = window.profiler_key = None`.
+- **Window size.** Set `game_resolution` to the terminal's pixel size too, or the engine
+  scales the frame to the window and the glyphs blur.
+- **The PTY's size.** The child sets it before `exec`, so the program never starts at the
+  wrong size. It also removes `COLUMNS` and `LINES` from its environment: curses programs
+  prefer those variables to the PTY's size, and would then ignore a later resize.
+- **Input the PTY cannot take yet.** `os.write` on a non-blocking PTY can accept only part of
+  the data, for example of a large `paste()`. `to_child` keeps the rest in `outbox`, and
+  `pump` sends it first on every tick. Without that, the end of a large paste is lost.
+- **Output.** Read in 64 KiB chunks and loop until `BlockingIOError`, as `pump` does: a burst
+  of output is then parsed in one tick and drawn once.
+- **Mouse and selection.** The mouse wiring is the one from section 7; `term.on_select = print`
+  prints each selection (the engine has no clipboard, section 9).
+
+**Developer hotkeys.** The engine's developer tools take their hotkeys before the scene sees
+them. By default the console takes `` ` `` (backtick), the explorer F4 and the profiler F3. A
+shell needs the backtick. A full-screen terminal switches all three off, as above:
+`window.console_key = window.explorer_key = window.profiler_key = None`.
+
+#### Resizing a hosted program
+
+To give the program another number of columns and rows, move the layer to a new Grid with
+`resize_terminal` (section 4), then do what the new Grid and the PTY need. The mouse
+callbacks belong to the Grid, not the layer, so they must be assigned to the new Grid again.
+`to_cell` reads the global `grid`, so the function rebinds it.
+
+```python
+def resize_hosted(cols, rows):
+    """resize_terminal (section 4) for the program on the PTY."""
+    global grid
+    grid = resize_terminal(term, grid, cols, rows)
+    grid.on_click = on_click                       # mouse callbacks belong to the Grid
+    grid.on_move = on_move
+    width, height = cols * tex.sprite_width, rows * tex.sprite_height
+    window.resolution = window.game_resolution = (width, height)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, width, height))
+```
+
+`resize_hosted(60, 20)` makes the window 600 x 420 pixels, and the program's `stty size`
+prints `20 60`.
 
 ### 5.3 Reading on a background thread
 
-A background thread may read the PTY instead of a `Timer`. The engine's general rule applies:
-the read happens outside the frame lock, and only the `term.write()` goes inside
-`with mcrfpy.lock():`. See [frame-lock.md](frame-lock.md) for the rules and what breaking them
-costs.
+A background thread may read the PTY instead of the `Timer`. The engine's general rule
+applies: the read happens outside the frame lock, and only the `term.write()` goes inside
+`with mcrfpy.lock():`. In the recipe above, replace `pump` and its `Timer` with:
+
+```python
+def reader():
+    while True:
+        select.select([fd], [], [])                # wait for output, outside the lock
+        try:
+            data = os.read(fd, 65536)
+        except BlockingIOError:
+            continue
+        except OSError:                            # EIO: the program exited
+            return
+        if not data:
+            return
+        with mcrfpy.lock():                        # only the write goes inside
+            term.write(data)
+
+
+threading.Thread(target=reader, daemon=True).start()
+mcrfpy.Timer("flush", lambda timer, runtime: flush_outbox(), 16)
+```
+
+This needs `import select` and `import threading`. A `Timer` still sends the buffered input,
+since `to_child` can leave some behind. When `reader` returns, the program has exited: decide
+what your game does then (the `Timer` version calls `mcrfpy.exit()`). See
+[frame-lock.md](frame-lock.md) for the rules and what breaking them costs.
 
 ---
 
@@ -458,10 +595,35 @@ States and edge cases:
 | `InputState.REPEATED` | encoded like a press: held keys repeat |
 | `InputState.RELEASED` | nothing, unless the program asked for release events |
 | `Key.UNKNOWN` (a dead key, a key the backend cannot name) | nothing |
-| a key with no terminal encoding | `ValueError` |
+| a modifier key alone (Shift, Ctrl, Alt, Super) | nothing |
+| an unknown name in `mods` | `ValueError` |
 | `text()` with a control character | `ValueError`: send keys with `key()` |
 
 The keys reach `key()` only if nothing takes them first: see "Developer hotkeys" in section 5.2.
+
+**Keeping some keys for yourself.** A terminal usually keeps a few keys: Shift+PageUp to
+scroll the history, a paste hotkey. Handle them in your own `on_key` and pass the rest to
+`term.key(key, state)`. Called from your handler, `key()` still uses the modifiers held during
+the event, and still leaves typed characters to `text()`, so nothing is sent twice.
+`mcrfpy.keyboard` tells you which modifiers are held. `my_clipboard_text()` stands for your own
+code (the engine has no clipboard):
+
+```python
+def on_key(key, state):
+    kb = mcrfpy.keyboard
+    if kb.shift and key in (mcrfpy.Key.PAGE_UP, mcrfpy.Key.PAGE_DOWN):
+        if state != mcrfpy.InputState.RELEASED:
+            term.scroll(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
+        return
+    if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
+        if state == mcrfpy.InputState.PRESSED:
+            term.paste(my_clipboard_text())
+        return
+    term.key(key, state)          # everything else goes to the program
+
+
+scene.on_key = on_key
+```
 
 ---
 
@@ -471,10 +633,13 @@ The keys reach `key()` only if nothing takes them first: see "Developer hotkeys"
 
 `term.mouse(pos, button=None, state=None, mods=None)` reports a mouse event to the program.
 
-- `pos` is a **cell** position `(x, y)`. Fractions address pixels inside the cell (the SGR
+- `pos` is a **cell** position, an `(x, y)` tuple or a `Vector`. Fractions address pixels inside the cell (the SGR
   pixel format reports them). A position outside the layer reports the nearest edge cell.
-- `button` is a `MouseButton`, a `SCROLL_*` wheel direction, or None for motion.
-- `state` is `PRESSED` or `RELEASED` for a button; None for motion. A wheel step is a press.
+- `button` is a `MouseButton`, a `SCROLL_*` wheel direction, or None.
+- `state` is `PRESSED` or `RELEASED` for a press or release. None for motion. The layer
+  remembers which buttons are held, so motion during a drag is reported with that button. A
+  wheel step is a press: pass the `SCROLL_*` button with `state` None. `PRESSED` or `RELEASED`
+  with `button` None raises `ValueError`.
 - Nothing is sent while the program has mouse reporting off. Then a left drag selects text
   instead (section 9).
 
@@ -500,9 +665,11 @@ which does not report the wheel.
 ```python
 def to_cell(pos):
     """Pixel position from a Grid mouse callback -> terminal cell, with fractions.
-    For a grid at zoom 1 whose camera has not been moved."""
-    return ((pos.x - grid.x) / term.texture.sprite_width,
-            (pos.y - grid.y) / term.texture.sprite_height)
+    Follows the grid's position (also inside a Frame), its zoom and its camera."""
+    origin = grid.global_position
+    x = (pos.x - origin.x - grid.w / 2) / grid.zoom + grid.center.x
+    y = (pos.y - origin.y - grid.h / 2) / grid.zoom + grid.center.y
+    return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
 def on_click(pos, button, state):
@@ -528,8 +695,10 @@ grid.on_move = on_move
 ```
 <!-- /snippet -->
 
-`to_cell` assumes zoom 1 and a camera that has not moved. With `grid.zoom` or `grid.center`
-changed, convert through the camera as well.
+`to_cell` follows the grid's position (`global_position`, so a Grid inside a Frame works), its
+`zoom` and its camera (`center`). `on_move` passes plain motion: during a drag the layer
+reports the held button itself, which is what a program in button-event mode (mode 1002:
+tmux, vim, mc, htop) needs.
 
 ### Focus
 
@@ -548,6 +717,9 @@ Text that could run commands is refused: a line break while bracketed paste is o
 paste-end sequence inside the text. `paste()` then raises `ValueError` and sends nothing. Pass
 `allow_unsafe=True` to send it anyway.
 
+Control characters other than tab and line breaks are sent as spaces, with or without
+`allow_unsafe`: `paste("a\x1b[Ab")` sends `a [Ab`. A carriage return counts as a line break.
+
 For example, `term.paste("git status")` is sent as typed, and `term.paste("make\nmake install")`
 raises `ValueError` unless the program has bracketed paste on.
 
@@ -561,9 +733,11 @@ clipboard is your code.
 Lines that scroll off the top of the screen go into the *scrollback*, the history you can
 scroll back through.
 
-- `scrollback=` (constructor) is the number of lines asked for. It is approximate: the
-  emulator trims history by memory page, so it can hold many more rows (`scrollback=1` held
-  about 2000 short rows). `scrollback=0` keeps none.
+- `scrollback=` (constructor) is the number of lines asked for. It is approximate: history is
+  trimmed a memory page at a time, and a page is about 570 rows at 80 columns (more when
+  narrower). The layer holds at most `scrollback` rows or one page, whichever is larger, and
+  up to one page fewer just after a trim: the default 1000 holds between about 430 and 1000
+  rows at 80 columns. Ask for more than you need. `scrollback=0` keeps none.
 - `term.scrollback_rows` is the number of rows held now.
 - `term.scroll(rows)`: positive goes back into history, negative toward the live screen,
   clamped at both ends.
@@ -571,7 +745,7 @@ scroll back through.
 - While scrolled back, new output leaves the view where it is (`scroll_offset` grows by the
   lines added below it).
 - `screen_text()` and `cursor` describe what is shown. `cursor` is None while the cursor is
-  not in view.
+  scrolled out of view.
 - The alternate screen (used by full-screen programs) has no history: `scroll()` does nothing
   there, and does not raise.
 
@@ -639,7 +813,7 @@ call. `term.clear_selection()` removes the selection.
 **Copying.** The engine never writes the system clipboard. Copy the text yourself in
 `on_select`.
 
-**A drag released outside the Grid does not finish.** The Grid only receives mouse events
+**A drag released outside the Grid does not finish** (#590). The Grid only receives mouse events
 over itself. If the player releases the button outside the Grid, the release never reaches
 `mouse()`: `on_select` is not called and the layer is still in the middle of the drag
 (`selected_text()` returns the partial selection). There is no scene-wide mouse callback to
@@ -662,7 +836,8 @@ draws text in one of two ways:
 | Afterwards | the cursor is after the text | the cursor and everything else are as they were |
 
 Colours (`fg`, `bg`) are a `Color`, an `(r, g, b)` tuple, a colour name such as `"green"`, or a
-palette index 0 to 255. Attributes apply to that text only. Text may hold newlines and tabs;
+palette index 0 to 255, or a `"#rrggbb"` string. A tuple or `Color` with an alpha other than
+255 raises `ValueError`. Attributes apply to that text only. Text may hold newlines and tabs;
 any other control character raises `ValueError` (send raw sequences with `write()`).
 
 The other drawing calls:
@@ -675,9 +850,13 @@ The other drawing calls:
 | `term.set(pos, index)`, `term[x, y] = index` | prints the glyph of a tile at a cell |
 | `term.fill(index)`, `term.fill_rect(pos, size, index)` | prints a glyph over the layer or a rectangle |
 
+`move()`, `clear_line(y)` and `at()` raise `IndexError` for a cell outside the layer.
+
 `set`, `fill`, `fill_rect` and `layer[x, y] =` take **tile indices of the atlas**, not
-characters: `term.texture.index("#")`. Unlike on a `TileLayer`, `-1` raises `ValueError`: a
-terminal cell can only show a glyph.
+characters: `term.texture.index("#")`. A terminal cell can only show a glyph: unlike on a
+`TileLayer`, `-1` raises `ValueError`, and so do the white tile (1) and an index past the
+atlas. The box tile (0) is accepted. `index()` returns 0 for a character the atlas lacks, so
+a missing character draws the box tile whether you use `set()` or `print()`.
 
 <!-- snippet: 514_terminal_hud region=hud -->
 ```python
@@ -715,7 +894,7 @@ output, or put it on a second layer or a `Frame` over the Grid.
 row0 = term.screen_text().split("\n")[0]       # the text of the top row
 tile = term.at(39, 0)                           # the tile a cell shows
 codepoint, bold, italic = term.texture.glyph(tile)
-cursor = term.cursor                            # (x, y), or None when scrolled back
+cursor = term.cursor                            # (x, y); None while scrolled out of view
 ```
 <!-- /snippet -->
 
@@ -723,11 +902,11 @@ cursor = term.cursor                            # (x, y), or None when scrolled 
 |---|---|
 | `screen_text()` | the text shown, one line per row, trailing blanks removed |
 | `at(pos)`, `term[x, y]` | the tile index a cell shows; -1 for no text; the right half of a wide glyph is index + 1 |
-| `cursor` | `(x, y)`, or None when scrolled back |
+| `cursor` | `(x, y)`, or None while the cursor is scrolled out of view. Still a position while the program hides the cursor (`cursor_visible` False). |
 | `cursor_style` | `'block'`, `'bar'`, `'underline'` or `'block_hollow'`, as the program asked |
 | `cursor_visible` | whether the program shows the cursor |
 | `title` | the window title the program set (OSC 0 / OSC 2) |
-| `edit()` | a context manager giving a read-only `(rows, cols)` int32 view of the tile indices; asking it for a writable buffer raises `BufferError` |
+| `edit()` | a context manager giving a read-only `(rows, cols)` int32 view of the tile indices; writing through it fails (`TypeError` from a memoryview, `BufferError` from a consumer that asks for a writable buffer) |
 
 ---
 
@@ -806,20 +985,28 @@ to time rendering.
 
 - **No text shaping.** A cell draws its base character. Combining marks, emoji ZWJ sequences
   and other grapheme clusters are kept by the emulator (`screen_text()` returns `e` followed by
-  U+0301 intact) but are not composed on screen. There are no ligatures.
+  U+0301 intact) but are not composed on screen. There are no ligatures (#589).
 - **No colour glyphs and no images.** `from_font` rejects colour bitmap glyphs, so colour
   emoji fonts do not work. The Kitty graphics protocol is off and sixel is not offered. A
   character the atlas lacks draws the box tile.
+- **The bundled font lacks part of code page 437** (#600): 42 characters, among them the card
+  suits, the smiley faces and the triangles (section 3).
 - **Selection:** no autoscroll while dragging, no word or line selection.
-- **A selection drag released outside the Grid never completes** (section 9): `on_select` is
-  not called and the drag stays open.
-- **No clipboard.** The engine neither reads nor writes the system clipboard: `paste()` needs a
+- **A selection drag released outside the Grid never completes** (#590, section 9):
+  `on_select` is not called and the drag stays open.
+- **No clipboard** (#592). The engine neither reads nor writes the system clipboard: `paste()` needs a
   string from your code, and copying is your code in `on_select`.
-- **No window-focus callback.** Nothing tells you when the window gains or loses focus, so
+- **No window-focus callback** (#591). Nothing tells you when the window gains or loses focus, so
   programs that ask for focus reports (mode 1004) get them only if your code calls `focus()`.
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
   size, call your own resize code (section 4).
-- **`scrollback` is approximate.** You cannot bound history to an exact number of lines.
+- **Changing the font takes two assignments** (#594): `term.texture` and `grid.texture`
+  (section 4).
+- **`codepoints` items are checked one by one** (#593): a multi-character str inside the list
+  raises `ValueError` instead of being taken as its characters (section 3).
+- **`scrollback` is approximate, and can hold fewer rows than asked** (#599). History is
+  trimmed a page at a time: the default 1000 can hold as few as about 430 rows at 80 columns
+  (section 8). You cannot bound history to an exact number of lines.
 
 ---
 
@@ -839,7 +1026,7 @@ from a WebSocket that your page supplies.
 
 ## 16. API at a glance
 
-Full signatures and docstrings are in the generated API reference.
+Full signatures and docstrings are in the generated [API reference](API_REFERENCE_DYNAMIC.md).
 
 | Topic | `TerminalLayer` members |
 |---|---|
@@ -867,5 +1054,11 @@ The terminal system was built in these issues: #550 (TerminalLayer), #564 (keybo
 #565 (protocol items), #567 (the program's saved cursor), #570 (texture flushes size reports),
 #571 (size queries), #572 (input needs `on_output`), #573 (`scroll_on_input`), #574 (mode
 properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), #578
-(`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic), #589
-(text shaping, not done).
+(`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic),
+#595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
+accepts the box tile), #598 (no unreachable key error).
+
+Open: #589 (text shaping), #590 (drag released outside the Grid), #591 (window-focus
+callback), #592 (clipboard), #593 (multi-character strs in `codepoints`), #594 (font change
+takes two assignments), #599 (scrollback below the number asked for), #600 (code page 437 in
+the bundled font).
