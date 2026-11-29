@@ -1055,14 +1055,35 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
                                    unsigned mods, bool reporting) {
     const bool wheel = button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN;
     const bool left = button == GHOSTTY_MOUSE_BUTTON_LEFT;
-    auto ref_at = [&](GhosttyGridRef& ref) {
+    auto ref_at = [&](GhosttyGridRef& ref, float x, float y) {
         GhosttyPoint pt{};
         pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
-        pt.value.coordinate.x = static_cast<uint16_t>(std::clamp(static_cast<int>(px / cw), 0, grid_x - 1));
-        pt.value.coordinate.y = static_cast<uint32_t>(std::clamp(static_cast<int>(py / ch), 0, grid_y - 1));
+        pt.value.coordinate.x = static_cast<uint16_t>(std::clamp(static_cast<int>(x / cw), 0, grid_x - 1));
+        pt.value.coordinate.y = static_cast<uint32_t>(std::clamp(static_cast<int>(y / ch), 0, grid_y - 1));
         ck(ghostty_terminal_grid_ref(term_, pt, &ref), "ghostty_terminal_grid_ref");
     };
     const GhosttySurfacePosition pos{px, py};
+    const uint64_t releases = McRFPy_API::game ? McRFPy_API::game->leftReleaseCount() : 0;
+    // Ends the drag as a left release at (x, y) does; on_select's text is read now, before a
+    // press that follows can clear it.
+    auto end_drag = [&](float x, float y) {
+        if (!drag_abandoned_) {
+            GhosttyGridRef ref{};
+            ref_at(ref, x, y);
+            ck(ghostty_selection_gesture_event_set(gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
+               "ghostty_selection_gesture_event_set(REF)");
+            const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_release_, nullptr);
+            if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_selection_gesture_event(RELEASE)");
+        }
+        GhosttySelection sel{};
+        const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+        if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
+        const bool done = !drag_abandoned_ && gesture_selected_ && r == GHOSTTY_SUCCESS;
+        selecting_ = false;
+        gesture_selected_ = false;
+        drag_abandoned_ = false;
+        select_completed = done && selectedText(select_completed_text);
+    };
 
     if (selecting_) {
         // The program switched screens mid-drag: the gesture's anchor is on the other screen, so
@@ -1072,10 +1093,20 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
             drag_abandoned_ = true;
             gesture_selected_ = false;
         }
-        if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+        // #590: the release was lost (made outside the Grid, so never delivered to mouse()), and
+        // this event proves it happened: plain motion after the engine saw a left release, or a
+        // new left press. The drag ends where the layer last saw it, as a release there would
+        // have; the event is then handled as it would be with no drag. (Plain motion alone
+        // proves nothing: it is how a drag's motion arrives from grid.on_move.)
+        const bool released_elsewhere = action == GHOSTTY_MOUSE_ACTION_MOTION && button <= 0 && releases != drag_releases_;
+        if (released_elsewhere || (left && action == GHOSTTY_MOUSE_ACTION_PRESS)) {
+            end_drag(drag_px_, drag_py_);
+        } else if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+            drag_px_ = px;
+            drag_py_ = py;
             if (drag_abandoned_) return true;
             GhosttyGridRef ref{};
-            ref_at(ref);
+            ref_at(ref, px, py);
             GhosttySelectionGestureGeometry geom{static_cast<uint32_t>(grid_x), cw, 0, ch * static_cast<uint32_t>(grid_y)};
             ck(ghostty_selection_gesture_event_set(gesture_drag_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
                "ghostty_selection_gesture_event_set(REF)");
@@ -1095,30 +1126,9 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
                 ck(r, "ghostty_selection_gesture_event(DRAG)");
             }
             return true;
-        }
-        if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
-            if (!drag_abandoned_) {
-                GhosttyGridRef ref{};
-                ref_at(ref);
-                ck(ghostty_selection_gesture_event_set(gesture_release_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
-                   "ghostty_selection_gesture_event_set(REF)");
-                const GhosttyResult r = ghostty_selection_gesture_event(gesture_, term_, gesture_release_, nullptr);
-                if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_selection_gesture_event(RELEASE)");
-            }
-            GhosttySelection sel{};
-            const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
-            if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
-            select_completed = !drag_abandoned_ && gesture_selected_ && r == GHOSTTY_SUCCESS;
-            selecting_ = false;
-            gesture_selected_ = false;
-            drag_abandoned_ = false;
+        } else if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
+            end_drag(px, py);
             return true;
-        }
-        if (left && action == GHOSTTY_MOUSE_ACTION_PRESS) {
-            // Its release was lost (the pointer left the window): this press is decided afresh.
-            selecting_ = false;
-            gesture_selected_ = false;
-            drag_abandoned_ = false;
         }
         // Other buttons go their usual way (and a press of one clears the selection, below).
     }
@@ -1131,7 +1141,7 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     swallowed_buttons_ &= ~(1u << button);
     mouse_buttons_down_ &= ~(1u << button);
     GhosttyGridRef ref{};
-    ref_at(ref);
+    ref_at(ref, px, py);
     ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref),
        "ghostty_selection_gesture_event_set(REF)");
     ck(ghostty_selection_gesture_event_set(gesture_press_, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos),
@@ -1148,6 +1158,9 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     selecting_ = true;
     selecting_alt_ = altScreen();
     drag_abandoned_ = false;
+    drag_px_ = px;
+    drag_py_ = py;
+    drag_releases_ = releases;
     return true;
 }
 
@@ -2312,27 +2325,18 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         raise_from(e);
         return nullptr;
     }
-    const bool completed = std::exchange(L->select_completed, false);   // taken even if flush fails
+    // Taken even if flush fails. The text was read when the drag completed: a press that ended a
+    // drag whose release was lost (#590) has cleared the selection since.
+    const bool completed = std::exchange(L->select_completed, false);
+    const std::string text = std::exchange(L->select_completed_text, std::string());
     if (!flush(L)) return nullptr;
     // A completed selection (#577): on_select gets its text, after the event was handled.
-    if (completed) {
-        if (L->on_select) {
-            std::string text;
-            bool has = false;
-            try {
-                has = L->selectedText(text);
-            } catch (const std::exception& e) {
-                raise_from(e);
-                return nullptr;
-            }
-            if (has) {
-                mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
-                mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
-                if (!arg) return nullptr;
-                mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
-                if (!r) return nullptr;
-            }
-        }
+    if (completed && L->on_select) {
+        mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
+        mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
+        if (!arg) return nullptr;
+        mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
+        if (!r) return nullptr;
     }
     Py_RETURN_NONE;
 }
@@ -3281,7 +3285,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("mods", "As for key()")
          MCRF_RAISES("RuntimeError", "on_output is None (checked after the arguments, whatever the event)")
          MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite), state is REPEATED, or state is PRESSED or RELEASED with button None")
-         MCRF_NOTE("Motion is reported only in the modes that report it: 1002 while a button is held, 1003 always; 1000 and X10 (9) report presses and releases only. A release outside the layer is never seen if the caller does not deliver it, and the button then stays held for later motion (#590).")
+         MCRF_NOTE("Motion is reported only in the modes that report it: 1002 while a button is held, 1003 always; 1000 and X10 (9) report presses and releases only. A release outside the layer is never seen if the caller does not deliver it. A selection drag whose release was lost (#590: released outside the Grid) ends at the drag's last position when plain motion arrives after the engine saw a left release, or at the next left press; any other button stays held for later motion.")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"paste", (PyCFunction)TL_paste, METH_VARARGS | METH_KEYWORDS,
@@ -3453,7 +3457,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
      MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
     {"on_select", TL_get_on_select, TL_set_on_select,
-     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something. Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
+     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the motion or press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px)."), NULL},
     {"title", TL_get_title, NULL,
@@ -3563,7 +3567,9 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "a drag past the edge stops at the edge (no autoscroll); no double/triple-click word or line\n"
         "selection. Selected cells are drawn with foreground and background swapped. selected_text() reads\n"
         "it (None when there is none), on_select is called with it when the drag ends, clear_selection()\n"
-        "removes it. It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
+        "removes it. A drag released outside the Grid (the release never reaches mouse()) ends where the\n"
+        "layer last saw it, as a release there would have, once the pointer comes back with the button up\n"
+        "or at the next left press (#590; mouse capture is the full fix). It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
         "it (it moves into history with its rows and reflows with them; it is gone once its rows are\n"
         "pruned from the scrollback, though with scrollback=0 the emulator leaves it on whatever scrolls\n"
         "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"

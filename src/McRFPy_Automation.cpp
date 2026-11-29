@@ -173,6 +173,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
             break;
     }
 
+    engine->noteMouseRelease(event);   // #590
     engine->processEvent(event);
 }
 
