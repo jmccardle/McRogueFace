@@ -313,11 +313,17 @@ elseif(MCRF_CROSS_WINDOWS)
         python${MCRF_PYTHON_NODOT}
         ${OPENGL_LIBRARIES})
 
-    # #478: Caption metrics read the font with FreeType (SFML 2.6 has no ascent getter).
-    # Link the static FreeType SFML's Windows build ships, with the headers of the same
-    # SFML source tree (modules/SFML, a submodule).
-    list(APPEND LINK_LIBS freetype)
-    include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/modules/SFML/extlibs/headers/freetype2)
+    # #478: Caption metrics and Texture.from_font read the font with FreeType. Link the
+    # static FreeType tools/build_deps_windows.sh builds from modules/freetype, the one
+    # sfml-graphics-2.dll is linked with too (#566: not SFML's extlibs/ 2.5.5). By full
+    # path, so that no other libfreetype.a on a link directory can be picked up.
+    set(MCRF_WIN_FREETYPE_DIR "${CMAKE_SOURCE_DIR}/__lib_windows/freetype")
+    if(NOT EXISTS "${MCRF_WIN_FREETYPE_DIR}/lib/libfreetype.a")
+        message(FATAL_ERROR "FreeType for Windows is not built (${MCRF_WIN_FREETYPE_DIR}). "
+            "Run tools/build_deps_windows.sh (`make deps-windows`), then configure again.")
+    endif()
+    list(APPEND LINK_LIBS "${MCRF_WIN_FREETYPE_DIR}/lib/libfreetype.a")
+    include_directories(SYSTEM "${MCRF_WIN_FREETYPE_DIR}/include/freetype2")
 
     # Add Windows system libraries needed by SFML and MinGW
     list(APPEND LINK_LIBS

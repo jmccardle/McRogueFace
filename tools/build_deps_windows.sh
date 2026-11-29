@@ -4,26 +4,32 @@
 # in __lib_windows/, where CMake expects them for `make windows`.
 #
 # Usage:
-#   tools/build_deps_windows.sh          # CPython + SFML + libtcod -> __lib_windows/
+#   tools/build_deps_windows.sh          # CPython + FreeType + SFML + libtcod -> __lib_windows/
 #   tools/build_deps_windows.sh --clean  # rebuild everything from scratch
 #
 # Output layout (CMakeLists.txt, MCRF_CROSS_WINDOWS):
 #   __lib_windows/python3XX.dll, *.pyd, ...   python.org's embeddable CPython, checksum
 #                                             pinned, from tools/fetch_windows_python.sh
+#   __lib_windows/freetype/{include,lib}      FreeType, STATIC, built from modules/freetype (the
+#                                             release Debian 13 ships, so text rasterises as on
+#                                             Linux, #566); linked into sfml-graphics-2.dll and
+#                                             into the engine (Caption metrics, Texture.from_font)
 #   __lib_windows/sfml/{include,lib,bin}      SFML 2.6 shared, built from modules/SFML
 #                                             (its static codec libs and openal32.dll are
-#                                             the upstream extlibs/ the submodule carries)
+#                                             the upstream extlibs/ the submodule carries; its
+#                                             FreeType 2.5.5 is not used or staged)
 #   __lib_windows/libtcod/{include,lib,bin}   libtcod.dll, self-contained: utf8proc, lodepng
 #                                             and stb are compiled in, no SDL (zlib is libz.dll)
 #   __lib_windows/ghostty-vt/{include,lib}    libghostty-vt, STATIC (ghostty-vt-static.lib), cross-built
 #                                             with Zig by tools/build_libghostty.sh
-#   build-windows-deps/{sfml,libtcod}/        the build trees (gitignored; submodules stay clean)
+#   build-windows-deps/{freetype,sfml,libtcod}/  the build trees (gitignored; submodules
+#                                             stay clean)
 #
-# A component is rebuilt when what it was built from changed: SFML and libtcod record the
-# submodule commit and a hash of this script and the toolchain file in __lib_windows/.stamps/;
-# CPython is compared with modules/cpython's patchlevel.h through the staged
-# build-details.json. A mismatch rebuilds. Every run, built or not, then validates what is
-# staged and fails on a problem. --clean forces a rebuild.
+# A component is rebuilt when what it was built from changed: FreeType, SFML and libtcod
+# record the submodule commit (SFML also FreeType's) and a hash of this script and the
+# toolchain file in __lib_windows/.stamps/; CPython is compared with modules/cpython's
+# patchlevel.h through the staged build-details.json. A mismatch rebuilds. Every run, built
+# or not, then validates what is staged and fails on a problem. --clean forces a rebuild.
 #
 # Requires the MinGW-w64 posix toolchain (g++-mingw-w64-x86-64-posix), cmake, git, curl,
 # unzip, python3.
@@ -42,7 +48,7 @@ CLEAN=0
 for arg in "$@"; do
     case "$arg" in
         --clean) CLEAN=1 ;;
-        --help|-h) sed -n '2,27p' "$0"; exit 0 ;;
+        --help|-h) sed -n '2,35p' "$0"; exit 0 ;;
         *) echo "Unknown argument: $arg" >&2; exit 1 ;;
     esac
 done
@@ -61,14 +67,14 @@ cd "$ROOT"
 # --- Submodules and deps/ links ---------------------------------------------
 # Only what the Windows build uses: libtcod's nested vcpkg and docs theme are never built.
 log "Submodules"
-git submodule update --init --depth 1 modules/SFML modules/libtcod-headless modules/cpython modules/ghostty
+git submodule update --init --depth 1 modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty
 (cd modules/libtcod-headless && git submodule update --init --depth 1 src/vendor/utf8proc src/vendor/zlib)
 # CMake reads the Windows pyconfig.h through deps/cpython; build_deps.sh makes the same link.
 mkdir -p deps "$STAMPS"
 ln -sfn ../modules/cpython deps/cpython
 
 submodule_head() { (cd "$1" && git rev-parse HEAD); }
-# A recipe change (this script, the toolchain) invalidates SFML and libtcod like a new commit.
+# A recipe change (this script, the toolchain) invalidates FreeType, SFML and libtcod like a new commit.
 RECIPE="$(cat "$0" "$TOOLCHAIN" | sha256sum | cut -c1-16)"
 # stamp_matches NAME VALUE: the stamp recorded when NAME was last built equals VALUE.
 stamp_matches() { [ -f "$STAMPS/$1" ] && [ "$(cat "$STAMPS/$1")" = "$2" ]; }
@@ -93,15 +99,54 @@ else
     log "CPython $PY_WANT already staged"
 fi
 
+# --- FreeType ---------------------------------------------------------------
+# SFML's extlibs/ carry FreeType 2.5.5 (2014), whose hinting rasterises the same font at the
+# same size differently from the FreeType Linux links, and which predates years of security
+# fixes for a parser of untrusted font files (#566). modules/freetype is pinned to the release
+# of the Linux build host (Debian 13: 2.13.3); FREETYPE_VERSION is what this script requires
+# the submodule to be, so moving one without the other is an error.
+# Static, and without the optional zlib/bzip2/png/brotli/harfbuzz backends: none is shipped
+# for Windows, and FreeType then uses its own internal zlib. HarfBuzz only refines the
+# autohinter's glyph coverage for complex scripts.
+FREETYPE_VERSION=2.13.3
+ft_header_version() {
+    sed -n 's/^#define FREETYPE_\(MAJOR\|MINOR\|PATCH\)[[:space:]]*\([0-9]*\).*/\2/p' "$1" | paste -sd.
+}
+FT_SRC_VERSION="$(ft_header_version modules/freetype/include/freetype/freetype.h)"
+[ "$FT_SRC_VERSION" = "$FREETYPE_VERSION" ] \
+    || die "modules/freetype is FreeType '$FT_SRC_VERSION', this script pins $FREETYPE_VERSION"
+FT_STAMP="$(submodule_head modules/freetype) $RECIPE"
+if [ "$CLEAN" -eq 1 ] || ! stamp_matches freetype "$FT_STAMP"; then
+    log "FreeType $FREETYPE_VERSION"
+    B="$BUILD/freetype"
+    rm -rf "$B" "$DEST/freetype" "$STAMPS/freetype"
+    cmake -S modules/freetype -B "$B" -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
+        -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON \
+        -DCMAKE_INSTALL_PREFIX="$DEST/freetype" > /dev/null
+    cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -40 "$B/build.log"; exit 1; }
+    cmake --install "$B" > /dev/null
+    echo "$FT_STAMP" > "$STAMPS/freetype"
+else
+    log "FreeType $FREETYPE_VERSION already staged"
+fi
+FT_LIB="$DEST/freetype/lib/libfreetype.a"
+FT_INC="$DEST/freetype/include/freetype2"
+[ -e "$FT_LIB" ] || die "$FT_LIB missing"
+[ "$(ft_header_version "$FT_INC/freetype/freetype.h")" = "$FREETYPE_VERSION" ] \
+    || die "staged FreeType headers are not $FREETYPE_VERSION"
+
 # --- SFML -------------------------------------------------------------------
-SFML_STAMP="$(submodule_head modules/SFML) $RECIPE"
+SFML_STAMP="$(submodule_head modules/SFML) $(submodule_head modules/freetype) $RECIPE"
 if [ "$CLEAN" -eq 1 ] || ! stamp_matches sfml "$SFML_STAMP"; then
     log "SFML"
     B="$BUILD/sfml"
     rm -rf "$B" "$DEST/sfml" "$STAMPS/sfml"
     mkdir -p "$B"
     # The engine's toolchain restricts find_* to the MinGW sysroot, so SFML's bundled
-    # OpenAL/FLAC/Vorbis/FreeType (extlibs/) would not be found: add them as a root.
+    # OpenAL/FLAC/Vorbis (extlibs/) would not be found: add them as a root. FreeType is the
+    # one staged above, named explicitly so that the extlibs/ copy cannot be found instead.
     # FindOpenAL looks for "OpenAL32", the bundled file is libopenal32.a, and the case
     # matters on Linux: that one is named explicitly below.
     cat > "$B/toolchain.cmake" <<TOOLCHAIN_EOF
@@ -112,10 +157,17 @@ TOOLCHAIN_EOF
     cmake -S modules/SFML -B "$B" -DCMAKE_TOOLCHAIN_FILE="$B/toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DSFML_BUILD_NETWORK=OFF \
         -DOPENAL_LIBRARY="$ROOT/modules/SFML/extlibs/libs-mingw/x64/libopenal32.a" \
+        -DFREETYPE_LIBRARY="$FT_LIB" -DFREETYPE_INCLUDE_DIR_ft2build="$FT_INC" \
+        -DFREETYPE_INCLUDE_DIR_freetype2="$FT_INC" \
         -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_DOC=OFF \
         -DCMAKE_INSTALL_PREFIX="$DEST/sfml" > /dev/null
     cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -40 "$B/build.log"; exit 1; }
+    grep -qx "FREETYPE_LIBRARY:FILEPATH=$FT_LIB" "$B/CMakeCache.txt" \
+        || die "SFML did not take the staged FreeType: $(grep '^FREETYPE_LIBRARY' "$B/CMakeCache.txt")"
     cmake --install "$B" > /dev/null
+    # SFML installs every extlibs/libs-mingw archive, its FreeType 2.5.5 among them; nothing
+    # may link that one.
+    rm -f "$DEST/sfml/lib/libfreetype.a"
     echo "$SFML_STAMP" > "$STAMPS/sfml"
 else
     log "SFML already staged"
@@ -123,7 +175,7 @@ fi
 for f in sfml-system-2 sfml-window-2 sfml-graphics-2 sfml-audio-2 openal32; do
     [ -e "$DEST/sfml/bin/$f.dll" ] || die "$DEST/sfml/bin/$f.dll missing"
 done
-[ -e "$DEST/sfml/lib/libfreetype.a" ] || die "SFML did not stage libfreetype.a"
+[ ! -e "$DEST/sfml/lib/libfreetype.a" ] || die "stale SFML extlibs libfreetype.a in $DEST/sfml/lib"
 [ -e "$DEST/sfml/include/SFML/Graphics.hpp" ] || die "SFML headers not staged"
 
 # --- libtcod-headless -------------------------------------------------------
