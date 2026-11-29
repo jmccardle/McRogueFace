@@ -252,7 +252,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     runtime.restart();
 }
 
-void GameEngine::executeStartupScripts()
+bool GameEngine::executeStartupScripts()
 {
     // Execute any --exec scripts in order
     // This is called ONCE from main.cpp after the final engine is set up
@@ -264,10 +264,13 @@ void GameEngine::executeStartupScripts()
 
         for (const auto& exec_script : config.exec_scripts) {
             std::cout << "Executing script: " << exec_script << std::endl;
-            McRFPy_API::executeScript(exec_script.string());
+            // A script that cannot be loaded ends the run (#580): carrying on without it
+            // ran the game (or the headless sys.exit() check) for a script that never ran.
+            if (!McRFPy_API::executeScript(exec_script.string())) return false;
         }
         std::cout << "All --exec scripts completed" << std::endl;
     }
+    return true;
 }
 
 void GameEngine::releasePythonReferences()
@@ -884,6 +887,20 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
         key_mods.ctrl = event.key.control;
         key_mods.alt = event.key.alt;
         key_mods.system = event.key.system;
+        // #511: X11 (through SFML) reports the modifier state from BEFORE the event, so a
+        // modifier key's own event carried its bit inverted (press -> False, release ->
+        // True); automation and SDL2 report the state after it. For a modifier key's own
+        // event that one modifier comes from the held keys instead, on every backend: its
+        // press counts, its release does not, and the other side (LShift/RShift) still does.
+        using K = sf::Keyboard;
+        auto held = [this](K::Key a, K::Key b) { return keys_held[a] || keys_held[b]; };
+        switch (event.key.code) {
+            case K::LShift:   case K::RShift:   key_mods.shift  = held(K::LShift, K::RShift); break;
+            case K::LControl: case K::RControl: key_mods.ctrl   = held(K::LControl, K::RControl); break;
+            case K::LAlt:     case K::RAlt:     key_mods.alt    = held(K::LAlt, K::RAlt); break;
+            case K::LSystem:  case K::RSystem:  key_mods.system = held(K::LSystem, K::RSystem); break;
+            default: break;
+        }
     } else if (event.type == sf::Event::LostFocus) {
         key_mods = KeyModifiers{};
         keys_held.reset();

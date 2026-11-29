@@ -75,7 +75,15 @@ public:
     
 
     // main_script: this is the program (game.py), so its directory becomes sys.path[0] (#452).
-    static void executeScript(std::string, bool main_script = false);
+    // False if the script could not be loaded (loadScriptFile has printed why); a script
+    // that ran and raised still returns true (its error is printed by runScriptSource).
+    static bool executeScript(std::string, bool main_script = false);
+    // Reads the script to run, as `python3 <path>` would (#580): a file, or a directory's
+    // __main__.py. On success `path` names the file read and `from_directory` says it came
+    // from a directory (whose directory then belongs at sys.path[0]). On failure prints
+    // the error to stderr in CPython's wording ("can't open file ...", "can't find
+    // '__main__' module in ...") and returns false. Never throws.
+    static bool loadScriptFile(std::string& path, std::string& source, bool& from_directory);
     // Puts the main script's directory at sys.path[0], in place of <exe dir>/scripts, the
     // way `python dir/script.py` does (#452). Returns -1 with an exception set on failure.
     static int setMainScriptDir(const std::string& script_path);

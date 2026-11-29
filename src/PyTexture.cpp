@@ -623,7 +623,7 @@ PyMethodDef PyTexture::methods[] = {
          MCRF_ARG("font", "The Font to rasterise")
          MCRF_ARG("size", "Pixel size, 1 to 2048 (a Caption's font_size)")
          MCRF_ARG("codepoints", "A str (each character), or an iterable of ints, 1-char strs and inclusive (first, last) pairs")
-         MCRF_ARG("cell", "(width, height) of one tile; default is the font's line height by the widest advance among the codepoints")
+         MCRF_ARG("cell", "(width, height) of one tile; default is the font's ascent + descent by the ceiling of the widest advance among the codepoints, so no glyph between ascender and descender is clipped; box-drawing and block elements (U+2500-U+259F) are stretched to the cell so they tile")
          MCRF_ARG("bold", "Font for the bold face; its glyphs for the same codepoints go in the same atlas")
          MCRF_ARG("italic", "Font for the italic face")
          MCRF_RETURNS("Texture: sprite_width/height is the cell; use index() to map codepoints to tiles")

@@ -131,8 +131,9 @@ test("tile 0, white tile, then the glyphs", tex.sprite_count >= n_default + 2,
      f"sprite_count {tex.sprite_count}")
 test("nothing missing from JetBrains Mono's defaults", tex.missing == [], f"{tex.missing}")
 fm = FONT.metrics(SIZE)
-test("default cell height is the line height", tex.sprite_height == -(-int(fm[2] * 64) // 64) or
-     abs(tex.sprite_height - fm[2]) < 1.0, f"{tex.sprite_height} vs {fm}")
+# #578: ascent + descent, not the line height (FreeType rounds that separately; it can be shorter)
+test("default cell height is ascent + descent", tex.sprite_height == -(-fm[0] // 1) + -(-fm[1] // 1),
+     f"{tex.sprite_height} vs {fm}")
 test("monospace: cell width is the advance", 8 <= tex.sprite_width <= 12, f"{tex.sprite_width}")
 test("variants are regular only", tex.variants == ("regular",), f"{tex.variants}")
 test("space is the first glyph tile", tex.index(" ") == 2, f"{tex.index(' ')}")
@@ -202,7 +203,7 @@ for label, kw, sz in (("size 6", {}, 6), ("cell (10, 10) at size 16", {"cell": (
         test(f"{label}: {nm} {pos}+{th} inside a {ts.sprite_height} px cell",
              pos >= 0 and 1 <= th <= ts.sprite_height and pos + th <= ts.sprite_height)
 ts6 = mcrfpy.Texture.from_font(FONT, 6, codepoints="A")
-test("size 6 gives the small cell the review reported", (ts6.sprite_width, ts6.sprite_height) == (4, 7), f"{ts6.sprite_width}x{ts6.sprite_height}")
+test("size 6 gives a small cell (ascent + descent tall, #578)", (ts6.sprite_width, ts6.sprite_height) == (4, 8), f"{ts6.sprite_width}x{ts6.sprite_height}")
 test("ascent stays the font's even when the cell is shorter",
      mcrfpy.Texture.from_font(FONT, 16, codepoints="A", cell=(10, 3)).ascent > 3)
 
@@ -254,7 +255,9 @@ test("bold+italic walks bold, italic, regular", tim.index("A", bold=True, italic
 
 # A cell too small for the glyphs: clipped is regular face only, variant_clipped the others.
 tvc = mcrfpy.Texture.from_font(FONT, SIZE, codepoints="AW", cell=(9, 16), bold=BOLD)
-test("regular clipping is reported for the wide letter only", tvc.clipped == [0x57], f"{tvc.clipped}")
+# (Regular W overhangs a 9 px cell by antialiasing fringe only, which is not clipping (#578);
+# regular clipping proper is checked in the 8 px cell below.)
+test("the regular A fits a 9 px cell: not in clipped", 0x41 not in tvc.clipped, f"{tvc.clipped}")
 test("the wide bold W overflows a 9 px cell, reported in variant_clipped (not clipped)",
      (0x57, True, False) in tvc.variant_clipped and all(c[1] for c in tvc.variant_clipped), f"{tvc.variant_clipped}")
 # Whether bold A fits 9 px depends on the FreeType that rasterises it: 2.13 (Linux, v40 hinting)

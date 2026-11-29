@@ -245,6 +245,22 @@ void TerminalLayer::createTerminal(int cols, int rows) {
 }
 
 void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
+    try {
+        resizeTerminal(new_grid_x, new_grid_y);
+    } catch (const std::exception& e) {
+        // resize() is reached from grid setters that cannot fail, so this is reported like a
+        // failing engine callback; the layer then reports the size mismatch when drawn.
+        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
+        mcrf::print_callback_exception();
+        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+    }
+    // A resize can produce output (an in-band size report, mode 2048). No Python caller
+    // gets it from here, so it is delivered the way an engine callback is (last: the
+    // callback may drop the last reference to this layer).
+    if (!pending_output.empty()) TerminalLayerAPI::flush_from_engine(shared_from_this());
+}
+
+void TerminalLayer::resizeTerminal(int new_grid_x, int new_grid_y) {
     TileLayer::resize(new_grid_x, new_grid_y);
     // Reflow moves content, so nothing is kept: the next sync repaints every cell.
     std::fill(tiles.begin(), tiles.end(), -1);
@@ -271,21 +287,15 @@ void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
             term_rows_ = new_grid_y;
         }
     }
-    } catch (const std::exception& e) {
-        // resize() is reached from grid setters that cannot fail, so this is reported like a
-        // failing engine callback; the layer then reports the size mismatch when drawn.
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+    } catch (...) {
+        updateBlinkRegistration();
+        notifyGrid();
+        throw;
     }
     // A size of 0 keeps the emulator (and its contents) at its last size; nothing is shown
     // and write() raises until the layer has a size again.
     updateBlinkRegistration();
     notifyGrid();
-    // A resize can produce output (an in-band size report, mode 2048). No Python caller
-    // gets it from here, so it is delivered the way an engine callback is (last: the
-    // callback may drop the last reference to this layer).
-    if (!pending_output.empty()) TerminalLayerAPI::flush_from_engine(shared_from_this());
 }
 
 void TerminalLayer::textureChanged() {
@@ -2439,6 +2449,33 @@ static int TL_set_texture(PyObject* self, PyObject* value, void*) {
     return 0;
 }
 
+// #576: resize a detached layer. An attached layer always matches its grid, so it is refused.
+static PyObject* TL_resize(PyObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"cols", "rows", NULL};
+    int cols = 0, rows = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "ii", const_cast<char**>(kwlist), &cols, &rows)) return nullptr;
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    if (L->parent_grid) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "resize() needs a detached layer (it is attached to a Grid): detach it, resize, "
+                        "then attach it to a Grid of the new size");
+        return nullptr;
+    }
+    if (cols < 1 || rows < 1) {
+        PyErr_Format(PyExc_ValueError, "resize() takes positive cols and rows (got %d, %d)", cols, rows);
+        return nullptr;
+    }
+    if (cols > GRID_MAX || rows > GRID_MAX) {
+        PyErr_Format(PyExc_ValueError, "TerminalLayer dimensions cannot exceed %d (got %dx%d)", GRID_MAX, cols, rows);
+        return nullptr;
+    }
+    try { L->resizeTerminal(cols, rows); } catch (const std::exception& e) { raise_from(e); return nullptr; }
+    // The mode-2048 size report goes to on_output now, and its exception to this caller.
+    if (!flush(L)) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // ---- type ----------------------------------------------------------------------------
 
 static int TL_init(PyObject* self, PyObject* args, PyObject* kwds) {
@@ -2672,6 +2709,17 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("rows", "Rows to scroll")
          MCRF_NOTE("While scrolled back, new output leaves the viewport where it is; scroll_offset = 0 returns to the live screen.")
          MCRF_NOTE("On the alternate screen (alt_screen) there is no history and this does nothing; it does not raise.")
+     )},
+    {"resize", (PyCFunction)TL_resize, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(TerminalLayer, resize,
+         MCRF_SIG("(cols: int, rows: int)", "None"),
+         MCRF_DESC("Resize a detached layer. The terminal reflows: the screen and the scrollback are kept (lines rewrap to the new width). A scrolled-back viewport keeps the line at its top, and scroll_offset changes to match. A layer with no size yet gets one, as with grid_size=."),
+         MCRF_ARGS_START
+         MCRF_ARG("cols", "Columns, 1 to 8192")
+         MCRF_ARG("rows", "Rows, 1 to 8192")
+         MCRF_RAISES("RuntimeError", "The layer is attached to a Grid: detach it, resize, then attach it to a Grid of the new size")
+         MCRF_RAISES("ValueError", "cols or rows is not positive, or above 8192")
+         MCRF_NOTE("A program that enabled the in-band size report (mode 2048) is sent the new size through on_output before this returns; an exception from on_output propagates.")
      )},
     {"at", (PyCFunction)TL_at, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, at,

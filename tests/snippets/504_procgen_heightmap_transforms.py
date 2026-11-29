@@ -52,17 +52,15 @@ def run_demo(runtime):
     # sparse_kernel returns a NEW HeightMap; base is left as it was
     sharpened = base.sparse_kernel(sharpen_kernel).clamp(0.0, 1.0)
 
-    # Panel 6: EDGE DETECTION: each cell minus the mean of its 8 neighbours (a Laplacian).
-    # sparse_kernel divides by the sum of the weights, so the classic zero-sum edge kernel
-    # (-1 x 8 around an 8) would divide by zero; take the neighbour mean and subtract it.
-    neighbour_mean = base.sparse_kernel({
-        (-1, -1): 1.0, (0, -1): 1.0, (1, -1): 1.0,
-        (-1,  0): 1.0,              (1,  0): 1.0,
-        (-1,  1): 1.0, (0,  1): 1.0, (1,  1): 1.0,
-    })
-    edges = mcrfpy.HeightMap((panel_w, panel_h), fill=0.0)
-    edges.copy_from(base)
-    edges.add(neighbour_mean.scale(-1.0)).normalize(0.0, 1.0)
+    # Panel 6: EDGE DETECTION (a Laplacian): 8 at the centre, -1 on the eight neighbours.
+    # The weights sum to zero, so they cannot be normalised: normalize=False applies them
+    # as given (sparse_kernel raises ValueError on a zero-sum kernel otherwise).
+    edge_kernel = {
+        (-1, -1): -1.0, (0, -1): -1.0, (1, -1): -1.0,
+        (-1,  0): -1.0, (0,  0):  8.0, (1,  0): -1.0,
+        (-1,  1): -1.0, (0,  1): -1.0, (1,  1): -1.0,
+    }
+    edges = base.sparse_kernel(edge_kernel, normalize=False).normalize(0.0, 1.0)
 
     # Apply to grid
     panels = [

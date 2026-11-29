@@ -57,6 +57,9 @@ public:
     void prepareRead() override;
 
     // ---- terminal ---------------------------------------------------------------------
+    // resize() without its error handling (#576): a libghostty failure throws, and output the
+    // resize produced (the mode-2048 size report) stays in pending_output for the caller.
+    void resizeTerminal(int cols, int rows);
     bool hasTerminal() const { return term_ != nullptr; }
     size_t scrollback() const { return scrollback_; }
     // Program output in. Requires hasTerminal(). Replies collect in pending_output. Layer

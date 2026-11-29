@@ -741,8 +741,8 @@ submodule automation
   meth rain_erosion :: rain_erosion(drops: int, erosion: float = 0.1, sedimentation: float = 0.05, seed: int = None) -> HeightMap
   meth scale :: scale(factor: float, *, pos=None, size=None) -> HeightMap
   meth smooth :: smooth(iterations: int = 1) -> HeightMap
-  meth sparse_kernel :: sparse_kernel(weights: dict[tuple[int, int], float]) -> HeightMap
-  meth sparse_kernel_from :: sparse_kernel_from(source: HeightMap, weights: dict[tuple[int, int], float]) -> None
+  meth sparse_kernel :: sparse_kernel(weights: dict[tuple[int, int], float], *, normalize: bool = True) -> HeightMap
+  meth sparse_kernel_from :: sparse_kernel_from(source: HeightMap, weights: dict[tuple[int, int], float], *, normalize: bool = True) -> None
   meth subtract :: subtract(other: HeightMap, *, pos=None, source_pos=None, size=None) -> HeightMap
   meth threshold :: threshold(range: tuple[float, float]) -> HeightMap
   meth threshold_binary :: threshold_binary(range: tuple[float, float], value: float = 1.0) -> HeightMap
@@ -1127,6 +1127,7 @@ submodule automation
   meth move :: move(pos) -> None
   meth paste :: paste(text: str, allow_unsafe: bool = False) -> None
   meth print :: print(text: str, pos=None, fg=None, bg=None, bold=False, italic=False, underline=False, blink=False, inverse=False, strike=False, faint=False) -> None
+  meth resize :: resize(cols: int, rows: int) -> None
   meth screen_text :: screen_text() -> str
   meth scroll :: scroll(rows: int) -> None
   meth set :: set(pos, index: int) -> None

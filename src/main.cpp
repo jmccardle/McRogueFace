@@ -130,25 +130,22 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         return result;
     }
     else if (!config.script_path.empty()) {
-        // Execute script file (sys.argv already set at init time)
-        // Read into memory rather than PyRun_SimpleFile: a FILE* can't cross the
-        // MinGW/MSVC CRT boundary. runScriptSource keeps the path in tracebacks (#422).
-
-        // Read file contents
-        std::ifstream file(config.script_path);
-        if (!file.is_open()) {
-            std::cerr << "mcrogueface: can't open file '" << config.script_path << "': ";
-            std::cerr << "[Errno " << errno << "] " << strerror(errno) << std::endl;
+        // Execute script file (sys.argv already set at init time). A directory runs its
+        // __main__.py, as python3 does (#580); runScriptSource keeps the path in
+        // tracebacks (#422).
+        std::string script_path = config.script_path.string();
+        std::string script_content;
+        bool from_directory = false;
+        if (!McRFPy_API::loadScriptFile(script_path, script_content, from_directory)) {
+            McRFPy_API::api_shutdown();
             delete engine;
             return 1;
         }
-        std::string script_content((std::istreambuf_iterator<char>(file)),
-                                    std::istreambuf_iterator<char>());
-        file.close();
 
-        int result = McRFPy_API::setMainScriptDir(config.script_path.string());  // #452
+        // #452: the script's directory (for a directory, the directory itself) is sys.path[0].
+        int result = McRFPy_API::setMainScriptDir(script_path);
         if (result < 0) PyErr_Print();
-        else result = McRFPy_API::runScriptSource(script_content, config.script_path.string());
+        else result = McRFPy_API::runScriptSource(script_content, script_path);
 
         // Flush Python stdout/stderr to ensure output appears before engine->run() blocks
         PyObject* sys_module = PyImport_ImportModule("sys");
@@ -221,7 +218,11 @@ int run_python_interpreter(const McRogueFaceConfig& config)
     }
     else if (!config.exec_scripts.empty()) {
         // Execute startup scripts on the existing engine (not in constructor to prevent double-execution)
-        engine->executeStartupScripts();
+        if (!engine->executeStartupScripts()) {  // #580: a script that can't be loaded
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return 1;
+        }
 
         // A script that called sys.exit() has already decided the outcome.
         if (McRFPy_API::shouldExit()) {
