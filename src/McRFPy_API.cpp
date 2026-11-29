@@ -507,6 +507,10 @@ static PyMethodDef mcrfpyMethods[] = {
                    "exits the process when its frame unwinds. Under -i, as for a top-level "
                    "sys.exit() in this engine, a callback's sys.exit() is printed and the game "
                    "carries on.")
+         MCRF_RAISES("Exception", "Whatever a callback in the frame raised and did not catch, "
+                   "the original exception with its traceback and a note naming the callback kind "
+                   "(#569). The frame stops at it. Not in continue mode "
+                   "(mcrfpy.config.exit_on_exception False), where it is printed and the frame goes on.")
          MCRF_LINK("docs/frame-lock.md", "The frame barrier: rules, budget, and failure modes")
      )},
     {"advance", McRFPy_API::_advance, METH_VARARGS,
@@ -533,7 +537,8 @@ static PyMethodDef mcrfpyMethods[] = {
          MCRF_RAISES("RuntimeError", "Called from a background thread that currently holds "
                    "mcrfpy.lock(), from a thread that does not drive the clock, or from inside a "
                    "running frame (any callback, headless or windowed); see step(). A callback's "
-                   "sys.exit() ends advance() with the SystemExit, as for step().")
+                   "sys.exit() ends advance() with the SystemExit, and a callback's uncaught "
+                   "exception with that exception (no later frame runs), as for step().")
          MCRF_LINK("docs/frame-lock.md", "The frame barrier: rules, budget, and failure modes")
      )},
     {"exit", McRFPy_API::_exit, METH_NOARGS,
@@ -788,10 +793,13 @@ PyObject* PyInit_mcrfpy()
 // release_python_references(); after that the engine refuses to build it again.
 static PyObject* mcrfpy_module_instance = nullptr;
 static bool python_references_released = false;
-// #557 - the SystemExit a callback raised inside a frame, waiting for the frame to unwind.
-// Only the exception instance is kept, with its __traceback__ detached (it would pin the
-// frames of the callback that raised it, which must be free before the exit).
-static PyObject* pending_system_exit = nullptr;
+// #557/#569 - the exception a callback raised inside a frame, waiting for the frame to
+// unwind: a SystemExit, or (with exit_on_exception) any other. Only the exception instance
+// is kept. A SystemExit's __traceback__ is detached (it would pin the frames of the
+// callback that raised it, which must be free before the exit); any other keeps its
+// traceback, which is what the script that receives it from step() gets to see.
+// Released in release_python_references() (#468).
+static PyObject* pending_callback_exc = nullptr;
 
 static PyObject* mcrfpy_atexit_release(PyObject*, PyObject*)
 {
@@ -909,7 +917,7 @@ void McRFPy_API::release_python_references()
             UICollection::release_view((PyUICollectionObject*)w.get());
         }
     }
-    Py_CLEAR(pending_system_exit);
+    Py_CLEAR(pending_callback_exc);
     Py_CLEAR(close_hook_entry);
     Py_CLEAR(threading_atexits);
     mcrf::audio::shutdown();
@@ -2427,7 +2435,7 @@ PyObject* McRFPy_API::_step(PyObject* self, PyObject* args) {
     if (!frameAdvanceAllowed("step")) return NULL;
 
     float actual_dt = game->step(dt);
-    if (exitPending()) {   // #557: a callback raised SystemExit; this frame has unwound
+    if (exitPending()) {   // #557/#569: a callback raised; this frame has unwound
         raisePendingExit();
         return NULL;
     }
@@ -2973,45 +2981,64 @@ PyObject* McRFPy_API::_logBenchmark(PyObject* self, PyObject* args) {
     }
 }
 
-bool McRFPy_API::deferSystemExit() {
-    if (!PyErr_ExceptionMatches(PyExc_SystemExit)) return false;
+bool McRFPy_API::deferCallbackError(const char* what) {
     // Outside a frame there is nothing to unwind to: callbacks fired from a script's own
-    // top level (scene.activate() ...) keep the old behaviour, which exits right there.
+    // top level (scene.activate() ...) keep the old behaviour -- a SystemExit exits right
+    // there, any other exception is printed (print_callback_error).
     if (!game || !game->inFrame()) return false;
-    PyObject *type, *value, *tb;
-    PyErr_Fetch(&type, &value, &tb);
-    PyErr_NormalizeException(&type, &value, &tb);
-    // The instance carries __traceback__ (3.12+), which would keep the callback's frames
-    // (and their locals) alive until the exit; detach it.
-    if (value) PyException_SetTraceback(value, Py_None);
-    Py_XDECREF(tb);
-    Py_XDECREF(type);
-    if (pending_system_exit) {
-        Py_XDECREF(value);   // the first request wins
+    const bool is_exit = PyErr_ExceptionMatches(PyExc_SystemExit);
+    // Continue mode (#569): read at the time of the exception, so a host that flips
+    // mcrfpy.config.exit_on_exception at runtime is respected.
+    if (!is_exit && !game->getConfig().exit_on_exception) return false;
+    PyObject* exc = PyErr_GetRaisedException();
+    if (!exc) return false;
+    if (is_exit) {
+        PyException_SetTraceback(exc, Py_None);
+    } else if (what) {
+        // PEP 678: say where it came from; the traceback alone shows only the callback.
+        mcrf::PyRef note(PyUnicode_FromFormat("raised in a %s callback run by the engine", what));
+        mcrf::PyRef r(note ? PyObject_CallMethod(exc, "add_note", "O", note.get()) : nullptr);
+        if (!r) PyErr_FormatUnraisable("Exception ignored while adding a note to a %s callback's exception", what);
+    }
+    if (pending_callback_exc) {
+        Py_DECREF(exc);   // the first one wins: the frame stops dispatching after it
     } else {
-        pending_system_exit = value;
+        pending_callback_exc = exc;
     }
     return true;
 }
 
-bool McRFPy_API::exitPending() { return pending_system_exit != nullptr; }
+bool McRFPy_API::exitPending() { return pending_callback_exc != nullptr; }
+
+bool McRFPy_API::pendingIsSystemExit() {
+    return pending_callback_exc &&
+           PyErr_GivenExceptionMatches(pending_callback_exc, PyExc_SystemExit);
+}
 
 bool McRFPy_API::propagatePendingExit() {
-    if (!pending_system_exit) return false;
-    // Only the thread that runs the frame exits the process. An exit requested by a callback
+    if (!pending_callback_exc) return false;
+    // Only the thread that runs the frame acts on it. An exception raised by a callback
     // dispatched for another thread (one holding mcrfpy.lock() that called automation.*)
-    // stays pending for the clock owner, which acts on it when its frame unwinds: raising it
-    // here would just end that thread (Python's rule for SystemExit off the main thread).
+    // stays pending for the clock owner, which acts on it when its frame unwinds: raising
+    // it here would just end that thread (Python's rule for SystemExit off the main thread).
     if (!game || !game->ownsClock()) return false;
     raisePendingExit();
     return true;
 }
 
 void McRFPy_API::raisePendingExit() {
-    PyObject* value = pending_system_exit;
-    pending_system_exit = nullptr;
-    PyErr_SetObject(PyExc_SystemExit, value);
-    Py_XDECREF(value);
+    PyObject* exc = pending_callback_exc;
+    pending_callback_exc = nullptr;
+    PyErr_SetRaisedException(exc);   // steals
+}
+
+void McRFPy_API::signalCallbackException() {
+    // #569: a callback exception that was printed rather than raised (outside a frame)
+    // still makes the run fail, unless the user asked to continue or is at a REPL (-i).
+    if (!game) return;
+    const auto& config = game->getConfig();
+    if (!config.exit_on_exception || config.interactive_mode) return;
+    signalPythonException();
 }
 
 // Exception handling implementation

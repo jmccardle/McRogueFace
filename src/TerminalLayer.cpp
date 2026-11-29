@@ -259,7 +259,6 @@ void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
         // failing engine callback; the layer then reports the size mismatch when drawn.
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
     // A resize can produce output (an in-band size report, mode 2048). No Python caller
     // gets it from here, so it is delivered the way an engine callback is (last: the
@@ -653,7 +652,6 @@ void TerminalLayer::prepareRead() {
     } catch (const std::exception& e) {
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
 }
 
@@ -1235,7 +1233,6 @@ void TerminalLayer::render(sf::RenderTarget& target,
         // way a failing engine callback is reported.
         PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
         return;
     }
     if (!visible || !texture || !texture->font_atlas) return;
@@ -1663,7 +1660,6 @@ void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer) {
     PyErr_Fetch(&t, &v, &tb);
     if (!flush(layer)) {
         mcrf::print_callback_exception();
-        if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
     }
     PyErr_Restore(t, v, tb);
 }

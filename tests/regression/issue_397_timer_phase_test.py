@@ -112,19 +112,41 @@ def raises(timer, rt):
 
 
 raiser = mcrfpy.Timer("raiser", raises, 100)
-# The engine prints each callback's traceback; capture it so the suite runner (which fails
-# any output containing a traceback) sees only this test's verdict.
-real_stderr, sys.stderr = sys.stderr, io.StringIO()
+# #569: by default the exception leaves step() (the frame stops at it). In continue mode
+# (exit_on_exception False) it is printed instead; capture that so the suite runner (which
+# fails any output containing a traceback) sees only this test's verdict.
+raised = 0
 try:
     mcrfpy.step(0.5)
+except ValueError:
+    raised += 1
+first = list(rlog)
+try:
+    mcrfpy.step(0.0)
+except ValueError:
+    raised += 1
+check([x - r0 for x in first] == [100], "a raising callback stops catch-up for this frame %r" % [x - r0 for x in first])
+check([x - r0 for x in rlog] == [100, 200], "the next frame resumes the owed deadlines %r" % [x - r0 for x in rlog])
+check(raised == 2, "each raise left its step() (%d)" % raised)
+
+raiser.stop()
+
+mcrfpy.config.exit_on_exception = False
+rlog.clear()
+raiser2 = mcrfpy.Timer("raiser2", raises, 100)
+real_stderr, sys.stderr = sys.stderr, io.StringIO()
+try:
+    mcrfpy.step(0.25)
     first = list(rlog)
     mcrfpy.step(0.0)
 finally:
     captured, sys.stderr = sys.stderr.getvalue(), real_stderr
-raiser.stop()
-check([x - r0 for x in first] == [100], "a raising callback stops catch-up for this frame %r" % [x - r0 for x in first])
-check([x - r0 for x in rlog] == [100, 200], "the next frame resumes the owed deadlines %r" % [x - r0 for x in rlog])
-check(captured.count("ValueError: expected by issue_397 test") == 2, "each raise was reported, once per frame")
+    mcrfpy.config.exit_on_exception = True
+raiser2.stop()
+check(len(first) == 1 and len(rlog) == 2,
+      "continue mode: catch-up also ends at the raise, and resumes next frame (%d, %d)" % (len(first), len(rlog)))
+check(captured.count("ValueError: expected by issue_397 test") == 2,
+      "continue mode: each raise was printed, once (%d)" % captured.count("ValueError: expected by issue_397 test"))
 
 # --- animations survive a wide step ---
 for dt in (10.0, 60.0):

@@ -249,18 +249,27 @@ bool to_cell_pos(PyObject* value, sf::Vector2i& out, const char* what);
 // Use this instead of static_cast<int>(float) on anything a script can set.
 bool float_to_cell(double value, int& out, const char* what);
 
-// Print the pending error from a Python callback, headed "<what> callback raised an
-// exception:". sys.exit() in a callback is a request to quit, not an error: it gets
-// no header, and PyErr_Print() exits as usual.
+// The error path of every user callback the engine runs (#557, #569). Consumes the
+// pending error; never a bare PyErr_Print() after a user callback fails.
+//
+// Inside a frame (doFrame()/runSimFrame()) the error is recorded, not printed
+// (McRFPy_API::deferCallbackError): a SystemExit always, any other exception while
+// mcrfpy.config.exit_on_exception is set (the default). The frame stops at its next
+// exitPending() checkpoint and unwinds; step()/advance() and the synchronous dispatchers
+// re-raise the ORIGINAL exception (traceback kept, a PEP 678 note naming `what` added) into
+// the caller's Python code, and the windowed loop prints it once and exits 1.
+//
+// Otherwise it is printed, headed "<what> callback raised an exception:" (never for a
+// SystemExit, which PyErr_Print() exits on as usual). With exit_on_exception set the
+// process exit status becomes 1 (McRFPy_API::signalPythonException), except under -i.
+// In continue mode (--continue-after-exceptions) it is only printed.
 void print_callback_error(const char* what);
-
-// The error path of every callback the engine runs inside a frame (#557). Prints the
-// pending error like PyErr_Print() -- except SystemExit, which must not finalize the
-// interpreter under the frame loop's live C++ and Python frames: it is recorded
-// (McRFPy_API::deferSystemExit) and the frame unwinds to the top, which exits with the
-// same code and teardown as a top-level sys.exit(). Use this, never a bare PyErr_Print(),
-// after a user callback fails.
+// print_callback_error() without the header or note: for sites with no name to give.
 void print_callback_exception();
+// For code the user typed at a console (ImGuiConsole), not a callback: a SystemExit is
+// deferred like a callback's, any other error is printed and the game carries on, as a
+// REPL does.
+void print_console_exception();
 
 // PyDict_SetItemString that STEALS `value` (and fails cleanly if it is nullptr):
 //     dict_steal(d, "fps", PyLong_FromLong(fps));

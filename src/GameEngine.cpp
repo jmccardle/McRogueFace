@@ -501,12 +501,19 @@ static void emscriptenMainLoopCallback(void* arg) {
 
 void GameEngine::exitForPendingSystemExit()
 {
+    const bool is_exit = McRFPy_API::pendingIsSystemExit();
     McRFPy_API::raisePendingExit();
     // PyErr_Print() on SystemExit runs atexit (the #468 release included), finalizes and
     // exits the process. In inspect mode (-i) CPython instead prints it and carries on --
     // that is what a top-level sys.exit() does there, and so does a callback's: we return
     // and the loop continues. Never _Exit() here: this is a user-reachable path.
+    // #569: any other exception is an uncaught one: printed once, here, and the loop
+    // stops with exit status 1 (run() ends in _Exit(exit_code)); under -i it carries on.
     PyErr_Print();
+    if (!is_exit && McRFPy_API::game && !McRFPy_API::game->getConfig().interactive_mode) {
+        McRFPy_API::signalPythonException();
+        McRFPy_API::game->quit();
+    }
 }
 
 void GameEngine::run()
@@ -559,7 +566,21 @@ void GameEngine::run()
     // #144: Quick exit to avoid cleanup segfaults in Python/C++ destructor ordering
     // This is a pragmatic workaround - proper cleanup would require careful
     // attention to shared_ptr cycles and Python GC interaction
-    std::_Exit(0);
+    // #569: _Exit skips stdio flushing and atexit, so flush what is buffered first, and
+    // exit with the status an uncaught callback exception set (it used to be always 0).
+    if (Py_IsInitialized()) {
+        PyGILState_STATE gstate = PyGILState_Ensure();
+        for (const char* name : {"stdout", "stderr"}) {
+            PyObject* stream = PySys_GetObject(name);  // borrowed
+            if (stream && stream != Py_None) {
+                mcrf::PyRef r(PyObject_CallMethod(stream, "flush", NULL));
+                if (!r) PyErr_WriteUnraisable(stream);  // reported, not hidden; we exit regardless
+            }
+        }
+        PyGILState_Release(gstate);
+    }
+    std::fflush(nullptr);
+    std::_Exit(McRFPy_API::shouldExit() ? McRFPy_API::exit_code.load() : 0);
 #endif
 }
 
