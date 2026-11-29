@@ -64,8 +64,8 @@ int PyGridData::assign_texture(const std::shared_ptr<GridData>& grid, PyObject* 
         return -1;
     }
     const auto& tex = ((PyTextureObject*)value)->data;
-    // An unset cell size follows the texture's sprite size: the same camera check as cell_size= (#558)
-    if (!grid->cell_size &&
+    // A following cell size takes the texture's sprite size (#579): the same camera check as cell_size= (#558)
+    if (!grid->cell_size_explicit &&
         !check_views_accept_cell_size(grid, sf::Vector2i(tex->sprite_width, tex->sprite_height))) return -1;
     grid->setTexture(tex);
     return 0;
@@ -118,7 +118,7 @@ int PyGridData::set_cell_size(PyGridDataObject* self, PyObject* value, void* clo
         return -1;
     }
     if (value == Py_None) {
-        // None falls back to the texture's sprite size (or 1x1): the cell size the views would then see
+        // None follows the texture again: its sprite size (or 1x1), the cell size the views would then see
         sf::Vector2i fallback(1, 1);
         if (self->data->ptex) fallback = sf::Vector2i(self->data->ptex->sprite_width, self->data->ptex->sprite_height);
         if (!check_views_accept_cell_size(self->data, fallback)) return -1;  // camera invariant (#558)
@@ -304,14 +304,17 @@ PyGetSetDef PyGridData::getsetters[] = {
     {"texture", (getter)PyGridData::get_texture, (setter)PyGridData::set_texture,
      MCRF_PROPERTY(texture,
          "Tile atlas for this map (Texture | None). Layers and entities with no texture of "
-         "their own draw with it, so assigning it restyles them. Setting one fills an unset "
-         "cell_size; removing it (None) leaves cell_size as it is."), NULL},
+         "their own draw with it, so assigning it restyles them. Setting one sets cell_size "
+         "to its sprite size unless cell_size was assigned; removing it (None) leaves "
+         "cell_size as it is. grid_size never changes."), NULL},
     {"cell_size", (getter)PyGridData::get_cell_size, (setter)PyGridData::set_cell_size,
      MCRF_PROPERTY(cell_size,
          "Pixels per cell, used by every tile<->pixel conversion: entity x/y/pos and a "
-         "view's camera (Vector). Unset, it reads the texture's sprite size, or 1x1 with no "
-         "texture. Assign whole pixels to set it, or None to unset it. Changing it keeps "
-         "each view's camera on the same cells."), NULL},
+         "view's camera (Vector). Until assigned it follows the texture: each texture set "
+         "(at construction or later) makes it that texture's sprite size; with no texture "
+         "ever, 1x1. Assigning whole pixels (here or to cell_width/cell_height) fixes it, "
+         "and later textures keep it; assigning None follows the texture again. Changing it "
+         "keeps each view's camera on the same cells."), NULL},
     {"cell_width", (getter)PyGridData::get_cell_member, (setter)PyGridData::set_cell_member,
      MCRF_PROPERTY(cell_width, "cell_size.x (int)."), (void*)0},
     {"cell_height", (getter)PyGridData::get_cell_member, (setter)PyGridData::set_cell_member,

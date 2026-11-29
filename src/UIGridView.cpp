@@ -1921,7 +1921,9 @@ PyGetSetDef UIGridView::getsetters[] = {
     // docstring is kept type-neutral (accurate for either name).
     {"texture", (getter)UIGridView::get_texture, (setter)UIGridView::set_texture,
      MCRF_PROPERTY(texture, "The GridData's tile atlas (Texture | None); setting it sets the data's. "
-                            "Layers and entities with no texture of their own draw with it."), NULL},
+                            "Layers and entities with no texture of their own draw with it. Setting one "
+                            "sets cell_size to its sprite size unless cell_size was assigned; a view left at "
+                            "its default size follows the cells, grid_size does not change."), NULL},
     // UIDrawable base properties - applied to GridView (the rendered object)
     {"pos", (getter)UIDrawable::get_pos, (setter)UIDrawable::set_pos,
      MCRF_PROPERTY(pos, "Position of the grid as Vector (Vector)."), (void*)PyObjectsEnum::UIGRIDVIEW},

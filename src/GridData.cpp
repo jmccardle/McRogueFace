@@ -57,8 +57,8 @@ GridData::GridData()
     // #364: children live on UIGridView, not here -- see GridData.h.
 }
 
-// #361 - The real constructor. A texture fills the cell size (#453); without one
-// it stays unset and reads 1x1 until a texture or a size is given.
+// #361 - The real constructor. The cell size follows the texture (#453/#579); without
+// one it stays unset and reads 1x1 until a texture or a size is given.
 GridData::GridData(int gx, int gy, std::shared_ptr<PyTexture> texture)
 : ptex(texture)
 {
@@ -78,6 +78,9 @@ sf::Vector2i GridData::cellSize() const
 void GridData::setCellSize(std::optional<sf::Vector2i> size)
 {
     sf::Vector2i old = cellSize();
+    cell_size_explicit = size.has_value();
+    // nullopt: follow the texture again, from its current sprite size (#579)
+    if (!size && ptex) size = sf::Vector2i(ptex->sprite_width, ptex->sprite_height);
     cell_size = size;
     if (cellSize() != old) cellSizeChanged(old);
 }
@@ -86,7 +89,8 @@ void GridData::setTexture(std::shared_ptr<PyTexture> texture)
 {
     sf::Vector2i old = cellSize();
     ptex = std::move(texture);
-    if (ptex && !cell_size) cell_size = sf::Vector2i(ptex->sprite_width, ptex->sprite_height);
+    // #579: a following cell size follows the new atlas; an explicit one is kept.
+    if (ptex && !cell_size_explicit) cell_size = sf::Vector2i(ptex->sprite_width, ptex->sprite_height);
     // Layers that inherit notice the new texture when they draw (TileLayer::render);
     // this repaints the views so they do draw.
     if (cellSize() != old) cellSizeChanged(old);

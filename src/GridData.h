@@ -47,7 +47,7 @@ public:
     // #453 - The tile atlas, or none. A GridData needs no texture (or display) to
     // calculate with; layers and entities that have no texture of their own draw
     // with this one, looked up when they're drawn (#454), so assigning it restyles
-    // them. Change it with setTexture(), which also fills an unset cell size.
+    // them. Change it with setTexture(), which also sets a following cell size (#579).
     std::shared_ptr<PyTexture> ptex;
     std::shared_ptr<PyTexture> getTexture() const { return ptex; }
     void setTexture(std::shared_ptr<PyTexture> texture);
@@ -75,13 +75,16 @@ public:
     // the owners of this GridData that also keep that wrapper alive.
     long wrapperKeepers(const PyObject* wrapper) const;
 
-    // #453 - The calculation cell size: every tile<->pixel conversion (entity
-    // x/y/pos, a view's camera and hit testing) uses it. Unset (nullopt) reads the
-    // texture's sprite size, or 1x1 with no texture. Setting a texture fills an
-    // unset size; a set one (custom, or filled) is kept, including when the
-    // texture is removed. Change it only with setCellSize(), which moves the views'
-    // cameras so they keep looking at the same cells.
+    // #453/#579 - The calculation cell size: every tile<->pixel conversion (entity
+    // x/y/pos, a view's camera and hit testing) uses it. It either FOLLOWS the texture
+    // (cell_size_explicit false): every texture set, at construction or later, sets it
+    // to that texture's sprite size, and removing the texture keeps the last one (or
+    // 1x1 if there never was one, nullopt) -- or it was set EXPLICITLY (setCellSize
+    // with a size), and texture changes leave it alone. setCellSize(nullopt) goes back
+    // to following. Change it only with setCellSize(), which moves the views' cameras
+    // so they keep looking at the same cells.
     std::optional<sf::Vector2i> cell_size;
+    bool cell_size_explicit = false;
     sf::Vector2i cellSize() const;
     int cell_width() const { return cellSize().x; }
     int cell_height() const { return cellSize().y; }
