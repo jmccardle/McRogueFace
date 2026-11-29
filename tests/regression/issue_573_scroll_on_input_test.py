@@ -135,6 +135,32 @@ t.mouse((2, 1), B.LEFT)   # motion with the button held
 b = sent(t)
 test("seq 6: later drag is reported again", b.startswith(b"\x1b[<32;"), repr(b))
 
+# --- kitty keyboard protocol: modifiers and releases send bytes, and still do not snap -------
+print("--- kitty keyboard ---")
+KITTY_ALL = b"\x1b[>9u"      # disambiguate + report all keys as escape codes (modifiers too)
+for name in ("LEFT_SHIFT", "RIGHT_SHIFT", "LEFT_CONTROL", "RIGHT_CONTROL",
+             "LEFT_ALT", "RIGHT_ALT", "LEFT_SYSTEM", "RIGHT_SYSTEM"):
+    key = getattr(K, name, None)
+    if key is None:
+        test(f"kitty: Key.{name} exists", False)
+        continue
+    for st in (S.PRESSED, S.REPEATED):
+        t = scrolled(KITTY_ALL)
+        t.key(key, st)
+        b = sent(t)
+        test(f"kitty: {name} {st.name} sends bytes", b != b"", repr(b))
+        test(f"kitty: {name} {st.name} does not snap", t.scroll_offset == 3, f"offset {t.scroll_offset}")
+t = scrolled(KITTY_ALL)
+t.key(K.UP, S.PRESSED)
+test("kitty: non-modifier key still snaps", sent(t) != b"" and t.scroll_offset == 0, f"{t.scroll_offset}")
+
+KITTY_EVENTS = b"\x1b[>3u"   # disambiguate + report event types: releases send bytes
+t = scrolled(KITTY_EVENTS)
+t.key(K.UP, S.RELEASED)
+b = sent(t)
+test("kitty: release sends bytes", b != b"", repr(b))
+test("kitty: release does not snap", t.scroll_offset == 3, f"offset {t.scroll_offset}")
+
 t = scrolled()
 t.key(K.A, S.PRESSED)
 test("bare printable key() sends nothing, no snap", t.scroll_offset == 3, f"{t.scroll_offset}")

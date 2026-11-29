@@ -97,6 +97,7 @@ public:
     void setScrollOffset(long long rows_back);
     // #573: back to the live screen when scroll_on_input is set and the viewport is scrolled back.
     void snapToLive();
+    static bool isModifierKey(int ghostty_key);
     bool mouseReportingOn() const;
     bool swallowMouseEvent(int button, int action, bool wheel);
 

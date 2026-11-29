@@ -854,6 +854,19 @@ bool TerminalLayer::swallowMouseEvent(int button, int action, bool wheel) {
     return false;
 }
 
+// The keys ghostty's Key.modifier() names (src/input/key.zig): it snaps for none of them.
+bool TerminalLayer::isModifierKey(int ghostty_key) {
+    switch (ghostty_key) {
+    case GHOSTTY_KEY_SHIFT_LEFT: case GHOSTTY_KEY_SHIFT_RIGHT:
+    case GHOSTTY_KEY_CONTROL_LEFT: case GHOSTTY_KEY_CONTROL_RIGHT:
+    case GHOSTTY_KEY_ALT_LEFT: case GHOSTTY_KEY_ALT_RIGHT:
+    case GHOSTTY_KEY_META_LEFT: case GHOSTTY_KEY_META_RIGHT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void TerminalLayer::snapToLive() {
     if (scroll_on_input && term_ && scrollOffset() > 0) setScrollOffset(0);
 }
@@ -880,8 +893,10 @@ void TerminalLayer::encodeKey(int ghostty_key, int action, unsigned mods, const 
     ck(r, "ghostty_key_encoder_encode");
     ck(cleared, "ghostty_key_event_set_utf8(clear)");
     pending_output.append(reinterpret_cast<const char*>(buf), n);
-    // A press or repeat that sent bytes snaps to live (#573); a modifier alone sends none.
-    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before) snapToLive();
+    // A press or repeat that sent bytes snaps to live (#573). A modifier alone never does: under
+    // the kitty protocol's "report all keys" it does send bytes (Shift+PageUp must not snap).
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && pending_output.size() > before && !isModifierKey(ghostty_key))
+        snapToLive();
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
