@@ -352,7 +352,7 @@ link: https://www.fontspace.com/jetbrains-mono-font-f44398
 
 Used only by the test suite, not shipped in game builds.
 
-- `DejaVuSansMono-Bold.ttf`, `DejaVuSansMono-Oblique.ttf`: DejaVu Sans Mono, Bitstream Vera license
+- `DejaVuSansMono.ttf`, `DejaVuSansMono-Bold.ttf`, `DejaVuSansMono-Oblique.ttf`: DejaVu Sans Mono, Bitstream Vera license
   (free to use, copy and redistribute; DejaVu changes are public domain). Text in `DejaVu-LICENSE.txt`.
 - `DroidSansFallback-subset.ttf`: a seven-glyph subset (space, A-C and four CJK characters) of Droid Sans
   Fallback, Copyright 2006-2010 Google Corp., Apache License 2.0. Made with
