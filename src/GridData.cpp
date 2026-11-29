@@ -287,12 +287,9 @@ void GridData::attachLayer(std::shared_ptr<GridLayer> layer)
 void GridData::removeLayer(std::shared_ptr<GridLayer> layer)
 {
     auto it = std::find(layers.begin(), layers.end(), layer);
-    if (it != layers.end()) {
-        layers.erase(it);
-    }
-    if (layer) {
-        layer->parent_grid = nullptr;
-    }
+    if (it == layers.end()) return;   // #588: not ours; another grid's layer keeps its link
+    layers.erase(it);
+    if (layer->parent_grid == this) layer->parent_grid = nullptr;
     markDirty();  // #427 - layer set changed; reaches views and their parents
 }
 

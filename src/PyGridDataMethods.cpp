@@ -423,101 +423,40 @@ PyObject* PyGridData::py_add_layer(PyGridDataObject* self, PyObject* args) {
         return NULL;
     }
 
-    auto* color_layer_type = (PyObject*)&mcrfpydef::PyColorLayerType;
-    auto* tile_layer_type = (PyObject*)&mcrfpydef::PyTileLayerType;
-
+    // Both wrapper types share the same {data, grid} prefix layout, but read them
+    // through their own types rather than punning.
     std::shared_ptr<GridLayer> layer;
-    PyObject* py_layer_ref = nullptr;
-
-    if (PyObject_TypeCheck(layer_obj, (PyTypeObject*)color_layer_type)) {
-        PyColorLayerObject* py_layer = (PyColorLayerObject*)layer_obj;
-        if (!py_layer->data) {
-            PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
-            return NULL;
-        }
-
-        if (py_layer->grid && py_layer->grid.get() != self->data.get()) {
-            PyErr_SetString(PyExc_ValueError, "Layer is already attached to another Grid");
-            return NULL;
-        }
-
+    std::shared_ptr<GridData>* wrapper_grid = nullptr;
+    if (PyObject_TypeCheck(layer_obj, &mcrfpydef::PyColorLayerType)) {
+        auto* py_layer = (PyColorLayerObject*)layer_obj;
         layer = py_layer->data;
-        py_layer_ref = layer_obj;
-
-        if (!layer->name.empty() && GridData::isProtectedLayerName(layer->name)) {
-            PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", layer->name.c_str());
-            return NULL;
-        }
-
-        if (!layer->name.empty()) {
-            auto existing = self->data->getLayerByName(layer->name);
-            if (existing && existing.get() != layer.get()) {
-                existing->parent_grid = nullptr;
-                self->data->removeLayer(existing);
-            }
-        }
-
-        if (layer->grid_x == 0 && layer->grid_y == 0) {
-            layer->resize(self->data->grid_w, self->data->grid_h);
-        } else if (layer->grid_x != self->data->grid_w || layer->grid_y != self->data->grid_h) {
-            PyErr_Format(PyExc_ValueError,
-                "Layer size (%d, %d) does not match Grid size (%d, %d)",
-                layer->grid_x, layer->grid_y, self->data->grid_w, self->data->grid_h);
-            return NULL;
-        }
-
-        self->data->attachLayer(layer);
-        py_layer->grid = self->data;
-
-    } else if (PyObject_TypeCheck(layer_obj, (PyTypeObject*)tile_layer_type)) {
-        PyTileLayerObject* py_layer = (PyTileLayerObject*)layer_obj;
-        if (!py_layer->data) {
-            PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
-            return NULL;
-        }
-
-        if (py_layer->grid && py_layer->grid.get() != self->data.get()) {
-            PyErr_SetString(PyExc_ValueError, "Layer is already attached to another Grid");
-            return NULL;
-        }
-
+        wrapper_grid = &py_layer->grid;
+    } else if (PyObject_TypeCheck(layer_obj, &mcrfpydef::PyTileLayerType)) {
+        auto* py_layer = (PyTileLayerObject*)layer_obj;
         layer = py_layer->data;
-        py_layer_ref = layer_obj;
-
-        if (!layer->name.empty() && GridData::isProtectedLayerName(layer->name)) {
-            PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", layer->name.c_str());
-            return NULL;
-        }
-
-        if (!layer->name.empty()) {
-            auto existing = self->data->getLayerByName(layer->name);
-            if (existing && existing.get() != layer.get()) {
-                existing->parent_grid = nullptr;
-                self->data->removeLayer(existing);
-            }
-        }
-
-        if (layer->grid_x == 0 && layer->grid_y == 0) {
-            layer->resize(self->data->grid_w, self->data->grid_h);
-        } else if (layer->grid_x != self->data->grid_w || layer->grid_y != self->data->grid_h) {
-            PyErr_Format(PyExc_ValueError,
-                "Layer size (%d, %d) does not match Grid size (%d, %d)",
-                layer->grid_x, layer->grid_y, self->data->grid_w, self->data->grid_h);
-            return NULL;
-        }
-
-        self->data->attachLayer(layer);
-        py_layer->grid = self->data;
-
+        wrapper_grid = &py_layer->grid;
         // #454: a TileLayer with no texture keeps none; it draws with the grid's.
-
     } else {
         PyErr_SetString(PyExc_TypeError, "layer must be a ColorLayer or TileLayer");
         return NULL;
     }
+    if (!layer) {
+        PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
+        return NULL;
+    }
 
-    Py_INCREF(py_layer_ref);
-    return py_layer_ref;
+    // #588: everything is checked before anything changes. The C++ layer, not the
+    // wrapper, says where it is: a same-named layer evicts it without the wrapper knowing.
+    if (layer->parent_grid && layer->parent_grid != self->data.get()) {
+        PyErr_SetString(PyExc_ValueError, "Layer is already attached to another Grid");
+        return NULL;
+    }
+    if (check_layer_join(*self->data, *layer) < 0) return NULL;
+
+    join_layer(self->data, layer);   // a no-op if it already is one of ours
+    *wrapper_grid = self->data;
+
+    return Py_NewRef(layer_obj);
 }
 
 PyObject* PyGridData::py_remove_layer(PyGridDataObject* self, PyObject* args) {
@@ -536,15 +475,15 @@ PyObject* PyGridData::py_remove_layer(PyGridDataObject* self, PyObject* args) {
             return NULL;
         }
 
-        layer->parent_grid = nullptr;
         self->data->removeLayer(layer);
         Py_RETURN_NONE;
     }
 
+    // #588: a layer that is not one of this grid's is left alone (it used to be unlinked
+    // from its own grid's bookkeeping while staying in that grid's list).
     if (PyObject_TypeCheck(layer_obj, &mcrfpydef::PyColorLayerType)) {
         auto* py_layer = (PyColorLayerObject*)layer_obj;
-        if (py_layer->data) {
-            py_layer->data->parent_grid = nullptr;
+        if (py_layer->data && py_layer->data->parent_grid == self->data.get()) {
             self->data->removeLayer(py_layer->data);
             py_layer->grid.reset();
         }
@@ -553,8 +492,7 @@ PyObject* PyGridData::py_remove_layer(PyGridDataObject* self, PyObject* args) {
 
     if (PyObject_TypeCheck(layer_obj, &mcrfpydef::PyTileLayerType)) {
         auto* py_layer = (PyTileLayerObject*)layer_obj;
-        if (py_layer->data) {
-            py_layer->data->parent_grid = nullptr;
+        if (py_layer->data && py_layer->data->parent_grid == self->data.get()) {
             self->data->removeLayer(py_layer->data);
             py_layer->grid.reset();
         }
