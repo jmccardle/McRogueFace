@@ -868,11 +868,11 @@ returns 0 for one it lacks); `term.set(pos, ch)` works for any.
 ```python
 # Placed drawing: print(pos=), set(), fill_rect() and clear_line() write at
 # absolute cells and leave the program's cursor, colours and modes as they were.
-term.fill_rect((0, 11), (40, 1), term.texture.index("─"))
+term.fill_rect((0, 11), (40, 1), "─")
 term.print(" HP 12/20 ", pos=(2, 11), fg="black", bg="green")
 term.print(" Depth 3 ", pos=(28, 11), inverse=True)
-term.set((39, 0), term.texture.index("#"))
-term[38, 0] = term.texture.index("#")          # the same, as an item assignment
+term.set((39, 0), "#")
+term[38, 0] = "#"                               # the same, as an item assignment
 
 # The program carries on where it was:
 term.write("ls\r\n")
