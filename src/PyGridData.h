@@ -50,6 +50,19 @@ struct PyGridData
     static int apply_layers_arg(const std::shared_ptr<GridData>& grid,
                                 PyObject* layers_obj);
 
+    // #588: a layer joins a grid in two steps, so that every entry point (add_layer,
+    // layers=, layer.grid = ...) validates everything before it changes anything: a call
+    // that raises leaves every grid and layer as it was.
+    // check_layer_join() only checks (reserved name; size, where a (0,0) layer fits any
+    // grid) and returns -1 with a ValueError set on failure. join_layer() must follow a
+    // successful check: it evicts a different layer of the same name, sizes a (0,0) layer
+    // and attaches (a no-op if the layer is already this grid's). It does not detach the
+    // layer from another grid -- the caller does that between the two -- and does not
+    // touch the layer's Python wrapper.
+    static int check_layer_join(const GridData& grid, const GridLayer& layer);
+    static void join_layer(const std::shared_ptr<GridData>& grid,
+                           const std::shared_ptr<GridLayer>& layer);
+
     // #453: `grid.texture = value` (a Texture or None), shared by GridData and the
     // views that pass it through. Returns -1 with an exception set on failure.
     static int assign_texture(const std::shared_ptr<GridData>& grid, PyObject* value);
@@ -146,7 +159,7 @@ namespace mcrfpydef {
                             "GridData; reach it with `grid.grid_data`.\n\n"
                             "Args:\n"
                             "    grid_size (tuple): Grid dimensions as (grid_w, grid_h). Default: (2, 2)\n"
-                            "    texture (Texture): Tile atlas; its sprite size fills cell_size. Default:\n"
+                            "    texture (Texture): Tile atlas; cell_size follows its sprite size. Default:\n"
                             "        None (needs no display; the first view to draw it assigns\n"
                             "        mcrfpy.default_texture, with a TextureWarning).\n"
                             "    layers (list): ColorLayer/TileLayer objects. Omit for a default\n"
@@ -157,7 +170,8 @@ namespace mcrfpydef {
                             "    texture (Texture | None): Tile atlas. Layers and entities with no\n"
                             "        texture of their own draw with it.\n"
                             "    cell_size (Vector): Pixels per cell for every tile<->pixel conversion.\n"
-                            "        Unset: the texture's sprite size, or 1x1 with no texture.\n"
+                            "        Follows the texture's sprite size until assigned (1x1 with no\n"
+                            "        texture); an assigned size is kept when the texture changes.\n"
                             "    cell_width, cell_height (int): Components of cell_size\n"
                             "    entities (EntityCollection): Entities on this map\n"
                             "    layers (tuple, read-only): Layers sorted by z_index\n"

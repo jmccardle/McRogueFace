@@ -57,33 +57,34 @@ int PyGridData::parse_grid_shape(PyObject* grid_size_obj, PyObject* texture_obj,
     return 0;
 }
 
-// Attach one layer object (already type-checked) to `grid`. Returns -1 with an
-// exception set on failure.
-static int attach_layer(const std::shared_ptr<GridData>& grid,
-                        const std::shared_ptr<GridLayer>& layer)
+// #588 (see PyGridData.h): check, then join.
+int PyGridData::check_layer_join(const GridData& grid, const GridLayer& layer)
 {
-    if (!layer->name.empty() && GridData::isProtectedLayerName(layer->name)) {
-        PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", layer->name.c_str());
+    if (!layer.name.empty() && GridData::isProtectedLayerName(layer.name)) {
+        PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", layer.name.c_str());
         return -1;
     }
-    if (!layer->name.empty()) {
-        auto existing = grid->getLayerByName(layer->name);
-        if (existing) {
-            existing->parent_grid = nullptr;
-            grid->removeLayer(existing);
-        }
-    }
-    // Lazy allocation: a layer left at (0,0) adopts the grid's dimensions.
-    if (layer->grid_x == 0 && layer->grid_y == 0) {
-        layer->resize(grid->grid_w, grid->grid_h);
-    } else if (layer->grid_x != grid->grid_w || layer->grid_y != grid->grid_h) {
+    // Lazy allocation: a layer left at (0,0) adopts the grid's dimensions when it joins.
+    if (!(layer.grid_x == 0 && layer.grid_y == 0) &&
+        (layer.grid_x != grid.grid_w || layer.grid_y != grid.grid_h)) {
         PyErr_Format(PyExc_ValueError,
             "Layer size (%d, %d) does not match Grid size (%d, %d)",
-            layer->grid_x, layer->grid_y, grid->grid_w, grid->grid_h);
+            layer.grid_x, layer.grid_y, grid.grid_w, grid.grid_h);
         return -1;
     }
-    grid->attachLayer(layer);
     return 0;
+}
+
+void PyGridData::join_layer(const std::shared_ptr<GridData>& grid,
+                            const std::shared_ptr<GridLayer>& layer)
+{
+    if (layer->parent_grid == grid.get()) return;   // already one of this grid's layers
+    if (!layer->name.empty()) {
+        auto existing = grid->getLayerByName(layer->name);
+        if (existing && existing != layer) grid->removeLayer(existing);
+    }
+    if (layer->grid_x == 0 && layer->grid_y == 0) layer->resize(grid->grid_w, grid->grid_h);
+    grid->attachLayer(layer);
 }
 
 int PyGridData::apply_layers_arg(const std::shared_ptr<GridData>& grid,
@@ -98,77 +99,60 @@ int PyGridData::apply_layers_arg(const std::shared_ptr<GridData>& grid,
     // Explicit None -> no rendering layers (entity storage + pathfinding only).
     if (layers_obj == Py_None) return 0;
 
-    PyObject* iterator = PyObject_GetIter(layers_obj);
-    if (!iterator) {
-        PyErr_SetString(PyExc_TypeError,
-            "layers must be an iterable of ColorLayer or TileLayer objects");
-        return -1;
-    }
+    mcrf::PyRef seq(PySequence_Fast(layers_obj,
+        "layers must be an iterable of ColorLayer or TileLayer objects"));
+    if (!seq) return -1;
 
-    auto* color_layer_type = (PyObject*)&mcrfpydef::PyColorLayerType;
-    auto* tile_layer_type  = (PyObject*)&mcrfpydef::PyTileLayerType;
-
-    PyObject* item;
-    while ((item = PyIter_Next(iterator)) != NULL) {
-        bool is_color = PyObject_TypeCheck(item, (PyTypeObject*)color_layer_type);
-        bool is_tile  = PyObject_TypeCheck(item, (PyTypeObject*)tile_layer_type);
+    // #588: validate every item before attaching any, so a bad one leaves no layer attached
+    // to a grid that is never built. No user code runs between here and the last attach.
+    struct Item { PyObject* obj; std::shared_ptr<GridLayer> layer; bool is_color; };
+    std::vector<Item> items;
+    const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.get());
+    PyObject** objs = PySequence_Fast_ITEMS(seq.get());
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* item = objs[i];
+        bool is_color = PyObject_TypeCheck(item, &mcrfpydef::PyColorLayerType);
+        bool is_tile  = PyObject_TypeCheck(item, &mcrfpydef::PyTileLayerType);
         if (!is_color && !is_tile) {
-            Py_DECREF(item);
-            Py_DECREF(iterator);
             PyErr_SetString(PyExc_TypeError,
                 "layers must contain only ColorLayer or TileLayer objects");
             return -1;
         }
-
         // Both wrapper types share the same {data, grid} prefix layout, but read
         // them through their own types rather than punning.
         std::shared_ptr<GridLayer> layer;
-        bool already_attached = false;
-        if (is_color) {
-            auto* py_layer = (PyColorLayerObject*)item;
-            if (!py_layer->data) {
-                Py_DECREF(item); Py_DECREF(iterator);
-                PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
-                return -1;
-            }
-            already_attached = (bool)py_layer->grid;
-            layer = py_layer->data;
-        } else {
-            auto* py_layer = (PyTileLayerObject*)item;
-            if (!py_layer->data) {
-                Py_DECREF(item); Py_DECREF(iterator);
-                PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
-                return -1;
-            }
-            already_attached = (bool)py_layer->grid;
-            layer = py_layer->data;
+        if (is_color) layer = ((PyColorLayerObject*)item)->data;
+        else          layer = ((PyTileLayerObject*)item)->data;
+        if (!layer) {
+            PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
+            return -1;
         }
-
-        if (already_attached) {
-            Py_DECREF(item); Py_DECREF(iterator);
+        if (layer->parent_grid) {
             PyErr_SetString(PyExc_ValueError, "Layer is already attached to another Grid");
             return -1;
         }
-
-        if (attach_layer(grid, layer) < 0) {
-            Py_DECREF(item); Py_DECREF(iterator);
-            return -1;
+        for (const auto& prev : items) {
+            if (prev.layer == layer) {
+                PyErr_SetString(PyExc_ValueError, "layers names the same layer twice");
+                return -1;
+            }
+            if (!layer->name.empty() && prev.layer->name == layer->name) {
+                PyErr_Format(PyExc_ValueError, "layers has two layers named '%s'",
+                             layer->name.c_str());
+                return -1;
+            }
         }
-
-        if (is_color) {
-            ((PyColorLayerObject*)item)->grid = grid;
-        } else {
-            auto* py_layer = (PyTileLayerObject*)item;
-            // #254/#454 - a TileLayer with no texture of its own draws with the grid's,
-            // looked up when drawn (TileLayer::render).
-            py_layer->grid = grid;
-        }
-
-        Py_DECREF(item);
+        if (check_layer_join(*grid, *layer) < 0) return -1;
+        items.push_back({item, std::move(layer), is_color});
     }
 
-    Py_DECREF(iterator);
-    if (PyErr_Occurred()) return -1;
+    for (const auto& it : items) {
+        join_layer(grid, it.layer);
+        // #254/#454 - a TileLayer with no texture of its own draws with the grid's,
+        // looked up when drawn (TileLayer::render).
+        if (it.is_color) ((PyColorLayerObject*)it.obj)->grid = grid;
+        else             ((PyTileLayerObject*)it.obj)->grid = grid;
+    }
 
     grid->layers_need_sort = true;
     return 0;

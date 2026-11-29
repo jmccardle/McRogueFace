@@ -1844,90 +1844,55 @@ PyObject* PyGridLayerAPI::ColorLayer_get_grid(PyColorLayerObject* self, void* cl
     return mcrf::to_python(self->grid);
 }
 
-int PyGridLayerAPI::ColorLayer_set_grid(PyColorLayerObject* self, PyObject* value, void* closure) {
+// #588: `layer.grid = value` for every layer type (ColorLayer, TileLayer, TerminalLayer).
+// Everything is checked before anything changes, so a raise leaves the layer where it was.
+// The C++ layer's parent_grid, not the wrapper's `grid`, says where the layer is: a same-named
+// layer evicts it without the wrapper knowing.
+template <class Wrapper>
+static int set_layer_grid(Wrapper* self, PyObject* value)
+{
     if (!self->data) {
         PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
         return -1;
     }
 
-    // Handle None - unlink from current grid
+    // None (or del) - unlink from the current grid
     if (value == Py_None || value == NULL) {
-        if (self->grid) {
-            self->data->parent_grid = nullptr;
-            self->grid->removeLayer(self->data);
-            self->grid.reset();
-        }
+        if (GridData* old = self->data->parent_grid) old->removeLayer(self->data);
+        self->grid.reset();
         return 0;
     }
 
     // Validate it's a Grid (GridView) or internal _GridData
-    if (!PyObject_TypeCheck(value, &mcrfpydef::PyUIGridViewType) &&
-        !PyObject_TypeCheck(value, &mcrfpydef::PyGridDataType)) {
-        PyErr_SetString(PyExc_TypeError, "grid must be a Grid object or None");
-        return -1;
-    }
-
-    // Extract UIGrid shared_ptr from Grid (UIGridView) or _GridData (UIGrid)
     std::shared_ptr<GridData> target_grid;
     if (PyObject_TypeCheck(value, &mcrfpydef::PyUIGridViewType)) {
         auto* pyview = (PyUIGridViewObject*)value;
         if (pyview->data->grid_data) {
-            // GridView's grid_data is aliased from a UIGrid, cast back
             target_grid = std::static_pointer_cast<GridData>(pyview->data->grid_data);
         }
     } else if (PyObject_TypeCheck(value, &mcrfpydef::PyGridDataType)) {
         target_grid = ((PyGridDataObject*)value)->data;
+    } else {
+        PyErr_SetString(PyExc_TypeError, "grid must be a Grid object or None");
+        return -1;
     }
     if (!target_grid) {
         PyErr_SetString(PyExc_RuntimeError, "Grid has no data");
         return -1;
     }
 
-    // Check if already attached to this grid
-    if (self->grid.get() == target_grid.get()) {
-        return 0;  // Nothing to do
+    if (self->data->parent_grid != target_grid.get()) {
+        if (PyGridData::check_layer_join(*target_grid, *self->data) < 0) return -1;
+        if (GridData* old = self->data->parent_grid) old->removeLayer(self->data);
+        PyGridData::join_layer(target_grid, self->data);
     }
-
-    // Unlink from old grid if any
-    if (self->grid) {
-        self->data->parent_grid = nullptr;
-        self->grid->removeLayer(self->data);
-    }
-
-    // Check for protected names
-    if (!self->data->name.empty() && GridData::isProtectedLayerName(self->data->name)) {
-        PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", self->data->name.c_str());
-        self->grid.reset();
-        return -1;
-    }
-
-    // Handle name collision - unlink existing layer with same name
-    if (!self->data->name.empty()) {
-        auto existing = target_grid->getLayerByName(self->data->name);
-        if (existing && existing.get() != self->data.get()) {
-            existing->parent_grid = nullptr;
-            target_grid->removeLayer(existing);
-        }
-    }
-
-    // Lazy allocation: resize if layer is (0,0)
-    if (self->data->grid_x == 0 && self->data->grid_y == 0) {
-        self->data->resize(target_grid->grid_w, target_grid->grid_h);
-    } else if (self->data->grid_x != target_grid->grid_w ||
-               self->data->grid_y != target_grid->grid_h) {
-        PyErr_Format(PyExc_ValueError,
-            "Layer size (%d, %d) does not match Grid size (%d, %d)",
-            self->data->grid_x, self->data->grid_y,
-            target_grid->grid_w, target_grid->grid_h);
-        self->grid.reset();
-        return -1;
-    }
-
-    // Link to new grid
-    target_grid->attachLayer(self->data);
     self->grid = target_grid;
-
+    // #454: a TileLayer with no texture keeps none; it draws with the grid's.
     return 0;
+}
+
+int PyGridLayerAPI::ColorLayer_set_grid(PyColorLayerObject* self, PyObject* value, void* closure) {
+    return set_layer_grid(self, value);
 }
 
 PyObject* PyGridLayerAPI::ColorLayer_repr(PyColorLayerObject* self) {
@@ -2653,90 +2618,7 @@ PyObject* PyGridLayerAPI::TileLayer_get_grid(PyTileLayerObject* self, void* clos
 }
 
 int PyGridLayerAPI::TileLayer_set_grid(PyTileLayerObject* self, PyObject* value, void* closure) {
-    if (!self->data) {
-        PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
-        return -1;
-    }
-
-    // Handle None - unlink from current grid
-    if (value == Py_None || value == NULL) {
-        if (self->grid) {
-            self->data->parent_grid = nullptr;
-            self->grid->removeLayer(self->data);
-            self->grid.reset();
-        }
-        return 0;
-    }
-
-    // Validate it's a Grid (GridView) or internal _GridData
-    if (!PyObject_TypeCheck(value, &mcrfpydef::PyUIGridViewType) &&
-        !PyObject_TypeCheck(value, &mcrfpydef::PyGridDataType)) {
-        PyErr_SetString(PyExc_TypeError, "grid must be a Grid object or None");
-        return -1;
-    }
-
-    // Extract UIGrid shared_ptr from Grid (UIGridView) or _GridData (UIGrid)
-    std::shared_ptr<GridData> target_grid;
-    if (PyObject_TypeCheck(value, &mcrfpydef::PyUIGridViewType)) {
-        auto* pyview = (PyUIGridViewObject*)value;
-        if (pyview->data->grid_data) {
-            target_grid = std::static_pointer_cast<GridData>(pyview->data->grid_data);
-        }
-    } else if (PyObject_TypeCheck(value, &mcrfpydef::PyGridDataType)) {
-        target_grid = ((PyGridDataObject*)value)->data;
-    }
-    if (!target_grid) {
-        PyErr_SetString(PyExc_RuntimeError, "Grid has no data");
-        return -1;
-    }
-
-    // Check if already attached to this grid
-    if (self->grid.get() == target_grid.get()) {
-        return 0;  // Nothing to do
-    }
-
-    // Unlink from old grid if any
-    if (self->grid) {
-        self->data->parent_grid = nullptr;
-        self->grid->removeLayer(self->data);
-    }
-
-    // Check for protected names
-    if (!self->data->name.empty() && GridData::isProtectedLayerName(self->data->name)) {
-        PyErr_Format(PyExc_ValueError, "Layer name '%s' is reserved", self->data->name.c_str());
-        self->grid.reset();
-        return -1;
-    }
-
-    // Handle name collision - unlink existing layer with same name
-    if (!self->data->name.empty()) {
-        auto existing = target_grid->getLayerByName(self->data->name);
-        if (existing && existing.get() != self->data.get()) {
-            existing->parent_grid = nullptr;
-            target_grid->removeLayer(existing);
-        }
-    }
-
-    // Lazy allocation: resize if layer is (0,0)
-    if (self->data->grid_x == 0 && self->data->grid_y == 0) {
-        self->data->resize(target_grid->grid_w, target_grid->grid_h);
-    } else if (self->data->grid_x != target_grid->grid_w ||
-               self->data->grid_y != target_grid->grid_h) {
-        PyErr_Format(PyExc_ValueError,
-            "Layer size (%d, %d) does not match Grid size (%d, %d)",
-            self->data->grid_x, self->data->grid_y,
-            target_grid->grid_w, target_grid->grid_h);
-        self->grid.reset();
-        return -1;
-    }
-
-    // Link to new grid
-    target_grid->attachLayer(self->data);
-    self->grid = target_grid;
-
-    // #454: a TileLayer with no texture keeps none; it draws with the grid's.
-
-    return 0;
+    return set_layer_grid(self, value);
 }
 
 PyObject* PyGridLayerAPI::TileLayer_repr(PyTileLayerObject* self) {

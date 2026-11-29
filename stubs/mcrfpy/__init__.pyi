@@ -699,7 +699,10 @@ class Grid(Drawable):
     layers: Tuple[Union['ColorLayer', 'TileLayer'], ...]  # Grid layers sorted by z_index
 
     # Appearance
-    texture: Texture  # Read-only
+    texture: Optional[Texture]  # The GridData's atlas; setting it sets cell_size unless cell_size was assigned (#579)
+    cell_size: Vector  # Pixels per cell: follows the texture's sprite size until assigned; None follows again
+    cell_width: int
+    cell_height: int
     fill_color: ColorLike  # Background fill color
 
     # Perspective/FOV

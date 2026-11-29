@@ -4,8 +4,8 @@
 GridData with no texture loaded mcrfpy.default_texture anyway (so it needed a display),
 or fell back to a hardcoded 16x16. Now:
   - GridData.cell_size is a field: unset reads the texture's sprite size, or 1x1 with no
-    texture. Setting a texture fills an unset size; a set one is kept, including when the
-    texture is removed.
+    texture. Until assigned it follows the texture, every time one is set (#579); an
+    assigned one is kept. Removing the texture keeps the size either way.
   - GridData.texture is writable. A grid made with no texture has none, and needs no display.
   - The first time a view draws a grid with no texture, it assigns mcrfpy.default_texture
     and warns (mcrfpy.TextureWarning). A Grid's default size and default camera follow the
@@ -136,9 +136,9 @@ check(tuple(d.cell_size) == (1, 1), "no texture: 1x1")
 d.texture = tex16
 check(d.texture is tex16 and tuple(d.cell_size) == (16, 16), "setting a texture fills an unset size")
 d.texture = tex8
-check(tuple(d.cell_size) == (16, 16), "a filled size is kept when the texture changes")
+check(tuple(d.cell_size) == (8, 8), "a size that follows the texture follows a new one (#579)")
 d.texture = None
-check(d.texture is None and tuple(d.cell_size) == (16, 16), "removing the texture keeps the size")
+check(d.texture is None and tuple(d.cell_size) == (8, 8), "removing the texture keeps the size")
 d.cell_size = None
 check(tuple(d.cell_size) == (1, 1), "cell_size = None unsets it (no texture: 1x1)")
 d.texture = tex8
