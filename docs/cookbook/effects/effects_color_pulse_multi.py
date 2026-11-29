@@ -20,42 +20,55 @@ def ripple_effect(grid, center_x, center_y, color, max_radius=5, duration=1.0):
         max_radius: Maximum ripple size
         duration: Total animation time
     """
-    # Get color layer
-    color_layer = None
-    for layer in grid.layers:
-        if isinstance(layer, mcrfpy.ColorLayer):
-            color_layer = layer
-            break
-
-    if not color_layer:
-        grid.add_layer("color")
-        color_layer = grid.layers[-1]
+    layer = grid.layer("ripple")
+    if layer is None:
+        layer = mcrfpy.ColorLayer(z_index=1, name="ripple")
+        grid.add_layer(layer)
 
     step_duration = duration / max_radius
+    r, g, b = color
 
     for radius in range(max_radius + 1):
-        # Get cells at this radius (ring, not filled)
+        # Cells approximately on the ring edge at this radius
         ring_cells = []
         for dy in range(-radius, radius + 1):
             for dx in range(-radius, radius + 1):
                 dist_sq = dx * dx + dy * dy
-                # Include cells approximately on the ring edge
                 if radius * radius - radius <= dist_sq <= radius * radius + radius:
-                    cell = color_layer.at(center_x + dx, center_y + dy)
-                    if cell:
-                        ring_cells.append(cell)
+                    ring_cells.append((center_x + dx, center_y + dy))
 
-        # Schedule this ring to animate
-        def animate_ring(timer_name, cells=ring_cells, c=color):
-            for cell in cells:
-                cell.color = mcrfpy.Color(c[0], c[1], c[2], 200)
-                # Fade out
-                anim = mcrfpy.Animation("a", 0.0, step_duration * 2, "easeOut")
-                anim.start(cell.color)
+        fade_duration = step_duration * 2
+
+        def make_ring_animator(cells):
+            state = {"t0": None}
+
+            def tick(timer, runtime):
+                if state["t0"] is None:
+                    state["t0"] = runtime
+                t = (runtime - state["t0"]) / 1000.0
+                frac = max(0.0, 1.0 - t / fade_duration)
+                alpha = int(200 * frac)
+                for cx, cy in cells:
+                    layer.set((cx, cy), mcrfpy.Color(r, g, b, alpha))
+                if t >= fade_duration:
+                    for cx, cy in cells:
+                        layer.set((cx, cy), mcrfpy.Color(r, g, b, 0))
+                    timer.stop()
+            return tick
+
+        def start_ring(timer, runtime, cells=ring_cells):
+            mcrfpy.Timer(f"ripple_fade_{id(cells)}", make_ring_animator(cells), 33)
+            timer.stop()
 
         delay = int(radius * step_duration * 1000)
-        mcrfpy.Timer(f"ripple_{radius}", animate_ring, delay, once=True)
+        mcrfpy.Timer(f"ripple_{radius}", start_ring, max(delay, 1), once=True)
 
 
 # Usage
-ripple_effect(grid, 10, 10, (100, 200, 255), max_radius=6, duration=0.8)
+scene = mcrfpy.Scene("demo")
+mcrfpy.current_scene = scene
+
+grid = mcrfpy.Grid(grid_size=(24, 24), pos=(0, 0), size=(512, 512))
+scene.children.append(grid)
+
+ripple_effect(grid, 12, 12, (100, 200, 255), max_radius=6, duration=0.8)
