@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.3.6 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.4.0 status=ok
 # Frame Clipping - clip_children property
 import mcrfpy
 

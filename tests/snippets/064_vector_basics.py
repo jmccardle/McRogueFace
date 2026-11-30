@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.3.6 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.4.0 status=ok
 # Vector Basics - 2D vector operations
 import mcrfpy
 

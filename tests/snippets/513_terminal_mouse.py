@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Grid,InputState,Key,MouseButton,Scene,TerminalLayer] verified=0.3.7-dev status=ok
+# mcrf: objects=[Caption,Color,Grid,InputState,Key,MouseButton,Scene,TerminalLayer] verified=0.4.0 status=ok
 # Mouse - wheel scrolling, forwarding to the program, and selecting text
 import mcrfpy
 

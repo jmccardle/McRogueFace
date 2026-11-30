@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.3.6 status=ok
+# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.4.0 status=ok
 """Advanced: Cave-Carved Dungeon
 
 Combines: BSP (room structure) + Noise (organic cave walls) + Erosion

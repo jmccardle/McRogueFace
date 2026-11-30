@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Scene,TerminalLayer,Texture] verified=0.3.7-dev status=ok
+# mcrf: objects=[Color,Grid,Scene,TerminalLayer,Texture] verified=0.4.0 status=ok
 # Font atlas - Texture.from_font builds the tiles a TerminalLayer draws
 import mcrfpy
 

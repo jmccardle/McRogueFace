@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Scene,Sprite] verified=0.3.6 status=ok
+# mcrf: objects=[Caption,Color,Scene,Sprite] verified=0.4.0 status=ok
 # Sprite Tint - Note: Sprite tinting requires shader
 import mcrfpy
 

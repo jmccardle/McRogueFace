@@ -1,4 +1,4 @@
-# mcrf: objects=[Alignment,Caption,Color,Frame,Scene] verified=0.3.6 status=ok
+# mcrf: objects=[Alignment,Caption,Color,Frame,Scene] verified=0.4.0 status=ok
 # Alignment Margins - Spacing from edges
 import mcrfpy
 

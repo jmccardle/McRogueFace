@@ -1,4 +1,4 @@
-# mcrf: objects=[Scene,Sprite,Texture] verified=0.3.6 status=ok
+# mcrf: objects=[Scene,Sprite,Texture] verified=0.4.0 status=ok
 import mcrfpy
 
 # Load a sprite sheet
