@@ -135,7 +135,24 @@ The guide is [docs/terminal.md](terminal.md); snippets 510-515 show each part.
 
 ## Performance: the Gauntlet
 
-<!-- GAUNTLET: filled in after the runs -->
+The Gauntlet (`make gauntlet`) ramps each trial's load in ~1.6× steps until a frame misses the 16.67 ms budget and records the highest load that held. It is a windowed stress test on a desktop, not a controlled benchmark: desktop noise moves a trial by one or two steps, so only changes of about 2× mean anything.
+
+Three back-to-back runs of the 0.4.0 code (commit e2eebd3, Debian 13, the same machine as 0.3.6), compared with the 0.2.8 baseline (median of three runs) and 0.3.6's median:
+
+| Trial | Unit | 0.2.8 | 0.3.6 | 0.4.0 runs | 0.4.0 (median) | Ratio vs 0.2.8 |
+|---|---|---:|---:|---|---:|---:|
+| entity_swarm | entities | 4123 | 4123 | 10555, 4123, 10555 | 10555 | 2.56 |
+| animation_storm | animations | 10555 | 10555 | 16888, 10555, 10555 | 10555 | 1.00 |
+| grid_titan | grid side | 810 | 810 | 810, 810, 810 | 810 | 1.00 |
+| pathfinder_rush | queries / tick | 450 | 281 | 450, 450, 450 | 450 | 1.00 |
+| ui_avalanche | UI elements | 1611 | 4123 | 4123, 4123, 6597 | 4123 | 2.56 |
+| sightline_siege | FOV entities | 537 | 336 | 537, 537, 537 | 537 | 1.00 |
+
+- **Overall score 1.48, 1.17 and 1.48** against the baseline in the three runs (0.3.6: 1.00).
+- **Entity swarms held one to two steps more** in two of three runs; the third run's entity trial reached the trial's hard cap, so its ceiling is not measured.
+- **Pathfinding and FOV are back at the baseline**, the step 0.3.6 lost in every run. That is a one-step change, inside the noise, and no change this cycle targeted them.
+- **grid_titan stops at its trial maximum** (810) in every run, as in 0.3.6: it measures nothing above that.
+- 0.2.8's baseline was recorded on Debian 12; 0.3.6 and 0.4.0 on Debian 13 with newer Mesa.
 
 ## Known gaps
 
