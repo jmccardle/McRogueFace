@@ -32,7 +32,7 @@ for i in range(50):
     scene.children.append(frame)
 
 def update_metrics(timer, runtime):
-    metrics = mcrfpy.getMetrics()
+    metrics = mcrfpy.get_metrics()
     for name in metrics_list:
         if name in metrics:
             value = metrics[name]
