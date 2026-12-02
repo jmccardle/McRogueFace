@@ -458,8 +458,12 @@ vec3 MeshLayer::computeFaceNormal(const vec3& v0, const vec3& v1, const vec3& v2
 // =============================================================================
 
 size_t MeshLayer::addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
-                          float rotation, const vec3& scale) {
+                          float rotation, const vec3& scale, const vec4* tint) {
     MeshInstance instance(model, pos, rotation, scale);
+    if (tint) {
+        instance.tinted = true;
+        instance.tint = *tint;
+    }
     meshInstances_.push_back(std::move(instance));
     return meshInstances_.size() - 1;
 }
@@ -504,7 +508,7 @@ void MeshLayer::renderMeshInstances(unsigned int shader, const mat4& view, const
         model = model * mat4::scale(inst.scale);
 
         // Render the model
-        inst.model->render(shader, model, view, projection);
+        inst.model->render(shader, model, view, projection, inst.tinted ? &inst.tint : nullptr);
     }
 #endif
 }

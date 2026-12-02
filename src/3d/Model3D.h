@@ -204,19 +204,21 @@ public:
     // =========================================================================
 
     /// Create a unit cube (1x1x1 centered at origin)
-    static std::shared_ptr<Model3D> cube(float size = 1.0f);
+    static std::shared_ptr<Model3D> cube(float size = 1.0f, const vec4& color = vec4(1, 1, 1, 1));
 
     /// Create a flat plane
     /// @param width Size along X axis
     /// @param depth Size along Z axis
     /// @param segments Subdivisions (1 = single quad)
-    static std::shared_ptr<Model3D> plane(float width = 1.0f, float depth = 1.0f, int segments = 1);
+    static std::shared_ptr<Model3D> plane(float width = 1.0f, float depth = 1.0f, int segments = 1,
+                                          const vec4& color = vec4(1, 1, 1, 1));
 
     /// Create a UV sphere
     /// @param radius Sphere radius
     /// @param segments Horizontal segments (longitude)
     /// @param rings Vertical rings (latitude)
-    static std::shared_ptr<Model3D> sphere(float radius = 0.5f, int segments = 16, int rings = 12);
+    static std::shared_ptr<Model3D> sphere(float radius = 0.5f, int segments = 16, int rings = 12,
+                                           const vec4& color = vec4(1, 1, 1, 1));
 
     // =========================================================================
     // Model Information
@@ -284,7 +286,9 @@ public:
     /// @param model Model transformation matrix
     /// @param view View matrix
     /// @param projection Projection matrix
-    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection);
+    /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
+    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
+                const vec4* tint = nullptr);
 
     /// Render with skeletal animation
     /// @param shader Shader program handle (already bound, should be skinned shader)
@@ -401,9 +405,9 @@ inline PyTypeObject PyModel3DType = {
         "Args:\n"
         "    path (str, optional): Path to .glb file to load. If None, creates empty model.\n\n"
         "Class Methods:\n"
-        "    cube(size=1.0) -> Model3D: Create a unit cube\n"
-        "    plane(width=1.0, depth=1.0, segments=1) -> Model3D: Create a flat plane\n"
-        "    sphere(radius=0.5, segments=16, rings=12) -> Model3D: Create a UV sphere\n\n"
+        "    cube(size=1.0, color=None) -> Model3D: Create a cube (vertex colour white, or color)\n"
+        "    plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D: Create a flat plane\n"
+        "    sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D: Create a UV sphere\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"

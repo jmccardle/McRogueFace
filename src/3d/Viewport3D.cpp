@@ -2286,17 +2286,53 @@ static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) 
 // =============================================================================
 
 static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", NULL};
+    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", NULL};
 
     const char* layerName = nullptr;
     PyObject* modelObj = nullptr;
     PyObject* posObj = nullptr;
     float rotation = 0.0f;
-    float scale = 1.0f;
+    PyObject* scaleObj = nullptr;
+    PyObject* colorObj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|ff", const_cast<char**>(kwlist),
-                                     &layerName, &modelObj, &posObj, &rotation, &scale)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOO", const_cast<char**>(kwlist),
+                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj)) {
         return NULL;
+    }
+
+    // Scale: a float (uniform) or an (sx, sy, sz) sequence (#609)
+    vec3 scale(1.0f, 1.0f, 1.0f);
+    if (scaleObj && scaleObj != Py_None) {
+        if (PyFloat_Check(scaleObj) || PyLong_Check(scaleObj)) {
+            float s;
+            if (!mcrf::to_float(scaleObj, s, "scale")) return NULL;
+            scale = vec3(s, s, s);
+        } else if (PyTuple_Check(scaleObj) || PyList_Check(scaleObj)) {
+            if (PySequence_Size(scaleObj) != 3) {
+                PyErr_SetString(PyExc_ValueError, "scale must be a number or an (sx, sy, sz) tuple");
+                return NULL;
+            }
+            float c[3];
+            for (int i = 0; i < 3; i++) {
+                mcrf::PyRef item(PySequence_GetItem(scaleObj, i));
+                if (!item) return NULL;
+                if (!mcrf::to_float(item.get(), c[i], "scale")) return NULL;
+            }
+            scale = vec3(c[0], c[1], c[2]);
+        } else {
+            PyErr_SetString(PyExc_TypeError, "scale must be a number or an (sx, sy, sz) tuple");
+            return NULL;
+        }
+    }
+
+    // Color: multiplied into the instance's vertex colour; None = no tint
+    vec4 tint;
+    bool hasTint = false;
+    if (colorObj && colorObj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(colorObj, c)) return NULL;
+        tint = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
+        hasTint = true;
     }
 
     // Validate model
@@ -2327,7 +2363,8 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
     }
 
     // Add mesh instance
-    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, vec3(scale, scale, scale));
+    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, scale,
+                                 hasTint ? &tint : nullptr);
 
     return PyLong_FromSize_t(index);
 }
@@ -2775,14 +2812,16 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Mesh instance methods (Milestone 6)
     {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0) -> int\n\n"
+     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0, color=None) -> int\n\n"
      "Add a Model3D instance to a layer at the specified position.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to add mesh to (created if needed)\n"
      "    model: Model3D object to place\n"
      "    pos: World position as (x, y, z) tuple\n"
      "    rotation: Y-axis rotation in degrees\n"
-     "    scale: Uniform scale factor\n\n"
+     "    scale: Uniform scale (float) or per-axis (sx, sy, sz) tuple\n"
+     "    color: Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this\n"
+     "        instance's vertex colour; None (default) draws the model as it is\n\n"
      "Returns:\n"
      "    Index of the mesh instance"},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,

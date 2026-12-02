@@ -64,6 +64,8 @@ struct MeshInstance {
     vec3 position;                         // World position
     float rotation = 0.0f;                 // Y-axis rotation in degrees
     vec3 scale = vec3(1.0f, 1.0f, 1.0f);  // Scale factors
+    bool tinted = false;                   // Multiply `tint` into the vertex colour (#609)
+    vec4 tint = vec4(1.0f, 1.0f, 1.0f, 1.0f);
 
     MeshInstance()
         : model(nullptr), position(0, 0, 0), rotation(0.0f), scale(1.0f, 1.0f, 1.0f)
@@ -149,9 +151,11 @@ public:
     /// @param pos World position
     /// @param rotation Y-axis rotation in degrees
     /// @param scale Scale factor (uniform or per-axis)
+    /// @param tint Optional colour multiplied into the instance's vertex colour (nullptr = none)
     /// @return Instance index for later removal
     size_t addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
-                   float rotation = 0.0f, const vec3& scale = vec3(1, 1, 1));
+                   float rotation = 0.0f, const vec3& scale = vec3(1, 1, 1),
+                   const vec4* tint = nullptr);
 
     /// Remove a mesh instance by index
     /// @param index Index returned by addMesh()

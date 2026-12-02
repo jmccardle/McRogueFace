@@ -39,6 +39,8 @@ uniform float u_fog_start;
 uniform float u_fog_end;
 uniform vec3 u_light_dir;
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
+uniform vec4 u_tint;
 
 attribute vec3 a_position;
 attribute vec2 a_texcoord;
@@ -70,6 +72,7 @@ void main() {
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
     vec3 lighting = u_ambient + vec3(diffuse);
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
     v_texcoord = a_texcoord * clipPos.w;
     v_w = clipPos.w;
@@ -160,6 +163,8 @@ uniform float u_fog_start;
 uniform float u_fog_end;
 uniform vec3 u_light_dir;
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
+uniform vec4 u_tint;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -190,6 +195,7 @@ void main() {
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
     vec3 lighting = u_ambient + vec3(diffuse);
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
     v_texcoord = a_texcoord;
 
     float depth = -viewPos.z;
