@@ -317,6 +317,10 @@ public:
     bool getProperty(const std::string& name, sf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
+    // Where an animation ends must be a value assigning would accept (#607, #609): fov in
+    // (0, 180), 0 < near_clip < far_clip, fog_near < fog_far (against the other end's
+    // current value). Raises ValueError.
+    bool checkFloatTarget(const std::string& name, float final_value) const override;
     unsigned sharedProperties() const override {
         return SHARED_POSITION | SHARED_SIZE | SHARED_OPACITY | SHARED_Z_INDEX;
     }

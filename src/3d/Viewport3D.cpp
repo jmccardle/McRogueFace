@@ -1276,7 +1276,13 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
 // The shared names (x, y, pos, w, h, size, opacity, z_index) are handled by
 // UIDrawable (#426); Viewport3D has no rotation/origin attributes.
 bool Viewport3D::setProperty(const std::string& name, float value) {
-    if (name == "fov") { camera_.setFOV(value); return true; }
+    // The ends are checked by checkFloatTarget; an easing that overshoots (back, elastic)
+    // passes through values outside the range, so those frames keep the last good value.
+    if (name == "fov") {
+        if (!(value > 0.0f && value < 180.0f)) return false;
+        camera_.setFOV(value);
+        return true;
+    }
     if (name == "near_clip") {
         if (!(std::isfinite(value) && value > 0.0f && value < camera_.getFarClip())) return false;
         camera_.setClipPlanes(value, camera_.getFarClip());
@@ -1287,8 +1293,8 @@ bool Viewport3D::setProperty(const std::string& name, float value) {
         camera_.setClipPlanes(camera_.getNearClip(), value);
         return true;
     }
-    if (name == "fog_near") { fogNear_ = value; return true; }
-    if (name == "fog_far") { fogFar_ = value; return true; }
+    if (name == "fog_near") { if (!(value < fogFar_)) return false; fogNear_ = value; return true; }
+    if (name == "fog_far") { if (!(value > fogNear_)) return false; fogFar_ = value; return true; }
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1497,11 +1503,10 @@ static PyObject* Viewport3D_get_fov(PyViewport3DObject* self, void* closure) {
 }
 
 static int Viewport3D_set_fov(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fov must be a number");
-        return -1;
-    }
-    self->data->getCamera().setFOV(static_cast<float>(PyFloat_AsDouble(value)));
+    float fov;
+    if (!mcrf::to_float(value, fov, "fov")) return -1;
+    if (!self->data->checkFloatTarget("fov", fov)) return -1;
+    self->data->getCamera().setFOV(fov);
     return 0;
 }
 
@@ -1521,6 +1526,41 @@ static bool Viewport3D_check_clip(float nearClip, float farClip) {
         return false;
     }
     return true;
+}
+
+// fov: finite, strictly between 0 and 180 degrees (#609).
+static bool Viewport3D_check_fov(float fov) {
+    if (!(std::isfinite(fov) && fov > 0.0f && fov < 180.0f)) {
+        PyErr_Format(PyExc_ValueError, "fov must be between 0 and 180 degrees (exclusive), got %R",
+                     mcrf::PyRef(PyFloat_FromDouble(fov)).get());
+        return false;
+    }
+    return true;
+}
+
+// Fog range: finite, fog_near < fog_far (equal ends would divide by zero in the shader), always
+// checked as a pair, like the clip planes (#609).
+static bool Viewport3D_check_fog(float fogNear, float fogFar) {
+    if (!std::isfinite(fogNear) || !std::isfinite(fogFar)) {
+        PyErr_SetString(PyExc_ValueError, "fog_near and fog_far must be finite");
+        return false;
+    }
+    if (!(fogNear < fogFar)) {
+        PyErr_Format(PyExc_ValueError, "fog_near (%R) must be less than fog_far (%R)",
+                     mcrf::PyRef(PyFloat_FromDouble(fogNear)).get(),
+                     mcrf::PyRef(PyFloat_FromDouble(fogFar)).get());
+        return false;
+    }
+    return true;
+}
+
+bool Viewport3D::checkFloatTarget(const std::string& name, float v) const {
+    if (name == "fov") return Viewport3D_check_fov(v);
+    if (name == "near_clip") return Viewport3D_check_clip(v, camera_.getFarClip());
+    if (name == "far_clip") return Viewport3D_check_clip(camera_.getNearClip(), v);
+    if (name == "fog_near") return Viewport3D_check_fog(v, fogFar_);
+    if (name == "fog_far") return Viewport3D_check_fog(fogNear_, v);
+    return UIDrawable::checkFloatTarget(name, v);
 }
 
 static PyObject* Viewport3D_get_near_clip(PyViewport3DObject* self, void* closure) {
@@ -1669,11 +1709,10 @@ static PyObject* Viewport3D_get_fog_near(PyViewport3DObject* self, void* closure
 }
 
 static int Viewport3D_set_fog_near(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fog_near must be a number");
-        return -1;
-    }
-    self->data->setFogRange(static_cast<float>(PyFloat_AsDouble(value)), self->data->getFogFar());
+    float n;
+    if (!mcrf::to_float(value, n, "fog_near")) return -1;
+    if (!self->data->checkFloatTarget("fog_near", n)) return -1;
+    self->data->setFogRange(n, self->data->getFogFar());
     return 0;
 }
 
@@ -1682,11 +1721,10 @@ static PyObject* Viewport3D_get_fog_far(PyViewport3DObject* self, void* closure)
 }
 
 static int Viewport3D_set_fog_far(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fog_far must be a number");
-        return -1;
-    }
-    self->data->setFogRange(self->data->getFogNear(), static_cast<float>(PyFloat_AsDouble(value)));
+    float f;
+    if (!mcrf::to_float(value, f, "fog_far")) return -1;
+    if (!self->data->checkFloatTarget("fog_far", f)) return -1;
+    self->data->setFogRange(self->data->getFogNear(), f);
     return 0;
 }
 
@@ -1771,7 +1809,7 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"camera_target", (getter)Viewport3D_get_camera_target, (setter)Viewport3D_set_camera_target,
      MCRF_PROPERTY(camera_target, "Camera look-at target as (x, y, z) tuple."), NULL},
     {"fov", (getter)Viewport3D_get_fov, (setter)Viewport3D_set_fov,
-     MCRF_PROPERTY(fov, "Camera field of view in degrees."), NULL},
+     MCRF_PROPERTY(fov, "Camera vertical field of view in degrees (float, 0 < fov < 180). Default 60. Animatable."), NULL},
 
     // Background
     {"bg_color", (getter)Viewport3D_get_bg_color, (setter)Viewport3D_set_bg_color,
@@ -1794,14 +1832,14 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"fog_color", (getter)Viewport3D_get_fog_color, (setter)Viewport3D_set_fog_color,
      MCRF_PROPERTY(fog_color, "Fog color. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
     {"fog_near", (getter)Viewport3D_get_fog_near, (setter)Viewport3D_set_fog_near,
-     MCRF_PROPERTY(fog_near, "Fog start distance."), NULL},
+     MCRF_PROPERTY(fog_near, "Fog start distance (float, < fog_far). Default 10. Animatable."), NULL},
     {"near_clip", (getter)Viewport3D_get_near_clip, (setter)Viewport3D_set_near_clip,
      MCRF_PROPERTY(near_clip, "Camera near clip distance (float, > 0 and < far_clip). Default 0.1. Animatable."), NULL},
     {"far_clip", (getter)Viewport3D_get_far_clip, (setter)Viewport3D_set_far_clip,
      MCRF_PROPERTY(far_clip, "Camera far clip distance (float, > near_clip). Default 100. Geometry beyond it is not "
                    "drawn, whatever fog_far says. Animatable."), NULL},
     {"fog_far", (getter)Viewport3D_get_fog_far, (setter)Viewport3D_set_fog_far,
-     MCRF_PROPERTY(fog_far, "Fog end distance."), NULL},
+     MCRF_PROPERTY(fog_far, "Fog end distance (float, > fog_near). Default 100. Animatable."), NULL},
 
     // Lighting (#586)
     {"light_dir", (getter)Viewport3D_get_light_dir, (setter)Viewport3D_set_light_dir,
@@ -1914,6 +1952,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // FOV
+    if (!Viewport3D_check_fov(fov)) return -1;
     self->data->getCamera().setFOV(fov);
 
     // Clip planes (#607)
@@ -1965,6 +2004,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Fog range
+    if (!Viewport3D_check_fog(fog_near, fog_far)) return -1;
     self->data->setFogRange(fog_near, fog_far);
 
     // Lighting (#586); None keeps the default, as for the other optional kwargs
@@ -2397,28 +2437,7 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
 
     // Scale: a float (uniform) or an (sx, sy, sz) sequence (#609)
     vec3 scale(1.0f, 1.0f, 1.0f);
-    if (scaleObj && scaleObj != Py_None) {
-        if (PyFloat_Check(scaleObj) || PyLong_Check(scaleObj)) {
-            float s;
-            if (!mcrf::to_float(scaleObj, s, "scale")) return NULL;
-            scale = vec3(s, s, s);
-        } else if (PyTuple_Check(scaleObj) || PyList_Check(scaleObj)) {
-            if (PySequence_Size(scaleObj) != 3) {
-                PyErr_SetString(PyExc_ValueError, "scale must be a number or an (sx, sy, sz) tuple");
-                return NULL;
-            }
-            float c[3];
-            for (int i = 0; i < 3; i++) {
-                mcrf::PyRef item(PySequence_GetItem(scaleObj, i));
-                if (!item) return NULL;
-                if (!mcrf::to_float(item.get(), c[i], "scale")) return NULL;
-            }
-            scale = vec3(c[0], c[1], c[2]);
-        } else {
-            PyErr_SetString(PyExc_TypeError, "scale must be a number or an (sx, sy, sz) tuple");
-            return NULL;
-        }
-    }
+    if (scaleObj && scaleObj != Py_None && !Entity3D::parseScale(scaleObj, scale)) return NULL;
 
     // Color: multiplied into the instance's vertex colour; None = no tint
     vec4 tint;
@@ -2446,10 +2465,10 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
         PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
         return NULL;
     }
-    float px = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 0)));
-    float py = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 1)));
-    float pz = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 2)));
-    if (PyErr_Occurred()) return NULL;
+    float px, py, pz;
+    if (!mcrf::to_float(PyTuple_GetItem(posObj, 0), px, "pos") ||
+        !mcrf::to_float(PyTuple_GetItem(posObj, 1), py, "pos") ||
+        !mcrf::to_float(PyTuple_GetItem(posObj, 2), pz, "pos")) return NULL;
 
     // Get or create layer
     auto layer = self->data->getLayer(layerName);
