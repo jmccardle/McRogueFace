@@ -386,7 +386,7 @@ PyGetSetDef Billboard::getsetters[] = {
     {"phi", Billboard::get_phi, Billboard::set_phi,
      "Vertical tilt for 'fixed' mode in radians (float)", NULL},
     {"opacity", Billboard::get_opacity, Billboard::set_opacity,
-     "Opacity from 0.0 (transparent) to 1.0 (opaque) (float; finite, clamped to the range like a 2D drawable's)", NULL},
+     "Opacity (float) from 0.0 (transparent) to 1.0 (opaque). Must be finite; clamped to the range, like a 2D drawable's.", NULL},
     {"visible", Billboard::get_visible, Billboard::set_visible,
      "Visibility state (bool)", NULL},
     {NULL}

@@ -1,6 +1,7 @@
 // Viewport3D.cpp - 3D rendering viewport implementation
 
 #include "Viewport3D.h"
+#include <limits>
 #include "PyWrap.h"
 #include "Shader3D.h"
 #include "MeshLayer.h"
@@ -800,8 +801,12 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
 
     // Fog (enable_fog off: no fog contribution at any distance)
     shader.setUniform("u_fog_on", fogEnabled_ ? 1.0f : 0.0f);
+    // fog_far <= fog_near is a hard edge at fog_near: clear before it, full fog beyond. The
+    // shader divides by (end - start), so give it the smallest range a float can hold there.
+    float fogEnd = fogFar_ > fogNear_ ? fogFar_
+                 : std::nextafter(fogNear_, std::numeric_limits<float>::infinity());
     shader.setUniform("u_fog_start", fogNear_);
-    shader.setUniform("u_fog_end", fogFar_);
+    shader.setUniform("u_fog_end", fogEnd);
     shader.setUniform("u_fog_color", fogColor_);
 
     // PS1 affine texture mapping (enable_affine)
@@ -1176,8 +1181,8 @@ bool Viewport3D::setProperty(const std::string& name, float value) {
         camera_.setClipPlanes(camera_.getNearClip(), value);
         return true;
     }
-    if (name == "fog_near") { if (!(value < fogFar_)) return false; fogNear_ = value; return true; }
-    if (name == "fog_far") { if (!(value > fogNear_)) return false; fogFar_ = value; return true; }
+    if (name == "fog_near") { if (!std::isfinite(value)) return false; fogNear_ = value; return true; }
+    if (name == "fog_far") { if (!std::isfinite(value)) return false; fogFar_ = value; return true; }
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1421,17 +1426,13 @@ static bool Viewport3D_check_fov(float fov) {
     return true;
 }
 
-// Fog range: finite, fog_near < fog_far (equal ends would divide by zero in the shader), always
-// checked as a pair, like the clip planes (#609).
+// Fog range: each end only has to be finite. The two are NOT checked against each other: they
+// are set one at a time, so an ordering rule would make `vp.fog_near, vp.fog_far = 500, 600`
+// fail or pass depending on which side of the old range the new one lies. fog_far <= fog_near is
+// defined instead: a hard edge at fog_near (see beginPass).
 static bool Viewport3D_check_fog(float fogNear, float fogFar) {
     if (!std::isfinite(fogNear) || !std::isfinite(fogFar)) {
         PyErr_SetString(PyExc_ValueError, "fog_near and fog_far must be finite");
-        return false;
-    }
-    if (!(fogNear < fogFar)) {
-        PyErr_Format(PyExc_ValueError, "fog_near (%R) must be less than fog_far (%R)",
-                     mcrf::PyRef(PyFloat_FromDouble(fogNear)).get(),
-                     mcrf::PyRef(PyFloat_FromDouble(fogFar)).get());
         return false;
     }
     return true;
@@ -1715,14 +1716,14 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"fog_color", (getter)Viewport3D_get_fog_color, (setter)Viewport3D_set_fog_color,
      MCRF_PROPERTY(fog_color, "Fog color (Color). Set with a Color, an (r, g, b[, a]) tuple or a colour name. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
     {"fog_near", (getter)Viewport3D_get_fog_near, (setter)Viewport3D_set_fog_near,
-     MCRF_PROPERTY(fog_near, "Fog start distance (float, < fog_far). Default 10. Animatable."), NULL},
+     MCRF_PROPERTY(fog_near, "Fog start distance (float): no fog nearer than this. Default 10. Animatable."), NULL},
     {"near_clip", (getter)Viewport3D_get_near_clip, (setter)Viewport3D_set_near_clip,
      MCRF_PROPERTY(near_clip, "Camera near clip distance (float, > 0 and < far_clip). Default 0.1. Animatable."), NULL},
     {"far_clip", (getter)Viewport3D_get_far_clip, (setter)Viewport3D_set_far_clip,
      MCRF_PROPERTY(far_clip, "Camera far clip distance (float, > near_clip). Default 100. Geometry beyond it is not "
                    "drawn, whatever fog_far says. Animatable."), NULL},
     {"fog_far", (getter)Viewport3D_get_fog_far, (setter)Viewport3D_set_fog_far,
-     MCRF_PROPERTY(fog_far, "Fog end distance (float, > fog_near). Default 100. Animatable."), NULL},
+     MCRF_PROPERTY(fog_far, "Fog end distance (float): full fog from here on. At or below fog_near, fog is a hard edge at fog_near. Default 100. Animatable."), NULL},
 
     // Lighting (#586)
     {"light_dir", (getter)Viewport3D_get_light_dir, (setter)Viewport3D_set_light_dir,

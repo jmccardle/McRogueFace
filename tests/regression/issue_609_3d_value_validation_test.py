@@ -5,8 +5,8 @@
   negative factor turned it inside out and lit it from behind.)
 - Non-finite angles and positions -> ValueError: Entity3D.rotation (setter and constructor),
   world_x/y/z, Billboard.pos/theta/phi/opacity, add_mesh(pos=).
-- Viewport3D.fov in (0, 180); fog_near < fog_far, finite (equal ends divided by zero in the
-  shader). Constructor and setters alike.
+- Viewport3D.fov in (0, 180); fog_near / fog_far finite (independent: far <= near is a hard
+  edge at fog_near). Constructor and setters alike.
 - animate() to an end value assigning would refuse raises at animate() time: near_clip past
   far_clip used to stop silently at the last frame that was still valid.
 - Billboard.sprite_index outside 0..texture.sprite_count-1 -> IndexError, in the setter, the
@@ -80,13 +80,19 @@ vp.fov = 90.0
 check(vp.fov == 90.0, "a valid fov assigns")
 
 vp.fog_near, vp.fog_far = 10.0, 100.0
-raises(ValueError, setattr_(vp, "fog_near", 100.0), "fog_near == fog_far")
-raises(ValueError, setattr_(vp, "fog_far", 5.0), "fog_far < fog_near")
 raises(ValueError, setattr_(vp, "fog_far", INF), "fog_far = inf")
 raises(ValueError, setattr_(vp, "fog_near", NAN), "fog_near = nan")
-raises(ValueError, lambda: mcrfpy.Viewport3D(fog_near=50.0, fog_far=50.0), "Viewport3D(fog_near == fog_far)")
-raises(ValueError, lambda: vp.animate("fog_near", 150.0, 0.5), "animate('fog_near', past fog_far)")
 check((vp.fog_near, vp.fog_far) == (10.0, 100.0), "rejected fog values changed nothing")
+# The two ends are independent (set one at a time, so no ordering rule): moving the whole range
+# up or down works in either assignment order, and far <= near is a hard edge, not an error.
+vp.fog_near, vp.fog_far = 500.0, 600.0
+check((vp.fog_near, vp.fog_far) == (500.0, 600.0), "fog range moved up, near first")
+vp.fog_near, vp.fog_far = 1.0, 2.0
+check((vp.fog_near, vp.fog_far) == (1.0, 2.0), "fog range moved down, near first")
+vp.fog_far = 1.0
+check(vp.fog_far == 1.0, "fog_far == fog_near is accepted (hard edge at fog_near)")
+check(mcrfpy.Viewport3D(fog_near=50.0, fog_far=50.0).fog_far == 50.0, "Viewport3D(fog_near == fog_far)")
+vp.fog_near, vp.fog_far = 10.0, 100.0
 
 # The reviewer's case: animate near_clip past far_clip
 check(vp.far_clip == 100.0, "far_clip default 100")
