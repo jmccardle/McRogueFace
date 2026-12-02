@@ -1493,23 +1493,23 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "cube(size=1.0, color=None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
+     "cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
+     "plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"sphere", (PyCFunction)py_sphere, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
+     "sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {NULL}
 };
 
 PyGetSetDef Model3D::getsetters[] = {
-    {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (read-only)", NULL},
-    {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (read-only)", NULL},
-    {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (read-only)", NULL},
-    {"bounds", get_bounds, NULL, "AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z)) (read-only)", NULL},
-    {"name", get_name, NULL, "Model name (read-only)", NULL},
-    {"mesh_count", get_mesh_count, NULL, "Number of submeshes (read-only)", NULL},
-    {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (read-only)", NULL},
-    {"animation_clips", get_animation_clips, NULL, "List of animation clip names (read-only)", NULL},
+    {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (int, read-only)", NULL},
+    {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (int, read-only)", NULL},
+    {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (bool, read-only)", NULL},
+    {"bounds", get_bounds, NULL, "Axis-aligned bounding box (tuple[tuple[float, float, float], tuple[float, float, float]], read-only) as ((min_x, min_y, min_z), (max_x, max_y, max_z))", NULL},
+    {"name", get_name, NULL, "Model name (str, read-only)", NULL},
+    {"mesh_count", get_mesh_count, NULL, "Number of submeshes (int, read-only)", NULL},
+    {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (int, read-only)", NULL},
+    {"animation_clips", get_animation_clips, NULL, "List of animation clip names (list[str], read-only)", NULL},
     {NULL}
 };
 

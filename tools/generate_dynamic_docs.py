@@ -196,17 +196,28 @@ def get_all_functions():
             }
     return functions
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from generate_stubs_v2 import internal_types  # noqa: E402
+
+
 def get_all_classes():
     """Get all classes and their methods/properties."""
     classes = {}
-    for name in dir(mcrfpy):
-        if name.startswith('_'):
-            continue
-        obj = getattr(mcrfpy, name)
+    exported = {name: getattr(mcrfpy, name) for name in dir(mcrfpy)
+                if not name.startswith('_') and inspect.isclass(getattr(mcrfpy, name))}
+    # #611: the types the API returns but does not export (VoxelPoint, GridPoint,
+    # UICollection, ...) are documented too, found the way the stub generator finds them.
+    internal = {n: t for n, t in internal_types(exported).items() if not n.startswith('_')}
+    for name in sorted(list(exported) + list(internal)):
+        obj = exported.get(name) or internal[name]
         if inspect.isclass(obj):
+            doc = obj.__doc__ or ""
+            if name in internal:
+                doc = ("(Not exported: an object of this type is returned by the API; "
+                       "it is not constructed directly.)\n\n" + doc)
             class_info = {
                 "name": name,
-                "doc": obj.__doc__ or "",
+                "doc": doc,
                 "methods": {},
                 "properties": {},
                 "bases": [base.__name__ for base in obj.__bases__ if base.__name__ != 'object']

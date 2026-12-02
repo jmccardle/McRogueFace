@@ -1281,21 +1281,23 @@ PyObject* Entity3D::get_is_moving(PyEntity3DObject* self, void* closure)
 
 PyMethodDef Entity3D::methods[] = {
     {"path_to", (PyCFunction)Entity3D::py_path_to, METH_VARARGS | METH_KEYWORDS,
-     "path_to(x, z) or path_to(pos=(x, z)) -> list\n\n"
+     "path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]\n\n"
      "Compute A* path to target position.\n"
-     "Returns list of (x, z) tuples, or empty list if no path exists."},
+     "Returns list of (x, z) tuples, or empty list if no path exists.\n"
+     "Raises ValueError if no target is given or a coordinate is negative."},
     {"teleport", (PyCFunction)Entity3D::py_teleport, METH_VARARGS | METH_KEYWORDS,
-     "teleport(x, z) or teleport(pos=(x, z))\n\n"
-     "Instantly move to target position without animation."},
+     "teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None\n\n"
+     "Instantly move to target position without animation.\n"
+     "Raises ValueError if no target is given or a coordinate is negative."},
     {"at", (PyCFunction)Entity3D::py_at, METH_VARARGS | METH_KEYWORDS,
-     "at(x, z) -> dict\n\n"
+     "at(x: int, z: int) -> dict[str, bool]\n\n"
      "Get visibility state for a cell from this entity's perspective.\n"
      "Returns dict with 'visible' and 'discovered' boolean keys."},
     {"update_visibility", (PyCFunction)Entity3D::py_update_visibility, METH_NOARGS,
-     "update_visibility()\n\n"
+     "update_visibility() -> None\n\n"
      "Recompute field of view from current position."},
     {"animate", (PyCFunction)Entity3D::py_animate, METH_VARARGS | METH_KEYWORDS,
-     "animate(property, target, duration, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace')\n\n"
+     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation\n\n"
      "Animate a property over time.\n\n"
      "Args:\n"
      "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
@@ -1308,12 +1310,12 @@ PyMethodDef Entity3D::methods[] = {
      "    callback: Called with (target, property, value) when complete\n"
      "    conflict_mode: 'replace', 'queue', or 'error'"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS,
-     "follow_path(path)\n\n"
+     "follow_path(path: list[tuple[int, int]], /) -> None\n\n"
      "Queue path positions for smooth movement.\n\n"
      "Args:\n"
      "    path: List of (x, z) tuples (as returned by path_to())"},
     {"clear_path", (PyCFunction)Entity3D::py_clear_path, METH_NOARGS,
-     "clear_path()\n\n"
+     "clear_path() -> None\n\n"
      "Clear the movement queue and stop at current position."},
     {NULL}  // Sentinel
 };
@@ -1322,24 +1324,24 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"name", (getter)Entity3D::get_name, (setter)Entity3D::set_name,
      "Entity name (str). Used for find() lookup.", NULL},
     {"pos", (getter)Entity3D::get_pos, (setter)Entity3D::set_pos,
-     "Grid position (x, z). Setting triggers smooth movement.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Setting triggers smooth movement; set with a tuple of ints.", NULL},
     {"grid_pos", (getter)Entity3D::get_grid_pos, (setter)Entity3D::set_grid_pos,
-     "Grid position (x, z). Same as pos.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Same as pos.", NULL},
     {"world_pos", (getter)Entity3D::get_world_pos, NULL,
-     "Current world position (x, y, z) (read-only). Includes animation interpolation.", NULL},
+     "Current world position (tuple[float, float, float], read-only) as (x, y, z). Includes animation interpolation.", NULL},
     {"rotation", (getter)Entity3D::get_rotation, (setter)Entity3D::set_rotation,
-     "Yaw: rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X "
+     "Yaw (float): rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X "
      "(counter-clockwise seen from above).", NULL},
     {"pitch", (getter)Entity3D::get_pitch, (setter)Entity3D::set_pitch,
-     "Pitch in degrees, about the entity's own X axis: positive = nose up. Applied after roll, "
+     "Pitch (float) in degrees, about the entity's own X axis: positive = nose up. Applied after roll, "
      "before yaw. Animatable.", NULL},
     {"roll", (getter)Entity3D::get_roll, (setter)Entity3D::set_roll,
-     "Roll in degrees, about the entity's own Z (forward) axis: positive = right side down, as seen "
+     "Roll (float) in degrees, about the entity's own Z (forward) axis: positive = right side down, as seen "
      "from behind. Applied first. Animatable.", NULL},
     {"scale", (getter)Entity3D::get_scale, (setter)Entity3D::set_scale,
-     "Uniform scale factor. Can also set as (x, y, z) tuple.", NULL},
+     "Scale factor (float). Reads back the X scale; set with a number for uniform scale or an (x, y, z) tuple of numbers for per-axis scale.", NULL},
     {"visible", (getter)Entity3D::get_visible, (setter)Entity3D::set_visible,
-     "Visibility state.", NULL},
+     "Visibility state (bool).", NULL},
     {"world_x", (getter)Entity3D::get_world_x, (setter)Entity3D::set_world_x,
      "World-space X (float). Animatable.", NULL},
     {"world_y", (getter)Entity3D::get_world_y, (setter)Entity3D::set_world_y,
@@ -1358,33 +1360,33 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
      "with no model, the placeholder cube's colour.", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
-     "Owning Viewport3D (read-only).", NULL},
+     "Owning viewport (Viewport3D | None, read-only). None until the entity is appended to a viewport's entities.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
-     "3D model (Model3D). If None, uses placeholder cube.", NULL},
+     "3D model (Model3D | None). If None, uses placeholder cube.", NULL},
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,
-     "Current animation clip name. Set to play an animation.", NULL},
+     "Current animation clip name (str). Set to play an animation.", NULL},
     {"anim_time", (getter)Entity3D::get_anim_time, (setter)Entity3D::set_anim_time,
-     "Current time position in animation (seconds).", NULL},
+     "Current time position in animation (float, seconds).", NULL},
     {"anim_speed", (getter)Entity3D::get_anim_speed, (setter)Entity3D::set_anim_speed,
-     "Animation playback speed multiplier. 1.0 = normal speed.", NULL},
+     "Animation playback speed multiplier (float). 1.0 = normal speed.", NULL},
     {"anim_loop", (getter)Entity3D::get_anim_loop, (setter)Entity3D::set_anim_loop,
-     "Whether animation loops when it reaches the end.", NULL},
+     "Whether animation loops when it reaches the end (bool).", NULL},
     {"anim_paused", (getter)Entity3D::get_anim_paused, (setter)Entity3D::set_anim_paused,
-     "Whether animation playback is paused.", NULL},
+     "Whether animation playback is paused (bool).", NULL},
     {"anim_frame", (getter)Entity3D::get_anim_frame, NULL,
-     "Current animation frame number (read-only, approximate at 30fps).", NULL},
+     "Current animation frame number (int, read-only, approximate at 30fps).", NULL},
     {"on_anim_complete", (getter)Entity3D::get_on_anim_complete, (setter)Entity3D::set_on_anim_complete,
-     "Callback(entity, clip_name) when non-looping animation ends.", NULL},
+     "Callback (Callable[..., Any] | None) called as callback(entity, clip_name) when a non-looping animation ends. Set to None to clear.", NULL},
     {"auto_animate", (getter)Entity3D::get_auto_animate, (setter)Entity3D::set_auto_animate,
-     "Enable auto-play of walk/idle clips based on movement.", NULL},
+     "Enable auto-play of walk/idle clips based on movement (bool).", NULL},
     {"walk_clip", (getter)Entity3D::get_walk_clip, (setter)Entity3D::set_walk_clip,
-     "Animation clip to play when entity is moving.", NULL},
+     "Animation clip to play when entity is moving (str).", NULL},
     {"idle_clip", (getter)Entity3D::get_idle_clip, (setter)Entity3D::set_idle_clip,
-     "Animation clip to play when entity is stationary.", NULL},
+     "Animation clip to play when entity is stationary (str).", NULL},
     {"is_moving", (getter)Entity3D::get_is_moving, NULL,
-     "Whether entity is currently moving (read-only).", NULL},
+     "Whether entity is currently moving (bool, read-only).", NULL},
 
     {NULL}  // Sentinel
 };

@@ -315,22 +315,22 @@ PyObject* EntityCollection3D::find(PyEntityCollection3DObject* self, PyObject* a
 
 PyMethodDef EntityCollection3D::methods[] = {
     {"append", (PyCFunction)EntityCollection3D::append, METH_O,
-     "append(entity)\n\n"
+     "append(entity: Entity3D, /) -> None\n\n"
      "Add an Entity3D to the collection."},
     {"remove", (PyCFunction)EntityCollection3D::remove, METH_O,
-     "remove(entity)\n\n"
+     "remove(entity: Entity3D, /) -> None\n\n"
      "Remove an Entity3D from the collection."},
     {"clear", (PyCFunction)EntityCollection3D::clear, METH_NOARGS,
-     "clear()\n\n"
+     "clear() -> None\n\n"
      "Remove all entities from the collection."},
     {"pop", (PyCFunction)EntityCollection3D::pop, METH_VARARGS | METH_KEYWORDS,
-     "pop(index=-1) -> Entity3D\n\n"
+     "pop(index: int = -1) -> Entity3D\n\n"
      "Remove and return Entity3D at index (default: last)."},
     {"extend", (PyCFunction)EntityCollection3D::extend, METH_O,
-     "extend(iterable)\n\n"
+     "extend(iterable: Iterable[Entity3D], /) -> None\n\n"
      "Add all Entity3D objects from iterable to the collection."},
     {"find", (PyCFunction)EntityCollection3D::find, METH_VARARGS | METH_KEYWORDS,
-     "find(name) -> Entity3D or None\n\n"
+     "find(name: str) -> Entity3D | None\n\n"
      "Find an Entity3D by name. Returns None if not found."},
     {NULL}  // Sentinel
 };

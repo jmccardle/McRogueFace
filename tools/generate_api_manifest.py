@@ -240,6 +240,26 @@ def collect_module_attributes():
             "doc": doc,
             "doc_sha": doc_hash(doc),
         }
+    # The engine's singleton objects (mcrfpy.keyboard, mouse, window, config): plain module
+    # attributes holding an instance of an mcrfpy type. They are neither classes, functions
+    # nor getset descriptors, so without this they were in no section of the manifest, and
+    # the snippet lint (R4) rejected every snippet that used them.
+    for name in sorted(dir(mcrfpy)):
+        if name.startswith("_") or name in attrs:
+            continue
+        value = getattr(mcrfpy, name)
+        if isinstance(value, (type, _types.ModuleType)) or callable(value):
+            continue
+        if type(value).__module__ != "mcrfpy":
+            continue
+        doc = type(value).__doc__ or ""
+        attrs[name] = {
+            "kind": "instance",
+            "type": type(value).__name__,
+            "readonly": True,
+            "doc": doc,
+            "doc_sha": doc_hash(doc),
+        }
     return attrs
 
 

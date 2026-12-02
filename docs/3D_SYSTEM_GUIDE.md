@@ -1,0 +1,843 @@
+# 3D: `Viewport3D`
+
+A `Viewport3D` is a drawable that shows a small 3D world inside a 2D scene: terrain from a
+`HeightMap`, placed models, voxel structures, entities that walk a grid, and camera-facing
+sprites. It renders at a low internal resolution and scales the image up, unfiltered, for a
+PS1-era look. This guide covers setting one up, each kind of content, lighting, the retro
+options, testing, performance and the limits.
+
+**Experimental.** The 3D classes (`Viewport3D`, `Entity3D`, `Model3D`, `Billboard`,
+`VoxelGrid`, and the `VoxelPoint` / `VoxelRegion` / `EntityCollection3D` objects they return)
+are not part of the 1.0 API freeze. They can change in a minor release.
+
+The examples come from the snippet library (`tests/snippets/520_3d_hello.py` to
+`530_3d_ps1_look.py`), where each one runs as a test; `tests/integration/guide_3d_recipes_test.py`
+drives their callbacks and checks what the guide says they do. In the examples, `vp` is a
+`Viewport3D` and `scene` a `Scene`.
+
+| I want to | Read |
+|---|---|
+| see something in 3D | section 2 |
+| point the camera, set the view distance | section 3 |
+| make ground from a height map | section 4 |
+| place models | sections 5 and 6 |
+| build with blocks, or drive a vehicle | section 7 |
+| move characters on a grid, click to walk | section 8 |
+| show sprites in 3D | section 9 |
+| change the light | section 10 |
+| test a 3D scene | section 12 |
+
+---
+
+## 1. The world
+
+- **Axes.** Y is up. The ground is the X-Z plane. Looking along +Z (with Y up), +X is to
+  your **left**: the coordinate system is right-handed.
+- **Units.** World units are yours; one navigation cell is `vp.cell_size` units (default 1).
+- **Draw order inside a viewport:** mesh layers (by `z_index`, lower first), then voxel
+  layers (by `z_index`), then entities, then billboards. Depth testing sorts the opaque ones.
+- **Rotations** of entities, mesh instances and voxel grids follow one convention, in
+  degrees: `rotation` (yaw) 0 faces +Z, and positive turns toward +X (counter-clockwise seen
+  from above); `pitch` positive is nose up; `roll` positive is right side down. They apply
+  as roll, then pitch, then yaw.
+- **Only what you add is drawn.** An empty viewport is its `bg_color`.
+
+---
+
+## 2. Hello, 3D
+
+<!-- snippet: 520_3d_hello region=hello -->
+```python
+# A Viewport3D is a drawable like a Frame: it has a position and a size on screen.
+# It renders its world at render_resolution and scales that image up to its size.
+vp = mcrfpy.Viewport3D(pos=(32, 32), size=(640, 480), render_resolution=(320, 240),
+                       bg_color=(30, 30, 60))
+scene.children.append(vp)
+
+# The camera: where the eye is, the point it looks at, the vertical field of view.
+# (The default light comes from this side: -X, -Z and above.)
+vp.camera_pos = (-4.0, 3.0, -6.0)
+vp.camera_target = (0.0, 0.0, 0.0)
+vp.fov = 60.0
+
+# A 2 x 2 x 2 cube at the world origin, on a mesh layer named "props".
+cube = mcrfpy.Model3D.cube(2.0, color=(220, 90, 60))
+vp.add_mesh("props", cube, pos=(0.0, 0.0, 0.0))
+```
+<!-- /snippet -->
+
+`Model3D` primitives and files are uploaded to the GPU when they are made, so making one
+needs OpenGL: a display (under `--headless` too; use `xvfb-run` on a machine without one).
+Making one with no display raises `RuntimeError` (section 12).
+
+`bg_color`, `fog_color`, `light_color` and the `color=` arguments take a `Color`, an
+`(r, g, b)` or `(r, g, b, a)` tuple, or a colour name.
+
+---
+
+## 3. The camera, clipping and fog
+
+The camera is three properties: `camera_pos` (the eye), `camera_target` (the point it looks
+at) and `fov` (the vertical field of view, in degrees). The image's aspect ratio is the
+viewport's display `size`.
+
+- `vp.follow(entity, distance=10, height=5, smoothing=1.0)` puts the camera `distance`
+  behind and `height` above an entity, looking the way it faces. It moves the camera once:
+  call it every frame (from a `Timer`) to keep following. `smoothing` below 1 moves only that
+  fraction of the way per call.
+- `vp.orbit_camera(angle, distance, height)` puts the camera on a circle around the world
+  origin, `angle` in radians, looking at the origin.
+- `camera_pos` and `camera_target` are not animatable; move them from a `Timer`. `fov`,
+  `near_clip` and `far_clip` are (`vp.animate("fov", 90.0, 1.0)`).
+
+**Clip planes.** Only what lies between `near_clip` (default 0.1) and `far_clip` (default
+100) units from the camera is drawn. Both must be positive and `near_clip < far_clip`
+(otherwise `ValueError`).
+
+**Fog.** Each vertex is blended toward `fog_color` by its distance from the camera: not at
+all before `fog_near` (default 10), entirely at `fog_far` (default 100), linearly between.
+Fog is independent of the clip planes. If `fog_far` is beyond `far_clip`, things are cut off
+while still visible; to make them fade out instead, keep `fog_far <= far_clip` and use the
+background colour as the fog colour:
+
+<!-- snippet: 521_3d_fog_and_clip region=fog -->
+```python
+# Nothing beyond far_clip is drawn. Fog blends each vertex toward fog_color by its
+# distance from the camera: none before fog_near, all of it at fog_far. With
+# fog_far at (or inside) far_clip and fog_color equal to bg_color, things fade
+# out before they are cut off.
+vp.near_clip = 0.1
+vp.far_clip = 60.0
+vp.fog_near = 15.0
+vp.fog_far = 60.0
+vp.bg_color = (90, 100, 120)
+vp.fog_color = (90, 100, 120)
+```
+<!-- /snippet -->
+
+Fog is always applied: `enable_fog = False` does not turn it off today (section 15). To have
+no fog, set `fog_near` and `fog_far` beyond `far_clip`.
+
+---
+
+## 4. Terrain from a HeightMap
+
+`build_terrain(layer, heightmap, y_scale, cell_size)` turns a `HeightMap` into a mesh on a
+mesh layer: the map's sample `(x, z)` becomes the vertex `(x * cell_size, value * y_scale,
+z * cell_size)`, so an N x M map makes (N - 1) x (M - 1) quads. It returns the vertex count.
+`apply_terrain_colors(layer, r, g, b)` colours the vertices from three maps of the same size,
+values 0 to 1.
+
+<!-- snippet: 522_3d_terrain region=terrain -->
+```python
+# Heights in 0..1. A 33 x 33 map gives 32 x 32 terrain quads.
+hm = mcrfpy.HeightMap((33, 33))
+hm.mid_point_displacement(0.5, seed=7)
+hm.normalize(0.0, 1.0)
+
+# Sample (x, z) of the map becomes the vertex (x * cell_size, h * y_scale, z * cell_size).
+Y_SCALE = 6.0
+CELL = 1.0
+vp.build_terrain("ground", hm, y_scale=Y_SCALE, cell_size=CELL)
+
+# Vertex colours come from three maps in 0..1 (red, green, blue), one value per sample.
+r = mcrfpy.HeightMap((33, 33), fill=0.25)
+g = mcrfpy.HeightMap((33, 33), fill=0.35)
+g.add(hm).scale(0.6)             # higher ground is greener...
+b = mcrfpy.HeightMap((33, 33), fill=0.15)
+r.add(hm).scale(0.6)             # ...and lighter
+vp.apply_terrain_colors("ground", r, g, b)
+```
+<!-- /snippet -->
+
+Terrain is a mesh only. Walking on it is the **navigation grid**: `apply_heightmap(hm,
+y_scale)` sizes the grid to the map (one cell per sample) and sets each cell's `height` to
+`value * y_scale`. `set_slope_cost(max_slope, cost_multiplier)` then marks a cell not
+walkable when its height differs from one of its four neighbours by more than `max_slope`
+world units, and `apply_threshold(hm, min_height, max_height, walkable)` sets `walkable` on
+the cells whose raw map value (0 to 1, before `y_scale`) is in a range (water, pits).
+`vp.at(x, z)` returns a cell (`VoxelPoint`: `walkable`, `transparent`, `height`, `cost`), which
+you can also edit.
+
+<!-- snippet: 522_3d_terrain region=walkable -->
+```python
+# The navigation grid: one cell per heightmap sample, height = value * y_scale.
+vp.cell_size = CELL
+vp.apply_heightmap(hm, y_scale=Y_SCALE)
+# A cell whose height differs from a neighbour's by more than max_slope is not walkable.
+vp.set_slope_cost(max_slope=0.8)
+```
+<!-- /snippet -->
+
+Use the same `cell_size` for `build_terrain` and `vp.cell_size`: the terrain mesh and the
+grid are scaled separately.
+
+**Gameplay queries.** The `HeightMap` you built from is the place to ask about the ground:
+
+- height at any point: `hm.get_interpolated((x / cell_size, z / cell_size)) * y_scale`
+  (bilinear between samples; the mesh splits each quad into two triangles, so inside a quad
+  the two can differ slightly);
+- `hm.get_slope((x, z))` and `hm.get_normal((x, z))` at a sample, in map units: they do not
+  know `y_scale` or `cell_size`;
+- a cell's grid height: `vp.at(x, z).height` (already scaled).
+
+<!-- snippet: 522_3d_terrain region=query -->
+```python
+def ground_height(x, z):
+    """World height of the terrain at world (x, z), between samples too."""
+    return hm.get_interpolated((x / CELL, z / CELL)) * Y_SCALE
+
+
+# Stand a marker on the ground at a point between samples.
+x, z = 12.4, 20.7
+marker = mcrfpy.Model3D.cube(0.6, color=(255, 230, 80))
+vp.add_mesh("props", marker, pos=(x, ground_height(x, z) + 0.3, z))
+```
+<!-- /snippet -->
+
+---
+
+## 5. Placing models: mesh layers
+
+A **mesh layer** is a named list of placed models. `vp.add_mesh(layer, model, pos, rotation,
+scale, color, pitch, roll)` places one instance and returns its index; the layer is created
+the first time a name is used. One `Model3D` can be placed any number of times.
+
+- `scale` is one number or a per-axis `(sx, sy, sz)`.
+- `color` multiplies the model's vertex colours for this instance (white leaves it as it is).
+- `rotation`, `pitch`, `roll` are degrees (section 1); `pos` is where the model's own origin goes.
+
+`Model3D.cube(size, color)`, `Model3D.plane(width, depth, segments, color)` and
+`Model3D.sphere(radius, segments, rings, color)` (drawn inside out today, section 15) build
+primitives centred on their origin, with `color` baked into their vertices (default white).
+
+<!-- snippet: 523_3d_meshes region=primitives -->
+```python
+# Primitives are built centred on their own origin. color is baked into the model.
+floor = mcrfpy.Model3D.plane(16.0, 16.0, segments=4, color=(90, 110, 90))
+box = mcrfpy.Model3D.cube(1.0)                   # white: tinted per placement below
+```
+<!-- /snippet -->
+
+<!-- snippet: 523_3d_meshes region=place -->
+```python
+# add_mesh(layer, model, pos, rotation, scale, color, pitch, roll) places one instance;
+# the layer is created on first use. One model can be placed any number of times.
+vp.add_mesh("ground", floor, pos=(2.0, 0.0, 3.0))
+vp.add_mesh("props", box, pos=(0.0, 0.5, 0.0), color=(230, 80, 60))
+# a long beam: per-axis scale (sx, sy, sz), turned 30 degrees (yaw) toward +X
+vp.add_mesh("props", box, pos=(3.0, 0.25, 0.0), scale=(0.5, 0.5, 3.0), rotation=30.0,
+            color=(80, 160, 230))
+# a ramp: nose (+Z end) up 20 degrees
+vp.add_mesh("props", box, pos=(0.0, 0.6, 4.0), scale=(1.5, 0.2, 3.0), pitch=20.0,
+            color=(220, 200, 90))
+# a banked plank: right side down 30 degrees
+vp.add_mesh("props", box, pos=(4.0, 1.0, 5.0), scale=(2.0, 0.2, 1.0), roll=30.0,
+            color=(170, 100, 200))
+```
+<!-- /snippet -->
+
+Placed instances cannot be moved or removed one at a time: `clear_meshes(layer)` empties a
+layer and `remove_layer(name)` removes it. For things that move, use an `Entity3D`
+(section 8) or a `VoxelGrid` (section 7).
+
+<!-- snippet: 523_3d_meshes region=layers -->
+```python
+# Layers draw in z_index order (lower first) and can be cleared or removed whole.
+vp.add_layer("effects", z_index=10)
+vp.add_mesh("effects", box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
+vp.clear_meshes("effects")       # empty it, keep the layer
+vp.remove_layer("effects")       # remove it
+```
+<!-- /snippet -->
+
+`add_layer(name, z_index)` and `get_layer(name)` return a dict describing the layer (`name`,
+`z_index`, `vertex_count`, ...), not a layer object; `get_layer` returns None for an unknown
+name.
+
+---
+
+## 6. glTF models and animation
+
+`Model3D(path)` loads a glTF 2.0 file (`.glb` or `.gltf`). A missing or invalid file raises
+`RuntimeError`. Read `bounds` (`((min_x, min_y, min_z), (max_x, max_y, max_z))`, in the file's
+units) to choose a scale.
+
+<!-- snippet: 524_3d_gltf region=load -->
+```python
+# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing or bad file raises
+# RuntimeError. bounds is the model's box in its own units: check it to pick a scale.
+duck = mcrfpy.Model3D("assets/models/Duck.glb")
+(lo, hi) = duck.bounds
+size = max(h - l for l, h in zip(lo, hi))       # about 165 units across
+vp.add_mesh("props", duck, pos=(1.5, 0.0, 3.0), scale=1.0 / size, rotation=135.0)
+```
+<!-- /snippet -->
+
+A model with a skeleton (`has_skeleton`, `animation_clips`) plays its clips on an
+`Entity3D`: set `anim_clip` to a clip name, and `anim_loop`, `anim_speed`, `anim_paused`
+as you like. `auto_animate` with `walk_clip` and `idle_clip` switches between two clips as
+the entity moves and stops; `on_anim_complete(entity, clip)` is called when a clip that does
+not loop ends.
+
+<!-- snippet: 524_3d_gltf region=animated -->
+```python
+# A skinned model plays its clips on an Entity3D.
+walker = mcrfpy.Model3D("assets/models/CesiumMan.glb")
+man = mcrfpy.Entity3D(pos=(3, 2))
+vp.entities.append(man)
+man.model = walker
+man.anim_clip = walker.animation_clips[0]   # this file has one clip, "animation_0"
+man.anim_loop = True
+# The file stands the figure up with a rotation on its scene node, which the loader does
+# not apply (it reads the meshes and skin only): its +Z is up. Tilt it nose-up by 90
+# degrees, and put its feet (its origin) on the ground: an entity stands 0.5 above its
+# cell, where the centre of the 1-unit placeholder cube goes.
+man.pitch = 90.0
+man.world_y = 0.0
+```
+<!-- /snippet -->
+
+**What the loader reads:** mesh vertices (position, normal, vertex colour), the skin and
+the animation clips. It does **not** apply the transforms of the file's scene nodes (other
+than skin joints), and it ignores materials and textures: a model draws in its vertex
+colours, white when it has none (tint it with `color`). A model authored Z-up, or rotated by
+its scene node, needs a `pitch` or `rotation` to stand up, as above.
+
+The models in this example come from the Khronos glTF sample models and are not in the
+repository (`assets/` holds the asset pack); the snippet's test is skipped when they are
+missing.
+
+---
+
+## 7. Voxels
+
+A `VoxelGrid((width, height, depth), cell_size)` is a box of voxels, each holding a
+material id (0-255; 0 is air). `add_material(name, color, transparent=False)` returns the
+next id. Voxel `(x, y, z)` fills `(x, y, z) * cell_size` to `(x + 1, y + 1, z + 1) *
+cell_size` in the grid's own space.
+
+- One voxel: `set(x, y, z, id)`, `get(x, y, z)` (out of range: `set` does nothing, `get`
+  returns 0).
+- Bulk, with inclusive corners: `fill(id)`, `clear()`, `fill_box(min, max, id)`,
+  `fill_box_hollow(min, max, id, thickness)`, `fill_sphere(center, radius, id)`,
+  `fill_cylinder(base, radius, height, id)`, `fill_noise(min, max, id, threshold, scale,
+  seed)`. Material 0 carves.
+- Prefabs: `copy_region(min, max)` returns a `VoxelRegion`; `paste_region(region, pos,
+  skip_air=True)` stamps it, into this grid or another.
+- Files: `save(path)` / `load(path)` (`.mcvg`, run-length encoded) and `to_bytes()` /
+  `from_bytes(data)`.
+
+`vp.add_voxel_layer(grid, z_index)` shows a grid. Its mesh is rebuilt on the next draw after
+any change; `greedy_meshing = True` merges flat runs of one material into large faces, which
+cuts the vertex count by a large factor on walls and floors.
+
+<!-- snippet: 525_3d_voxels region=build -->
+```python
+# A 16 x 6 x 16 grid of 1-unit voxels. Each voxel holds a material id; 0 is air.
+room = mcrfpy.VoxelGrid((16, 6, 16), cell_size=1.0)
+stone = room.add_material("stone", color=(120, 115, 110))
+moss = room.add_material("moss", color=(70, 120, 60))
+glass = room.add_material("glass", color=(150, 200, 255, 120), transparent=True)
+
+room.fill_box((0, 0, 0), (15, 0, 15), stone)                 # floor
+room.fill_box_hollow((0, 0, 0), (15, 5, 15), stone)          # four walls (and a roof)
+room.fill_box((1, 5, 1), (14, 5, 14), 0)                     # take the roof off again
+room.fill_box((6, 1, 0), (9, 3, 0), glass)                   # a window in the south wall
+room.fill_sphere((11, 1, 11), 3, moss)                       # a mossy mound
+room.set(4, 1, 4, stone)                                     # one block
+room.fill_box((7, 1, 7), (8, 3, 8), stone)                   # a pillar
+room.greedy_meshing = True     # merge coplanar faces: far fewer vertices
+
+vp.add_voxel_layer(room)
+```
+<!-- /snippet -->
+
+Voxels draw in their material's colour, lit like everything else. A material's `transparent`
+flag means "do not hide the faces next to it" (meshing) and "lets sight through" (navigation):
+the voxel itself is still drawn opaque.
+
+`project_voxel_to_nav(grid, headroom)` derives the navigation grid from voxels: for each
+column, the top solid voxel with air above it is the floor (`height` = its top), walkable
+when at least `headroom` voxels of air are above it. A column with any opaque voxel, the floor
+included, is marked not `transparent`; section 15 says what that does to field of view.
+`project_all_voxels_to_nav(headroom)` does every voxel layer in `z_index` order.
+
+<!-- snippet: 525_3d_voxels region=nav -->
+```python
+# Walkability from the voxels: each column's top solid voxel is the floor, walkable when
+# `headroom` voxels of air are above it.
+vp.set_grid_size(16, 16)
+vp.project_voxel_to_nav(room, headroom=2)
+```
+<!-- /snippet -->
+
+### Moving a voxel model: a vehicle
+
+`offset` is where the grid's origin (the corner of voxel `(0, 0, 0)`) sits in the world;
+`rotation`, `pitch` and `roll` turn the grid about that corner. To turn a vehicle about its
+middle, set the offset to where the middle carries the corner:
+
+<!-- snippet: 526_3d_vehicle region=model -->
+```python
+# A small car: 4 wide (X), 2 high (Y), 6 long (Z), its nose toward +Z.
+car = mcrfpy.VoxelGrid((4, 2, 6), cell_size=0.5)
+body = car.add_material("body", color=(210, 60, 50))
+cab = car.add_material("cab", color=(60, 70, 90))
+car.fill_box((0, 0, 0), (3, 0, 5), body)
+car.fill_box((0, 1, 1), (3, 1, 3), cab)
+vp.add_voxel_layer(car)
+```
+<!-- /snippet -->
+
+<!-- snippet: 526_3d_vehicle region=place -->
+```python
+# A VoxelGrid turns about its offset, which is the corner of voxel (0, 0, 0). To turn a
+# vehicle about its own middle, put the offset where the middle would carry it.
+HALF_W = car.width * car.cell_size / 2      # 1.0
+HALF_L = car.depth * car.cell_size / 2      # 1.5
+
+
+def place(x, z, yaw, pitch=0.0, roll=0.0):
+    """Put the car's middle at world (x, 0, z), facing `yaw` degrees."""
+    a = math.radians(yaw)
+    # The corner sits at -HALF_W, -HALF_L from the middle; turn that by yaw
+    # (rotation=0 faces +Z, positive turns toward +X).
+    cx = -HALF_W * math.cos(a) - HALF_L * math.sin(a)
+    cz = HALF_W * math.sin(a) - HALF_L * math.cos(a)
+    car.offset = (x + cx, 0.0, z + cz)
+    car.rotation = yaw
+    car.pitch = pitch            # nose up
+    car.roll = roll              # right side down
+
+
+state = {"x": 0.0, "z": 0.0, "yaw": 0.0, "speed": 0.0}
+place(0.0, 0.0, 0.0)
+```
+<!-- /snippet -->
+
+Driving is a `Timer` that reads the held keys from `mcrfpy.keyboard` (`keyboard[key]` is
+True while the key is held; `keyboard.pressed` is the set of held keys) and calls `place()`:
+
+<!-- snippet: 526_3d_vehicle region=drive -->
+```python
+# Every tick: W/S accelerate, A/D steer, read from mcrfpy.keyboard (held keys).
+# Looking along +Z, +X is to the left, so steering right is a negative yaw.
+def drive(timer, runtime):
+    kb = mcrfpy.keyboard
+    if kb[mcrfpy.Key.W]:
+        state["speed"] = min(state["speed"] + 0.02, 0.4)
+    elif kb[mcrfpy.Key.S]:
+        state["speed"] = max(state["speed"] - 0.02, -0.2)
+    else:
+        state["speed"] *= 0.95
+    steer = (1.0 if kb[mcrfpy.Key.A] else 0.0) - (1.0 if kb[mcrfpy.Key.D] else 0.0)
+    state["yaw"] += steer * 3.0 * min(1.0, abs(state["speed"]) * 5)
+    a = math.radians(state["yaw"])
+    state["x"] += math.sin(a) * state["speed"]          # forward is (sin yaw, 0, cos yaw)
+    state["z"] += math.cos(a) * state["speed"]
+    # lean: nose up while accelerating, right side down while steering right
+    place(state["x"], state["z"], state["yaw"],
+          pitch=8.0 * (1 if kb[mcrfpy.Key.W] else 0), roll=-10.0 * steer)
+    # a chase camera behind and above the car
+    vp.camera_pos = (state["x"] - math.sin(a) * 8.0, 4.0, state["z"] - math.cos(a) * 8.0)
+    vp.camera_target = (state["x"], 0.5, state["z"])
+
+
+driver = mcrfpy.Timer("drive", drive, 16)
+drive(driver, 0)
+```
+<!-- /snippet -->
+
+A `VoxelGrid` has no `animate()`: move it from a `Timer`, as here.
+
+---
+
+## 8. Entities
+
+An `Entity3D` is an object on the viewport's navigation grid. Give the viewport a grid
+first (`set_grid_size(width, depth)`, or `apply_heightmap` / `project_voxel_to_nav`), then
+append entities to `vp.entities`. With no `model`, an entity draws as a 1-unit cube in its
+`color`; with one, `color` multiplies the model's colours (default white).
+
+An entity's cell is `pos` (`(x, z)`, integers). It stands in the middle of the cell, at the
+cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
+`((x + 0.5) * cell_size, height + 0.5, (z + 0.5) * cell_size)`.
+
+- `teleport(x, z)` jumps to a cell.
+- `follow_path(path)` walks a list of cells at 5 cells per second, one cell after another.
+  It **appends** to the steps already queued. `pos` is always the cell being walked to (it
+  changes at once when a step starts), `world_pos` follows it smoothly, and `is_moving` is True
+  until the last step ends. `clear_path()` drops the queued steps; the current one finishes.
+- Assigning `pos` queues one move straight to that cell (in a line, not around walls).
+- `path_to(x, z)` is an A* path around cells that are not walkable (diagonal steps
+  allowed); `vp.find_path(start, end)` is the same between any two cells.
+- `place_blocking(grid_pos, footprint)` marks a rectangle of cells blocked (walls, props).
+
+<!-- snippet: 527_3d_entities region=grid -->
+```python
+# Entities live on the viewport's navigation grid: cell (x, z) is the square from
+# (x, z) * cell_size to (x + 1, z + 1) * cell_size.
+vp.set_grid_size(12, 12)
+vp.cell_size = 1.0
+vp.place_blocking((5, 2), (1, 8))          # a wall: cells x=5, z=2..9
+for z in range(2, 10):
+    vp.add_mesh("walls", mcrfpy.Model3D.cube(1.0, color=(140, 130, 120)), pos=(5.5, 0.5, z + 0.5))
+
+# With no model an entity draws as a 1-unit cube in its color. It stands in the
+# middle of its cell, 0.5 above the cell's height.
+hero = mcrfpy.Entity3D(pos=(2, 5), color=(80, 200, 255))
+vp.entities.append(hero)
+
+hero.teleport(2, 6)                        # jump to a cell
+path = hero.path_to(9, 6)                  # A* around blocked cells: [(x, z), ...]
+hero.follow_path(path)                     # walk it, one cell after another
+```
+<!-- /snippet -->
+
+The walk is advanced when the viewport is drawn, by the time since it was last drawn (a gap
+of more than 0.1 s counts as 0.016 s). It does not advance in `mcrfpy.step()`, which draws
+nothing (section 12).
+
+**Free positioning.** For anything that is not grid-stepped, set `world_x`, `world_y` and
+`world_z` (floats, animatable). The cell (`pos`) does not follow: it is what pathfinding and
+field of view use. A later grid move puts the entity back on its cell.
+
+<!-- snippet: 527_3d_entities region=free -->
+```python
+# Anything that is not grid-stepped (a projectile, a hovering drone) is placed in world
+# units with world_x / world_y / world_z, which animate() also drives.
+drone = mcrfpy.Entity3D(pos=(0, 0), color=(255, 200, 60), scale=0.5)
+vp.entities.append(drone)
+drone.world_x, drone.world_y, drone.world_z = 9.5, 2.5, 2.5
+drone.animate("world_z", 9.5, 4.0, mcrfpy.Easing.EASE_IN_OUT, loop=True)
+```
+<!-- /snippet -->
+
+**Facing and size.** `rotation`, `pitch` and `roll` follow section 1; `scale` is a number
+or a per-axis `(x, y, z)` (reading `scale` gives the X scale; `scale_x`/`scale_y`/`scale_z`
+read and animate each axis).
+
+<!-- snippet: 527_3d_entities region=facing -->
+```python
+# rotation is yaw in degrees: 0 faces +Z, positive turns toward +X. pitch: nose up.
+# roll: right side down. color multiplies the model's colours (white = unchanged).
+arrow = mcrfpy.Model3D.cube(1.0)
+scout = mcrfpy.Entity3D(pos=(8, 9), color=(255, 120, 120), scale=(0.4, 0.4, 1.2))
+vp.entities.append(scout)
+scout.model = arrow
+scout.rotation = 90.0                      # its long axis now points along +X
+```
+<!-- /snippet -->
+
+**Click to walk.** `screen_to_world(x, y, y_plane=0.0)` casts a ray through a point of the
+viewport, in its display pixels from its top-left corner, and returns where it meets the
+horizontal plane `y = y_plane`, or None. It does not hit terrain or models: pass the ground
+height you expect as `y_plane`.
+
+<!-- snippet: 527_3d_entities region=click -->
+```python
+# Click the ground to walk there: screen_to_world() casts a ray from a point of the
+# viewport (in its own display pixels) to the plane y = y_plane.
+def on_click(pos, button, action):
+    if button != mcrfpy.MouseButton.LEFT or action != mcrfpy.InputState.PRESSED:
+        return
+    # pos is in window pixels; the viewport is a direct child of the scene, so its own
+    # (x, y) is its top-left corner on screen.
+    hit = vp.screen_to_world(pos.x - vp.x, pos.y - vp.y)
+    if hit is None:
+        return
+    cell = (int(hit[0] // vp.cell_size), int(hit[2] // vp.cell_size))
+    if 0 <= cell[0] < vp.grid_size[0] and 0 <= cell[1] < vp.grid_size[1]:
+        hero.clear_path()                   # follow_path appends: drop the old route
+        hero.follow_path(hero.path_to(*cell))
+
+
+vp.on_click = on_click
+```
+<!-- /snippet -->
+
+**Field of view.** `vp.compute_fov((x, z), radius)` returns the visible cells and remembers
+them for `vp.is_in_fov(x, z)`. Per entity, `entity.update_visibility()` computes from the
+entity's cell, and `entity.at(x, z)` returns `{"visible": ..., "discovered": ...}` for that
+entity (discovered = ever seen).
+
+`vp.entities` is a list-like `EntityCollection3D`: `append`, `extend`, `remove`, `pop`,
+`find(name)`, `len()`, indexing (negative too) and iteration.
+
+---
+
+## 9. Billboards
+
+A `Billboard` is a sprite in 3D: a square quad, `scale` units on a side, centred on `pos`,
+showing one cell of a sprite sheet. Add it with `vp.add_billboard(b)`; `remove_billboard`,
+`clear_billboards`, `get_billboard(i)` and `billboard_count()` manage the list.
+
+<!-- snippet: 528_3d_billboards region=billboards -->
+```python
+# A sheet of 16 x 16 pixel sprites; sprite_index counts cells left to right, top to bottom.
+sheet = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
+
+# The quad is `scale` units square, centred on pos: lift it by half its size to stand
+# on the ground. Texels with alpha below 0.5 are not drawn.
+knight = mcrfpy.Billboard(texture=sheet, sprite_index=97, pos=(2.0, 0.5, 3.0), scale=1.0)
+vp.add_billboard(knight)
+
+# 'camera_y' (the default) turns about the vertical axis only, so it stays upright;
+# 'camera' faces the camera fully, tilting as the camera looks down.
+torch = mcrfpy.Billboard(texture=sheet, sprite_index=88, pos=(4.0, 0.5, 5.0), facing="camera")
+vp.add_billboard(torch)
+
+# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in radians. Its front faces
+# +Z at theta 0, and it is one-sided: from behind it is not drawn.
+sign = mcrfpy.Billboard(texture=sheet, sprite_index=82, pos=(5.0, 0.5, 2.5),
+                        facing="fixed")
+sign.theta = math.radians(225)           # face back toward -X, -Z (the camera)
+vp.add_billboard(sign)
+
+# opacity fades the sprite over what is behind it.
+ghost = mcrfpy.Billboard(texture=sheet, sprite_index=121, pos=(3.5, 0.5, 3.0))
+ghost.opacity = 0.5
+vp.add_billboard(ghost)
+
+# A different cell later: an animation frame, a changed item.
+knight.sprite_index = 98
+```
+<!-- /snippet -->
+
+- `facing`: `"camera_y"` (default) turns about the vertical axis to face the camera, staying
+  upright; `"camera"` faces the camera fully; `"fixed"` uses `theta` and `phi` (radians) and
+  is drawn from the front only.
+- `sprite_index` counts the sheet's cells left to right, top to bottom; the sheet's cell
+  size is the `Texture`'s sprite size. The quad is square whatever the cell's shape.
+- `opacity` (0 to 1) blends the sprite over what is behind it. Texels with alpha below 0.5
+  are not drawn at all.
+- With no `texture`, a billboard is a white square.
+
+Billboards are drawn in the order they were added, after everything else, without writing
+depth, so where two overlap the one added later is in front, whatever their distance. They
+are shaded by the light like a flat surface (section 15 has a caveat).
+
+---
+
+## 10. Lighting
+
+There is one directional light and an ambient term. Every vertex colour is multiplied by
+
+```
+ambient_color + light_color * max(dot(normal, -light_dir), 0)
+```
+
+computed per vertex (Gouraud) for mesh layers, terrain, voxels, entities and billboards.
+
+| Property | Default | Notes |
+|---|---|---|
+| `light_dir` | `(0.5, -0.7, 0.5)` normalised | the direction the light travels; normalised when set; a zero or non-finite vector raises `ValueError`; not animatable |
+| `light_color` | white | animatable |
+| `ambient_color` | 0.3 grey (reads as `(77, 77, 77)`) | animatable |
+
+With the defaults, tops are lit and faces toward +X or +Z get only the ambient. Point the
+camera from the -X / -Z side, or turn the light.
+
+<!-- snippet: 529_3d_lighting region=lighting -->
+```python
+# Each vertex colour is multiplied by
+#     ambient_color + light_color * max(dot(normal, -light_dir), 0)
+# Defaults: light_dir (0.5, -0.7, 0.5) normalised (down, toward +X and +Z), white light,
+# 0.3 grey ambient. So tops are lit, and faces toward +X or +Z get only the ambient.
+
+# A low, warm light from the camera's side and a cool ambient:
+sunset.light_dir = (1.0, -0.3, 1.0)            # normalised for you
+sunset.light_color = (255, 170, 110)
+sunset.ambient_color = (40, 50, 90)
+
+# No shading at all: white ambient, black light. Colours draw as they are.
+flat.light_color = (0, 0, 0)
+flat.ambient_color = (255, 255, 255)
+
+# The colours animate (light_dir does not):
+sunset.animate("ambient_color", (90, 90, 120), 3.0)
+```
+<!-- /snippet -->
+
+There are no shadows, no point or spot lights, and no specular highlights.
+
+---
+
+## 11. The PS1 look
+
+| Property | Default | Effect |
+|---|---|---|
+| `render_resolution` | `(320, 240)` | the size the 3D image is rendered at, then scaled up to the viewport's `size` with no filtering |
+| `enable_vertex_snap` | True | vertices snap to the `render_resolution` pixel grid: the PS1 "wobble" when things move |
+| `enable_dither` | True | a 4 x 4 ordered dither before the colour step |
+| `enable_affine` | True | has no effect today (section 15) |
+| `enable_fog` | True | has no effect today (section 15) |
+
+Colours are always reduced to 5 bits per channel (32 levels), dither or not.
+
+<!-- snippet: 530_3d_ps1_look region=ps1 -->
+```python
+# The 3D image is rendered at render_resolution and scaled up, unfiltered, to the
+# viewport's size: 160 x 120 shown at 480 x 360 gives 3 x 3 screen pixels per texel.
+retro.render_resolution = (160, 120)
+retro.enable_vertex_snap = True    # vertices snap to the render_resolution pixel grid
+retro.enable_dither = True         # 4 x 4 ordered dither before the 5-bit colour step
+
+# A cleaner look: full resolution, no snapping, no dither.
+clean.render_resolution = (480, 360)
+clean.enable_vertex_snap = False
+clean.enable_dither = False
+```
+<!-- /snippet -->
+
+---
+
+## 12. Testing 3D
+
+- **Screenshots include 3D**, headless and windowed alike: `automation.screenshot(path)`
+  draws the scene at that moment and saves it. No `step()` is needed first.
+- **A display is needed** to draw and to make a `Model3D` or a `Texture`, also under
+  `--headless`: run under `xvfb-run` on a machine without one. With no display at all,
+  `Model3D(...)`, `Model3D.cube(...)`, `Texture(...)` and `automation.screenshot()` raise `RuntimeError`;
+  building a `Viewport3D`, terrain, voxel grids, billboards, entities, the navigation grid,
+  pathfinding and field of view all work.
+- If OpenGL cannot be started when a viewport is first drawn, that draw raises
+  `RuntimeError` (as a callback error, so the run fails) instead of drawing nothing.
+- `mcrfpy.step()` draws nothing, so the things that advance only when a viewport is drawn
+  (an entity's walk between cells, skeletal animation) do not move under `step()`. Test
+  them through `pos` (which changes at once) or with screenshots.
+
+A complete headless test, from `tests/integration/guide_3d_testing_example_test.py`:
+
+<!-- source: tests/integration/guide_3d_testing_example_test.py region=example -->
+```python
+import sys
+
+import mcrfpy
+from mcrfpy import automation
+from _png import read_png        # tests/regression/_png.py: a stdlib-only PNG reader
+
+scene = mcrfpy.Scene("check")
+mcrfpy.current_scene = scene
+vp = mcrfpy.Viewport3D(pos=(0, 0), size=(160, 120), render_resolution=(160, 120),
+                       bg_color=(0, 0, 0))
+scene.children.append(vp)
+vp.camera_pos = (0.0, 0.0, 5.0)
+vp.camera_target = (0.0, 0.0, 0.0)
+# Exact colours: no dither, no lighting (white ambient, black light).
+vp.enable_dither = False
+vp.light_color = (0, 0, 0)
+vp.ambient_color = (255, 255, 255)
+vp.add_mesh("props", mcrfpy.Model3D.cube(2.0, color=(255, 0, 0)), pos=(0.0, 0.0, 0.0))
+
+# The screenshot draws the scene now, 3D included, headless or not; no step() needed.
+automation.screenshot("cube.png")
+w, h, channels, pixels = read_png("cube.png")
+
+
+def pixel(x, y):
+    i = (y * w + x) * channels
+    return tuple(pixels[i:i + 3])
+
+
+ok = pixel(80, 60) == (255, 0, 0) and pixel(2, 2) == (0, 0, 0)
+print("PASS" if ok else f"FAIL: centre {pixel(80, 60)}, corner {pixel(2, 2)}")
+sys.exit(0 if ok else 1)
+```
+<!-- /source -->
+
+To look at a scene script without writing a test, `--screenshot` draws what the scripts set
+up, saves it and exits (status 0 if the file was written; a script that raised fails the run
+first):
+
+```bash
+xvfb-run -a mcrogueface --headless --exec tests/snippets/520_3d_hello.py --screenshot hello.png
+```
+
+---
+
+## 13. Performance
+
+- **Render resolution** is the main cost lever: the fragment work scales with
+  `render_resolution`, not with the viewport's display size.
+- **Culling.** Entities and billboards outside the view are skipped (a sphere test around
+  their position, radius twice their scale). Mesh layers, terrain and voxel layers are not
+  culled: all of their triangles are sent every frame, so a large terrain costs the same
+  wherever the camera looks. Split big worlds into layers you can `remove_layer` or hide, or
+  keep `far_clip` short (clipped triangles are still sent, but cost no fragment work).
+- **Voxels.** Use `greedy_meshing` for walls and floors; a change re-meshes the whole grid on
+  the next draw, so prefer several small grids to one big one that changes often.
+  `vertex_count` (after a draw or `rebuild_mesh()`) shows the result.
+
+---
+
+## 14. Platforms
+
+Desktop (Linux, Windows) is where this guide's behaviour is tested. The web build has the
+same 3D code with GLSL ES 2 shaders, but this batch of 3D changes (screenshots of 3D, clip
+planes, lighting, colours, pitch and roll, billboard sprites) has **not been verified on the
+web build**: see `docs/web-parity-matrix.md`.
+
+---
+
+## 15. Limits
+
+Known limits of the current 3D system. Some are bugs to be fixed; they are listed so you are
+not surprised.
+
+- **No shadows**, one directional light, no point or spot lights, no specular, no
+  per-pixel lighting.
+- **`enable_fog = False` and `enable_affine` have no effect.** Fog is always applied, and
+  texture mapping is always perspective-correct.
+- **`light_dir`, `camera_pos` and `camera_target` are not animatable;** a `VoxelGrid` and a
+  `Billboard` have no `animate()`. Drive them from a `Timer`.
+- **Entity walks and skeletal animation advance only while the viewport is drawn,** on the
+  wall clock: not under `mcrfpy.step()`, and a frame that comes more than 0.1 s after the
+  previous one advances them by only 0.016 s, so a slow game walks in slow motion. The walk
+  speed (5 cells per second) cannot be changed.
+- **An entity always stands 0.5 above its cell's height**, the height of the cell's corner
+  sample, not of its middle; on a slope it can float or sink, and a model whose origin is at
+  its feet floats by 0.5 (set `world_y`; a grid move resets it).
+- **Entities are culled by a sphere of radius `2 * scale_x` around their position,** not by
+  their model's size: a model much larger than that, or a long `scale_z`, can disappear while
+  part of it is on screen.
+- **Pathfinding ignores `cost`:** `VoxelPoint.cost`, `set_slope_cost`'s `cost_multiplier` and
+  a material's `path_cost` are stored but A* uses only `walkable`.
+- **Field of view over voxels:** `project_voxel_to_nav` marks every column with an opaque
+  voxel as not transparent, the floor included, so field of view inside a voxel room stops at
+  the neighbouring cells. Set `vp.at(x, z).transparent` yourself after projecting.
+- **`apply_threshold` does nothing** when the heightmap's size differs from the grid's; it
+  does not raise.
+- **`screen_to_world` returns None for a hit whose x, y and z are all negative,** and it only
+  hits a horizontal plane, not terrain or models.
+- **`Model3D.sphere` is drawn inside out** (its triangles face inward): its outline is right,
+  but you see its far inside surface, lit from the wrong side.
+- **Camera-facing billboards** (`"camera"`) are shaded as if they faced away from the camera.
+- **Billboards are not sorted by distance** (section 9) and are always square.
+- **Voxel materials** draw opaque whatever their alpha; `sprite_index` on a material is
+  stored but voxels are not textured.
+- **glTF:** no node transforms, materials or textures (section 6).
+- **Mesh instances** cannot be moved or removed one at a time (section 5).
+- **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,
+  `global_bounds`, `global_position`, `hovered`, and the hover callbacks `on_enter`,
+  `on_exit`, `on_move`. `pos`, `size`, `visible`, `z_index`, `opacity` and `on_click` work.
+  Put a viewport directly in a scene's children when you need its screen position (it is
+  then `vp.x`, `vp.y`), as in section 8.
+- **Web build:** unverified for this batch (section 14).
+
+---
+
+## 16. API at a glance
+
+| Class | Main members |
+|---|---|
+| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `get_layer()`, `remove_layer()`, `layer_count()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
+| `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
+| `Billboard` | `texture`, `sprite_index`, `pos`, `scale`, `facing`, `theta`, `phi`, `opacity`, `visible` |
+| `mcrfpy.keyboard` | `keyboard[key]`, `pressed` |
+
+Full signatures: `docs/API_REFERENCE_DYNAMIC.md`, `help(mcrfpy.Viewport3D)`, and the type
+stubs (`stubs/mcrfpy.pyi`).

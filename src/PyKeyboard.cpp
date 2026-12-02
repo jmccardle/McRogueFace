@@ -106,12 +106,12 @@ PyGetSetDef PyKeyboard::getsetters[] = {
     {"pressed", (getter)PyKeyboard::get_pressed, NULL,
      MCRF_PROPERTY(pressed, "Every key held right now (frozenset of Key, read-only). Same state as keyboard[key]: built from the key event stream, cleared on focus loss."), NULL},
     {"shift", (getter)PyKeyboard::get_shift, NULL,
-     MCRF_PROPERTY(shift, "True if Shift was held for the key event being handled (read-only). Read from the event stream, so it is correct inside on_key, for synthesized events and in headless runs."), NULL},
+     MCRF_PROPERTY(shift, "(bool, read-only) True if Shift was held for the key event being handled. Read from the event stream, so it is correct inside on_key, for synthesized events and in headless runs."), NULL},
     {"ctrl", (getter)PyKeyboard::get_ctrl, NULL,
-     MCRF_PROPERTY(ctrl, "True if Control was held for the key event being handled (read-only). See shift."), NULL},
+     MCRF_PROPERTY(ctrl, "(bool, read-only) True if Control was held for the key event being handled. See shift."), NULL},
     {"alt", (getter)PyKeyboard::get_alt, NULL,
-     MCRF_PROPERTY(alt, "True if Alt was held for the key event being handled (read-only). See shift."), NULL},
+     MCRF_PROPERTY(alt, "(bool, read-only) True if Alt was held for the key event being handled. See shift."), NULL},
     {"system", (getter)PyKeyboard::get_system, NULL,
-     MCRF_PROPERTY(system, "True if the System key (Win/Cmd) was held for the key event being handled (read-only). See shift."), NULL},
+     MCRF_PROPERTY(system, "(bool, read-only) True if the System key (Win/Cmd) was held for the key event being handled. See shift."), NULL},
     {NULL}
 };

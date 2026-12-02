@@ -191,14 +191,16 @@ inline PyTypeObject PyBillboardType = {
     .tp_repr = mcrf::Billboard::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .tp_doc = PyDoc_STR(
-        "Billboard(texture=None, sprite_index=0, pos=(0,0,0), scale=1.0, facing='camera_y')\n\n"
+        "Billboard(texture: Texture | None = None, sprite_index: int = 0, pos: tuple[float, float, float] = (0, 0, 0), scale: float = 1.0, facing: str = 'camera_y', opacity: float = 1.0, visible: bool = True)\n\n"
         "A camera-facing 3D sprite for trees, items, particles, etc.\n\n"
         "Args:\n"
         "    texture (Texture, optional): Sprite sheet texture. Default: None\n"
         "    sprite_index (int): Index into sprite sheet. Default: 0\n"
         "    pos (tuple): World position (x, y, z). Default: (0, 0, 0)\n"
         "    scale (float): Uniform scale factor. Default: 1.0\n"
-        "    facing (str): Facing mode - 'camera', 'camera_y', or 'fixed'. Default: 'camera_y'\n\n"
+        "    facing (str): Facing mode - 'camera', 'camera_y', or 'fixed'. Default: 'camera_y'\n"
+        "    opacity (float): Opacity 0.0 (transparent) to 1.0 (opaque). Default: 1.0\n"
+        "    visible (bool): Visibility state. Default: True\n\n"
         "Properties:\n"
         "    texture (Texture): Sprite sheet texture\n"
         "    sprite_index (int): Index into sprite sheet\n"

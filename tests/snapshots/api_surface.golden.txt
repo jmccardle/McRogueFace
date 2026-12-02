@@ -747,10 +747,11 @@ submodule automation
   meth threshold :: threshold(range: tuple[float, float]) -> HeightMap
   meth threshold_binary :: threshold_binary(range: tuple[float, float], value: float = 1.0) -> HeightMap
 [Keyboard]
-  prop alt: Any (ro)
-  prop ctrl: Any (ro)
-  prop shift: Any (ro)
-  prop system: Any (ro)
+  prop alt: bool (ro)
+  prop ctrl: bool (ro)
+  prop pressed: Any (ro)
+  prop shift: bool (ro)
+  prop system: bool (ro)
 [Line]
   prop align: Any (rw)
   prop bounds: tuple (ro)
@@ -1008,7 +1009,7 @@ submodule automation
   prop pos: Any (rw)
   prop scale: float (rw)
   prop sprite_index: int (rw)
-  prop texture: Any (rw)
+  prop texture: Texture | None (rw)
   prop theta: float (rw)
   prop visible: bool (rw)
 [CallableBinding]
@@ -1016,48 +1017,50 @@ submodule automation
   prop is_valid: bool (ro)
   prop value: float (ro)
 [Entity3D]
-  prop anim_clip: Any (rw)
-  prop anim_frame: Any (ro)
-  prop anim_loop: Any (rw)
-  prop anim_paused: Any (rw)
-  prop anim_speed: Any (rw)
-  prop anim_time: Any (rw)
-  prop auto_animate: Any (rw)
-  prop color: Any (rw)
+  prop anim_clip: str (rw)
+  prop anim_frame: int (ro)
+  prop anim_loop: bool (rw)
+  prop anim_paused: bool (rw)
+  prop anim_speed: float (rw)
+  prop anim_time: float (rw)
+  prop auto_animate: bool (rw)
+  prop color: Color (rw)
   prop grid_pos: Any (rw)
-  prop idle_clip: Any (rw)
-  prop is_moving: Any (ro)
-  prop model: Model3D (rw)
+  prop idle_clip: str (rw)
+  prop is_moving: bool (ro)
+  prop model: Model3D | None (rw)
   prop name: str (rw)
   prop on_anim_complete: Any (rw)
+  prop pitch: float (rw)
   prop pos: Any (rw)
-  prop rotation: Any (rw)
-  prop scale: Any (rw)
+  prop roll: float (rw)
+  prop rotation: float (rw)
+  prop scale: float (rw)
   prop scale_x: float (rw)
   prop scale_y: float (rw)
   prop scale_z: float (rw)
   prop sprite_index: int (rw)
-  prop viewport: Any (ro)
-  prop visible: Any (rw)
-  prop walk_clip: Any (rw)
+  prop viewport: Viewport3D | None (ro)
+  prop visible: bool (rw)
+  prop walk_clip: str (rw)
   prop world_pos: Any (ro)
   prop world_x: float (rw)
   prop world_y: float (rw)
   prop world_z: float (rw)
-  meth animate :: animate(property, target, duration, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace')
-  meth at :: at(x, z) -> dict
-  meth clear_path :: clear_path()
-  meth follow_path :: follow_path(path)
-  meth path_to :: path_to(x, z) or path_to(pos=(x, z)) -> list
-  meth teleport :: teleport(x, z) or teleport(pos=(x, z))
-  meth update_visibility :: update_visibility()
+  meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation
+  meth at :: at(x: int, z: int) -> dict[str, bool]
+  meth clear_path :: clear_path() -> None
+  meth follow_path :: follow_path(path: list[tuple[int, int]], /) -> None
+  meth path_to :: path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]
+  meth teleport :: teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None
+  meth update_visibility :: update_visibility() -> None
 [EntityCollection3D]
-  meth append :: append(entity)
-  meth clear :: clear()
-  meth extend :: extend(iterable)
-  meth find :: find(name) -> Entity3D or None
-  meth pop :: pop(index=-1) -> Entity3D
-  meth remove :: remove(entity)
+  meth append :: append(entity: Entity3D, /) -> None
+  meth clear :: clear() -> None
+  meth extend :: extend(iterable: Iterable[Entity3D], /) -> None
+  meth find :: find(name: str) -> Entity3D | None
+  meth pop :: pop(index: int = -1) -> Entity3D
+  meth remove :: remove(entity: Entity3D, /) -> None
 [EntityCollection3DIter]
 [LdtkProject]
   prop enums: Any (ro)
@@ -1070,16 +1073,16 @@ submodule automation
   meth tileset :: tileset(name: str) -> TileSetFile
 [Model3D]
   prop animation_clips: Any (ro)
-  prop bone_count: Any (ro)
+  prop bone_count: int (ro)
   prop bounds: Any (ro)
-  prop has_skeleton: Any (ro)
-  prop mesh_count: Any (ro)
-  prop name: Any (ro)
-  prop triangle_count: Any (ro)
-  prop vertex_count: Any (ro)
-  meth cube :: cube(size=1.0) -> Model3D
-  meth plane :: plane(width=1.0, depth=1.0, segments=1) -> Model3D
-  meth sphere :: sphere(radius=0.5, segments=16, rings=12) -> Model3D
+  prop has_skeleton: bool (ro)
+  prop mesh_count: int (ro)
+  prop name: str (ro)
+  prop triangle_count: int (ro)
+  prop vertex_count: int (ro)
+  meth cube :: cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
+  meth plane :: plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
+  meth sphere :: sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
 [PropertyBinding]
   prop is_valid: bool (ro)
   prop property: str (ro)
@@ -1167,73 +1170,78 @@ submodule automation
   meth to_texture :: to_texture() -> Texture
   meth wang_set :: wang_set(name: str) -> WangSet
 [Viewport3D]
-  prop bg_color: Any (rw)
+  prop ambient_color: Color (rw)
+  prop bg_color: Color (rw)
   prop bounds: tuple (ro)
   prop camera_pos: Any (rw)
   prop camera_target: Any (rw)
-  prop cell_size: Any (rw)
-  prop enable_affine: Any (rw)
-  prop enable_dither: Any (rw)
-  prop enable_fog: Any (rw)
-  prop enable_vertex_snap: Any (rw)
-  prop entities: Any (ro)
-  prop fog_color: Any (rw)
-  prop fog_far: Any (rw)
-  prop fog_near: Any (rw)
-  prop fov: Any (rw)
+  prop cell_size: float (rw)
+  prop enable_affine: bool (rw)
+  prop enable_dither: bool (rw)
+  prop enable_fog: bool (rw)
+  prop enable_vertex_snap: bool (rw)
+  prop entities: EntityCollection3D (ro)
+  prop far_clip: float (rw)
+  prop fog_color: Color (rw)
+  prop fog_far: float (rw)
+  prop fog_near: float (rw)
+  prop fov: float (rw)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_size: Any (rw)
-  prop h: Any (rw)
+  prop h: float (rw)
   prop hovered: Any (ro)
+  prop light_color: Color (rw)
+  prop light_dir: Any (rw)
+  prop near_clip: float (rw)
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
   prop opacity: Any (rw)
   prop parent: Any (rw)
-  prop pos: Any (rw)
+  prop pos: Vector (rw)
   prop render_resolution: Any (rw)
   prop size: Vector (rw)
   prop visible: bool (rw)
-  prop w: Any (rw)
-  prop x: Any (rw)
-  prop y: Any (rw)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
   prop z_index: Any (rw)
-  meth add_billboard :: add_billboard(billboard)
-  meth add_layer :: add_layer(name, z_index=0) -> dict
-  meth add_mesh :: add_mesh(layer_name, model, pos, rotation=0, scale=1.0) -> int
-  meth add_voxel_layer :: add_voxel_layer(voxel_grid, z_index=0)
+  meth add_billboard :: add_billboard(billboard: Billboard) -> None
+  meth add_layer :: add_layer(name: str, z_index: int = 0) -> dict[str, str | int]
+  meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int
+  meth add_voxel_layer :: add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
-  meth apply_heightmap :: apply_heightmap(heightmap, y_scale=1.0)
-  meth apply_terrain_colors :: apply_terrain_colors(layer_name, r_map, g_map, b_map)
-  meth apply_threshold :: apply_threshold(heightmap, min_height, max_height, walkable=True)
-  meth at :: at(x, z) -> VoxelPoint
+  meth apply_heightmap :: apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None
+  meth apply_terrain_colors :: apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
+  meth apply_threshold :: apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None
+  meth at :: at(x: int, z: int, /) -> VoxelPoint
   meth billboard_count :: billboard_count() -> int
-  meth build_terrain :: build_terrain(layer_name, heightmap, y_scale=1.0, cell_size=1.0) -> int
-  meth clear_billboards :: clear_billboards()
-  meth clear_meshes :: clear_meshes(layer_name)
-  meth clear_voxel_nav_region :: clear_voxel_nav_region(voxel_grid)
-  meth compute_fov :: compute_fov(origin, radius=10) -> list
-  meth find_path :: find_path(start, end) -> list
-  meth follow :: follow(entity, distance=10, height=5, smoothing=1.0)
-  meth get_billboard :: get_billboard(index) -> Billboard
-  meth get_layer :: get_layer(name) -> dict or None
-  meth is_in_fov :: is_in_fov(x, z) -> bool
+  meth build_terrain :: build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int
+  meth clear_billboards :: clear_billboards() -> None
+  meth clear_meshes :: clear_meshes(layer_name: str, /) -> None
+  meth clear_voxel_nav_region :: clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None
+  meth compute_fov :: compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]
+  meth find_path :: find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]
+  meth follow :: follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None
+  meth get_billboard :: get_billboard(index: int, /) -> Billboard
+  meth get_layer :: get_layer(name: str, /) -> dict[str, str | int] | None
+  meth is_in_fov :: is_in_fov(x: int, z: int, /) -> bool
   meth layer_count :: layer_count() -> int
   meth move :: move(dx, dy) or (delta) -> None
-  meth orbit_camera :: orbit_camera(angle=0, distance=10, height=5)
-  meth place_blocking :: place_blocking(grid_pos, footprint, walkable=False, transparent=False)
-  meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom=2)
-  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid, headroom=2)
+  meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None
+  meth place_blocking :: place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None
+  meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom: int = 2) -> None
+  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None
   meth realign :: realign() -> None
-  meth remove_billboard :: remove_billboard(billboard)
-  meth remove_layer :: remove_layer(name) -> bool
-  meth remove_voxel_layer :: remove_voxel_layer(voxel_grid) -> bool
+  meth remove_billboard :: remove_billboard(billboard: Billboard, /) -> None
+  meth remove_layer :: remove_layer(name: str, /) -> bool
+  meth remove_voxel_layer :: remove_voxel_layer(voxel_grid: VoxelGrid, /) -> bool
   meth resize :: resize(width, height) or (size) -> None
-  meth screen_to_world :: screen_to_world(x, y, y_plane=0.0) -> tuple or None
-  meth set_grid_size :: set_grid_size(width, depth)
-  meth set_slope_cost :: set_slope_cost(max_slope=0.5, cost_multiplier=1.0)
+  meth screen_to_world :: screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None
+  meth set_grid_size :: set_grid_size(width: int, depth: int) -> None
+  meth set_slope_cost :: set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None
   meth voxel_layer_count :: voxel_layer_count() -> int
 [VisibilityMask]
   prop algorithm: int | None (ro)
@@ -1244,43 +1252,45 @@ submodule automation
   prop origin: tuple | None (ro)
   prop tick: int (ro)
 [VoxelGrid]
-  prop cell_size: Any (ro)
-  prop depth: Any (ro)
-  prop greedy_meshing: Any (rw)
-  prop height: Any (ro)
-  prop material_count: Any (ro)
+  prop cell_size: float (ro)
+  prop depth: int (ro)
+  prop greedy_meshing: bool (rw)
+  prop height: int (ro)
+  prop material_count: int (ro)
   prop offset: Any (rw)
-  prop rotation: Any (rw)
+  prop pitch: float (rw)
+  prop roll: float (rw)
+  prop rotation: float (rw)
   prop size: Any (ro)
-  prop vertex_count: Any (ro)
-  prop visible: Any (rw)
-  prop width: Any (ro)
-  meth add_material :: add_material(name, color=Color(255,255,255), sprite_index=-1, transparent=False, path_cost=1.0) -> int
+  prop vertex_count: int (ro)
+  prop visible: bool (rw)
+  prop width: int (ro)
+  meth add_material :: add_material(name: str, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = Color(255, 255, 255), sprite_index: int = -1, transparent: bool = False, path_cost: float = 1.0) -> int
   meth clear :: clear() -> None
-  meth copy_region :: copy_region(min_coord, max_coord) -> VoxelRegion
-  meth count_material :: count_material(material) -> int
+  meth copy_region :: copy_region(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], /) -> VoxelRegion
+  meth count_material :: count_material(material: int, /) -> int
   meth count_non_air :: count_non_air() -> int
-  meth fill :: fill(material) -> None
-  meth fill_box :: fill_box(min_coord, max_coord, material) -> None
-  meth fill_box_hollow :: fill_box_hollow(min_coord, max_coord, material, thickness=1) -> None
-  meth fill_cylinder :: fill_cylinder(base_pos, radius, height, material) -> None
-  meth fill_noise :: fill_noise(min_coord, max_coord, material, threshold=0.5, scale=0.1, seed=0) -> None
-  meth fill_sphere :: fill_sphere(center, radius, material) -> None
-  meth from_bytes :: from_bytes(data) -> bool
-  meth get :: get(x, y, z) -> int
-  meth get_material :: get_material(id) -> dict
-  meth load :: load(path) -> bool
-  meth paste_region :: paste_region(region, position, skip_air=True) -> None
-  meth project_column :: project_column(x, z, headroom=2) -> dict
+  meth fill :: fill(material: int, /) -> None
+  meth fill_box :: fill_box(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, /) -> None
+  meth fill_box_hollow :: fill_box_hollow(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, thickness: int = 1) -> None
+  meth fill_cylinder :: fill_cylinder(base_pos: tuple[int, int, int], radius: int, height: int, material: int, /) -> None
+  meth fill_noise :: fill_noise(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, threshold: float = 0.5, scale: float = 0.1, seed: int = 0) -> None
+  meth fill_sphere :: fill_sphere(center: tuple[int, int, int], radius: int, material: int, /) -> None
+  meth from_bytes :: from_bytes(data: bytes, /) -> bool
+  meth get :: get(x: int, y: int, z: int, /) -> int
+  meth get_material :: get_material(id: int, /) -> dict[str, str | Color | int | bool | float]
+  meth load :: load(path: str, /) -> bool
+  meth paste_region :: paste_region(region: VoxelRegion, position: tuple[int, int, int], skip_air: bool = True) -> None
+  meth project_column :: project_column(x: int, z: int, headroom: int = 2) -> dict[str, float | bool]
   meth rebuild_mesh :: rebuild_mesh() -> None
-  meth save :: save(path) -> bool
-  meth set :: set(x, y, z, material) -> None
+  meth save :: save(path: str, /) -> bool
+  meth set :: set(x: int, y: int, z: int, material: int, /) -> None
   meth to_bytes :: to_bytes() -> bytes
 [VoxelRegion]
-  prop depth: Any (ro)
-  prop height: Any (ro)
+  prop depth: int (ro)
+  prop height: int (ro)
   prop size: Any (ro)
-  prop width: Any (ro)
+  prop width: int (ro)
 [WangSet]
   prop color_count: int (ro)
   prop colors: Any (ro)
