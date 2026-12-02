@@ -20,10 +20,8 @@
 
 namespace mcrf {
 
-// =============================================================================
-// Embedded Shader Sources
-// =============================================================================
-
+// ======================================================================// Embedded Shader Sources
+// ======================================================================
 namespace shaders {
 
 const char* PS1_VERTEX_ES2 = R"(
@@ -41,6 +39,10 @@ uniform vec3 u_light_dir;
 uniform vec3 u_ambient;
 uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
 uniform vec4 u_tint;
+// Sprite-cell mapping (#582): v_texcoord = u_uv_offset + a_texcoord * u_uv_scale.
+// Identity (0,0)/(1,1) is set at link time and at the start of every Viewport3D pass.
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 
 attribute vec3 a_position;
 attribute vec2 a_texcoord;
@@ -74,7 +76,7 @@ void main() {
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
 
-    v_texcoord = a_texcoord * clipPos.w;
+    v_texcoord = (u_uv_offset + a_texcoord * u_uv_scale) * clipPos.w;
     v_w = clipPos.w;
 
     float depth = -viewPos.z;
@@ -88,6 +90,10 @@ precision mediump float;
 
 uniform sampler2D u_texture;
 uniform bool u_has_texture;
+// Texture-space rect (min.xy, max.xy) a draw may sample (#582): a billboard sets its sprite
+// cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
+// cell. Default (0,0,1,1) = whole texture.
+uniform vec4 u_uv_clamp;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 
@@ -132,7 +138,7 @@ void main() {
 
     vec4 color;
     if (u_has_texture) {
-        vec4 texColor = texture2D(u_texture, uv);
+        vec4 texColor = texture2D(u_texture, clamp(uv, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
     } else {
@@ -165,6 +171,10 @@ uniform vec3 u_light_dir;
 uniform vec3 u_ambient;
 uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
 uniform vec4 u_tint;
+// Sprite-cell mapping (#582): v_texcoord = u_uv_offset + a_texcoord * u_uv_scale.
+// Identity (0,0)/(1,1) is set at link time and at the start of every Viewport3D pass.
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -196,7 +206,7 @@ void main() {
     vec3 lighting = u_ambient + vec3(diffuse);
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
-    v_texcoord = a_texcoord;
+    v_texcoord = u_uv_offset + a_texcoord * u_uv_scale;
 
     float depth = -viewPos.z;
     v_fog = clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
@@ -207,6 +217,10 @@ const char* PS1_FRAGMENT = R"(
 #version 150 core
 uniform sampler2D u_texture;
 uniform bool u_has_texture;
+// Texture-space rect (min.xy, max.xy) a draw may sample (#582): a billboard sets its sprite
+// cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
+// cell. Default (0,0,1,1) = whole texture.
+uniform vec4 u_uv_clamp;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 
@@ -231,7 +245,7 @@ vec3 quantize15bit(vec3 color) {
 void main() {
     vec4 color;
     if (u_has_texture) {
-        vec4 texColor = texture(u_texture, v_texcoord);
+        vec4 texColor = texture(u_texture, clamp(v_texcoord, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
     } else {
@@ -251,10 +265,8 @@ void main() {
 }
 )";
 
-// =============================================================================
-// Skinned Vertex Shaders (for skeletal animation)
-// =============================================================================
-
+// ======================================================================// Skinned Vertex Shaders (for skeletal animation)
+// ======================================================================
 const char* PS1_SKINNED_VERTEX_ES2 = R"(
 // PS1-style skinned vertex shader for OpenGL ES 2.0 / WebGL 1.0
 precision mediump float;
@@ -470,10 +482,8 @@ void main() {
 
 } // namespace shaders
 
-// =============================================================================
-// Shader3D Implementation
-// =============================================================================
-
+// ======================================================================// Shader3D Implementation
+// ======================================================================
 Shader3D::Shader3D() = default;
 
 Shader3D::~Shader3D() {
@@ -561,6 +571,21 @@ bool Shader3D::load(const char* vertexSource, const char* fragmentSource) {
 #endif
 
     uniformCache_.clear();
+
+#ifdef MCRF_HAS_GL
+    // Uniforms start at zero after a link. A zero u_uv_scale / u_uv_clamp would collapse every
+    // textured draw to one texel, so give the texture-mapping uniforms their identity values
+    // here (GLSL ES 1.00 has no uniform initialisers). Viewport3D re-applies them per pass.
+    GLint previous = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+    glUseProgram(program_);
+    setUniform("u_texture", 0);
+    setUniform("u_has_texture", false);
+    setUniform("u_uv_offset", vec2(0.0f, 0.0f));
+    setUniform("u_uv_scale", vec2(1.0f, 1.0f));
+    setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+    glUseProgram(static_cast<GLuint>(previous));
+#endif
     return true;
 }
 

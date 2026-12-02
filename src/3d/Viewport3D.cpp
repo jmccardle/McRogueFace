@@ -548,8 +548,9 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     Frustum frustum;
     frustum.extractFromMatrix(viewProj);
 
-    // Render non-skeletal entities first
-    shader_->bind();
+    // Render non-skeletal entities first. Entities are untextured: beginPass leaves
+    // u_has_texture off, whatever the previous frame's billboard pass set (#608).
+    beginPass(*shader_, view, proj);
     for (auto& entity : *entities_) {
         if (entity && entity->isVisible()) {
             // Frustum culling - use entity position with generous bounding radius
@@ -570,28 +571,7 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
 
     // Then render skeletal entities with skinned shader
     if (skinnedShader_ && skinnedShader_->isValid()) {
-        skinnedShader_->bind();
-
-        // Set up common uniforms for skinned shader
-        skinnedShader_->setUniform("u_view", view);
-        skinnedShader_->setUniform("u_projection", proj);
-        skinnedShader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                                        static_cast<float>(internalHeight_)));
-        skinnedShader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-
-        // Lighting
-        vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-        skinnedShader_->setUniform("u_light_dir", lightDir);
-        skinnedShader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-        // Fog
-        skinnedShader_->setUniform("u_fog_start", fogNear_);
-        skinnedShader_->setUniform("u_fog_end", fogFar_);
-        skinnedShader_->setUniform("u_fog_color", fogColor_);
-
-        // Texture
-        skinnedShader_->setUniform("u_has_texture", false);
-        skinnedShader_->setUniform("u_enable_dither", ditheringEnabled_);
+        beginPass(*skinnedShader_, view, proj);
 
         for (auto& entity : *entities_) {
             if (entity && entity->isVisible()) {
@@ -648,7 +628,8 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
     Frustum frustum;
     frustum.extractFromMatrix(viewProj);
 
-    shader_->bind();
+    // Billboard::render sets the texture state per billboard; the rest comes from here.
+    beginPass(*shader_, view, proj);
     unsigned int shaderProgram = shader_->getProgram();
     vec3 cameraPos = camera_.getPosition();
 
@@ -803,6 +784,41 @@ void Viewport3D::cleanupTestGeometry() {
 // 3D Rendering
 // =============================================================================
 
+void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj) {
+#ifdef MCRF_HAS_GL
+    shader.bind();
+
+    shader.setUniform("u_view", view);
+    shader.setUniform("u_projection", proj);
+
+    // PS1 effect uniforms
+    shader.setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
+                                           static_cast<float>(internalHeight_)));
+    shader.setUniform("u_enable_snap", vertexSnapEnabled_);
+    shader.setUniform("u_enable_dither", ditheringEnabled_);
+
+    // Lighting
+    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
+    shader.setUniform("u_light_dir", lightDir);
+    shader.setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
+
+    // Fog
+    shader.setUniform("u_fog_start", fogNear_);
+    shader.setUniform("u_fog_end", fogFar_);
+    shader.setUniform("u_fog_color", fogColor_);
+
+    // Untextured defaults; a textured draw (Billboard::render) sets and restores these.
+    shader.setUniform("u_texture", 0);
+    shader.setUniform("u_has_texture", false);
+    shader.setUniform("u_uv_offset", vec2(0.0f, 0.0f));
+    shader.setUniform("u_uv_scale", vec2(1.0f, 1.0f));
+    shader.setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+
+    // No per-instance tint (#609); Model3D::render switches it on for a tinted draw.
+    shader.setUniform("u_tint_on", 0.0f);
+#endif
+}
+
 void Viewport3D::renderMeshLayers() {
 #ifdef MCRF_HAS_GL
     if (meshLayers_.empty() || !shader_ || !shader_->isValid()) {
@@ -822,33 +838,10 @@ void Viewport3D::renderMeshLayers() {
                   return a->getZIndex() < b->getZIndex();
               });
 
-    shader_->bind();
-
-    // Set up view and projection matrices (same for all layers)
+    // Same view and projection for all layers; no textures on terrain (vertex colors)
     mat4 view = camera_.getViewMatrix();
     mat4 projection = camera_.getProjectionMatrix();
-
-    shader_->setUniform("u_view", view);
-    shader_->setUniform("u_projection", projection);
-
-    // PS1 effect uniforms
-    shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                               static_cast<float>(internalHeight_)));
-    shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-    shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-    // Lighting
-    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-    shader_->setUniform("u_light_dir", lightDir);
-    shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-    // Fog
-    shader_->setUniform("u_fog_start", fogNear_);
-    shader_->setUniform("u_fog_end", fogFar_);
-    shader_->setUniform("u_fog_color", fogColor_);
-
-    // For now, no textures on terrain (use vertex colors)
-    shader_->setUniform("u_has_texture", false);
+    beginPass(*shader_, view, projection);
 
     // Render each layer
     unsigned int shaderProgram = shader_->getProgram();
@@ -1004,30 +997,8 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
     std::stable_sort(sortedLayers.begin(), sortedLayers.end(),
               [](const auto& a, const auto& b) { return a.second < b.second; });
 
-    shader_->bind();
-
-    // Set up view and projection matrices
-    shader_->setUniform("u_view", view);
-    shader_->setUniform("u_projection", proj);
-
-    // PS1 effect uniforms
-    shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                               static_cast<float>(internalHeight_)));
-    shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-    shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-    // Lighting
-    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-    shader_->setUniform("u_light_dir", lightDir);
-    shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-    // Fog
-    shader_->setUniform("u_fog_start", fogNear_);
-    shader_->setUniform("u_fog_end", fogFar_);
-    shader_->setUniform("u_fog_color", fogColor_);
-
     // No texture for voxels (use vertex colors)
-    shader_->setUniform("u_has_texture", false);
+    beginPass(*shader_, view, proj);
 
     // Create VBO if needed
     if (voxelVBO_ == 0) {
@@ -1145,35 +1116,11 @@ void Viewport3D::render3DContent() {
 
     // Render test cube if enabled (disabled when layers are added)
     if (renderTestCube_ && shader_ && shader_->isValid() && testVBO_ != 0) {
-        shader_->bind();
+        // No texture for test geometry
+        beginPass(*shader_, view, projection);
 
-        // Set up matrices
         mat4 model = mat4::rotateY(testRotation_) * mat4::rotateX(testRotation_ * 0.7f);
-        mat4 view = camera_.getViewMatrix();
-        mat4 projection = camera_.getProjectionMatrix();
-
         shader_->setUniform("u_model", model);
-        shader_->setUniform("u_view", view);
-        shader_->setUniform("u_projection", projection);
-
-        // PS1 effect uniforms
-        shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                                   static_cast<float>(internalHeight_)));
-        shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-        shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-        // Lighting
-        vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-        shader_->setUniform("u_light_dir", lightDir);
-        shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-        // Fog
-        shader_->setUniform("u_fog_start", fogNear_);
-        shader_->setUniform("u_fog_end", fogFar_);
-        shader_->setUniform("u_fog_color", fogColor_);
-
-        // Texture (none for test geometry)
-        shader_->setUniform("u_has_texture", false);
 
         // Bind VBO and set up attributes
         glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
