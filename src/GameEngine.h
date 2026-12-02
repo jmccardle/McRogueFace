@@ -410,7 +410,12 @@ public:
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
     void setExitOnException(bool enabled) { config.exit_on_exception = enabled; }  // #501
-    void processEvent(const sf::Event& event);
+    // injected: an automation event (#601), whose mouse position is already in game
+    // coordinates; a real window event's is in window pixels and is mapped here.
+    void processEvent(const sf::Event& event, bool injected = false);
+    // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
+    // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
+    sf::Vector2f pointerPosition() const { return pointer_pos; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
@@ -424,6 +429,18 @@ public:
     // stream, on every backend. noteKeyModifiers() updates it; it must run exactly once
     // per event, before filterDevInput() and processEvent().
     bool keyEventIsRepeat() const { return key_event_repeat; }
+    // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events
+    // the game was given decide it: PRESSED/REPEATED set, RELEASED clears, focus loss clears
+    // all. A key a developer tool owns (the ImGui console while it has the keyboard, the
+    // console/explorer/profiler hotkeys) is never held for the game; nothing is held while
+    // the console has the keyboard, and the held set is cleared when it takes the keyboard,
+    // so a key whose release the console swallowed is not stuck held afterwards. (keys_held,
+    // the raw stream, still drives #549's repeat detection, the dev hotkeys' included.)
+    bool isKeyHeld(int code) const;
+    // Records a key event's effect on the game's held keys; `reached_game` is false when
+    // filterDevInput() took it. Called after filterDevInput() for every event (sUserInput,
+    // automation's injected keys).
+    void noteGameKey(const sf::Event& event, bool reached_game);
     void dispatchText(uint32_t codepoint);  // #495
 
     // #564: the keystroke the event being dispatched belongs to. Every key event (press,
@@ -468,7 +485,11 @@ public:
 private:
     KeyModifiers key_mods;
     std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
+    std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
+    bool console_had_keyboard = false;               // #613: edge detector, see noteGameKey
+    bool devConsoleOwnsKeyboard() const;
     bool key_event_repeat = false;                   // #549
+    sf::Vector2f pointer_pos{0.f, 0.f};              // #601: game coordinates
     bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
     Keystroke keystroke_;              // #564
     uint64_t left_releases_ = 0;       // #590
@@ -516,6 +537,14 @@ public:
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);
+    // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
+    // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
+    // configured path (default screenshot.png). Returns the process exit status: 0 if the
+    // file was written, 1 if not (the reason printed to stderr). A callback error during the
+    // draw (a Viewport3D that cannot render, say) fails the run as #569 makes it, and the
+    // file is NOT written: the image would not show the scene. In continue mode
+    // (--continue-after-exceptions) the error is printed and the file is written.
+    int saveStartupScreenshot();
 
     // #219 - Thread synchronization for background threads
     FrameLock& getFrameLock() { return frameLock; }

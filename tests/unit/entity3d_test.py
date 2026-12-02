@@ -26,11 +26,9 @@ def test_entity3d_creation():
     # Default visibility
     assert e.visible == True, f"Expected visible=True, got {e.visible}"
 
-    # Default color (orange: 200, 100, 50)
+    # Default color: white, so a model draws in its own colours (#614)
     c = e.color
-    assert c.r == 200, f"Expected color.r=200, got {c.r}"
-    assert c.g == 100, f"Expected color.g=100, got {c.g}"
-    assert c.b == 50, f"Expected color.b=50, got {c.b}"
+    assert (c.r, c.g, c.b, c.a) == (255, 255, 255, 255), f"Expected white, got {c}"
 
     print("[PASS] test_entity3d_creation")
 

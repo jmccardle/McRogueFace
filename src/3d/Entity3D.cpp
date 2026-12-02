@@ -1,6 +1,7 @@
 // Entity3D.cpp - 3D game entity implementation
 
 #include "Entity3D.h"
+#include <cmath>
 #include <algorithm>
 #include "Viewport3D.h"
 #include "VoxelPoint.h"
@@ -364,16 +365,67 @@ void Entity3D::update(float dt)
 // #449: every name animate() accepts is a readable attribute, animated in its units.
 // World position is world_x/world_y/world_z (floats); `pos`/`grid_pos` is the integer
 // cell and is not animatable. `color`, anim_time and anim_speed are excluded.
+bool Entity3D::checkFloatTarget(const std::string& name, float final_value) const
+{
+    if (name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z") {
+        if (!(final_value > 0.0f)) {
+            PyErr_Format(PyExc_ValueError, "%s must be > 0, got %R", name.c_str(),
+                         mcrf::PyRef(PyFloat_FromDouble(final_value)).get());
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+// The ends are checked (checkFloatTarget); an easing that overshoots (back, elastic) passes
+// through values below them, so a scale is kept positive on the way.
+inline float positiveScale(float v) { return v > 1e-6f ? v : 1e-6f; }
+}
+
+bool Entity3D::parseScale(PyObject* value, mcrf::vec3& out, const char* what)
+{
+    float c[3];
+    if (PyFloat_Check(value) || PyLong_Check(value)) {
+        if (!mcrf::to_float(value, c[0], what)) return false;
+        c[1] = c[2] = c[0];
+    } else if (PyTuple_Check(value) || PyList_Check(value)) {
+        if (PySequence_Size(value) != 3) {
+            PyErr_Format(PyExc_ValueError, "%s must be a number or an (sx, sy, sz) tuple", what);
+            return false;
+        }
+        for (int i = 0; i < 3; i++) {
+            mcrf::PyRef item(PySequence_GetItem(value, i));
+            if (!item) return false;
+            if (!mcrf::to_float(item.get(), c[i], what)) return false;
+        }
+    } else {
+        PyErr_Format(PyExc_TypeError, "%s must be a number or an (sx, sy, sz) tuple", what);
+        return false;
+    }
+    for (float f : c) {
+        if (!(f > 0.0f)) {
+            PyErr_Format(PyExc_ValueError, "%s must be > 0 (got %R)", what,
+                         mcrf::PyRef(PyFloat_FromDouble(f)).get());
+            return false;
+        }
+    }
+    out = mcrf::vec3(c[0], c[1], c[2]);
+    return true;
+}
+
 bool Entity3D::setProperty(const std::string& name, float value)
 {
     if (name == "world_x") { world_pos_.x = value; return true; }
     if (name == "world_y") { world_pos_.y = value; return true; }
     if (name == "world_z") { world_pos_.z = value; return true; }
     if (name == "rotation") { rotation_ = value; return true; }
-    if (name == "scale") { scale_ = vec3(value, value, value); return true; }
-    if (name == "scale_x") { scale_.x = value; return true; }
-    if (name == "scale_y") { scale_.y = value; return true; }
-    if (name == "scale_z") { scale_.z = value; return true; }
+    if (name == "pitch") { pitch_ = value; return true; }
+    if (name == "roll") { roll_ = value; return true; }
+    if (name == "scale") { const float s = positiveScale(value); scale_ = vec3(s, s, s); return true; }
+    if (name == "scale_x") { scale_.x = positiveScale(value); return true; }
+    if (name == "scale_y") { scale_.y = positiveScale(value); return true; }
+    if (name == "scale_z") { scale_.z = positiveScale(value); return true; }
     return false;
 }
 
@@ -390,6 +442,8 @@ bool Entity3D::getProperty(const std::string& name, float& value) const
     if (name == "world_y") { value = world_pos_.y; return true; }
     if (name == "world_z") { value = world_pos_.z; return true; }
     if (name == "rotation") { value = rotation_; return true; }
+    if (name == "pitch") { value = pitch_; return true; }
+    if (name == "roll") { value = roll_; return true; }
     if (name == "scale") { value = scale_.x; return true; }  // uniform scale
     if (name == "scale_x") { value = scale_.x; return true; }
     if (name == "scale_y") { value = scale_.y; return true; }
@@ -407,7 +461,7 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
 bool Entity3D::hasProperty(const std::string& name) const
 {
     return name == "world_x" || name == "world_y" || name == "world_z" ||
-           name == "rotation" ||
+           name == "rotation" || name == "pitch" || name == "roll" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
            name == "sprite_index" || name == "visible";
 }
@@ -527,11 +581,12 @@ int Entity3D::getAnimFrame() const
 
 mat4 Entity3D::getModelMatrix() const
 {
-    mat4 model = mat4::identity();
-    model = mat4::translate(world_pos_) * model;
-    model = mat4::rotateY(rotation_ * DEG_TO_RAD) * model;
-    model = mat4::scale(scale_) * model;
-    return model;
+    // T * Ry(yaw) * Rx(-pitch) * Rz(roll) * S: scale, then roll, pitch, yaw about the entity's
+    // origin, then place it. (This used to compose as S * Ry * T, which orbited and scaled the
+    // entity's world position about the world origin whenever rotation or scale was not 0 / 1.)
+    return mat4::translate(world_pos_) *
+           mat4::fromYawPitchRoll(rotation_ * DEG_TO_RAD, pitch_ * DEG_TO_RAD, roll_ * DEG_TO_RAD) *
+           mat4::scale(scale_);
 }
 
 void Entity3D::initCubeGeometry()
@@ -539,56 +594,56 @@ void Entity3D::initCubeGeometry()
     if (cubeInitialized_) return;
 #ifdef MCRF_HAS_GL
 
-    // Unit cube vertices (position + normal + color placeholder)
-    // Each vertex: x, y, z, nx, ny, nz, r, g, b
+    // Unit cube vertices: x, y, z, nx, ny, nz. The colour is the entity's `color`, given
+    // per draw as a constant vertex attribute; faces differ only by lighting (#608).
     float vertices[] = {
         // Front face
-        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
-         0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
-         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
-        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
-         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
-        -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,  1.0f, 0.5f, 0.25f,
+        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+         0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
+        -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
 
         // Back face
-         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
-        -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
-         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
-         0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,  0.8f, 0.4f, 0.2f,
+         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
+        -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
+        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
+         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
+        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
+         0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
 
         // Right face
-         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
-         0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
-         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
-         0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  0.9f, 0.45f, 0.22f,
+         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
+         0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
 
         // Left face
-        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
-        -0.5f, -0.5f,  0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
-        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
-        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
-        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
-        -0.5f,  0.5f, -0.5f, -1.0f, 0.0f, 0.0f,  0.7f, 0.35f, 0.17f,
+        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
+        -0.5f, -0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
+        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
+        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
+        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
+        -0.5f,  0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
 
         // Top face
-        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
-         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
-         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
-        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
-         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,  1.0f, 0.6f, 0.3f,
+        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
+        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
+         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
+        -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
 
         // Bottom face
-        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
-         0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
-         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
-        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
-         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
-        -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,  0.6f, 0.3f, 0.15f,
+        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
+         0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
+         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
+        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
+         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
+        -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
     };
 
     cubeVertexCount_ = 36;
@@ -607,25 +662,17 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
     if (!visible_) return;
 #ifdef MCRF_HAS_GL
 
-    // Set entity color uniform (used by Model3D and placeholder)
-    int colorLoc = glGetUniformLocation(shader, "u_entityColor");
-    if (colorLoc >= 0) {
-        glUniform4f(colorLoc,
-            color_.r / 255.0f,
-            color_.g / 255.0f,
-            color_.b / 255.0f,
-            color_.a / 255.0f);
-    }
-
-    // If we have a model, use it
+    // If we have a model, use it. `color` multiplies the model's vertex colours (#614), through
+    // the same per-draw tint as add_mesh(color=) (#609); white leaves them unchanged.
     if (model_) {
         mat4 model = getModelMatrix();
+        const vec4 tint(color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
         // Use skinned rendering if model has skeleton and we have bone matrices
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint);
         } else {
-            model_->render(shader, model, view, proj);
+            model_->render(shader, model, view, proj, &tint);
         }
         return;
     }
@@ -642,33 +689,38 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 
     // Get uniform locations (assuming shader is already bound)
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
 
-    // Bind VBO and set up attributes
+    // Untextured, whatever drew before (#608)
+    int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
+    glUniform1i(hasTexLoc, 0);
+
+    // Bind VBO and set up attributes at the shader's locations (Shader3D::ATTRIB_*). The cube
+    // has no texcoords (array off) and one colour: the entity's, as a constant attribute.
     glBindBuffer(GL_ARRAY_BUFFER, cubeVBO_);
+    const GLsizei stride = 6 * sizeof(float);
 
-    // Position attribute (location 0)
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
+    glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
 
-    // Normal attribute (location 1)
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
+    glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride,
+                          (void*)(3 * sizeof(float)));
 
-    // Color attribute (location 2)
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)(6 * sizeof(float)));
+    glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
+    glVertexAttrib2f(Shader3D::ATTRIB_TEXCOORD, 0.0f, 0.0f);
+    glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
+    glVertexAttrib4f(Shader3D::ATTRIB_COLOR,
+                     color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
     // Draw
     glDrawArrays(GL_TRIANGLES, 0, cubeVertexCount_);
 
     // Cleanup
-    glDisableVertexAttribArray(0);
-    glDisableVertexAttribArray(1);
-    glDisableVertexAttribArray(2);
+    glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
+    glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 #else
     (void)view; (void)proj; (void)shader;
@@ -681,7 +733,8 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color", NULL};
+    static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
+                                   "pitch", "roll", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -689,11 +742,19 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     PyObject* scale_obj = nullptr;
     int visible = 1;
     PyObject* color_obj = nullptr;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpO", const_cast<char**>(kwlist),
-            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOff", const_cast<char**>(kwlist),
+            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll)) {
         return -1;
     }
+    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
+        return -1;
+    }
+    vec3 scale(1.0f, 1.0f, 1.0f);
+    if (scale_obj && scale_obj != Py_None && !parseScale(scale_obj, scale)) return -1;
 
     // Parse position
     int grid_x = 0, grid_z = 0;
@@ -712,20 +773,11 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->grid_x_ = grid_x;
     self->data->grid_z_ = grid_z;
     self->data->rotation_ = rotation;
+    self->data->pitch_ = pitch;
+    self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
 
-    // Parse scale
-    if (scale_obj && scale_obj != Py_None) {
-        if (PyFloat_Check(scale_obj) || PyLong_Check(scale_obj)) {
-            float s = (float)PyFloat_AsDouble(scale_obj);
-            self->data->scale_ = vec3(s, s, s);
-        } else if (PyTuple_Check(scale_obj) && PyTuple_Size(scale_obj) >= 3) {
-            float sx = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 0));
-            float sy = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 1));
-            float sz = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 2));
-            self->data->scale_ = vec3(sx, sy, sz);
-        }
-    }
+    self->data->scale_ = scale;
 
     // Parse color
     if (color_obj && color_obj != Py_None) {
@@ -756,12 +808,12 @@ PyObject* Entity3D::repr(PyEntity3DObject* self)
         return PyUnicode_FromString("<Entity3D (null)>");
     }
 
-    char buffer[128];
+    char buffer[160];
     snprintf(buffer, sizeof(buffer),
-        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f>",
+        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f pitch=%.1f roll=%.1f>",
         self->data->grid_x_, self->data->grid_z_,
         self->data->world_pos_.x, self->data->world_pos_.y, self->data->world_pos_.z,
-        self->data->rotation_);
+        self->data->rotation_, self->data->pitch_, self->data->roll_);
     return PyUnicode_FromString(buffer);
 }
 
@@ -825,11 +877,35 @@ PyObject* Entity3D::get_rotation(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_rotation(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "rotation must be a number");
-        return -1;
-    }
-    self->data->rotation_ = (float)PyFloat_AsDouble(value);
+    float v;
+    if (!mcrf::to_float(value, v, "rotation")) return -1;
+    self->data->rotation_ = v;
+    return 0;
+}
+
+PyObject* Entity3D::get_pitch(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->pitch_);
+}
+
+int Entity3D::set_pitch(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    float v;
+    if (!mcrf::to_float(value, v, "pitch")) return -1;
+    self->data->pitch_ = v;
+    return 0;
+}
+
+PyObject* Entity3D::get_roll(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->roll_);
+}
+
+int Entity3D::set_roll(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    float v;
+    if (!mcrf::to_float(value, v, "roll")) return -1;
+    self->data->roll_ = v;
     return 0;
 }
 
@@ -840,19 +916,10 @@ PyObject* Entity3D::get_scale(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_scale(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    if (PyFloat_Check(value) || PyLong_Check(value)) {
-        float s = (float)PyFloat_AsDouble(value);
-        self->data->scale_ = vec3(s, s, s);
-        return 0;
-    } else if (PyTuple_Check(value) && PyTuple_Size(value) >= 3) {
-        float sx = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 0));
-        float sy = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 1));
-        float sz = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 2));
-        self->data->scale_ = vec3(sx, sy, sz);
-        return 0;
-    }
-    PyErr_SetString(PyExc_TypeError, "scale must be a number or (x, y, z) tuple");
-    return -1;
+    vec3 s;
+    if (!parseScale(value, s)) return -1;
+    self->data->scale_ = s;
+    return 0;
 }
 
 PyObject* Entity3D::get_visible(PyEntity3DObject* self, void* closure)
@@ -868,23 +935,24 @@ int Entity3D::set_visible(PyEntity3DObject* self, PyObject* value, void* closure
     return 0;
 }
 
-#define E3D_FLOAT_ACCESSOR(NAME, EXPR) \
+// Finite (mcrf::to_float); a scale factor also > 0 (#609).
+#define E3D_FLOAT_ACCESSOR(NAME, EXPR, POSITIVE) \
 PyObject* Entity3D::get_##NAME(PyEntity3DObject* self, void*) \
 { return PyFloat_FromDouble(self->data->EXPR); } \
 int Entity3D::set_##NAME(PyEntity3DObject* self, PyObject* value, void*) \
 { \
-    if (!PyNumber_Check(value)) { PyErr_SetString(PyExc_TypeError, #NAME " must be a number"); return -1; } \
-    double d = PyFloat_AsDouble(value); \
-    if (d == -1.0 && PyErr_Occurred()) return -1; \
-    self->data->EXPR = (float)d; \
+    float v; \
+    if (!mcrf::to_float(value, v, #NAME)) return -1; \
+    if (POSITIVE && !self->data->checkFloatTarget(#NAME, v)) return -1; \
+    self->data->EXPR = v; \
     return 0; \
 }
-E3D_FLOAT_ACCESSOR(world_x, world_pos_.x)
-E3D_FLOAT_ACCESSOR(world_y, world_pos_.y)
-E3D_FLOAT_ACCESSOR(world_z, world_pos_.z)
-E3D_FLOAT_ACCESSOR(scale_x, scale_.x)
-E3D_FLOAT_ACCESSOR(scale_y, scale_.y)
-E3D_FLOAT_ACCESSOR(scale_z, scale_.z)
+E3D_FLOAT_ACCESSOR(world_x, world_pos_.x, false)
+E3D_FLOAT_ACCESSOR(world_y, world_pos_.y, false)
+E3D_FLOAT_ACCESSOR(world_z, world_pos_.z, false)
+E3D_FLOAT_ACCESSOR(scale_x, scale_.x, true)
+E3D_FLOAT_ACCESSOR(scale_y, scale_.y, true)
+E3D_FLOAT_ACCESSOR(scale_z, scale_.z, true)
 #undef E3D_FLOAT_ACCESSOR
 
 PyObject* Entity3D::get_sprite_index(PyEntity3DObject* self, void*)
@@ -1242,24 +1310,26 @@ PyObject* Entity3D::get_is_moving(PyEntity3DObject* self, void* closure)
 
 PyMethodDef Entity3D::methods[] = {
     {"path_to", (PyCFunction)Entity3D::py_path_to, METH_VARARGS | METH_KEYWORDS,
-     "path_to(x, z) or path_to(pos=(x, z)) -> list\n\n"
+     "path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]\n\n"
      "Compute A* path to target position.\n"
-     "Returns list of (x, z) tuples, or empty list if no path exists."},
+     "Returns list of (x, z) tuples, or empty list if no path exists.\n"
+     "Raises ValueError if no target is given or a coordinate is negative."},
     {"teleport", (PyCFunction)Entity3D::py_teleport, METH_VARARGS | METH_KEYWORDS,
-     "teleport(x, z) or teleport(pos=(x, z))\n\n"
-     "Instantly move to target position without animation."},
+     "teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None\n\n"
+     "Instantly move to target position without animation.\n"
+     "Raises ValueError if no target is given or a coordinate is negative."},
     {"at", (PyCFunction)Entity3D::py_at, METH_VARARGS | METH_KEYWORDS,
-     "at(x, z) -> dict\n\n"
+     "at(x: int, z: int) -> dict[str, bool]\n\n"
      "Get visibility state for a cell from this entity's perspective.\n"
      "Returns dict with 'visible' and 'discovered' boolean keys."},
     {"update_visibility", (PyCFunction)Entity3D::py_update_visibility, METH_NOARGS,
-     "update_visibility()\n\n"
+     "update_visibility() -> None\n\n"
      "Recompute field of view from current position."},
     {"animate", (PyCFunction)Entity3D::py_animate, METH_VARARGS | METH_KEYWORDS,
-     "animate(property, target, duration, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace')\n\n"
+     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation\n\n"
      "Animate a property over time.\n\n"
      "Args:\n"
-     "    property: A float or int attribute: world_x, world_y, world_z, rotation, scale,\n"
+     "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
      "        scale_x, scale_y, scale_z, sprite_index, visible. Animated in the\n"
      "        attribute's units; other names raise ValueError.\n"
      "    target: Target value (float, or int for sprite_index/visible)\n"
@@ -1269,12 +1339,12 @@ PyMethodDef Entity3D::methods[] = {
      "    callback: Called with (target, property, value) when complete\n"
      "    conflict_mode: 'replace', 'queue', or 'error'"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS,
-     "follow_path(path)\n\n"
+     "follow_path(path: list[tuple[int, int]], /) -> None\n\n"
      "Queue path positions for smooth movement.\n\n"
      "Args:\n"
      "    path: List of (x, z) tuples (as returned by path_to())"},
     {"clear_path", (PyCFunction)Entity3D::py_clear_path, METH_NOARGS,
-     "clear_path()\n\n"
+     "clear_path() -> None\n\n"
      "Clear the movement queue and stop at current position."},
     {NULL}  // Sentinel
 };
@@ -1283,17 +1353,24 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"name", (getter)Entity3D::get_name, (setter)Entity3D::set_name,
      "Entity name (str). Used for find() lookup.", NULL},
     {"pos", (getter)Entity3D::get_pos, (setter)Entity3D::set_pos,
-     "Grid position (x, z). Setting triggers smooth movement.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Setting triggers smooth movement; set with a tuple of ints.", NULL},
     {"grid_pos", (getter)Entity3D::get_grid_pos, (setter)Entity3D::set_grid_pos,
-     "Grid position (x, z). Same as pos.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Same as pos.", NULL},
     {"world_pos", (getter)Entity3D::get_world_pos, NULL,
-     "Current world position (x, y, z) (read-only). Includes animation interpolation.", NULL},
+     "Current world position (tuple[float, float, float], read-only) as (x, y, z). Includes animation interpolation.", NULL},
     {"rotation", (getter)Entity3D::get_rotation, (setter)Entity3D::set_rotation,
-     "Y-axis rotation in degrees.", NULL},
+     "Yaw (float): rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X "
+     "(counter-clockwise seen from above).", NULL},
+    {"pitch", (getter)Entity3D::get_pitch, (setter)Entity3D::set_pitch,
+     "Pitch (float) in degrees, about the entity's own X axis: positive = nose up. Applied after roll, "
+     "before yaw. Animatable.", NULL},
+    {"roll", (getter)Entity3D::get_roll, (setter)Entity3D::set_roll,
+     "Roll (float) in degrees, about the entity's own Z (forward) axis: positive = right side down, as seen "
+     "from behind. Applied first. Animatable.", NULL},
     {"scale", (getter)Entity3D::get_scale, (setter)Entity3D::set_scale,
-     "Uniform scale factor. Can also set as (x, y, z) tuple.", NULL},
+     "Scale factor (float). Reads back the X scale; set with a number for uniform scale or an (x, y, z) tuple of numbers for per-axis scale.", NULL},
     {"visible", (getter)Entity3D::get_visible, (setter)Entity3D::set_visible,
-     "Visibility state.", NULL},
+     "Visibility state (bool).", NULL},
     {"world_x", (getter)Entity3D::get_world_x, (setter)Entity3D::set_world_x,
      "World-space X (float). Animatable.", NULL},
     {"world_y", (getter)Entity3D::get_world_y, (setter)Entity3D::set_world_y,
@@ -1309,35 +1386,36 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"sprite_index", (getter)Entity3D::get_sprite_index, (setter)Entity3D::set_sprite_index,
      "Sprite index for billboard rendering (int). Animatable.", NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
-     "Entity render color.", NULL},
+     "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
+     "with no model, the placeholder cube's colour.", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
-     "Owning Viewport3D (read-only).", NULL},
+     "Owning viewport (Viewport3D | None, read-only). None until the entity is appended to a viewport's entities.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
-     "3D model (Model3D). If None, uses placeholder cube.", NULL},
+     "3D model (Model3D | None). If None, uses placeholder cube.", NULL},
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,
-     "Current animation clip name. Set to play an animation.", NULL},
+     "Current animation clip name (str). Set to play an animation.", NULL},
     {"anim_time", (getter)Entity3D::get_anim_time, (setter)Entity3D::set_anim_time,
-     "Current time position in animation (seconds).", NULL},
+     "Current time position in animation (float, seconds).", NULL},
     {"anim_speed", (getter)Entity3D::get_anim_speed, (setter)Entity3D::set_anim_speed,
-     "Animation playback speed multiplier. 1.0 = normal speed.", NULL},
+     "Animation playback speed multiplier (float). 1.0 = normal speed.", NULL},
     {"anim_loop", (getter)Entity3D::get_anim_loop, (setter)Entity3D::set_anim_loop,
-     "Whether animation loops when it reaches the end.", NULL},
+     "Whether animation loops when it reaches the end (bool).", NULL},
     {"anim_paused", (getter)Entity3D::get_anim_paused, (setter)Entity3D::set_anim_paused,
-     "Whether animation playback is paused.", NULL},
+     "Whether animation playback is paused (bool).", NULL},
     {"anim_frame", (getter)Entity3D::get_anim_frame, NULL,
-     "Current animation frame number (read-only, approximate at 30fps).", NULL},
+     "Current animation frame number (int, read-only, approximate at 30fps).", NULL},
     {"on_anim_complete", (getter)Entity3D::get_on_anim_complete, (setter)Entity3D::set_on_anim_complete,
-     "Callback(entity, clip_name) when non-looping animation ends.", NULL},
+     "Callback (Callable[..., Any] | None) called as callback(entity, clip_name) when a non-looping animation ends. Set to None to clear.", NULL},
     {"auto_animate", (getter)Entity3D::get_auto_animate, (setter)Entity3D::set_auto_animate,
-     "Enable auto-play of walk/idle clips based on movement.", NULL},
+     "Enable auto-play of walk/idle clips based on movement (bool).", NULL},
     {"walk_clip", (getter)Entity3D::get_walk_clip, (setter)Entity3D::set_walk_clip,
-     "Animation clip to play when entity is moving.", NULL},
+     "Animation clip to play when entity is moving (str).", NULL},
     {"idle_clip", (getter)Entity3D::get_idle_clip, (setter)Entity3D::set_idle_clip,
-     "Animation clip to play when entity is stationary.", NULL},
+     "Animation clip to play when entity is stationary (str).", NULL},
     {"is_moving", (getter)Entity3D::get_is_moving, NULL,
-     "Whether entity is currently moving (read-only).", NULL},
+     "Whether entity is currently moving (bool, read-only).", NULL},
 
     {NULL}  // Sentinel
 };

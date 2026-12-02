@@ -29,8 +29,10 @@ struct GLState {
     GLboolean cullFace;
     GLenum cullMode;
     GLboolean blend;
-    GLenum blendSrc;
-    GLenum blendDst;
+    // Separate RGB/alpha factors and equations: a pass may use glBlendFuncSeparate (the
+    // billboard pass does), and plain glBlendFunc would collapse them on restore.
+    GLint blendSrcRGB, blendDstRGB, blendSrcAlpha, blendDstAlpha;
+    GLint blendEqRGB, blendEqAlpha;
     GLint viewport[4];
     GLint boundFBO;
     GLint boundProgram;
@@ -62,6 +64,9 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     GLuint fbo, tex, depth = 0;
 
     // Create FBO
+    // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
+    GLint previousFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFBO);
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
@@ -91,15 +96,52 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
 
     // Check completeness
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
         if (depth) glDeleteRenderbuffers(1, &depth);
         glDeleteTextures(1, &tex);
         glDeleteFramebuffers(1, &fbo);
         return 0;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
     *colorTex = tex;
+    return fbo;
+}
+
+unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int height, unsigned int* depthRB) {
+    if (colorTex == 0) return 0;
+
+    GLuint fbo = 0, depth = 0;
+    // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
+    GLint previousFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFBO);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+
+    // Note: GLES2 uses GL_DEPTH_COMPONENT16 instead of GL_DEPTH_COMPONENT24
+    if (depthRB) {
+        GLint previousRB = 0;
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRB);
+        glGenRenderbuffers(1, &depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, depth);
+#ifdef __EMSCRIPTEN__
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
+#else
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+#endif
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, previousRB);
+    }
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        if (depth) glDeleteRenderbuffers(1, &depth);
+        glDeleteFramebuffers(1, &fbo);
+        return 0;
+    }
+    if (depthRB) *depthRB = depth;
     return fbo;
 }
 
@@ -109,6 +151,12 @@ void bindFramebuffer(unsigned int fbo) {
 
 void bindDefaultFramebuffer() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+unsigned int boundFramebuffer() {
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    return static_cast<unsigned int>(fbo);
 }
 
 void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int depthRB) {
@@ -186,8 +234,12 @@ void pushState() {
     glGetIntegerv(GL_CULL_FACE_MODE, (GLint*)&state.cullMode);
 
     state.blend = glIsEnabled(GL_BLEND);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, (GLint*)&state.blendSrc);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, (GLint*)&state.blendDst);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &state.blendSrcRGB);
+    glGetIntegerv(GL_BLEND_DST_RGB, &state.blendDstRGB);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &state.blendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &state.blendDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &state.blendEqRGB);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &state.blendEqAlpha);
 
     glGetIntegerv(GL_VIEWPORT, state.viewport);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &state.boundFBO);
@@ -213,7 +265,9 @@ void popState() {
 
     if (state.blend) glEnable(GL_BLEND);
     else glDisable(GL_BLEND);
-    glBlendFunc(state.blendSrc, state.blendDst);
+    glBlendFuncSeparate(state.blendSrcRGB, state.blendDstRGB,
+                        state.blendSrcAlpha, state.blendDstAlpha);
+    glBlendEquationSeparate(state.blendEqRGB, state.blendEqAlpha);
 
     glViewport(state.viewport[0], state.viewport[1], state.viewport[2], state.viewport[3]);
     glBindFramebuffer(GL_FRAMEBUFFER, state.boundFBO);
@@ -233,6 +287,12 @@ void setup3DState() {
     glDepthFunc(GL_LESS);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
+    // Every 3D pass composites "over" in the viewport framebuffer's premultiplied convention
+    // (the fragment shader writes (rgb * a, a); see Viewport3D::blitToScreen). Opaque geometry
+    // (a = 1) is unaffected; a translucent entity colour blends over what is behind it, never
+    // over whatever blend state the 2D renderer left.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void restore2DState() {

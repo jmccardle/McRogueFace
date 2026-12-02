@@ -137,6 +137,10 @@ struct SkinnedMesh {
     int index_count = 0;
     int material_index = -1;
     bool is_skinned = false;    // True if this mesh has bone weights
+    // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
+    // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
+    std::vector<SkinnedVertex> pending_vertices;
+    std::vector<uint32_t> pending_indices;
 
     SkinnedMesh() = default;
     ~SkinnedMesh() = default;
@@ -157,6 +161,10 @@ struct ModelMesh {
     int vertex_count = 0;      // Number of vertices
     int index_count = 0;       // Number of indices (0 if non-indexed)
     int material_index = -1;   // Index into materials array (-1 = no material)
+    // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
+    // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
+    std::vector<MeshVertex> pending_vertices;
+    std::vector<uint32_t> pending_indices;
 
     ModelMesh() = default;
     ~ModelMesh() = default;
@@ -204,19 +212,21 @@ public:
     // =========================================================================
 
     /// Create a unit cube (1x1x1 centered at origin)
-    static std::shared_ptr<Model3D> cube(float size = 1.0f);
+    static std::shared_ptr<Model3D> cube(float size = 1.0f, const vec4& color = vec4(1, 1, 1, 1));
 
     /// Create a flat plane
     /// @param width Size along X axis
     /// @param depth Size along Z axis
     /// @param segments Subdivisions (1 = single quad)
-    static std::shared_ptr<Model3D> plane(float width = 1.0f, float depth = 1.0f, int segments = 1);
+    static std::shared_ptr<Model3D> plane(float width = 1.0f, float depth = 1.0f, int segments = 1,
+                                          const vec4& color = vec4(1, 1, 1, 1));
 
     /// Create a UV sphere
     /// @param radius Sphere radius
     /// @param segments Horizontal segments (longitude)
     /// @param rings Vertical rings (latitude)
-    static std::shared_ptr<Model3D> sphere(float radius = 0.5f, int segments = 16, int rings = 12);
+    static std::shared_ptr<Model3D> sphere(float radius = 0.5f, int segments = 16, int rings = 12,
+                                           const vec4& color = vec4(1, 1, 1, 1));
 
     // =========================================================================
     // Model Information
@@ -284,7 +294,9 @@ public:
     /// @param model Model transformation matrix
     /// @param view View matrix
     /// @param projection Projection matrix
-    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection);
+    /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
+    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
+                const vec4* tint = nullptr);
 
     /// Render with skeletal animation
     /// @param shader Shader program handle (already bound, should be skinned shader)
@@ -292,8 +304,10 @@ public:
     /// @param view View matrix
     /// @param projection Projection matrix
     /// @param bone_matrices Final bone matrices (global * inverse_bind)
+    /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
     void renderSkinned(unsigned int shader, const mat4& model, const mat4& view,
-                       const mat4& projection, const std::vector<mat4>& bone_matrices);
+                       const mat4& projection, const std::vector<mat4>& bone_matrices,
+                       const vec4* tint = nullptr);
 
     // =========================================================================
     // Python API
@@ -349,14 +363,16 @@ private:
     void cleanupGPU();
     void computeBounds(const std::vector<MeshVertex>& vertices);
 
-    /// Create VBO/EBO from vertex and index data
-    /// @return ModelMesh with GPU resources allocated
+    /// A mesh holding vertex and index data for upload at its first draw. No GL here: a model
+    /// can be built with no display, or on any thread (under mcrfpy.lock()).
     static ModelMesh createMesh(const std::vector<MeshVertex>& vertices,
                                 const std::vector<uint32_t>& indices);
-
-    /// Create VBO/EBO from skinned vertex and index data
     static SkinnedMesh createSkinnedMesh(const std::vector<SkinnedVertex>& vertices,
                                           const std::vector<uint32_t>& indices);
+
+    /// Create the VBO/EBO of every mesh not yet uploaded. Called by render()/renderSkinned(),
+    /// i.e. on the render thread inside a viewport draw, where the GL context is current.
+    void uploadPending();
 
     // glTF loading helpers
     void loadSkeleton(void* cgltf_data);     // void* to avoid header dependency
@@ -396,23 +412,26 @@ inline PyTypeObject PyModel3DType = {
     .tp_repr = mcrf::Model3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .tp_doc = PyDoc_STR(
-        "Model3D(path=None)\n\n"
+        "Model3D(path: str = \"\")\n\n"
         "A 3D model resource that can be rendered by Entity3D.\n\n"
         "Args:\n"
-        "    path (str, optional): Path to .glb file to load. If None, creates empty model.\n\n"
+        "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
+        "Raises:\n"
+        "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
+        "        OpenGL unavailable: meshes are uploaded to the GPU when built (#585).\n\n"
         "Class Methods:\n"
-        "    cube(size=1.0) -> Model3D: Create a unit cube\n"
-        "    plane(width=1.0, depth=1.0, segments=1) -> Model3D: Create a flat plane\n"
-        "    sphere(radius=0.5, segments=16, rings=12) -> Model3D: Create a UV sphere\n\n"
+        "    cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a cube (vertex colour white, or color)\n"
+        "    plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a flat plane\n"
+        "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"
         "    triangle_count (int, read-only): Total triangles across all meshes\n"
         "    has_skeleton (bool, read-only): Whether model has skeletal animation data\n"
-        "    bounds (tuple, read-only): AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z))\n"
+        "    bounds (tuple[tuple[float, float, float], tuple[float, float, float]], read-only): AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z))\n"
         "    mesh_count (int, read-only): Number of submeshes\n"
         "    bone_count (int, read-only): Number of bones in skeleton\n"
-        "    animation_clips (list, read-only): List of animation clip names"
+        "    animation_clips (list[str], read-only): List of animation clip names"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         return 0;

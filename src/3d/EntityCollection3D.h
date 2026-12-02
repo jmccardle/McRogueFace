@@ -124,7 +124,9 @@ inline PyTypeObject PyEntityCollection3DType = {
     .tp_as_sequence = &EntityCollection3D::sqmethods,
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_doc = PyDoc_STR("Collection of Entity3D objects belonging to a Viewport3D.\n\n"
-                        "Supports list-like operations: indexing, iteration, append, remove.\n\n"
+                        "Supports list-like operations: integer indexing (negative indices count from the end; slices are not supported),\n"
+                        "len(), iteration, membership tests, append, remove, clear, pop, extend and find.\n\n"
+                        "entities[index: int] -> Entity3D: the entity at index; IndexError when out of range.\n\n"
                         "Example:\n"
                         "    viewport.entities.append(entity)\n"
                         "    for entity in viewport.entities:\n"

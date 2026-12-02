@@ -458,8 +458,15 @@ vec3 MeshLayer::computeFaceNormal(const vec3& v0, const vec3& v1, const vec3& v2
 // =============================================================================
 
 size_t MeshLayer::addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
-                          float rotation, const vec3& scale) {
+                          float rotation, const vec3& scale, const vec4* tint,
+                          float pitch, float roll) {
     MeshInstance instance(model, pos, rotation, scale);
+    instance.pitch = pitch;
+    instance.roll = roll;
+    if (tint) {
+        instance.tinted = true;
+        instance.tint = *tint;
+    }
     meshInstances_.push_back(std::move(instance));
     return meshInstances_.size() - 1;
 }
@@ -497,14 +504,14 @@ void MeshLayer::renderMeshInstances(unsigned int shader, const mat4& view, const
     for (const auto& inst : meshInstances_) {
         if (!inst.model) continue;
 
-        // Build model matrix: translate * rotateY * scale
-        mat4 model = mat4::identity();
-        model = model * mat4::translate(inst.position);
-        model = model * mat4::rotateY(inst.rotation * 3.14159265f / 180.0f);
-        model = model * mat4::scale(inst.scale);
+        // Build model matrix: T * Ry(yaw) * Rx(-pitch) * Rz(roll) * S
+        mat4 model = mat4::translate(inst.position) *
+                     mat4::fromYawPitchRoll(inst.rotation * DEG_TO_RAD, inst.pitch * DEG_TO_RAD,
+                                            inst.roll * DEG_TO_RAD) *
+                     mat4::scale(inst.scale);
 
         // Render the model
-        inst.model->render(shader, model, view, projection);
+        inst.model->render(shader, model, view, projection, inst.tinted ? &inst.tint : nullptr);
     }
 #endif
 }

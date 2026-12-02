@@ -14,7 +14,7 @@ public:
     void render() override final;
 
     void do_mouse_input(std::string, std::string);
-    void do_mouse_hover(int x, int y);  // #140 - Mouse enter/exit tracking
+    void do_mouse_hover(sf::Vector2f mousepos);  // #140 - Mouse enter/exit tracking (game coords)
     void do_mouse_leave();              // #363 - cursor left the window
 
     // Dirty flag for z_index sorting optimization

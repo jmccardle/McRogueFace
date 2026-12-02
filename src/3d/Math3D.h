@@ -244,6 +244,16 @@ struct mat4 {
         return result;
     }
 
+    // Orientation of an object whose forward axis is +Z and up is +Y (right-handed, Y up):
+    //   Ry(yaw) * Rx(-pitch) * Rz(roll)
+    // Roll acts first, about the object's own forward (Z) axis, then pitch about its own X axis,
+    // then yaw about world Y. Positive yaw turns the nose from +Z toward +X (counter-clockwise
+    // seen from above); positive pitch raises the nose; positive roll lowers the right side
+    // (seen from behind, looking along forward; the object's right is -X at yaw 0).
+    static mat4 fromYawPitchRoll(float yawRadians, float pitchRadians, float rollRadians) {
+        return rotateY(yawRadians) * rotateX(-pitchRadians) * rotateZ(rollRadians);
+    }
+
     // Perspective projection matrix
     // fov: vertical field of view in radians
     // aspect: width / height

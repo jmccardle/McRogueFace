@@ -867,6 +867,9 @@ public:
     const View& getDefaultView() const { return defaultView_; }
 
     IntRect getViewport(const View& view) const;  // Implemented in SDL2Renderer.cpp
+    // The SDL2 backend has one GL context (the window's), current for the whole run: every
+    // target already draws on it, so there is nothing to switch.
+    bool setActive(bool active = true) { return true; }
 
     Vector2f mapPixelToCoords(const Vector2i& point) const;  // Implemented in SDL2Renderer.cpp
     Vector2f mapPixelToCoords(const Vector2i& point, const View& view) const;  // Implemented in SDL2Renderer.cpp

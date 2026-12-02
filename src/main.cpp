@@ -49,6 +49,13 @@ int main(int argc, char* argv[])
 int run_game_engine(const McRogueFaceConfig& config)
 {
     GameEngine g(config);
+    // #584: --screenshot draws what scripts/game.py set up, saves it and exits; no frames.
+    // (A game.py that raised has failed the run already, #581: run() exits 1 at once.)
+    if (config.take_screenshot && !McRFPy_API::shouldExit()) {
+        int code = g.saveStartupScreenshot();
+        McRFPy_API::api_shutdown();
+        return code;
+    }
     g.run();
     if (Py_IsInitialized()) {
         McRFPy_API::api_shutdown();
@@ -116,9 +123,28 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             } else {
                 Py_DECREF(result_obj);
             }
-            // Continue to interactive mode below
+            // -i: the REPL follows the command, as in python3 -i -c
+            PyRun_InteractiveLoop(stdin, "<stdin>");
+            // #584: --screenshot draws what the session set up (as after -i file)
+            if (config.take_screenshot) {
+                int code = engine->saveStartupScreenshot();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return 0;
         } else {
             int result = PyRun_SimpleString(config.python_command.c_str());
+            // #584: --screenshot draws what the command set up (an uncaught exception has
+            // failed the run first; sys.exit() has already exited)
+            if (result == 0 && config.take_screenshot) {
+                int code = engine->saveStartupScreenshot();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
             McRFPy_API::api_shutdown();
             delete engine;
             return result == 0 ? 0 : 1;  // an uncaught exception exits 1, as python3 -c does (-1 was 255)
@@ -131,6 +157,13 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             "runpy.run_module('" + config.python_module + "', run_name='__main__', alter_sys=True)\n";
 
         int result = PyRun_SimpleString(run_module_code.c_str());
+        // #584: --screenshot draws what the module set up (as for -c)
+        if (result == 0 && config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
         McRFPy_API::api_shutdown();
         delete engine;
         return result == 0 ? 0 : 1;  // as python3 -m does (-1 was 255)
@@ -169,6 +202,19 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             Py_DECREF(sys_module);
         }
 
+        // #581: a script that raised fails the run (status 1) as an uncaught callback
+        // exception does (#569), before any frame runs; not under -i, and not when the
+        // user asked to continue past exceptions (then the engine runs, as before).
+        if (result != 0 && !config.interactive_mode) {
+            McRFPy_API::signalCallbackException();
+            if (McRFPy_API::shouldExit()) {
+                int code = McRFPy_API::exit_code.load();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
+        }
+
         if (config.interactive_mode) {
             // Even if script had SystemExit, continue to interactive mode
             if (result != 0) {
@@ -192,6 +238,14 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             }
             // Run interactive mode after script
             PyRun_InteractiveLoop(stdin, "<stdin>");
+        }
+
+        // #584: --screenshot: draw what the script set up, save it, exit; no frames.
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
         }
 
         // #505: invoked as python*, a script is a plain interpreter run: it ends with the
@@ -218,6 +272,13 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         // Interactive Python interpreter (only if explicitly requested with -i)
         // Note: pyconfig.inspect is set at init time based on config.interactive_mode
         PyRun_InteractiveLoop(stdin, "<stdin>");
+        // #584: --screenshot draws what the session set up when it ends (as after -i file)
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
         McRFPy_API::api_shutdown();
         delete engine;
         return 0;
@@ -233,6 +294,15 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         // A script that called sys.exit() has already decided the outcome.
         if (McRFPy_API::shouldExit()) {
             int code = McRFPy_API::exit_code.load();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
+
+        // #584: --screenshot is the outcome the scripts asked for: draw the scene they set
+        // up, save it, exit (0 if written, 1 if not). No frames run, so #350 does not apply.
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
             McRFPy_API::api_shutdown();
             delete engine;
             return code;

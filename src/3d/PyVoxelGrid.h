@@ -47,6 +47,10 @@ public:
     static int set_offset(PyVoxelGridObject* self, PyObject* value, void* closure);
     static PyObject* get_rotation(PyVoxelGridObject* self, void* closure);
     static int set_rotation(PyVoxelGridObject* self, PyObject* value, void* closure);
+    static PyObject* get_pitch(PyVoxelGridObject* self, void* closure);
+    static int set_pitch(PyVoxelGridObject* self, PyObject* value, void* closure);
+    static PyObject* get_roll(PyVoxelGridObject* self, void* closure);
+    static int set_roll(PyVoxelGridObject* self, PyObject* value, void* closure);
 
     // Properties - mesh generation (Milestone 13)
     static PyObject* get_greedy_meshing(PyVoxelGridObject* self, void* closure);
@@ -125,20 +129,25 @@ inline PyTypeObject PyVoxelGridType = {
     .tp_repr = PyVoxelGrid::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .tp_doc = PyDoc_STR(
-        "VoxelGrid(size: tuple[int, int, int], cell_size: float = 1.0)\n\n"
+        "VoxelGrid(size: tuple[int, int, int], cell_size: float = 1.0, pitch: float = 0.0, roll: float = 0.0)\n\n"
         "A dense 3D grid of voxel material IDs with a material palette.\n\n"
         "VoxelGrids provide volumetric storage for 3D structures like buildings,\n"
         "caves, and dungeon walls. Each cell stores a uint8 material ID (0-255),\n"
         "where 0 is always air.\n\n"
         "Args:\n"
-        "    size: (width, height, depth) dimensions. Immutable after creation.\n"
-        "    cell_size: World units per voxel. Default 1.0.\n\n"
+        "    size: (width, height, depth) dimensions: a tuple or list of 3 positive ints. Immutable after creation.\n"
+        "    cell_size: World units per voxel. Default 1.0.\n"
+        "    pitch: Initial nose-up tilt in degrees. Default 0.\n"
+        "    roll: Initial right-side-down tilt in degrees. Default 0.\n\n"
         "Properties:\n"
-        "    size (tuple, read-only): Grid dimensions as (width, height, depth)\n"
+        "    size (tuple[int, int, int], read-only): Grid dimensions as (width, height, depth)\n"
         "    width, height, depth (int, read-only): Individual dimensions\n"
         "    cell_size (float, read-only): World units per voxel\n"
-        "    offset (tuple): World-space position (x, y, z)\n"
-        "    rotation (float): Y-axis rotation in degrees\n"
+        "    offset (tuple[float, float, float]): World-space position (x, y, z)\n"
+        "    rotation (float): Yaw about the Y axis in degrees (0 faces +Z, positive turns toward +X)\n"
+        "    pitch (float): Nose (+Z) up tilt in degrees, about the grid's own X axis\n"
+        "    roll (float): Right-side-down tilt in degrees, about the grid's own Z axis\n"
+        "    (rotation is about the offset origin: T(offset) * Ry(yaw) * Rx(-pitch) * Rz(roll))\n"
         "    material_count (int, read-only): Number of defined materials\n\n"
         "Example:\n"
         "    voxels = mcrfpy.VoxelGrid(size=(16, 8, 16), cell_size=1.0)\n"
@@ -173,7 +182,7 @@ inline PyTypeObject PyVoxelRegionType = {
         "Created by VoxelGrid.copy_region(), used with paste_region().\n"
         "Cannot be instantiated directly.\n\n"
         "Properties:\n"
-        "    size (tuple, read-only): Dimensions as (width, height, depth)\n"
+        "    size (tuple[int, int, int], read-only): Dimensions as (width, height, depth)\n"
         "    width, height, depth (int, read-only): Individual dimensions"
     ),
     .tp_getset = nullptr,  // Set before PyType_Ready

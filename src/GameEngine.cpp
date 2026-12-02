@@ -192,10 +192,12 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         window->setFramerateLimit(60);
         render_target = window.get();
 
-        // Initialize OpenGL function pointers via GLAD for 3D rendering
+        // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
+        // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
+        // is still unavailable then (#585). Headless does this on first need instead (the
+        // first Viewport3D draw), because its context only exists once a frame is drawn (#451).
         if (!mcrf::gl::initGL()) {
-            // Non-fatal: 3D features will be unavailable but 2D still works
-            fprintf(stderr, "Warning: OpenGL initialization failed. 3D features disabled.\n");
+            fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
 
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -266,7 +268,14 @@ bool GameEngine::executeStartupScripts()
             std::cout << "Executing script: " << exec_script << std::endl;
             // A script that cannot be loaded ends the run (#580): carrying on without it
             // ran the game (or the headless sys.exit() check) for a script that never ran.
-            if (!McRFPy_API::executeScript(exec_script.string())) return false;
+            // #581: so does one that raised (unless exceptions are to be continued past):
+            // the later scripts never run, and the run ends with status 1.
+            if (!McRFPy_API::executeScript(exec_script.string())) {
+                if (McRFPy_API::shouldExit())
+                    std::cerr << "mcrogueface: --exec script failed: " << exec_script.string()
+                              << std::endl;
+                return false;
+            }
         }
         std::cout << "All --exec scripts completed" << std::endl;
     }
@@ -551,6 +560,8 @@ void GameEngine::run()
     }
 #else
     // Desktop: traditional blocking loop
+    // #581: a game.py that raised at top level has already failed the run; no frames.
+    if (McRFPy_API::shouldExit()) running = false;
     while (running)
     {
         doFrame();
@@ -702,11 +713,7 @@ void GameEngine::doFrame()
         Py_BEGIN_ALLOW_THREADS
         headless_renderer->display();
         Py_END_ALLOW_THREADS
-        // Take screenshot if requested
-        if (config.take_screenshot) {
-            headless_renderer->saveScreenshot(config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path);
-            config.take_screenshot = false; // Only take one screenshot
-        }
+        // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
     } else {
         Py_BEGIN_ALLOW_THREADS
         window->display();
@@ -930,7 +937,39 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
     } else if (event.type == sf::Event::LostFocus) {
         key_mods = KeyModifiers{};
         keys_held.reset();
+        game_keys_held.reset();
     }
+}
+
+bool GameEngine::devConsoleOwnsKeyboard() const
+{
+#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
+    return imguiInitialized && ImGuiConsole::isEnabled() && console.wantsKeyboardInput();
+#else
+    return false;
+#endif
+}
+
+bool GameEngine::isKeyHeld(int code) const
+{
+    if (code < 0 || code >= static_cast<int>(game_keys_held.size())) return false;
+    if (devConsoleOwnsKeyboard()) return false;  // its keys are the console's, not the game's
+    return game_keys_held[code];
+}
+
+void GameEngine::noteGameKey(const sf::Event& event, bool reached_game)
+{
+    // The console taking the keyboard ends every hold the game knew of: the releases now go
+    // to the console, so a key held across the opening would otherwise stay held forever.
+    const bool console_has_keyboard = devConsoleOwnsKeyboard();
+    if (console_has_keyboard && !console_had_keyboard) game_keys_held.reset();
+    console_had_keyboard = console_has_keyboard;
+
+    if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
+    const int code = static_cast<int>(event.key.code);
+    if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
+    if (event.type == sf::Event::KeyReleased) game_keys_held[code] = false;  // swallowed or not
+    else if (reached_game) game_keys_held[code] = true;
 }
 
 // #495 - Deliver one typed code point to the current scene's on_text. SFML reports
@@ -980,7 +1019,7 @@ struct KeystrokeScope {
 };
 }  // namespace
 
-void GameEngine::processEvent(const sf::Event& event)
+void GameEngine::processEvent(const sf::Event& event, bool injected)
 {
     std::string actionType;
     int actionCode = 0;
@@ -1001,6 +1040,20 @@ void GameEngine::processEvent(const sf::Event& event)
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseWheelScrolled) actionType = "start";
     else if (event.type == sf::Event::KeyReleased || event.type == sf::Event::MouseButtonReleased) actionType = "end";
 
+    // #601: the event's own position, in game coordinates, is where the pointer is: click
+    // handlers hit-test there (never at the hardware cursor, which an injected event does
+    // not move), and hover walks from there. Automation sends game coordinates already.
+    auto notePointer = [&](int x, int y) {
+        const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
+        pointer_pos = injected ? p : windowToGameCoords(p);
+    };
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
+        notePointer(event.mouseButton.x, event.mouseButton.y);
+    else if (event.type == sf::Event::MouseWheelScrolled)
+        notePointer(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
+    else if (event.type == sf::Event::MouseMoved)
+        notePointer(event.mouseMove.x, event.mouseMove.y);
+
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         actionCode = ActionCode::keycode(event.mouseButton.button);
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
@@ -1017,7 +1070,7 @@ void GameEngine::processEvent(const sf::Event& event)
     {
         // Cast to PyScene to call do_mouse_hover
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_hover(event.mouseMove.x, event.mouseMove.y);
+            pyscene->do_mouse_hover(pointer_pos);
         }
         return;
     }
@@ -1137,7 +1190,9 @@ void GameEngine::sUserInput()
 
 #endif
         // Dev-tool hotkeys and console focus (#496, #503): before the game sees the event
-        if (filterDevInput(event)) continue;
+        const bool dev = filterDevInput(event);
+        noteGameKey(event, !dev);  // #613: a key a dev tool took is not held for the game
+        if (dev) continue;
 
         processEvent(event);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
@@ -1556,6 +1611,32 @@ void GameEngine::renderScene() {
     }
 
     metrics.endRender();
+}
+
+// #584: see GameEngine.h.
+int GameEngine::saveStartupScreenshot() {
+    const std::string path = config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path;
+    sf::Image image;
+    if (!captureFrame(image)) {   // a Python error is set
+        PyErr_Print();
+        std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
+                  << std::endl;
+        return 1;
+    }
+    // The draw printed a callback error, which failed the run (#569: no frame is running, so
+    // it was printed and latched, not deferred): the image is not the scene the script set
+    // up, so it is not written.
+    if (McRFPy_API::shouldExit()) {
+        std::cerr << "mcrogueface: --screenshot: the scene did not draw cleanly (error above); '"
+                  << path << "' not written" << std::endl;
+        const int code = McRFPy_API::exit_code.load();
+        return code != 0 ? code : 1;
+    }
+    if (!image.saveToFile(path)) {  // SFML has printed its own reason
+        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;
+        return 1;
+    }
+    return 0;
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.

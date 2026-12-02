@@ -93,6 +93,8 @@ public:
 
     float getRotation() const { return rotation_; }  // Y-axis rotation in degrees
     void setRotation(float degrees) { rotation_ = degrees; }
+    float getPitch() const { return pitch_; }  // degrees, positive = nose up
+    float getRoll() const { return roll_; }    // degrees, positive = right side down
 
     vec3 getScale() const { return scale_; }
     void setScale(const vec3& s) { scale_ = s; }
@@ -192,7 +194,8 @@ public:
     bool getProperty(const std::string&, sf::Vector2f&) const { return false; }
     bool getProperty(const std::string&, sf::Color&) const { return false; }
     bool getProperty(const std::string&, std::string&) const { return false; }
-    bool checkFloatTarget(const std::string&, float) const { return true; }
+    // Where an animation ends must be a value assigning would accept: scales > 0 (#609).
+    bool checkFloatTarget(const std::string& name, float final_value) const;
     bool checkVec2Target(const std::string&, const sf::Vector2f&) const { return true; }
     bool hasProperty(const std::string& name) const;
 
@@ -263,6 +266,10 @@ public:
 
     static int init(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* repr(PyEntity3DObject* self);
+    // #609: a scale is a number (uniform) or an (sx, sy, sz) sequence, every factor finite and
+    // > 0 (zero collapses the model, a negative one mirrors it inside out); else ValueError /
+    // TypeError with `what` in the message. Entity3D.scale and Viewport3D.add_mesh(scale=).
+    static bool parseScale(PyObject* value, mcrf::vec3& out, const char* what = "scale");
 
     // Property getters/setters
     static PyObject* get_name(PyEntity3DObject* self, void* closure);
@@ -274,6 +281,10 @@ public:
     static int set_grid_pos(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_rotation(PyEntity3DObject* self, void* closure);
     static int set_rotation(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_pitch(PyEntity3DObject* self, void* closure);
+    static int set_pitch(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_roll(PyEntity3DObject* self, void* closure);
+    static int set_roll(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_scale(PyEntity3DObject* self, void* closure);
     static int set_scale(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_visible(PyEntity3DObject* self, void* closure);
@@ -345,6 +356,9 @@ private:
 
     // Rotation (Y-axis, in degrees)
     float rotation_ = 0.0f;
+    // Pitch / roll in degrees (#610): positive pitch = nose up, positive roll = right side down
+    float pitch_ = 0.0f;
+    float roll_ = 0.0f;
 
     // Scale
     vec3 scale_ = vec3(1.0f, 1.0f, 1.0f);
@@ -352,7 +366,7 @@ private:
     // Appearance
     std::string name_;  // For find() lookup
     bool visible_ = true;
-    sf::Color color_ = sf::Color(200, 100, 50);  // Default orange
+    sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
     std::shared_ptr<Model3D> model_;  // 3D model (null = placeholder cube)
 
@@ -438,22 +452,26 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos=None, **kwargs)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
                         "Keyword Args:\n"
-                        "    viewport (Viewport3D): Viewport to attach entity to. Default: None\n"
+                        "    viewport (Viewport3D): Type-checked only: the entity is NOT attached by the constructor. Append it to viewport.entities. Default: None\n"
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
-                        "    color (Color): Entity color. Default: orange\n\n"
+                        "    color (Color): Multiplies the model's vertex colours (white = unchanged); the placeholder cube's colour. Default: white\n"
+                        "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
+                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
                         "Attributes:\n"
-                        "    pos (tuple): Grid position (x, z) - setting triggers movement\n"
+                        "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
                         "    world_pos (tuple): Current world coordinates (x, y, z) (read-only)\n"
-                        "    rotation (float): Y-axis rotation in degrees\n"
-                        "    scale (float): Uniform scale factor\n"
+                        "    rotation (float): Yaw, rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X\n"
+                        "    pitch (float): Nose-up tilt in degrees (about the entity's own X axis), applied after roll, before yaw\n"
+                        "    roll (float): Right-side-down tilt in degrees (about the entity's own Z axis), applied first\n"
+                        "    scale (float): Scale factor; reads back the X scale, set with a number or (x, y, z) tuple\n"
                         "    visible (bool): Visibility state\n"
                         "    color (Color): Entity render color\n"
                         "    viewport (Viewport3D): Owning viewport (read-only)"),

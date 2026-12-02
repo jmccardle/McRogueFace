@@ -94,6 +94,8 @@ OPTIONAL_NONE = {
 # Attributes that store RGB only: the converter is the same, alpha reads back as 255.
 RGB_ONLY = {
     "Viewport3D.fog_color": "fog is opaque (stored as an RGB vec3); documented on the attribute",
+    "Viewport3D.light_color": "light is an RGB multiplier (#586); documented on the attribute",
+    "Viewport3D.ambient_color": "ambient is an RGB multiplier (#586); documented on the attribute",
 }
 # Classes whose descriptors mention Color but which have no writable Color attribute.
 NO_COLOR_ATTRIBUTE = {

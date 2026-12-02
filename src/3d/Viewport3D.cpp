@@ -1,6 +1,7 @@
 // Viewport3D.cpp - 3D rendering viewport implementation
 
 #include "Viewport3D.h"
+#include <limits>
 #include "PyWrap.h"
 #include "Shader3D.h"
 #include "MeshLayer.h"
@@ -74,7 +75,6 @@ Viewport3D::~Viewport3D() {
         }
     }
 
-    cleanupTestGeometry();
     cleanupFBO();
 
     // Clean up voxel VBO (Milestone 10)
@@ -98,37 +98,64 @@ Viewport3D::~Viewport3D() {
 void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
-    // Initialize resources if needed (only on GL-ready backends)
-    if (gl::isGLReady()) {
-        if (fbo_ == 0) {
-            initFBO();
+#ifdef MCRF_HAS_GL
+    // #585: GL is initialised on first need, on the context of the target being drawn
+    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
+    // the viewport fails loudly; it never draws a stand-in.
+    if (!gl::isGLReady()) {
+        target.setActive(true);
+        if (!gl::initGL()) {
+            reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
+                                "(GLAD failed to load the GL functions on the render context)");
+            return;
         }
-        if (!shader_) {
-            initShader();
-        }
-        if (testVBO_ == 0) {
-            initTestGeometry();
-        }
-
-        // Save SFML's GL state before raw GL rendering
-        // This is REQUIRED when mixing SFML 2D and raw OpenGL
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.pushGLStates();
-#endif
     }
 
-    // Render 3D content to FBO
-    render3DContent();
-
-    // Restore SFML's GL state after our GL calls
-    if (gl::isGLReady()) {
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.popGLStates();
+    // Every raw GL call -- the one-time FBO/shader/geometry setup included, which binds
+    // textures, buffers and framebuffers -- runs between push/popGLStates, so SFML's own
+    // state is restored after it.
+#if !defined(MCRF_SDL2)
+    target.pushGLStates();
 #endif
+    if (fbo_ == 0) initFBO();
+    if (!shader_) initShader();
+
+    if (fbo_ != 0) render3DContent();
+
+#if !defined(MCRF_SDL2)
+    target.popGLStates();
+    // #583: popGLStates restores the real client-array state but not SFML's cache of it, so
+    // after an untextured draw the cache says "texcoords enabled" while they are disabled,
+    // and every later textured draw (this viewport's blit included) samples one texel.
+    target.resetGLStates();
+#endif
+
+    if (fbo_ == 0 || !blitTexture_) {
+        reportRenderFailure("Viewport3D cannot render: its framebuffer could not be created");
+        return;
     }
 
-    // Blit FBO to screen (using SFML's drawing, so after state restore)
+    // Blit FBO to the target (SFML drawing, so after the state restore)
     blitToScreen(offset, target);
+
+    // A caching ancestor (Frame clip_children/cache_subtree) re-renders its children only
+    // while its render_dirty is set. The 3D picture can change every frame without any
+    // setter running -- entity animations advance inside render3DContent, a shared Model3D
+    // or a VoxelGrid can be edited through objects that do not know this viewport -- so a
+    // visible viewport re-arms its ancestors each time it draws instead of tracking every
+    // mutation. The cost: a cached subtree holding a visible Viewport3D re-renders every
+    // frame (UIFrame clears its flag before drawing children, so this mark survives).
+    markContentDirty();
+#endif
+}
+
+void Viewport3D::reportRenderFailure(const char* message) {
+    // Once per viewport: in --continue-after-exceptions mode it would otherwise print every
+    // frame. With exit_on_exception (the default) this fails the run (#569).
+    if (renderFailureReported_) return;
+    renderFailureReported_ = true;
+    PyErr_SetString(PyExc_RuntimeError, message);
+    mcrf::print_callback_error("Viewport3D render");
 }
 
 PyObjectsEnum Viewport3D::derived_type() {
@@ -191,6 +218,43 @@ sf::Color Viewport3D::getFogColor() const {
         static_cast<sf::Uint8>(fogColor_.z * 255)
     );
 }
+
+// =============================================================================
+// Lighting (#586)
+// =============================================================================
+
+bool Viewport3D::setLightDirection(const vec3& dir) {
+    // Normalise in double: a tiny but nonzero direction is still a direction.
+    double x = dir.x, y = dir.y, z = dir.z;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    double len = std::sqrt(x * x + y * y + z * z);
+    if (!(len > 0.0) || !std::isfinite(len)) {
+        // Squares can underflow to 0 or overflow to inf: rescale by the largest component
+        double m = std::max({std::fabs(x), std::fabs(y), std::fabs(z)});
+        if (!(m > 0.0)) return false;
+        x /= m; y /= m; z /= m;
+        len = std::sqrt(x * x + y * y + z * z);
+    }
+    lightDir_ = vec3(static_cast<float>(x / len), static_cast<float>(y / len),
+                     static_cast<float>(z / len));
+    return true;
+}
+
+static vec3 colorToLinear(const sf::Color& c) {
+    return vec3(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f);
+}
+
+static sf::Color linearToColor(const vec3& v) {
+    auto ch = [](float f) {
+        return static_cast<sf::Uint8>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
+    };
+    return sf::Color(ch(v.x), ch(v.y), ch(v.z));
+}
+
+void Viewport3D::setLightColor(const sf::Color& color) { lightColor_ = colorToLinear(color); }
+sf::Color Viewport3D::getLightColor() const { return linearToColor(lightColor_); }
+void Viewport3D::setAmbientColor(const sf::Color& color) { ambientColor_ = colorToLinear(color); }
+sf::Color Viewport3D::getAmbientColor() const { return linearToColor(ambientColor_); }
 
 void Viewport3D::setFogRange(float nearDist, float farDist) {
     fogNear_ = nearDist;
@@ -285,9 +349,6 @@ std::shared_ptr<MeshLayer> Viewport3D::addLayer(const std::string& name, int zIn
     auto layer = std::make_shared<MeshLayer>(name, zIndex);
     layer->setViewport(this);  // Allow layer to mark cells as blocking
     meshLayers_.push_back(layer);
-
-    // Disable test cube when layers are added
-    renderTestCube_ = false;
 
     return layer;
 }
@@ -548,8 +609,9 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     Frustum frustum;
     frustum.extractFromMatrix(viewProj);
 
-    // Render non-skeletal entities first
-    shader_->bind();
+    // Render non-skeletal entities first. Entities are untextured: beginPass leaves
+    // u_has_texture off, whatever the previous frame's billboard pass set (#608).
+    beginPass(*shader_, view, proj);
     for (auto& entity : *entities_) {
         if (entity && entity->isVisible()) {
             // Frustum culling - use entity position with generous bounding radius
@@ -570,28 +632,7 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
 
     // Then render skeletal entities with skinned shader
     if (skinnedShader_ && skinnedShader_->isValid()) {
-        skinnedShader_->bind();
-
-        // Set up common uniforms for skinned shader
-        skinnedShader_->setUniform("u_view", view);
-        skinnedShader_->setUniform("u_projection", proj);
-        skinnedShader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                                        static_cast<float>(internalHeight_)));
-        skinnedShader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-
-        // Lighting
-        vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-        skinnedShader_->setUniform("u_light_dir", lightDir);
-        skinnedShader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-        // Fog
-        skinnedShader_->setUniform("u_fog_start", fogNear_);
-        skinnedShader_->setUniform("u_fog_end", fogFar_);
-        skinnedShader_->setUniform("u_fog_color", fogColor_);
-
-        // Texture
-        skinnedShader_->setUniform("u_has_texture", false);
-        skinnedShader_->setUniform("u_enable_dither", ditheringEnabled_);
+        beginPass(*skinnedShader_, view, proj);
 
         for (auto& entity : *entities_) {
             if (entity && entity->isVisible()) {
@@ -648,13 +689,16 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
     Frustum frustum;
     frustum.extractFromMatrix(viewProj);
 
-    shader_->bind();
+    // Billboard::render sets the texture state per billboard; the rest comes from here.
+    beginPass(*shader_, view, proj);
+    // Billboards are not directionally shaded: colour = texture * clamp(ambient + light, 0, 1)
+    // * tint/opacity, so a billboard does not change brightness as the camera moves round it.
+    shader_->setUniform("u_unlit", 1.0f);
     unsigned int shaderProgram = shader_->getProgram();
     vec3 cameraPos = camera_.getPosition();
 
-    // Enable blending for transparency
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Blending is on for every 3D pass, "over" in the framebuffer's premultiplied
+    // convention (gl::setup3DState; see blitToScreen).
 
     // Disable depth write but keep depth test for proper ordering
     glDepthMask(GL_FALSE);
@@ -675,7 +719,6 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 
     // Restore depth writing
     glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 
     shader_->unbind();
 #endif
@@ -688,24 +731,30 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 void Viewport3D::initFBO() {
     if (fbo_ != 0) return;  // Already initialized
 
-    fbo_ = gl::createFramebuffer(internalWidth_, internalHeight_,
-                                  &colorTexture_, &depthRenderbuffer_);
-
-    // Create SFML texture wrapper for blitting
-    // Note: We can't directly use the GL texture with SFML, so we'll
-    // read pixels back for now. This is inefficient but works across backends.
-    blitTexture_ = std::make_unique<sf::Texture>();
-    blitTexture_->create(internalWidth_, internalHeight_);
+    // #612: the 3D pass renders straight into the sf::Texture the viewport draws, so the
+    // frame never leaves the GPU (it used to be read back with glReadPixels, flipped on the
+    // CPU and re-uploaded every frame). The FBO does not own the texture.
+    auto texture = std::make_unique<sf::Texture>();
+    if (!texture->create(internalWidth_, internalHeight_)) return;  // render() reports it
+    texture->setSmooth(false);  // nearest-neighbour upscaling: the PS1 look
+#if defined(MCRF_SDL2)
+    // GL rows run bottom-up; SDL2's Sprite flips V for textures marked like a RenderTexture's.
+    // (SFML: the blit flips with a negative-height texture rect instead.)
+    texture->setFlippedY(true);
+#endif
+    fbo_ = gl::createFramebufferForTexture(texture->getNativeHandle(), internalWidth_, internalHeight_,
+                                           &depthRenderbuffer_);
+    if (fbo_ != 0) blitTexture_ = std::move(texture);
 }
 
 void Viewport3D::cleanupFBO() {
-    blitTexture_.reset();
     if (fbo_ != 0) {
-        gl::deleteFramebuffer(fbo_, colorTexture_, depthRenderbuffer_);
+        // colorTexture 0: the colour attachment is blitTexture_'s, released below.
+        gl::deleteFramebuffer(fbo_, 0, depthRenderbuffer_);
         fbo_ = 0;
-        colorTexture_ = 0;
         depthRenderbuffer_ = 0;
     }
+    blitTexture_.reset();
 }
 
 // =============================================================================
@@ -725,83 +774,55 @@ void Viewport3D::initShader() {
     }
 }
 
-void Viewport3D::initTestGeometry() {
-#ifdef MCRF_HAS_GL
-    // Create a colored cube (no texture for now)
-    // Each vertex: position (3) + texcoord (2) + normal (3) + color (4) = 12 floats
-    // Cube has 6 faces * 2 triangles * 3 vertices = 36 vertices
-
-    float cubeVertices[] = {
-        // Front face (red) - normal (0, 0, 1)
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1, -1,  1,  1, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1,  1,  1,  0, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-
-        // Back face (cyan) - normal (0, 0, -1)
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1, -1, -1,  1, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1,  1, -1,  0, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-
-        // Top face (green) - normal (0, 1, 0)
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1,  1,  1, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-
-        // Bottom face (magenta) - normal (0, -1, 0)
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1,  1,  0, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-
-        // Right face (blue) - normal (1, 0, 0)
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1,  1,  0, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-
-        // Left face (yellow) - normal (-1, 0, 0)
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1,  1,  1, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-    };
-
-    testVertexCount_ = 36;
-
-    glGenBuffers(1, &testVBO_);
-    glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-#endif
-}
-
-void Viewport3D::cleanupTestGeometry() {
-#ifdef MCRF_HAS_GL
-    if (testVBO_ != 0) {
-        glDeleteBuffers(1, &testVBO_);
-        testVBO_ = 0;
-    }
-#endif
-}
-
 // =============================================================================
 // 3D Rendering
 // =============================================================================
+
+void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj) {
+#ifdef MCRF_HAS_GL
+    shader.bind();
+
+    shader.setUniform("u_view", view);
+    shader.setUniform("u_projection", proj);
+
+    // PS1 effect uniforms
+    shader.setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
+                                           static_cast<float>(internalHeight_)));
+    shader.setUniform("u_enable_snap", vertexSnapEnabled_);
+    shader.setUniform("u_enable_dither", ditheringEnabled_);
+
+    // Lighting (#586): lit = vertex colour * (ambient + light_color * max(dot(n, -light_dir), 0))
+    shader.setUniform("u_light_dir", lightDir_);
+    shader.setUniform("u_light_color", lightColor_);
+    shader.setUniform("u_ambient", ambientColor_);
+    // Directionally shaded; the billboard pass switches this on (billboards are unlit by the
+    // directional term: ambient + light colour only, whatever the camera position).
+    shader.setUniform("u_unlit", 0.0f);
+
+    // Fog (enable_fog off: no fog contribution at any distance)
+    shader.setUniform("u_fog_on", fogEnabled_ ? 1.0f : 0.0f);
+    // fog_far <= fog_near is a hard edge at fog_near: clear before it, full fog beyond. The
+    // shader divides by (end - start), so give it the smallest range a float can hold there.
+    float fogEnd = fogFar_ > fogNear_ ? fogFar_
+                 : std::nextafter(fogNear_, std::numeric_limits<float>::infinity());
+    shader.setUniform("u_fog_start", fogNear_);
+    shader.setUniform("u_fog_end", fogEnd);
+    shader.setUniform("u_fog_color", fogColor_);
+
+    // PS1 affine texture mapping (enable_affine)
+    shader.setUniform("u_affine", affineMappingEnabled_ ? 1.0f : 0.0f);
+
+    // Untextured defaults; a textured draw (Billboard::render) sets and restores these.
+    shader.setUniform("u_texture", 0);
+    shader.setUniform("u_has_texture", false);
+    shader.setUniform("u_uv_offset", vec2(0.0f, 0.0f));
+    shader.setUniform("u_uv_scale", vec2(1.0f, 1.0f));
+    shader.setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+
+    // No per-instance tint (#609); Model3D::render switches it on for a tinted draw.
+    shader.setUniform("u_tint_on", 0.0f);
+#endif
+}
 
 void Viewport3D::renderMeshLayers() {
 #ifdef MCRF_HAS_GL
@@ -822,39 +843,16 @@ void Viewport3D::renderMeshLayers() {
                   return a->getZIndex() < b->getZIndex();
               });
 
-    shader_->bind();
-
-    // Set up view and projection matrices (same for all layers)
+    // Same view and projection for all layers; no textures on terrain (vertex colors)
     mat4 view = camera_.getViewMatrix();
     mat4 projection = camera_.getProjectionMatrix();
-
-    shader_->setUniform("u_view", view);
-    shader_->setUniform("u_projection", projection);
-
-    // PS1 effect uniforms
-    shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                               static_cast<float>(internalHeight_)));
-    shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-    shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-    // Lighting
-    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-    shader_->setUniform("u_light_dir", lightDir);
-    shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-    // Fog
-    shader_->setUniform("u_fog_start", fogNear_);
-    shader_->setUniform("u_fog_end", fogFar_);
-    shader_->setUniform("u_fog_color", fogColor_);
-
-    // For now, no textures on terrain (use vertex colors)
-    shader_->setUniform("u_has_texture", false);
+    beginPass(*shader_, view, projection);
 
     // Render each layer
     unsigned int shaderProgram = shader_->getProgram();
     for (auto* layer : sortedLayers) {
         // Set model matrix for this layer
-        shader_->setUniform("u_model", layer->getModelMatrix());
+        setModelUniforms(shader_->getProgram(), layer->getModelMatrix());
 
         // Render the layer's geometry (terrain + mesh instances)
         layer->render(shaderProgram, layer->getModelMatrix(), view, projection);
@@ -871,9 +869,6 @@ void Viewport3D::renderMeshLayers() {
 void Viewport3D::addVoxelLayer(std::shared_ptr<VoxelGrid> grid, int zIndex) {
     if (!grid) return;
     voxelLayers_.push_back({grid, zIndex});
-
-    // Disable test cube when real content is added
-    renderTestCube_ = false;
 }
 
 bool Viewport3D::removeVoxelLayer(std::shared_ptr<VoxelGrid> grid) {
@@ -1004,30 +999,8 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
     std::stable_sort(sortedLayers.begin(), sortedLayers.end(),
               [](const auto& a, const auto& b) { return a.second < b.second; });
 
-    shader_->bind();
-
-    // Set up view and projection matrices
-    shader_->setUniform("u_view", view);
-    shader_->setUniform("u_projection", proj);
-
-    // PS1 effect uniforms
-    shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                               static_cast<float>(internalHeight_)));
-    shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-    shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-    // Lighting
-    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-    shader_->setUniform("u_light_dir", lightDir);
-    shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-    // Fog
-    shader_->setUniform("u_fog_start", fogNear_);
-    shader_->setUniform("u_fog_end", fogFar_);
-    shader_->setUniform("u_fog_color", fogColor_);
-
     // No texture for voxels (use vertex colors)
-    shader_->setUniform("u_has_texture", false);
+    beginPass(*shader_, view, proj);
 
     // Create VBO if needed
     if (voxelVBO_ == 0) {
@@ -1046,7 +1019,7 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         if (vertices.empty()) continue;
 
         // Set model matrix for this grid
-        shader_->setUniform("u_model", grid->getModelMatrix());
+        setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
         // Upload vertices to VBO
         glBindBuffer(GL_ARRAY_BUFFER, voxelVBO_);
@@ -1118,16 +1091,22 @@ void Viewport3D::render3DContent() {
     // Set viewport to internal resolution
     glViewport(0, 0, internalWidth_, internalHeight_);
 
-    // Clear with background color
-    glClearColor(bgColor_.r / 255.0f, bgColor_.g / 255.0f,
-                 bgColor_.b / 255.0f, bgColor_.a / 255.0f);
+    // Clear with the background colour, premultiplied like everything in this framebuffer
+    // (see blitToScreen)
+    const float bgA = bgColor_.a / 255.0f;
+    glClearColor(bgColor_.r / 255.0f * bgA, bgColor_.g / 255.0f * bgA,
+                 bgColor_.b / 255.0f * bgA, bgA);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Set up 3D state
     gl::setup3DState();
 
-    // Update test rotation for spinning geometry
-    testRotation_ += 0.02f;
+    // No texture bound while drawing into the FBO: the last frame's blit left this viewport's
+    // own colour texture bound on unit 0, and the shaders declare u_texture on unit 0 even
+    // for untextured draws, which WebGL rejects as a framebuffer feedback loop (every draw
+    // failed with GL_INVALID_OPERATION). Textured passes bind their texture themselves.
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
 
     // Render mesh layers first (terrain, etc.) - sorted by z_index
     renderMeshLayers();
@@ -1143,131 +1122,39 @@ void Viewport3D::render3DContent() {
     // Render billboards (after opaque geometry for proper transparency)
     renderBillboards(view, projection);
 
-    // Render test cube if enabled (disabled when layers are added)
-    if (renderTestCube_ && shader_ && shader_->isValid() && testVBO_ != 0) {
-        shader_->bind();
-
-        // Set up matrices
-        mat4 model = mat4::rotateY(testRotation_) * mat4::rotateX(testRotation_ * 0.7f);
-        mat4 view = camera_.getViewMatrix();
-        mat4 projection = camera_.getProjectionMatrix();
-
-        shader_->setUniform("u_model", model);
-        shader_->setUniform("u_view", view);
-        shader_->setUniform("u_projection", projection);
-
-        // PS1 effect uniforms
-        shader_->setUniform("u_resolution", vec2(static_cast<float>(internalWidth_),
-                                                   static_cast<float>(internalHeight_)));
-        shader_->setUniform("u_enable_snap", vertexSnapEnabled_);
-        shader_->setUniform("u_enable_dither", ditheringEnabled_);
-
-        // Lighting
-        vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-        shader_->setUniform("u_light_dir", lightDir);
-        shader_->setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
-
-        // Fog
-        shader_->setUniform("u_fog_start", fogNear_);
-        shader_->setUniform("u_fog_end", fogFar_);
-        shader_->setUniform("u_fog_color", fogColor_);
-
-        // Texture (none for test geometry)
-        shader_->setUniform("u_has_texture", false);
-
-        // Bind VBO and set up attributes
-        glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-
-        // Vertex format: pos(3) + texcoord(2) + normal(3) + color(4) = 12 floats
-        int stride = 12 * sizeof(float);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride, (void*)(5 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
-
-        // Draw cube
-        glDrawArrays(GL_TRIANGLES, 0, testVertexCount_);
-
-        // Cleanup
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-        shader_->unbind();
-    }
-
     // Restore 2D state
     gl::restore2DState();
 
-    // Unbind FBO
-    gl::bindDefaultFramebuffer();
-
-    // Restore GL state
+    // Restore GL state, the framebuffer binding included: the target being drawn may be an
+    // FBO (a RenderTexture), so never "unbind" to 0 here (#606).
     gl::popState();
 #endif
 }
 
 void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
-    sf::Vector2f screenPos = position + offset;
-
-    // If GL is not ready, just draw a placeholder rectangle
-    if (!gl::isGLReady() || fbo_ == 0 || !blitTexture_) {
-        sf::RectangleShape placeholder(size_);
-        placeholder.setPosition(screenPos);
-        placeholder.setFillColor(bgColor_);
-        placeholder.setOutlineColor(sf::Color::White);
-        placeholder.setOutlineThickness(1.0f);
-        target.draw(placeholder);
-        return;
-    }
-
-#ifdef MCRF_HAS_GL
-    // Read pixels from FBO and update SFML texture
-    // Note: This is inefficient but portable. Future optimization: use GL texture directly.
-    std::vector<sf::Uint8> pixels(internalWidth_ * internalHeight_ * 4);
-
-    gl::bindFramebuffer(fbo_);
-    glReadPixels(0, 0, internalWidth_, internalHeight_, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    gl::bindDefaultFramebuffer();
-
-    // Flip vertically (OpenGL vs SFML coordinate system)
-    std::vector<sf::Uint8> flipped(pixels.size());
-    for (int y = 0; y < internalHeight_; ++y) {
-        int srcRow = (internalHeight_ - 1 - y) * internalWidth_ * 4;
-        int dstRow = y * internalWidth_ * 4;
-        memcpy(&flipped[dstRow], &pixels[srcRow], internalWidth_ * 4);
-    }
-
-    blitTexture_->update(flipped.data());
-
-    // Draw to screen with nearest-neighbor scaling (PS1 style)
+    // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
+    // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
+    // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
+    // texture, a clip_children/cache_subtree parent's texture) through the target's view and
+    // the states SFML tracks; no raw GL here.
+    //
+    // ALPHA CONVENTION: the framebuffer holds PREMULTIPLIED colour. The clear colour is
+    // premultiplied, the fragment shader writes (rgb * a, a), and the only blending 3D pass
+    // (billboards) blends with (ONE, ONE_MINUS_SRC_ALPHA). So the blit composites with
+    // kPremultipliedBlend, and `opacity` scales colour and alpha alike with a sprite colour of
+    // (o, o, o, o) -- the same contract as a Frame's cached texture (#562, Common.h). Drawn
+    // into such a cache it stores premultiplied colour, as that cache expects.
     sf::Sprite sprite(*blitTexture_);
-    sprite.setPosition(screenPos);
-    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
-
-    // Set nearest-neighbor filtering for that crispy PS1 look
-    // Note: SFML 2.x doesn't have per-draw texture filtering, so this
-    // affects the texture globally. In practice this is fine for our use.
-    const_cast<sf::Texture*>(sprite.getTexture())->setSmooth(false);
-
-    target.draw(sprite);
-#else
-    // Non-SDL2 fallback (SFML desktop without GL)
-    sf::RectangleShape placeholder(size_);
-    placeholder.setPosition(screenPos);
-    placeholder.setFillColor(bgColor_);
-    target.draw(placeholder);
+#if !defined(MCRF_SDL2)
+    // GL rows run bottom-up: flip V with a negative-height texture rect.
+    sprite.setTextureRect(sf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
 #endif
+    sprite.setPosition(position + offset);
+    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
+    // UIDrawable opacity, premultiplied (see above)
+    const auto o = static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
+    sprite.setColor(sf::Color(o, o, o, o));
+    target.draw(sprite, kPremultipliedBlend);
 }
 
 // =============================================================================
@@ -1277,15 +1164,33 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
 // The shared names (x, y, pos, w, h, size, opacity, z_index) are handled by
 // UIDrawable (#426); Viewport3D has no rotation/origin attributes.
 bool Viewport3D::setProperty(const std::string& name, float value) {
-    if (name == "fov") { camera_.setFOV(value); return true; }
-    if (name == "fog_near") { fogNear_ = value; return true; }
-    if (name == "fog_far") { fogFar_ = value; return true; }
+    // The ends are checked by checkFloatTarget; an easing that overshoots (back, elastic)
+    // passes through values outside the range, so those frames keep the last good value.
+    if (name == "fov") {
+        if (!(value > 0.0f && value < 180.0f)) return false;
+        camera_.setFOV(value);
+        return true;
+    }
+    if (name == "near_clip") {
+        if (!(std::isfinite(value) && value > 0.0f && value < camera_.getFarClip())) return false;
+        camera_.setClipPlanes(value, camera_.getFarClip());
+        return true;
+    }
+    if (name == "far_clip") {
+        if (!(std::isfinite(value) && value > camera_.getNearClip())) return false;
+        camera_.setClipPlanes(camera_.getNearClip(), value);
+        return true;
+    }
+    if (name == "fog_near") { if (!std::isfinite(value)) return false; fogNear_ = value; return true; }
+    if (name == "fog_far") { if (!std::isfinite(value)) return false; fogFar_ = value; return true; }
     return UIDrawable::setProperty(name, value);
 }
 
 bool Viewport3D::setProperty(const std::string& name, const sf::Color& value) {
     if (name == "bg_color") { bgColor_ = value; return true; }
     if (name == "fog_color") { setFogColor(value); return true; }
+    if (name == "light_color") { setLightColor(value); return true; }
+    if (name == "ambient_color") { setAmbientColor(value); return true; }
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1295,6 +1200,8 @@ bool Viewport3D::setProperty(const std::string& name, const sf::Vector2f& value)
 
 bool Viewport3D::getProperty(const std::string& name, float& value) const {
     if (name == "fov") { value = camera_.getFOV(); return true; }
+    if (name == "near_clip") { value = camera_.getNearClip(); return true; }
+    if (name == "far_clip") { value = camera_.getFarClip(); return true; }
     if (name == "fog_near") { value = fogNear_; return true; }
     if (name == "fog_far") { value = fogFar_; return true; }
     return UIDrawable::getProperty(name, value);
@@ -1303,6 +1210,8 @@ bool Viewport3D::getProperty(const std::string& name, float& value) const {
 bool Viewport3D::getProperty(const std::string& name, sf::Color& value) const {
     if (name == "bg_color") { value = bgColor_; return true; }
     if (name == "fog_color") { value = getFogColor(); return true; }
+    if (name == "light_color") { value = getLightColor(); return true; }
+    if (name == "ambient_color") { value = getAmbientColor(); return true; }
     return UIDrawable::getProperty(name, value);
 }
 
@@ -1311,8 +1220,9 @@ bool Viewport3D::getProperty(const std::string& name, sf::Vector2f& value) const
 }
 
 bool Viewport3D::hasProperty(const std::string& name) const {
-    return name == "fov" || name == "fog_near" || name == "fog_far" ||
-           name == "bg_color" || name == "fog_color" || UIDrawable::hasProperty(name);
+    return name == "fov" || name == "near_clip" || name == "far_clip" || name == "fog_near" || name == "fog_far" ||
+           name == "bg_color" || name == "fog_color" || name == "light_color" || name == "ambient_color" ||
+           UIDrawable::hasProperty(name);
 }
 
 // =============================================================================
@@ -1481,11 +1391,85 @@ static PyObject* Viewport3D_get_fov(PyViewport3DObject* self, void* closure) {
 }
 
 static int Viewport3D_set_fov(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fov must be a number");
-        return -1;
+    float fov;
+    if (!mcrf::to_float(value, fov, "fov")) return -1;
+    if (!self->data->checkFloatTarget("fov", fov)) return -1;
+    self->data->getCamera().setFOV(fov);
+    return 0;
+}
+
+// Clip planes (#607): finite, 0 < near < far, always checked as a pair.
+static bool Viewport3D_check_clip(float nearClip, float farClip) {
+    if (!(nearClip > 0.0f)) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "near_clip must be > 0, got %g", (double)nearClip);
+        PyErr_SetString(PyExc_ValueError, buf);
+        return false;
     }
-    self->data->getCamera().setFOV(static_cast<float>(PyFloat_AsDouble(value)));
+    if (!(nearClip < farClip)) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "near_clip (%g) must be less than far_clip (%g)",
+                 (double)nearClip, (double)farClip);
+        PyErr_SetString(PyExc_ValueError, buf);
+        return false;
+    }
+    return true;
+}
+
+// fov: finite, strictly between 0 and 180 degrees (#609).
+static bool Viewport3D_check_fov(float fov) {
+    if (!(std::isfinite(fov) && fov > 0.0f && fov < 180.0f)) {
+        PyErr_Format(PyExc_ValueError, "fov must be between 0 and 180 degrees (exclusive), got %R",
+                     mcrf::PyRef(PyFloat_FromDouble(fov)).get());
+        return false;
+    }
+    return true;
+}
+
+// Fog range: each end only has to be finite. The two are NOT checked against each other: they
+// are set one at a time, so an ordering rule would make `vp.fog_near, vp.fog_far = 500, 600`
+// fail or pass depending on which side of the old range the new one lies. fog_far <= fog_near is
+// defined instead: a hard edge at fog_near (see beginPass).
+static bool Viewport3D_check_fog(float fogNear, float fogFar) {
+    if (!std::isfinite(fogNear) || !std::isfinite(fogFar)) {
+        PyErr_SetString(PyExc_ValueError, "fog_near and fog_far must be finite");
+        return false;
+    }
+    return true;
+}
+
+bool Viewport3D::checkFloatTarget(const std::string& name, float v) const {
+    if (name == "fov") return Viewport3D_check_fov(v);
+    if (name == "near_clip") return Viewport3D_check_clip(v, camera_.getFarClip());
+    if (name == "far_clip") return Viewport3D_check_clip(camera_.getNearClip(), v);
+    if (name == "fog_near") return Viewport3D_check_fog(v, fogFar_);
+    if (name == "fog_far") return Viewport3D_check_fog(fogNear_, v);
+    return UIDrawable::checkFloatTarget(name, v);
+}
+
+static PyObject* Viewport3D_get_near_clip(PyViewport3DObject* self, void* closure) {
+    return PyFloat_FromDouble(self->data->getCamera().getNearClip());
+}
+
+static int Viewport3D_set_near_clip(PyViewport3DObject* self, PyObject* value, void* closure) {
+    float n;
+    if (!mcrf::to_float(value, n, "near_clip")) return -1;
+    float f = self->data->getCamera().getFarClip();
+    if (!Viewport3D_check_clip(n, f)) return -1;
+    self->data->getCamera().setClipPlanes(n, f);
+    return 0;
+}
+
+static PyObject* Viewport3D_get_far_clip(PyViewport3DObject* self, void* closure) {
+    return PyFloat_FromDouble(self->data->getCamera().getFarClip());
+}
+
+static int Viewport3D_set_far_clip(PyViewport3DObject* self, PyObject* value, void* closure) {
+    float f;
+    if (!mcrf::to_float(value, f, "far_clip")) return -1;
+    float n = self->data->getCamera().getNearClip();
+    if (!Viewport3D_check_clip(n, f)) return -1;
+    self->data->getCamera().setClipPlanes(n, f);
     return 0;
 }
 
@@ -1558,17 +1542,61 @@ static int Viewport3D_set_fog_color(PyViewport3DObject* self, PyObject* value, v
     return 0;
 }
 
+// Lighting (#586)
+static bool Viewport3D_apply_light_dir(Viewport3D& vp, PyObject* value) {
+    mcrf::vec3 dir;
+    if (!PyTuple_GetVec3(value, dir)) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "light_dir must be (x, y, z)");
+        return false;
+    }
+    if (!vp.setLightDirection(dir)) {
+        PyErr_SetString(PyExc_ValueError, "light_dir must be a finite, nonzero (x, y, z) direction");
+        return false;
+    }
+    return true;
+}
+
+static PyObject* Viewport3D_get_light_dir(PyViewport3DObject* self, void* closure) {
+    mcrf::vec3 d = self->data->getLightDirection();
+    return Py_BuildValue("(fff)", d.x, d.y, d.z);
+}
+
+static int Viewport3D_set_light_dir(PyViewport3DObject* self, PyObject* value, void* closure) {
+    return Viewport3D_apply_light_dir(*self->data, value) ? 0 : -1;
+}
+
+static PyObject* Viewport3D_get_light_color(PyViewport3DObject* self, void* closure) {
+    return PyColor(self->data->getLightColor()).pyObject();
+}
+
+static int Viewport3D_set_light_color(PyViewport3DObject* self, PyObject* value, void* closure) {
+    sf::Color color;
+    if (!PyColor::to_color(value, color)) return -1;
+    self->data->setLightColor(color);
+    return 0;
+}
+
+static PyObject* Viewport3D_get_ambient_color(PyViewport3DObject* self, void* closure) {
+    return PyColor(self->data->getAmbientColor()).pyObject();
+}
+
+static int Viewport3D_set_ambient_color(PyViewport3DObject* self, PyObject* value, void* closure) {
+    sf::Color color;
+    if (!PyColor::to_color(value, color)) return -1;
+    self->data->setAmbientColor(color);
+    return 0;
+}
+
 // Fog range
 static PyObject* Viewport3D_get_fog_near(PyViewport3DObject* self, void* closure) {
     return PyFloat_FromDouble(self->data->getFogNear());
 }
 
 static int Viewport3D_set_fog_near(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fog_near must be a number");
-        return -1;
-    }
-    self->data->setFogRange(static_cast<float>(PyFloat_AsDouble(value)), self->data->getFogFar());
+    float n;
+    if (!mcrf::to_float(value, n, "fog_near")) return -1;
+    if (!self->data->checkFloatTarget("fog_near", n)) return -1;
+    self->data->setFogRange(n, self->data->getFogFar());
     return 0;
 }
 
@@ -1577,11 +1605,10 @@ static PyObject* Viewport3D_get_fog_far(PyViewport3DObject* self, void* closure)
 }
 
 static int Viewport3D_set_fog_far(PyViewport3DObject* self, PyObject* value, void* closure) {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "fog_far must be a number");
-        return -1;
-    }
-    self->data->setFogRange(self->data->getFogNear(), static_cast<float>(PyFloat_AsDouble(value)));
+    float f;
+    if (!mcrf::to_float(value, f, "fog_far")) return -1;
+    if (!self->data->checkFloatTarget("fog_far", f)) return -1;
+    self->data->setFogRange(self->data->getFogNear(), f);
     return 0;
 }
 
@@ -1644,61 +1671,85 @@ static PyObject* Viewport3D_get_entities(PyViewport3DObject* self, void* closure
 PyGetSetDef Viewport3D::getsetters[] = {
     // Position and size
     {"x", (getter)Viewport3D_get_x, (setter)Viewport3D_set_x,
-     MCRF_PROPERTY(x, "X position in pixels."), NULL},
+     MCRF_PROPERTY(x, "X position in pixels (float)."), NULL},
     {"y", (getter)Viewport3D_get_y, (setter)Viewport3D_set_y,
-     MCRF_PROPERTY(y, "Y position in pixels."), NULL},
+     MCRF_PROPERTY(y, "Y position in pixels (float)."), NULL},
     {"pos", (getter)Viewport3D_get_pos, (setter)Viewport3D_set_pos,
-     MCRF_PROPERTY(pos, "Position as Vector (x, y)."), NULL},
+     MCRF_PROPERTY(pos, "Position (Vector) as (x, y). Set with a Vector or an (x, y) tuple."), NULL},
     {"w", (getter)Viewport3D_get_w, (setter)Viewport3D_set_w,
-     MCRF_PROPERTY(w, "Display width in pixels."), NULL},
+     MCRF_PROPERTY(w, "Display width in pixels (float)."), NULL},
     {"h", (getter)Viewport3D_get_h, (setter)Viewport3D_set_h,
-     MCRF_PROPERTY(h, "Display height in pixels."), NULL},
+     MCRF_PROPERTY(h, "Display height in pixels (float)."), NULL},
     {"size", (getter)Viewport3D_get_size, (setter)Viewport3D_set_size,
-     MCRF_PROPERTY(size, "Display size (Vector)."), NULL},
+     MCRF_PROPERTY(size, "Display size (Vector) as (width, height). Set with a Vector or a (w, h) tuple."), NULL},
 
     // Render resolution
     {"render_resolution", (getter)Viewport3D_get_render_resolution, (setter)Viewport3D_set_render_resolution,
-     MCRF_PROPERTY(render_resolution, "Internal render resolution (width, height). Lower values for PS1 effect."), NULL},
+     MCRF_PROPERTY(render_resolution, "Internal render resolution (tuple[int, int]) as (width, height). Lower values for PS1 effect. Any 2-sequence of ints is accepted on set."), NULL},
 
     // Camera
     {"camera_pos", (getter)Viewport3D_get_camera_pos, (setter)Viewport3D_set_camera_pos,
-     MCRF_PROPERTY(camera_pos, "Camera position as (x, y, z) tuple."), NULL},
+     MCRF_PROPERTY(camera_pos, "Camera position (tuple[float, float, float]) as (x, y, z). A 3-tuple or list of numbers is accepted on set."), NULL},
     {"camera_target", (getter)Viewport3D_get_camera_target, (setter)Viewport3D_set_camera_target,
-     MCRF_PROPERTY(camera_target, "Camera look-at target as (x, y, z) tuple."), NULL},
+     MCRF_PROPERTY(camera_target, "Camera look-at target (tuple[float, float, float]) as (x, y, z). A 3-tuple or list of numbers is accepted on set."), NULL},
     {"fov", (getter)Viewport3D_get_fov, (setter)Viewport3D_set_fov,
-     MCRF_PROPERTY(fov, "Camera field of view in degrees."), NULL},
+     MCRF_PROPERTY(fov, "Camera vertical field of view in degrees (float, 0 < fov < 180). Default 60. Animatable."), NULL},
 
     // Background
     {"bg_color", (getter)Viewport3D_get_bg_color, (setter)Viewport3D_set_bg_color,
-     MCRF_PROPERTY(bg_color, "Background clear color."), NULL},
+     MCRF_PROPERTY(bg_color, "Background clear color (Color). Set with a Color, an (r, g, b[, a]) tuple of ints 0-255 or a colour name."), NULL},
 
     // PS1 effects
     {"enable_vertex_snap", (getter)Viewport3D_get_enable_vertex_snap, (setter)Viewport3D_set_enable_vertex_snap,
-     MCRF_PROPERTY(enable_vertex_snap, "Enable PS1-style vertex snapping (jittery vertices)."), NULL},
+     MCRF_PROPERTY(enable_vertex_snap, "Enable PS1-style vertex snapping (bool): jittery vertices."), NULL},
     {"enable_affine", (getter)Viewport3D_get_enable_affine, (setter)Viewport3D_set_enable_affine,
-     MCRF_PROPERTY(enable_affine, "Enable PS1-style affine texture mapping (warped textures)."), NULL},
+     MCRF_PROPERTY(enable_affine, "PS1-style affine texture mapping (bool): textures are interpolated in screen space, so "
+                   "they warp on surfaces at an angle to the camera. False gives perspective-correct mapping. "
+                   "Default True."), NULL},
     {"enable_dither", (getter)Viewport3D_get_enable_dither, (setter)Viewport3D_set_enable_dither,
-     MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering."), NULL},
+     MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering (bool)."), NULL},
     {"enable_fog", (getter)Viewport3D_get_enable_fog, (setter)Viewport3D_set_enable_fog,
-     MCRF_PROPERTY(enable_fog, "Enable distance fog."), NULL},
+     MCRF_PROPERTY(enable_fog, "Distance fog (bool). False: no fog at any distance, whatever fog_near/fog_far say. "
+                   "Default True."), NULL},
 
     // Fog settings
     {"fog_color", (getter)Viewport3D_get_fog_color, (setter)Viewport3D_set_fog_color,
-     MCRF_PROPERTY(fog_color, "Fog color. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
+     MCRF_PROPERTY(fog_color, "Fog color (Color). Set with a Color, an (r, g, b[, a]) tuple or a colour name. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
     {"fog_near", (getter)Viewport3D_get_fog_near, (setter)Viewport3D_set_fog_near,
-     MCRF_PROPERTY(fog_near, "Fog start distance."), NULL},
+     MCRF_PROPERTY(fog_near, "Fog start distance (float): no fog nearer than this. Default 10. Animatable."), NULL},
+    {"near_clip", (getter)Viewport3D_get_near_clip, (setter)Viewport3D_set_near_clip,
+     MCRF_PROPERTY(near_clip, "Camera near clip distance (float, > 0 and < far_clip). Default 0.1. Animatable."), NULL},
+    {"far_clip", (getter)Viewport3D_get_far_clip, (setter)Viewport3D_set_far_clip,
+     MCRF_PROPERTY(far_clip, "Camera far clip distance (float, > near_clip). Default 100. Geometry beyond it is not "
+                   "drawn, whatever fog_far says. Animatable."), NULL},
     {"fog_far", (getter)Viewport3D_get_fog_far, (setter)Viewport3D_set_fog_far,
-     MCRF_PROPERTY(fog_far, "Fog end distance."), NULL},
+     MCRF_PROPERTY(fog_far, "Fog end distance (float): full fog from here on. At or below fog_near, fog is a hard edge at fog_near. Default 100. Animatable."), NULL},
+
+    // Lighting (#586)
+    {"light_dir", (getter)Viewport3D_get_light_dir, (setter)Viewport3D_set_light_dir,
+     MCRF_PROPERTY(light_dir, "Direction the directional light travels (tuple[float, float, float]) as (x, y, z); normalised on set "
+                   "(a zero or non-finite vector raises ValueError). Default (0.5, -0.7, 0.5) normalised: downward "
+                   "toward +X/+Z, so tops are lit and +X/+Z faces get only ambient. Not animatable."), NULL},
+    {"light_color", (getter)Viewport3D_get_light_color, (setter)Viewport3D_set_light_color,
+     MCRF_PROPERTY(light_color, "Directional light colour (Color). Every lit vertex colour is multiplied by "
+                   "ambient_color + light_color * max(dot(normal, -light_dir), 0). Billboards take no directional "
+                   "term: they are multiplied by clamp(ambient_color + light_color, 0, 1), so they follow the "
+                   "lights' tint but not the camera position. Alpha is ignored and reads back as 255. Default "
+                   "white. Animatable."), NULL},
+    {"ambient_color", (getter)Viewport3D_get_ambient_color, (setter)Viewport3D_set_ambient_color,
+     MCRF_PROPERTY(ambient_color, "Ambient light colour (Color), added to the directional term on every face. "
+                   "White ambient with a black light_color gives flat, unshaded colour. Alpha is ignored and "
+                   "reads back as 255. Default 0.3 grey (reads as (77, 77, 77)). Animatable."), NULL},
 
     // Navigation grid properties
     {"grid_size", (getter)Viewport3D_get_grid_size_prop, (setter)Viewport3D_set_grid_size_prop,
-     MCRF_PROPERTY(grid_size, "Navigation grid dimensions as (width, depth) tuple."), NULL},
+     MCRF_PROPERTY(grid_size, "Navigation grid dimensions (tuple[int, int]) as (width, depth). Set with any 2-sequence of ints (resizes the grid)."), NULL},
     {"cell_size", (getter)Viewport3D_get_cell_size_prop, (setter)Viewport3D_set_cell_size_prop,
-     MCRF_PROPERTY(cell_size, "World units per navigation grid cell."), NULL},
+     MCRF_PROPERTY(cell_size, "World units per navigation grid cell (float)."), NULL},
 
     // Entity collection
     {"entities", (getter)Viewport3D_get_entities, NULL,
-     MCRF_PROPERTY(entities, "Collection of Entity3D objects (read-only). Use append/remove to modify."), NULL},
+     MCRF_PROPERTY(entities, "Collection of Entity3D objects (EntityCollection3D, read-only). Use append/remove to modify."), NULL},
 
     // Common UIDrawable properties
     UIDRAWABLE_GETSETTERS,
@@ -1721,8 +1772,9 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
         "pos", "size", "render_resolution", "fov",
         "camera_pos", "camera_target", "bg_color",
         "enable_vertex_snap", "enable_affine", "enable_dither", "enable_fog",
-        "fog_color", "fog_near", "fog_far",
+        "fog_color", "fog_near", "fog_far", "near_clip", "far_clip",
         "visible", "z_index", "name",
+        "light_dir", "light_color", "ambient_color",
         NULL
     };
 
@@ -1740,16 +1792,22 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     PyObject* fog_color_obj = nullptr;
     float fog_near = 10.0f;
     float fog_far = 100.0f;
+    float near_clip = 0.1f;
+    float far_clip = 100.0f;
     int visible = 1;
     int z_index = 0;
     const char* name = nullptr;
+    PyObject* light_dir_obj = nullptr;
+    PyObject* light_color_obj = nullptr;
+    PyObject* ambient_color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOfOOOppppOffpis", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOfOOOppppOffffpisOOO", const_cast<char**>(kwlist),
             &pos_obj, &size_obj, &render_res_obj, &fov,
             &camera_pos_obj, &camera_target_obj, &bg_color_obj,
             &enable_vertex_snap, &enable_affine, &enable_dither, &enable_fog,
-            &fog_color_obj, &fog_near, &fog_far,
-            &visible, &z_index, &name)) {
+            &fog_color_obj, &fog_near, &fog_far, &near_clip, &far_clip,
+            &visible, &z_index, &name,
+            &light_dir_obj, &light_color_obj, &ambient_color_obj)) {
         return -1;
     }
 
@@ -1778,7 +1836,16 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // FOV
+    if (!Viewport3D_check_fov(fov)) return -1;
     self->data->getCamera().setFOV(fov);
+
+    // Clip planes (#607)
+    if (!std::isfinite(near_clip) || !std::isfinite(far_clip)) {
+        PyErr_SetString(PyExc_ValueError, "near_clip and far_clip must be finite");
+        return -1;
+    }
+    if (!Viewport3D_check_clip(near_clip, far_clip)) return -1;
+    self->data->getCamera().setClipPlanes(near_clip, far_clip);
 
     // Camera position
     if (camera_pos_obj && camera_pos_obj != Py_None) {
@@ -1821,7 +1888,23 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Fog range
+    if (!Viewport3D_check_fog(fog_near, fog_far)) return -1;
     self->data->setFogRange(fog_near, fog_far);
+
+    // Lighting (#586); None keeps the default, as for the other optional kwargs
+    if (light_dir_obj && light_dir_obj != Py_None) {
+        if (!Viewport3D_apply_light_dir(*self->data, light_dir_obj)) return -1;
+    }
+    if (light_color_obj && light_color_obj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(light_color_obj, c)) return -1;
+        self->data->setLightColor(c);
+    }
+    if (ambient_color_obj && ambient_color_obj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(ambient_color_obj, c)) return -1;
+        self->data->setAmbientColor(c);
+    }
 
     // Common properties
     self->data->visible = visible;
@@ -2215,17 +2298,39 @@ static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) 
 // =============================================================================
 
 static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", NULL};
+    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", "pitch", "roll", NULL};
 
     const char* layerName = nullptr;
     PyObject* modelObj = nullptr;
     PyObject* posObj = nullptr;
     float rotation = 0.0f;
-    float scale = 1.0f;
+    PyObject* scaleObj = nullptr;
+    PyObject* colorObj = nullptr;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|ff", const_cast<char**>(kwlist),
-                                     &layerName, &modelObj, &posObj, &rotation, &scale)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOOff", const_cast<char**>(kwlist),
+                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj,
+                                     &pitch, &roll)) {
         return NULL;
+    }
+    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
+        return NULL;
+    }
+
+    // Scale: a float (uniform) or an (sx, sy, sz) sequence (#609)
+    vec3 scale(1.0f, 1.0f, 1.0f);
+    if (scaleObj && scaleObj != Py_None && !Entity3D::parseScale(scaleObj, scale)) return NULL;
+
+    // Color: multiplied into the instance's vertex colour; None = no tint
+    vec4 tint;
+    bool hasTint = false;
+    if (colorObj && colorObj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(colorObj, c)) return NULL;
+        tint = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
+        hasTint = true;
     }
 
     // Validate model
@@ -2244,10 +2349,10 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
         PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
         return NULL;
     }
-    float px = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 0)));
-    float py = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 1)));
-    float pz = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 2)));
-    if (PyErr_Occurred()) return NULL;
+    float px, py, pz;
+    if (!mcrf::to_float(PyTuple_GetItem(posObj, 0), px, "pos") ||
+        !mcrf::to_float(PyTuple_GetItem(posObj, 1), py, "pos") ||
+        !mcrf::to_float(PyTuple_GetItem(posObj, 2), pz, "pos")) return NULL;
 
     // Get or create layer
     auto layer = self->data->getLayer(layerName);
@@ -2256,7 +2361,8 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
     }
 
     // Add mesh instance
-    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, vec3(scale, scale, scale));
+    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, scale,
+                                 hasTint ? &tint : nullptr, pitch, roll);
 
     return PyLong_FromSize_t(index);
 }
@@ -2601,26 +2707,26 @@ typedef PyViewport3DObject PyObjectType;
 PyMethodDef Viewport3D_methods[] = {
     UIDRAWABLE_METHODS,
     {"add_layer", (PyCFunction)mcrf::Viewport3D_add_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_layer(name, z_index=0) -> dict\n\n"
-     "Add a new mesh layer to the viewport.\n\n"
+     "add_layer(name: str, z_index: int = 0) -> dict[str, str | int]\n\n"
+     "Add a new mesh layer to the viewport. Returns a dict with the keys name, z_index, vertex_count and layer_ptr.\n\n"
      "Args:\n"
      "    name: Unique identifier for the layer\n"
      "    z_index: Render order (lower = rendered first)"},
     {"get_layer", (PyCFunction)mcrf::Viewport3D_get_layer, METH_VARARGS,
-     "get_layer(name) -> dict or None\n\n"
+     "get_layer(name: str, /) -> dict[str, str | int] | None\n\n"
      "Get a layer by name."},
     {"remove_layer", (PyCFunction)mcrf::Viewport3D_remove_layer, METH_VARARGS,
-     "remove_layer(name) -> bool\n\n"
+     "remove_layer(name: str, /) -> bool\n\n"
      "Remove a layer by name. Returns True if found and removed."},
     {"orbit_camera", (PyCFunction)mcrf::Viewport3D_orbit_camera, METH_VARARGS | METH_KEYWORDS,
-     "orbit_camera(angle=0, distance=10, height=5)\n\n"
+     "orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None\n\n"
      "Position camera to orbit around origin.\n\n"
      "Args:\n"
      "    angle: Orbit angle in radians\n"
      "    distance: Distance from origin\n"
      "    height: Camera height above XZ plane"},
     {"build_terrain", (PyCFunction)mcrf::Viewport3D_build_terrain, METH_VARARGS | METH_KEYWORDS,
-     "build_terrain(layer_name, heightmap, y_scale=1.0, cell_size=1.0) -> int\n\n"
+     "build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int\n\n"
      "Build terrain mesh from HeightMap on specified layer.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to build terrain on (created if doesn't exist)\n"
@@ -2630,7 +2736,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    Number of vertices in the generated mesh"},
     {"apply_terrain_colors", (PyCFunction)mcrf::Viewport3D_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
-     "apply_terrain_colors(layer_name, r_map, g_map, b_map)\n\n"
+     "apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None\n\n"
      "Apply per-vertex colors to terrain from RGB HeightMaps.\n\n"
      "Args:\n"
      "    layer_name: Name of terrain layer to colorize\n"
@@ -2644,27 +2750,27 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Navigation grid methods
     {"set_grid_size", (PyCFunction)mcrf::Viewport3D_set_grid_size, METH_VARARGS | METH_KEYWORDS,
-     "set_grid_size(width, depth)\n\n"
+     "set_grid_size(width: int, depth: int) -> None\n\n"
      "Initialize navigation grid with specified dimensions.\n\n"
      "Args:\n"
      "    width: Grid width (X axis)\n"
      "    depth: Grid depth (Z axis)"},
     {"at", (PyCFunction)mcrf::Viewport3D_at, METH_VARARGS,
-     "at(x, z) -> VoxelPoint\n\n"
-     "Get VoxelPoint at grid coordinates.\n\n"
+     "at(x: int, z: int, /) -> VoxelPoint\n\n"
+     "Get VoxelPoint at grid coordinates. Raises IndexError when out of range.\n\n"
      "Args:\n"
      "    x: X coordinate in grid\n"
      "    z: Z coordinate in grid\n\n"
      "Returns:\n"
      "    VoxelPoint object for the cell"},
     {"apply_heightmap", (PyCFunction)mcrf::Viewport3D_apply_heightmap, METH_VARARGS | METH_KEYWORDS,
-     "apply_heightmap(heightmap, y_scale=1.0)\n\n"
+     "apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None\n\n"
      "Set cell heights from HeightMap.\n\n"
      "Args:\n"
      "    heightmap: HeightMap object\n"
      "    y_scale: Vertical scale factor"},
     {"apply_threshold", (PyCFunction)mcrf::Viewport3D_apply_threshold, METH_VARARGS | METH_KEYWORDS,
-     "apply_threshold(heightmap, min_height, max_height, walkable=True)\n\n"
+     "apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None\n\n"
      "Set cell walkability based on height thresholds.\n\n"
      "Args:\n"
      "    heightmap: HeightMap object\n"
@@ -2672,13 +2778,13 @@ PyMethodDef Viewport3D_methods[] = {
      "    max_height: Maximum height (0-1)\n"
      "    walkable: Walkability value for cells in range"},
     {"set_slope_cost", (PyCFunction)mcrf::Viewport3D_set_slope_cost, METH_VARARGS | METH_KEYWORDS,
-     "set_slope_cost(max_slope=0.5, cost_multiplier=1.0)\n\n"
+     "set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None\n\n"
      "Calculate slope costs and mark steep cells unwalkable.\n\n"
      "Args:\n"
      "    max_slope: Maximum height difference before marking unwalkable\n"
      "    cost_multiplier: Cost increase per unit slope"},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
-     "find_path(start, end) -> list\n\n"
+     "find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]\n\n"
      "Find A* path between two points.\n\n"
      "Args:\n"
      "    start: Starting point as (x, z) tuple\n"
@@ -2686,7 +2792,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    List of (x, z) tuples forming the path, or empty list if no path"},
     {"compute_fov", (PyCFunction)mcrf::Viewport3D_compute_fov, METH_VARARGS | METH_KEYWORDS,
-     "compute_fov(origin, radius=10) -> list\n\n"
+     "compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]\n\n"
      "Compute field of view from a position.\n\n"
      "Args:\n"
      "    origin: Origin point as (x, z) tuple\n"
@@ -2694,7 +2800,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    List of visible (x, z) positions"},
     {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS,
-     "is_in_fov(x, z) -> bool\n\n"
+     "is_in_fov(x: int, z: int, /) -> bool\n\n"
      "Check if a cell is in the current FOV (after compute_fov).\n\n"
      "Args:\n"
      "    x: X coordinate\n"
@@ -2704,18 +2810,23 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Mesh instance methods (Milestone 6)
     {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0) -> int\n\n"
+     "add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int\n\n"
      "Add a Model3D instance to a layer at the specified position.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to add mesh to (created if needed)\n"
      "    model: Model3D object to place\n"
      "    pos: World position as (x, y, z) tuple\n"
-     "    rotation: Y-axis rotation in degrees\n"
-     "    scale: Uniform scale factor\n\n"
+     "    rotation: Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)\n"
+     "    scale: Uniform scale (float) or per-axis (sx, sy, sz) tuple\n"
+     "    color: Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this\n"
+     "        instance's vertex colour; None (default) draws the model as it is\n"
+     "    pitch: Nose-up tilt in degrees (about the instance's own X axis). Default 0\n"
+     "    roll: Right-side-down tilt in degrees (about its own Z axis). Default 0\n"
+     "        Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S\n\n"
      "Returns:\n"
      "    Index of the mesh instance"},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,
-     "place_blocking(grid_pos, footprint, walkable=False, transparent=False)\n\n"
+     "place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None\n\n"
      "Mark grid cells as blocking for pathfinding and FOV.\n\n"
      "Args:\n"
      "    grid_pos: Top-left grid position as (x, z) tuple\n"
@@ -2723,28 +2834,28 @@ PyMethodDef Viewport3D_methods[] = {
      "    walkable: Whether cells should be walkable (default: False)\n"
      "    transparent: Whether cells should be transparent (default: False)"},
     {"clear_meshes", (PyCFunction)mcrf::Viewport3D_clear_meshes, METH_VARARGS,
-     "clear_meshes(layer_name)\n\n"
-     "Clear all mesh instances from a layer.\n\n"
+     "clear_meshes(layer_name: str, /) -> None\n\n"
+     "Clear all mesh instances from a layer. Raises ValueError if the layer does not exist.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to clear"},
 
     // Billboard methods (Milestone 6)
     {"add_billboard", (PyCFunction)mcrf::Viewport3D_add_billboard, METH_VARARGS | METH_KEYWORDS,
-     "add_billboard(billboard)\n\n"
+     "add_billboard(billboard: Billboard) -> None\n\n"
      "Add a Billboard to the viewport.\n\n"
      "Args:\n"
      "    billboard: Billboard object to add"},
     {"remove_billboard", (PyCFunction)mcrf::Viewport3D_remove_billboard, METH_VARARGS,
-     "remove_billboard(billboard)\n\n"
+     "remove_billboard(billboard: Billboard, /) -> None\n\n"
      "Remove a Billboard from the viewport.\n\n"
      "Args:\n"
      "    billboard: Billboard object to remove"},
     {"clear_billboards", (PyCFunction)mcrf::Viewport3D_clear_billboards, METH_NOARGS,
-     "clear_billboards()\n\n"
+     "clear_billboards() -> None\n\n"
      "Remove all billboards from the viewport."},
     {"get_billboard", (PyCFunction)mcrf::Viewport3D_get_billboard, METH_VARARGS,
-     "get_billboard(index) -> Billboard\n\n"
-     "Get a Billboard by index.\n\n"
+     "get_billboard(index: int, /) -> Billboard\n\n"
+     "Get a Billboard by index. Raises IndexError when out of range.\n\n"
      "Args:\n"
      "    index: Index of the billboard\n\n"
      "Returns:\n"
@@ -2757,7 +2868,7 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Camera & Input methods (Milestone 8)
     {"screen_to_world", (PyCFunction)mcrf::Viewport3D_screen_to_world, METH_VARARGS | METH_KEYWORDS,
-     "screen_to_world(x, y, y_plane=0.0) -> tuple or None\n\n"
+     "screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None\n\n"
      "Convert screen coordinates to world position via ray casting.\n\n"
      "Args:\n"
      "    x: Screen X coordinate relative to viewport\n"
@@ -2766,7 +2877,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    (x, y, z) world position tuple, or None if no intersection with the plane"},
     {"follow", (PyCFunction)mcrf::Viewport3D_follow, METH_VARARGS | METH_KEYWORDS,
-     "follow(entity, distance=10, height=5, smoothing=1.0)\n\n"
+     "follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None\n\n"
      "Position camera to follow an entity.\n\n"
      "Args:\n"
      "    entity: Entity3D to follow\n"
@@ -2776,13 +2887,13 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel layer methods (Milestone 10)
     {"add_voxel_layer", (PyCFunction)mcrf::Viewport3D_add_voxel_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_voxel_layer(voxel_grid, z_index=0)\n\n"
+     "add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None\n\n"
      "Add a VoxelGrid as a renderable layer.\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid object to render\n"
      "    z_index: Render order (lower = rendered first)"},
     {"remove_voxel_layer", (PyCFunction)mcrf::Viewport3D_remove_voxel_layer, METH_VARARGS,
-     "remove_voxel_layer(voxel_grid) -> bool\n\n"
+     "remove_voxel_layer(voxel_grid: VoxelGrid, /) -> bool\n\n"
      "Remove a VoxelGrid layer from the viewport.\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid object to remove\n\n"
@@ -2796,7 +2907,7 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel-to-Nav projection methods (Milestone 12)
     {"project_voxel_to_nav", (PyCFunction)mcrf::Viewport3D_project_voxel_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_voxel_to_nav(voxel_grid, headroom=2)\n\n"
+     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
      "Scans each column of the voxel grid and updates corresponding\n"
      "navigation cells with walkability, transparency, height, and cost.\n\n"
@@ -2804,14 +2915,14 @@ PyMethodDef Viewport3D_methods[] = {
      "    voxel_grid: VoxelGrid to project\n"
      "    headroom: Required air voxels above floor for walkability (default: 2)"},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_all_voxels_to_nav(headroom=2)\n\n"
+     "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"
      "Resets navigation grid and projects each voxel layer in z_index order.\n"
      "Later layers (higher z_index) overwrite earlier ones.\n\n"
      "Args:\n"
      "    headroom: Required air voxels above floor for walkability (default: 2)"},
     {"clear_voxel_nav_region", (PyCFunction)mcrf::Viewport3D_clear_voxel_nav_region, METH_VARARGS,
-     "clear_voxel_nav_region(voxel_grid)\n\n"
+     "clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None\n\n"
      "Clear navigation cells in a voxel grid's footprint.\n\n"
      "Resets walkability, transparency, height, and cost to defaults\n"
      "for all nav cells corresponding to the voxel grid's XZ extent.\n\n"

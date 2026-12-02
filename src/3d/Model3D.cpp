@@ -2,6 +2,7 @@
 
 #include "Model3D.h"
 #include "PyWrap.h"
+#include "PyColor.h"
 #include "Shader3D.h"
 #include "cgltf.h"
 #include "../platform/GLContext.h"
@@ -38,6 +39,8 @@ ModelMesh::ModelMesh(ModelMesh&& other) noexcept
     , vertex_count(other.vertex_count)
     , index_count(other.index_count)
     , material_index(other.material_index)
+    , pending_vertices(std::move(other.pending_vertices))
+    , pending_indices(std::move(other.pending_indices))
 {
     other.vbo = 0;
     other.ebo = 0;
@@ -53,6 +56,8 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
         vertex_count = other.vertex_count;
         index_count = other.index_count;
         material_index = other.material_index;
+        pending_vertices = std::move(other.pending_vertices);
+        pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
         other.vertex_count = 0;
@@ -72,6 +77,8 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     , index_count(other.index_count)
     , material_index(other.material_index)
     , is_skinned(other.is_skinned)
+    , pending_vertices(std::move(other.pending_vertices))
+    , pending_indices(std::move(other.pending_indices))
 {
     other.vbo = 0;
     other.ebo = 0;
@@ -88,6 +95,8 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
         index_count = other.index_count;
         material_index = other.material_index;
         is_skinned = other.is_skinned;
+        pending_vertices = std::move(other.pending_vertices);
+        pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
         other.vertex_count = 0;
@@ -333,36 +342,47 @@ ModelMesh Model3D::createMesh(const std::vector<MeshVertex>& vertices,
     ModelMesh mesh;
     mesh.vertex_count = static_cast<int>(vertices.size());
     mesh.index_count = static_cast<int>(indices.size());
+    mesh.pending_vertices = vertices;
+    mesh.pending_indices = indices;
+    return mesh;
+}
 
 #ifdef MCRF_HAS_GL
-    // Only create GPU resources if GL is ready
-    if (!gl::isGLReady()) {
-        return mesh;
-    }
+// Upload one mesh's pending data into new buffers, then free the CPU copy.
+template <typename Mesh>
+static void uploadMesh(Mesh& mesh)
+{
+    if (mesh.vbo != 0 || mesh.pending_vertices.empty()) return;
 
-    // Create VBO
     glGenBuffers(1, &mesh.vbo);
     glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
     glBufferData(GL_ARRAY_BUFFER,
-                 vertices.size() * sizeof(MeshVertex),
-                 vertices.data(),
+                 mesh.pending_vertices.size() * sizeof(mesh.pending_vertices[0]),
+                 mesh.pending_vertices.data(),
                  GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    // Create EBO if indexed
-    if (!indices.empty()) {
+    if (!mesh.pending_indices.empty()) {
         glGenBuffers(1, &mesh.ebo);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     indices.size() * sizeof(uint32_t),
-                     indices.data(),
+                     mesh.pending_indices.size() * sizeof(uint32_t),
+                     mesh.pending_indices.data(),
                      GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    decltype(mesh.pending_vertices)().swap(mesh.pending_vertices);
+    std::vector<uint32_t>().swap(mesh.pending_indices);
+}
 #endif
 
-    return mesh;
+void Model3D::uploadPending()
+{
+#ifdef MCRF_HAS_GL
+    for (auto& mesh : meshes_) uploadMesh(mesh);
+    for (auto& mesh : skinned_meshes_) uploadMesh(mesh);
+#endif
 }
 
 // =============================================================================
@@ -405,8 +425,26 @@ int Model3D::getTriangleCount() const
 // Rendering
 // =============================================================================
 
+#ifdef MCRF_HAS_GL
+// Per-draw tint (#609, #614): the shader multiplies u_tint in only while u_tint_on is 1, so every
+// other draw path (which never sets it) is untouched. Returns u_tint_on's location; the caller
+// switches it back off when it drew with a tint.
+static int beginTint(unsigned int shader, const vec4* tint)
+{
+    int tintOnLoc = glGetUniformLocation(shader, "u_tint_on");
+    int tintLoc = glGetUniformLocation(shader, "u_tint");
+    if (tint && tintOnLoc >= 0 && tintLoc >= 0) {
+        glUniform1f(tintOnLoc, 1.0f);
+        glUniform4f(tintLoc, tint->x, tint->y, tint->z, tint->w);
+    } else if (tintOnLoc >= 0) {
+        glUniform1f(tintOnLoc, 0.0f);
+    }
+    return tintOnLoc;
+}
+#endif
+
 void Model3D::render(unsigned int shader, const mat4& model,
-                     const mat4& view, const mat4& projection)
+                     const mat4& view, const mat4& projection, const vec4* tint)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -416,10 +454,13 @@ void Model3D::render(unsigned int shader, const mat4& model,
 
     // Set uniforms (shader should already be bound)
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
+
+    uploadPending();  // first draw: create the GPU buffers (render thread, context current)
+
+    int tintOnLoc = beginTint(shader, tint);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
@@ -465,6 +506,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
 
@@ -472,7 +514,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
 // Procedural Primitives
 // =============================================================================
 
-std::shared_ptr<Model3D> Model3D::cube(float size)
+std::shared_ptr<Model3D> Model3D::cube(float size, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "cube";
@@ -487,7 +529,7 @@ std::shared_ptr<Model3D> Model3D::cube(float size)
     auto addFace = [&](vec3 p0, vec3 p1, vec3 p2, vec3 p3, vec3 normal) {
         MeshVertex v;
         v.normal = normal;
-        v.color = vec4(1, 1, 1, 1);
+        v.color = color;
 
         v.position = p0; v.texcoord = vec2(0, 0); vertices.push_back(v);
         v.position = p1; v.texcoord = vec2(1, 0); vertices.push_back(v);
@@ -528,7 +570,7 @@ std::shared_ptr<Model3D> Model3D::cube(float size)
     return model;
 }
 
-std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
+std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "plane";
@@ -558,7 +600,7 @@ std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
             );
             v.texcoord = vec2(u, w);
             v.normal = vec3(0, 1, 0);
-            v.color = vec4(1, 1, 1, 1);
+            v.color = color;
 
             vertices.push_back(v);
         }
@@ -590,7 +632,7 @@ std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
     return model;
 }
 
-std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings)
+std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "sphere";
@@ -618,7 +660,7 @@ std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings)
             );
             vert.position = vert.normal * radius;
             vert.texcoord = vec2(u, v);
-            vert.color = vec4(1, 1, 1, 1);
+            vert.color = color;
 
             vertices.push_back(vert);
         }
@@ -632,13 +674,15 @@ std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings)
             uint32_t i2 = i0 + (segments + 1);
             uint32_t i3 = i2 + 1;
 
+            // Counter-clockwise seen from outside (i1 runs toward +theta, i2 one ring
+            // lower): front faces point outward, so back-face culling keeps the near side.
             indices.push_back(i0);
-            indices.push_back(i2);
             indices.push_back(i1);
+            indices.push_back(i2);
 
             indices.push_back(i1);
-            indices.push_back(i2);
             indices.push_back(i3);
+            indices.push_back(i2);
         }
     }
 
@@ -1060,34 +1104,8 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
     mesh.vertex_count = static_cast<int>(vertices.size());
     mesh.index_count = static_cast<int>(indices.size());
     mesh.is_skinned = true;
-
-#ifdef MCRF_HAS_GL
-    if (!gl::isGLReady()) {
-        return mesh;
-    }
-
-    // Create VBO
-    glGenBuffers(1, &mesh.vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-    glBufferData(GL_ARRAY_BUFFER,
-                 vertices.size() * sizeof(SkinnedVertex),
-                 vertices.data(),
-                 GL_STATIC_DRAW);
-
-    // Create EBO if indexed
-    if (!indices.empty()) {
-        glGenBuffers(1, &mesh.ebo);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     indices.size() * sizeof(uint32_t),
-                     indices.data(),
-                     GL_STATIC_DRAW);
-    }
-
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-#endif
-
+    mesh.pending_vertices = vertices;
+    mesh.pending_indices = indices;
     return mesh;
 }
 
@@ -1097,7 +1115,7 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
 
 void Model3D::renderSkinned(unsigned int shader, const mat4& model,
                             const mat4& view, const mat4& projection,
-                            const std::vector<mat4>& bone_matrices)
+                            const std::vector<mat4>& bone_matrices, const vec4* tint)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -1107,11 +1125,14 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
 
     // Set uniforms
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
     int bonesLoc = glGetUniformLocation(shader, "u_bones");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
+
+    uploadPending();  // first draw: create the GPU buffers (render thread, context current)
+
+    int tintOnLoc = beginTint(shader, tint);
 
     // Upload bone matrices (max 64 bones)
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
@@ -1213,12 +1234,14 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
 
 // =============================================================================
 // Python API Implementation
 // =============================================================================
+
 
 int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
 {
@@ -1278,53 +1301,73 @@ PyObject* Model3D::repr(PyObject* self)
     return PyUnicode_FromString(buf);
 }
 
+// color= for the procedural primitives: None (or absent) = white vertex colour.
+static bool primitive_color(PyObject* color_obj, vec4& out)
+{
+    out = vec4(1, 1, 1, 1);
+    if (!color_obj || color_obj == Py_None) return true;
+    sf::Color c;
+    if (!PyColor::to_color(color_obj, c)) return false;
+    out = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
+    return true;
+}
+
 PyObject* Model3D::py_cube(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"size", NULL};
+    static const char* kwlist[] = {"size", "color", NULL};
     float size = 1.0f;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|f", const_cast<char**>(kwlist), &size)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fO", const_cast<char**>(kwlist), &size, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     // Create new Python object
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::cube(size), type);
+    return pyobject_for(Model3D::cube(size, color), type);
 }
 
 PyObject* Model3D::py_plane(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"width", "depth", "segments", NULL};
+    static const char* kwlist[] = {"width", "depth", "segments", "color", NULL};
     float width = 1.0f;
     float depth = 1.0f;
     int segments = 1;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ffi", const_cast<char**>(kwlist),
-            &width, &depth, &segments)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ffiO", const_cast<char**>(kwlist),
+            &width, &depth, &segments, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::plane(width, depth, segments), type);
+    return pyobject_for(Model3D::plane(width, depth, segments, color), type);
 }
 
 PyObject* Model3D::py_sphere(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"radius", "segments", "rings", NULL};
+    static const char* kwlist[] = {"radius", "segments", "rings", "color", NULL};
     float radius = 0.5f;
     int segments = 16;
     int rings = 12;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fii", const_cast<char**>(kwlist),
-            &radius, &segments, &rings)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fiiO", const_cast<char**>(kwlist),
+            &radius, &segments, &rings, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::sphere(radius, segments, rings), type);
+    return pyobject_for(Model3D::sphere(radius, segments, rings, color), type);
 }
 
 PyObject* Model3D::get_vertex_count(PyObject* self, void* closure)
@@ -1430,23 +1473,23 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "cube(size=1.0) -> Model3D\n\nCreate a unit cube centered at origin."},
+     "cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "plane(width=1.0, depth=1.0, segments=1) -> Model3D\n\nCreate a flat plane."},
+     "plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"sphere", (PyCFunction)py_sphere, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "sphere(radius=0.5, segments=16, rings=12) -> Model3D\n\nCreate a UV sphere."},
+     "sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {NULL}
 };
 
 PyGetSetDef Model3D::getsetters[] = {
-    {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (read-only)", NULL},
-    {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (read-only)", NULL},
-    {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (read-only)", NULL},
-    {"bounds", get_bounds, NULL, "AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z)) (read-only)", NULL},
-    {"name", get_name, NULL, "Model name (read-only)", NULL},
-    {"mesh_count", get_mesh_count, NULL, "Number of submeshes (read-only)", NULL},
-    {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (read-only)", NULL},
-    {"animation_clips", get_animation_clips, NULL, "List of animation clip names (read-only)", NULL},
+    {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (int, read-only)", NULL},
+    {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (int, read-only)", NULL},
+    {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (bool, read-only)", NULL},
+    {"bounds", get_bounds, NULL, "Axis-aligned bounding box (tuple[tuple[float, float, float], tuple[float, float, float]], read-only) as ((min_x, min_y, min_z), (max_x, max_y, max_z))", NULL},
+    {"name", get_name, NULL, "Model name (str, read-only)", NULL},
+    {"mesh_count", get_mesh_count, NULL, "Number of submeshes (int, read-only)", NULL},
+    {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (int, read-only)", NULL},
+    {"animation_clips", get_animation_clips, NULL, "List of animation clip names (list[str], read-only)", NULL},
     {NULL}
 };
 

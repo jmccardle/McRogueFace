@@ -472,6 +472,68 @@ def _terminal_layer(page):
     return _expect(not bad, "; ".join(bad) or f"screen, replies, key encoding and cell colours ({cw}x{ch} cells)")
 
 
+# Viewport3D on WebGL (#585, #586, #612, #614): the ES2 shaders compile and link, every
+# draw reaches the framebuffer, and the premultiplied compositing holds. A 1024x768
+# viewport at 256x192 internal resolution (4x), flat light (ambient white, no directional
+# term), over a white Frame, transparent background:
+#   left   an opaque red cube (add_mesh, scale (1, 2, 1))
+#   right  an Entity3D sphere tinted blue
+#   top    a camera-facing billboard, solid green texture at opacity 0.5
+# Every draw used to fail with GL_INVALID_OPERATION ("feedback loop formed between
+# framebuffer and active texture": the viewport's own colour texture was still bound on
+# unit 0 from the previous frame's blit), so nothing but the background showed.
+VIEWPORT3D_SCENE_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('vp3d_web')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768),"
+    " fill_color=mcrfpy.Color(255, 255, 255)))\n"
+    "vp = mcrfpy.Viewport3D(pos=(0, 0), size=(1024, 768), render_resolution=(256, 192),"
+    " fov=60.0, camera_pos=(0, 0, 8), camera_target=(0, 0, 0), bg_color=(0, 0, 0, 0),"
+    " light_color=(0, 0, 0), ambient_color=(255, 255, 255), enable_fog=False,"
+    " enable_vertex_snap=False, enable_dither=False)\n"
+    "vp.add_mesh('m', mcrfpy.Model3D.cube(1.0), (-2.5, 0, 0), scale=(1, 2, 1),"
+    " color=(255, 0, 0))\n"
+    "e = mcrfpy.Entity3D(pos=(0, 0), color=(0, 0, 255))\n"
+    "e.model = mcrfpy.Model3D.sphere(1.0)\n"
+    "vp.entities.append(e)\n"
+    "e.world_x, e.world_y, e.world_z = 2.5, 0.0, 0.0\n"
+    "tex = mcrfpy.Texture.from_bytes(bytes([0, 255, 0, 255]) * 256, 16, 16, 16, 16,"
+    " name='<vp3d_web>')\n"
+    "vp.add_billboard(mcrfpy.Billboard(texture=tex, sprite_index=0, pos=(0, 2.2, 0),"
+    " scale=1.0, facing='camera', opacity=0.5))\n"
+    "sc.children.append(vp)\n"
+    "mcrfpy.current_scene = sc\n"
+)
+
+
+def t_viewport3d_pixels(page):
+    return with_scene_viewport(page, lambda: _viewport3d_pixels(page))
+
+
+def _viewport3d_pixels(page):
+    out = rp(page, VIEWPORT3D_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the 3D scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    # Screen x of world x at depth 8, fov 60: 512 + x / (tan(30 deg) * 8 * 4/3) * 512
+    unit = 512 / (math.tan(math.radians(30)) * 8 * 1024 / 768)
+    bad = []
+
+    def expect(label, xy, want, tol=3):
+        got = img.getpixel((round(xy[0]), round(xy[1])))[:3]
+        if any(abs(g - w) > tol for g, w in zip(got, want)):
+            bad.append(f"{label} at {tuple(round(v) for v in xy)}: {got} != {want}")
+
+    expect("transparent background shows the white Frame", (20, 20), (255, 255, 255))
+    expect("cube (add_mesh), opaque red", (512 - 2.5 * unit, 384), (255, 0, 0))
+    expect("cube is 2 units tall (scale y 2)", (512 - 2.5 * unit, 384 - 0.8 * unit), (255, 0, 0))
+    expect("sphere (Entity3D), blue tint", (512 + 2.5 * unit, 384), (0, 0, 255))
+    # green at 0.5 over a transparent background, composited once over white
+    expect("billboard opacity 0.5 over white", (512, 384 - 2.2 * unit), (127, 255, 127), tol=4)
+    expect("between the shapes: background", (512, 384), (255, 255, 255))
+    return _expect(not bad, "; ".join(bad) or "mesh, entity and billboard drawn and composited on WebGL")
+
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -488,6 +550,7 @@ TESTS = [
     ("arc_pixels", t_arc_pixels),
     ("layer_alpha_pixels", t_layer_alpha_pixels),
     ("terminal_layer", t_terminal_layer),
+    ("viewport3d_pixels", t_viewport3d_pixels),
 ]
 
 

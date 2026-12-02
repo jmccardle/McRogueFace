@@ -2,6 +2,7 @@
 
 #include "Shader3D.h"
 #include "../platform/GLContext.h"
+#include <cmath>
 
 // Include appropriate GL headers based on backend
 #if defined(MCRF_SDL2)
@@ -20,10 +21,8 @@
 
 namespace mcrf {
 
-// =============================================================================
-// Embedded Shader Sources
-// =============================================================================
-
+// ======================================================================// Embedded Shader Sources
+// ======================================================================
 namespace shaders {
 
 const char* PS1_VERTEX_ES2 = R"(
@@ -37,8 +36,25 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
+uniform vec4 u_tint;
+// Inverse-transpose of u_model's upper 3x3, computed on the CPU (setModelUniforms): correct
+// normals under non-uniform scale. GLSL ES 1.00 cannot build a mat3 from a mat4 anyway.
+uniform mat3 u_normal_matrix;
+// 1.0: fog on (enable_fog). 0.0: no fog contribution at any distance.
+uniform float u_fog_on;
+// 1.0: billboard shading -- ambient + light colour, no directional term, so the result does
+// not depend on where the camera is.
+uniform float u_unlit;
+// 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
+uniform float u_affine;
+// Sprite-cell mapping (#582): v_texcoord = u_uv_offset + a_texcoord * u_uv_scale.
+// Identity (0,0)/(1,1) is set at link time and at the start of every Viewport3D pass.
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 
 attribute vec3 a_position;
 attribute vec2 a_texcoord;
@@ -66,16 +82,21 @@ void main() {
 
     gl_Position = clipPos;
 
-    vec3 worldNormal = normalize(mat3(u_model) * a_normal);
+    vec3 worldNormal = normalize(u_normal_matrix * a_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_unlit > 0.5 ? clamp(u_ambient + u_light_color, 0.0, 1.0)
+                                  : u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
-    v_texcoord = a_texcoord * clipPos.w;
-    v_w = clipPos.w;
+    // Affine: interpolate uv*w and w, divide per fragment -> screen-linear (PS1). Otherwise
+    // weight 1, which the default perspective-correct interpolation leaves as is.
+    float uvWeight = u_affine > 0.5 ? clipPos.w : 1.0;
+    v_texcoord = (u_uv_offset + a_texcoord * u_uv_scale) * uvWeight;
+    v_w = uvWeight;
 
     float depth = -viewPos.z;
-    v_fog = clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
+    v_fog = u_fog_on * clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
 }
 )";
 
@@ -85,6 +106,10 @@ precision mediump float;
 
 uniform sampler2D u_texture;
 uniform bool u_has_texture;
+// Texture-space rect (min.xy, max.xy) a draw may sample (#582): a billboard sets its sprite
+// cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
+// cell. Default (0,0,1,1) = whole texture.
+uniform vec4 u_uv_clamp;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 
@@ -129,7 +154,7 @@ void main() {
 
     vec4 color;
     if (u_has_texture) {
-        vec4 texColor = texture2D(u_texture, uv);
+        vec4 texColor = texture2D(u_texture, clamp(uv, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
     } else {
@@ -145,7 +170,8 @@ void main() {
     }
 
     color.rgb = mix(color.rgb, u_fog_color, v_fog);
-    gl_FragColor = color;
+    // The viewport's framebuffer holds premultiplied colour (see Viewport3D::blitToScreen)
+    gl_FragColor = vec4(color.rgb * color.a, color.a);
 }
 )";
 
@@ -158,8 +184,25 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
+uniform vec4 u_tint;
+// Inverse-transpose of u_model's upper 3x3, computed on the CPU (setModelUniforms): correct
+// normals under non-uniform scale. GLSL ES 1.00 cannot build a mat3 from a mat4 anyway.
+uniform mat3 u_normal_matrix;
+// 1.0: fog on (enable_fog). 0.0: no fog contribution at any distance.
+uniform float u_fog_on;
+// 1.0: billboard shading -- ambient + light colour, no directional term, so the result does
+// not depend on where the camera is.
+uniform float u_unlit;
+// 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
+uniform float u_affine;
+// Sprite-cell mapping (#582): v_texcoord = u_uv_offset + a_texcoord * u_uv_scale.
+// Identity (0,0)/(1,1) is set at link time and at the start of every Viewport3D pass.
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -167,7 +210,8 @@ in vec3 a_normal;
 in vec4 a_color;
 
 out vec4 v_color;
-noperspective out vec2 v_texcoord;
+noperspective out vec2 v_texcoord;   // affine (PS1)
+out vec2 v_texcoord_persp;           // perspective-correct
 out float v_fog;
 
 void main() {
@@ -186,14 +230,17 @@ void main() {
 
     gl_Position = clipPos;
 
-    vec3 worldNormal = normalize(mat3(u_model) * a_normal);
+    vec3 worldNormal = normalize(u_normal_matrix * a_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_unlit > 0.5 ? clamp(u_ambient + u_light_color, 0.0, 1.0)
+                                  : u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
-    v_texcoord = a_texcoord;
+    if (u_tint_on > 0.5) v_color *= u_tint;
+    v_texcoord = u_uv_offset + a_texcoord * u_uv_scale;
+    v_texcoord_persp = v_texcoord;
 
     float depth = -viewPos.z;
-    v_fog = clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
+    v_fog = u_fog_on * clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
 }
 )";
 
@@ -201,11 +248,17 @@ const char* PS1_FRAGMENT = R"(
 #version 150 core
 uniform sampler2D u_texture;
 uniform bool u_has_texture;
+// Texture-space rect (min.xy, max.xy) a draw may sample (#582): a billboard sets its sprite
+// cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
+// cell. Default (0,0,1,1) = whole texture.
+uniform vec4 u_uv_clamp;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 
 in vec4 v_color;
 noperspective in vec2 v_texcoord;
+in vec2 v_texcoord_persp;
+uniform float u_affine;
 in float v_fog;
 
 out vec4 fragColor;
@@ -225,7 +278,8 @@ vec3 quantize15bit(vec3 color) {
 void main() {
     vec4 color;
     if (u_has_texture) {
-        vec4 texColor = texture(u_texture, v_texcoord);
+        vec2 uv = u_affine > 0.5 ? v_texcoord : v_texcoord_persp;
+        vec4 texColor = texture(u_texture, clamp(uv, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
     } else {
@@ -241,14 +295,13 @@ void main() {
     }
 
     color.rgb = mix(color.rgb, u_fog_color, v_fog);
-    fragColor = color;
+    // The viewport's framebuffer holds premultiplied colour (see Viewport3D::blitToScreen)
+    fragColor = vec4(color.rgb * color.a, color.a);
 }
 )";
 
-// =============================================================================
-// Skinned Vertex Shaders (for skeletal animation)
-// =============================================================================
-
+// ======================================================================// Skinned Vertex Shaders (for skeletal animation)
+// ======================================================================
 const char* PS1_SKINNED_VERTEX_ES2 = R"(
 // PS1-style skinned vertex shader for OpenGL ES 2.0 / WebGL 1.0
 precision mediump float;
@@ -261,8 +314,21 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (Entity3D.color, #614)
+uniform vec4 u_tint;
+// Inverse-transpose of u_model's upper 3x3, computed on the CPU (setModelUniforms): correct
+// normals under non-uniform scale. GLSL ES 1.00 cannot build a mat3 from a mat4 anyway.
+uniform mat3 u_normal_matrix;
+// 1.0: fog on (enable_fog). 0.0: no fog contribution at any distance.
+uniform float u_fog_on;
+// 1.0: billboard shading -- ambient + light colour, no directional term, so the result does
+// not depend on where the camera is.
+uniform float u_unlit;
+// 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
+uniform float u_affine;
 
 attribute vec3 a_position;
 attribute vec2 a_texcoord;
@@ -383,17 +449,19 @@ void main() {
 
     gl_Position = clipPos;
 
-    vec3 worldNormal = mat3(u_model[0].xyz, u_model[1].xyz, u_model[2].xyz) * skinned_normal;
-    worldNormal = normalize(worldNormal);
+    vec3 worldNormal = normalize(u_normal_matrix * skinned_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_unlit > 0.5 ? clamp(u_ambient + u_light_color, 0.0, 1.0)
+                                  : u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
-    v_texcoord = a_texcoord * clipPos.w;
-    v_w = clipPos.w;
+    float uvWeight = u_affine > 0.5 ? clipPos.w : 1.0;
+    v_texcoord = a_texcoord * uvWeight;
+    v_w = uvWeight;
 
     float depth = -viewPos.z;
-    v_fog = clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
+    v_fog = u_fog_on * clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
 }
 )";
 
@@ -408,8 +476,21 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (Entity3D.color, #614)
+uniform vec4 u_tint;
+// Inverse-transpose of u_model's upper 3x3, computed on the CPU (setModelUniforms): correct
+// normals under non-uniform scale. GLSL ES 1.00 cannot build a mat3 from a mat4 anyway.
+uniform mat3 u_normal_matrix;
+// 1.0: fog on (enable_fog). 0.0: no fog contribution at any distance.
+uniform float u_fog_on;
+// 1.0: billboard shading -- ambient + light colour, no directional term, so the result does
+// not depend on where the camera is.
+uniform float u_unlit;
+// 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
+uniform float u_affine;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -419,7 +500,8 @@ in vec4 a_bone_ids;
 in vec4 a_bone_weights;
 
 out vec4 v_color;
-noperspective out vec2 v_texcoord;
+noperspective out vec2 v_texcoord;   // affine (PS1)
+out vec2 v_texcoord_persp;           // perspective-correct
 out float v_fog;
 
 void main() {
@@ -449,25 +531,56 @@ void main() {
 
     gl_Position = clipPos;
 
-    vec3 worldNormal = mat3(u_model) * skinned_normal;
-    worldNormal = normalize(worldNormal);
+    vec3 worldNormal = normalize(u_normal_matrix * skinned_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_unlit > 0.5 ? clamp(u_ambient + u_light_color, 0.0, 1.0)
+                                  : u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
     v_texcoord = a_texcoord;
+    v_texcoord_persp = a_texcoord;
 
     float depth = -viewPos.z;
-    v_fog = clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
+    v_fog = u_fog_on * clamp((depth - u_fog_start) / (u_fog_end - u_fog_start), 0.0, 1.0);
 }
 )";
 
 } // namespace shaders
 
-// =============================================================================
-// Shader3D Implementation
-// =============================================================================
+void setModelUniforms(unsigned int program, const mat4& model) {
+#ifdef MCRF_HAS_GL
+    // Upper 3x3, column-major: a(c, r)
+    auto a = [&](int c, int r) { return static_cast<double>(model.at(c, r)); };
+    // Cofactor matrix C (C(c,r) = cofactor of element (c,r)); inverse-transpose = C / det.
+    double cof[3][3];
+    for (int c = 0; c < 3; c++) {
+        for (int r = 0; r < 3; r++) {
+            int c1 = (c + 1) % 3, c2 = (c + 2) % 3, r1 = (r + 1) % 3, r2 = (r + 2) % 3;
+            cof[c][r] = a(c1, r1) * a(c2, r2) - a(c1, r2) * a(c2, r1);
+        }
+    }
+    double det = a(0, 0) * cof[0][0] + a(0, 1) * cof[0][1] + a(0, 2) * cof[0][2];
+    // A singular model (a zero scale) has no normal matrix; its geometry is flat or a point,
+    // so any direction will do. Scale setters reject zero, so only a degenerate rotation
+    // matrix supplied some other way gets here.
+    double inv = (det != 0.0 && std::isfinite(det)) ? 1.0 / det : 1.0;
+    float nm[9];
+    for (int c = 0; c < 3; c++)
+        for (int r = 0; r < 3; r++)
+            nm[c * 3 + r] = static_cast<float>(cof[c][r] * inv);
 
+    int modelLoc = glGetUniformLocation(program, "u_model");
+    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    int normalLoc = glGetUniformLocation(program, "u_normal_matrix");
+    if (normalLoc >= 0) glUniformMatrix3fv(normalLoc, 1, GL_FALSE, nm);
+#else
+    (void)program; (void)model;
+#endif
+}
+
+// ======================================================================// Shader3D Implementation
+// ======================================================================
 Shader3D::Shader3D() = default;
 
 Shader3D::~Shader3D() {
@@ -555,6 +668,21 @@ bool Shader3D::load(const char* vertexSource, const char* fragmentSource) {
 #endif
 
     uniformCache_.clear();
+
+#ifdef MCRF_HAS_GL
+    // Uniforms start at zero after a link. A zero u_uv_scale / u_uv_clamp would collapse every
+    // textured draw to one texel, so give the texture-mapping uniforms their identity values
+    // here (GLSL ES 1.00 has no uniform initialisers). Viewport3D re-applies them per pass.
+    GLint previous = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+    glUseProgram(program_);
+    setUniform("u_texture", 0);
+    setUniform("u_has_texture", false);
+    setUniform("u_uv_offset", vec2(0.0f, 0.0f));
+    setUniform("u_uv_scale", vec2(1.0f, 1.0f));
+    setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+    glUseProgram(static_cast<GLuint>(previous));
+#endif
     return true;
 }
 

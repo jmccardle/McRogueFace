@@ -32,12 +32,10 @@ _SIG_NAME_RE = re.compile(r"^\s*(\w+)\s*\(")
 _RET_RE = re.compile(r"^\s*->\s*(.+?)\s*$")
 
 
-def _parse_balanced_signature(line):
-    """Parse 'name(...) -> ret' with proper paren/bracket depth tracking.
+def _parse_balanced_signature_head(line):
+    """Parse 'name(...)' with paren/bracket depth tracking.
 
-    Returns (name, params_text, return_text) or None if not a signature.
-    Rejects multi-form signatures like 'foo(x) or foo(y)' by requiring the
-    content after the matched closing paren to be empty or '-> X'.
+    Returns (name, params_text, text_after_closing_paren) or None.
     """
     m = _SIG_NAME_RE.match(line)
     if not m:
@@ -57,13 +55,24 @@ def _parse_balanced_signature(line):
         i += 1
     if depth != 0:
         return None
-    params = line[params_start:i]
-    tail = line[i + 1:].strip()
+    return name, line[params_start:i], line[i + 1:]
+
+
+def _parse_balanced_signature(line):
+    """Parse 'name(...) -> ret'. Returns (name, params_text, return_text) or None.
+    Rejects multi-form signatures like 'foo(x) or foo(y)' by requiring the
+    content after the matched closing paren to be empty or '-> X'.
+    """
+    head = _parse_balanced_signature_head(line)
+    if head is None:
+        return None
+    name, params, tail = head
+    tail = tail.strip()
     if not tail:
         return name, params, None
     rm = _RET_RE.match(tail)
     if not rm:
-        return None  # trailing 'or foo(...)' or similar, bail out
+        return None
     return name, params, rm.group(1).strip()
 
 
@@ -77,18 +86,54 @@ def extract_signature(name, doc):
     """Parse 'name(args) -> ret' from the first docstring line.
 
     Returns (params_str, return_str) or (None, None) if no signature present
-    or if the signature is multi-form (e.g. 'foo(x) or foo(y)').
+    or if the signature is multi-form (e.g. 'foo(x) or foo(y)'; see
+    extract_signature_forms for those).
+    """
+    forms = extract_signature_forms(name, doc)
+    if forms is None or len(forms) != 1:
+        return None, None
+    return forms[0]
+
+
+def extract_signature_forms(name, doc):
+    """Parse every form of 'name(a) -> r or name(b) -> r' from the first docstring line.
+
+    A form may also be written without the name ('move(dx, dy) or (delta) -> None').
+    A form with no '-> ret' takes the return type of the last form that has one.
+    Returns a list of (params_str, return_str), or None when the line is not a
+    signature of `name`.
     """
     line = first_line(doc)
     if not line:
-        return None, None
-    parsed = _parse_balanced_signature(line)
-    if parsed is None:
-        return None, None
-    sig_name, params, ret = parsed
-    if sig_name != name:
-        return None, None
-    return params.strip(), ret
+        return None
+    forms = []
+    rest = line
+    while True:
+        if rest.startswith("("):
+            rest = name + rest
+        parsed = _parse_balanced_signature_head(rest)
+        if parsed is None or parsed[0] != name:
+            return None
+        _, params, tail = parsed
+        nxt = re.search(r"\s+or\s+(?=(" + re.escape(name) + r")?\s*\()", tail)
+        seg = (tail[:nxt.start()] if nxt else tail).strip()
+        ret = None
+        if seg:
+            rm = _RET_RE.match(seg)
+            if not rm:
+                return None
+            ret = rm.group(1).strip()
+        forms.append([params.strip(), ret])
+        if not nxt:
+            break
+        rest = tail[nxt.end():].strip()
+    last = None
+    for f in reversed(forms):
+        if f[1] is None:
+            f[1] = last
+        else:
+            last = f[1]
+    return [tuple(f) for f in forms]
 
 
 def first_description_paragraph(doc):
@@ -96,7 +141,7 @@ def first_description_paragraph(doc):
     if not doc:
         return ""
     lines = doc.strip().split("\n")
-    start = 1 if lines and _parse_balanced_signature(lines[0].strip()) else 0
+    start = 1 if lines and _parse_balanced_signature_head(lines[0].strip()) else 0
     for line in lines[start:]:
         s = line.strip()
         if s:
@@ -172,44 +217,103 @@ def _sanitize_params(params):
 
 
 def _sanitize_return(ret):
-    """Return type phrases in MCRF_SIG are authored as prose (e.g. 'context
-    manager'), which is not a valid annotation and makes the whole .pyi
-    unparseable. Keep anything that is a valid Python expression; otherwise
-    fall back to Any."""
+    """The declared return type, or Any when the docstring declares none or declares
+    prose ('context manager', 'Entity3D or None'), which is no annotation."""
     if not ret:
         return "Any"
+    return _as_annotation(ret) or "Any"
+
+
+# Members whose signature could not be read from the docstring (emitted as
+# (*args, **kwargs) -> Any). Collected so the run can report them and the
+# stub test can hold chosen classes to zero.
+FALLBACKS = []
+# Members whose stub has an unannotated parameter or no readable return type: the
+# signature is right but some type is Any. Reported as a count; the stub test holds
+# chosen classes to zero.
+UNTYPED = []
+
+
+def _fully_typed(def_text, ret):
+    if not ret or _as_annotation(ret) is None:
+        return False
+    a = ast.parse(def_text).body[0].args
+    args = [x for x in a.posonlyargs + a.args + a.kwonlyargs if x.arg not in ("self", "cls")]
+    return all(x.annotation is not None for x in args)
+
+
+def _valid_default(node):
+    """A default a stub can show: a literal, a tuple of them, True/False/None, a negative
+    number, Class(literals) or Class.MEMBER. Not a prose placeholder like (x, z)."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return _valid_default(node.operand)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_valid_default(e) for e in node.elts)
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) and node.value.id[:1].isupper()
+    if isinstance(node, ast.Call):
+        return (isinstance(node.func, ast.Name) and node.func.id[:1].isupper()
+                and all(_valid_default(a) for a in node.args) and not node.keywords)
+    return False
+
+
+def _valid_def(text):
+    """True when `text` is a def whose annotations are types and whose defaults are values."""
     try:
-        ast.parse(f"def _() -> {ret}: ...")
+        fn = ast.parse(text).body[0]
     except SyntaxError:
-        return "Any"
-    return ret
+        return False
+    a = fn.args
+    for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
+        if arg.annotation is not None and _as_annotation(ast.unparse(arg.annotation)) is None:
+            return False
+    for d in a.defaults + [d for d in a.kw_defaults if d is not None]:
+        if not _valid_default(d):
+            return False
+    return True
 
 
-def emit_function(name, doc, is_method=False, is_static=False):
+def emit_function(name, doc, is_method=False, is_static=False, is_class=False, owner=None,
+                  is_init=False):
     """Emit a def line for a free function or method. Always returns a str
-    ending with `: ...` plus an optional one-line docstring."""
-    params, ret = extract_signature(name, doc)
-    if params is None:
-        if is_method:
-            params = "self, *args, **kwargs"
-        else:
-            params = "*args, **kwargs"
-    else:
+    ending with `: ...` plus an optional one-line docstring. A docstring that
+    declares several forms ('f(a) or f(b)') becomes one @overload per form."""
+    forms = extract_signature_forms(name, doc) or []
+    first = "cls" if is_class else ("self" if is_method and not is_static else "")
+    defs = []
+    for params, ret in forms:
         params = _sanitize_params(params)
-        if is_method and not is_static:
-            params = "self" + (", " + params if params else "")
-    ret = _sanitize_return(ret)
+        if first:
+            params = first + (", " + params if params else "")
+        candidate = f"def {name}({params}) -> {_sanitize_return(ret)}: ..."
+        if not _valid_def(candidate):
+            defs = []
+            break
+        defs.append((params, _sanitize_return(ret)))
+        if not _fully_typed(candidate, "None" if is_init else ret):
+            UNTYPED.append(f"{owner}.{name}" if owner else name)
+    if not defs:
+        FALLBACKS.append(f"{owner}.{name}" if owner else name)
+        params = (first + ", " if first else "") + "*args, **kwargs"
+        defs = [(params, "Any")]
 
-    decorator = ("@staticmethod\n" if is_static and is_method else "")
+    decorator = ""
+    if is_class:
+        decorator = "@classmethod\n"
+    elif is_static and is_method:
+        decorator = "@staticmethod\n"
     summary = first_description_paragraph(doc) or first_line(doc)
-    # If the signature itself is the only line, there's nothing useful to
-    # restate. Strip a summary that exactly matches the signature.
-    sig_line = f"{name}({params.replace('self, ', '').replace('self', '')})"
     body = f'"""{escape_docstring(summary)}"""' if summary else "..."
-    # Never add duplicate bodies
-    if body == "...":
-        return f'{decorator}def {name}({params}) -> {ret}: ...'
-    return f'{decorator}def {name}({params}) -> {ret}:\n    {body}\n    ...'
+    out = []
+    for params, ret in defs:
+        over = "@overload\n" if len(defs) > 1 else ""
+        if body == "...":
+            out.append(f'{over}{decorator}def {name}({params}) -> {ret}: ...')
+        else:
+            out.append(f'{over}{decorator}def {name}({params}) -> {ret}:\n    {body}\n    ...')
+    return "\n".join(out)
 
 
 def escape_docstring(text):
@@ -244,31 +348,82 @@ _TYPE_MAPPING = {
 }
 
 
+_KNOWN_LOWER = {"int", "float", "bool", "str", "tuple", "list", "dict", "set", "frozenset",
+                "bytes", "bytearray", "memoryview", "None", "type"}
+
+
+def _split_top(text, sep=","):
+    """Split at `sep` outside brackets."""
+    out, depth, cur = [], 0, ""
+    for c in text:
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        if c == sep and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+    out.append(cur)
+    return out
+
+
+def _as_annotation(text):
+    """`text` as a type annotation, or None when it is not one.
+
+    Accepts Python annotation syntax over known type names and CapitalCase class
+    names ('tuple[float, float, float]', 'Color | None', 'Model3D'), the prose
+    form 'frozenset of Key' (-> frozenset[Key]), and the lowercase aliases of
+    _TYPE_MAPPING ('string', 'callable', ...).
+    """
+    text = text.strip()
+    m = re.match(r"^(\w+) of ([A-Za-z_][\w.]*)$", text)
+    if m:
+        text = f"{m.group(1)}[{m.group(2)}]"
+    if text.lower() in _TYPE_MAPPING:
+        return _TYPE_MAPPING[text.lower()]
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree.body):
+        if isinstance(node, ast.Name):
+            if node.id not in _KNOWN_LOWER and not re.match(r"^[A-Z]", node.id):
+                return None
+        elif isinstance(node, ast.Constant):
+            if node.value is not None and node.value is not Ellipsis:
+                return None
+        elif not isinstance(node, (ast.Subscript, ast.Tuple, ast.List, ast.BinOp, ast.BitOr,
+                                   ast.Load, ast.Attribute)):
+            return None
+    return text
+
+
 def property_type_hint(doc):
     """Best-effort type inference from a property docstring.
 
-    Accepts the FIRST parenthesized group whose first word is either a
-    recognized primitive type or a CapitalCase class name. Skips groups
-    like "(width, height)" or "(trigger, data)" that are argument lists
-    rather than type declarations.
+    Accepts the FIRST parenthesized group whose first comma-separated part is a
+    type annotation (see _as_annotation): '(int, read-only)', '(Color)',
+    '(tuple[float, float, float])', '(frozenset of Key, read-only)'. Skips groups
+    like '(width, height)' or '(trigger, data)' that are argument lists.
     """
     if not doc:
         return "Any"
-    for m in re.finditer(r"\(([^()]+)\)", doc):
-        text = m.group(1).strip()
-        first = text.split(",")[0].strip()
-        lower = first.lower()
-        if lower in _TYPE_MAPPING:
-            return _TYPE_MAPPING[lower]
-        # Class-like name (starts with capital): accept
-        if re.match(r"^[A-Z][A-Za-z0-9_]*$", first):
-            return first
-        # Union-like text "int | None" etc.
-        if "|" in first and all(
-            tok.strip().lower() in _TYPE_MAPPING or re.match(r"^[A-Z]", tok.strip())
-            for tok in first.split("|")
-        ):
-            return first
+    # Balanced groups, so '(tuple[int, int], read-only)' is one group.
+    depth, start = 0, None
+    for i, c in enumerate(doc):
+        if c == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                first = _split_top(doc[start:i])[0]
+                t = _as_annotation(first)
+                if t:
+                    return t
     return "Any"
 
 
@@ -292,9 +447,9 @@ def emit_property(name, doc):
 _OBJECT_ATTRS = set(dir(object))
 
 
-def iter_class_members(cls):
+def iter_class_members(cls, keep=()):
     """Yield (name, attr) from cls __dict__ plus inherited members, skipping dunders
-    except __init__, and skipping plain object inheritance."""
+    except __init__ and those in `keep`, and skipping plain object inheritance."""
     seen = set()
     # Walk mro excluding object
     for klass in cls.__mro__:
@@ -303,7 +458,7 @@ def iter_class_members(cls):
         for name, attr in klass.__dict__.items():
             if name in seen:
                 continue
-            if name.startswith("__") and name != "__init__":
+            if name.startswith("__") and name != "__init__" and name not in keep:
                 continue
             seen.add(name)
             yield name, attr
@@ -314,6 +469,11 @@ def emit_class(name, cls):
     bases = []
     if is_enum_like(cls):
         bases.append("IntEnum")
+    else:
+        # mcrfpy base classes (Frame -> Drawable), so a Frame is accepted where a
+        # Drawable is expected.
+        bases += [b.__name__ for b in cls.__bases__
+                  if getattr(b, "__module__", "") == "mcrfpy" and b is not type(mcrfpy)]
 
     header = f'class {name}({", ".join(bases)}):' if bases else f'class {name}:'
     doc = cls.__doc__ or ""
@@ -321,31 +481,43 @@ def emit_class(name, cls):
     body_lines = [f'"""{escape_docstring(summary)}"""']
 
     if is_enum_like(cls):
+        # `A = 0`, not `A: int`: an annotated name in an enum body is not a member, so
+        # Key.A would type as int and not be accepted where a Key is expected.
         for m_name, m_val in enum_members(cls):
-            body_lines.append(f"{m_name}: int")
+            body_lines.append(f"{m_name} = {m_val}")
         # Enums rarely have other members we need to expose in stubs
         return header + "\n" + indent("\n".join(body_lines))
 
     # Regular class: emit __init__, methods, properties
     methods = []
     properties = []
+    protocol = set()
     seen_names = set()
 
     def add_from(klass):
-        for attr_name, attr in iter_class_members(klass):
+        for attr_name, attr in iter_class_members(klass, keep=_PROTOCOL_DUNDERS):
             if attr_name == "__init__" or attr_name in seen_names:
                 continue
-            if is_property_descriptor(attr):
+            if attr_name in _PROTOCOL_DUNDERS:
+                protocol.add(attr_name)
+                seen_names.add(attr_name)
+            elif is_property_descriptor(attr):
                 pdoc = attr.__doc__ if not isinstance(attr, property) else (attr.fget.__doc__ if attr.fget else "")
                 properties.append((attr_name, pdoc or ""))
                 seen_names.add(attr_name)
-            elif callable(attr):
+            elif isinstance(attr, (staticmethod, classmethod)) or callable(attr):
                 if attr_name in _OBJECT_ATTRS:
                     continue
-                mdoc = attr.__doc__ or ""
-                is_static = isinstance(attr, (types.BuiltinFunctionType,
-                                              types.BuiltinMethodType)) and not hasattr(attr, "__self__")
-                methods.append((attr_name, mdoc, is_static))
+                kind = "method"
+                if isinstance(attr, (classmethod, types.ClassMethodDescriptorType)):
+                    kind = "class"
+                elif isinstance(attr, staticmethod) or (
+                        isinstance(attr, (types.BuiltinFunctionType, types.BuiltinMethodType))
+                        and not hasattr(attr, "__self__")):
+                    kind = "static"
+                mdoc = (attr.__func__.__doc__ if isinstance(attr, (staticmethod, classmethod))
+                        else attr.__doc__) or ""
+                methods.append((attr_name, mdoc, kind))
                 seen_names.add(attr_name)
 
     add_from(cls)
@@ -355,27 +527,74 @@ def emit_class(name, cls):
     if delegate is not None:
         add_from(delegate)
 
-    # __init__: take signature from class doc when possible
-    init_params, _ = extract_signature(name, doc)
-    if init_params is None:
-        init_body = "def __init__(self, *args, **kwargs) -> None: ..."
-    else:
-        init_body = f"def __init__(self, {init_params}) -> None: ..." if init_params else \
-                    "def __init__(self) -> None: ..."
-    body_lines.append(init_body)
+    # __init__: from the class doc's first line (one @overload per form). A type that
+    # cannot be instantiated (Py_TPFLAGS_DISALLOW_INSTANTIATION) gets none.
+    if not (cls.__flags__ & _DISALLOW_INSTANTIATION):
+        init = emit_function(name, doc, is_method=True, owner=name, is_init=True)
+        init = re.sub(rf"def {name}\(", "def __init__(", init)
+        init = re.sub(r"(def __init__\(.*\)) -> [^:]+:", r"\1 -> None:", init)
+        # the class summary is already the class docstring
+        init = re.sub(r':\n    """.*"""\n    \.\.\.', ": ...", init)
+        if FALLBACKS and FALLBACKS[-1] == f"{name}.{name}":
+            FALLBACKS[-1] = f"{name}.__init__"
+        body_lines.append(init)
 
     for pname, pdoc in sorted(properties):
         body_lines.append(emit_property(pname, pdoc))
 
-    for mname, mdoc, is_static in sorted(methods):
-        # Skip dunders we don't have a good signature for
+    body_lines.extend(emit_protocol(name, cls, protocol))
+
+    for mname, mdoc, kind in sorted(methods):
         if mname.startswith("__") and mname != "__init__":
             continue
-        body_lines.append(emit_function(mname, mdoc, is_method=True, is_static=is_static))
+        body_lines.append(emit_function(mname, mdoc, is_method=True, is_static=kind == "static",
+                                        is_class=kind == "class", owner=name))
 
     if len(body_lines) == 1:
         body_lines.append("...")
     return header + "\n" + indent("\n".join(body_lines))
+
+
+_DISALLOW_INSTANTIATION = 1 << 7  # Py_TPFLAGS_DISALLOW_INSTANTIATION
+
+# Slot methods emitted from the class docstring's subscript line
+# ('name[key: K] -> V: ...'); without one, key and value are Any.
+_PROTOCOL_DUNDERS = ("__getitem__", "__setitem__", "__delitem__", "__len__", "__iter__",
+                     "__next__", "__contains__", "__enter__", "__exit__")
+_SUBSCRIPT_RE = re.compile(r"^\s*\w+\[(?P<key>[^\]]*(?:\[[^\]]*\][^\]]*)*)\]\s*->\s*(?P<ret>.+?)\s*(?::\s|:$|$)")
+
+
+def emit_protocol(name, cls, protocol):
+    """Container / iterator / context-manager slots of `cls`, typed from its docstring."""
+    key, value = "key: Any", "Any"
+    for line in (cls.__doc__ or "").splitlines():
+        m = _SUBSCRIPT_RE.match(line)
+        if m:
+            k = m.group("key").strip()
+            key = k if ":" in k else f"{k or 'key'}: Any"
+            value = _sanitize_return(m.group("ret"))
+            break
+    out = []
+    if "__getitem__" in protocol:
+        out.append(f"def __getitem__(self, {key}) -> {value}: ...")
+    if "__setitem__" in protocol:
+        out.append(f"def __setitem__(self, {key}, value: {value}) -> None: ...")
+    if "__delitem__" in protocol:
+        out.append(f"def __delitem__(self, {key}) -> None: ...")
+    if "__len__" in protocol:
+        out.append("def __len__(self) -> int: ...")
+    if "__contains__" in protocol:
+        out.append("def __contains__(self, item: object) -> bool: ...")
+    if "__next__" in protocol:
+        out.append(f"def __iter__(self) -> {name}: ...")
+        out.append("def __next__(self) -> Any: ...")
+    elif "__iter__" in protocol:
+        out.append(f"def __iter__(self) -> Iterator[{value}]: ...")
+    if "__enter__" in protocol:
+        out.append(f"def __enter__(self) -> {name}: ...")
+    if "__exit__" in protocol:
+        out.append("def __exit__(self, *exc: Any) -> bool | None: ...")
+    return out
 
 
 # ---------- delegation discovery ----------
@@ -451,7 +670,7 @@ Do not edit by hand -- regenerate after API changes:
 """
 
 from enum import IntEnum
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, overload
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union, overload
 '''
 
 
@@ -493,8 +712,47 @@ def classify_module():
     return classes, functions, constants, submodules, dynamic
 
 
+def internal_types(exported):
+    """Every type the engine readied under the mcrfpy module but did not export
+    (GridPoint, VoxelPoint, UICollection, ...): the API returns them, so the stub
+    must declare them. Found by walking object's subclass tree, so a new internal
+    type is picked up without being listed anywhere."""
+    found, seen = {}, set()
+    exported_ids = {id(c) for c in exported.values()}
+    stack = [object]
+    while stack:
+        for sub in type.__subclasses__(stack.pop()):
+            if sub in seen:
+                continue
+            seen.add(sub)
+            stack.append(sub)
+            if (getattr(sub, "__module__", "") == "mcrfpy" and id(sub) not in exported_ids
+                    and sub is not type(mcrfpy) and sub.__name__ not in exported):
+                found[sub.__name__] = sub
+    return found
+
+
+def check_complete(text, classes, internal, functions, submodules, dynamic):
+    """Fail the run if any public name of mcrfpy has no declaration in the stub (#611)."""
+    tree = ast.parse(text)
+    declared = set()
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            declared.add(node.name)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            declared.add(node.target.id)
+        elif isinstance(node, ast.Assign):
+            declared.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    wanted = set(classes) | set(internal) | set(functions) | set(submodules) | set(dynamic)
+    missing = sorted(wanted - declared)
+    if missing:
+        print("ERROR: names of mcrfpy with no declaration in the stub: " + ", ".join(missing))
+        sys.exit(1)
+
+
 def main():
     classes, functions, constants, submodules, dynamic = classify_module()
+    internal = internal_types(classes)
 
     out_lines = [HEADER]
 
@@ -508,8 +766,20 @@ def main():
         out_lines.append("")
 
     out_lines.append("# --- Classes ------------------------------------------------------------")
+    aliases = []
     for n in sorted(other_names):
+        real = classes[n].__name__
+        if real != n and classes.get(real) is classes[n]:
+            aliases.append(f"{n} = {real}")  # the same type object (Grid is GridView, #361)
+            continue
         out_lines.append(emit_class(n, classes[n]))
+        out_lines.append("")
+    out_lines.extend(aliases)
+    out_lines.append("")
+
+    out_lines.append("# --- Internal types: returned by the API, not constructed ---------------")
+    for n in sorted(internal):
+        out_lines.append(emit_class(n, internal[n]))
         out_lines.append("")
 
     out_lines.append("# --- Submodules ---------------------------------------------------------")
@@ -538,6 +808,7 @@ def main():
         out_lines.append(f"{n}: {t}{note}")
 
     out_text = "\n".join(out_lines).rstrip() + "\n"
+    check_complete(out_text, classes, internal, functions, submodules, dynamic)
 
     stubs_dir = Path("stubs")
     stubs_dir.mkdir(exist_ok=True)
@@ -547,7 +818,13 @@ def main():
     print(f"Wrote stubs/mcrfpy.pyi ({len(out_text)} bytes, "
           f"{len(classes)} classes, {len(functions)} functions, "
           f"{len(constants)} constants, {len(dynamic)} dynamic attributes, "
-          f"{len(submodules)} submodules)")
+          f"{len(submodules)} submodules, {len(internal)} internal types)")
+    print(f"{len(UNTYPED)} members have a parameter or return type the docstring does not declare")
+    if FALLBACKS:
+        print(f"{len(FALLBACKS)} members have no parseable signature in their docstring and "
+              f"are stubbed as (*args, **kwargs) -> Any:")
+        for f in FALLBACKS:
+            print("  " + f)
 
 
 if __name__ == "__main__":

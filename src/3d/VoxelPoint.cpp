@@ -219,16 +219,16 @@ PyObject* VoxelPoint::repr(PyVoxelPointObject* self)
 
 PyGetSetDef VoxelPoint::getsetters[] = {
     {"walkable", (getter)VoxelPoint::get_bool_member, (setter)VoxelPoint::set_bool_member,
-     "Whether entities can walk through this cell.", (void*)VOXEL_WALKABLE},
+     "Whether entities can walk through this cell (bool).", (void*)VOXEL_WALKABLE},
     {"transparent", (getter)VoxelPoint::get_bool_member, (setter)VoxelPoint::set_bool_member,
-     "Whether FOV can see through this cell.", (void*)VOXEL_TRANSPARENT},
+     "Whether FOV can see through this cell (bool).", (void*)VOXEL_TRANSPARENT},
     {"height", (getter)VoxelPoint::get_float_member, (setter)VoxelPoint::set_float_member,
-     "World-space Y coordinate from terrain.", (void*)VOXEL_HEIGHT},
+     "World-space Y coordinate from terrain (float).", (void*)VOXEL_HEIGHT},
     {"cost", (getter)VoxelPoint::get_float_member, (setter)VoxelPoint::set_float_member,
-     "Movement cost multiplier (1.0 = normal).", (void*)VOXEL_COST},
+     "Movement cost multiplier (float). 1.0 = normal.", (void*)VOXEL_COST},
     {"grid_pos", (getter)VoxelPoint::get_grid_pos, NULL,
-     "Grid coordinates as (x, z) tuple (read-only).", NULL},
+     "Grid coordinates (tuple[int, int], read-only) as (x, z).", NULL},
     {"entities", (getter)VoxelPoint::get_entities, NULL,
-     "List of Entity3D objects at this cell (read-only).", NULL},
+     "Entity3D objects at this cell (list[Entity3D], read-only).", NULL},
     {NULL}  // Sentinel
 };

@@ -545,6 +545,8 @@ public:
         return true;
     }
     Vector2u getSize() const { return size_; }
+    // No GL in a headless build: there is never a GL texture name behind this.
+    unsigned int getNativeHandle() const { return 0; }
     void setSmooth(bool smooth) {}
     bool isSmooth() const { return false; }
     void setRepeated(bool repeated) {}
@@ -665,6 +667,8 @@ public:
     const View& getDefaultView() const { return defaultView_; }
 
     IntRect getViewport(const View& view) const { return IntRect(0, 0, size_.x, size_.y); }
+    // No GL context exists in a headless build, so none can be made current.
+    bool setActive(bool active = true) { return false; }
 
     Vector2f mapPixelToCoords(const Vector2i& point) const { return Vector2f(static_cast<float>(point.x), static_cast<float>(point.y)); }
     Vector2f mapPixelToCoords(const Vector2i& point, const View& view) const { return Vector2f(static_cast<float>(point.x), static_cast<float>(point.y)); }
