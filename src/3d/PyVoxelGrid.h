@@ -47,6 +47,10 @@ public:
     static int set_offset(PyVoxelGridObject* self, PyObject* value, void* closure);
     static PyObject* get_rotation(PyVoxelGridObject* self, void* closure);
     static int set_rotation(PyVoxelGridObject* self, PyObject* value, void* closure);
+    static PyObject* get_pitch(PyVoxelGridObject* self, void* closure);
+    static int set_pitch(PyVoxelGridObject* self, PyObject* value, void* closure);
+    static PyObject* get_roll(PyVoxelGridObject* self, void* closure);
+    static int set_roll(PyVoxelGridObject* self, PyObject* value, void* closure);
 
     // Properties - mesh generation (Milestone 13)
     static PyObject* get_greedy_meshing(PyVoxelGridObject* self, void* closure);
@@ -132,13 +136,18 @@ inline PyTypeObject PyVoxelGridType = {
         "where 0 is always air.\n\n"
         "Args:\n"
         "    size: (width, height, depth) dimensions. Immutable after creation.\n"
-        "    cell_size: World units per voxel. Default 1.0.\n\n"
+        "    cell_size: World units per voxel. Default 1.0.\n"
+        "    pitch: Initial nose-up tilt in degrees. Default 0.\n"
+        "    roll: Initial right-side-down tilt in degrees. Default 0.\n\n"
         "Properties:\n"
         "    size (tuple, read-only): Grid dimensions as (width, height, depth)\n"
         "    width, height, depth (int, read-only): Individual dimensions\n"
         "    cell_size (float, read-only): World units per voxel\n"
         "    offset (tuple): World-space position (x, y, z)\n"
-        "    rotation (float): Y-axis rotation in degrees\n"
+        "    rotation (float): Yaw about the Y axis in degrees (0 faces +Z, positive turns toward +X)\n"
+        "    pitch (float): Nose (+Z) up tilt in degrees, about the grid's own X axis\n"
+        "    roll (float): Right-side-down tilt in degrees, about the grid's own Z axis\n"
+        "    (rotation is about the offset origin: T(offset) * Ry(yaw) * Rx(-pitch) * Rz(roll))\n"
         "    material_count (int, read-only): Number of defined materials\n\n"
         "Example:\n"
         "    voxels = mcrfpy.VoxelGrid(size=(16, 8, 16), cell_size=1.0)\n"

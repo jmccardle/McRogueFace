@@ -2,6 +2,7 @@
 // Part of McRogueFace 3D Extension - Milestone 9
 
 #include "PyVoxelGrid.h"
+#include <cmath>
 #include "PyWrap.h"
 #include "../McRFPy_API.h"
 #include "../PyColor.h"
@@ -36,13 +37,19 @@ PyObject* PyVoxelGrid::pynew(PyTypeObject* type, PyObject* args, PyObject* kwds)
 }
 
 int PyVoxelGrid::init(PyVoxelGridObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"size", "cell_size", nullptr};
+    static const char* kwlist[] = {"size", "cell_size", "pitch", "roll", nullptr};
 
     PyObject* size_obj = nullptr;
     float cell_size = 1.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|f", const_cast<char**>(kwlist),
-                                      &size_obj, &cell_size)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|fff", const_cast<char**>(kwlist),
+                                      &size_obj, &cell_size, &pitch, &roll)) {
+        return -1;
+    }
+    if (!std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "pitch and roll must be finite");
         return -1;
     }
 
@@ -92,6 +99,8 @@ int PyVoxelGrid::init(PyVoxelGridObject* self, PyObject* args, PyObject* kwds) {
     // Create the VoxelGrid
     try {
         self->data = std::make_shared<mcrf::VoxelGrid>(width, height, depth, cell_size);
+        self->data->setPitch(pitch);
+        self->data->setRoll(roll);
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return -1;
@@ -232,6 +241,44 @@ PyObject* PyVoxelGrid::get_rotation(PyVoxelGridObject* self, void* closure) {
         return nullptr;
     }
     return PyFloat_FromDouble(self->data->getRotation());
+}
+
+PyObject* PyVoxelGrid::get_pitch(PyVoxelGridObject* self, void* closure) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
+        return nullptr;
+    }
+    return PyFloat_FromDouble(self->data->getPitch());
+}
+
+int PyVoxelGrid::set_pitch(PyVoxelGridObject* self, PyObject* value, void* closure) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
+        return -1;
+    }
+    float v;
+    if (!mcrf::to_float(value, v, "pitch")) return -1;
+    self->data->setPitch(v);
+    return 0;
+}
+
+PyObject* PyVoxelGrid::get_roll(PyVoxelGridObject* self, void* closure) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
+        return nullptr;
+    }
+    return PyFloat_FromDouble(self->data->getRoll());
+}
+
+int PyVoxelGrid::set_roll(PyVoxelGridObject* self, PyObject* value, void* closure) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
+        return -1;
+    }
+    float v;
+    if (!mcrf::to_float(value, v, "roll")) return -1;
+    self->data->setRoll(v);
+    return 0;
 }
 
 int PyVoxelGrid::set_rotation(PyVoxelGridObject* self, PyObject* value, void* closure) {
@@ -1287,7 +1334,11 @@ PyGetSetDef PyVoxelGrid::getsetters[] = {
     {"offset", (getter)get_offset, (setter)set_offset,
      "World-space position (x, y, z) of the grid origin.", nullptr},
     {"rotation", (getter)get_rotation, (setter)set_rotation,
-     "Y-axis rotation in degrees.", nullptr},
+     "Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X), about the offset origin.", nullptr},
+    {"pitch", (getter)get_pitch, (setter)set_pitch,
+     "Pitch in degrees, about the grid's own X axis: positive raises the +Z end. Applied after roll, before yaw.", nullptr},
+    {"roll", (getter)get_roll, (setter)set_roll,
+     "Roll in degrees, about the grid's own Z axis: positive lowers the right (-X) side, seen from behind. Applied first.", nullptr},
     {"greedy_meshing", (getter)get_greedy_meshing, (setter)set_greedy_meshing,
      "Enable greedy meshing optimization (reduces vertex count for uniform regions).", nullptr},
     {"visible", (getter)get_visible, (setter)set_visible,

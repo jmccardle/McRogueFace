@@ -97,9 +97,9 @@ void VoxelGrid::fill(uint8_t material) {
 // =============================================================================
 
 mat4 VoxelGrid::getModelMatrix() const {
-    // Apply translation first, then rotation around Y axis
+    // T(offset) * Ry(yaw) * Rx(-pitch) * Rz(roll): the grid rotates about its offset origin
     mat4 translation = mat4::translate(offset_);
-    mat4 rotation = mat4::rotateY(rotation_ * DEG_TO_RAD);
+    mat4 rotation = mat4::fromYawPitchRoll(rotation_ * DEG_TO_RAD, pitch_ * DEG_TO_RAD, roll_ * DEG_TO_RAD);
     return translation * rotation;
 }
 

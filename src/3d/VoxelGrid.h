@@ -58,7 +58,9 @@ private:
 
     // Transform
     vec3 offset_;
-    float rotation_ = 0.0f;  // Y-axis only, degrees
+    float rotation_ = 0.0f;  // yaw, degrees
+    float pitch_ = 0.0f;     // degrees, positive = nose (+Z) up
+    float roll_ = 0.0f;      // degrees, positive = right (-X) side down
 
     // Mesh caching (Milestones 10, 13)
     mutable bool meshDirty_ = true;
@@ -137,6 +139,10 @@ public:
     vec3 getOffset() const { return offset_; }
     void setRotation(float degrees) { rotation_ = degrees; }
     float getRotation() const { return rotation_; }
+    void setPitch(float degrees) { pitch_ = degrees; }
+    float getPitch() const { return pitch_; }
+    void setRoll(float degrees) { roll_ = degrees; }
+    float getRoll() const { return roll_; }
     mat4 getModelMatrix() const;
 
     // Statistics

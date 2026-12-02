@@ -2,6 +2,7 @@
 
 #include "Model3D.h"
 #include "PyWrap.h"
+#include "PyColor.h"
 #include "Shader3D.h"
 #include "cgltf.h"
 #include "../platform/GLContext.h"
@@ -406,7 +407,7 @@ int Model3D::getTriangleCount() const
 // =============================================================================
 
 void Model3D::render(unsigned int shader, const mat4& model,
-                     const mat4& view, const mat4& projection)
+                     const mat4& view, const mat4& projection, const vec4* tint)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -420,6 +421,17 @@ void Model3D::render(unsigned int shader, const mat4& model,
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
     if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+
+    // Per-draw tint (#609): the shader multiplies u_tint in only while u_tint_on is 1, so every
+    // other draw path (which never sets it) is untouched; switch it back off before returning.
+    int tintOnLoc = glGetUniformLocation(shader, "u_tint_on");
+    int tintLoc = glGetUniformLocation(shader, "u_tint");
+    if (tint && tintOnLoc >= 0 && tintLoc >= 0) {
+        glUniform1f(tintOnLoc, 1.0f);
+        glUniform4f(tintLoc, tint->x, tint->y, tint->z, tint->w);
+    } else if (tintOnLoc >= 0) {
+        glUniform1f(tintOnLoc, 0.0f);
+    }
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
@@ -465,6 +477,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
 
@@ -472,7 +485,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
 // Procedural Primitives
 // =============================================================================
 
-std::shared_ptr<Model3D> Model3D::cube(float size)
+std::shared_ptr<Model3D> Model3D::cube(float size, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "cube";
@@ -487,7 +500,7 @@ std::shared_ptr<Model3D> Model3D::cube(float size)
     auto addFace = [&](vec3 p0, vec3 p1, vec3 p2, vec3 p3, vec3 normal) {
         MeshVertex v;
         v.normal = normal;
-        v.color = vec4(1, 1, 1, 1);
+        v.color = color;
 
         v.position = p0; v.texcoord = vec2(0, 0); vertices.push_back(v);
         v.position = p1; v.texcoord = vec2(1, 0); vertices.push_back(v);
@@ -528,7 +541,7 @@ std::shared_ptr<Model3D> Model3D::cube(float size)
     return model;
 }
 
-std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
+std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "plane";
@@ -558,7 +571,7 @@ std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
             );
             v.texcoord = vec2(u, w);
             v.normal = vec3(0, 1, 0);
-            v.color = vec4(1, 1, 1, 1);
+            v.color = color;
 
             vertices.push_back(v);
         }
@@ -590,7 +603,7 @@ std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments)
     return model;
 }
 
-std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings)
+std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings, const vec4& color)
 {
     auto model = std::make_shared<Model3D>();
     model->name_ = "sphere";
@@ -618,7 +631,7 @@ std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings)
             );
             vert.position = vert.normal * radius;
             vert.texcoord = vec2(u, v);
-            vert.color = vec4(1, 1, 1, 1);
+            vert.color = color;
 
             vertices.push_back(vert);
         }
@@ -1278,53 +1291,73 @@ PyObject* Model3D::repr(PyObject* self)
     return PyUnicode_FromString(buf);
 }
 
+// color= for the procedural primitives: None (or absent) = white vertex colour.
+static bool primitive_color(PyObject* color_obj, vec4& out)
+{
+    out = vec4(1, 1, 1, 1);
+    if (!color_obj || color_obj == Py_None) return true;
+    sf::Color c;
+    if (!PyColor::to_color(color_obj, c)) return false;
+    out = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
+    return true;
+}
+
 PyObject* Model3D::py_cube(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"size", NULL};
+    static const char* kwlist[] = {"size", "color", NULL};
     float size = 1.0f;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|f", const_cast<char**>(kwlist), &size)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fO", const_cast<char**>(kwlist), &size, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     // Create new Python object
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::cube(size), type);
+    return pyobject_for(Model3D::cube(size, color), type);
 }
 
 PyObject* Model3D::py_plane(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"width", "depth", "segments", NULL};
+    static const char* kwlist[] = {"width", "depth", "segments", "color", NULL};
     float width = 1.0f;
     float depth = 1.0f;
     int segments = 1;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ffi", const_cast<char**>(kwlist),
-            &width, &depth, &segments)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ffiO", const_cast<char**>(kwlist),
+            &width, &depth, &segments, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::plane(width, depth, segments), type);
+    return pyobject_for(Model3D::plane(width, depth, segments, color), type);
 }
 
 PyObject* Model3D::py_sphere(PyObject* cls, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"radius", "segments", "rings", NULL};
+    static const char* kwlist[] = {"radius", "segments", "rings", "color", NULL};
     float radius = 0.5f;
     int segments = 16;
     int rings = 12;
+    PyObject* color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fii", const_cast<char**>(kwlist),
-            &radius, &segments, &rings)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fiiO", const_cast<char**>(kwlist),
+            &radius, &segments, &rings, &color_obj)) {
         return NULL;
     }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    return pyobject_for(Model3D::sphere(radius, segments, rings), type);
+    return pyobject_for(Model3D::sphere(radius, segments, rings, color), type);
 }
 
 PyObject* Model3D::get_vertex_count(PyObject* self, void* closure)
@@ -1430,11 +1463,11 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "cube(size=1.0) -> Model3D\n\nCreate a unit cube centered at origin."},
+     "cube(size=1.0, color=None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "plane(width=1.0, depth=1.0, segments=1) -> Model3D\n\nCreate a flat plane."},
+     "plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white."},
     {"sphere", (PyCFunction)py_sphere, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "sphere(radius=0.5, segments=16, rings=12) -> Model3D\n\nCreate a UV sphere."},
+     "sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white."},
     {NULL}
 };
 
