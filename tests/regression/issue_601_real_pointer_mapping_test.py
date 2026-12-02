@@ -77,6 +77,11 @@ def run(label, res, window_px, want):
         deadline = time.monotonic() + DETECTOR_TIMEOUT
         wid = None
         while time.monotonic() < deadline and wid is None:
+            if proc.poll() is not None:   # it died before its window could be found: say why
+                out, err = proc.communicate()
+                check(False, "%s: child ran (rc=%d)" % (label, proc.returncode),
+                      "\n--- stdout:\n" + out[-600:] + "\n--- stderr:\n" + err[-900:])
+                return
             r = xdo("search", "--name", "McRogueFace")  # SFML sets no _NET_WM_PID
             ids = r.stdout.split()
             if ids:
