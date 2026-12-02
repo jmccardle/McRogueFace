@@ -192,10 +192,12 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         window->setFramerateLimit(60);
         render_target = window.get();
 
-        // Initialize OpenGL function pointers via GLAD for 3D rendering
+        // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
+        // 2D does not need it. 3D does, and fails loudly at its first use if GL is still
+        // unavailable then (ensureGL(), #585). Headless does this on first need instead,
+        // because its context only exists once a frame is drawn (#451).
         if (!mcrf::gl::initGL()) {
-            // Non-fatal: 3D features will be unavailable but 2D still works
-            fprintf(stderr, "Warning: OpenGL initialization failed. 3D features disabled.\n");
+            fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
 
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -443,6 +445,33 @@ sf::RenderTarget & GameEngine::getRenderTarget() {
         render_target->setView(gameView);
     }
     return *render_target;
+}
+
+bool GameEngine::ensureGL() {
+    if (mcrf::gl::isGLReady()) return true;
+    // GLAD needs a current context: the render target's (headless: created here, #451).
+    getRenderTarget().setActive(true);
+    return mcrf::gl::initGL();
+}
+
+bool GameEngine::requireGLPy(const char* what) {
+    if (mcrf::gl::isGLReady()) return true;
+    GameEngine* g = McRFPy_API::game;
+    if (!g) {
+        PyErr_Format(PyExc_RuntimeError, "%s needs OpenGL, and there is no engine to provide it", what);
+        return false;
+    }
+    if (!mcrf::require_display_py(what)) return false;
+    try {
+        if (g->ensureGL()) return true;
+    } catch (const mcrf::NoDisplayError& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return false;
+    }
+    PyErr_Format(PyExc_RuntimeError,
+        "%s needs OpenGL, and it could not be initialised (GLAD failed to load the GL "
+        "functions), so 3D is unavailable", what);
+    return false;
 }
 
 sf::Vector2u GameEngine::renderSize() const {

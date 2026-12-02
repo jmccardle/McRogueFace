@@ -1,6 +1,7 @@
 // Model3D.cpp - 3D model resource implementation
 
 #include "Model3D.h"
+#include "GameEngine.h"
 #include "PyWrap.h"
 #include "PyColor.h"
 #include "Shader3D.h"
@@ -1233,6 +1234,19 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
 // Python API Implementation
 // =============================================================================
 
+// #585: a model's meshes are uploaded to the GPU when it is built, so building one needs GL
+// (headless: the render context, created on this first need, #451). A build without GL at all
+// (MCRF_HEADLESS) keeps CPU-only models: nothing renders there.
+static bool require_gl_for_model(const char* what)
+{
+#ifdef MCRF_HAS_GL
+    return GameEngine::requireGLPy(what);
+#else
+    (void)what;
+    return true;
+#endif
+}
+
 int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"path", NULL};
@@ -1246,6 +1260,7 @@ int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
     PyModel3DObject* obj = (PyModel3DObject*)self;
 
     if (path && path[0] != '\0') {
+        if (!require_gl_for_model("Model3D(path)")) return -1;
         // Load from file
         obj->data = Model3D::load(path);
         if (!obj->data) {
@@ -1317,6 +1332,7 @@ PyObject* Model3D::py_cube(PyObject* cls, PyObject* args, PyObject* kwds)
     // Create new Python object
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
+    if (!require_gl_for_model("Model3D.cube()")) return NULL;
     return pyobject_for(Model3D::cube(size, color), type);
 }
 
@@ -1337,6 +1353,7 @@ PyObject* Model3D::py_plane(PyObject* cls, PyObject* args, PyObject* kwds)
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
+    if (!require_gl_for_model("Model3D.plane()")) return NULL;
     return pyobject_for(Model3D::plane(width, depth, segments, color), type);
 }
 
@@ -1357,6 +1374,7 @@ PyObject* Model3D::py_sphere(PyObject* cls, PyObject* args, PyObject* kwds)
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
+    if (!require_gl_for_model("Model3D.sphere()")) return NULL;
     return pyobject_for(Model3D::sphere(radius, segments, rings, color), type);
 }
 
@@ -1463,11 +1481,11 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "cube(size=1.0, color=None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white."},
+     "cube(size=1.0, color=None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white."},
+     "plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"sphere", (PyCFunction)py_sphere, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-     "sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white."},
+     "sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {NULL}
 };
 

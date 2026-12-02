@@ -98,37 +98,56 @@ Viewport3D::~Viewport3D() {
 void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
-    // Initialize resources if needed (only on GL-ready backends)
-    if (gl::isGLReady()) {
-        if (fbo_ == 0) {
-            initFBO();
+#ifdef MCRF_HAS_GL
+    // #585: GL is initialised on first need, on the context of the target being drawn
+    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
+    // the viewport fails loudly; it never draws a stand-in.
+    if (!gl::isGLReady()) {
+        target.setActive(true);
+        if (!gl::initGL()) {
+            reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
+                                "(GLAD failed to load the GL functions on the render context)");
+            return;
         }
-        if (!shader_) {
-            initShader();
-        }
-        if (testVBO_ == 0) {
-            initTestGeometry();
-        }
-
-        // Save SFML's GL state before raw GL rendering
-        // This is REQUIRED when mixing SFML 2D and raw OpenGL
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.pushGLStates();
-#endif
     }
 
-    // Render 3D content to FBO
-    render3DContent();
-
-    // Restore SFML's GL state after our GL calls
-    if (gl::isGLReady()) {
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.popGLStates();
+    // Every raw GL call -- the one-time FBO/shader/geometry setup included, which binds
+    // textures, buffers and framebuffers -- runs between push/popGLStates, so SFML's own
+    // state is restored after it.
+#if !defined(MCRF_SDL2)
+    target.pushGLStates();
 #endif
+    if (fbo_ == 0) initFBO();
+    if (!shader_) initShader();
+    if (testVBO_ == 0) initTestGeometry();
+
+    if (fbo_ != 0) render3DContent();
+
+#if !defined(MCRF_SDL2)
+    target.popGLStates();
+    // #583: popGLStates restores the real client-array state but not SFML's cache of it, so
+    // after an untextured draw the cache says "texcoords enabled" while they are disabled,
+    // and every later textured draw (this viewport's blit included) samples one texel.
+    target.resetGLStates();
+#endif
+
+    if (fbo_ == 0 || !blitTexture_) {
+        reportRenderFailure("Viewport3D cannot render: its framebuffer could not be created");
+        return;
     }
 
-    // Blit FBO to screen (using SFML's drawing, so after state restore)
+    // Blit FBO to the target (SFML drawing, so after the state restore)
     blitToScreen(offset, target);
+#endif
+}
+
+void Viewport3D::reportRenderFailure(const char* message) {
+    // Once per viewport: in --continue-after-exceptions mode it would otherwise print every
+    // frame. With exit_on_exception (the default) this fails the run (#569).
+    if (renderFailureReported_) return;
+    renderFailureReported_ = true;
+    PyErr_SetString(PyExc_RuntimeError, message);
+    mcrf::print_callback_error("Viewport3D render");
 }
 
 PyObjectsEnum Viewport3D::derived_type() {
@@ -669,24 +688,30 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 void Viewport3D::initFBO() {
     if (fbo_ != 0) return;  // Already initialized
 
-    fbo_ = gl::createFramebuffer(internalWidth_, internalHeight_,
-                                  &colorTexture_, &depthRenderbuffer_);
-
-    // Create SFML texture wrapper for blitting
-    // Note: We can't directly use the GL texture with SFML, so we'll
-    // read pixels back for now. This is inefficient but works across backends.
-    blitTexture_ = std::make_unique<sf::Texture>();
-    blitTexture_->create(internalWidth_, internalHeight_);
+    // #612: the 3D pass renders straight into the sf::Texture the viewport draws, so the
+    // frame never leaves the GPU (it used to be read back with glReadPixels, flipped on the
+    // CPU and re-uploaded every frame). The FBO does not own the texture.
+    auto texture = std::make_unique<sf::Texture>();
+    if (!texture->create(internalWidth_, internalHeight_)) return;  // render() reports it
+    texture->setSmooth(false);  // nearest-neighbour upscaling: the PS1 look
+#if defined(MCRF_SDL2)
+    // GL rows run bottom-up; SDL2's Sprite flips V for textures marked like a RenderTexture's.
+    // (SFML: the blit flips with a negative-height texture rect instead.)
+    texture->setFlippedY(true);
+#endif
+    fbo_ = gl::createFramebufferForTexture(texture->getNativeHandle(), internalWidth_, internalHeight_,
+                                           &depthRenderbuffer_);
+    if (fbo_ != 0) blitTexture_ = std::move(texture);
 }
 
 void Viewport3D::cleanupFBO() {
-    blitTexture_.reset();
     if (fbo_ != 0) {
-        gl::deleteFramebuffer(fbo_, colorTexture_, depthRenderbuffer_);
+        // colorTexture 0: the colour attachment is blitTexture_'s, released below.
+        gl::deleteFramebuffer(fbo_, 0, depthRenderbuffer_);
         fbo_ = 0;
-        colorTexture_ = 0;
         depthRenderbuffer_ = 0;
     }
+    blitTexture_.reset();
 }
 
 // =============================================================================
@@ -1156,65 +1181,28 @@ void Viewport3D::render3DContent() {
     // Restore 2D state
     gl::restore2DState();
 
-    // Unbind FBO
-    gl::bindDefaultFramebuffer();
-
-    // Restore GL state
+    // Restore GL state, the framebuffer binding included: the target being drawn may be an
+    // FBO (a RenderTexture), so never "unbind" to 0 here (#606).
     gl::popState();
 #endif
 }
 
 void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
-    sf::Vector2f screenPos = position + offset;
-
-    // If GL is not ready, just draw a placeholder rectangle
-    if (!gl::isGLReady() || fbo_ == 0 || !blitTexture_) {
-        sf::RectangleShape placeholder(size_);
-        placeholder.setPosition(screenPos);
-        placeholder.setFillColor(bgColor_);
-        placeholder.setOutlineColor(sf::Color::White);
-        placeholder.setOutlineThickness(1.0f);
-        target.draw(placeholder);
-        return;
-    }
-
-#ifdef MCRF_HAS_GL
-    // Read pixels from FBO and update SFML texture
-    // Note: This is inefficient but portable. Future optimization: use GL texture directly.
-    std::vector<sf::Uint8> pixels(internalWidth_ * internalHeight_ * 4);
-
-    gl::bindFramebuffer(fbo_);
-    glReadPixels(0, 0, internalWidth_, internalHeight_, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    gl::bindDefaultFramebuffer();
-
-    // Flip vertically (OpenGL vs SFML coordinate system)
-    std::vector<sf::Uint8> flipped(pixels.size());
-    for (int y = 0; y < internalHeight_; ++y) {
-        int srcRow = (internalHeight_ - 1 - y) * internalWidth_ * 4;
-        int dstRow = y * internalWidth_ * 4;
-        memcpy(&flipped[dstRow], &pixels[srcRow], internalWidth_ * 4);
-    }
-
-    blitTexture_->update(flipped.data());
-
-    // Draw to screen with nearest-neighbor scaling (PS1 style)
+    // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
+    // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
+    // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
+    // texture, a clip_children/cache_subtree parent's texture) through the target's view and
+    // the states SFML tracks; no raw GL here.
     sf::Sprite sprite(*blitTexture_);
-    sprite.setPosition(screenPos);
-    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
-
-    // Set nearest-neighbor filtering for that crispy PS1 look
-    // Note: SFML 2.x doesn't have per-draw texture filtering, so this
-    // affects the texture globally. In practice this is fine for our use.
-    const_cast<sf::Texture*>(sprite.getTexture())->setSmooth(false);
-
-    target.draw(sprite);
-#else
-    // Non-SDL2 fallback (SFML desktop without GL)
-    sf::RectangleShape placeholder(size_);
-    placeholder.setPosition(screenPos);
-    placeholder.setFillColor(bgColor_);
-    target.draw(placeholder);
+#if !defined(MCRF_SDL2)
+    // GL rows run bottom-up: flip V with a negative-height texture rect.
+    sprite.setTextureRect(sf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
 #endif
+    sprite.setPosition(position + offset);
+    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
+    // UIDrawable opacity, as Sprite and Frame apply it (the readback blit ignored it).
+    sprite.setColor(sf::Color(255, 255, 255, static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f))));
+    target.draw(sprite);
 }
 
 // =============================================================================
