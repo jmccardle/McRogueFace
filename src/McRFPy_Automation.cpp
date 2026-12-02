@@ -197,7 +197,9 @@ void McRFPy_Automation::injectKeyEvent(sf::Event::EventType type, sf::Keyboard::
     }
 
     engine->noteKeyModifiers(event);
-    if (engine->filterDevInput(event)) return;  // #496: same front door as a window event
+    const bool dev = engine->filterDevInput(event);  // #496: same front door as a window event
+    engine->noteGameKey(event, !dev);                // #613
+    if (dev) return;
     engine->processEvent(event);
 }
 

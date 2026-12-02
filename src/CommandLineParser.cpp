@@ -276,6 +276,8 @@ void CommandLineParser::print_help() {
               << "  --screenshot [path] : after the startup script(s) set the scene up, save it as\n"
               << "                       a PNG (default screenshot.png) and exit: 0 if written,\n"
               << "                       1 if not. No frames run; a script's sys.exit() comes first.\n"
+              << "                       With -c/-m: after the command/module; with -i: when the\n"
+              << "                       REPL ends. Give it before -c/-m (they end the options).\n"
               << "  --continue-after-exceptions : don't exit on Python callback exceptions\n"
               << "                       (default: exit on first exception)\n"
               << "\n"

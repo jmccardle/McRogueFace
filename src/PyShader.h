@@ -70,7 +70,7 @@ namespace mcrfpydef {
             "    - float time: Seconds since engine start\n"
             "    - float delta_time: Seconds since last frame\n"
             "    - vec2 resolution: Texture size in pixels\n"
-            "    - vec2 mouse: Mouse position in window coordinates\n"
+            "    - vec2 mouse: pointer position in game coordinates (origin top-left, y down; = mcrfpy.Mouse.pos)\n"
             "\n"
             "Example:\n"
             "    shader = mcrfpy.Shader('''\n"

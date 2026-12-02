@@ -123,9 +123,28 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             } else {
                 Py_DECREF(result_obj);
             }
-            // Continue to interactive mode below
+            // -i: the REPL follows the command, as in python3 -i -c
+            PyRun_InteractiveLoop(stdin, "<stdin>");
+            // #584: --screenshot draws what the session set up (as after -i file)
+            if (config.take_screenshot) {
+                int code = engine->saveStartupScreenshot();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return 0;
         } else {
             int result = PyRun_SimpleString(config.python_command.c_str());
+            // #584: --screenshot draws what the command set up (an uncaught exception has
+            // failed the run first; sys.exit() has already exited)
+            if (result == 0 && config.take_screenshot) {
+                int code = engine->saveStartupScreenshot();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
             McRFPy_API::api_shutdown();
             delete engine;
             return result == 0 ? 0 : 1;  // an uncaught exception exits 1, as python3 -c does (-1 was 255)
@@ -138,6 +157,13 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             "runpy.run_module('" + config.python_module + "', run_name='__main__', alter_sys=True)\n";
 
         int result = PyRun_SimpleString(run_module_code.c_str());
+        // #584: --screenshot draws what the module set up (as for -c)
+        if (result == 0 && config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
         McRFPy_API::api_shutdown();
         delete engine;
         return result == 0 ? 0 : 1;  // as python3 -m does (-1 was 255)
@@ -246,6 +272,13 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         // Interactive Python interpreter (only if explicitly requested with -i)
         // Note: pyconfig.inspect is set at init time based on config.interactive_mode
         PyRun_InteractiveLoop(stdin, "<stdin>");
+        // #584: --screenshot draws what the session set up when it ends (as after -i file)
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
         McRFPy_API::api_shutdown();
         delete engine;
         return 0;
