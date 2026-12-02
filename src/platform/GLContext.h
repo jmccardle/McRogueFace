@@ -28,6 +28,12 @@ bool isGLReady();
 // depthRB is optional - pass nullptr if depth buffer not needed
 unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, unsigned int* depthRB = nullptr);
 
+// Create a framebuffer that renders into an existing colour texture (not owned: the
+// framebuffer never deletes it), with an optional depth renderbuffer. Returns 0 on failure.
+// The caller's framebuffer and renderbuffer bindings are restored. Used by Viewport3D to
+// render straight into the sf::Texture it draws, with no CPU readback (#612).
+unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int height, unsigned int* depthRB = nullptr);
+
 // Bind a framebuffer for rendering
 void bindFramebuffer(unsigned int fbo);
 

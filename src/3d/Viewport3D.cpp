@@ -707,24 +707,30 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 void Viewport3D::initFBO() {
     if (fbo_ != 0) return;  // Already initialized
 
-    fbo_ = gl::createFramebuffer(internalWidth_, internalHeight_,
-                                  &colorTexture_, &depthRenderbuffer_);
-
-    // Create SFML texture wrapper for blitting
-    // Note: We can't directly use the GL texture with SFML, so we'll
-    // read pixels back for now. This is inefficient but works across backends.
-    blitTexture_ = std::make_unique<sf::Texture>();
-    blitTexture_->create(internalWidth_, internalHeight_);
+    // #612: the 3D pass renders straight into the sf::Texture the viewport draws, so the
+    // frame never leaves the GPU (it used to be read back with glReadPixels, flipped on the
+    // CPU and re-uploaded every frame). The FBO does not own the texture.
+    auto texture = std::make_unique<sf::Texture>();
+    if (!texture->create(internalWidth_, internalHeight_)) return;  // render() reports it
+    texture->setSmooth(false);  // nearest-neighbour upscaling: the PS1 look
+#if defined(MCRF_SDL2)
+    // GL rows run bottom-up; SDL2's Sprite flips V for textures marked like a RenderTexture's.
+    // (SFML: the blit flips with a negative-height texture rect instead.)
+    texture->setFlippedY(true);
+#endif
+    fbo_ = gl::createFramebufferForTexture(texture->getNativeHandle(), internalWidth_, internalHeight_,
+                                           &depthRenderbuffer_);
+    if (fbo_ != 0) blitTexture_ = std::move(texture);
 }
 
 void Viewport3D::cleanupFBO() {
-    blitTexture_.reset();
     if (fbo_ != 0) {
-        gl::deleteFramebuffer(fbo_, colorTexture_, depthRenderbuffer_);
+        // colorTexture 0: the colour attachment is blitTexture_'s, released below.
+        gl::deleteFramebuffer(fbo_, 0, depthRenderbuffer_);
         fbo_ = 0;
-        colorTexture_ = 0;
         depthRenderbuffer_ = 0;
     }
+    blitTexture_.reset();
 }
 
 // =============================================================================
@@ -1235,44 +1241,21 @@ void Viewport3D::render3DContent() {
 }
 
 void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
-#ifdef MCRF_HAS_GL
-    sf::Vector2f screenPos = position + offset;
-
-    // Read pixels from FBO and update SFML texture
-    // Note: This is inefficient but portable. Future optimization: use GL texture directly.
-    std::vector<sf::Uint8> pixels(internalWidth_ * internalHeight_ * 4);
-
-    // #606: rebind the framebuffer that was bound, not 0. When the target is a RenderTexture
-    // (a screenshot, #568; a clip_children/cache_subtree parent) binding 0 sent this blit,
-    // and everything drawn after it, to the window instead of the target: SFML does not
-    // rebind a target it believes is still active.
-    const unsigned int targetFBO = gl::boundFramebuffer();
-    gl::bindFramebuffer(fbo_);
-    glReadPixels(0, 0, internalWidth_, internalHeight_, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    gl::bindFramebuffer(targetFBO);
-
-    // Flip vertically (OpenGL vs SFML coordinate system)
-    std::vector<sf::Uint8> flipped(pixels.size());
-    for (int y = 0; y < internalHeight_; ++y) {
-        int srcRow = (internalHeight_ - 1 - y) * internalWidth_ * 4;
-        int dstRow = y * internalWidth_ * 4;
-        memcpy(&flipped[dstRow], &pixels[srcRow], internalWidth_ * 4);
-    }
-
-    blitTexture_->update(flipped.data());
-
-    // Draw to screen with nearest-neighbor scaling (PS1 style)
+    // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
+    // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
+    // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
+    // texture, a clip_children/cache_subtree parent's texture) through the target's view and
+    // the states SFML tracks; no raw GL here.
     sf::Sprite sprite(*blitTexture_);
-    sprite.setPosition(screenPos);
-    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
-
-    // Set nearest-neighbor filtering for that crispy PS1 look
-    // Note: SFML 2.x doesn't have per-draw texture filtering, so this
-    // affects the texture globally. In practice this is fine for our use.
-    const_cast<sf::Texture*>(sprite.getTexture())->setSmooth(false);
-
-    target.draw(sprite);
+#if !defined(MCRF_SDL2)
+    // GL rows run bottom-up: flip V with a negative-height texture rect.
+    sprite.setTextureRect(sf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
 #endif
+    sprite.setPosition(position + offset);
+    sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
+    // UIDrawable opacity, as Sprite and Frame apply it (the readback blit ignored it).
+    sprite.setColor(sf::Color(255, 255, 255, static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f))));
+    target.draw(sprite);
 }
 
 // =============================================================================

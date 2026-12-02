@@ -22,6 +22,11 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     return 0;
 }
 
+unsigned int createFramebufferForTexture(unsigned int, int, int, unsigned int* depthRB) {
+    if (depthRB) *depthRB = 0;
+    return 0;
+}
+
 void bindFramebuffer(unsigned int fbo) {}
 void bindDefaultFramebuffer() {}
 unsigned int boundFramebuffer() { return 0; }

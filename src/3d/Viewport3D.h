@@ -324,9 +324,8 @@ private:
     int internalWidth_ = 320;
     int internalHeight_ = 240;
 
-    // FBO for render-to-texture
+    // FBO for render-to-texture; its colour attachment is blitTexture_ (#612)
     unsigned int fbo_ = 0;
-    unsigned int colorTexture_ = 0;
     unsigned int depthRenderbuffer_ = 0;
 
     // Camera
@@ -389,7 +388,7 @@ private:
     unsigned int testVBO_ = 0;
     unsigned int testVertexCount_ = 0;
 
-    // SFML texture for blitting (wraps GL texture)
+    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
     std::unique_ptr<sf::Texture> blitTexture_;
 
     // Initialize/cleanup FBO
