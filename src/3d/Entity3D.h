@@ -107,6 +107,10 @@ public:
     bool isVisible() const { return visible_; }
     void setVisible(bool v) { visible_ = v; }
 
+    // #654: drawn at full brightness (no directional light term), model or placeholder cube
+    bool isUnlit() const { return unlit_; }
+    void setUnlit(bool u) { unlit_ = u; }
+
     // Name (for find() lookup)
     const std::string& getName() const { return name_; }
     void setName(const std::string& n) { name_ = n; }
@@ -291,6 +295,8 @@ public:
     static int set_visible(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_color(PyEntity3DObject* self, void* closure);
     static int set_color(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_unlit(PyEntity3DObject* self, void* closure);
+    static int set_unlit(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_viewport(PyEntity3DObject* self, void* closure);
     static PyObject* get_model(PyEntity3DObject* self, void* closure);
     static int set_model(PyEntity3DObject* self, PyObject* value, void* closure);
@@ -366,6 +372,7 @@ private:
     // Appearance
     std::string name_;  // For find() lookup
     bool visible_ = true;
+    bool unlit_ = false;  // #654
     sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
     std::shared_ptr<Model3D> model_;  // 3D model (null = placeholder cube)
@@ -452,7 +459,7 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
@@ -463,7 +470,8 @@ inline PyTypeObject PyEntity3DType = {
                         "    visible (bool): Visibility state. Default: True\n"
                         "    color (Color): Multiplies the model's vertex colours (white = unchanged); the placeholder cube's colour. Default: white\n"
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
-                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
+                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n"
+                        "    unlit (bool): Draw at full brightness, ignoring the light direction. Default: False\n\n"
                         "Attributes:\n"
                         "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
@@ -474,6 +482,7 @@ inline PyTypeObject PyEntity3DType = {
                         "    scale (float): Scale factor; reads back the X scale, set with a number or (x, y, z) tuple\n"
                         "    visible (bool): Visibility state\n"
                         "    color (Color): Entity render color\n"
+                        "    unlit (bool): Full brightness, no directional light term (#654)\n"
                         "    viewport (Viewport3D): Owning viewport (read-only)"),
     // #441: only what this wrapper exclusively owns (see mcrf::owns_exclusively).
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
