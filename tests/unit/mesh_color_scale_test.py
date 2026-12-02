@@ -58,7 +58,7 @@ raises(ValueError, lambda: mcrfpy.Model3D.cube(1.0, color=(999, 0, 0)), "cube ba
 
 # docstring no longer claims uniform-only scale
 doc = vp.add_mesh.__doc__
-check("color" in doc and "sx" in doc.lower() or "tuple" in doc.lower(), "docstring mentions color/tuple scale")
+check("color" in doc and ("sx" in doc.lower() or "tuple" in doc.lower()), "docstring mentions color/tuple scale")
 
 if errors:
     for e in errors:

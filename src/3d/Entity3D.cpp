@@ -808,12 +808,12 @@ PyObject* Entity3D::repr(PyEntity3DObject* self)
         return PyUnicode_FromString("<Entity3D (null)>");
     }
 
-    char buffer[128];
+    char buffer[160];
     snprintf(buffer, sizeof(buffer),
-        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f>",
+        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f pitch=%.1f roll=%.1f>",
         self->data->grid_x_, self->data->grid_z_,
         self->data->world_pos_.x, self->data->world_pos_.y, self->data->world_pos_.z,
-        self->data->rotation_);
+        self->data->rotation_, self->data->pitch_, self->data->roll_);
     return PyUnicode_FromString(buffer);
 }
 
