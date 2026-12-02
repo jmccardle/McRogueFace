@@ -62,6 +62,9 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     GLuint fbo, tex, depth = 0;
 
     // Create FBO
+    // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
+    GLint previousFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFBO);
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
@@ -91,14 +94,14 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
 
     // Check completeness
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
         if (depth) glDeleteRenderbuffers(1, &depth);
         glDeleteTextures(1, &tex);
         glDeleteFramebuffers(1, &fbo);
         return 0;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
     *colorTex = tex;
     return fbo;
 }
@@ -109,6 +112,12 @@ void bindFramebuffer(unsigned int fbo) {
 
 void bindDefaultFramebuffer() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+unsigned int boundFramebuffer() {
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    return static_cast<unsigned int>(fbo);
 }
 
 void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int depthRB) {

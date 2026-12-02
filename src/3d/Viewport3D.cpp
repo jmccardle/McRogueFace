@@ -98,37 +98,56 @@ Viewport3D::~Viewport3D() {
 void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
-    // Initialize resources if needed (only on GL-ready backends)
-    if (gl::isGLReady()) {
-        if (fbo_ == 0) {
-            initFBO();
+#ifdef MCRF_HAS_GL
+    // #585: GL is initialised on first need, on the context of the target being drawn
+    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
+    // the viewport fails loudly; it never draws a stand-in.
+    if (!gl::isGLReady()) {
+        target.setActive(true);
+        if (!gl::initGL()) {
+            reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
+                                "(GLAD failed to load the GL functions on the render context)");
+            return;
         }
-        if (!shader_) {
-            initShader();
-        }
-        if (testVBO_ == 0) {
-            initTestGeometry();
-        }
-
-        // Save SFML's GL state before raw GL rendering
-        // This is REQUIRED when mixing SFML 2D and raw OpenGL
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.pushGLStates();
-#endif
     }
 
-    // Render 3D content to FBO
-    render3DContent();
-
-    // Restore SFML's GL state after our GL calls
-    if (gl::isGLReady()) {
-#if !defined(MCRF_SDL2) && !defined(MCRF_HEADLESS)
-        target.popGLStates();
+    // Every raw GL call -- the one-time FBO/shader/geometry setup included, which binds
+    // textures, buffers and framebuffers -- runs between push/popGLStates, so SFML's own
+    // state is restored after it.
+#if !defined(MCRF_SDL2)
+    target.pushGLStates();
 #endif
+    if (fbo_ == 0) initFBO();
+    if (!shader_) initShader();
+    if (testVBO_ == 0) initTestGeometry();
+
+    if (fbo_ != 0) render3DContent();
+
+#if !defined(MCRF_SDL2)
+    target.popGLStates();
+    // #583: popGLStates restores the real client-array state but not SFML's cache of it, so
+    // after an untextured draw the cache says "texcoords enabled" while they are disabled,
+    // and every later textured draw (this viewport's blit included) samples one texel.
+    target.resetGLStates();
+#endif
+
+    if (fbo_ == 0 || !blitTexture_) {
+        reportRenderFailure("Viewport3D cannot render: its framebuffer could not be created");
+        return;
     }
 
-    // Blit FBO to screen (using SFML's drawing, so after state restore)
+    // Blit FBO to the target (SFML drawing, so after the state restore)
     blitToScreen(offset, target);
+#endif
+}
+
+void Viewport3D::reportRenderFailure(const char* message) {
+    // Once per viewport: in --continue-after-exceptions mode it would otherwise print every
+    // frame. With exit_on_exception (the default) this fails the run (#569).
+    if (renderFailureReported_) return;
+    renderFailureReported_ = true;
+    PyErr_SetString(PyExc_RuntimeError, message);
+    mcrf::print_callback_error("Viewport3D render");
 }
 
 PyObjectsEnum Viewport3D::derived_type() {
@@ -1209,36 +1228,28 @@ void Viewport3D::render3DContent() {
     // Restore 2D state
     gl::restore2DState();
 
-    // Unbind FBO
-    gl::bindDefaultFramebuffer();
-
-    // Restore GL state
+    // Restore GL state, the framebuffer binding included: the target being drawn may be an
+    // FBO (a RenderTexture), so never "unbind" to 0 here (#606).
     gl::popState();
 #endif
 }
 
 void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
+#ifdef MCRF_HAS_GL
     sf::Vector2f screenPos = position + offset;
 
-    // If GL is not ready, just draw a placeholder rectangle
-    if (!gl::isGLReady() || fbo_ == 0 || !blitTexture_) {
-        sf::RectangleShape placeholder(size_);
-        placeholder.setPosition(screenPos);
-        placeholder.setFillColor(bgColor_);
-        placeholder.setOutlineColor(sf::Color::White);
-        placeholder.setOutlineThickness(1.0f);
-        target.draw(placeholder);
-        return;
-    }
-
-#ifdef MCRF_HAS_GL
     // Read pixels from FBO and update SFML texture
     // Note: This is inefficient but portable. Future optimization: use GL texture directly.
     std::vector<sf::Uint8> pixels(internalWidth_ * internalHeight_ * 4);
 
+    // #606: rebind the framebuffer that was bound, not 0. When the target is a RenderTexture
+    // (a screenshot, #568; a clip_children/cache_subtree parent) binding 0 sent this blit,
+    // and everything drawn after it, to the window instead of the target: SFML does not
+    // rebind a target it believes is still active.
+    const unsigned int targetFBO = gl::boundFramebuffer();
     gl::bindFramebuffer(fbo_);
     glReadPixels(0, 0, internalWidth_, internalHeight_, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    gl::bindDefaultFramebuffer();
+    gl::bindFramebuffer(targetFBO);
 
     // Flip vertically (OpenGL vs SFML coordinate system)
     std::vector<sf::Uint8> flipped(pixels.size());
@@ -1261,12 +1272,6 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
     const_cast<sf::Texture*>(sprite.getTexture())->setSmooth(false);
 
     target.draw(sprite);
-#else
-    // Non-SDL2 fallback (SFML desktop without GL)
-    sf::RectangleShape placeholder(size_);
-    placeholder.setPosition(screenPos);
-    placeholder.setFillColor(bgColor_);
-    target.draw(placeholder);
 #endif
 }
 

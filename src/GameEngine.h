@@ -385,6 +385,13 @@ public:
     // The target frames draw to. Headless creates it here on first use (#451), which needs a
     // display: throws mcrf::NoDisplayError without one.
     sf::RenderTarget & getRenderTarget();
+    // #585: OpenGL for the 3D renderer, initialised on first need on the render target's
+    // context. Headless that creates the target (#451): throws mcrf::NoDisplayError without
+    // a display. Returns false when GL cannot be initialised. A no-op once GL is ready.
+    bool ensureGL();
+    // ensureGL() for a Python entry point that creates GL resources (Model3D): false with
+    // RuntimeError set when there is no display or GL cannot be initialised.
+    static bool requireGLPy(const char* what);
     // The target if it exists yet; nullptr before a headless engine's first frame. Never
     // creates it, so size queries and window checks don't need a display.
     sf::RenderTarget* getRenderTargetPtr() { return render_target; }

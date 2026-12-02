@@ -34,6 +34,11 @@ void bindFramebuffer(unsigned int fbo);
 // Bind the default framebuffer (screen)
 void bindDefaultFramebuffer();
 
+// The framebuffer currently bound (GL_FRAMEBUFFER_BINDING). Code that binds its own FBO
+// while drawing into a target must rebind THIS afterwards, not 0: the target may itself be
+// an FBO (a RenderTexture: the #568 screenshot target, a clip/cache parent), #606.
+unsigned int boundFramebuffer();
+
 // Delete a framebuffer and its attachments
 void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int depthRB);
 
