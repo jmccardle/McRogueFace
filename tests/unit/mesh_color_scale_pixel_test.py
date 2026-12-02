@@ -1,9 +1,12 @@
 """#609 pixels: tinted cube is that colour; tuple scale gives the expected silhouette aspect.
 
 Needs 3D capture in automation.screenshot() (#585 / #606)."""
+import os
 import sys
 
 import mcrfpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _vp3d_pixels import make_viewport, shot, px, lit, mask_bbox, check
 
 cube = mcrfpy.Model3D.cube(1.0)

@@ -2,9 +2,12 @@
 
 Convention: forward is +Z at yaw 0; positive pitch = nose up, positive roll = right side down,
 seen from behind looking along forward.  Needs 3D capture in automation.screenshot() (#585 / #606)."""
+import os
 import sys
 
 import mcrfpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _vp3d_pixels import make_viewport, shot, mask_bbox, check
 
 cube = mcrfpy.Model3D.cube(1.0)

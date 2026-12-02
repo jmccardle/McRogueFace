@@ -1,9 +1,12 @@
 """#607 pixels: geometry at 150 units is absent by default and visible with far_clip=400.
 
 Needs 3D capture in automation.screenshot() (#585 / #606)."""
+import os
 import sys
 
 import mcrfpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _vp3d_pixels import make_viewport, shot, px, lit, check
 
 vp = make_viewport("clip_px", (0, 2, 0), (0, 2, 150))
