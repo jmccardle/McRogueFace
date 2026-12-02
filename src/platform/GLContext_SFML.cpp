@@ -18,6 +18,9 @@ namespace gl {
 // =============================================================================
 
 static bool s_gladInitialized = false;
+// A failed load is remembered: every caller asks after making a context current, so a retry
+// would only fail again -- once per frame, printing each time.
+static bool s_gladFailed = false;
 
 struct GLState {
     GLboolean depthTest;
@@ -26,8 +29,10 @@ struct GLState {
     GLboolean cullFace;
     GLenum cullMode;
     GLboolean blend;
-    GLenum blendSrc;
-    GLenum blendDst;
+    // Separate RGB/alpha factors and equations: a pass may use glBlendFuncSeparate (the
+    // billboard pass does), and plain glBlendFunc would collapse them on restore.
+    GLint blendSrcRGB, blendDstRGB, blendSrcAlpha, blendDstAlpha;
+    GLint blendEqRGB, blendEqAlpha;
     GLint viewport[4];
     GLint boundFBO;
     GLint boundProgram;
@@ -44,11 +49,15 @@ bool initGL() {
     if (s_gladInitialized) {
         return true;
     }
+    if (s_gladFailed) {
+        return false;
+    }
 
     // Load GL function pointers via GLAD
     // Note: SFML must have created an OpenGL context before this is called
     if (!gladLoadGL()) {
         fprintf(stderr, "GLContext_SFML: Failed to initialize GLAD\n");
+        s_gladFailed = true;
         return false;
     }
 
@@ -249,8 +258,12 @@ void pushState() {
     glGetIntegerv(GL_CULL_FACE_MODE, (GLint*)&state.cullMode);
 
     state.blend = glIsEnabled(GL_BLEND);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, (GLint*)&state.blendSrc);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, (GLint*)&state.blendDst);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &state.blendSrcRGB);
+    glGetIntegerv(GL_BLEND_DST_RGB, &state.blendDstRGB);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &state.blendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &state.blendDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &state.blendEqRGB);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &state.blendEqAlpha);
 
     glGetIntegerv(GL_VIEWPORT, state.viewport);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &state.boundFBO);
@@ -276,7 +289,9 @@ void popState() {
 
     if (state.blend) glEnable(GL_BLEND);
     else glDisable(GL_BLEND);
-    glBlendFunc(state.blendSrc, state.blendDst);
+    glBlendFuncSeparate(state.blendSrcRGB, state.blendDstRGB,
+                        state.blendSrcAlpha, state.blendDstAlpha);
+    glBlendEquationSeparate(state.blendEqRGB, state.blendEqAlpha);
 
     glViewport(state.viewport[0], state.viewport[1], state.viewport[2], state.viewport[3]);
     glBindFramebuffer(GL_FRAMEBUFFER, state.boundFBO);
@@ -298,6 +313,12 @@ void setup3DState() {
     glDepthFunc(GL_LESS);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
+    // Every 3D pass composites "over" in the viewport framebuffer's premultiplied convention
+    // (the fragment shader writes (rgb * a, a); see Viewport3D::blitToScreen). Opaque geometry
+    // (a = 1) is unaffected; a translucent entity colour blends over what is behind it, never
+    // over whatever blend state the 2D renderer left.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void restore2DState() {

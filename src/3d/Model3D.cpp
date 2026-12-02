@@ -1,7 +1,6 @@
 // Model3D.cpp - 3D model resource implementation
 
 #include "Model3D.h"
-#include "GameEngine.h"
 #include "PyWrap.h"
 #include "PyColor.h"
 #include "Shader3D.h"
@@ -40,6 +39,8 @@ ModelMesh::ModelMesh(ModelMesh&& other) noexcept
     , vertex_count(other.vertex_count)
     , index_count(other.index_count)
     , material_index(other.material_index)
+    , pending_vertices(std::move(other.pending_vertices))
+    , pending_indices(std::move(other.pending_indices))
 {
     other.vbo = 0;
     other.ebo = 0;
@@ -55,6 +56,8 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
         vertex_count = other.vertex_count;
         index_count = other.index_count;
         material_index = other.material_index;
+        pending_vertices = std::move(other.pending_vertices);
+        pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
         other.vertex_count = 0;
@@ -74,6 +77,8 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     , index_count(other.index_count)
     , material_index(other.material_index)
     , is_skinned(other.is_skinned)
+    , pending_vertices(std::move(other.pending_vertices))
+    , pending_indices(std::move(other.pending_indices))
 {
     other.vbo = 0;
     other.ebo = 0;
@@ -90,6 +95,8 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
         index_count = other.index_count;
         material_index = other.material_index;
         is_skinned = other.is_skinned;
+        pending_vertices = std::move(other.pending_vertices);
+        pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
         other.vertex_count = 0;
@@ -335,36 +342,47 @@ ModelMesh Model3D::createMesh(const std::vector<MeshVertex>& vertices,
     ModelMesh mesh;
     mesh.vertex_count = static_cast<int>(vertices.size());
     mesh.index_count = static_cast<int>(indices.size());
+    mesh.pending_vertices = vertices;
+    mesh.pending_indices = indices;
+    return mesh;
+}
 
 #ifdef MCRF_HAS_GL
-    // Only create GPU resources if GL is ready
-    if (!gl::isGLReady()) {
-        return mesh;
-    }
+// Upload one mesh's pending data into new buffers, then free the CPU copy.
+template <typename Mesh>
+static void uploadMesh(Mesh& mesh)
+{
+    if (mesh.vbo != 0 || mesh.pending_vertices.empty()) return;
 
-    // Create VBO
     glGenBuffers(1, &mesh.vbo);
     glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
     glBufferData(GL_ARRAY_BUFFER,
-                 vertices.size() * sizeof(MeshVertex),
-                 vertices.data(),
+                 mesh.pending_vertices.size() * sizeof(mesh.pending_vertices[0]),
+                 mesh.pending_vertices.data(),
                  GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-    // Create EBO if indexed
-    if (!indices.empty()) {
+    if (!mesh.pending_indices.empty()) {
         glGenBuffers(1, &mesh.ebo);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     indices.size() * sizeof(uint32_t),
-                     indices.data(),
+                     mesh.pending_indices.size() * sizeof(uint32_t),
+                     mesh.pending_indices.data(),
                      GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    decltype(mesh.pending_vertices)().swap(mesh.pending_vertices);
+    std::vector<uint32_t>().swap(mesh.pending_indices);
+}
 #endif
 
-    return mesh;
+void Model3D::uploadPending()
+{
+#ifdef MCRF_HAS_GL
+    for (auto& mesh : meshes_) uploadMesh(mesh);
+    for (auto& mesh : skinned_meshes_) uploadMesh(mesh);
+#endif
 }
 
 // =============================================================================
@@ -436,10 +454,11 @@ void Model3D::render(unsigned int shader, const mat4& model,
 
     // Set uniforms (shader should already be bound)
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
+
+    uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
 
@@ -655,13 +674,15 @@ std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings, 
             uint32_t i2 = i0 + (segments + 1);
             uint32_t i3 = i2 + 1;
 
+            // Counter-clockwise seen from outside (i1 runs toward +theta, i2 one ring
+            // lower): front faces point outward, so back-face culling keeps the near side.
             indices.push_back(i0);
-            indices.push_back(i2);
             indices.push_back(i1);
+            indices.push_back(i2);
 
             indices.push_back(i1);
-            indices.push_back(i2);
             indices.push_back(i3);
+            indices.push_back(i2);
         }
     }
 
@@ -1083,34 +1104,8 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
     mesh.vertex_count = static_cast<int>(vertices.size());
     mesh.index_count = static_cast<int>(indices.size());
     mesh.is_skinned = true;
-
-#ifdef MCRF_HAS_GL
-    if (!gl::isGLReady()) {
-        return mesh;
-    }
-
-    // Create VBO
-    glGenBuffers(1, &mesh.vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-    glBufferData(GL_ARRAY_BUFFER,
-                 vertices.size() * sizeof(SkinnedVertex),
-                 vertices.data(),
-                 GL_STATIC_DRAW);
-
-    // Create EBO if indexed
-    if (!indices.empty()) {
-        glGenBuffers(1, &mesh.ebo);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     indices.size() * sizeof(uint32_t),
-                     indices.data(),
-                     GL_STATIC_DRAW);
-    }
-
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-#endif
-
+    mesh.pending_vertices = vertices;
+    mesh.pending_indices = indices;
     return mesh;
 }
 
@@ -1130,11 +1125,12 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
 
     // Set uniforms
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
     int bonesLoc = glGetUniformLocation(shader, "u_bones");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
+
+    uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
 
@@ -1246,18 +1242,6 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
 // Python API Implementation
 // =============================================================================
 
-// #585: a model's meshes are uploaded to the GPU when it is built, so building one needs GL
-// (headless: the render context, created on this first need, #451). A build without GL at all
-// (MCRF_HEADLESS) keeps CPU-only models: nothing renders there.
-static bool require_gl_for_model(const char* what)
-{
-#ifdef MCRF_HAS_GL
-    return GameEngine::requireGLPy(what);
-#else
-    (void)what;
-    return true;
-#endif
-}
 
 int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
 {
@@ -1272,7 +1256,6 @@ int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
     PyModel3DObject* obj = (PyModel3DObject*)self;
 
     if (path && path[0] != '\0') {
-        if (!require_gl_for_model("Model3D(path)")) return -1;
         // Load from file
         obj->data = Model3D::load(path);
         if (!obj->data) {
@@ -1344,7 +1327,6 @@ PyObject* Model3D::py_cube(PyObject* cls, PyObject* args, PyObject* kwds)
     // Create new Python object
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    if (!require_gl_for_model("Model3D.cube()")) return NULL;
     return pyobject_for(Model3D::cube(size, color), type);
 }
 
@@ -1365,7 +1347,6 @@ PyObject* Model3D::py_plane(PyObject* cls, PyObject* args, PyObject* kwds)
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    if (!require_gl_for_model("Model3D.plane()")) return NULL;
     return pyobject_for(Model3D::plane(width, depth, segments, color), type);
 }
 
@@ -1386,7 +1367,6 @@ PyObject* Model3D::py_sphere(PyObject* cls, PyObject* args, PyObject* kwds)
 
     PyTypeObject* type = (PyTypeObject*)cls;
     // A brand-new model (serial 0): allocates `cls` and registers it.
-    if (!require_gl_for_model("Model3D.sphere()")) return NULL;
     return pyobject_for(Model3D::sphere(radius, segments, rings, color), type);
 }
 

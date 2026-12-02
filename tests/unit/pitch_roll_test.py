@@ -42,7 +42,7 @@ raises(TypeError, lambda: setattr(e, "pitch", "up"), "entity pitch str")
 raises(TypeError, lambda: setattr(e, "roll", None), "entity roll None")
 raises(ValueError, lambda: setattr(e, "pitch", float("nan")), "entity pitch nan")
 raises(ValueError, lambda: mcrfpy.Entity3D(pos=(0, 0), roll=float("inf")), "entity ctor roll inf")
-check("pitch" in repr(e) or True, "repr ok")
+check("pitch=15.0" in repr(e) and "roll=-20.5" in repr(e), "repr shows pitch and roll: %r" % repr(e))
 
 vp.entities.append(e)
 vp.entities.append(e2)

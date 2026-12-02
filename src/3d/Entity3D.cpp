@@ -365,6 +365,55 @@ void Entity3D::update(float dt)
 // #449: every name animate() accepts is a readable attribute, animated in its units.
 // World position is world_x/world_y/world_z (floats); `pos`/`grid_pos` is the integer
 // cell and is not animatable. `color`, anim_time and anim_speed are excluded.
+bool Entity3D::checkFloatTarget(const std::string& name, float final_value) const
+{
+    if (name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z") {
+        if (!(final_value > 0.0f)) {
+            PyErr_Format(PyExc_ValueError, "%s must be > 0, got %R", name.c_str(),
+                         mcrf::PyRef(PyFloat_FromDouble(final_value)).get());
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+// The ends are checked (checkFloatTarget); an easing that overshoots (back, elastic) passes
+// through values below them, so a scale is kept positive on the way.
+inline float positiveScale(float v) { return v > 1e-6f ? v : 1e-6f; }
+}
+
+bool Entity3D::parseScale(PyObject* value, mcrf::vec3& out, const char* what)
+{
+    float c[3];
+    if (PyFloat_Check(value) || PyLong_Check(value)) {
+        if (!mcrf::to_float(value, c[0], what)) return false;
+        c[1] = c[2] = c[0];
+    } else if (PyTuple_Check(value) || PyList_Check(value)) {
+        if (PySequence_Size(value) != 3) {
+            PyErr_Format(PyExc_ValueError, "%s must be a number or an (sx, sy, sz) tuple", what);
+            return false;
+        }
+        for (int i = 0; i < 3; i++) {
+            mcrf::PyRef item(PySequence_GetItem(value, i));
+            if (!item) return false;
+            if (!mcrf::to_float(item.get(), c[i], what)) return false;
+        }
+    } else {
+        PyErr_Format(PyExc_TypeError, "%s must be a number or an (sx, sy, sz) tuple", what);
+        return false;
+    }
+    for (float f : c) {
+        if (!(f > 0.0f)) {
+            PyErr_Format(PyExc_ValueError, "%s must be > 0 (got %R)", what,
+                         mcrf::PyRef(PyFloat_FromDouble(f)).get());
+            return false;
+        }
+    }
+    out = mcrf::vec3(c[0], c[1], c[2]);
+    return true;
+}
+
 bool Entity3D::setProperty(const std::string& name, float value)
 {
     if (name == "world_x") { world_pos_.x = value; return true; }
@@ -373,10 +422,10 @@ bool Entity3D::setProperty(const std::string& name, float value)
     if (name == "rotation") { rotation_ = value; return true; }
     if (name == "pitch") { pitch_ = value; return true; }
     if (name == "roll") { roll_ = value; return true; }
-    if (name == "scale") { scale_ = vec3(value, value, value); return true; }
-    if (name == "scale_x") { scale_.x = value; return true; }
-    if (name == "scale_y") { scale_.y = value; return true; }
-    if (name == "scale_z") { scale_.z = value; return true; }
+    if (name == "scale") { const float s = positiveScale(value); scale_ = vec3(s, s, s); return true; }
+    if (name == "scale_x") { scale_.x = positiveScale(value); return true; }
+    if (name == "scale_y") { scale_.y = positiveScale(value); return true; }
+    if (name == "scale_z") { scale_.z = positiveScale(value); return true; }
     return false;
 }
 
@@ -640,10 +689,9 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 
     // Get uniform locations (assuming shader is already bound)
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
 
     // Untextured, whatever drew before (#608)
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
@@ -701,10 +749,12 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
             &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll)) {
         return -1;
     }
-    if (!std::isfinite(pitch) || !std::isfinite(roll)) {
-        PyErr_SetString(PyExc_ValueError, "pitch and roll must be finite");
+    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
         return -1;
     }
+    vec3 scale(1.0f, 1.0f, 1.0f);
+    if (scale_obj && scale_obj != Py_None && !parseScale(scale_obj, scale)) return -1;
 
     // Parse position
     int grid_x = 0, grid_z = 0;
@@ -727,18 +777,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
 
-    // Parse scale
-    if (scale_obj && scale_obj != Py_None) {
-        if (PyFloat_Check(scale_obj) || PyLong_Check(scale_obj)) {
-            float s = (float)PyFloat_AsDouble(scale_obj);
-            self->data->scale_ = vec3(s, s, s);
-        } else if (PyTuple_Check(scale_obj) && PyTuple_Size(scale_obj) >= 3) {
-            float sx = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 0));
-            float sy = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 1));
-            float sz = (float)PyFloat_AsDouble(PyTuple_GetItem(scale_obj, 2));
-            self->data->scale_ = vec3(sx, sy, sz);
-        }
-    }
+    self->data->scale_ = scale;
 
     // Parse color
     if (color_obj && color_obj != Py_None) {
@@ -769,12 +808,12 @@ PyObject* Entity3D::repr(PyEntity3DObject* self)
         return PyUnicode_FromString("<Entity3D (null)>");
     }
 
-    char buffer[128];
+    char buffer[160];
     snprintf(buffer, sizeof(buffer),
-        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f>",
+        "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f pitch=%.1f roll=%.1f>",
         self->data->grid_x_, self->data->grid_z_,
         self->data->world_pos_.x, self->data->world_pos_.y, self->data->world_pos_.z,
-        self->data->rotation_);
+        self->data->rotation_, self->data->pitch_, self->data->roll_);
     return PyUnicode_FromString(buffer);
 }
 
@@ -838,11 +877,9 @@ PyObject* Entity3D::get_rotation(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_rotation(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    if (!PyNumber_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "rotation must be a number");
-        return -1;
-    }
-    self->data->rotation_ = (float)PyFloat_AsDouble(value);
+    float v;
+    if (!mcrf::to_float(value, v, "rotation")) return -1;
+    self->data->rotation_ = v;
     return 0;
 }
 
@@ -879,19 +916,10 @@ PyObject* Entity3D::get_scale(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_scale(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    if (PyFloat_Check(value) || PyLong_Check(value)) {
-        float s = (float)PyFloat_AsDouble(value);
-        self->data->scale_ = vec3(s, s, s);
-        return 0;
-    } else if (PyTuple_Check(value) && PyTuple_Size(value) >= 3) {
-        float sx = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 0));
-        float sy = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 1));
-        float sz = (float)PyFloat_AsDouble(PyTuple_GetItem(value, 2));
-        self->data->scale_ = vec3(sx, sy, sz);
-        return 0;
-    }
-    PyErr_SetString(PyExc_TypeError, "scale must be a number or (x, y, z) tuple");
-    return -1;
+    vec3 s;
+    if (!parseScale(value, s)) return -1;
+    self->data->scale_ = s;
+    return 0;
 }
 
 PyObject* Entity3D::get_visible(PyEntity3DObject* self, void* closure)
@@ -907,23 +935,24 @@ int Entity3D::set_visible(PyEntity3DObject* self, PyObject* value, void* closure
     return 0;
 }
 
-#define E3D_FLOAT_ACCESSOR(NAME, EXPR) \
+// Finite (mcrf::to_float); a scale factor also > 0 (#609).
+#define E3D_FLOAT_ACCESSOR(NAME, EXPR, POSITIVE) \
 PyObject* Entity3D::get_##NAME(PyEntity3DObject* self, void*) \
 { return PyFloat_FromDouble(self->data->EXPR); } \
 int Entity3D::set_##NAME(PyEntity3DObject* self, PyObject* value, void*) \
 { \
-    if (!PyNumber_Check(value)) { PyErr_SetString(PyExc_TypeError, #NAME " must be a number"); return -1; } \
-    double d = PyFloat_AsDouble(value); \
-    if (d == -1.0 && PyErr_Occurred()) return -1; \
-    self->data->EXPR = (float)d; \
+    float v; \
+    if (!mcrf::to_float(value, v, #NAME)) return -1; \
+    if (POSITIVE && !self->data->checkFloatTarget(#NAME, v)) return -1; \
+    self->data->EXPR = v; \
     return 0; \
 }
-E3D_FLOAT_ACCESSOR(world_x, world_pos_.x)
-E3D_FLOAT_ACCESSOR(world_y, world_pos_.y)
-E3D_FLOAT_ACCESSOR(world_z, world_pos_.z)
-E3D_FLOAT_ACCESSOR(scale_x, scale_.x)
-E3D_FLOAT_ACCESSOR(scale_y, scale_.y)
-E3D_FLOAT_ACCESSOR(scale_z, scale_.z)
+E3D_FLOAT_ACCESSOR(world_x, world_pos_.x, false)
+E3D_FLOAT_ACCESSOR(world_y, world_pos_.y, false)
+E3D_FLOAT_ACCESSOR(world_z, world_pos_.z, false)
+E3D_FLOAT_ACCESSOR(scale_x, scale_.x, true)
+E3D_FLOAT_ACCESSOR(scale_y, scale_.y, true)
+E3D_FLOAT_ACCESSOR(scale_z, scale_.z, true)
 #undef E3D_FLOAT_ACCESSOR
 
 PyObject* Entity3D::get_sprite_index(PyEntity3DObject* self, void*)

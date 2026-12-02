@@ -104,7 +104,7 @@ PyMappingMethods PyKeyboard::mapping = {
 
 PyGetSetDef PyKeyboard::getsetters[] = {
     {"pressed", (getter)PyKeyboard::get_pressed, NULL,
-     MCRF_PROPERTY(pressed, "Every key held right now (frozenset of Key, read-only). Same state as keyboard[key]: built from the key event stream, cleared on focus loss."), NULL},
+     MCRF_PROPERTY(pressed, "Every key held right now (frozenset of Key, read-only). Same state as keyboard[key]: built from the key events the game receives, cleared on focus loss and when the ImGui console takes the keyboard."), NULL},
     {"shift", (getter)PyKeyboard::get_shift, NULL,
      MCRF_PROPERTY(shift, "(bool, read-only) True if Shift was held for the key event being handled. Read from the event stream, so it is correct inside on_key, for synthesized events and in headless runs."), NULL},
     {"ctrl", (getter)PyKeyboard::get_ctrl, NULL,

@@ -193,9 +193,9 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         render_target = window.get();
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
-        // 2D does not need it. 3D does, and fails loudly at its first use if GL is still
-        // unavailable then (ensureGL(), #585). Headless does this on first need instead,
-        // because its context only exists once a frame is drawn (#451).
+        // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
+        // is still unavailable then (#585). Headless does this on first need instead (the
+        // first Viewport3D draw), because its context only exists once a frame is drawn (#451).
         if (!mcrf::gl::initGL()) {
             fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
@@ -452,33 +452,6 @@ sf::RenderTarget & GameEngine::getRenderTarget() {
         render_target->setView(gameView);
     }
     return *render_target;
-}
-
-bool GameEngine::ensureGL() {
-    if (mcrf::gl::isGLReady()) return true;
-    // GLAD needs a current context: the render target's (headless: created here, #451).
-    getRenderTarget().setActive(true);
-    return mcrf::gl::initGL();
-}
-
-bool GameEngine::requireGLPy(const char* what) {
-    if (mcrf::gl::isGLReady()) return true;
-    GameEngine* g = McRFPy_API::game;
-    if (!g) {
-        PyErr_Format(PyExc_RuntimeError, "%s needs OpenGL, and there is no engine to provide it", what);
-        return false;
-    }
-    if (!mcrf::require_display_py(what)) return false;
-    try {
-        if (g->ensureGL()) return true;
-    } catch (const mcrf::NoDisplayError& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return false;
-    }
-    PyErr_Format(PyExc_RuntimeError,
-        "%s needs OpenGL, and it could not be initialised (GLAD failed to load the GL "
-        "functions), so 3D is unavailable", what);
-    return false;
 }
 
 sf::Vector2u GameEngine::renderSize() const {
@@ -964,7 +937,39 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
     } else if (event.type == sf::Event::LostFocus) {
         key_mods = KeyModifiers{};
         keys_held.reset();
+        game_keys_held.reset();
     }
+}
+
+bool GameEngine::devConsoleOwnsKeyboard() const
+{
+#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
+    return imguiInitialized && ImGuiConsole::isEnabled() && console.wantsKeyboardInput();
+#else
+    return false;
+#endif
+}
+
+bool GameEngine::isKeyHeld(int code) const
+{
+    if (code < 0 || code >= static_cast<int>(game_keys_held.size())) return false;
+    if (devConsoleOwnsKeyboard()) return false;  // its keys are the console's, not the game's
+    return game_keys_held[code];
+}
+
+void GameEngine::noteGameKey(const sf::Event& event, bool reached_game)
+{
+    // The console taking the keyboard ends every hold the game knew of: the releases now go
+    // to the console, so a key held across the opening would otherwise stay held forever.
+    const bool console_has_keyboard = devConsoleOwnsKeyboard();
+    if (console_has_keyboard && !console_had_keyboard) game_keys_held.reset();
+    console_had_keyboard = console_has_keyboard;
+
+    if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
+    const int code = static_cast<int>(event.key.code);
+    if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
+    if (event.type == sf::Event::KeyReleased) game_keys_held[code] = false;  // swallowed or not
+    else if (reached_game) game_keys_held[code] = true;
 }
 
 // #495 - Deliver one typed code point to the current scene's on_text. SFML reports
@@ -1185,7 +1190,9 @@ void GameEngine::sUserInput()
 
 #endif
         // Dev-tool hotkeys and console focus (#496, #503): before the game sees the event
-        if (filterDevInput(event)) continue;
+        const bool dev = filterDevInput(event);
+        noteGameKey(event, !dev);  // #613: a key a dev tool took is not held for the game
+        if (dev) continue;
 
         processEvent(event);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
@@ -1615,6 +1622,15 @@ int GameEngine::saveStartupScreenshot() {
         std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
                   << std::endl;
         return 1;
+    }
+    // The draw printed a callback error, which failed the run (#569: no frame is running, so
+    // it was printed and latched, not deferred): the image is not the scene the script set
+    // up, so it is not written.
+    if (McRFPy_API::shouldExit()) {
+        std::cerr << "mcrogueface: --screenshot: the scene did not draw cleanly (error above); '"
+                  << path << "' not written" << std::endl;
+        const int code = McRFPy_API::exit_code.load();
+        return code != 0 ? code : 1;
     }
     if (!image.saveToFile(path)) {  // SFML has printed its own reason
         std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;

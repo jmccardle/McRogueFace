@@ -194,7 +194,8 @@ public:
     bool getProperty(const std::string&, sf::Vector2f&) const { return false; }
     bool getProperty(const std::string&, sf::Color&) const { return false; }
     bool getProperty(const std::string&, std::string&) const { return false; }
-    bool checkFloatTarget(const std::string&, float) const { return true; }
+    // Where an animation ends must be a value assigning would accept: scales > 0 (#609).
+    bool checkFloatTarget(const std::string& name, float final_value) const;
     bool checkVec2Target(const std::string&, const sf::Vector2f&) const { return true; }
     bool hasProperty(const std::string& name) const;
 
@@ -265,6 +266,10 @@ public:
 
     static int init(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* repr(PyEntity3DObject* self);
+    // #609: a scale is a number (uniform) or an (sx, sy, sz) sequence, every factor finite and
+    // > 0 (zero collapses the model, a negative one mirrors it inside out); else ValueError /
+    // TypeError with `what` in the message. Entity3D.scale and Viewport3D.add_mesh(scale=).
+    static bool parseScale(PyObject* value, mcrf::vec3& out, const char* what = "scale");
 
     // Property getters/setters
     static PyObject* get_name(PyEntity3DObject* self, void* closure);

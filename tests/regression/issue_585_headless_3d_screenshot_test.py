@@ -8,9 +8,9 @@ shows terrain, voxels, an entity and a billboard, with the 2D drawn before and a
 viewport intact. The scene cases run in a child engine (_vp3d_capture_child.py), headless.
 
 The #451 model is kept: with NO display, 3D work that creates no GL resource (building a
-Viewport3D, its terrain and nav grid, pathfinding) still runs, and what does need GL raises
-RuntimeError instead of silently drawing nothing: Model3D construction (its meshes are
-uploaded when built) and a screenshot.
+Viewport3D, its terrain and nav grid, pathfinding, building a Model3D -- its meshes are
+uploaded at their first draw, not when built) still runs, and what does need GL raises
+RuntimeError instead of silently drawing nothing: a screenshot.
 """
 import os
 import subprocess
@@ -33,8 +33,9 @@ print("verts", vp.build_terrain(layer_name="t", heightmap=hm, y_scale=1.0, cell_
 vp.set_grid_size(8, 8)
 print("path", len(vp.find_path((0, 0), (5, 5))))
 scene = mcrfpy.Scene("nd"); scene.children.append(vp)
-for what, fn in (("Model3D.cube", lambda: mcrfpy.Model3D.cube(1.0)),
-                 ("screenshot", lambda: automation.screenshot("never.png"))):
+m = mcrfpy.Model3D.cube(1.0)
+print("cube", m.vertex_count, m.triangle_count)
+for what, fn in (("screenshot", lambda: automation.screenshot("never.png")),):
     try:
         fn()
         print(what, "NO ERROR")
@@ -51,7 +52,7 @@ try:
     print(out + r.stderr)
     common.check(r.returncode == 0, "no-display 3D script exits 0 (rc=%d)" % r.returncode)
     common.check("verts " in out and "path " in out, "no display: Viewport3D terrain + pathfinding run")
-    common.check("Model3D.cube RuntimeError True" in out, "no display: Model3D.cube() raises RuntimeError naming the display")
+    common.check("cube 24 12" in out, "no display: Model3D.cube() builds; vertex/triangle counts before upload")
     common.check("screenshot RuntimeError True" in out, "no display: a screenshot raises RuntimeError")
 except subprocess.TimeoutExpired:
     common.check(False, "no-display probe timed out")

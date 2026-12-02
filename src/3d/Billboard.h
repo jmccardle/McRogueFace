@@ -193,6 +193,9 @@ inline PyTypeObject PyBillboardType = {
     .tp_doc = PyDoc_STR(
         "Billboard(texture: Texture | None = None, sprite_index: int = 0, pos: tuple[float, float, float] = (0, 0, 0), scale: float = 1.0, facing: str = 'camera_y', opacity: float = 1.0, visible: bool = True)\n\n"
         "A camera-facing 3D sprite for trees, items, particles, etc.\n\n"
+        "Billboards are not directionally shaded: a billboard's colour is its texture times\n"
+        "clamp(viewport.ambient_color + viewport.light_color, 0, 1) times its opacity, so it\n"
+        "follows a day/night tint of the lights but looks the same from every side.\n\n"
         "Args:\n"
         "    texture (Texture, optional): Sprite sheet texture. Default: None\n"
         "    sprite_index (int): Index into sprite sheet. Default: 0\n"

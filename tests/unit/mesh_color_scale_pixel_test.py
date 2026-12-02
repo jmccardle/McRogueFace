@@ -20,12 +20,12 @@ check(lit(c) and abs(c[0] - c[1]) < 12 and abs(c[1] - c[2]) < 12, f"untinted cub
 vp2 = make_viewport("color_px2", (0, 0, 0), (0, 0, 20))
 vp2.add_mesh("a", cube, (0, 0, 20), scale=6.0, color=mcrfpy.Color(255, 0, 0))
 c = px(shot(), 80, 60)
-check(c[0] > 100 and c[1] < 40 and c[2] < 40, f"red-tinted cube is red: {c}")
+check(c[0] > 100 and c[1] < 12 and c[2] < 12, f"red-tinted cube is red: {c}")
 
 vp3 = make_viewport("color_px3", (0, 0, 0), (0, 0, 20))
 vp3.add_mesh("a", cube, (0, 0, 20), scale=6.0, color=(0, 0, 255))
 c = px(shot(), 80, 60)
-check(c[2] > 100 and c[0] < 40 and c[1] < 40, f"blue-tinted cube is blue: {c}")
+check(c[2] > 100 and c[0] < 12 and c[1] < 12, f"blue-tinted cube is blue: {c}")
 
 # tuple scale: wide and flat vs tall and thin
 vp4 = make_viewport("scale_px", (0, 0, 0), (0, 0, 20))

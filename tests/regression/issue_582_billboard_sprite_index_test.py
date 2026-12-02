@@ -13,6 +13,9 @@ green 8x8 centre. Four billboards in a row, one band of the screenshot each:
   B  facing="camera_y"  index 1 -> 0
   C  facing="fixed"     index 0 -> 1
   D  facing="camera"    index 2 (alpha)
+Then a 2x2 atlas (32x32: row 0 = red, blue; row 1 = green, transparent), which takes the
+cell's row from index // columns and must not flip it (texture rows are stored top-down,
+GL's V runs bottom-up): index 0 red, 1 blue, 2 green, 3 draws nothing.
 Pixels are classified by channel dominance, not exact RGB, so lighting/quantisation does
 not matter; the checks are strict about colours from the wrong cell.
 
@@ -166,6 +169,34 @@ expect_solid("A camera idx1", a, "blue")
 expect_solid("B camera_y idx0", b, "red")
 expect_solid("C fixed idx1", c, "blue")
 expect_alpha_cell("D camera idx2", d)
+
+print("frame 2: a 2x2 atlas (multi-row)")
+
+
+def make_grid_atlas():
+    px = bytearray()
+    for y in range(32):
+        for x in range(32):
+            cell = (y // 16) * 2 + x // 16
+            px += bytes(((255, 0, 0, 255), (0, 0, 255, 255), (0, 255, 0, 255), (0, 0, 0, 0))[cell])
+    return mcrfpy.Texture.from_bytes(bytes(px), 32, 32, 16, 16)
+
+
+grid = make_grid_atlas()
+check(grid.sprite_count == 4, "2x2 atlas has 4 sprites (%d)" % grid.sprite_count)
+for bb, idx in ((A, 0), (B, 1), (C, 2), (D, 3)):
+    bb.sprite_index = 0
+    bb.texture = grid
+    bb.sprite_index = idx
+a, b, c, d = shot()
+expect_solid("A camera 2x2 idx0 (row 0, col 0)", a, "red")
+expect_solid("B camera_y 2x2 idx1 (row 0, col 1)", b, "blue")
+check(c["green"] > 2000, "C fixed 2x2 idx2 (row 1, col 0): drawn in green (%d px)" % c["green"])
+check(c["red"] == 0 and c["blue"] == 0 and c["black"] == 0,
+      "C: nothing from row 0 or the transparent cell (red %d, blue %d, black %d)"
+      % (c["red"], c["blue"], c["black"]))
+check(d["red"] == 0 and d["blue"] == 0 and d["green"] == 0 and d["black"] == 0,
+      "D camera 2x2 idx3: the transparent cell draws nothing (%r)" % d)
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

@@ -218,10 +218,7 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
     mat4 model = computeModelMatrix(cameraPos, view);
 
     // Set model matrix uniform
-    int modelLoc = glGetUniformLocation(shader, "u_model");
-    if (modelLoc >= 0) {
-        glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.m);
-    }
+    setModelUniforms(shader, model);
 
     // Opacity scales alpha (#614) through the per-draw tint (#609); the billboard pass blends.
     // Switched back off after the draw.
@@ -325,15 +322,63 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
 // Python API
 // =============================================================================
 
+namespace {
+// sprite_index names a cell of the texture's sheet: 0 <= index < texture.sprite_count. With no
+// texture (an untextured quad) only the lower bound applies. Checked wherever either side
+// changes: the constructor, sprite_index, texture. IndexError, as for a list.
+bool checkSpriteIndex(long index, const std::shared_ptr<PyTexture>& tex) {
+    if (index < 0) {
+        PyErr_Format(PyExc_IndexError, "sprite_index must be >= 0, got %ld", index);
+        return false;
+    }
+    if (tex && tex->getSpriteCount() <= 0) {
+        PyErr_Format(PyExc_IndexError, "sprite_index %ld is out of range: the texture has no sprites "
+                     "(did it load?)", index);
+        return false;
+    }
+    if (tex && index >= tex->getSpriteCount()) {
+        PyErr_Format(PyExc_IndexError,
+                     "sprite_index %ld is out of range: the texture has %d sprites (0..%d)",
+                     index, tex->getSpriteCount(), tex->getSpriteCount() - 1);
+        return false;
+    }
+    return true;
+}
+
+// scale: finite and > 0 (#609).
+bool checkScale(float s) {
+    if (!(s > 0.0f) || !std::isfinite(s)) {
+        PyErr_Format(PyExc_ValueError, "scale must be finite and > 0, got %R",
+                     mcrf::PyRef(PyFloat_FromDouble(s)).get());
+        return false;
+    }
+    return true;
+}
+
+// pos: an (x, y, z) tuple of finite numbers.
+bool parsePos(PyObject* value, vec3& out) {
+    if (!PyTuple_Check(value) || PyTuple_Size(value) != 3) {
+        PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
+        return false;
+    }
+    float c[3];
+    for (int i = 0; i < 3; i++)
+        if (!mcrf::to_float(PyTuple_GetItem(value, i), c[i], "pos")) return false;
+    out = vec3(c[0], c[1], c[2]);
+    return true;
+}
+}  // namespace
+
 PyGetSetDef Billboard::getsetters[] = {
     {"texture", Billboard::get_texture, Billboard::set_texture,
      "Sprite sheet texture (Texture | None)", NULL},
     {"sprite_index", Billboard::get_sprite_index, Billboard::set_sprite_index,
-     "Index into sprite sheet (int)", NULL},
+     "Index into the texture's sprite sheet (int, 0 <= index < texture.sprite_count; "
+     "IndexError otherwise, also when a texture assignment would leave it out of range)", NULL},
     {"pos", Billboard::get_pos, Billboard::set_pos,
-     "World position (tuple[float, float, float]) as (x, y, z)", NULL},
+     "World position (tuple[float, float, float]) as (x, y, z); finite numbers", NULL},
     {"scale", Billboard::get_scale, Billboard::set_scale,
-     "Uniform scale factor (float)", NULL},
+     "Uniform scale factor (float, finite and > 0)", NULL},
     {"facing", Billboard::get_facing, Billboard::set_facing,
      "Facing mode: 'camera', 'camera_y', or 'fixed' (str)", NULL},
     {"theta", Billboard::get_theta, Billboard::set_theta,
@@ -341,7 +386,7 @@ PyGetSetDef Billboard::getsetters[] = {
     {"phi", Billboard::get_phi, Billboard::set_phi,
      "Vertical tilt for 'fixed' mode in radians (float)", NULL},
     {"opacity", Billboard::get_opacity, Billboard::set_opacity,
-     "Opacity from 0.0 (transparent) to 1.0 (opaque) (float)", NULL},
+     "Opacity from 0.0 (transparent) to 1.0 (opaque) (float; finite, clamped to the range like a 2D drawable's)", NULL},
     {"visible", Billboard::get_visible, Billboard::set_visible,
      "Visibility state (bool)", NULL},
     {NULL}
@@ -353,49 +398,42 @@ int Billboard::init(PyObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"texture", "sprite_index", "pos", "scale", "facing", "opacity", "visible", NULL};
 
     PyObject* textureObj = nullptr;
-    int spriteIndex = 0;
+    long spriteIndex = 0;
     PyObject* posObj = nullptr;
     float scale = 1.0f;
     const char* facingStr = "camera_y";
     float opacity = 1.0f;
     int visible = 1;  // Default to True
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OiOfsfp", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OlOfsfp", const_cast<char**>(kwlist),
                                      &textureObj, &spriteIndex, &posObj, &scale, &facingStr, &opacity, &visible)) {
         return -1;
     }
 
     // Handle texture
+    std::shared_ptr<PyTexture> tex;
     if (textureObj && textureObj != Py_None) {
         PyTypeObject* textureType = &mcrfpydef::PyTextureType;
         if (PyObject_TypeCheck(textureObj, (PyTypeObject*)textureType)) {
-            PyTextureObject* texPy = (PyTextureObject*)textureObj;
-            if (texPy->data) {
-                selfObj->data->setTexture(texPy->data);
-            }
+            tex = ((PyTextureObject*)textureObj)->data;
         } else {
             PyErr_SetString(PyExc_TypeError, "texture must be a Texture object or None");
             return -1;
         }
     }
-
-    selfObj->data->setSpriteIndex(spriteIndex);
-    selfObj->data->setScale(scale);
-
-    // Handle position
-    if (posObj && posObj != Py_None) {
-        if (PyTuple_Check(posObj) && PyTuple_Size(posObj) >= 3) {
-            float x = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 0)));
-            float y = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 1)));
-            float z = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(posObj, 2)));
-            if (!PyErr_Occurred()) {
-                selfObj->data->setPosition(vec3(x, y, z));
-            }
-        } else {
-            PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
-            return -1;
-        }
+    if (!checkSpriteIndex(spriteIndex, tex)) return -1;
+    if (!checkScale(scale)) return -1;
+    if (!std::isfinite(opacity)) {
+        PyErr_SetString(PyExc_ValueError, "opacity must be finite");
+        return -1;
     }
+    vec3 pos(0.0f, 0.0f, 0.0f);
+    if (posObj && posObj != Py_None && !parsePos(posObj, pos)) return -1;
+
+    if (tex) selfObj->data->setTexture(tex);
+    selfObj->data->setSpriteIndex(static_cast<int>(spriteIndex));
+    selfObj->data->setScale(scale);
+    selfObj->data->setPosition(pos);
 
     // Handle facing mode
     std::string facing(facingStr);
@@ -462,6 +500,8 @@ int Billboard::set_texture(PyObject* self, PyObject* value, void* closure) {
     if (PyObject_TypeCheck(value, (PyTypeObject*)textureType)) {
         PyTextureObject* texPy = (PyTextureObject*)value;
         if (texPy->data) {
+            // The current sprite_index must name a cell of the new sheet; nothing changes if not
+            if (!checkSpriteIndex(obj->data->getSpriteIndex(), texPy->data)) return -1;
             obj->data->setTexture(texPy->data);
             return 0;
         }
@@ -481,7 +521,10 @@ int Billboard::set_sprite_index(PyObject* self, PyObject* value, void* closure) 
         PyErr_SetString(PyExc_TypeError, "sprite_index must be an integer");
         return -1;
     }
-    obj->data->setSpriteIndex(static_cast<int>(PyLong_AsLong(value)));
+    const long index = PyLong_AsLong(value);
+    if (index == -1 && PyErr_Occurred()) return -1;
+    if (!checkSpriteIndex(index, obj->data->getTexture())) return -1;
+    obj->data->setSpriteIndex(static_cast<int>(index));
     return 0;
 }
 
@@ -493,15 +536,9 @@ PyObject* Billboard::get_pos(PyObject* self, void* closure) {
 
 int Billboard::set_pos(PyObject* self, PyObject* value, void* closure) {
     PyBillboardObject* obj = (PyBillboardObject*)self;
-    if (!PyTuple_Check(value) || PyTuple_Size(value) < 3) {
-        PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
-        return -1;
-    }
-    float x = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(value, 0)));
-    float y = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(value, 1)));
-    float z = static_cast<float>(PyFloat_AsDouble(PyTuple_GetItem(value, 2)));
-    if (PyErr_Occurred()) return -1;
-    obj->data->setPosition(vec3(x, y, z));
+    vec3 pos;
+    if (!parsePos(value, pos)) return -1;
+    obj->data->setPosition(pos);
     return 0;
 }
 
@@ -512,8 +549,9 @@ PyObject* Billboard::get_scale(PyObject* self, void* closure) {
 
 int Billboard::set_scale(PyObject* self, PyObject* value, void* closure) {
     PyBillboardObject* obj = (PyBillboardObject*)self;
-    float scale = static_cast<float>(PyFloat_AsDouble(value));
-    if (PyErr_Occurred()) return -1;
+    float scale;
+    if (!mcrf::to_float(value, scale, "scale", /*check_finite=*/false)) return -1;
+    if (!checkScale(scale)) return -1;
     obj->data->setScale(scale);
     return 0;
 }
@@ -556,8 +594,8 @@ PyObject* Billboard::get_theta(PyObject* self, void* closure) {
 
 int Billboard::set_theta(PyObject* self, PyObject* value, void* closure) {
     PyBillboardObject* obj = (PyBillboardObject*)self;
-    float theta = static_cast<float>(PyFloat_AsDouble(value));
-    if (PyErr_Occurred()) return -1;
+    float theta;
+    if (!mcrf::to_float(value, theta, "theta")) return -1;
     obj->data->setTheta(theta);
     return 0;
 }
@@ -569,8 +607,8 @@ PyObject* Billboard::get_phi(PyObject* self, void* closure) {
 
 int Billboard::set_phi(PyObject* self, PyObject* value, void* closure) {
     PyBillboardObject* obj = (PyBillboardObject*)self;
-    float phi = static_cast<float>(PyFloat_AsDouble(value));
-    if (PyErr_Occurred()) return -1;
+    float phi;
+    if (!mcrf::to_float(value, phi, "phi")) return -1;
     obj->data->setPhi(phi);
     return 0;
 }
@@ -582,8 +620,9 @@ PyObject* Billboard::get_opacity(PyObject* self, void* closure) {
 
 int Billboard::set_opacity(PyObject* self, PyObject* value, void* closure) {
     PyBillboardObject* obj = (PyBillboardObject*)self;
-    float opacity = static_cast<float>(PyFloat_AsDouble(value));
-    if (PyErr_Occurred()) return -1;
+    // As for a 2D drawable's opacity: finite, clamped to [0, 1]
+    float opacity;
+    if (!mcrf::to_float(value, opacity, "opacity")) return -1;
     obj->data->setOpacity(opacity);
     return 0;
 }

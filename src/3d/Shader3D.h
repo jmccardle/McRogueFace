@@ -59,6 +59,11 @@ private:
     int getUniformLocation(const std::string& name);
 };
 
+// Sets u_model and u_normal_matrix (the inverse-transpose of the model's upper 3x3, so
+// normals stay perpendicular to surfaces under non-uniform scale) on `program`, which must be
+// bound. Every draw that sets a model matrix goes through this.
+void setModelUniforms(unsigned int program, const mat4& model);
+
 // =============================================================================
 // Embedded PS1 Shader Sources
 // =============================================================================

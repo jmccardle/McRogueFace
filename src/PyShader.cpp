@@ -231,12 +231,12 @@ void PyShader::applyEngineUniforms(sf::Shader& shader, sf::Vector2f resolution)
     // Resolution
     shader.setUniform("resolution", resolution);
 
-    // Mouse position - get from GameEngine if available
+    // Mouse: the engine's pointer (#601), in game coordinates (origin top-left, y down) --
+    // what mcrfpy.Mouse.pos and click handlers report, real or injected, headless included.
+    // Never polled from the hardware: that was window pixels, wrong under letterboxing or
+    // resolution scaling, and (0, 0) headless.
     sf::Vector2f mouse(0.f, 0.f);
-    if (Resources::game && !Resources::game->isHeadless()) {
-        sf::Vector2i mousePos = sf::Mouse::getPosition(Resources::game->getWindow());
-        mouse = sf::Vector2f(static_cast<float>(mousePos.x), static_cast<float>(mousePos.y));
-    }
+    if (Resources::game) mouse = Resources::game->pointerPosition();
     shader.setUniform("mouse", mouse);
 
     // CurrentTexture is handled by SFML automatically when drawing

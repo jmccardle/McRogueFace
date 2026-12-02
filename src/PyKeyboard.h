@@ -45,7 +45,9 @@ namespace mcrfpydef {
             "REPEATED changes nothing), not polled from the hardware, so automation.keyDown/keyUp, "
             "headless runs and the web backend agree. It is updated before on_key runs, is not "
             "scene-specific, and is cleared when the window loses focus (no RELEASED is dispatched "
-            "to on_key for those keys)."),
+            "to on_key for those keys). Keys a developer tool takes are not held for the game: "
+            "nothing is held while the ImGui console has the keyboard, the held set is cleared "
+            "when it takes the keyboard, and the console/explorer/profiler hotkeys never count."),
         .tp_getset = PyKeyboard::getsetters,
         .tp_new = PyType_GenericNew,
     };

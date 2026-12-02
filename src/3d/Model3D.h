@@ -137,6 +137,10 @@ struct SkinnedMesh {
     int index_count = 0;
     int material_index = -1;
     bool is_skinned = false;    // True if this mesh has bone weights
+    // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
+    // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
+    std::vector<SkinnedVertex> pending_vertices;
+    std::vector<uint32_t> pending_indices;
 
     SkinnedMesh() = default;
     ~SkinnedMesh() = default;
@@ -157,6 +161,10 @@ struct ModelMesh {
     int vertex_count = 0;      // Number of vertices
     int index_count = 0;       // Number of indices (0 if non-indexed)
     int material_index = -1;   // Index into materials array (-1 = no material)
+    // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
+    // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
+    std::vector<MeshVertex> pending_vertices;
+    std::vector<uint32_t> pending_indices;
 
     ModelMesh() = default;
     ~ModelMesh() = default;
@@ -355,14 +363,16 @@ private:
     void cleanupGPU();
     void computeBounds(const std::vector<MeshVertex>& vertices);
 
-    /// Create VBO/EBO from vertex and index data
-    /// @return ModelMesh with GPU resources allocated
+    /// A mesh holding vertex and index data for upload at its first draw. No GL here: a model
+    /// can be built with no display, or on any thread (under mcrfpy.lock()).
     static ModelMesh createMesh(const std::vector<MeshVertex>& vertices,
                                 const std::vector<uint32_t>& indices);
-
-    /// Create VBO/EBO from skinned vertex and index data
     static SkinnedMesh createSkinnedMesh(const std::vector<SkinnedVertex>& vertices,
                                           const std::vector<uint32_t>& indices);
+
+    /// Create the VBO/EBO of every mesh not yet uploaded. Called by render()/renderSkinned(),
+    /// i.e. on the render thread inside a viewport draw, where the GL context is current.
+    void uploadPending();
 
     // glTF loading helpers
     void loadSkeleton(void* cgltf_data);     // void* to avoid header dependency
