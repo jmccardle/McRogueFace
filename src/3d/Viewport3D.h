@@ -297,6 +297,16 @@ public:
     float getFogNear() const { return fogNear_; }
     float getFogFar() const { return fogFar_; }
 
+    // Lighting (#586): one directional light plus ambient, applied by every 3D pass
+    /// Direction the light travels, normalised here. Returns false (and changes nothing)
+    /// for a zero or non-finite vector.
+    bool setLightDirection(const vec3& dir);
+    vec3 getLightDirection() const { return lightDir_; }
+    void setLightColor(const sf::Color& color);
+    sf::Color getLightColor() const;
+    void setAmbientColor(const sf::Color& color);
+    sf::Color getAmbientColor() const;
+
     // Animation property system
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, const sf::Color& value) override;
@@ -345,6 +355,13 @@ private:
     vec3 fogColor_ = vec3(0.5f, 0.5f, 0.6f);
     float fogNear_ = 10.0f;
     float fogFar_ = 100.0f;
+
+    // Lighting (#586). Linear 0-1 colours; the defaults are the values the shaders were
+    // hard-coded to before, kept as floats (0.3 has no exact 8-bit Color) so default frames
+    // are unchanged.
+    vec3 lightDir_ = vec3(0.5f, -0.7f, 0.5f).normalized();
+    vec3 lightColor_ = vec3(1.0f, 1.0f, 1.0f);
+    vec3 ambientColor_ = vec3(0.3f, 0.3f, 0.3f);
 
     // Render test geometry (temporary, will be replaced by layers)
     float testRotation_ = 0.0f;
@@ -461,7 +478,10 @@ inline PyTypeObject PyViewport3DType = {
                         "    enable_fog (bool): Distance fog. Default: True\n"
                         "    fog_color (Color): Fog color. Default: (128, 128, 153)\n"
                         "    fog_near (float): Fog start distance. Default: 10\n"
-                        "    fog_far (float): Fog end distance. Default: 100\n"),
+                        "    fog_far (float): Fog end distance. Default: 100\n"
+                        "    light_dir (tuple): Direction the light travels (x, y, z), normalised. Default: (0.5, -0.7, 0.5) normalised\n"
+                        "    light_color (Color): Directional light colour. Default: (255, 255, 255)\n"
+                        "    ambient_color (Color): Ambient light colour. Default: 0.3 grey, reads as (77, 77, 77)\n"),
     // #441: only what this wrapper exclusively owns (UIDrawable::traverseWrapper).
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         return UIDrawable::traverseWrapper(self, ((PyViewport3DObject*)self)->data, visit, arg);

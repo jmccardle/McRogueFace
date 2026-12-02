@@ -35,7 +35,8 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
 uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
 uniform vec4 u_tint;
@@ -72,7 +73,7 @@ void main() {
 
     vec3 worldNormal = normalize(mat3(u_model) * a_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
 
@@ -167,7 +168,8 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
 uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (per-instance tint, #609)
 uniform vec4 u_tint;
@@ -203,7 +205,7 @@ void main() {
 
     vec3 worldNormal = normalize(mat3(u_model) * a_normal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
     v_texcoord = u_uv_offset + a_texcoord * u_uv_scale;
@@ -279,7 +281,8 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
 
 attribute vec3 a_position;
@@ -404,7 +407,7 @@ void main() {
     vec3 worldNormal = mat3(u_model[0].xyz, u_model[1].xyz, u_model[2].xyz) * skinned_normal;
     worldNormal = normalize(worldNormal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
 
     v_texcoord = a_texcoord * clipPos.w;
@@ -426,7 +429,8 @@ uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;
 uniform float u_fog_end;
-uniform vec3 u_light_dir;
+uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
+uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
 
 in vec3 a_position;
@@ -470,7 +474,7 @@ void main() {
     vec3 worldNormal = mat3(u_model) * skinned_normal;
     worldNormal = normalize(worldNormal);
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
-    vec3 lighting = u_ambient + vec3(diffuse);
+    vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
 
     v_texcoord = a_texcoord;
