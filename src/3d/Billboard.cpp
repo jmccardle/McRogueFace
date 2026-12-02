@@ -223,11 +223,12 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
         glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.m);
     }
 
-    // Set entity color uniform (for tinting/opacity)
-    int colorLoc = glGetUniformLocation(shader, "u_entityColor");
-    if (colorLoc >= 0) {
-        glUniform4f(colorLoc, 1.0f, 1.0f, 1.0f, opacity_);
-    }
+    // Opacity scales alpha (#614) through the per-draw tint (#609); the billboard pass blends.
+    // Switched back off after the draw.
+    int tintOnLoc = glGetUniformLocation(shader, "u_tint_on");
+    int tintLoc = glGetUniformLocation(shader, "u_tint");
+    glUniform1f(tintOnLoc, 1.0f);
+    glUniform4f(tintLoc, 1.0f, 1.0f, 1.0f, opacity_);
 
     // Handle texture. Every draw sets the full texture state it depends on (#582, #608):
     // u_has_texture, the sprite cell's UV mapping and its sampling clamp.
@@ -299,6 +300,7 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
     // Bind EBO and draw
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sharedEBO_);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
+    glUniform1f(tintOnLoc, 0.0f);
 
     // Cleanup
     glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);

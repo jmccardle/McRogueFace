@@ -613,25 +613,17 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
     if (!visible_) return;
 #ifdef MCRF_HAS_GL
 
-    // Set entity color uniform (used by Model3D and placeholder)
-    int colorLoc = glGetUniformLocation(shader, "u_entityColor");
-    if (colorLoc >= 0) {
-        glUniform4f(colorLoc,
-            color_.r / 255.0f,
-            color_.g / 255.0f,
-            color_.b / 255.0f,
-            color_.a / 255.0f);
-    }
-
-    // If we have a model, use it
+    // If we have a model, use it. `color` multiplies the model's vertex colours (#614), through
+    // the same per-draw tint as add_mesh(color=) (#609); white leaves them unchanged.
     if (model_) {
         mat4 model = getModelMatrix();
+        const vec4 tint(color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
         // Use skinned rendering if model has skeleton and we have bone matrices
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint);
         } else {
-            model_->render(shader, model, view, proj);
+            model_->render(shader, model, view, proj, &tint);
         }
         return;
     }
@@ -1363,7 +1355,8 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"sprite_index", (getter)Entity3D::get_sprite_index, (setter)Entity3D::set_sprite_index,
      "Sprite index for billboard rendering (int). Animatable.", NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
-     "Entity render color.", NULL},
+     "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
+     "with no model, the placeholder cube's colour.", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
      "Owning Viewport3D (read-only).", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,

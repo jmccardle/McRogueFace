@@ -670,9 +670,11 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
     unsigned int shaderProgram = shader_->getProgram();
     vec3 cameraPos = camera_.getPosition();
 
-    // Enable blending for transparency
+    // Enable blending for transparency. Alpha composites "over" (#614): with the plain
+    // SRC_ALPHA func the FBO's alpha dropped under a half-transparent billboard, and the
+    // blit then darkened it a second time.
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     // Disable depth write but keep depth test for proper ordering
     glDepthMask(GL_FALSE);

@@ -361,7 +361,7 @@ private:
     // Appearance
     std::string name_;  // For find() lookup
     bool visible_ = true;
-    sf::Color color_ = sf::Color(200, 100, 50);  // Default orange
+    sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
     std::shared_ptr<Model3D> model_;  // 3D model (null = placeholder cube)
 
@@ -456,7 +456,7 @@ inline PyTypeObject PyEntity3DType = {
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
-                        "    color (Color): Entity color. Default: orange\n"
+                        "    color (Color): Multiplies the model's vertex colours (white = unchanged); the placeholder cube's colour. Default: white\n"
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
                         "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
                         "Attributes:\n"

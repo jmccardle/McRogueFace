@@ -296,8 +296,10 @@ public:
     /// @param view View matrix
     /// @param projection Projection matrix
     /// @param bone_matrices Final bone matrices (global * inverse_bind)
+    /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
     void renderSkinned(unsigned int shader, const mat4& model, const mat4& view,
-                       const mat4& projection, const std::vector<mat4>& bone_matrices);
+                       const mat4& projection, const std::vector<mat4>& bone_matrices,
+                       const vec4* tint = nullptr);
 
     // =========================================================================
     // Python API

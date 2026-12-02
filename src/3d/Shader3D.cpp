@@ -284,6 +284,8 @@ uniform float u_fog_end;
 uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
 uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (Entity3D.color, #614)
+uniform vec4 u_tint;
 
 attribute vec3 a_position;
 attribute vec2 a_texcoord;
@@ -409,6 +411,7 @@ void main() {
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
     vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
     v_texcoord = a_texcoord * clipPos.w;
     v_w = clipPos.w;
@@ -432,6 +435,8 @@ uniform float u_fog_end;
 uniform vec3 u_light_dir;    // direction the light travels, unit length (#586)
 uniform vec3 u_light_color;  // directional light colour (#586)
 uniform vec3 u_ambient;
+uniform float u_tint_on;   // 1.0: multiply u_tint into the vertex colour (Entity3D.color, #614)
+uniform vec4 u_tint;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -476,6 +481,7 @@ void main() {
     float diffuse = max(dot(worldNormal, -u_light_dir), 0.0);
     vec3 lighting = u_ambient + u_light_color * diffuse;
     v_color = vec4(a_color.rgb * lighting, a_color.a);
+    if (u_tint_on > 0.5) v_color *= u_tint;
 
     v_texcoord = a_texcoord;
 

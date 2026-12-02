@@ -406,6 +406,24 @@ int Model3D::getTriangleCount() const
 // Rendering
 // =============================================================================
 
+#ifdef MCRF_HAS_GL
+// Per-draw tint (#609, #614): the shader multiplies u_tint in only while u_tint_on is 1, so every
+// other draw path (which never sets it) is untouched. Returns u_tint_on's location; the caller
+// switches it back off when it drew with a tint.
+static int beginTint(unsigned int shader, const vec4* tint)
+{
+    int tintOnLoc = glGetUniformLocation(shader, "u_tint_on");
+    int tintLoc = glGetUniformLocation(shader, "u_tint");
+    if (tint && tintOnLoc >= 0 && tintLoc >= 0) {
+        glUniform1f(tintOnLoc, 1.0f);
+        glUniform4f(tintLoc, tint->x, tint->y, tint->z, tint->w);
+    } else if (tintOnLoc >= 0) {
+        glUniform1f(tintOnLoc, 0.0f);
+    }
+    return tintOnLoc;
+}
+#endif
+
 void Model3D::render(unsigned int shader, const mat4& model,
                      const mat4& view, const mat4& projection, const vec4* tint)
 {
@@ -422,16 +440,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
     if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
 
-    // Per-draw tint (#609): the shader multiplies u_tint in only while u_tint_on is 1, so every
-    // other draw path (which never sets it) is untouched; switch it back off before returning.
-    int tintOnLoc = glGetUniformLocation(shader, "u_tint_on");
-    int tintLoc = glGetUniformLocation(shader, "u_tint");
-    if (tint && tintOnLoc >= 0 && tintLoc >= 0) {
-        glUniform1f(tintOnLoc, 1.0f);
-        glUniform4f(tintLoc, tint->x, tint->y, tint->z, tint->w);
-    } else if (tintOnLoc >= 0) {
-        glUniform1f(tintOnLoc, 0.0f);
-    }
+    int tintOnLoc = beginTint(shader, tint);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
@@ -1110,7 +1119,7 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
 
 void Model3D::renderSkinned(unsigned int shader, const mat4& model,
                             const mat4& view, const mat4& projection,
-                            const std::vector<mat4>& bone_matrices)
+                            const std::vector<mat4>& bone_matrices, const vec4* tint)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -1125,6 +1134,8 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
     if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+
+    int tintOnLoc = beginTint(shader, tint);
 
     // Upload bone matrices (max 64 bones)
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
@@ -1226,6 +1237,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
 
