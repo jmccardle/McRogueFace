@@ -29,8 +29,10 @@ struct GLState {
     GLboolean cullFace;
     GLenum cullMode;
     GLboolean blend;
-    GLenum blendSrc;
-    GLenum blendDst;
+    // Separate RGB/alpha factors and equations: a pass may use glBlendFuncSeparate (the
+    // billboard pass does), and plain glBlendFunc would collapse them on restore.
+    GLint blendSrcRGB, blendDstRGB, blendSrcAlpha, blendDstAlpha;
+    GLint blendEqRGB, blendEqAlpha;
     GLint viewport[4];
     GLint boundFBO;
     GLint boundProgram;
@@ -232,8 +234,12 @@ void pushState() {
     glGetIntegerv(GL_CULL_FACE_MODE, (GLint*)&state.cullMode);
 
     state.blend = glIsEnabled(GL_BLEND);
-    glGetIntegerv(GL_BLEND_SRC_ALPHA, (GLint*)&state.blendSrc);
-    glGetIntegerv(GL_BLEND_DST_ALPHA, (GLint*)&state.blendDst);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &state.blendSrcRGB);
+    glGetIntegerv(GL_BLEND_DST_RGB, &state.blendDstRGB);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &state.blendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &state.blendDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &state.blendEqRGB);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &state.blendEqAlpha);
 
     glGetIntegerv(GL_VIEWPORT, state.viewport);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &state.boundFBO);
@@ -259,7 +265,9 @@ void popState() {
 
     if (state.blend) glEnable(GL_BLEND);
     else glDisable(GL_BLEND);
-    glBlendFunc(state.blendSrc, state.blendDst);
+    glBlendFuncSeparate(state.blendSrcRGB, state.blendDstRGB,
+                        state.blendSrcAlpha, state.blendDstAlpha);
+    glBlendEquationSeparate(state.blendEqRGB, state.blendEqAlpha);
 
     glViewport(state.viewport[0], state.viewport[1], state.viewport[2], state.viewport[3]);
     glBindFramebuffer(GL_FRAMEBUFFER, state.boundFBO);
