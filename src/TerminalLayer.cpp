@@ -3204,11 +3204,26 @@ static void TL_dealloc(PyObject* self) {
     Py_TYPE(self)->tp_free(self);
 }
 
+// The other owner of the layer that is this wrapper's own: its grid, when this wrapper's
+// grid reference is the only owner of that grid and the grid holds the layer. Then every
+// owner of the layer is reached through this wrapper, so it owns the layer exclusively.
+// Without this, the guide's recipe (a program holding the layer, wired to on_output, the
+// layer in a grid) was a cycle the collector could never free: wrapper -> grid -> layer
+// -> on_output -> program -> wrapper (#651; the case of a view that shares the grid and
+// dies in the same collection is still open).
+static long TL_keepers(const PyTileLayerObject* o) {
+    if (!o->grid || !mcrf::owns_exclusively(o->grid.use_count(), 0)) return 0;
+    const GridLayer* mine = o->data.get();
+    for (const auto& layer : o->grid->layers)
+        if (layer.get() == mine) return 1;
+    return 0;
+}
+
 // The layer owns on_output and on_select. Reported only while this wrapper is the layer's sole owner
 // (#441): a grid that holds the layer keeps calling the callback after the wrapper dies.
 static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
-    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
+    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(o))) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
     if (L) {
         Py_VISIT(L->on_output);
@@ -3219,7 +3234,7 @@ static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
 
 static int TL_clear_refs(PyObject* self) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
-    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), 0)) return 0;
+    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(o))) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
     if (L) {
         Py_CLEAR(L->on_output);
