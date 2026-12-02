@@ -74,7 +74,6 @@ Viewport3D::~Viewport3D() {
         }
     }
 
-    cleanupTestGeometry();
     cleanupFBO();
 
     // Clean up voxel VBO (Milestone 10)
@@ -119,7 +118,6 @@ void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
 #endif
     if (fbo_ == 0) initFBO();
     if (!shader_) initShader();
-    if (testVBO_ == 0) initTestGeometry();
 
     if (fbo_ != 0) render3DContent();
 
@@ -341,9 +339,6 @@ std::shared_ptr<MeshLayer> Viewport3D::addLayer(const std::string& name, int zIn
     auto layer = std::make_shared<MeshLayer>(name, zIndex);
     layer->setViewport(this);  // Allow layer to mark cells as blocking
     meshLayers_.push_back(layer);
-
-    // Disable test cube when layers are added
-    renderTestCube_ = false;
 
     return layer;
 }
@@ -770,80 +765,6 @@ void Viewport3D::initShader() {
     }
 }
 
-void Viewport3D::initTestGeometry() {
-#ifdef MCRF_HAS_GL
-    // Create a colored cube (no texture for now)
-    // Each vertex: position (3) + texcoord (2) + normal (3) + color (4) = 12 floats
-    // Cube has 6 faces * 2 triangles * 3 vertices = 36 vertices
-
-    float cubeVertices[] = {
-        // Front face (red) - normal (0, 0, 1)
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1, -1,  1,  1, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1,  1,  1,  0, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-
-        // Back face (cyan) - normal (0, 0, -1)
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1, -1, -1,  1, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1,  1, -1,  0, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-
-        // Top face (green) - normal (0, 1, 0)
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1,  1,  1, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-
-        // Bottom face (magenta) - normal (0, -1, 0)
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1,  1,  0, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-
-        // Right face (blue) - normal (1, 0, 0)
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1,  1,  0, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-
-        // Left face (yellow) - normal (-1, 0, 0)
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1,  1,  1, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-    };
-
-    testVertexCount_ = 36;
-
-    glGenBuffers(1, &testVBO_);
-    glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-#endif
-}
-
-void Viewport3D::cleanupTestGeometry() {
-#ifdef MCRF_HAS_GL
-    if (testVBO_ != 0) {
-        glDeleteBuffers(1, &testVBO_);
-        testVBO_ = 0;
-    }
-#endif
-}
-
 // =============================================================================
 // 3D Rendering
 // =============================================================================
@@ -928,9 +849,6 @@ void Viewport3D::renderMeshLayers() {
 void Viewport3D::addVoxelLayer(std::shared_ptr<VoxelGrid> grid, int zIndex) {
     if (!grid) return;
     voxelLayers_.push_back({grid, zIndex});
-
-    // Disable test cube when real content is added
-    renderTestCube_ = false;
 }
 
 bool Viewport3D::removeVoxelLayer(std::shared_ptr<VoxelGrid> grid) {
@@ -1161,9 +1079,6 @@ void Viewport3D::render3DContent() {
     // Set up 3D state
     gl::setup3DState();
 
-    // Update test rotation for spinning geometry
-    testRotation_ += 0.02f;
-
     // Render mesh layers first (terrain, etc.) - sorted by z_index
     renderMeshLayers();
 
@@ -1177,45 +1092,6 @@ void Viewport3D::render3DContent() {
 
     // Render billboards (after opaque geometry for proper transparency)
     renderBillboards(view, projection);
-
-    // Render test cube if enabled (disabled when layers are added)
-    if (renderTestCube_ && shader_ && shader_->isValid() && testVBO_ != 0) {
-        // No texture for test geometry
-        beginPass(*shader_, view, projection);
-
-        mat4 model = mat4::rotateY(testRotation_) * mat4::rotateX(testRotation_ * 0.7f);
-        shader_->setUniform("u_model", model);
-
-        // Bind VBO and set up attributes
-        glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-
-        // Vertex format: pos(3) + texcoord(2) + normal(3) + color(4) = 12 floats
-        int stride = 12 * sizeof(float);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride, (void*)(5 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
-
-        // Draw cube
-        glDrawArrays(GL_TRIANGLES, 0, testVertexCount_);
-
-        // Cleanup
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-        shader_->unbind();
-    }
 
     // Restore 2D state
     gl::restore2DState();

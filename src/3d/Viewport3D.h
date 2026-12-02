@@ -362,10 +362,6 @@ private:
     vec3 lightColor_ = vec3(1.0f, 1.0f, 1.0f);
     vec3 ambientColor_ = vec3(0.3f, 0.3f, 0.3f);
 
-    // Render test geometry (temporary, will be replaced by layers)
-    float testRotation_ = 0.0f;
-    bool renderTestCube_ = true;  // Set to false when layers are added
-
     // Animation timing
     float lastFrameTime_ = 0.0f;
     bool firstFrame_ = true;
@@ -401,10 +397,6 @@ private:
     std::unique_ptr<Shader3D> shader_;
     std::unique_ptr<Shader3D> skinnedShader_;  // For skeletal animation
 
-    // Test geometry VBO (cube)
-    unsigned int testVBO_ = 0;
-    unsigned int testVertexCount_ = 0;
-
     // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
     std::unique_ptr<sf::Texture> blitTexture_;
 
@@ -412,10 +404,8 @@ private:
     void initFBO();
     void cleanupFBO();
 
-    // Initialize shader and test geometry
+    // Initialize shader
     void initShader();
-    void initTestGeometry();
-    void cleanupTestGeometry();
 
     // Render 3D content to FBO
     void render3DContent();

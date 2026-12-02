@@ -33,7 +33,6 @@ def near(a, b, tol=6):
 def entity_scene(name, model):
     # An entity at cell (0, 0) stands at world (0.5, 0.5, 0.5).
     vp = make_viewport(name, (4.5, 4.5, 4.5), (0.5, 0.5, 0.5), **FLAT)
-    vp.add_layer("empty")  # a viewport with no layer draws a built-in test cube
     e = mcrfpy.Entity3D(pos=(0, 0))
     vp.entities.append(e)
     e.model = model
@@ -65,7 +64,6 @@ check(near(c, (0, 255, 0)), f"skinned entity color=green: drawn green {c}")
 
 # --- 3. Billboard.opacity scales alpha over a black background ---
 vp = make_viewport("b614", (0, 0, 5), (0, 0, 0), **FLAT)
-vp.add_layer("empty")
 bb = mcrfpy.Billboard(pos=(0, 0, 0), scale=2.0, facing="camera")
 vp.add_billboard(bb)
 for opacity, want in ((1.0, 255), (0.5, 128), (0.0, 0)):
