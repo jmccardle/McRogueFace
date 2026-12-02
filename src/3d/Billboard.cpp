@@ -229,44 +229,49 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
         glUniform4f(colorLoc, 1.0f, 1.0f, 1.0f, opacity_);
     }
 
-    // Handle texture
-    bool hasTexture = (texture_ != nullptr);
+    // Handle texture. Every draw sets the full texture state it depends on (#582, #608):
+    // u_has_texture, the sprite cell's UV mapping and its sampling clamp.
+    const sf::Texture* sfTexture = texture_ ? texture_->getSFMLTexture() : nullptr;
+    bool hasTexture = (sfTexture != nullptr);
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
-    if (hasTexLoc >= 0) {
-        glUniform1i(hasTexLoc, hasTexture ? 1 : 0);
-    }
+    int uvOffsetLoc = glGetUniformLocation(shader, "u_uv_offset");
+    int uvScaleLoc = glGetUniformLocation(shader, "u_uv_scale");
+    int uvClampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+    glUniform1i(hasTexLoc, hasTexture ? 1 : 0);
 
     if (hasTexture) {
-        // Bind texture using PyTexture's underlying sf::Texture
-        const sf::Texture* sfTexture = texture_->getSFMLTexture();
-        if (sfTexture) {
-            glBindTexture(GL_TEXTURE_2D, sfTexture->getNativeHandle());
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, sfTexture->getNativeHandle());
 
-            // Use PyTexture's sprite sheet configuration
-            int sheetW = texture_->sprite_width > 0 ? texture_->sprite_width : 1;
-            int sheetH = texture_->sprite_height > 0 ? texture_->sprite_height : 1;
-            sf::Vector2u texSize = sfTexture->getSize();
-            int tilesPerRow = texSize.x / sheetW;
-            int tilesPerCol = texSize.y / sheetH;
-            if (tilesPerRow < 1) tilesPerRow = 1;
-            if (tilesPerCol < 1) tilesPerCol = 1;
+        // Use PyTexture's sprite sheet configuration
+        int sheetW = texture_->sprite_width > 0 ? texture_->sprite_width : 1;
+        int sheetH = texture_->sprite_height > 0 ? texture_->sprite_height : 1;
+        sf::Vector2u texSize = sfTexture->getSize();
+        int tilesPerRow = texSize.x / sheetW;
+        int tilesPerCol = texSize.y / sheetH;
+        if (tilesPerRow < 1) tilesPerRow = 1;
+        if (tilesPerCol < 1) tilesPerCol = 1;
 
-            // Calculate sprite UV offset
-            float tileU = 1.0f / tilesPerRow;
-            float tileV = 1.0f / tilesPerCol;
-            int tileX = spriteIndex_ % tilesPerRow;
-            int tileY = spriteIndex_ / tilesPerRow;
+        // Calculate sprite UV offset
+        float tileU = 1.0f / tilesPerRow;
+        float tileV = 1.0f / tilesPerCol;
+        int tileX = spriteIndex_ % tilesPerRow;
+        int tileY = spriteIndex_ / tilesPerRow;
+        float u0 = tileX * tileU;
+        float v0 = tileY * tileV;
 
-            // Set UV offset/scale uniforms if available
-            int uvOffsetLoc = glGetUniformLocation(shader, "u_uv_offset");
-            int uvScaleLoc = glGetUniformLocation(shader, "u_uv_scale");
-            if (uvOffsetLoc >= 0) {
-                glUniform2f(uvOffsetLoc, tileX * tileU, tileY * tileV);
-            }
-            if (uvScaleLoc >= 0) {
-                glUniform2f(uvScaleLoc, tileU, tileV);
-            }
-        }
+        // The quad's UVs (0..1) map onto the cell; sampling is clamped to the centres of the
+        // cell's edge texels, so a fragment on the cell border never reads its neighbour.
+        float halfTexelU = 0.5f / static_cast<float>(texSize.x);
+        float halfTexelV = 0.5f / static_cast<float>(texSize.y);
+        glUniform2f(uvOffsetLoc, u0, v0);
+        glUniform2f(uvScaleLoc, tileU, tileV);
+        glUniform4f(uvClampLoc, u0 + halfTexelU, v0 + halfTexelV,
+                    u0 + tileU - halfTexelU, v0 + tileV - halfTexelV);
+    } else {
+        glUniform2f(uvOffsetLoc, 0.0f, 0.0f);
+        glUniform2f(uvScaleLoc, 1.0f, 1.0f);
+        glUniform4f(uvClampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
     // Bind VBO
@@ -303,20 +308,14 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
-    // Unbind texture
+    // Unbind texture and leave the untextured defaults for whatever draws next
     if (hasTexture) {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
-
-    // Reset UV uniforms
-    int uvOffsetLoc = glGetUniformLocation(shader, "u_uv_offset");
-    int uvScaleLoc = glGetUniformLocation(shader, "u_uv_scale");
-    if (uvOffsetLoc >= 0) {
-        glUniform2f(uvOffsetLoc, 0.0f, 0.0f);
-    }
-    if (uvScaleLoc >= 0) {
-        glUniform2f(uvScaleLoc, 1.0f, 1.0f);
-    }
+    glUniform1i(hasTexLoc, 0);
+    glUniform2f(uvOffsetLoc, 0.0f, 0.0f);
+    glUniform2f(uvScaleLoc, 1.0f, 1.0f);
+    glUniform4f(uvClampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
 #endif
 }
 
