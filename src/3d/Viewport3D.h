@@ -391,6 +391,9 @@ private:
 
     // Billboard storage
     std::shared_ptr<std::vector<std::shared_ptr<Billboard>>> billboards_;
+    // #641: scratch list of (squared camera distance, billboard) reused each frame so the
+    // visible billboards can draw back to front without reordering billboards_.
+    std::vector<std::pair<float, Billboard*>> billboardDrawOrder_;
 
     // Voxel layer storage (Milestone 10)
     // Pairs of (VoxelGrid, z_index) for render ordering
