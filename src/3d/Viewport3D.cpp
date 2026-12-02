@@ -2286,7 +2286,7 @@ static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) 
 // =============================================================================
 
 static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", NULL};
+    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", "pitch", "roll", NULL};
 
     const char* layerName = nullptr;
     PyObject* modelObj = nullptr;
@@ -2294,9 +2294,16 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
     float rotation = 0.0f;
     PyObject* scaleObj = nullptr;
     PyObject* colorObj = nullptr;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOO", const_cast<char**>(kwlist),
-                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOOff", const_cast<char**>(kwlist),
+                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj,
+                                     &pitch, &roll)) {
+        return NULL;
+    }
+    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
         return NULL;
     }
 
@@ -2364,7 +2371,7 @@ static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, P
 
     // Add mesh instance
     size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, scale,
-                                 hasTint ? &tint : nullptr);
+                                 hasTint ? &tint : nullptr, pitch, roll);
 
     return PyLong_FromSize_t(index);
 }
@@ -2812,16 +2819,19 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Mesh instance methods (Milestone 6)
     {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0, color=None) -> int\n\n"
+     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0, color=None, pitch=0, roll=0) -> int\n\n"
      "Add a Model3D instance to a layer at the specified position.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to add mesh to (created if needed)\n"
      "    model: Model3D object to place\n"
      "    pos: World position as (x, y, z) tuple\n"
-     "    rotation: Y-axis rotation in degrees\n"
+     "    rotation: Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)\n"
      "    scale: Uniform scale (float) or per-axis (sx, sy, sz) tuple\n"
      "    color: Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this\n"
-     "        instance's vertex colour; None (default) draws the model as it is\n\n"
+     "        instance's vertex colour; None (default) draws the model as it is\n"
+     "    pitch: Nose-up tilt in degrees (about the instance's own X axis). Default 0\n"
+     "    roll: Right-side-down tilt in degrees (about its own Z axis). Default 0\n"
+     "        Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S\n\n"
      "Returns:\n"
      "    Index of the mesh instance"},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,

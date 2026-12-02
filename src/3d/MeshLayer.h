@@ -62,7 +62,9 @@ struct TextureRange {
 struct MeshInstance {
     std::shared_ptr<Model3D> model;       // The model to render
     vec3 position;                         // World position
-    float rotation = 0.0f;                 // Y-axis rotation in degrees
+    float rotation = 0.0f;                 // Yaw: Y-axis rotation in degrees
+    float pitch = 0.0f;                    // Degrees, positive = nose up (#610)
+    float roll = 0.0f;                     // Degrees, positive = right side down (#610)
     vec3 scale = vec3(1.0f, 1.0f, 1.0f);  // Scale factors
     bool tinted = false;                   // Multiply `tint` into the vertex colour (#609)
     vec4 tint = vec4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -155,7 +157,7 @@ public:
     /// @return Instance index for later removal
     size_t addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
                    float rotation = 0.0f, const vec3& scale = vec3(1, 1, 1),
-                   const vec4* tint = nullptr);
+                   const vec4* tint = nullptr, float pitch = 0.0f, float roll = 0.0f);
 
     /// Remove a mesh instance by index
     /// @param index Index returned by addMesh()

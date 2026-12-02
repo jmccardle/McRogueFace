@@ -1,6 +1,7 @@
 // Entity3D.cpp - 3D game entity implementation
 
 #include "Entity3D.h"
+#include <cmath>
 #include <algorithm>
 #include "Viewport3D.h"
 #include "VoxelPoint.h"
@@ -370,6 +371,8 @@ bool Entity3D::setProperty(const std::string& name, float value)
     if (name == "world_y") { world_pos_.y = value; return true; }
     if (name == "world_z") { world_pos_.z = value; return true; }
     if (name == "rotation") { rotation_ = value; return true; }
+    if (name == "pitch") { pitch_ = value; return true; }
+    if (name == "roll") { roll_ = value; return true; }
     if (name == "scale") { scale_ = vec3(value, value, value); return true; }
     if (name == "scale_x") { scale_.x = value; return true; }
     if (name == "scale_y") { scale_.y = value; return true; }
@@ -390,6 +393,8 @@ bool Entity3D::getProperty(const std::string& name, float& value) const
     if (name == "world_y") { value = world_pos_.y; return true; }
     if (name == "world_z") { value = world_pos_.z; return true; }
     if (name == "rotation") { value = rotation_; return true; }
+    if (name == "pitch") { value = pitch_; return true; }
+    if (name == "roll") { value = roll_; return true; }
     if (name == "scale") { value = scale_.x; return true; }  // uniform scale
     if (name == "scale_x") { value = scale_.x; return true; }
     if (name == "scale_y") { value = scale_.y; return true; }
@@ -407,7 +412,7 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
 bool Entity3D::hasProperty(const std::string& name) const
 {
     return name == "world_x" || name == "world_y" || name == "world_z" ||
-           name == "rotation" ||
+           name == "rotation" || name == "pitch" || name == "roll" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
            name == "sprite_index" || name == "visible";
 }
@@ -527,11 +532,12 @@ int Entity3D::getAnimFrame() const
 
 mat4 Entity3D::getModelMatrix() const
 {
-    mat4 model = mat4::identity();
-    model = mat4::translate(world_pos_) * model;
-    model = mat4::rotateY(rotation_ * DEG_TO_RAD) * model;
-    model = mat4::scale(scale_) * model;
-    return model;
+    // T * Ry(yaw) * Rx(-pitch) * Rz(roll) * S: scale, then roll, pitch, yaw about the entity's
+    // origin, then place it. (This used to compose as S * Ry * T, which orbited and scaled the
+    // entity's world position about the world origin whenever rotation or scale was not 0 / 1.)
+    return mat4::translate(world_pos_) *
+           mat4::fromYawPitchRoll(rotation_ * DEG_TO_RAD, pitch_ * DEG_TO_RAD, roll_ * DEG_TO_RAD) *
+           mat4::scale(scale_);
 }
 
 void Entity3D::initCubeGeometry()
@@ -681,7 +687,8 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
-    static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color", NULL};
+    static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
+                                   "pitch", "roll", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -689,9 +696,15 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     PyObject* scale_obj = nullptr;
     int visible = 1;
     PyObject* color_obj = nullptr;
+    float pitch = 0.0f;
+    float roll = 0.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpO", const_cast<char**>(kwlist),
-            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOff", const_cast<char**>(kwlist),
+            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll)) {
+        return -1;
+    }
+    if (!std::isfinite(pitch) || !std::isfinite(roll)) {
+        PyErr_SetString(PyExc_ValueError, "pitch and roll must be finite");
         return -1;
     }
 
@@ -712,6 +725,8 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->grid_x_ = grid_x;
     self->data->grid_z_ = grid_z;
     self->data->rotation_ = rotation;
+    self->data->pitch_ = pitch;
+    self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
 
     // Parse scale
@@ -830,6 +845,32 @@ int Entity3D::set_rotation(PyEntity3DObject* self, PyObject* value, void* closur
         return -1;
     }
     self->data->rotation_ = (float)PyFloat_AsDouble(value);
+    return 0;
+}
+
+PyObject* Entity3D::get_pitch(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->pitch_);
+}
+
+int Entity3D::set_pitch(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    float v;
+    if (!mcrf::to_float(value, v, "pitch")) return -1;
+    self->data->pitch_ = v;
+    return 0;
+}
+
+PyObject* Entity3D::get_roll(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->roll_);
+}
+
+int Entity3D::set_roll(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    float v;
+    if (!mcrf::to_float(value, v, "roll")) return -1;
+    self->data->roll_ = v;
     return 0;
 }
 
@@ -1259,7 +1300,7 @@ PyMethodDef Entity3D::methods[] = {
      "animate(property, target, duration, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace')\n\n"
      "Animate a property over time.\n\n"
      "Args:\n"
-     "    property: A float or int attribute: world_x, world_y, world_z, rotation, scale,\n"
+     "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
      "        scale_x, scale_y, scale_z, sprite_index, visible. Animated in the\n"
      "        attribute's units; other names raise ValueError.\n"
      "    target: Target value (float, or int for sprite_index/visible)\n"
@@ -1289,7 +1330,14 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"world_pos", (getter)Entity3D::get_world_pos, NULL,
      "Current world position (x, y, z) (read-only). Includes animation interpolation.", NULL},
     {"rotation", (getter)Entity3D::get_rotation, (setter)Entity3D::set_rotation,
-     "Y-axis rotation in degrees.", NULL},
+     "Yaw: rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X "
+     "(counter-clockwise seen from above).", NULL},
+    {"pitch", (getter)Entity3D::get_pitch, (setter)Entity3D::set_pitch,
+     "Pitch in degrees, about the entity's own X axis: positive = nose up. Applied after roll, "
+     "before yaw. Animatable.", NULL},
+    {"roll", (getter)Entity3D::get_roll, (setter)Entity3D::set_roll,
+     "Roll in degrees, about the entity's own Z (forward) axis: positive = right side down, as seen "
+     "from behind. Applied first. Animatable.", NULL},
     {"scale", (getter)Entity3D::get_scale, (setter)Entity3D::set_scale,
      "Uniform scale factor. Can also set as (x, y, z) tuple.", NULL},
     {"visible", (getter)Entity3D::get_visible, (setter)Entity3D::set_visible,

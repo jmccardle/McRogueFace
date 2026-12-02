@@ -93,6 +93,8 @@ public:
 
     float getRotation() const { return rotation_; }  // Y-axis rotation in degrees
     void setRotation(float degrees) { rotation_ = degrees; }
+    float getPitch() const { return pitch_; }  // degrees, positive = nose up
+    float getRoll() const { return roll_; }    // degrees, positive = right side down
 
     vec3 getScale() const { return scale_; }
     void setScale(const vec3& s) { scale_ = s; }
@@ -274,6 +276,10 @@ public:
     static int set_grid_pos(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_rotation(PyEntity3DObject* self, void* closure);
     static int set_rotation(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_pitch(PyEntity3DObject* self, void* closure);
+    static int set_pitch(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_roll(PyEntity3DObject* self, void* closure);
+    static int set_roll(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_scale(PyEntity3DObject* self, void* closure);
     static int set_scale(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_visible(PyEntity3DObject* self, void* closure);
@@ -345,6 +351,9 @@ private:
 
     // Rotation (Y-axis, in degrees)
     float rotation_ = 0.0f;
+    // Pitch / roll in degrees (#610): positive pitch = nose up, positive roll = right side down
+    float pitch_ = 0.0f;
+    float roll_ = 0.0f;
 
     // Scale
     vec3 scale_ = vec3(1.0f, 1.0f, 1.0f);
@@ -447,12 +456,16 @@ inline PyTypeObject PyEntity3DType = {
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
-                        "    color (Color): Entity color. Default: orange\n\n"
+                        "    color (Color): Entity color. Default: orange\n"
+                        "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
+                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
                         "Attributes:\n"
                         "    pos (tuple): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
                         "    world_pos (tuple): Current world coordinates (x, y, z) (read-only)\n"
-                        "    rotation (float): Y-axis rotation in degrees\n"
+                        "    rotation (float): Yaw, rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X\n"
+                        "    pitch (float): Nose-up tilt in degrees (about the entity's own X axis), applied after roll, before yaw\n"
+                        "    roll (float): Right-side-down tilt in degrees (about the entity's own Z axis), applied first\n"
                         "    scale (float): Uniform scale factor\n"
                         "    visible (bool): Visibility state\n"
                         "    color (Color): Entity render color\n"
