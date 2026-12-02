@@ -310,10 +310,25 @@ void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, 
     if (!entity) return;
 
     // Get entity's world position (#653: through its ancestors, for a child)
-    vec3 entityPos = entity->getWorldMatrix().transformPoint(vec3(0.0f, 0.0f, 0.0f));
+    const mat4 world = entity->getWorldMatrix();
+    vec3 entityPos = world.transformPoint(vec3(0.0f, 0.0f, 0.0f));
 
-    // Calculate desired camera position behind and above entity
+    // Heading: a root's yaw. A child's `rotation` is relative to its parent (#653), so its
+    // heading is where its +Z axis points in the world, projected onto the ground. Pitched
+    // straight up or down, +Z has no ground component; the heading it pitched from is then
+    // its up axis, reversed when nose-up (the limit of the projection as the pitch nears 90).
     float entityRotation = radians(entity->getRotation());
+    if (entity->isChild()) {
+        const vec3 fwd(world.at(2, 0), world.at(2, 1), world.at(2, 2));
+        const vec3 up(world.at(1, 0), world.at(1, 1), world.at(1, 2));
+        float hx = fwd.x, hz = fwd.z;
+        if (hx * hx + hz * hz <= 1e-8f * (fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z)) {
+            const float s = fwd.y > 0.0f ? -1.0f : 1.0f;
+            hx = s * up.x;
+            hz = s * up.z;
+        }
+        entityRotation = std::atan2(hx, hz);
+    }
     float camX = entityPos.x - std::sin(entityRotation) * distance;
     float camZ = entityPos.z - std::cos(entityRotation) * distance;
     float camY = entityPos.y + height;
@@ -2904,7 +2919,8 @@ PyMethodDef Viewport3D_methods[] = {
      "    (x, y, z) world position tuple, or None if no intersection with the plane"},
     {"follow", (PyCFunction)mcrf::Viewport3D_follow, METH_VARARGS | METH_KEYWORDS,
      "follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None\n\n"
-     "Position camera to follow an entity.\n\n"
+     "Position camera to follow an entity: behind it along its world heading (for a child, "
+     "the direction it faces after its parents' turns) and looking at it.\n\n"
      "Args:\n"
      "    entity: Entity3D to follow\n"
      "    distance: Distance behind entity\n"
