@@ -211,6 +211,43 @@ sf::Color Viewport3D::getFogColor() const {
     );
 }
 
+// =============================================================================
+// Lighting (#586)
+// =============================================================================
+
+bool Viewport3D::setLightDirection(const vec3& dir) {
+    // Normalise in double: a tiny but nonzero direction is still a direction.
+    double x = dir.x, y = dir.y, z = dir.z;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    double len = std::sqrt(x * x + y * y + z * z);
+    if (!(len > 0.0) || !std::isfinite(len)) {
+        // Squares can underflow to 0 or overflow to inf: rescale by the largest component
+        double m = std::max({std::fabs(x), std::fabs(y), std::fabs(z)});
+        if (!(m > 0.0)) return false;
+        x /= m; y /= m; z /= m;
+        len = std::sqrt(x * x + y * y + z * z);
+    }
+    lightDir_ = vec3(static_cast<float>(x / len), static_cast<float>(y / len),
+                     static_cast<float>(z / len));
+    return true;
+}
+
+static vec3 colorToLinear(const sf::Color& c) {
+    return vec3(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f);
+}
+
+static sf::Color linearToColor(const vec3& v) {
+    auto ch = [](float f) {
+        return static_cast<sf::Uint8>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
+    };
+    return sf::Color(ch(v.x), ch(v.y), ch(v.z));
+}
+
+void Viewport3D::setLightColor(const sf::Color& color) { lightColor_ = colorToLinear(color); }
+sf::Color Viewport3D::getLightColor() const { return linearToColor(lightColor_); }
+void Viewport3D::setAmbientColor(const sf::Color& color) { ambientColor_ = colorToLinear(color); }
+sf::Color Viewport3D::getAmbientColor() const { return linearToColor(ambientColor_); }
+
 void Viewport3D::setFogRange(float nearDist, float farDist) {
     fogNear_ = nearDist;
     fogFar_ = farDist;
@@ -652,9 +689,11 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
     unsigned int shaderProgram = shader_->getProgram();
     vec3 cameraPos = camera_.getPosition();
 
-    // Enable blending for transparency
+    // Enable blending for transparency. Alpha composites "over" (#614): with the plain
+    // SRC_ALPHA func the FBO's alpha dropped under a half-transparent billboard, and the
+    // blit then darkened it a second time.
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     // Disable depth write but keep depth test for proper ordering
     glDepthMask(GL_FALSE);
@@ -822,10 +861,10 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
     shader.setUniform("u_enable_snap", vertexSnapEnabled_);
     shader.setUniform("u_enable_dither", ditheringEnabled_);
 
-    // Lighting
-    vec3 lightDir = vec3(0.5f, -0.7f, 0.5f).normalized();
-    shader.setUniform("u_light_dir", lightDir);
-    shader.setUniform("u_ambient", vec3(0.3f, 0.3f, 0.3f));
+    // Lighting (#586): lit = vertex colour * (ambient + light_color * max(dot(n, -light_dir), 0))
+    shader.setUniform("u_light_dir", lightDir_);
+    shader.setUniform("u_light_color", lightColor_);
+    shader.setUniform("u_ambient", ambientColor_);
 
     // Fog
     shader.setUniform("u_fog_start", fogNear_);
@@ -1231,6 +1270,8 @@ bool Viewport3D::setProperty(const std::string& name, float value) {
 bool Viewport3D::setProperty(const std::string& name, const sf::Color& value) {
     if (name == "bg_color") { bgColor_ = value; return true; }
     if (name == "fog_color") { setFogColor(value); return true; }
+    if (name == "light_color") { setLightColor(value); return true; }
+    if (name == "ambient_color") { setAmbientColor(value); return true; }
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1250,6 +1291,8 @@ bool Viewport3D::getProperty(const std::string& name, float& value) const {
 bool Viewport3D::getProperty(const std::string& name, sf::Color& value) const {
     if (name == "bg_color") { value = bgColor_; return true; }
     if (name == "fog_color") { value = getFogColor(); return true; }
+    if (name == "light_color") { value = getLightColor(); return true; }
+    if (name == "ambient_color") { value = getAmbientColor(); return true; }
     return UIDrawable::getProperty(name, value);
 }
 
@@ -1259,7 +1302,8 @@ bool Viewport3D::getProperty(const std::string& name, sf::Vector2f& value) const
 
 bool Viewport3D::hasProperty(const std::string& name) const {
     return name == "fov" || name == "near_clip" || name == "far_clip" || name == "fog_near" || name == "fog_far" ||
-           name == "bg_color" || name == "fog_color" || UIDrawable::hasProperty(name);
+           name == "bg_color" || name == "fog_color" || name == "light_color" || name == "ambient_color" ||
+           UIDrawable::hasProperty(name);
 }
 
 // =============================================================================
@@ -1549,6 +1593,51 @@ static int Viewport3D_set_fog_color(PyViewport3DObject* self, PyObject* value, v
     return 0;
 }
 
+// Lighting (#586)
+static bool Viewport3D_apply_light_dir(Viewport3D& vp, PyObject* value) {
+    mcrf::vec3 dir;
+    if (!PyTuple_GetVec3(value, dir)) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "light_dir must be (x, y, z)");
+        return false;
+    }
+    if (!vp.setLightDirection(dir)) {
+        PyErr_SetString(PyExc_ValueError, "light_dir must be a finite, nonzero (x, y, z) direction");
+        return false;
+    }
+    return true;
+}
+
+static PyObject* Viewport3D_get_light_dir(PyViewport3DObject* self, void* closure) {
+    mcrf::vec3 d = self->data->getLightDirection();
+    return Py_BuildValue("(fff)", d.x, d.y, d.z);
+}
+
+static int Viewport3D_set_light_dir(PyViewport3DObject* self, PyObject* value, void* closure) {
+    return Viewport3D_apply_light_dir(*self->data, value) ? 0 : -1;
+}
+
+static PyObject* Viewport3D_get_light_color(PyViewport3DObject* self, void* closure) {
+    return PyColor(self->data->getLightColor()).pyObject();
+}
+
+static int Viewport3D_set_light_color(PyViewport3DObject* self, PyObject* value, void* closure) {
+    sf::Color color;
+    if (!PyColor::to_color(value, color)) return -1;
+    self->data->setLightColor(color);
+    return 0;
+}
+
+static PyObject* Viewport3D_get_ambient_color(PyViewport3DObject* self, void* closure) {
+    return PyColor(self->data->getAmbientColor()).pyObject();
+}
+
+static int Viewport3D_set_ambient_color(PyViewport3DObject* self, PyObject* value, void* closure) {
+    sf::Color color;
+    if (!PyColor::to_color(value, color)) return -1;
+    self->data->setAmbientColor(color);
+    return 0;
+}
+
 // Fog range
 static PyObject* Viewport3D_get_fog_near(PyViewport3DObject* self, void* closure) {
     return PyFloat_FromDouble(self->data->getFogNear());
@@ -1686,6 +1775,20 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"fog_far", (getter)Viewport3D_get_fog_far, (setter)Viewport3D_set_fog_far,
      MCRF_PROPERTY(fog_far, "Fog end distance."), NULL},
 
+    // Lighting (#586)
+    {"light_dir", (getter)Viewport3D_get_light_dir, (setter)Viewport3D_set_light_dir,
+     MCRF_PROPERTY(light_dir, "Direction the directional light travels, as an (x, y, z) tuple; normalised on set "
+                   "(a zero or non-finite vector raises ValueError). Default (0.5, -0.7, 0.5) normalised: downward "
+                   "toward +X/+Z, so tops are lit and +X/+Z faces get only ambient. Not animatable."), NULL},
+    {"light_color", (getter)Viewport3D_get_light_color, (setter)Viewport3D_set_light_color,
+     MCRF_PROPERTY(light_color, "Directional light colour (Color). Every lit vertex colour is multiplied by "
+                   "ambient_color + light_color * max(dot(normal, -light_dir), 0). Alpha is ignored and reads "
+                   "back as 255. Default white. Animatable."), NULL},
+    {"ambient_color", (getter)Viewport3D_get_ambient_color, (setter)Viewport3D_set_ambient_color,
+     MCRF_PROPERTY(ambient_color, "Ambient light colour (Color), added to the directional term on every face. "
+                   "White ambient with a black light_color gives flat, unshaded colour. Alpha is ignored and "
+                   "reads back as 255. Default 0.3 grey (reads as (77, 77, 77)). Animatable."), NULL},
+
     // Navigation grid properties
     {"grid_size", (getter)Viewport3D_get_grid_size_prop, (setter)Viewport3D_set_grid_size_prop,
      MCRF_PROPERTY(grid_size, "Navigation grid dimensions as (width, depth) tuple."), NULL},
@@ -1719,6 +1822,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
         "enable_vertex_snap", "enable_affine", "enable_dither", "enable_fog",
         "fog_color", "fog_near", "fog_far", "near_clip", "far_clip",
         "visible", "z_index", "name",
+        "light_dir", "light_color", "ambient_color",
         NULL
     };
 
@@ -1741,13 +1845,17 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     int visible = 1;
     int z_index = 0;
     const char* name = nullptr;
+    PyObject* light_dir_obj = nullptr;
+    PyObject* light_color_obj = nullptr;
+    PyObject* ambient_color_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOfOOOppppOffffpis", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOfOOOppppOffffpisOOO", const_cast<char**>(kwlist),
             &pos_obj, &size_obj, &render_res_obj, &fov,
             &camera_pos_obj, &camera_target_obj, &bg_color_obj,
             &enable_vertex_snap, &enable_affine, &enable_dither, &enable_fog,
             &fog_color_obj, &fog_near, &fog_far, &near_clip, &far_clip,
-            &visible, &z_index, &name)) {
+            &visible, &z_index, &name,
+            &light_dir_obj, &light_color_obj, &ambient_color_obj)) {
         return -1;
     }
 
@@ -1828,6 +1936,21 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 
     // Fog range
     self->data->setFogRange(fog_near, fog_far);
+
+    // Lighting (#586); None keeps the default, as for the other optional kwargs
+    if (light_dir_obj && light_dir_obj != Py_None) {
+        if (!Viewport3D_apply_light_dir(*self->data, light_dir_obj)) return -1;
+    }
+    if (light_color_obj && light_color_obj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(light_color_obj, c)) return -1;
+        self->data->setLightColor(c);
+    }
+    if (ambient_color_obj && ambient_color_obj != Py_None) {
+        sf::Color c;
+        if (!PyColor::to_color(ambient_color_obj, c)) return -1;
+        self->data->setAmbientColor(c);
+    }
 
     // Common properties
     self->data->visible = visible;
