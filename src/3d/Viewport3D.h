@@ -402,6 +402,11 @@ private:
     // Render all mesh layers
     void renderMeshLayers();
 
+    // Bind `shader` and set every uniform the PS1 shaders read (camera, PS1 effects, lighting,
+    // fog) plus the untextured defaults (u_has_texture off, identity UV mapping). Every render
+    // pass starts with this, so no pass depends on what an earlier pass or frame left (#608).
+    void beginPass(Shader3D& shader, const mat4& view, const mat4& proj);
+
     // Blit FBO to screen
     void blitToScreen(sf::Vector2f offset, sf::RenderTarget& target);
 };
