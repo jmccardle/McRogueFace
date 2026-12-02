@@ -194,6 +194,7 @@ def x_window_capture():
     x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
     x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
     x11.XFree.argtypes = [ctypes.c_void_p]
+    x11.XDestroyImage.argtypes = [ctypes.c_void_p]
 
     dpy = x11.XOpenDisplay(None)
     assert dpy, "XOpenDisplay failed"
@@ -224,6 +225,7 @@ def x_window_capture():
             v = x11.XGetPixel(im, x, y)
             i = (y * 1024 + x) * 3
             px[i], px[i + 1], px[i + 2] = (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF
+    x11.XDestroyImage(im)   # the image and its 3 MB of pixels (LeakSanitizer reports them)
     x11.XCloseDisplay(dpy)
     return (1024, 768, 3, bytes(px))
 
