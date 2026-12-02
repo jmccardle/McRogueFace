@@ -2,6 +2,7 @@
 #include "McRFPy_Doc.h"
 #include "McRFPy_API.h"
 #include "GameEngine.h"
+#include "PyKey.h"
 
 // #497: modifier state is the one carried by the key event being handled (see
 // GameEngine::noteKeyModifiers), not a poll of the hardware.
@@ -53,7 +54,57 @@ PyObject* PyKeyboard::get_system(PyObject* self, void* closure)
     return m ? PyBool_FromLong(m->system) : NULL;
 }
 
+static GameEngine* running_game()
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "keyboard: the game engine is not running");
+        return nullptr;
+    }
+    return McRFPy_API::game;
+}
+
+PyObject* PyKeyboard::subscript(PyObject* self, PyObject* key)
+{
+    GameEngine* game = running_game();
+    if (!game) return NULL;
+    sf::Keyboard::Key k;
+    if (!PyKey::from_arg(key, &k)) return NULL;
+    if (k == sf::Keyboard::Unknown) {
+        PyErr_SetString(PyExc_ValueError, "keyboard[]: Key.UNKNOWN is not a key that can be held");
+        return NULL;
+    }
+    return PyBool_FromLong(game->isKeyHeld(static_cast<int>(k)));
+}
+
+PyObject* PyKeyboard::get_pressed(PyObject* self, void* closure)
+{
+    GameEngine* game = running_game();
+    if (!game) return NULL;
+    PyObject* set = PyFrozenSet_New(NULL);
+    if (!set) return NULL;
+    for (int code = 0; code < PyKey::NUM_KEYS; code++) {
+        if (!game->isKeyHeld(code)) continue;
+        PyObject* member = PyKey::get_enum_member(code);
+        if (!member || PySet_Add(set, member) < 0) {
+            Py_XDECREF(member);
+            Py_DECREF(set);
+            return NULL;
+        }
+        Py_DECREF(member);
+    }
+    return set;
+}
+
+// No mp_ass_subscript: keyboard[k] = x raises TypeError (read-only).
+PyMappingMethods PyKeyboard::mapping = {
+    .mp_length = NULL,
+    .mp_subscript = PyKeyboard::subscript,
+    .mp_ass_subscript = NULL,
+};
+
 PyGetSetDef PyKeyboard::getsetters[] = {
+    {"pressed", (getter)PyKeyboard::get_pressed, NULL,
+     MCRF_PROPERTY(pressed, "Every key held right now (frozenset of Key, read-only). Same state as keyboard[key]: built from the key event stream, cleared on focus loss."), NULL},
     {"shift", (getter)PyKeyboard::get_shift, NULL,
      MCRF_PROPERTY(shift, "True if Shift was held for the key event being handled (read-only). Read from the event stream, so it is correct inside on_key, for synthesized events and in headless runs."), NULL},
     {"ctrl", (getter)PyKeyboard::get_ctrl, NULL,
