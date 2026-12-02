@@ -224,8 +224,13 @@ def worker():
         except RuntimeError as e:
             say("WORKER raised: %s" % e)
             stop.set()
+            # Only after the close was seen: wait for the driver to leave its loop, so it
+            # is not still alive (parked by CPython, frames and all) at interpreter teardown,
+            # which LeakSanitizer reports. Without the join that was a race.
+            drv.join()
             return
-threading.Thread(target=driver, daemon=True).start()
+drv = threading.Thread(target=driver, daemon=True)
+drv.start()
 threading.Thread(target=worker).start()           # non-daemon
 claimed.wait()
 sys.exit(0)
