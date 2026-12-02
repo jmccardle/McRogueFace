@@ -801,9 +801,9 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
 
         // Use skinned rendering if model has skeleton and we have bone matrices
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
         } else {
-            model_->render(shader, model, view, proj, &tint);
+            model_->render(shader, model, view, proj, &tint, unlit_);
         }
         return;
     }
@@ -824,9 +824,11 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
     setModelUniforms(shader, model);
 
-    // Untextured, whatever drew before (#608)
+    // Untextured, whatever drew before (#608); lit unless Entity3D.unlit (#654), reset below
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
     glUniform1i(hasTexLoc, 0);
+    int unlitLoc = glGetUniformLocation(shader, "u_unlit");
+    glUniform1f(unlitLoc, unlit_ ? 1.0f : 0.0f);
 
     // Bind VBO and set up attributes at the shader's locations (Shader3D::ATTRIB_*). The cube
     // has no texcoords (array off) and one colour: the entity's, as a constant attribute.
@@ -853,6 +855,7 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
     glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
     glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUniform1f(unlitLoc, 0.0f);
 #else
     (void)world; (void)view; (void)proj; (void)shader;
 #endif // MCRF_HAS_GL
@@ -877,7 +880,7 @@ bool refuseChild(PyEntity3DObject* self, const char* what)
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", NULL};
+                                   "pitch", "roll", "unlit", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -887,9 +890,11 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     PyObject* color_obj = nullptr;
     float pitch = 0.0f;
     float roll = 0.0f;
+    int unlit = 0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOff", const_cast<char**>(kwlist),
-            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffp", const_cast<char**>(kwlist),
+            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
+            &unlit)) {
         return -1;
     }
     if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
@@ -919,6 +924,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->pitch_ = pitch;
     self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
+    self->data->unlit_ = unlit != 0;
 
     self->data->scale_ = scale;
 
@@ -1125,6 +1131,23 @@ int Entity3D::set_sprite_index(PyEntity3DObject* self, PyObject* value, void*)
     long v = PyLong_AsLong(value);
     if (v == -1 && PyErr_Occurred()) return -1;
     self->data->sprite_index_ = (int)v;
+    return 0;
+}
+
+PyObject* Entity3D::get_unlit(PyEntity3DObject* self, void* closure)
+{
+    return PyBool_FromLong(self->data->unlit_ ? 1 : 0);
+}
+
+int Entity3D::set_unlit(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete unlit");
+        return -1;
+    }
+    const int truth_ = PyObject_IsTrue(value);
+    if (truth_ < 0) return -1;
+    self->data->unlit_ = truth_ != 0;
     return 0;
 }
 
@@ -1606,6 +1629,10 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
      "with no model, the placeholder cube's colour.", NULL},
+    {"unlit", (getter)Entity3D::get_unlit, (setter)Entity3D::set_unlit,
+     "Draw at full brightness (bool, default False): ambient + light colour with no directional "
+     "term, as billboards are, so lamps do not dim with light_dir; still fogged (#654). Applies to "
+     "the model (every face) or the placeholder cube.", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
      "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
      "or for a child its root ancestor's. None while not in one.", NULL},

@@ -160,6 +160,7 @@ SLOW_TESTS = {
     "integration/guide_3d_recipes_test.py": 40,  # every 3D guide snippet with pixel checks: 7 s alone
     "regression/issue_606_windowed_3d_screenshot_test.py": 60,  # windowed child engines; 6 s alone, >10 s under a parallel suite
     "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
+    "unit/model3d_draw_state_leak_pixel_test.py": 40,  # ~70 3D screenshots: 6.5 s alone
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
     "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
     # Two windowed children, each with a 30 s window-search/hang detector that must be able

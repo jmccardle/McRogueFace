@@ -210,6 +210,24 @@ the first time a name is used. One `Model3D` can be placed any number of times.
 `Model3D.cube(size, color)`, `Model3D.plane(width, depth, segments, color)` and
 `Model3D.sphere(radius, segments, rings, color)` (drawn inside out today, section 15) build
 primitives centred on their origin, with `color` baked into their vertices (default white).
+`Model3D.cylinder(radius, height, segments, color)` and `Model3D.cone(...)` (defaults 0.5, 1.0,
+12) stand on the y axis, centred on the origin, capped, with flat-shaded sides.
+
+`Model3D.from_mesh(vertices, faces, *, face_colors, vertex_colors, uvs, smooth, unlit,
+texture, name)` builds a model from your own data: `vertices` are `(x, y, z)` in the model's
+own space (their origin is the pivot it is placed and rotated about), and each face is 3 or
+more vertex indices forming a planar, convex polygon. Counter-clockwise seen from outside is
+the front (+y up, +z forward, as everywhere here); back faces are not drawn, so a card meant to
+be seen from both sides needs its face twice, once reversed. `face_colors` is one colour or
+one per face, `vertex_colors` one per vertex; `smooth=True` averages normals over the faces
+sharing a vertex. `uvs` gives one `(u, v)` per corner of each face, 0..1 across the whole
+texture with `(0, 0)` its top-left pixel, or `None` for a face that stays untextured.
+`Model3D.texture` (or `texture=`) is sampled nearest; the texel colour multiplies the
+face/vertex colour and the per-draw tint. A model without UVs refuses a texture; the
+primitives all have UVs. `unlit` (True, or one bool per face) draws those faces at full
+brightness, as billboards are, whatever `light_dir` says: lamps, screens, glowing pickups.
+`Entity3D.unlit = True` does the same for a whole entity. Bad data raises `ValueError`,
+`IndexError` or `TypeError` naming the offending index.
 
 <!-- snippet: 523_3d_meshes region=primitives -->
 ```python
