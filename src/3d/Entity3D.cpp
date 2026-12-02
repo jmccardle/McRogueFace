@@ -553,6 +553,7 @@ bool Entity3D::setProperty(const std::string& name, int value)
 {
     if (name == "sprite_index") { sprite_index_ = value; return true; }
     if (name == "visible") { visible_ = value != 0; return true; }
+    if (name == "unlit") { unlit_ = value != 0; return true; }
     return false;
 }
 
@@ -575,6 +576,7 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
 {
     if (name == "sprite_index") { value = sprite_index_; return true; }
     if (name == "visible") { value = visible_ ? 1 : 0; return true; }
+    if (name == "unlit") { value = unlit_ ? 1 : 0; return true; }
     return false;
 }
 
@@ -583,7 +585,7 @@ bool Entity3D::hasProperty(const std::string& name) const
     return name == "world_x" || name == "world_y" || name == "world_z" ||
            name == "rotation" || name == "pitch" || name == "roll" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
-           name == "sprite_index" || name == "visible";
+           name == "sprite_index" || name == "visible" || name == "unlit";
 }
 
 // =============================================================================
@@ -1594,7 +1596,7 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Grid position (tuple[int, int]) as (x, z). Setting triggers smooth movement; set with a tuple of ints. "
      "A child (see children) has no grid position: reading or setting it raises RuntimeError.", NULL},
     {"grid_pos", (getter)Entity3D::get_grid_pos, (setter)Entity3D::set_grid_pos,
-     "Grid position (tuple[int, int]) as (x, z). Same as pos; a child has none (RuntimeError).", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Same as pos; a child has none, and reading or setting it raises RuntimeError.", NULL},
     {"world_pos", (getter)Entity3D::get_world_pos, NULL,
      "Current position (tuple[float, float, float], read-only) as (x, y, z). Includes animation interpolation. "
      "For a child, relative to its parent (use to_world() for the world position).", NULL},
