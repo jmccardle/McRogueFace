@@ -7,17 +7,19 @@
 #include "PyPositionHelper.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <unordered_map>
 
-// #111 - Static member for simulated mouse position in headless mode
-sf::Vector2i McRFPy_Automation::simulated_mouse_pos(0, 0);
-
-// #111 - Get simulated mouse position for headless mode
-sf::Vector2i McRFPy_Automation::getSimulatedMousePosition() {
-    return simulated_mouse_pos;
+// #601: the pointer is the engine's (GameEngine::pointerPosition, game coordinates), moved
+// by injected and real mouse events alike. (0, 0) before there is an engine.
+sf::Vector2i McRFPy_Automation::pointerPosition() {
+    auto engine = McRFPy_API::game;
+    if (!engine) return sf::Vector2i(0, 0);
+    const sf::Vector2f p = engine->pointerPosition();
+    return sf::Vector2i(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
 }
 
 // Helper function to get game engine
@@ -142,13 +144,8 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
     auto engine = getGameEngine();
     if (!engine) return;
 
-    // #111 - Track simulated mouse position for headless mode
-    if (type == sf::Event::MouseMoved ||
-        type == sf::Event::MouseButtonPressed ||
-        type == sf::Event::MouseButtonReleased) {
-        simulated_mouse_pos = sf::Vector2i(x, y);
-    }
-
+    // x, y are game coordinates (#601): processEvent(injected) uses them as they are, and
+    // they become the engine's pointer position.
     sf::Event event;
     event.type = type;
 
@@ -174,7 +171,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
     }
 
     engine->noteMouseRelease(event);   // #590
-    engine->processEvent(event);
+    engine->processEvent(event, /*injected=*/true);
 }
 
 // Inject keyboard event into the game engine
@@ -286,33 +283,11 @@ PyObject* McRFPy_Automation::_screenshot(PyObject* self, PyObject* args) {
 
 // Get current mouse position - returns Vector object
 PyObject* McRFPy_Automation::_position(PyObject* self, PyObject* args) {
-    int x, y;
-
-    auto engine = getGameEngine();
-    if (!engine || !engine->getRenderTargetPtr()) {
-        x = simulated_mouse_pos.x;
-        y = simulated_mouse_pos.y;
-    }
-    else if (engine->isHeadless()) {
-        // In headless mode, return the simulated mouse position (#111)
-        x = simulated_mouse_pos.x;
-        y = simulated_mouse_pos.y;
-    }
-    else if (auto* window = dynamic_cast<sf::RenderWindow*>(engine->getRenderTargetPtr())) {
-        // In windowed mode, return the actual mouse position relative to window
-        sf::Vector2i pos = sf::Mouse::getPosition(*window);
-        x = pos.x;
-        y = pos.y;
-    }
-    else {
-        // Fallback to simulated position
-        x = simulated_mouse_pos.x;
-        y = simulated_mouse_pos.y;
-    }
-
-    // Return a Vector object
-    PyObject* result = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)x, (float)y);
-    return result;
+    // #601: game coordinates in every mode -- where the last mouse event (injected or real)
+    // put the pointer. Windowed, this used to be the hardware cursor in window pixels, so
+    // click()/scroll() without a position, moveRel() and dragTo() started from there.
+    const sf::Vector2i p = pointerPosition();
+    return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)p.x, (float)p.y);
 }
 
 // Get screen size - returns Vector object
@@ -379,7 +354,8 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
 // cursor is outside the window, not at some new point inside it.
 PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    injectMouseEvent(sf::Event::MouseLeft, simulated_mouse_pos.x, simulated_mouse_pos.y);
+    const sf::Vector2i p = pointerPosition();
+    injectMouseEvent(sf::Event::MouseLeft, p.x, p.y);
     return exitOrNone();
 }
 
@@ -971,8 +947,8 @@ static PyMethodDef automationMethods[] = {
     {"position", McRFPy_Automation::_position, METH_NOARGS,
      MCRF_METHOD(automation, position,
          MCRF_SIG("()", "Vector"),
-         MCRF_DESC("Get the current mouse position as a Vector."),
-         MCRF_RETURNS("Vector: current mouse position in screen coordinates")
+         MCRF_DESC("Get the mouse position: where the last mouse event, injected by automation or real, put the pointer."),
+         MCRF_RETURNS("Vector: the position in game coordinates ((0, 0) before any mouse event)")
      )},
     {"size", McRFPy_Automation::_size, METH_NOARGS,
      MCRF_METHOD(automation, size,
@@ -1168,7 +1144,11 @@ static PyMethodDef automationMethods[] = {
 static PyModuleDef automationModule = {
     PyModuleDef_HEAD_INIT,
     "mcrfpy.automation",
-    "Automation API for McRogueFace - PyAutoGUI-compatible interface",
+    "Automation API for McRogueFace - PyAutoGUI-compatible interface.\n\n"
+    "Every mouse position, given or returned, is in game coordinates (the space the UI is laid "
+    "out in, Window.game_resolution), headless and windowed alike, whatever the window size and "
+    "scaling_mode: a handler receives exactly the position the event was sent to. Events are "
+    "delivered to the engine directly; the hardware cursor does not move.",
     -1,
     automationMethods
 };

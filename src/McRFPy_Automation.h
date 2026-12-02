@@ -58,12 +58,9 @@ public:
     static sf::Keyboard::Key stringToKey(const std::string& keyName);
     static void sleep_ms(int milliseconds);
     
-    // #111 - Simulated mouse position for headless mode
-    static sf::Vector2i getSimulatedMousePosition();
+    // #601 - The engine's pointer position, game coordinates (rounded); (0, 0) without an engine.
+    static sf::Vector2i pointerPosition();
 
 private:
     static GameEngine* getGameEngine();
-
-    // #111 - Track simulated mouse position for headless mode
-    static sf::Vector2i simulated_mouse_pos;
 };

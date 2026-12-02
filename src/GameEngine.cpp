@@ -985,7 +985,7 @@ struct KeystrokeScope {
 };
 }  // namespace
 
-void GameEngine::processEvent(const sf::Event& event)
+void GameEngine::processEvent(const sf::Event& event, bool injected)
 {
     std::string actionType;
     int actionCode = 0;
@@ -1006,6 +1006,20 @@ void GameEngine::processEvent(const sf::Event& event)
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseWheelScrolled) actionType = "start";
     else if (event.type == sf::Event::KeyReleased || event.type == sf::Event::MouseButtonReleased) actionType = "end";
 
+    // #601: the event's own position, in game coordinates, is where the pointer is: click
+    // handlers hit-test there (never at the hardware cursor, which an injected event does
+    // not move), and hover walks from there. Automation sends game coordinates already.
+    auto notePointer = [&](int x, int y) {
+        const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
+        pointer_pos = injected ? p : windowToGameCoords(p);
+    };
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
+        notePointer(event.mouseButton.x, event.mouseButton.y);
+    else if (event.type == sf::Event::MouseWheelScrolled)
+        notePointer(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
+    else if (event.type == sf::Event::MouseMoved)
+        notePointer(event.mouseMove.x, event.mouseMove.y);
+
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         actionCode = ActionCode::keycode(event.mouseButton.button);
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
@@ -1022,7 +1036,7 @@ void GameEngine::processEvent(const sf::Event& event)
     {
         // Cast to PyScene to call do_mouse_hover
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_hover(event.mouseMove.x, event.mouseMove.y);
+            pyscene->do_mouse_hover(pointer_pos);
         }
         return;
     }
