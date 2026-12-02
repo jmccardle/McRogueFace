@@ -334,9 +334,8 @@ private:
     int internalWidth_ = 320;
     int internalHeight_ = 240;
 
-    // FBO for render-to-texture
+    // FBO for render-to-texture; its colour attachment is blitTexture_ (#612)
     unsigned int fbo_ = 0;
-    unsigned int colorTexture_ = 0;
     unsigned int depthRenderbuffer_ = 0;
 
     // Camera
@@ -371,6 +370,11 @@ private:
     float lastFrameTime_ = 0.0f;
     bool firstFrame_ = true;
 
+    // #585: a render that cannot happen (no GL, no framebuffer) is reported once, as an
+    // exception (print_callback_error), never drawn as a placeholder.
+    bool renderFailureReported_ = false;
+    void reportRenderFailure(const char* message);
+
     // Mesh layers for terrain, static geometry
     std::vector<std::shared_ptr<MeshLayer>> meshLayers_;
 
@@ -401,7 +405,7 @@ private:
     unsigned int testVBO_ = 0;
     unsigned int testVertexCount_ = 0;
 
-    // SFML texture for blitting (wraps GL texture)
+    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
     std::unique_ptr<sf::Texture> blitTexture_;
 
     // Initialize/cleanup FBO
@@ -461,6 +465,10 @@ inline PyTypeObject PyViewport3DType = {
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .tp_doc = PyDoc_STR("Viewport3D(pos=None, size=None, **kwargs)\n\n"
                         "A 3D rendering viewport that displays a 3D scene as a UI element.\n\n"
+                        "Rendering it needs OpenGL, initialised when it is first drawn; like all\n"
+                        "rendering (#451) that needs a display, also under --headless (use\n"
+                        "xvfb-run). If GL cannot be initialised, the first draw raises\n"
+                        "RuntimeError (as a callback error, #569) instead of drawing anything (#585).\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Position as (x, y) tuple. Default: (0, 0)\n"
                         "    size (tuple, optional): Display size as (width, height). Default: (320, 240)\n\n"

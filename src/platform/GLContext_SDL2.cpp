@@ -62,6 +62,9 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     GLuint fbo, tex, depth = 0;
 
     // Create FBO
+    // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
+    GLint previousFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFBO);
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
@@ -91,15 +94,52 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
 
     // Check completeness
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
         if (depth) glDeleteRenderbuffers(1, &depth);
         glDeleteTextures(1, &tex);
         glDeleteFramebuffers(1, &fbo);
         return 0;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
     *colorTex = tex;
+    return fbo;
+}
+
+unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int height, unsigned int* depthRB) {
+    if (colorTex == 0) return 0;
+
+    GLuint fbo = 0, depth = 0;
+    // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
+    GLint previousFBO = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFBO);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+
+    // Note: GLES2 uses GL_DEPTH_COMPONENT16 instead of GL_DEPTH_COMPONENT24
+    if (depthRB) {
+        GLint previousRB = 0;
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRB);
+        glGenRenderbuffers(1, &depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, depth);
+#ifdef __EMSCRIPTEN__
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
+#else
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+#endif
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, previousRB);
+    }
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        if (depth) glDeleteRenderbuffers(1, &depth);
+        glDeleteFramebuffers(1, &fbo);
+        return 0;
+    }
+    if (depthRB) *depthRB = depth;
     return fbo;
 }
 
@@ -109,6 +149,12 @@ void bindFramebuffer(unsigned int fbo) {
 
 void bindDefaultFramebuffer() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+unsigned int boundFramebuffer() {
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    return static_cast<unsigned int>(fbo);
 }
 
 void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int depthRB) {
