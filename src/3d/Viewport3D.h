@@ -445,6 +445,8 @@ inline PyTypeObject PyViewport3DType = {
                         "Keyword Args:\n"
                         "    render_resolution (tuple): Internal render resolution (width, height). Default: (320, 240)\n"
                         "    fov (float): Camera field of view in degrees. Default: 60\n"
+                        "    near_clip (float): Camera near clip distance, > 0 and < far_clip. Default: 0.1\n"
+                        "    far_clip (float): Camera far clip distance, > near_clip. Default: 100\n"
                         "    camera_pos (tuple): Camera position (x, y, z). Default: (0, 0, 5)\n"
                         "    camera_target (tuple): Camera look-at point (x, y, z). Default: (0, 0, 0)\n"
                         "    bg_color (Color): Background clear color. Default: (25, 25, 50)\n"
