@@ -424,6 +424,9 @@ public:
     // stream, on every backend. noteKeyModifiers() updates it; it must run exactly once
     // per event, before filterDevInput() and processEvent().
     bool keyEventIsRepeat() const { return key_event_repeat; }
+    // #613: is this key held, per the same event stream (PRESSED sets, RELEASED clears,
+    // REPEATED changes nothing, focus loss clears all)? mcrfpy.keyboard[key] / .pressed.
+    bool isKeyHeld(int code) const { return code >= 0 && code < static_cast<int>(keys_held.size()) && keys_held[code]; }
     void dispatchText(uint32_t codepoint);  // #495
 
     // #564: the keystroke the event being dispatched belongs to. Every key event (press,
