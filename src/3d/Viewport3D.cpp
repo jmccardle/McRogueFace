@@ -744,6 +744,10 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
     // Disable depth write but keep depth test for proper ordering
     glDepthMask(GL_FALSE);
 
+    // #641: with depth writes off, draw order is the only occlusion between billboards, so
+    // draw back to front (farthest from the camera first). billboards_ itself keeps its
+    // order (Python-visible); stable_sort keeps insertion order for equal distances.
+    billboardDrawOrder_.clear();
     for (auto& billboard : *billboards_) {
         if (billboard && billboard->isVisible()) {
             // Frustum culling for billboards
@@ -754,8 +758,13 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
                 continue;  // Skip - outside frustum
             }
 
-            billboard->render(shaderProgram, view, proj, cameraPos);
+            billboardDrawOrder_.emplace_back((pos - cameraPos).lengthSquared(), billboard.get());
         }
+    }
+    std::stable_sort(billboardDrawOrder_.begin(), billboardDrawOrder_.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (auto& entry : billboardDrawOrder_) {
+        entry.second->render(shaderProgram, view, proj, cameraPos);
     }
 
     // Restore depth writing
