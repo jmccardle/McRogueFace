@@ -1178,6 +1178,13 @@ void Viewport3D::render3DContent() {
     // Set up 3D state
     gl::setup3DState();
 
+    // No texture bound while drawing into the FBO: the last frame's blit left this viewport's
+    // own colour texture bound on unit 0, and the shaders declare u_texture on unit 0 even
+    // for untextured draws, which WebGL rejects as a framebuffer feedback loop (every draw
+    // failed with GL_INVALID_OPERATION). Textured passes bind their texture themselves.
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     // Update test rotation for spinning geometry
     testRotation_ += 0.02f;
 
