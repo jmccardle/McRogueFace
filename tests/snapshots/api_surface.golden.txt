@@ -1024,6 +1024,7 @@ submodule automation
   prop anim_speed: float (rw)
   prop anim_time: float (rw)
   prop auto_animate: bool (rw)
+  prop children: EntityCollection3D (ro)
   prop color: Color (rw)
   prop grid_pos: Any (rw)
   prop idle_clip: str (rw)
@@ -1031,6 +1032,7 @@ submodule automation
   prop model: Model3D | None (rw)
   prop name: str (rw)
   prop on_anim_complete: Any (rw)
+  prop parent: Entity3D | None (ro)
   prop pitch: float (rw)
   prop pos: Any (rw)
   prop roll: float (rw)
@@ -1040,6 +1042,7 @@ submodule automation
   prop scale_y: float (rw)
   prop scale_z: float (rw)
   prop sprite_index: int (rw)
+  prop unlit: bool (rw)
   prop viewport: Viewport3D | None (ro)
   prop visible: bool (rw)
   prop walk_clip: str (rw)
@@ -1053,6 +1056,7 @@ submodule automation
   meth follow_path :: follow_path(path: list[tuple[int, int]], /) -> None
   meth path_to :: path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]
   meth teleport :: teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None
+  meth to_world :: to_world(point: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[float, float, float]
   meth update_visibility :: update_visibility() -> None
 [EntityCollection3D]
   meth append :: append(entity: Entity3D, /) -> None
@@ -1078,9 +1082,13 @@ submodule automation
   prop has_skeleton: bool (ro)
   prop mesh_count: int (ro)
   prop name: str (ro)
+  prop texture: Texture | None (rw)
   prop triangle_count: int (ro)
   prop vertex_count: int (ro)
+  meth cone :: cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth cube :: cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
+  meth cylinder :: cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
+  meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh') -> Model3D
   meth plane :: plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth sphere :: sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
 [PropertyBinding]

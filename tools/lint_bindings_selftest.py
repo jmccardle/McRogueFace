@@ -249,7 +249,23 @@ int set_parent(PyObject* self, PyObject* value) {
     if (!UIDrawable::canAdopt(p, d.get())) return -1;
     d->setParent(p);
     return 0;
-}""", []),
+}
+bool Entity3D::moveToParent(const std::shared_ptr<Entity3D>& parent) {
+    if (!parent->canAdopt(this)) return false;
+    setParent(parent);
+    return true;
+}
+void Entity3D::setParent(const std::shared_ptr<Entity3D>& p) { parent_ = p; }""", []),
+    ("#653: a member function linking itself without the cycle check", """
+bool Entity3D::moveToParent(const std::shared_ptr<Entity3D>& parent) {
+    removeFromViewport();
+    setParent(parent);
+    return true;
+}""", [("adopt-unchecked", "setParent() without canAdopt")]),
+    ("#653: an Entity3D children_ insert needs the remove first", """
+void Entity3D::adopt(const std::shared_ptr<Entity3D>& c) {
+    children_->push_back(c);
+}""", [("entity-unlinked", "children_->push_back() without")]),
 ]
 
 

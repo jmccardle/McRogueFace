@@ -3,7 +3,9 @@
 #include "Model3D.h"
 #include "PyWrap.h"
 #include "PyColor.h"
+#include "McRFPy_Doc.h"
 #include "Shader3D.h"
+#include "PyTexture.h"
 #include "cgltf.h"
 #include "../platform/GLContext.h"
 
@@ -39,6 +41,8 @@ ModelMesh::ModelMesh(ModelMesh&& other) noexcept
     , vertex_count(other.vertex_count)
     , index_count(other.index_count)
     , material_index(other.material_index)
+    , has_uvs(other.has_uvs)
+    , unlit(other.unlit)
     , pending_vertices(std::move(other.pending_vertices))
     , pending_indices(std::move(other.pending_indices))
 {
@@ -56,6 +60,8 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
         vertex_count = other.vertex_count;
         index_count = other.index_count;
         material_index = other.material_index;
+        has_uvs = other.has_uvs;
+        unlit = other.unlit;
         pending_vertices = std::move(other.pending_vertices);
         pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
@@ -77,6 +83,7 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     , index_count(other.index_count)
     , material_index(other.material_index)
     , is_skinned(other.is_skinned)
+    , has_uvs(other.has_uvs)
     , pending_vertices(std::move(other.pending_vertices))
     , pending_indices(std::move(other.pending_indices))
 {
@@ -95,6 +102,7 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
         index_count = other.index_count;
         material_index = other.material_index;
         is_skinned = other.is_skinned;
+        has_uvs = other.has_uvs;
         pending_vertices = std::move(other.pending_vertices);
         pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
@@ -265,6 +273,7 @@ Model3D::Model3D(Model3D&& other) noexcept
     , skeleton_(std::move(other.skeleton_))
     , animation_clips_(std::move(other.animation_clips_))
     , default_bone_transforms_(std::move(other.default_bone_transforms_))
+    , texture_(std::move(other.texture_))
 {
 }
 
@@ -281,6 +290,7 @@ Model3D& Model3D::operator=(Model3D&& other) noexcept
         skeleton_ = std::move(other.skeleton_);
         animation_clips_ = std::move(other.animation_clips_);
         default_bone_transforms_ = std::move(other.default_bone_transforms_);
+        texture_ = std::move(other.texture_);
     }
     return *this;
 }
@@ -401,6 +411,13 @@ int Model3D::getVertexCount() const
     return total;
 }
 
+bool Model3D::hasUVs() const
+{
+    for (const auto& mesh : meshes_) if (mesh.has_uvs) return true;
+    for (const auto& mesh : skinned_meshes_) if (mesh.has_uvs) return true;
+    return false;
+}
+
 int Model3D::getTriangleCount() const
 {
     int total = 0;
@@ -441,10 +458,58 @@ static int beginTint(unsigned int shader, const vec4* tint)
     }
     return tintOnLoc;
 }
+
+// Texture and unlit state per submesh (#652, #654). A draw starts from the pass defaults
+// (Viewport3D::beginPass: u_has_texture off, u_unlit 0, identity UV mapping, no texture bound)
+// and sets, for every submesh, exactly the state that submesh needs; end() puts the defaults
+// back, so nothing leaks into the next entity, instance, terrain, voxel or billboard draw.
+namespace {
+struct SurfaceState {
+    int hasTexLoc = -1, unlitLoc = -1;
+    unsigned int texHandle = 0;   // 0: the model has no texture
+    bool bound = false;
+
+    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& tex) {
+        hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
+        unlitLoc = glGetUniformLocation(shader, "u_unlit");
+        if (tex) {
+            texHandle = tex->getSFMLTexture()->getNativeHandle();
+            // UVs span the whole texture (0..1, an atlas): identity mapping, whole-texture
+            // clamp. Set explicitly rather than trusted from whatever drew before.
+            int off = glGetUniformLocation(shader, "u_uv_offset");
+            int scale = glGetUniformLocation(shader, "u_uv_scale");
+            int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+            if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
+            if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
+            if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
+        }
+    }
+
+    void apply(bool has_uvs, bool unlit) {
+        const bool textured = texHandle != 0 && has_uvs;
+        if (textured && !bound) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, texHandle);
+            bound = true;
+        }
+        if (hasTexLoc >= 0) glUniform1i(hasTexLoc, textured ? 1 : 0);
+        if (unlitLoc >= 0) glUniform1f(unlitLoc, unlit ? 1.0f : 0.0f);
+    }
+
+    void end() {
+        if (bound) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
+        if (unlitLoc >= 0) glUniform1f(unlitLoc, 0.0f);
+    }
+};
+}  // namespace
 #endif
 
 void Model3D::render(unsigned int shader, const mat4& model,
-                     const mat4& view, const mat4& projection, const vec4* tint)
+                     const mat4& view, const mat4& projection, const vec4* tint, bool unlit)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -461,11 +526,13 @@ void Model3D::render(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
+    SurfaceState surface(shader, texture_);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
+        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
         glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
 
         // Set up vertex attributes (matching MeshVertex layout)
@@ -506,6 +573,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    surface.end();
     if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
@@ -531,10 +599,12 @@ std::shared_ptr<Model3D> Model3D::cube(float size, const vec4& color)
         v.normal = normal;
         v.color = color;
 
-        v.position = p0; v.texcoord = vec2(0, 0); vertices.push_back(v);
-        v.position = p1; v.texcoord = vec2(1, 0); vertices.push_back(v);
-        v.position = p2; v.texcoord = vec2(1, 1); vertices.push_back(v);
-        v.position = p3; v.texcoord = vec2(0, 1); vertices.push_back(v);
+        // p0..p3 run bottom-left, bottom-right, top-right, top-left seen from outside; v runs
+        // down like image rows (#652), so a texture is upright on the side faces.
+        v.position = p0; v.texcoord = vec2(0, 1); vertices.push_back(v);
+        v.position = p1; v.texcoord = vec2(1, 1); vertices.push_back(v);
+        v.position = p2; v.texcoord = vec2(1, 0); vertices.push_back(v);
+        v.position = p3; v.texcoord = vec2(0, 0); vertices.push_back(v);
     };
 
     // Front face (+Z)
@@ -564,6 +634,7 @@ std::shared_ptr<Model3D> Model3D::cube(float size, const vec4& color)
     }
 
     model->meshes_.push_back(createMesh(vertices, indices));
+    model->meshes_.back().has_uvs = true;
     model->bounds_min_ = vec3(-s, -s, -s);
     model->bounds_max_ = vec3(s, s, s);
 
@@ -626,6 +697,7 @@ std::shared_ptr<Model3D> Model3D::plane(float width, float depth, int segments, 
     }
 
     model->meshes_.push_back(createMesh(vertices, indices));
+    model->meshes_.back().has_uvs = true;
     model->bounds_min_ = vec3(-hw, 0, -hd);
     model->bounds_max_ = vec3(hw, 0, hd);
 
@@ -687,9 +759,294 @@ std::shared_ptr<Model3D> Model3D::sphere(float radius, int segments, int rings, 
     }
 
     model->meshes_.push_back(createMesh(vertices, indices));
+    model->meshes_.back().has_uvs = true;
     model->bounds_min_ = vec3(-radius, -radius, -radius);
     model->bounds_max_ = vec3(radius, radius, radius);
 
+    return model;
+}
+
+// =============================================================================
+// Building from vertex / face data (#621), cylinder and cone (#622)
+// =============================================================================
+
+namespace {
+// A face's corners may sit this far off its plane, as a fraction of its longest edge (#621).
+constexpr double kPlanarTolerance = 1e-3;
+
+// Newell's normal of a polygon: its length is twice the polygon's area (planar polygons).
+struct dvec3 { double x = 0, y = 0, z = 0; };
+dvec3 dv(const vec3& v) { return {v.x, v.y, v.z}; }
+dvec3 dsub(dvec3 a, dvec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+dvec3 dcross(dvec3 a, dvec3 b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+double ddot(dvec3 a, dvec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+double dlen(dvec3 a) { return std::sqrt(ddot(a, a)); }
+}  // namespace
+
+std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError& kind,
+                                            std::string& message)
+{
+    kind = BuildError::None;
+    const size_t nv = in.vertices.size();
+    const size_t nf = in.faces.size();
+    auto fail = [&](BuildError k, std::string msg) -> std::shared_ptr<Model3D> {
+        kind = k;
+        message = std::move(msg);
+        return nullptr;
+    };
+    auto at = [](size_t i) { return "[" + std::to_string(i) + "]"; };
+
+    for (size_t i = 0; i < nv; ++i) {
+        const vec3& v = in.vertices[i];
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+            return fail(BuildError::Value, "vertices" + at(i) + " is not finite");
+    }
+    if (!in.face_colors.empty() && !in.vertex_colors.empty())
+        return fail(BuildError::Value, "give face_colors or vertex_colors, not both");
+    if (in.face_colors.size() > 1 && in.face_colors.size() != nf)
+        return fail(BuildError::Value, "face_colors has " + std::to_string(in.face_colors.size()) +
+                    " colours for " + std::to_string(nf) + " faces (give one, or one per face)");
+    if (!in.vertex_colors.empty() && in.vertex_colors.size() != nv)
+        return fail(BuildError::Value, "vertex_colors has " + std::to_string(in.vertex_colors.size()) +
+                    " colours for " + std::to_string(nv) + " vertices");
+    if (!in.uvs.empty() && in.uvs.size() != nf)
+        return fail(BuildError::Value, "uvs has " + std::to_string(in.uvs.size()) + " entries for " +
+                    std::to_string(nf) + " faces (one per face)");
+    if (!in.unlit.empty() && in.unlit.size() != nf)
+        return fail(BuildError::Value, "unlit has " + std::to_string(in.unlit.size()) + " entries for " +
+                    std::to_string(nf) + " faces (one per face)");
+
+    // Validate every face; keep its (area-weighted) Newell normal.
+    std::vector<dvec3> faceNormal(nf);
+    for (size_t f = 0; f < nf; ++f) {
+        const auto& face = in.faces[f];
+        const size_t n = face.size();
+        if (n < 3)
+            return fail(BuildError::Value, "faces" + at(f) + " has " + std::to_string(n) +
+                        " corners; a face needs at least 3");
+        for (size_t c = 0; c < n; ++c) {
+            if (face[c] < 0 || static_cast<unsigned long long>(face[c]) >= nv)
+                return fail(BuildError::Index, "faces" + at(f) + at(c) + " = " +
+                            std::to_string(face[c]) + " is out of range for " +
+                            std::to_string(nv) + " vertices");
+        }
+        for (size_t c = 0; c < n; ++c)
+            for (size_t d = c + 1; d < n; ++d)
+                if (face[c] == face[d])
+                    return fail(BuildError::Value, "faces" + at(f) + " repeats vertex " +
+                                std::to_string(face[c]));
+        if (!in.uvs.empty() && !in.uvs[f].empty()) {   // empty: this face is untextured
+            if (in.uvs[f].size() != n)
+                return fail(BuildError::Value, "uvs" + at(f) + " has " +
+                            std::to_string(in.uvs[f].size()) + " (u, v) pairs for a face of " +
+                            std::to_string(n) + " corners");
+            for (size_t c = 0; c < n; ++c)
+                if (!std::isfinite(in.uvs[f][c].x) || !std::isfinite(in.uvs[f][c].y))
+                    return fail(BuildError::Value, "uvs" + at(f) + at(c) + " is not finite");
+        }
+
+        dvec3 N;
+        double maxEdge = 0.0;
+        for (size_t c = 0; c < n; ++c) {
+            dvec3 a = dv(in.vertices[face[c]]), b = dv(in.vertices[face[(c + 1) % n]]);
+            dvec3 cr = dcross(a, b);
+            N = {N.x + cr.x, N.y + cr.y, N.z + cr.z};
+            maxEdge = std::max(maxEdge, dlen(dsub(b, a)));
+        }
+        const double nlen = dlen(N);
+        const double size2 = maxEdge * maxEdge;
+        // Zero area, relative to the face's own size (collinear or coincident corners).
+        if (!(nlen > 1e-9 * size2))
+            return fail(BuildError::Value, "faces" + at(f) + " has zero area (its corners are "
+                        "collinear or coincide)");
+        if (n > 3) {
+            const dvec3 unitN = {N.x / nlen, N.y / nlen, N.z / nlen};
+            const dvec3 p0 = dv(in.vertices[face[0]]);
+            // Planar: every corner within kPlanarTolerance x the longest edge of the plane
+            // through the first corner (normal: Newell's).
+            for (size_t c = 1; c < n; ++c) {
+                double d = ddot(dsub(dv(in.vertices[face[c]]), p0), unitN);
+                if (std::fabs(d) > kPlanarTolerance * maxEdge)
+                    return fail(BuildError::Value, "faces" + at(f) + " is not planar: corner " +
+                                std::to_string(c) + " is " + std::to_string(std::fabs(d)) +
+                                " off the plane of the others");
+            }
+            // Convex: no corner turns the other way (a straight corner is allowed)...
+            for (size_t c = 0; c < n; ++c) {
+                dvec3 a = dv(in.vertices[face[(c + n - 1) % n]]);
+                dvec3 b = dv(in.vertices[face[c]]);
+                dvec3 d = dv(in.vertices[face[(c + 1) % n]]);
+                if (ddot(dcross(dsub(b, a), dsub(d, b)), unitN) < -1e-6 * size2)
+                    return fail(BuildError::Value, "faces" + at(f) + " is not convex (corner " +
+                                std::to_string(c) + " turns inward)");
+            }
+            // ...and every triangle of the fan from the first corner has area (a corner on
+            // a line through the first corner would leave a zero-area sliver), turning the
+            // face's way (this also rejects a self-crossing face such as a pentagram).
+            for (size_t c = 1; c + 1 < n; ++c) {
+                dvec3 t = dcross(dsub(dv(in.vertices[face[c]]), p0),
+                                 dsub(dv(in.vertices[face[c + 1]]), p0));
+                if (!(ddot(t, unitN) > 1e-6 * size2))
+                    return fail(BuildError::Value, "faces" + at(f) + " is not convex: the fan "
+                                "triangle (0, " + std::to_string(c) + ", " + std::to_string(c + 1) +
+                                ") from its first corner is empty or folded (corners collinear "
+                                "with the first corner, or a self-crossing outline)");
+            }
+        }
+        faceNormal[f] = N;
+    }
+
+    // Smooth: a vertex's normal is the area-weighted sum of the normals of the faces that
+    // use it. Where those cancel (two faces back to back), a corner keeps its face's normal.
+    std::vector<dvec3> vertexSum;
+    std::vector<double> vertexWeight;
+    if (in.smooth) {
+        vertexSum.assign(nv, dvec3{});
+        vertexWeight.assign(nv, 0.0);
+        for (size_t f = 0; f < nf; ++f) {
+            for (long long idx : in.faces[f]) {
+                dvec3& acc = vertexSum[idx];
+                acc = {acc.x + faceNormal[f].x, acc.y + faceNormal[f].y, acc.z + faceNormal[f].z};
+                vertexWeight[idx] += dlen(faceNormal[f]);
+            }
+        }
+    }
+    auto unit = [](dvec3 a) {
+        double l = dlen(a);
+        return vec3(static_cast<float>(a.x / l), static_cast<float>(a.y / l), static_cast<float>(a.z / l));
+    };
+
+    // Two submeshes at most: lit faces, unlit faces (#654). Every face corner gets its own
+    // vertex (a face's colour, UVs and flat normal are its own).
+    // Up to four submeshes: (lit, unlit #654) x (with UVs, without: a face whose uvs entry
+    // is None draws in its colour only, #652).
+    std::vector<MeshVertex> verts[4];
+    std::vector<uint32_t> idx[4];
+    std::vector<MeshVertex> all;
+    for (size_t f = 0; f < nf; ++f) {
+        const auto& face = in.faces[f];
+        const bool faceUnlit = !in.unlit.empty() && in.unlit[f];
+        const bool faceUV = !in.uvs.empty() && !in.uvs[f].empty();
+        const int sub = (faceUnlit ? 1 : 0) + (faceUV ? 2 : 0);
+        const uint32_t base = static_cast<uint32_t>(verts[sub].size());
+        const vec3 flat = unit(faceNormal[f]);
+        for (size_t c = 0; c < face.size(); ++c) {
+            MeshVertex v;
+            v.position = in.vertices[face[c]];
+            v.normal = flat;
+            if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
+                v.normal = unit(vertexSum[face[c]]);
+            if (!in.face_colors.empty())
+                v.color = in.face_colors.size() == 1 ? in.face_colors[0] : in.face_colors[f];
+            else if (!in.vertex_colors.empty())
+                v.color = in.vertex_colors[face[c]];
+            else
+                v.color = vec4(1, 1, 1, 1);
+            v.texcoord = faceUV ? in.uvs[f][c] : vec2(0, 0);
+            verts[sub].push_back(v);
+            all.push_back(v);
+        }
+        for (size_t c = 1; c + 1 < face.size(); ++c) {
+            idx[sub].push_back(base);
+            idx[sub].push_back(base + static_cast<uint32_t>(c));
+            idx[sub].push_back(base + static_cast<uint32_t>(c + 1));
+        }
+    }
+
+    auto model = std::make_shared<Model3D>();
+    for (int sub = 0; sub < 4; ++sub) {
+        if (verts[sub].empty()) continue;
+        model->meshes_.push_back(createMesh(verts[sub], idx[sub]));
+        model->meshes_.back().unlit = (sub & 1) != 0;
+        model->meshes_.back().has_uvs = (sub & 2) != 0;
+    }
+    model->computeBounds(all);
+    return model;
+}
+
+namespace {
+// A ring of `segments` points of radius r at height y, counter-clockwise seen from +y,
+// starting on +z.
+void ring(std::vector<vec3>& out, float r, float y, int segments)
+{
+    for (int i = 0; i < segments; ++i) {
+        float a = 2.0f * PI * static_cast<float>(i) / static_cast<float>(segments);
+        out.push_back(vec3(r * std::sin(a), y, r * std::cos(a)));
+    }
+}
+
+// u around the side (0 at +z, increasing counter-clockwise seen from +y), v down.
+// Caps map the disc onto the texture's inscribed circle.
+vec2 capUV(const vec3& p, float r, bool top)
+{
+    return vec2(0.5f + 0.5f * p.x / r, 0.5f + (top ? 0.5f : -0.5f) * p.z / r);
+}
+}  // namespace
+
+std::shared_ptr<Model3D> Model3D::cylinder(float radius, float height, int segments, const vec4& color)
+{
+    FaceMeshInput in;
+    const float h = height * 0.5f;
+    ring(in.vertices, radius, -h, segments);   // 0 .. s-1: bottom
+    ring(in.vertices, radius, h, segments);    // s .. 2s-1: top
+    const long long s = segments;
+    for (long long i = 0; i < s; ++i) {
+        long long j = (i + 1) % s;
+        // Seen from outside: bottom i, bottom j, top j, top i is counter-clockwise.
+        in.faces.push_back({i, j, s + j, s + i});
+        float u0 = static_cast<float>(i) / s, u1 = static_cast<float>(i + 1) / s;
+        in.uvs.push_back({vec2(u0, 1), vec2(u1, 1), vec2(u1, 0), vec2(u0, 0)});
+    }
+    std::vector<long long> top, bottom;
+    std::vector<vec2> topUV, bottomUV;
+    for (long long i = 0; i < s; ++i) {
+        top.push_back(s + i);                    // counter-clockwise from +y
+        topUV.push_back(capUV(in.vertices[s + i], radius, true));
+        bottom.push_back(s - 1 - i);             // reversed: counter-clockwise from -y
+        bottomUV.push_back(capUV(in.vertices[s - 1 - i], radius, false));
+    }
+    in.faces.push_back(top);
+    in.uvs.push_back(topUV);
+    in.faces.push_back(bottom);
+    in.uvs.push_back(bottomUV);
+    in.face_colors.push_back(color);
+
+    BuildError kind;
+    std::string message;
+    auto model = fromFaces(in, kind, message);
+    if (model) model->name_ = "cylinder";
+    return model;
+}
+
+std::shared_ptr<Model3D> Model3D::cone(float radius, float height, int segments, const vec4& color)
+{
+    FaceMeshInput in;
+    const float h = height * 0.5f;
+    ring(in.vertices, radius, -h, segments);   // 0 .. s-1: base
+    in.vertices.push_back(vec3(0, h, 0));      // s: apex
+    const long long s = segments;
+    for (long long i = 0; i < s; ++i) {
+        long long j = (i + 1) % s;
+        in.faces.push_back({i, j, s});
+        float u0 = static_cast<float>(i) / s, u1 = static_cast<float>(i + 1) / s;
+        in.uvs.push_back({vec2(u0, 1), vec2(u1, 1), vec2((u0 + u1) * 0.5f, 0)});
+    }
+    std::vector<long long> base;
+    std::vector<vec2> baseUV;
+    for (long long i = 0; i < s; ++i) {
+        base.push_back(s - 1 - i);
+        baseUV.push_back(capUV(in.vertices[s - 1 - i], radius, false));
+    }
+    in.faces.push_back(base);
+    in.uvs.push_back(baseUV);
+    in.face_colors.push_back(color);
+
+    BuildError kind;
+    std::string message;
+    auto model = fromFaces(in, kind, message);
+    if (model) model->name_ = "cone";
     return model;
 }
 
@@ -823,6 +1180,7 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
             }
 
             // Fill in defaults for missing attributes
+            const bool hasUVs = !texcoords.empty();
             size_t vertCount = positions.size();
             if (normals.empty()) {
                 normals.resize(vertCount, vec3(0, 1, 0));
@@ -870,6 +1228,7 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                     allVertices.push_back(mv);
                 }
                 model->skinned_meshes_.push_back(model->createSkinnedMesh(skinnedVertices, indices));
+                model->skinned_meshes_.back().has_uvs = hasUVs;
             } else {
                 // Interleave vertex data for regular mesh
                 std::vector<MeshVertex> vertices;
@@ -884,6 +1243,7 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                     allVertices.push_back(mv);
                 }
                 model->meshes_.push_back(createMesh(vertices, indices));
+                model->meshes_.back().has_uvs = hasUVs;
             }
         }
     }
@@ -1115,7 +1475,8 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
 
 void Model3D::renderSkinned(unsigned int shader, const mat4& model,
                             const mat4& view, const mat4& projection,
-                            const std::vector<mat4>& bone_matrices, const vec4* tint)
+                            const std::vector<mat4>& bone_matrices, const vec4* tint,
+                            bool unlit)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -1133,6 +1494,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
+    SurfaceState surface(shader, texture_);
 
     // Upload bone matrices (max 64 bones)
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
@@ -1147,6 +1509,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : skinned_meshes_) {
         if (mesh.vertex_count == 0) continue;
 
+        surface.apply(mesh.has_uvs, unlit);
         glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
 
         // Position (location 0)
@@ -1201,6 +1564,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
+        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
         glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
 
         glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
@@ -1234,6 +1598,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    surface.end();
     if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
 }
@@ -1370,6 +1735,357 @@ PyObject* Model3D::py_sphere(PyObject* cls, PyObject* args, PyObject* kwds)
     return pyobject_for(Model3D::sphere(radius, segments, rings, color), type);
 }
 
+// Cylinder and cone: segments >= 3, radius and height finite and > 0 (#622).
+static PyObject* round_primitive(PyObject* cls, PyObject* args, PyObject* kwds, bool is_cone)
+{
+    static const char* kwlist[] = {"radius", "height", "segments", "color", NULL};
+    float radius = 0.5f;
+    float height = 1.0f;
+    int segments = 12;
+    PyObject* color_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ffiO", const_cast<char**>(kwlist),
+            &radius, &height, &segments, &color_obj)) {
+        return NULL;
+    }
+    if (segments < 3) {
+        PyErr_Format(PyExc_ValueError, "segments must be at least 3, got %d", segments);
+        return NULL;
+    }
+    if (!std::isfinite(radius) || radius <= 0.0f) {
+        PyErr_SetString(PyExc_ValueError, "radius must be finite and > 0");
+        return NULL;
+    }
+    if (!std::isfinite(height) || height <= 0.0f) {
+        PyErr_SetString(PyExc_ValueError, "height must be finite and > 0");
+        return NULL;
+    }
+    vec4 color;
+    if (!primitive_color(color_obj, color)) return NULL;
+    auto model = is_cone ? Model3D::cone(radius, height, segments, color)
+                         : Model3D::cylinder(radius, height, segments, color);
+    if (!model) {  // the generated faces are always valid; this would be an engine bug
+        PyErr_SetString(PyExc_RuntimeError, "failed to build the primitive");
+        return NULL;
+    }
+    return Model3D::pyobject_for(model, (PyTypeObject*)cls);
+}
+
+PyObject* Model3D::py_cylinder(PyObject* cls, PyObject* args, PyObject* kwds)
+{
+    return round_primitive(cls, args, kwds, false);
+}
+
+PyObject* Model3D::py_cone(PyObject* cls, PyObject* args, PyObject* kwds)
+{
+    return round_primitive(cls, args, kwds, true);
+}
+
+namespace {
+// Re-raise the pending exception as the same type, its message prefixed with `what`
+// (e.g. "face_colors[2]: ..."), so an error names the element that caused it.
+void prefix_error(const std::string& what)
+{
+    PyObject* exc = PyErr_GetRaisedException();
+    if (!exc) return;
+    PyErr_Format((PyObject*)Py_TYPE(exc), "%s: %S", what.c_str(), exc);
+    Py_DECREF(exc);
+}
+
+// A list (new reference) of the items of a sequence or iterable; str/bytes are refused.
+PyObject* as_items(PyObject* obj, const std::string& what, const char* expected)
+{
+    if (PyUnicode_Check(obj) || PyBytes_Check(obj) || PyByteArray_Check(obj)) {
+        PyErr_Format(PyExc_TypeError, "%s must be %s, not %s", what.c_str(), expected,
+                     Py_TYPE(obj)->tp_name);
+        return nullptr;
+    }
+    PyObject* list = PySequence_List(obj);
+    if (!list) {
+        PyErr_Clear();  // replaced by the message naming the element
+        PyErr_Format(PyExc_TypeError, "%s must be %s, not %s", what.c_str(), expected,
+                     Py_TYPE(obj)->tp_name);
+    }
+    return list;
+}
+
+// `n` numbers from a sequence (TypeError if not numbers, ValueError if the count is wrong).
+bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& what)
+{
+    const char* expected = n == 3 ? "a sequence of 3 numbers (x, y, z)" : "a sequence of 2 numbers (u, v)";
+    mcrf::PyRef items(as_items(obj, what, expected));
+    if (!items) return false;
+    if (PyList_GET_SIZE(items.get()) != n) {
+        PyErr_Format(PyExc_ValueError, "%s has %zd values; expected %zd", what.c_str(),
+                     PyList_GET_SIZE(items.get()), n);
+        return false;
+    }
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* item = PyList_GET_ITEM(items.get(), i);
+        if (!PyFloat_Check(item) && !PyLong_Check(item)) {
+            PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what.c_str(),
+                         Py_TYPE(item)->tp_name);
+            return false;
+        }
+        double d = PyFloat_AsDouble(item);
+        if (d == -1.0 && PyErr_Occurred()) { prefix_error(what); return false; }
+        out[i] = static_cast<float>(d);
+        if (!std::isfinite(out[i])) {
+            PyErr_Format(PyExc_ValueError, "%s is not finite", what.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+bool parse_color(PyObject* obj, vec4& out, const std::string& what)
+{
+    sf::Color c;
+    if (!PyColor::to_color(obj, c)) { prefix_error(what); return false; }
+    out = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
+    return true;
+}
+
+// One colour (a Color, a name, or a tuple of ints) rather than a sequence of colours.
+bool is_single_color(PyObject* obj)
+{
+    if (PyObject_TypeCheck(obj, &mcrfpydef::PyColorType) || PyUnicode_Check(obj)) return true;
+    if (!PyTuple_Check(obj) || PyTuple_GET_SIZE(obj) == 0) return false;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(obj); ++i)
+        if (!PyLong_Check(PyTuple_GET_ITEM(obj, i))) return false;
+    return true;
+}
+
+bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
+{
+    mcrf::PyRef items(as_items(obj, name, "a sequence of colours"));
+    if (!items) return false;
+    Py_ssize_t n = PyList_GET_SIZE(items.get());
+    out.resize(n);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        std::string what = std::string(name) + "[" + std::to_string(i) + "]";
+        if (!parse_color(PyList_GET_ITEM(items.get(), i), out[i], what)) return false;
+    }
+    return true;
+}
+}  // namespace
+
+PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
+                                   "smooth", "unlit", "texture", "name", NULL};
+    PyObject* vertices_obj = nullptr;
+    PyObject* faces_obj = nullptr;
+    PyObject* face_colors_obj = Py_None;
+    PyObject* vertex_colors_obj = Py_None;
+    PyObject* uvs_obj = Py_None;
+    int smooth = 0;
+    PyObject* unlit_obj = Py_None;
+    PyObject* texture_obj = Py_None;
+    PyObject* name_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOpOOO", const_cast<char**>(kwlist),
+            &vertices_obj, &faces_obj, &face_colors_obj, &vertex_colors_obj, &uvs_obj,
+            &smooth, &unlit_obj, &texture_obj, &name_obj)) {
+        return NULL;
+    }
+    const char* name = "mesh";
+    if (name_obj) {
+        if (!PyUnicode_Check(name_obj)) {
+            PyErr_Format(PyExc_TypeError, "name must be a str, not %s", Py_TYPE(name_obj)->tp_name);
+            return NULL;
+        }
+        name = PyUnicode_AsUTF8(name_obj);
+        if (!name) return NULL;
+    }
+
+    FaceMeshInput in;
+    in.smooth = smooth != 0;
+
+    {
+        mcrf::PyRef items(as_items(vertices_obj, "vertices", "a sequence of (x, y, z)"));
+        if (!items) return NULL;
+        Py_ssize_t n = PyList_GET_SIZE(items.get());
+        in.vertices.resize(n);
+        for (Py_ssize_t i = 0; i < n; ++i) {
+            if (!parse_numbers(PyList_GET_ITEM(items.get(), i), 3, &in.vertices[i].x,
+                               "vertices[" + std::to_string(i) + "]")) return NULL;
+        }
+    }
+    {
+        mcrf::PyRef items(as_items(faces_obj, "faces", "a sequence of index sequences"));
+        if (!items) return NULL;
+        Py_ssize_t n = PyList_GET_SIZE(items.get());
+        in.faces.resize(n);
+        for (Py_ssize_t f = 0; f < n; ++f) {
+            std::string what = "faces[" + std::to_string(f) + "]";
+            mcrf::PyRef corners(as_items(PyList_GET_ITEM(items.get(), f), what,
+                                         "a sequence of vertex indices"));
+            if (!corners) return NULL;
+            Py_ssize_t nc = PyList_GET_SIZE(corners.get());
+            in.faces[f].resize(nc);
+            for (Py_ssize_t c = 0; c < nc; ++c) {
+                PyObject* item = PyList_GET_ITEM(corners.get(), c);
+                std::string cw = what + "[" + std::to_string(c) + "]";
+                if (!PyLong_Check(item)) {
+                    PyErr_Format(PyExc_TypeError, "%s must be an int, not %s", cw.c_str(),
+                                 Py_TYPE(item)->tp_name);
+                    return NULL;
+                }
+                int overflow = 0;
+                long long v = PyLong_AsLongLongAndOverflow(item, &overflow);
+                if (overflow) {
+                    PyErr_Format(PyExc_IndexError, "%s = %S is out of range for %zd vertices",
+                                 cw.c_str(), item, (Py_ssize_t)in.vertices.size());
+                    return NULL;
+                }
+                if (v == -1 && PyErr_Occurred()) return NULL;
+                in.faces[f][c] = v;
+            }
+        }
+    }
+
+    if (face_colors_obj != Py_None) {
+        if (is_single_color(face_colors_obj)) {
+            in.face_colors.resize(1);
+            if (!parse_color(face_colors_obj, in.face_colors[0], "face_colors")) return NULL;
+        } else if (!parse_color_list(face_colors_obj, in.face_colors, "face_colors")) {
+            return NULL;
+        }
+        if (in.face_colors.empty() && !in.faces.empty()) {
+            PyErr_SetString(PyExc_ValueError, "face_colors is empty; give one colour, or one per face");
+            return NULL;
+        }
+    }
+    if (vertex_colors_obj != Py_None &&
+        !parse_color_list(vertex_colors_obj, in.vertex_colors, "vertex_colors")) {
+        return NULL;
+    }
+    if (face_colors_obj != Py_None && vertex_colors_obj != Py_None) {
+        PyErr_SetString(PyExc_ValueError, "give face_colors or vertex_colors, not both");
+        return NULL;
+    }
+
+    if (uvs_obj != Py_None) {
+        mcrf::PyRef items(as_items(uvs_obj, "uvs", "a sequence (one per face) of (u, v) sequences"));
+        if (!items) return NULL;
+        Py_ssize_t n = PyList_GET_SIZE(items.get());
+        in.uvs.resize(n);
+        for (Py_ssize_t f = 0; f < n; ++f) {
+            std::string what = "uvs[" + std::to_string(f) + "]";
+            if (PyList_GET_ITEM(items.get(), f) == Py_None) continue;   // untextured face
+            mcrf::PyRef corners(as_items(PyList_GET_ITEM(items.get(), f), what,
+                                         "a sequence of (u, v), one per corner of the face"));
+            if (!corners) return NULL;
+            Py_ssize_t nc = PyList_GET_SIZE(corners.get());
+            if (nc == 0) {
+                PyErr_Format(PyExc_ValueError, "%s is empty; give one (u, v) per corner, or None "
+                             "for an untextured face", what.c_str());
+                return NULL;
+            }
+            in.uvs[f].resize(nc);
+            for (Py_ssize_t c = 0; c < nc; ++c) {
+                if (!parse_numbers(PyList_GET_ITEM(corners.get(), c), 2, &in.uvs[f][c].x,
+                                   what + "[" + std::to_string(c) + "]")) return NULL;
+            }
+        }
+        // A face count mismatch is reported by fromFaces; an empty uvs for no faces is fine.
+        if (n == 0 && !in.faces.empty()) {
+            PyErr_Format(PyExc_ValueError, "uvs has 0 entries for %zd faces (one per face)",
+                         in.faces.size());
+            return NULL;
+        }
+    }
+
+    if (unlit_obj != Py_None) {
+        if (PyBool_Check(unlit_obj)) {
+            if (unlit_obj == Py_True) in.unlit.assign(in.faces.size(), true);
+        } else {
+            mcrf::PyRef items(as_items(unlit_obj, "unlit", "a bool or a sequence of bools (one per face)"));
+            if (!items) return NULL;
+            Py_ssize_t n = PyList_GET_SIZE(items.get());
+            for (Py_ssize_t i = 0; i < n; ++i) {
+                PyObject* item = PyList_GET_ITEM(items.get(), i);
+                if (!PyBool_Check(item)) {
+                    PyErr_Format(PyExc_TypeError, "unlit[%zd] must be a bool, not %s", i,
+                                 Py_TYPE(item)->tp_name);
+                    return NULL;
+                }
+                in.unlit.push_back(item == Py_True);
+            }
+            if (n == 0 && !in.faces.empty()) {
+                PyErr_Format(PyExc_ValueError, "unlit has 0 entries for %zd faces (one per face)",
+                             in.faces.size());
+                return NULL;
+            }
+        }
+    }
+
+    std::shared_ptr<PyTexture> texture;
+    if (texture_obj != Py_None) {
+        if (!PyObject_TypeCheck(texture_obj, &mcrfpydef::PyTextureType) ||
+            !((PyTextureObject*)texture_obj)->data) {
+            PyErr_Format(PyExc_TypeError, "texture must be a Texture or None, not %s",
+                         Py_TYPE(texture_obj)->tp_name);
+            return NULL;
+        }
+        if (uvs_obj == Py_None) {
+            PyErr_SetString(PyExc_ValueError,
+                            "texture needs uvs: give one (u, v) per corner of every face");
+            return NULL;
+        }
+        texture = ((PyTextureObject*)texture_obj)->data;
+    }
+
+    BuildError kind;
+    std::string message;
+    auto model = fromFaces(in, kind, message);
+    if (!model) {
+        PyErr_SetString(kind == BuildError::Index ? PyExc_IndexError : PyExc_ValueError,
+                        message.c_str());
+        return NULL;
+    }
+    if (texture && !model->hasUVs()) {
+        PyErr_SetString(PyExc_ValueError,
+                        "texture needs uvs: every uvs entry is None, so no face can show it");
+        return NULL;
+    }
+    model->name_ = name;
+    model->texture_ = texture;
+    return pyobject_for(model, (PyTypeObject*)cls);
+}
+
+PyObject* Model3D::get_texture(PyObject* self, void* closure)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!obj->data || !obj->data->texture_) Py_RETURN_NONE;
+    return obj->data->texture_->pyObject();
+}
+
+int Model3D::set_texture(PyObject* self, PyObject* value, void* closure)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete texture; set it to None");
+        return -1;
+    }
+    if (value == Py_None) {
+        obj->data->texture_.reset();
+        return 0;
+    }
+    if (!PyObject_TypeCheck(value, &mcrfpydef::PyTextureType) || !((PyTextureObject*)value)->data) {
+        PyErr_Format(PyExc_TypeError, "texture must be a Texture or None, not %s",
+                     Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    if (!obj->data->hasUVs()) {
+        PyErr_Format(PyExc_ValueError,
+                     "model '%s' has no UVs, so a texture cannot be drawn on it "
+                     "(build it with from_mesh(..., uvs=...))", obj->data->getName().c_str());
+        return -1;
+    }
+    obj->data->texture_ = ((PyTextureObject*)value)->data;
+    return 0;
+}
+
 PyObject* Model3D::get_vertex_count(PyObject* self, void* closure)
 {
     PyModel3DObject* obj = (PyModel3DObject*)self;
@@ -1478,10 +2194,68 @@ PyMethodDef Model3D::methods[] = {
      "plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a flat plane. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"sphere", (PyCFunction)py_sphere, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
      "sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a UV sphere. color is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
+    {"cylinder", (PyCFunction)py_cylinder, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
+     MCRF_METHOD(Model3D, cylinder,
+         MCRF_SIG("(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None)", "Model3D"),
+         MCRF_DESC("A capped cylinder: axis along +y, centred on the origin (y from -height/2 to height/2), "
+                   "flat-shaded sides. 4 * segments - 4 triangles. color is baked into the vertex colour; default white. "
+                   "Has UVs: u runs round the side from +z, v down from the top; each cap maps onto the texture's inscribed circle.")
+         MCRF_RAISES("ValueError", "segments < 3, or radius or height not finite and > 0")
+     )},
+    {"cone", (PyCFunction)py_cone, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
+     MCRF_METHOD(Model3D, cone,
+         MCRF_SIG("(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None)", "Model3D"),
+         MCRF_DESC("A capped cone: apex up at y = height/2, base at y = -height/2, centred on the origin, "
+                   "flat-shaded sides. 2 * segments - 2 triangles. color is baked into the vertex colour; default white. Has UVs.")
+         MCRF_RAISES("ValueError", "segments < 3, or radius or height not finite and > 0")
+     )},
+    {"from_mesh", (PyCFunction)py_from_mesh, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
+     MCRF_METHOD(Model3D, from_mesh,
+         MCRF_SIG("(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, "
+                  "face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, "
+                  "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
+                  "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, "
+                  "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh')", "Model3D"),
+         MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
+                   "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
+                   "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
+                   "Counter-clockwise seen from outside is the front; back faces are culled (not drawn), "
+                   "so a face seen from behind is invisible: add it again reversed for a two-sided card. "
+                   "Every face gets its own vertices (vertex_count is the total number of face corners).")
+         MCRF_ARGS_START
+         MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers")
+         MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices")
+         MCRF_ARG("face_colors", "one colour for every face, or one per face. Not with vertex_colors. Default white")
+         MCRF_ARG("vertex_colors", "one colour per vertex, interpolated across faces. Not with face_colors")
+         MCRF_ARG("uvs", "per face, one (u, v) per corner, 0..1 across the whole texture with (0, 0) its "
+                         "top-left pixel (v runs down like image rows), or None for a face drawn untextured. "
+                         "Values outside 0..1 clamp to the edge texels")
+         MCRF_ARG("smooth", "False: flat shading, each face lit by its own normal. True: a vertex's normal is "
+                            "the area-weighted average of the faces using it (a corner whose faces cancel, "
+                            "back to back, keeps its face's normal)")
+         MCRF_ARG("unlit", "True for every face, or one bool per face: those faces draw at full brightness "
+                           "(ambient + light colour, as billboards), whatever the light direction; still fogged")
+         MCRF_ARG("texture", "a Texture sampled (nearest) on the faces with uvs; needs uvs. The texel colour "
+                             "multiplies the face/vertex colour and the per-draw tint (add_mesh color=, Entity3D.color)")
+         MCRF_ARG("name", "the model's name")
+         MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
+                      "faces become separate submeshes (mesh_count)")
+         MCRF_RAISES("TypeError", "a value of the wrong type; IndexError: an index out of range; ValueError: wrong "
+                     "lengths, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
+                     "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
+                     "(including a corner collinear with the first, which leaves an empty fan triangle), both "
+                     "colour arguments, or a texture without uvs. The message names the offending index")
+     )},
     {NULL}
 };
 
 PyGetSetDef Model3D::getsetters[] = {
+    {"texture", get_texture, set_texture,
+     MCRF_PROPERTY(texture,
+         "Texture drawn on the faces that have UVs (Texture | None). Nearest sampling; the texel colour "
+         "multiplies the vertex colour and the per-draw tint, and follows Viewport3D.enable_affine. "
+         "Primitives (cube, plane, sphere, cylinder, cone) and glTF meshes with TEXCOORD_0 have UVs. "
+         "Setting a Texture on a model without UVs raises ValueError; None clears it."), NULL},
     {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (int, read-only)", NULL},
     {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (int, read-only)", NULL},
     {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (bool, read-only)", NULL},

@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+class PyTexture;
+
 namespace mcrf {
 
 // Forward declarations
@@ -137,6 +139,7 @@ struct SkinnedMesh {
     int index_count = 0;
     int material_index = -1;
     bool is_skinned = false;    // True if this mesh has bone weights
+    bool has_uvs = false;       // Texcoords are meaningful: Model3D.texture applies (#652)
     // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
     // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
     std::vector<SkinnedVertex> pending_vertices;
@@ -161,6 +164,8 @@ struct ModelMesh {
     int vertex_count = 0;      // Number of vertices
     int index_count = 0;       // Number of indices (0 if non-indexed)
     int material_index = -1;   // Index into materials array (-1 = no material)
+    bool has_uvs = false;      // Texcoords are meaningful: Model3D.texture applies (#652)
+    bool unlit = false;        // Drawn at full brightness, no directional term (#654)
     // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
     // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
     std::vector<MeshVertex> pending_vertices;
@@ -228,6 +233,38 @@ public:
     static std::shared_ptr<Model3D> sphere(float radius = 0.5f, int segments = 16, int rings = 12,
                                            const vec4& color = vec4(1, 1, 1, 1));
 
+    /// Capped cylinder, axis +y, centred on the origin, flat-shaded sides (#622).
+    /// Requires segments >= 3 and finite radius, height > 0 (the binding checks).
+    static std::shared_ptr<Model3D> cylinder(float radius, float height, int segments,
+                                             const vec4& color);
+
+    /// Capped cone, apex up (+y), centred on the origin, flat-shaded sides (#622).
+    static std::shared_ptr<Model3D> cone(float radius, float height, int segments,
+                                         const vec4& color);
+
+    // =========================================================================
+    // Building from data (#621)
+    // =========================================================================
+
+    /// Geometry for fromFaces(). Faces are convex polygons (3+ corners), fan-triangulated
+    /// from their first corner; counter-clockwise seen from outside is the front.
+    struct FaceMeshInput {
+        std::vector<vec3> vertices;
+        std::vector<std::vector<long long>> faces;   // vertex indices, checked by fromFaces
+        std::vector<vec4> face_colors;     // empty, one for all faces, or one per face
+        std::vector<vec4> vertex_colors;   // empty or one per vertex (not with face_colors)
+        std::vector<std::vector<vec2>> uvs;  // empty, or per face one (u, v) per corner
+        std::vector<bool> unlit;           // empty or one per face
+        bool smooth = false;
+    };
+
+    enum class BuildError { None, Value, Index };
+
+    /// Build a model from vertex/face data. On failure returns nullptr with `kind` and
+    /// `message` describing the first offending element (by its index).
+    static std::shared_ptr<Model3D> fromFaces(const FaceMeshInput& in, BuildError& kind,
+                                              std::string& message);
+
     // =========================================================================
     // Model Information
     // =========================================================================
@@ -248,6 +285,14 @@ public:
 
     /// Check if model has skeletal animation data
     bool hasSkeleton() const { return has_skeleton_; }
+
+    /// True if any submesh has meaningful texcoords, i.e. a texture can be drawn (#652)
+    bool hasUVs() const;
+
+    /// Texture drawn on the submeshes that have UVs (#652); nullptr = untextured.
+    /// The binding refuses a texture for a model without UVs.
+    std::shared_ptr<PyTexture> getTexture() const { return texture_; }
+    void setTexture(std::shared_ptr<PyTexture> tex) { texture_ = std::move(tex); }
 
     /// Get number of submeshes (regular + skinned)
     size_t getMeshCount() const { return meshes_.size() + skinned_meshes_.size(); }
@@ -295,8 +340,11 @@ public:
     /// @param view View matrix
     /// @param projection Projection matrix
     /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
+    /// @param unlit Draw every submesh unlit (Entity3D.unlit, #654); otherwise per submesh
+    /// Expects the pass defaults (Viewport3D::beginPass: untextured, lit, identity UV mapping)
+    /// and leaves them so: the texture and u_unlit are set per submesh and reset afterwards.
     void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
-                const vec4* tint = nullptr);
+                const vec4* tint = nullptr, bool unlit = false);
 
     /// Render with skeletal animation
     /// @param shader Shader program handle (already bound, should be skinned shader)
@@ -307,7 +355,7 @@ public:
     /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
     void renderSkinned(unsigned int shader, const mat4& model, const mat4& view,
                        const mat4& projection, const std::vector<mat4>& bone_matrices,
-                       const vec4* tint = nullptr);
+                       const vec4* tint = nullptr, bool unlit = false);
 
     // =========================================================================
     // Python API
@@ -326,6 +374,9 @@ public:
     static PyObject* py_cube(PyObject* cls, PyObject* args, PyObject* kwds);
     static PyObject* py_plane(PyObject* cls, PyObject* args, PyObject* kwds);
     static PyObject* py_sphere(PyObject* cls, PyObject* args, PyObject* kwds);
+    static PyObject* py_cylinder(PyObject* cls, PyObject* args, PyObject* kwds);
+    static PyObject* py_cone(PyObject* cls, PyObject* args, PyObject* kwds);
+    static PyObject* py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds);
 
     // Property getters
     static PyObject* get_vertex_count(PyObject* self, void* closure);
@@ -336,6 +387,8 @@ public:
     static PyObject* get_mesh_count(PyObject* self, void* closure);
     static PyObject* get_bone_count(PyObject* self, void* closure);
     static PyObject* get_animation_clips(PyObject* self, void* closure);
+    static PyObject* get_texture(PyObject* self, void* closure);
+    static int set_texture(PyObject* self, PyObject* value, void* closure);
 
     static PyMethodDef methods[];
     static PyGetSetDef getsetters[];
@@ -355,6 +408,9 @@ private:
     Skeleton skeleton_;
     std::vector<AnimationClip> animation_clips_;
     std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms
+
+    // Texture for the submeshes with UVs (#652). PyTexture holds no Python references.
+    std::shared_ptr<PyTexture> texture_;
 
     // Error handling
     static std::string lastError_;
@@ -422,7 +478,10 @@ inline PyTypeObject PyModel3DType = {
         "Class Methods:\n"
         "    cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a cube (vertex colour white, or color)\n"
         "    plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a flat plane\n"
-        "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n\n"
+        "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n"
+        "    cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cylinder, axis +y, centred\n"
+        "    cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cone, apex +y, centred\n"
+        "    from_mesh(vertices, faces, *, face_colors=None, vertex_colors=None, uvs=None, smooth=False, unlit=None, texture=None, name='mesh') -> Model3D: Build from vertex/face data\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"
@@ -431,7 +490,8 @@ inline PyTypeObject PyModel3DType = {
         "    bounds (tuple[tuple[float, float, float], tuple[float, float, float]], read-only): AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z))\n"
         "    mesh_count (int, read-only): Number of submeshes\n"
         "    bone_count (int, read-only): Number of bones in skeleton\n"
-        "    animation_clips (list[str], read-only): List of animation clip names"
+        "    animation_clips (list[str], read-only): List of animation clip names\n"
+        "    texture (Texture | None): Texture drawn on the faces that have UVs"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         return 0;

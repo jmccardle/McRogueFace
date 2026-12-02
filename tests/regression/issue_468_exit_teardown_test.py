@@ -42,6 +42,10 @@ class PEntity(mcrfpy.Entity):
     def __del__(self, _w=os.write):
         _w(2, ("FREED:" + self.name + "\n").encode())
 
+class PEntity3D(mcrfpy.Entity3D):
+    def __del__(self, _w=os.write):
+        _w(2, ("FREED:" + self.name + "\n").encode())
+
 # Finalization code that tries to run a frame after the engine released its scenes
 # gets an error, not a frame over freed state.
 class StepProbe:
@@ -107,6 +111,14 @@ def build():
     mod.holder.children.append(PFrame(pos=(0, 0), size=(1, 1), name="finalize_time_pin"))
     sys.modules["i468_holder"] = mod
 
+    # #653: a child Entity3D of a viewport-owned parent (pinned by its parent).
+    vp = mcrfpy.Viewport3D(pos=(0, 140), size=(40, 40))
+    scene.children.append(vp)
+    car = mcrfpy.Entity3D()
+    vp.entities.append(car)
+    car.children.append(PEntity3D())
+    car.children[0].name = "entity3d_child_pin"
+
 build()
 
 # A timer whose wrapper is a global its own callback reaches (via __globals__): once
@@ -127,11 +139,23 @@ def _view_cycle():
     return s, s.children
 view_scene, view_children = _view_cycle()
 
+# The 3D twin (#653): a detached parent's children view in a global, and a child whose
+# callback reaches that global through __globals__.
+def _entity3d_view_cycle():
+    car = mcrfpy.Entity3D()
+    kid = mcrfpy.Entity3D()
+    car.children.append(kid)
+    p = Probe("entity3d_children_view_cycle")
+    kid.on_anim_complete = lambda e, clip, p=p: None
+    return car.children
+entity3d_children = _entity3d_view_cycle()
+
 mcrfpy.step(0.01)
 '''
 
 TAGS = ["key_callback", "scene_child_pin", "reinit_child_pin", "reinit_dropped_child", "click_callback", "animation_callback",
         "grid_entity_pin", "entity_step_callback", "timer_callback", "timer_wrapper_cycle", "children_view_cycle",
+        "entity3d_child_pin", "entity3d_children_view_cycle",
         "finalize_time_pin"]
 
 

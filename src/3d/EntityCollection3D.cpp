@@ -29,9 +29,69 @@ PyObject* EntityCollection3D::pyobject_for(uint64_t& serial,
             // tp_alloc zero-fills; construct the C++ members in place (dealloc destroys them).
             new (&o->data) std::shared_ptr<std::vector<std::shared_ptr<mcrf::Entity3D>>>(data);
             new (&o->viewport) std::shared_ptr<mcrf::Viewport3D>(viewport);
+            new (&o->parent) std::shared_ptr<mcrf::Entity3D>();
             o->weakreflist = nullptr;
         });
 }
+
+PyObject* EntityCollection3D::pyobject_for_children(const std::shared_ptr<mcrf::Entity3D>& parent)
+{
+    return mcrf::cached_wrapper<PyEntityCollection3DObject>(parent->children_serial,
+        &mcrfpydef::PyEntityCollection3DType, [&](PyEntityCollection3DObject* o) {
+            new (&o->data) std::shared_ptr<std::vector<std::shared_ptr<mcrf::Entity3D>>>(parent->getChildren());
+            new (&o->viewport) std::shared_ptr<mcrf::Viewport3D>();
+            new (&o->parent) std::shared_ptr<mcrf::Entity3D>(parent);
+            o->weakreflist = nullptr;
+        });
+}
+
+void EntityCollection3D::release_view(PyEntityCollection3DObject* self)
+{
+    self->data = std::make_shared<std::vector<std::shared_ptr<mcrf::Entity3D>>>();
+    self->viewport.reset();
+    self->parent.reset();
+}
+
+namespace {
+using EntityPtr = std::shared_ptr<mcrf::Entity3D>;
+
+// The one owner of this view: a viewport (entities) or an entity (children, #653).
+bool has_owner(PyEntityCollection3DObject* self)
+{
+    if (self->data && (self->viewport || self->parent)) return true;
+    PyErr_SetString(PyExc_RuntimeError, "EntityCollection3D has no owner");
+    return false;
+}
+
+// #442's rule for children: an entity can't become its own ancestor. Checked for every
+// entity before any is moved.
+bool check_adopt(PyEntityCollection3DObject* self, const EntityPtr& e)
+{
+    if (!self->parent || self->parent->canAdopt(e.get())) return true;
+    PyErr_SetString(PyExc_ValueError,
+                    "cannot add an Entity3D to its own children or to a descendant's: "
+                    "it would be its own ancestor");
+    return false;
+}
+
+// Move into this collection (#438/#447: out of wherever it was, never twice).
+bool move_in(PyEntityCollection3DObject* self, const EntityPtr& e)
+{
+    if (self->parent) {
+        if (!e->moveToParent(self->parent)) return check_adopt(self, e);  // sets the error
+        return true;
+    }
+    e->moveToViewport(self->viewport);
+    return true;
+}
+
+// Clear the back-reference of an entity already taken out of this collection's list.
+void unlink(PyEntityCollection3DObject* self, const EntityPtr& e)
+{
+    if (self->parent) e->setParent(nullptr);
+    else e->setViewport(nullptr);
+}
+} // namespace
 
 PyObject* EntityCollection3D::repr(PyEntityCollection3DObject* self)
 {
@@ -118,10 +178,7 @@ int EntityCollection3D::contains(PyEntityCollection3DObject* self, PyObject* val
 
 PyObject* EntityCollection3D::append(PyEntityCollection3DObject* self, PyObject* o)
 {
-    if (!self->data || !self->viewport) {
-        PyErr_SetString(PyExc_RuntimeError, "Collection has no data");
-        return NULL;
-    }
+    if (!has_owner(self)) return NULL;
 
     // Check if argument is an Entity3D
     if (!PyObject_TypeCheck(o, &mcrfpydef::PyEntity3DType)) {
@@ -135,12 +192,9 @@ PyObject* EntityCollection3D::append(PyEntityCollection3DObject* self, PyObject*
         return NULL;
     }
 
-    if (!self->viewport) {
-        PyErr_SetString(PyExc_RuntimeError, "EntityCollection3D has no viewport");
-        return NULL;
-    }
-    // #438/#447: from another viewport, or to the end of this one -- never in two.
-    entity_obj->data->moveToViewport(self->viewport);
+    // #438/#447/#653: from another list, or to the end of this one -- never in two.
+    EntityPtr entity = entity_obj->data;
+    if (!check_adopt(self, entity) || !move_in(self, entity)) return NULL;
 
     Py_RETURN_NONE;
 }
@@ -164,12 +218,13 @@ PyObject* EntityCollection3D::remove(PyEntityCollection3DObject* self, PyObject*
         return NULL;
     }
 
-    // Search and remove
+    // Search and remove; then clear the back-reference (the caller's object keeps the
+    // entity and its wrapper alive across the pin release)
     for (auto it = self->data->begin(); it != self->data->end(); ++it) {
         if (it->get() == entity_obj->data.get()) {
-            // Clear viewport reference
-            entity_obj->data->setViewport(nullptr);
+            EntityPtr entity = *it;
             self->data->erase(it);
+            unlink(self, entity);
             Py_RETURN_NONE;
         }
     }
@@ -191,7 +246,7 @@ PyObject* EntityCollection3D::clear(PyEntityCollection3DObject* self, PyObject* 
     std::vector<std::shared_ptr<mcrf::Entity3D>> detached;
     detached.swap(*self->data);
     for (auto& entity : detached) {
-        entity->setViewport(nullptr);
+        unlink(self, entity);
     }
     Py_RETURN_NONE;
 }
@@ -228,18 +283,15 @@ PyObject* EntityCollection3D::pop(PyEntityCollection3DObject* self, PyObject* ar
     PyObject* result = mcrf::Entity3D::pyobject_for(entity);
     if (!result) return NULL;
 
-    entity->setViewport(nullptr);
     self->data->erase(it);
+    unlink(self, entity);
 
     return result;
 }
 
 PyObject* EntityCollection3D::extend(PyEntityCollection3DObject* self, PyObject* o)
 {
-    if (!self->data || !self->viewport) {
-        PyErr_SetString(PyExc_RuntimeError, "Collection has no data");
-        return NULL;
-    }
+    if (!has_owner(self)) return NULL;
 
     PyObject* iterator = PyObject_GetIter(o);
     if (!iterator) {
@@ -278,13 +330,14 @@ PyObject* EntityCollection3D::extend(PyEntityCollection3DObject* self, PyObject*
         return NULL;
     }
 
-    if (!self->viewport) {
-        PyErr_SetString(PyExc_RuntimeError, "EntityCollection3D has no viewport");
-        return NULL;
+    // #653: no cycle anywhere, checked before anything moves. Moving the others can't
+    // create one: none of them is an ancestor of the owner.
+    for (auto& entity : to_add) {
+        if (!check_adopt(self, entity)) return NULL;
     }
     // Second pass: move all validated entities (#438/#447)
     for (auto& entity : to_add) {
-        entity->moveToViewport(self->viewport);
+        if (!move_in(self, entity)) return NULL;
     }
 
     Py_RETURN_NONE;

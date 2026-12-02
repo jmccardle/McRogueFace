@@ -4,6 +4,7 @@
 #include <cmath>
 #include <algorithm>
 #include "Viewport3D.h"
+#include "EntityCollection3D.h"
 #include "VoxelPoint.h"
 #include "Model3D.h"
 #include "Shader3D.h"
@@ -15,6 +16,7 @@
 #include "PyAnimate.h"
 #include "PyEasing.h"
 #include "McRFPy_API.h"
+#include "McRFPy_Doc.h"
 #include <cstdio>
 #include <cstring>
 
@@ -69,6 +71,20 @@ Entity3D::~Entity3D()
     // identity_pin releases itself; a pinned entity can't reach here anyway, since
     // its own wrapper keeps it alive.
     if (serial_number != 0) unregister_wrapper(serial_number);
+    if (children_serial != 0) unregister_wrapper(children_serial);
+
+    // #653: children that outlive their parent (someone else holds them) are detached,
+    // which releases their pins. Releasing a pin can free a wrapper and run Python, so walk
+    // a copy that keeps every child alive for the loop.
+    if (children_ && !children_->empty()) {
+        std::vector<std::shared_ptr<Entity3D>> kids;
+        kids.swap(*children_);
+        for (auto& c : kids) {
+            if (!c) continue;
+            c->parent_.reset();
+            c->syncIdentityPin();
+        }
+    }
 }
 
 PyObject* Entity3D::pyobject_for(const std::shared_ptr<Entity3D>& entity)
@@ -150,6 +166,7 @@ void Entity3D::setViewport(std::shared_ptr<Viewport3D> vp)
     if (viewport_.lock() != vp) invalidateVoxelState();
     viewport_ = vp;
     if (vp) {
+        parent_.reset();  // #653: a root, not a child
         updateWorldPosFromGrid();
         target_world_pos_ = world_pos_;
         updateCellRegistration();
@@ -162,9 +179,12 @@ void Entity3D::setViewport(std::shared_ptr<Viewport3D> vp)
 
 void Entity3D::removeFromViewport()
 {
-    auto vp = getViewport();
-    if (!vp) return;
-    auto list = vp->getEntities();
+    std::shared_ptr<std::vector<std::shared_ptr<Entity3D>>> list;
+    if (auto p = getParent()) {
+        list = p->children_;
+    } else if (auto vp = getViewport()) {
+        list = vp->getEntities();
+    }
     if (!list) return;
     auto it = std::find_if(list->begin(), list->end(),
         [this](const std::shared_ptr<Entity3D>& e) { return e.get() == this; });
@@ -180,7 +200,107 @@ void Entity3D::moveToViewport(const std::shared_ptr<Viewport3D>& vp)
 
 void Entity3D::syncIdentityPin()
 {
-    identity_pin.sync(!viewport_.expired(), serial_number);
+    identity_pin.sync(!viewport_.expired() || !parent_.expired(), serial_number);
+}
+
+// =============================================================================
+// Hierarchy (#653)
+// =============================================================================
+
+std::shared_ptr<Viewport3D> Entity3D::getRootViewport() const
+{
+    const Entity3D* e = this;
+    std::shared_ptr<Entity3D> hold;  // keeps each ancestor alive while we read it
+    while (auto p = e->parent_.lock()) {
+        hold = p;
+        e = hold.get();
+    }
+    return e->viewport_.lock();
+}
+
+bool Entity3D::canAdopt(const Entity3D* child) const
+{
+    if (!child) return false;
+    const Entity3D* e = this;
+    std::shared_ptr<Entity3D> hold;
+    while (e) {
+        if (e == child) return false;
+        hold = e->parent_.lock();
+        e = hold.get();
+    }
+    return true;
+}
+
+void Entity3D::setParent(const std::shared_ptr<Entity3D>& parent)
+{
+    if (parent) {
+        // A child takes no part in the navigation grid: no viewport of its own, no path.
+        if (!viewport_.expired()) invalidateVoxelState();
+        viewport_.reset();
+        clearPath();
+        is_animating_ = false;
+        target_world_pos_ = world_pos_;
+    }
+    parent_ = parent;
+    // #436: the single ownership choke point. Last statement: releasing the pin can drop
+    // the last reference to the wrapper, and with it this entity.
+    syncIdentityPin();
+}
+
+bool Entity3D::moveToParent(const std::shared_ptr<Entity3D>& parent)
+{
+    if (!parent->canAdopt(this)) return false;  // #442's rule: refuse before any change
+    removeFromViewport();
+    parent->children_->push_back(shared_from_this());
+    setParent(parent);  // last: syncs the pin (#436)
+    return true;
+}
+
+mat4 Entity3D::getWorldMatrix() const
+{
+    mat4 m = getModelMatrix();
+    std::shared_ptr<Entity3D> p = parent_.lock();
+    while (p) {
+        m = p->getModelMatrix() * m;
+        p = p->parent_.lock();
+    }
+    return m;
+}
+
+int Entity3D::traverseOwned(visitproc visit, void* arg)
+{
+    Py_VISIT(py_anim_callback_);
+    // A collection wrapper (parent.children) shares the vector and can keep the children
+    // alive after this entity dies, so it speaks for them only while it is alone.
+    if (!children_ || children_.use_count() != 1) return 0;
+    for (const auto& c : *children_) {
+        if (!c) continue;
+        if (c->identity_pin.pinned()) {
+            if (c->parent_.lock().get() == this) MCRF_VISIT(c->identity_pin.visit(visit, arg));
+        } else if (c.use_count() == 1) {
+            MCRF_VISIT(c->traverseOwned(visit, arg));
+        }
+    }
+    return 0;
+}
+
+void Entity3D::clearOwned()
+{
+    Py_CLEAR(py_anim_callback_);
+    if (!children_ || children_.use_count() != 1) return;
+    // Decide first, act second: releasing a pin frees a wrapper, whose weakref callback
+    // could run Python that edits this vector.
+    std::vector<std::shared_ptr<Entity3D>> detach, descend;
+    for (const auto& c : *children_) {
+        if (!c) continue;
+        if (c->identity_pin.pinned()) {
+            if (c->parent_.lock().get() == this) detach.push_back(c);
+        } else if (c.use_count() == 1) {
+            descend.push_back(c);
+        }
+    }
+    for (auto& c : descend) c->clearOwned();
+    for (auto& c : detach) c->setParent(nullptr);
 }
 
 void Entity3D::updateCellRegistration()
@@ -433,6 +553,7 @@ bool Entity3D::setProperty(const std::string& name, int value)
 {
     if (name == "sprite_index") { sprite_index_ = value; return true; }
     if (name == "visible") { visible_ = value != 0; return true; }
+    if (name == "unlit") { unlit_ = value != 0; return true; }
     return false;
 }
 
@@ -455,6 +576,7 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
 {
     if (name == "sprite_index") { value = sprite_index_; return true; }
     if (name == "visible") { value = visible_ ? 1 : 0; return true; }
+    if (name == "unlit") { value = unlit_ ? 1 : 0; return true; }
     return false;
 }
 
@@ -463,7 +585,7 @@ bool Entity3D::hasProperty(const std::string& name) const
     return name == "world_x" || name == "world_y" || name == "world_z" ||
            name == "rotation" || name == "pitch" || name == "roll" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
-           name == "sprite_index" || name == "visible";
+           name == "sprite_index" || name == "visible" || name == "unlit";
 }
 
 // =============================================================================
@@ -657,22 +779,33 @@ void Entity3D::initCubeGeometry()
 #endif // MCRF_HAS_GL
 }
 
-void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
+BoundingSphere Entity3D::worldBounds(const mat4& world) const
 {
-    if (!visible_) return;
+    if (model_) {
+        auto b = model_->getBounds();
+        return worldBoundingSphere(world, b.first, b.second);
+    }
+    // The placeholder cube: unit, centred on the origin (initCubeGeometry)
+    return worldBoundingSphere(world, vec3(-0.5f, -0.5f, -0.5f), vec3(0.5f, 0.5f, 0.5f));
+}
+
+void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, unsigned int shader)
+{
+    // Visibility (the entity's own and its ancestors') is the caller's: the entity pass
+    // skips a hidden entity's whole subtree.
 #ifdef MCRF_HAS_GL
 
     // If we have a model, use it. `color` multiplies the model's vertex colours (#614), through
     // the same per-draw tint as add_mesh(color=) (#609); white leaves them unchanged.
     if (model_) {
-        mat4 model = getModelMatrix();
+        const mat4& model = world;
         const vec4 tint(color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
         // Use skinned rendering if model has skeleton and we have bone matrices
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
         } else {
-            model_->render(shader, model, view, proj, &tint);
+            model_->render(shader, model, view, proj, &tint, unlit_);
         }
         return;
     }
@@ -684,7 +817,7 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
     }
 
     // Set model matrix uniform
-    mat4 model = getModelMatrix();
+    const mat4& model = world;
     mat4 mvp = proj * view * model;
 
     // Get uniform locations (assuming shader is already bound)
@@ -693,9 +826,11 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
     setModelUniforms(shader, model);
 
-    // Untextured, whatever drew before (#608)
+    // Untextured, whatever drew before (#608); lit unless Entity3D.unlit (#654), reset below
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
     glUniform1i(hasTexLoc, 0);
+    int unlitLoc = glGetUniformLocation(shader, "u_unlit");
+    glUniform1f(unlitLoc, unlit_ ? 1.0f : 0.0f);
 
     // Bind VBO and set up attributes at the shader's locations (Shader3D::ATTRIB_*). The cube
     // has no texcoords (array off) and one colour: the entity's, as a constant attribute.
@@ -722,8 +857,9 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
     glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
     glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUniform1f(unlitLoc, 0.0f);
 #else
-    (void)view; (void)proj; (void)shader;
+    (void)world; (void)view; (void)proj; (void)shader;
 #endif // MCRF_HAS_GL
 }
 
@@ -731,10 +867,22 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 // Python API Implementation
 // =============================================================================
 
+namespace {
+// #653: a child is placed relative to its parent and has no cell on the navigation grid.
+bool refuseChild(PyEntity3DObject* self, const char* what)
+{
+    if (!self->data->isChild()) return false;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: a child Entity3D has no place on the navigation grid (it is placed "
+                 "relative to its parent; use to_world() for where it is)", what);
+    return true;
+}
+} // namespace
+
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", NULL};
+                                   "pitch", "roll", "unlit", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -744,9 +892,11 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     PyObject* color_obj = nullptr;
     float pitch = 0.0f;
     float roll = 0.0f;
+    int unlit = 0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOff", const_cast<char**>(kwlist),
-            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffp", const_cast<char**>(kwlist),
+            &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
+            &unlit)) {
         return -1;
     }
     if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
@@ -776,6 +926,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->pitch_ = pitch;
     self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
+    self->data->unlit_ = unlit != 0;
 
     self->data->scale_ = scale;
 
@@ -784,20 +935,25 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
         if (!PyColor::to_color(color_obj, self->data->color_)) return -1;  // #450
     }
 
-    // Attach to viewport if provided
+    // Checked before anything is attached; the attach itself is last (#647)
+    std::shared_ptr<Viewport3D> attach_to;
     if (viewport_obj && viewport_obj != Py_None) {
-        // Will be handled by EntityCollection3D when appending
-        // For now, just validate it's the right type
         if (!PyObject_TypeCheck(viewport_obj, &mcrfpydef::PyViewport3DType)) {
             PyErr_SetString(PyExc_TypeError, "viewport must be a Viewport3D");
             return -1;
         }
+        attach_to = ((PyViewport3DObject*)viewport_obj)->data;
     }
 
     if (register_wrapper(self->data->serial_number, (PyObject*)self) < 0) return -1;
     // #436: a subclass wrapper is pinned while a viewport owns the entity (setViewport()).
     self->data->is_python_subclass =
         (PyObject*)Py_TYPE(self) != (PyObject*)&mcrfpydef::PyEntity3DType;
+
+    // #647: viewport= attaches, exactly as viewport.entities.append(self) would: after the
+    // grid position is set (the world position is the cell's) and the wrapper registered
+    // (so the viewport pins this very object, subclass included).
+    if (attach_to) self->data->moveToViewport(attach_to);
 
     return 0;
 }
@@ -809,6 +965,13 @@ PyObject* Entity3D::repr(PyEntity3DObject* self)
     }
 
     char buffer[160];
+    if (self->data->isChild()) {
+        snprintf(buffer, sizeof(buffer),
+            "<Entity3D child local=(%.1f, %.1f, %.1f) rot=%.1f pitch=%.1f roll=%.1f>",
+            self->data->world_pos_.x, self->data->world_pos_.y, self->data->world_pos_.z,
+            self->data->rotation_, self->data->pitch_, self->data->roll_);
+        return PyUnicode_FromString(buffer);
+    }
     snprintf(buffer, sizeof(buffer),
         "<Entity3D at (%d, %d) world=(%.1f, %.1f, %.1f) rot=%.1f pitch=%.1f roll=%.1f>",
         self->data->grid_x_, self->data->grid_z_,
@@ -836,11 +999,13 @@ int Entity3D::set_name(PyEntity3DObject* self, PyObject* value, void* closure)
 
 PyObject* Entity3D::get_pos(PyEntity3DObject* self, void* closure)
 {
+    if (refuseChild(self, "pos")) return NULL;
     return Py_BuildValue("(ii)", self->data->grid_x_, self->data->grid_z_);
 }
 
 int Entity3D::set_pos(PyEntity3DObject* self, PyObject* value, void* closure)
 {
+    if (refuseChild(self, "pos")) return -1;
     if (!PyTuple_Check(value) || PyTuple_Size(value) < 2) {
         PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, z)");
         return -1;
@@ -862,11 +1027,13 @@ PyObject* Entity3D::get_world_pos(PyEntity3DObject* self, void* closure)
 
 PyObject* Entity3D::get_grid_pos(PyEntity3DObject* self, void* closure)
 {
+    if (refuseChild(self, "grid_pos")) return NULL;
     return Py_BuildValue("(ii)", self->data->grid_x_, self->data->grid_z_);
 }
 
 int Entity3D::set_grid_pos(PyEntity3DObject* self, PyObject* value, void* closure)
 {
+    if (refuseChild(self, "grid_pos")) return -1;
     return set_pos(self, value, closure);
 }
 
@@ -969,6 +1136,23 @@ int Entity3D::set_sprite_index(PyEntity3DObject* self, PyObject* value, void*)
     return 0;
 }
 
+PyObject* Entity3D::get_unlit(PyEntity3DObject* self, void* closure)
+{
+    return PyBool_FromLong(self->data->unlit_ ? 1 : 0);
+}
+
+int Entity3D::set_unlit(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete unlit");
+        return -1;
+    }
+    const int truth_ = PyObject_IsTrue(value);
+    if (truth_ < 0) return -1;
+    self->data->unlit_ = truth_ != 0;
+    return 0;
+}
+
 PyObject* Entity3D::get_color(PyEntity3DObject* self, void* closure)
 {
     return PyColor(self->data->color_).pyObject();
@@ -984,12 +1168,49 @@ int Entity3D::set_color(PyEntity3DObject* self, PyObject* value, void* closure)
 
 PyObject* Entity3D::get_viewport(PyEntity3DObject* self, void* closure)
 {
-    auto vp = self->data->viewport_.lock();
+    // #653: a child draws in its root ancestor's viewport
+    auto vp = self->data->getRootViewport();
     if (!vp) {
         Py_RETURN_NONE;
     }
 
     return UIDrawable::pyobject_for(vp);
+}
+
+PyObject* Entity3D::get_children(PyEntity3DObject* self, void* closure)
+{
+    return EntityCollection3D::pyobject_for_children(self->data);
+}
+
+PyObject* Entity3D::get_parent(PyEntity3DObject* self, void* closure)
+{
+    return pyobject_for(self->data->getParent());
+}
+
+PyObject* Entity3D::py_to_world(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"point", NULL};
+    PyObject* point_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", const_cast<char**>(kwlist), &point_obj)) {
+        return NULL;
+    }
+    float c[3] = {0.0f, 0.0f, 0.0f};
+    if (point_obj && point_obj != Py_None) {
+        if (!PySequence_Check(point_obj) || PySequence_Size(point_obj) != 3) {
+            if (!PyErr_Occurred() || PyErr_ExceptionMatches(PyExc_TypeError)) {
+                PyErr_Clear();
+                PyErr_SetString(PyExc_TypeError, "to_world(): point must be an (x, y, z) sequence of numbers");
+            }
+            return NULL;
+        }
+        for (int i = 0; i < 3; i++) {
+            mcrf::PyRef item(PySequence_GetItem(point_obj, i));
+            if (!item) return NULL;
+            if (!mcrf::to_float(item.get(), c[i], "to_world() point")) return NULL;
+        }
+    }
+    const vec3 w = self->data->getWorldMatrix().transformPoint(vec3(c[0], c[1], c[2]));
+    return Py_BuildValue("(fff)", w.x, w.y, w.z);
 }
 
 PyObject* Entity3D::get_model(PyEntity3DObject* self, void* closure)
@@ -1170,6 +1391,7 @@ int Entity3D::set_idle_clip(PyEntity3DObject* self, PyObject* value, void* closu
 
 PyObject* Entity3D::py_path_to(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
+    if (refuseChild(self, "path_to()")) return NULL;
     static const char* kwlist[] = {"x", "z", "pos", NULL};
 
     int x = -1, z = -1;
@@ -1206,6 +1428,7 @@ PyObject* Entity3D::py_path_to(PyEntity3DObject* self, PyObject* args, PyObject*
 
 PyObject* Entity3D::py_teleport(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
+    if (refuseChild(self, "teleport()")) return NULL;
     static const char* kwlist[] = {"x", "z", "pos", NULL};
 
     int x = -1, z = -1;
@@ -1236,6 +1459,7 @@ PyObject* Entity3D::py_teleport(PyEntity3DObject* self, PyObject* args, PyObject
 
 PyObject* Entity3D::py_at(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
+    if (refuseChild(self, "at()")) return NULL;
     static const char* kwlist[] = {"x", "z", NULL};
 
     int x, z;
@@ -1251,6 +1475,7 @@ PyObject* Entity3D::py_at(PyEntity3DObject* self, PyObject* args, PyObject* kwds
 
 PyObject* Entity3D::py_update_visibility(PyEntity3DObject* self, PyObject* args)
 {
+    if (refuseChild(self, "update_visibility()")) return NULL;
     self->data->updateVisibility();
     Py_RETURN_NONE;
 }
@@ -1263,6 +1488,7 @@ PyObject* Entity3D::py_animate(PyEntity3DObject* self, PyObject* args, PyObject*
 
 PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args)
 {
+    if (refuseChild(self, "follow_path()")) return NULL;
     PyObject* path_list;
     if (!PyArg_ParseTuple(args, "O", &path_list)) {
         return NULL;
@@ -1313,18 +1539,18 @@ PyMethodDef Entity3D::methods[] = {
      "path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]\n\n"
      "Compute A* path to target position.\n"
      "Returns list of (x, z) tuples, or empty list if no path exists.\n"
-     "Raises ValueError if no target is given or a coordinate is negative."},
+     "Raises ValueError if no target is given or a coordinate is negative; RuntimeError on a child."},
     {"teleport", (PyCFunction)Entity3D::py_teleport, METH_VARARGS | METH_KEYWORDS,
      "teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None\n\n"
      "Instantly move to target position without animation.\n"
-     "Raises ValueError if no target is given or a coordinate is negative."},
+     "Raises ValueError if no target is given or a coordinate is negative; RuntimeError on a child."},
     {"at", (PyCFunction)Entity3D::py_at, METH_VARARGS | METH_KEYWORDS,
      "at(x: int, z: int) -> dict[str, bool]\n\n"
      "Get visibility state for a cell from this entity's perspective.\n"
-     "Returns dict with 'visible' and 'discovered' boolean keys."},
+     "Returns dict with 'visible' and 'discovered' boolean keys. RuntimeError on a child."},
     {"update_visibility", (PyCFunction)Entity3D::py_update_visibility, METH_NOARGS,
      "update_visibility() -> None\n\n"
-     "Recompute field of view from current position."},
+     "Recompute field of view from current position. RuntimeError on a child."},
     {"animate", (PyCFunction)Entity3D::py_animate, METH_VARARGS | METH_KEYWORDS,
      "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation\n\n"
      "Animate a property over time.\n\n"
@@ -1342,10 +1568,24 @@ PyMethodDef Entity3D::methods[] = {
      "follow_path(path: list[tuple[int, int]], /) -> None\n\n"
      "Queue path positions for smooth movement.\n\n"
      "Args:\n"
-     "    path: List of (x, z) tuples (as returned by path_to())"},
+     "    path: List of (x, z) tuples (as returned by path_to())\n\n"
+     "Raises RuntimeError on a child."},
     {"clear_path", (PyCFunction)Entity3D::py_clear_path, METH_NOARGS,
      "clear_path() -> None\n\n"
      "Clear the movement queue and stop at current position."},
+    // #653: hierarchy
+    {"to_world", (PyCFunction)Entity3D::py_to_world, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, to_world,
+         MCRF_SIG("(point: tuple[float, float, float] = (0.0, 0.0, 0.0))", "tuple[float, float, float]"),
+         MCRF_DESC("Transform a point in this entity's own frame (its model's coordinates) to world "
+                   "coordinates, through every ancestor. to_world() is where the entity's origin is "
+                   "in the world: for a child, where it really is (its world_pos is parent-relative)."),
+         MCRF_ARGS_START
+         MCRF_ARG("point", "(x, y, z) in the entity's local frame, before its scale and rotation. Default: the origin")
+         MCRF_RETURNS("(x, y, z) in world space")
+         MCRF_RAISES("TypeError", "point is not a sequence of 3 numbers")
+         MCRF_RAISES("ValueError", "a coordinate is not finite")
+     )},
     {NULL}  // Sentinel
 };
 
@@ -1353,30 +1593,33 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"name", (getter)Entity3D::get_name, (setter)Entity3D::set_name,
      "Entity name (str). Used for find() lookup.", NULL},
     {"pos", (getter)Entity3D::get_pos, (setter)Entity3D::set_pos,
-     "Grid position (tuple[int, int]) as (x, z). Setting triggers smooth movement; set with a tuple of ints.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Setting triggers smooth movement; set with a tuple of ints. "
+     "A child (see children) has no grid position: reading or setting it raises RuntimeError.", NULL},
     {"grid_pos", (getter)Entity3D::get_grid_pos, (setter)Entity3D::set_grid_pos,
-     "Grid position (tuple[int, int]) as (x, z). Same as pos.", NULL},
+     "Grid position (tuple[int, int]) as (x, z). Same as pos; a child has none, and reading or setting it raises RuntimeError.", NULL},
     {"world_pos", (getter)Entity3D::get_world_pos, NULL,
-     "Current world position (tuple[float, float, float], read-only) as (x, y, z). Includes animation interpolation.", NULL},
+     "Current position (tuple[float, float, float], read-only) as (x, y, z). Includes animation interpolation. "
+     "For a child, relative to its parent (use to_world() for the world position).", NULL},
     {"rotation", (getter)Entity3D::get_rotation, (setter)Entity3D::set_rotation,
      "Yaw (float): rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X "
-     "(counter-clockwise seen from above).", NULL},
+     "(counter-clockwise seen from above). For a child, about the parent's Y axis, relative to the parent.", NULL},
     {"pitch", (getter)Entity3D::get_pitch, (setter)Entity3D::set_pitch,
      "Pitch (float) in degrees, about the entity's own X axis: positive = nose up. Applied after roll, "
-     "before yaw. Animatable.", NULL},
+     "before yaw. For a child, relative to the parent. Animatable.", NULL},
     {"roll", (getter)Entity3D::get_roll, (setter)Entity3D::set_roll,
      "Roll (float) in degrees, about the entity's own Z (forward) axis: positive = right side down, as seen "
-     "from behind. Applied first. Animatable.", NULL},
+     "from behind. Applied first. For a child, relative to the parent. Animatable.", NULL},
     {"scale", (getter)Entity3D::get_scale, (setter)Entity3D::set_scale,
-     "Scale factor (float). Reads back the X scale; set with a number for uniform scale or an (x, y, z) tuple of numbers for per-axis scale.", NULL},
+     "Scale factor (float). Reads back the X scale; set with a number for uniform scale or an (x, y, z) tuple of numbers for per-axis scale. "
+     "A child is scaled by its ancestors' scales too.", NULL},
     {"visible", (getter)Entity3D::get_visible, (setter)Entity3D::set_visible,
-     "Visibility state (bool).", NULL},
+     "Visibility state (bool). False also hides every child.", NULL},
     {"world_x", (getter)Entity3D::get_world_x, (setter)Entity3D::set_world_x,
-     "World-space X (float). Animatable.", NULL},
+     "X position (float): world space, or for a child, in its parent's frame. Animatable.", NULL},
     {"world_y", (getter)Entity3D::get_world_y, (setter)Entity3D::set_world_y,
-     "World-space Y, the height (float). Animatable.", NULL},
+     "Y position, the height (float): world space, or for a child, in its parent's frame. Animatable.", NULL},
     {"world_z", (getter)Entity3D::get_world_z, (setter)Entity3D::set_world_z,
-     "World-space Z (float). Animatable.", NULL},
+     "Z position (float): world space, or for a child, in its parent's frame. Animatable.", NULL},
     {"scale_x", (getter)Entity3D::get_scale_x, (setter)Entity3D::set_scale_x,
      "X scale factor (float). Animatable.", NULL},
     {"scale_y", (getter)Entity3D::get_scale_y, (setter)Entity3D::set_scale_y,
@@ -1388,8 +1631,13 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
      "with no model, the placeholder cube's colour.", NULL},
+    {"unlit", (getter)Entity3D::get_unlit, (setter)Entity3D::set_unlit,
+     "Draw at full brightness (bool, default False): ambient + light colour with no directional "
+     "term, as billboards are, so lamps do not dim with light_dir; still fogged (#654). Applies to "
+     "the model (every face) or the placeholder cube.", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
-     "Owning viewport (Viewport3D | None, read-only). None until the entity is appended to a viewport's entities.", NULL},
+     "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
+     "or for a child its root ancestor's. None while not in one.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
      "3D model (Model3D | None). If None, uses placeholder cube.", NULL},
 
@@ -1416,6 +1664,18 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Animation clip to play when entity is stationary (str).", NULL},
     {"is_moving", (getter)Entity3D::get_is_moving, NULL,
      "Whether entity is currently moving (bool, read-only).", NULL},
+
+    // #653: hierarchy
+    {"children", (getter)Entity3D::get_children, NULL,
+     MCRF_PROPERTY(children,
+         "Child entities (EntityCollection3D, read-only). A child draws with this entity, its "
+         "world_x/y/z, rotation, pitch, roll and scale are relative to this entity, and hiding this "
+         "entity hides it. An entity is in one viewport's entities or one parent's children, never "
+         "both; appending moves it. Appending this entity or an ancestor raises ValueError."), NULL},
+    {"parent", (getter)Entity3D::get_parent, NULL,
+     MCRF_PROPERTY(parent,
+         "The entity whose children this one is in (Entity3D | None, read-only). Set it by "
+         "appending to parent.children."), NULL},
 
     {NULL}  // Sentinel
 };

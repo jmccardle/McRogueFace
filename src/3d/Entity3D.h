@@ -52,10 +52,11 @@ public:
     void syncIdentityPin();
     bool is_python_subclass = false;  // set in tp_init
 
-    // #441: the Python objects this entity owns (its animation callback), for an owner
+    // #441: the Python objects this entity owns (its animation callback, and what its
+    // children own: a pinned child through its pin, an unwrapped one directly), for an owner
     // that holds it exclusively (mcrf::owns_exclusively).
-    int traverseOwned(visitproc visit, void* arg) { Py_VISIT(py_anim_callback_); return 0; }
-    void clearOwned() { Py_CLEAR(py_anim_callback_); }
+    int traverseOwned(visitproc visit, void* arg);
+    void clearOwned();
 
     /// The one way to hand an Entity3D to Python: the live wrapper (preserving identity
     /// and subclass) if there is one, else a newly registered base-type wrapper.
@@ -107,6 +108,10 @@ public:
     bool isVisible() const { return visible_; }
     void setVisible(bool v) { visible_ = v; }
 
+    // #654: drawn at full brightness (no directional light term), model or placeholder cube
+    bool isUnlit() const { return unlit_; }
+    void setUnlit(bool u) { unlit_ = u; }
+
     // Name (for find() lookup)
     const std::string& getName() const { return name_; }
     void setName(const std::string& n) { name_ = n; }
@@ -133,12 +138,41 @@ public:
     /// Set owning viewport (called when added to viewport)
     void setViewport(std::shared_ptr<Viewport3D> vp);
 
-    /// #438/#447: an Entity3D is in at most one viewport's list, at most once.
-    /// removeFromViewport() takes it out of its viewport's list and leaves the
-    /// back-reference for the caller's setViewport(); moveToViewport() is the whole
-    /// move (remove, append, setViewport). Callers hold their own strong ref.
+    /// #438/#447/#653: an Entity3D is in at most one list (a viewport's entities or a
+    /// parent's children), at most once. removeFromViewport() takes it out of whichever of
+    /// the two holds it and leaves the back-reference for the caller's setViewport() /
+    /// setParent(); moveToViewport() is the whole move (remove, append, setViewport).
+    /// Callers hold their own strong ref.
     void removeFromViewport();
     void moveToViewport(const std::shared_ptr<Viewport3D>& vp);
+
+    // =========================================================================
+    // Hierarchy (#653)
+    // =========================================================================
+    // An Entity3D is owned by at most one of: a viewport's entities list (viewport_ set, a
+    // "root") or a parent's children list (parent_ set, a "child"), at most once. A child's
+    // world_pos / rotation / pitch / roll / scale are relative to its parent; it draws with
+    // its parent and takes no part in the navigation grid.
+
+    std::shared_ptr<Entity3D> getParent() const { return parent_.lock(); }
+    bool isChild() const { return !parent_.expired(); }
+    /// The viewport of the root ancestor (the viewport this entity draws in), or null.
+    std::shared_ptr<Viewport3D> getRootViewport() const;
+    std::shared_ptr<std::vector<std::shared_ptr<Entity3D>>> getChildren() { return children_; }
+    uint64_t children_serial = 0;  // cache key of the `children` collection wrapper (#430)
+
+    /// False if adding `child` to this entity's children would make a cycle: `child` is this
+    /// entity or one of its ancestors (#442's rule). Check before mutating anything.
+    bool canAdopt(const Entity3D* child) const;
+    /// Set (non-null: the entity becomes a child and leaves any viewport; its path is
+    /// dropped) or clear the parent link. Leaves list membership to the caller. Syncs the pin.
+    void setParent(const std::shared_ptr<Entity3D>& parent);
+    /// The whole move into `parent`'s children (remove, append, setParent). False, with
+    /// nothing changed, if it would make a cycle (canAdopt). The caller holds a strong ref.
+    bool moveToParent(const std::shared_ptr<Entity3D>& parent);
+
+    /// World matrix: the ancestors' matrices x getModelMatrix() (local for a child).
+    mat4 getWorldMatrix() const;
 
     /// Update cell registration (call when grid position changes)
     void updateCellRegistration();
@@ -257,8 +291,12 @@ public:
     /// Get model matrix for rendering
     mat4 getModelMatrix() const;
 
-    /// Render the entity (called by Viewport3D)
-    void render(const mat4& view, const mat4& proj, unsigned int shader);
+    /// Render the entity with its world matrix (called by Viewport3D's entity pass)
+    void render(const mat4& world, const mat4& view, const mat4& proj, unsigned int shader);
+
+    /// #628: world-space bounding sphere of this entity's own model (the placeholder cube
+    /// when it has none) under `world`; for frustum culling.
+    BoundingSphere worldBounds(const mat4& world) const;
 
     // =========================================================================
     // Python API
@@ -291,8 +329,12 @@ public:
     static int set_visible(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_color(PyEntity3DObject* self, void* closure);
     static int set_color(PyEntity3DObject* self, PyObject* value, void* closure);
+    static PyObject* get_unlit(PyEntity3DObject* self, void* closure);
+    static int set_unlit(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_viewport(PyEntity3DObject* self, void* closure);
     static PyObject* get_model(PyEntity3DObject* self, void* closure);
+    static PyObject* get_children(PyEntity3DObject* self, void* closure);
+    static PyObject* get_parent(PyEntity3DObject* self, void* closure);
     static int set_model(PyEntity3DObject* self, PyObject* value, void* closure);
 
     // Animation property getters/setters
@@ -339,6 +381,7 @@ public:
     static PyObject* py_follow_path(PyEntity3DObject* self, PyObject* args);
     static PyObject* py_clear_path(PyEntity3DObject* self, PyObject* args);
     static PyObject* get_is_moving(PyEntity3DObject* self, void* closure);
+    static PyObject* py_to_world(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
 
     static PyMethodDef methods[];
     static PyGetSetDef getsetters[];
@@ -366,12 +409,19 @@ private:
     // Appearance
     std::string name_;  // For find() lookup
     bool visible_ = true;
+    bool unlit_ = false;  // #654
     sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
     std::shared_ptr<Model3D> model_;  // 3D model (null = placeholder cube)
 
-    // Viewport (weak reference to avoid cycles)
+    // Viewport (weak reference to avoid cycles); set only for a root (#653)
     std::weak_ptr<Viewport3D> viewport_;
+
+    // Hierarchy (#653): the parent (weak: the parent owns the child), and the children,
+    // shared with the `children` collection wrapper. Never push onto it by hand.
+    std::weak_ptr<Entity3D> parent_;
+    std::shared_ptr<std::vector<std::shared_ptr<Entity3D>>> children_ =
+        std::make_shared<std::vector<std::shared_ptr<Entity3D>>>();
 
     // Visibility state per cell (lazy initialized)
     mutable std::vector<VoxelPointState> voxel_state_;
@@ -452,29 +502,36 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
                         "Keyword Args:\n"
-                        "    viewport (Viewport3D): Type-checked only: the entity is NOT attached by the constructor. Append it to viewport.entities. Default: None\n"
+                        "    viewport (Viewport3D): Attach to this viewport, as viewport.entities.append(entity) does. Default: None\n"
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
                         "    color (Color): Multiplies the model's vertex colours (white = unchanged); the placeholder cube's colour. Default: white\n"
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
-                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
+                        "    roll (float): Right-side-down tilt in degrees. Default: 0\n"
+                        "    unlit (bool): Draw at full brightness, ignoring the light direction. Default: False\n\n"
                         "Attributes:\n"
                         "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
-                        "    world_pos (tuple): Current world coordinates (x, y, z) (read-only)\n"
+                        "    world_pos (tuple): Current coordinates (x, y, z) (read-only); parent-relative for a child\n"
                         "    rotation (float): Yaw, rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X\n"
                         "    pitch (float): Nose-up tilt in degrees (about the entity's own X axis), applied after roll, before yaw\n"
                         "    roll (float): Right-side-down tilt in degrees (about the entity's own Z axis), applied first\n"
                         "    scale (float): Scale factor; reads back the X scale, set with a number or (x, y, z) tuple\n"
                         "    visible (bool): Visibility state\n"
                         "    color (Color): Entity render color\n"
-                        "    viewport (Viewport3D): Owning viewport (read-only)"),
+                        "    unlit (bool): Full brightness, no directional light term (#654)\n"
+                        "    viewport (Viewport3D): The viewport it draws in, the root ancestor's for a child (read-only)\n"
+                        "    children (EntityCollection3D): Child entities, placed relative to this one (read-only)\n"
+                        "    parent (Entity3D | None): The entity whose children hold this one (read-only)\n\n"
+                        "A child's world_x/y/z, rotation, pitch, roll and scale are relative to its parent: its world\n"
+                        "matrix is the parent's times its own T * R(yaw, pitch, roll) * S. A child is not in\n"
+                        "viewport.entities and has no grid position; to_world() gives where it is."),
     // #441: only what this wrapper exclusively owns (see mcrf::owns_exclusively).
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         auto& d = ((PyEntity3DObject*)self)->data;
