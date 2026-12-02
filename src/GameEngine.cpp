@@ -266,7 +266,14 @@ bool GameEngine::executeStartupScripts()
             std::cout << "Executing script: " << exec_script << std::endl;
             // A script that cannot be loaded ends the run (#580): carrying on without it
             // ran the game (or the headless sys.exit() check) for a script that never ran.
-            if (!McRFPy_API::executeScript(exec_script.string())) return false;
+            // #581: so does one that raised (unless exceptions are to be continued past):
+            // the later scripts never run, and the run ends with status 1.
+            if (!McRFPy_API::executeScript(exec_script.string())) {
+                if (McRFPy_API::shouldExit())
+                    std::cerr << "mcrogueface: --exec script failed: " << exec_script.string()
+                              << std::endl;
+                return false;
+            }
         }
         std::cout << "All --exec scripts completed" << std::endl;
     }
@@ -551,6 +558,8 @@ void GameEngine::run()
     }
 #else
     // Desktop: traditional blocking loop
+    // #581: a game.py that raised at top level has already failed the run; no frames.
+    if (McRFPy_API::shouldExit()) running = false;
     while (running)
     {
         doFrame();

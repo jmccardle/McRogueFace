@@ -2004,12 +2004,19 @@ bool McRFPy_API::executeScript(std::string filename, bool main_script)
 
     // A directory runs as `python3 <dir>` runs it: the directory is sys.path[0], so its
     // __main__.py imports its siblings (#580).
+    int status = 0;
     if ((main_script || from_directory) && setMainScriptDir(script_path_str) < 0) {
         PyErr_Print();
-        return true;
+        status = -1;
+    } else {
+        status = runScriptSource(script_content, script_path_str);
     }
-    runScriptSource(script_content, script_path_str);
-    return true;
+    if (status == 0) return true;
+    // #581: the script raised (its traceback is printed; SystemExit never gets here, it
+    // left through PyErr_Print). That fails the run exactly as an uncaught callback
+    // exception does (#569): status 1, unless the user asked to continue or is at -i.
+    signalCallbackException();
+    return !shouldExit();
 }
 
 bool McRFPy_API::loadScriptFile(std::string& path, std::string& source, bool& from_directory)
@@ -3027,6 +3034,7 @@ void McRFPy_API::raisePendingExit() {
 void McRFPy_API::signalCallbackException() {
     // #569: a callback exception that was printed rather than raised (outside a frame)
     // still makes the run fail, unless the user asked to continue or is at a REPL (-i).
+    // #581: so does a script that raised at top level (executeScript, main.cpp).
     if (!game) return;
     const auto& config = game->getConfig();
     if (!config.exit_on_exception || config.interactive_mode) return;

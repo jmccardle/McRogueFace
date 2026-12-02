@@ -169,6 +169,19 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             Py_DECREF(sys_module);
         }
 
+        // #581: a script that raised fails the run (status 1) as an uncaught callback
+        // exception does (#569), before any frame runs; not under -i, and not when the
+        // user asked to continue past exceptions (then the engine runs, as before).
+        if (result != 0 && !config.interactive_mode) {
+            McRFPy_API::signalCallbackException();
+            if (McRFPy_API::shouldExit()) {
+                int code = McRFPy_API::exit_code.load();
+                McRFPy_API::api_shutdown();
+                delete engine;
+                return code;
+            }
+        }
+
         if (config.interactive_mode) {
             // Even if script had SystemExit, continue to interactive mode
             if (result != 0) {
