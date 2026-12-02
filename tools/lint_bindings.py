@@ -32,15 +32,18 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    that object with a scene or parent, so reporting what it holds let
                    the GC clear a live callback (segfault), and clearing it silently
                    dropped live handlers (#441).
-  adopt-unchecked  A function that links a drawable to a parent (setParent(non-null),
-                   or the link_child() helper) without first calling
+  adopt-unchecked  A function that links a drawable or an Entity3D (#653) to a parent
+                   (setParent(non-null), or the link_child() helper) without first calling
                    UIDrawable::canAdopt (or UICollection's can_link). Appending an
                    ancestor looped the parent chain and segfaulted (#442).
-  entity-unlinked  An insert into an entity list (entities->push_back/insert, or an
-                   entity collection's own self->data) in a function that does not
+  entity-unlinked  An insert into an entity list (entities->push_back/insert, an
+                   Entity3D's children_ (#653), or an entity collection's own
+                   self->data) in a function that does not
                    call removeFromGrid() / removeFromViewport() first. The entity
                    stayed in its old grid too, or twice in this one (#447, #438); use
-                   UIEntity::moveToGrid() / Entity3D::moveToViewport().
+                   UIEntity::moveToGrid() / Entity3D::moveToViewport() /
+                   Entity3D::moveToParent(). (Entity3D::removeFromViewport() leaves
+                   whichever list holds it: a viewport's or a parent's.)
   text-unencoded   Text handed to or read from a backend text API (setString,
                    getString, setTitle, a window's create) without going through
                    mcrf::from_utf8 / mcrf::to_utf8 (src/Utf8.h). SFML widens a bare
@@ -603,7 +606,8 @@ def check_text_encoding(src: bytes, tree, rel: str) -> list:
     return out
 
 
-ENTITY_LIST_INSERT = re.compile(r"\bentities\s*(->|\.)\s*(push_back|emplace_back|insert|emplace)$")
+# An entity list: a grid's / viewport's `entities`, or an Entity3D's `children_` (#653).
+ENTITY_LIST_INSERT = re.compile(r"\b(entities|children_)\s*(->|\.)\s*(push_back|emplace_back|insert|emplace)$")
 SELF_DATA_INSERT = re.compile(r"\bself->data\s*->\s*(push_back|emplace_back|insert|emplace)$")
 
 
@@ -644,13 +648,15 @@ def check_adopt(src: bytes, tree, rel: str) -> list:
         argv = [text(src, a).strip() for a in args.named_children] if args is not None else []
         if name == "link_child":
             pass
-        elif name.endswith("setParent") and ("->" in name or "." in name):
+        elif name.endswith("setParent") and ("->" in name or "." in name or name == "setParent"):
+            # Qualified (child->setParent(p)), or a member function linking its own object
+            # (Entity3D::moveToParent calls setParent(parent), #653).
             if not argv or argv[0] in ("nullptr", "NULL"):
                 continue
         else:
             continue
         fn = outer_function(n)
-        if fn is None or function_name(src, fn).split("::")[-1] in ADOPT_HELPERS:
+        if fn is None or function_name(src, fn).split("::")[-1] in ADOPT_HELPERS | {"setParent"}:
             continue
         before = src[fn.start_byte:n.start_byte].decode("utf8", "replace")
         if not ADOPT_CHECK.search(before):

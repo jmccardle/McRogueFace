@@ -916,6 +916,10 @@ void McRFPy_API::release_python_references()
         if (Py_IS_TYPE(w.get(), &mcrfpydef::PyUICollectionType)) {
             UICollection::release_view((PyUICollectionObject*)w.get());
         }
+        // The 3D twin: viewport.entities and entity.children views (#653)
+        if (Py_IS_TYPE(w.get(), &mcrfpydef::PyEntityCollection3DType)) {
+            EntityCollection3D::release_view((PyEntityCollection3DObject*)w.get());
+        }
     }
     Py_CLEAR(pending_callback_exc);
     Py_CLEAR(close_hook_entry);

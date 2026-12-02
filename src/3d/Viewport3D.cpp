@@ -309,8 +309,8 @@ vec3 Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
 void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, float height, float smoothing) {
     if (!entity) return;
 
-    // Get entity's world position
-    vec3 entityPos = entity->getWorldPos();
+    // Get entity's world position (#653: through its ancestors, for a child)
+    vec3 entityPos = entity->getWorldMatrix().transformPoint(vec3(0.0f, 0.0f, 0.0f));
 
     // Calculate desired camera position behind and above entity
     float entityRotation = radians(entity->getRotation());
@@ -590,13 +590,52 @@ bool Viewport3D::isInFOV(int x, int z) const {
 // Entity3D Management
 // =============================================================================
 
-void Viewport3D::updateEntities(float dt) {
-    if (!entities_) return;
+namespace {
+// #653: update an entity and its subtree. Walks copies of the child lists: an update can run
+// Python (on_anim_complete) that edits them.
+void updateEntityTree(const std::shared_ptr<Entity3D>& entity, float dt) {
+    entity->update(dt);
+    auto kids = entity->getChildren();
+    if (!kids || kids->empty()) return;
+    const std::vector<std::shared_ptr<Entity3D>> snapshot = *kids;
+    for (const auto& child : snapshot) {
+        if (child) updateEntityTree(child, dt);
+    }
+}
 
-    for (auto& entity : *entities_) {
-        if (entity) {
-            entity->update(dt);
-        }
+struct EntityDraw {
+    Entity3D* entity;
+    mat4 world;
+};
+
+// #653: collect the visible entities of a subtree with their world matrices (parent's world x
+// the entity's local matrix, computed once per entity per frame). A hidden entity hides its
+// subtree. Culling is per entity, by its own world-space bounds (#628): a parent outside the
+// view does not take a child that reaches into it along.
+void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* parentWorld,
+                        const Frustum& frustum, std::vector<EntityDraw>& out) {
+    if (!entity->isVisible()) return;
+    const mat4 world = parentWorld ? (*parentWorld) * entity->getModelMatrix()
+                                   : entity->getModelMatrix();
+    const BoundingSphere bounds = entity->worldBounds(world);
+    if (frustum.containsSphere(bounds.center, bounds.radius)) {
+        out.push_back({entity.get(), world});
+    }
+    auto kids = entity->getChildren();
+    if (!kids) return;
+    for (const auto& child : *kids) {
+        if (child) collectEntityDraws(child, &world, frustum, out);
+    }
+}
+} // namespace
+
+void Viewport3D::updateEntities(float dt) {
+    if (!entities_ || entities_->empty()) return;
+
+    // A copy: an update can run Python that edits the list (the subtree walk does the same)
+    const std::vector<std::shared_ptr<Entity3D>> snapshot = *entities_;
+    for (const auto& entity : snapshot) {
+        if (entity) updateEntityTree(entity, dt);
     }
 }
 
@@ -609,23 +648,21 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     Frustum frustum;
     frustum.extractFromMatrix(viewProj);
 
+    // Visible, unculled entities of every tree with their world matrices. Rendering runs no
+    // Python, so the raw pointers stay valid for this function (the lists own the entities).
+    std::vector<EntityDraw> draws;
+    draws.reserve(entities_->size());
+    for (const auto& entity : *entities_) {
+        if (entity) collectEntityDraws(entity, nullptr, frustum, draws);
+    }
+
     // Render non-skeletal entities first. Entities are untextured: beginPass leaves
     // u_has_texture off, whatever the previous frame's billboard pass set (#608).
     beginPass(*shader_, view, proj);
-    for (auto& entity : *entities_) {
-        if (entity && entity->isVisible()) {
-            // Frustum culling - use entity position with generous bounding radius
-            vec3 pos = entity->getWorldPos();
-            float boundingRadius = entity->getScale().x * 2.0f;  // Approximate bounding sphere
-
-            if (!frustum.containsSphere(pos, boundingRadius)) {
-                continue;  // Skip this entity - outside view frustum
-            }
-
-            auto model = entity->getModel();
-            if (!model || !model->hasSkeleton()) {
-                entity->render(view, proj, shader_->getProgram());
-            }
+    for (const auto& d : draws) {
+        auto model = d.entity->getModel();
+        if (!model || !model->hasSkeleton()) {
+            d.entity->render(d.world, view, proj, shader_->getProgram());
         }
     }
     shader_->unbind();
@@ -633,21 +670,10 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     // Then render skeletal entities with skinned shader
     if (skinnedShader_ && skinnedShader_->isValid()) {
         beginPass(*skinnedShader_, view, proj);
-
-        for (auto& entity : *entities_) {
-            if (entity && entity->isVisible()) {
-                // Frustum culling for skeletal entities too
-                vec3 pos = entity->getWorldPos();
-                float boundingRadius = entity->getScale().x * 2.0f;
-
-                if (!frustum.containsSphere(pos, boundingRadius)) {
-                    continue;
-                }
-
-                auto model = entity->getModel();
-                if (model && model->hasSkeleton()) {
-                    entity->render(view, proj, skinnedShader_->getProgram());
-                }
+        for (const auto& d : draws) {
+            auto model = d.entity->getModel();
+            if (model && model->hasSkeleton()) {
+                d.entity->render(d.world, view, proj, skinnedShader_->getProgram());
             }
         }
         skinnedShader_->unbind();

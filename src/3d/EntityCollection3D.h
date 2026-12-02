@@ -1,5 +1,5 @@
 // EntityCollection3D.h - Python collection type for Entity3D objects
-// Manages entities belonging to a Viewport3D
+// The entities of a Viewport3D, or the children of an Entity3D (#653)
 
 #pragma once
 
@@ -21,7 +21,10 @@ class Viewport3D;
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<std::vector<std::shared_ptr<mcrf::Entity3D>>> data;
+    // The owner: exactly one of these is set while the view is live (viewport.entities or
+    // entity.children, #653); neither after release_view (#468).
     std::shared_ptr<mcrf::Viewport3D> viewport;
+    std::shared_ptr<mcrf::Entity3D> parent;
     PyObject* weakreflist;  // #430: cacheable, so `vp.entities is vp.entities`
 } PyEntityCollection3DObject;
 
@@ -45,6 +48,13 @@ public:
     static PyObject* pyobject_for(uint64_t& serial,
                                   const std::shared_ptr<std::vector<std::shared_ptr<mcrf::Entity3D>>>& data,
                                   const std::shared_ptr<mcrf::Viewport3D>& viewport);
+    // #653: `entity.children`, cached on Entity3D::children_serial.
+    static PyObject* pyobject_for_children(const std::shared_ptr<mcrf::Entity3D>& parent);
+
+    // #468: exit teardown takes back the vector this view shares with its owner (and the
+    // owner), leaving an empty view, so the owner alone holds its entities and the GC can see
+    // cycles through them (Viewport3D / Entity3D traverseOwned).
+    static void release_view(PyEntityCollection3DObject* self);
 
     // Python sequence protocol
     static PySequenceMethods sqmethods;
@@ -118,14 +128,16 @@ inline PyTypeObject PyEntityCollection3DType = {
         // C++ members live in tp_alloc'd memory: destroy them explicitly.
         obj->data.~shared_ptr();
         obj->viewport.~shared_ptr();
+        obj->parent.~shared_ptr();
         Py_TYPE(self)->tp_free(self);
     },
     .tp_repr = (reprfunc)EntityCollection3D::repr,
     .tp_as_sequence = &EntityCollection3D::sqmethods,
     .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = PyDoc_STR("Collection of Entity3D objects belonging to a Viewport3D.\n\n"
+    .tp_doc = PyDoc_STR("Collection of Entity3D objects: a Viewport3D's entities, or an Entity3D's children.\n\n"
                         "Supports list-like operations: integer indexing (negative indices count from the end; slices are not supported),\n"
-                        "len(), iteration, membership tests, append, remove, clear, pop, extend and find.\n\n"
+                        "len(), iteration, membership tests, append, remove, clear, pop, extend and find.\n"
+                        "An entity is in one such collection at most once: append and extend move it here.\n\n"
                         "entities[index: int] -> Entity3D: the entity at index; IndexError when out of range.\n\n"
                         "Example:\n"
                         "    viewport.entities.append(entity)\n"
