@@ -28,8 +28,11 @@ import os
 import subprocess
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_terminal_pty_child.py")
-DEADLINE_MS = 3000          # inside the child: the program must have ended by then
-TIMEOUT_S = 4.5             # the child engine as a whole; two cases stay under run_tests' 10 s
+# Failure detectors, scaled like run_tests' own timeout (MCRF_TIMEOUT_MULTIPLIER: 5 under
+# ASan), so that the two cases still fit inside it there as they do here.
+_SCALE = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
+DEADLINE_MS = int(3000 * _SCALE)  # inside the child: the program must have ended by then
+TIMEOUT_S = 4.5 * _SCALE          # the child engine as a whole; two cases stay under run_tests' 10 s
 PASTE = 100_000
 
 
