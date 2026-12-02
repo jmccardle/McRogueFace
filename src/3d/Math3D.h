@@ -730,6 +730,26 @@ struct Frustum {
     }
 };
 
+// #628: the world-space bounding sphere of a local box [bmin, bmax] under `world` (any affine
+// matrix: rotation, non-uniform scale, a whole parent chain). Centre = world * box centre;
+// radius = the box's half-diagonal * the longest of the matrix's three axis columns, so the
+// sphere contains the transformed box whatever the rotation and scale.
+struct BoundingSphere {
+    vec3 center;
+    float radius;
+};
+
+inline BoundingSphere worldBoundingSphere(const mat4& world, const vec3& bmin, const vec3& bmax) {
+    const vec3 c = (bmin + bmax) * 0.5f;
+    const float half_diag = (bmax - bmin).length() * 0.5f;
+    float axis = 0.0f;
+    for (int col = 0; col < 3; ++col) {
+        const vec3 a(world.at(col, 0), world.at(col, 1), world.at(col, 2));
+        axis = std::max(axis, a.length());
+    }
+    return {world.transformPoint(c), half_diag * axis};
+}
+
 // =============================================================================
 // Utility constants and functions
 // =============================================================================

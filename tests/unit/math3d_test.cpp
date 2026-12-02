@@ -136,6 +136,39 @@ int main() {
         }
     }
 
+    // #628: world bounding sphere of a box under a transform, and culling with it
+    {
+        auto check = [&](bool ok, const char* name) {
+            std::cout << (ok ? "[PASS] " : "[FAIL] ") << name << "\n";
+            (ok ? passed : failed)++;
+        };
+        const vec3 lo(-0.5f, -0.5f, -0.5f), hi(0.5f, 0.5f, 0.5f);
+        BoundingSphere s = worldBoundingSphere(mat4::identity(), lo, hi);
+        check(approx(s.radius, std::sqrt(3.0f) * 0.5f) && approx(s.center.x, 0) && approx(s.center.y, 0),
+              "bounding sphere: unit cube half-diagonal");
+        // Non-uniform scale: the longest axis decides, not x
+        s = worldBoundingSphere(mat4::scale(vec3(0.1f, 1.0f, 10.0f)), lo, hi);
+        check(approx(s.radius, std::sqrt(3.0f) * 5.0f), "bounding sphere: max(scale) not scale.x");
+        // An off-centre model box: the centre moves with the transform
+        s = worldBoundingSphere(mat4::translate(vec3(5, 0, 0)) * mat4::rotateY(HALF_PI),
+                                vec3(0, 0, 0), vec3(0, 0, 20));
+        check(approx(s.center.x, 15.0f) && approx(s.center.z, 0.0f) && approx(s.radius, 10.0f),
+              "bounding sphere: off-centre box under rotation + translation");
+        // A parent chain composes: scale 2 parent, child scaled 3 on y
+        s = worldBoundingSphere(mat4::scale(2.0f) * mat4::scale(vec3(1, 3, 1)), lo, hi);
+        check(approx(s.radius, std::sqrt(3.0f) * 3.0f), "bounding sphere: composed scales");
+        // Culling: looking down -Z from the origin, 90 deg fov
+        Frustum f;
+        f.extractFromMatrix(mat4::perspective(radians(90.0f), 1.0f, 0.1f, 100.0f));
+        BoundingSphere outside = worldBoundingSphere(
+            mat4::translate(vec3(0, 0, 30)) * mat4::scale(vec3(0.1f, 1.0f, 10.0f)), lo, hi);
+        check(!f.containsSphere(outside.center, outside.radius), "cull: wholly behind the camera is culled");
+        BoundingSphere edge = worldBoundingSphere(
+            mat4::translate(vec3(14, 0, -10)) * mat4::rotateY(HALF_PI) * mat4::scale(vec3(0.1f, 1.0f, 10.0f)), lo, hi);
+        check(f.containsSphere(edge.center, edge.radius), "cull: long bar centred outside but reaching in is kept");
+        check(!f.containsSphere(edge.center, 0.1f * 2.0f), "cull: (the old scale.x * 2 radius culled it)");
+    }
+
     std::cout << "\n=== Results: " << passed << " passed, " << failed << " failed ===\n";
     return failed > 0 ? 1 : 0;
 }
