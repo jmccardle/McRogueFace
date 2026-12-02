@@ -447,12 +447,12 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos=None, **kwargs)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
                         "Keyword Args:\n"
-                        "    viewport (Viewport3D): Viewport to attach entity to. Default: None\n"
+                        "    viewport (Viewport3D): Type-checked only: the entity is NOT attached by the constructor. Append it to viewport.entities. Default: None\n"
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
@@ -460,13 +460,13 @@ inline PyTypeObject PyEntity3DType = {
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
                         "    roll (float): Right-side-down tilt in degrees. Default: 0\n\n"
                         "Attributes:\n"
-                        "    pos (tuple): Grid position (x, z) - setting triggers movement\n"
+                        "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
                         "    world_pos (tuple): Current world coordinates (x, y, z) (read-only)\n"
                         "    rotation (float): Yaw, rotation about the Y axis in degrees. 0 faces +Z; positive turns toward +X\n"
                         "    pitch (float): Nose-up tilt in degrees (about the entity's own X axis), applied after roll, before yaw\n"
                         "    roll (float): Right-side-down tilt in degrees (about the entity's own Z axis), applied first\n"
-                        "    scale (float): Uniform scale factor\n"
+                        "    scale (float): Scale factor; reads back the X scale, set with a number or (x, y, z) tuple\n"
                         "    visible (bool): Visibility state\n"
                         "    color (Color): Entity render color\n"
                         "    viewport (Viewport3D): Owning viewport (read-only)"),

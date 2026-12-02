@@ -129,6 +129,7 @@ EXTERNAL_INPUTS = {
     "unit/audio_and_keyboard_test.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
     "regression/issue_430_identity_tilesets_audio_test.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
     "snippets/253_Music.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
+    "snippets/524_3d_gltf.py": (["assets/models/Duck.glb", "assets/models/CesiumMan.glb"], _ASSET_PACK),
     "unit/generate_sprite_screenshot.py": (["assets/kenney_TD_MR_IP.png"], _ASSET_PACK),
     "unit/ui_Sprite_issue19_test.py": (["assets/kenney_TD_MR_IP.png"], _ASSET_PACK),
     "regression/issue_148_layer_dirty_flags.py": (["assets/kenney_TD_MR_IP.png"], _ASSET_PACK),

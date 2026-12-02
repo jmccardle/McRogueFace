@@ -100,8 +100,8 @@ inline PyTypeObject PyVoxelPointType = {
                         "    transparent (bool): Can FOV see through this cell?\n"
                         "    height (float): World-space Y coordinate from terrain.\n"
                         "    cost (float): Movement cost multiplier (1.0 = normal).\n"
-                        "    grid_pos (tuple, read-only): (x, z) position in grid.\n"
-                        "    entities (list, read-only): Entity3D objects at this cell."),
+                        "    grid_pos (tuple[int, int], read-only): (x, z) position in grid.\n"
+                        "    entities (list[Entity3D], read-only): Entity3D objects at this cell."),
     .tp_getset = VoxelPoint::getsetters,
     .tp_new = NULL,  // Cannot instantiate from Python - access via viewport.at()
 };

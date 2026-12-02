@@ -402,26 +402,26 @@ inline PyTypeObject PyModel3DType = {
     .tp_repr = mcrf::Model3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .tp_doc = PyDoc_STR(
-        "Model3D(path=None)\n\n"
+        "Model3D(path: str = \"\")\n\n"
         "A 3D model resource that can be rendered by Entity3D.\n\n"
         "Args:\n"
-        "    path (str, optional): Path to .glb file to load. If None, creates empty model.\n\n"
+        "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
         "        OpenGL unavailable: meshes are uploaded to the GPU when built (#585).\n\n"
         "Class Methods:\n"
-        "    cube(size=1.0, color=None) -> Model3D: Create a cube (vertex colour white, or color)\n"
-        "    plane(width=1.0, depth=1.0, segments=1, color=None) -> Model3D: Create a flat plane\n"
-        "    sphere(radius=0.5, segments=16, rings=12, color=None) -> Model3D: Create a UV sphere\n\n"
+        "    cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a cube (vertex colour white, or color)\n"
+        "    plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a flat plane\n"
+        "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"
         "    triangle_count (int, read-only): Total triangles across all meshes\n"
         "    has_skeleton (bool, read-only): Whether model has skeletal animation data\n"
-        "    bounds (tuple, read-only): AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z))\n"
+        "    bounds (tuple[tuple[float, float, float], tuple[float, float, float]], read-only): AABB as ((min_x, min_y, min_z), (max_x, max_y, max_z))\n"
         "    mesh_count (int, read-only): Number of submeshes\n"
         "    bone_count (int, read-only): Number of bones in skeleton\n"
-        "    animation_clips (list, read-only): List of animation clip names"
+        "    animation_clips (list[str], read-only): List of animation clip names"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         return 0;

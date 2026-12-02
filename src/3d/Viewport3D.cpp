@@ -74,7 +74,6 @@ Viewport3D::~Viewport3D() {
         }
     }
 
-    cleanupTestGeometry();
     cleanupFBO();
 
     // Clean up voxel VBO (Milestone 10)
@@ -119,7 +118,6 @@ void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
 #endif
     if (fbo_ == 0) initFBO();
     if (!shader_) initShader();
-    if (testVBO_ == 0) initTestGeometry();
 
     if (fbo_ != 0) render3DContent();
 
@@ -341,9 +339,6 @@ std::shared_ptr<MeshLayer> Viewport3D::addLayer(const std::string& name, int zIn
     auto layer = std::make_shared<MeshLayer>(name, zIndex);
     layer->setViewport(this);  // Allow layer to mark cells as blocking
     meshLayers_.push_back(layer);
-
-    // Disable test cube when layers are added
-    renderTestCube_ = false;
 
     return layer;
 }
@@ -770,80 +765,6 @@ void Viewport3D::initShader() {
     }
 }
 
-void Viewport3D::initTestGeometry() {
-#ifdef MCRF_HAS_GL
-    // Create a colored cube (no texture for now)
-    // Each vertex: position (3) + texcoord (2) + normal (3) + color (4) = 12 floats
-    // Cube has 6 faces * 2 triangles * 3 vertices = 36 vertices
-
-    float cubeVertices[] = {
-        // Front face (red) - normal (0, 0, 1)
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1, -1,  1,  1, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1, -1,  1,  0, 0,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-         1,  1,  1,  1, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-        -1,  1,  1,  0, 1,  0, 0, 1,  1, 0.2f, 0.2f, 1,
-
-        // Back face (cyan) - normal (0, 0, -1)
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1, -1, -1,  1, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1, -1, -1,  0, 0,  0, 0,-1,  0.2f, 1, 1, 1,
-        -1,  1, -1,  1, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-         1,  1, -1,  0, 1,  0, 0,-1,  0.2f, 1, 1, 1,
-
-        // Top face (green) - normal (0, 1, 0)
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1,  1,  1, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1,  1,  0, 0,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-         1,  1, -1,  1, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1,  0, 1, 0,  0.2f, 1, 0.2f, 1,
-
-        // Bottom face (magenta) - normal (0, -1, 0)
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1, -1,  0, 0,  0,-1, 0,  1, 0.2f, 1, 1,
-         1, -1,  1,  1, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-        -1, -1,  1,  0, 1,  0,-1, 0,  1, 0.2f, 1, 1,
-
-        // Right face (blue) - normal (1, 0, 0)
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1, -1,  1, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1, -1,  1,  0, 0,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1, -1,  1, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-         1,  1,  1,  0, 1,  1, 0, 0,  0.2f, 0.2f, 1, 1,
-
-        // Left face (yellow) - normal (-1, 0, 0)
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1,  1,  1, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1, -1, -1,  0, 0, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1,  1,  1, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-        -1,  1, -1,  0, 1, -1, 0, 0,  1, 1, 0.2f, 1,
-    };
-
-    testVertexCount_ = 36;
-
-    glGenBuffers(1, &testVBO_);
-    glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-#endif
-}
-
-void Viewport3D::cleanupTestGeometry() {
-#ifdef MCRF_HAS_GL
-    if (testVBO_ != 0) {
-        glDeleteBuffers(1, &testVBO_);
-        testVBO_ = 0;
-    }
-#endif
-}
-
 // =============================================================================
 // 3D Rendering
 // =============================================================================
@@ -928,9 +849,6 @@ void Viewport3D::renderMeshLayers() {
 void Viewport3D::addVoxelLayer(std::shared_ptr<VoxelGrid> grid, int zIndex) {
     if (!grid) return;
     voxelLayers_.push_back({grid, zIndex});
-
-    // Disable test cube when real content is added
-    renderTestCube_ = false;
 }
 
 bool Viewport3D::removeVoxelLayer(std::shared_ptr<VoxelGrid> grid) {
@@ -1161,9 +1079,6 @@ void Viewport3D::render3DContent() {
     // Set up 3D state
     gl::setup3DState();
 
-    // Update test rotation for spinning geometry
-    testRotation_ += 0.02f;
-
     // Render mesh layers first (terrain, etc.) - sorted by z_index
     renderMeshLayers();
 
@@ -1177,45 +1092,6 @@ void Viewport3D::render3DContent() {
 
     // Render billboards (after opaque geometry for proper transparency)
     renderBillboards(view, projection);
-
-    // Render test cube if enabled (disabled when layers are added)
-    if (renderTestCube_ && shader_ && shader_->isValid() && testVBO_ != 0) {
-        // No texture for test geometry
-        beginPass(*shader_, view, projection);
-
-        mat4 model = mat4::rotateY(testRotation_) * mat4::rotateX(testRotation_ * 0.7f);
-        shader_->setUniform("u_model", model);
-
-        // Bind VBO and set up attributes
-        glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
-
-        // Vertex format: pos(3) + texcoord(2) + normal(3) + color(4) = 12 floats
-        int stride = 12 * sizeof(float);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride, (void*)(5 * sizeof(float)));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
-
-        // Draw cube
-        glDrawArrays(GL_TRIANGLES, 0, testVertexCount_);
-
-        // Cleanup
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-        shader_->unbind();
-    }
 
     // Restore 2D state
     gl::restore2DState();
@@ -1724,60 +1600,60 @@ static PyObject* Viewport3D_get_entities(PyViewport3DObject* self, void* closure
 PyGetSetDef Viewport3D::getsetters[] = {
     // Position and size
     {"x", (getter)Viewport3D_get_x, (setter)Viewport3D_set_x,
-     MCRF_PROPERTY(x, "X position in pixels."), NULL},
+     MCRF_PROPERTY(x, "X position in pixels (float)."), NULL},
     {"y", (getter)Viewport3D_get_y, (setter)Viewport3D_set_y,
-     MCRF_PROPERTY(y, "Y position in pixels."), NULL},
+     MCRF_PROPERTY(y, "Y position in pixels (float)."), NULL},
     {"pos", (getter)Viewport3D_get_pos, (setter)Viewport3D_set_pos,
-     MCRF_PROPERTY(pos, "Position as Vector (x, y)."), NULL},
+     MCRF_PROPERTY(pos, "Position (Vector) as (x, y). Set with a Vector or an (x, y) tuple."), NULL},
     {"w", (getter)Viewport3D_get_w, (setter)Viewport3D_set_w,
-     MCRF_PROPERTY(w, "Display width in pixels."), NULL},
+     MCRF_PROPERTY(w, "Display width in pixels (float)."), NULL},
     {"h", (getter)Viewport3D_get_h, (setter)Viewport3D_set_h,
-     MCRF_PROPERTY(h, "Display height in pixels."), NULL},
+     MCRF_PROPERTY(h, "Display height in pixels (float)."), NULL},
     {"size", (getter)Viewport3D_get_size, (setter)Viewport3D_set_size,
-     MCRF_PROPERTY(size, "Display size (Vector)."), NULL},
+     MCRF_PROPERTY(size, "Display size (Vector) as (width, height). Set with a Vector or a (w, h) tuple."), NULL},
 
     // Render resolution
     {"render_resolution", (getter)Viewport3D_get_render_resolution, (setter)Viewport3D_set_render_resolution,
-     MCRF_PROPERTY(render_resolution, "Internal render resolution (width, height). Lower values for PS1 effect."), NULL},
+     MCRF_PROPERTY(render_resolution, "Internal render resolution (tuple[int, int]) as (width, height). Lower values for PS1 effect. Any 2-sequence of ints is accepted on set."), NULL},
 
     // Camera
     {"camera_pos", (getter)Viewport3D_get_camera_pos, (setter)Viewport3D_set_camera_pos,
-     MCRF_PROPERTY(camera_pos, "Camera position as (x, y, z) tuple."), NULL},
+     MCRF_PROPERTY(camera_pos, "Camera position (tuple[float, float, float]) as (x, y, z). A 3-tuple or list of numbers is accepted on set."), NULL},
     {"camera_target", (getter)Viewport3D_get_camera_target, (setter)Viewport3D_set_camera_target,
-     MCRF_PROPERTY(camera_target, "Camera look-at target as (x, y, z) tuple."), NULL},
+     MCRF_PROPERTY(camera_target, "Camera look-at target (tuple[float, float, float]) as (x, y, z). A 3-tuple or list of numbers is accepted on set."), NULL},
     {"fov", (getter)Viewport3D_get_fov, (setter)Viewport3D_set_fov,
-     MCRF_PROPERTY(fov, "Camera field of view in degrees."), NULL},
+     MCRF_PROPERTY(fov, "Camera field of view in degrees (float)."), NULL},
 
     // Background
     {"bg_color", (getter)Viewport3D_get_bg_color, (setter)Viewport3D_set_bg_color,
-     MCRF_PROPERTY(bg_color, "Background clear color."), NULL},
+     MCRF_PROPERTY(bg_color, "Background clear color (Color). Set with a Color, an (r, g, b[, a]) tuple of ints 0-255 or a colour name."), NULL},
 
     // PS1 effects
     {"enable_vertex_snap", (getter)Viewport3D_get_enable_vertex_snap, (setter)Viewport3D_set_enable_vertex_snap,
-     MCRF_PROPERTY(enable_vertex_snap, "Enable PS1-style vertex snapping (jittery vertices)."), NULL},
+     MCRF_PROPERTY(enable_vertex_snap, "Enable PS1-style vertex snapping (bool): jittery vertices."), NULL},
     {"enable_affine", (getter)Viewport3D_get_enable_affine, (setter)Viewport3D_set_enable_affine,
-     MCRF_PROPERTY(enable_affine, "Enable PS1-style affine texture mapping (warped textures)."), NULL},
+     MCRF_PROPERTY(enable_affine, "Enable PS1-style affine texture mapping (bool): warped textures."), NULL},
     {"enable_dither", (getter)Viewport3D_get_enable_dither, (setter)Viewport3D_set_enable_dither,
-     MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering."), NULL},
+     MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering (bool)."), NULL},
     {"enable_fog", (getter)Viewport3D_get_enable_fog, (setter)Viewport3D_set_enable_fog,
-     MCRF_PROPERTY(enable_fog, "Enable distance fog."), NULL},
+     MCRF_PROPERTY(enable_fog, "Enable distance fog (bool)."), NULL},
 
     // Fog settings
     {"fog_color", (getter)Viewport3D_get_fog_color, (setter)Viewport3D_set_fog_color,
-     MCRF_PROPERTY(fog_color, "Fog color. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
+     MCRF_PROPERTY(fog_color, "Fog color (Color). Set with a Color, an (r, g, b[, a]) tuple or a colour name. Fog is opaque: alpha is ignored and reads back as 255."), NULL},
     {"fog_near", (getter)Viewport3D_get_fog_near, (setter)Viewport3D_set_fog_near,
-     MCRF_PROPERTY(fog_near, "Fog start distance."), NULL},
+     MCRF_PROPERTY(fog_near, "Fog start distance (float)."), NULL},
     {"near_clip", (getter)Viewport3D_get_near_clip, (setter)Viewport3D_set_near_clip,
      MCRF_PROPERTY(near_clip, "Camera near clip distance (float, > 0 and < far_clip). Default 0.1. Animatable."), NULL},
     {"far_clip", (getter)Viewport3D_get_far_clip, (setter)Viewport3D_set_far_clip,
      MCRF_PROPERTY(far_clip, "Camera far clip distance (float, > near_clip). Default 100. Geometry beyond it is not "
                    "drawn, whatever fog_far says. Animatable."), NULL},
     {"fog_far", (getter)Viewport3D_get_fog_far, (setter)Viewport3D_set_fog_far,
-     MCRF_PROPERTY(fog_far, "Fog end distance."), NULL},
+     MCRF_PROPERTY(fog_far, "Fog end distance (float)."), NULL},
 
     // Lighting (#586)
     {"light_dir", (getter)Viewport3D_get_light_dir, (setter)Viewport3D_set_light_dir,
-     MCRF_PROPERTY(light_dir, "Direction the directional light travels, as an (x, y, z) tuple; normalised on set "
+     MCRF_PROPERTY(light_dir, "Direction the directional light travels (tuple[float, float, float]) as (x, y, z); normalised on set "
                    "(a zero or non-finite vector raises ValueError). Default (0.5, -0.7, 0.5) normalised: downward "
                    "toward +X/+Z, so tops are lit and +X/+Z faces get only ambient. Not animatable."), NULL},
     {"light_color", (getter)Viewport3D_get_light_color, (setter)Viewport3D_set_light_color,
@@ -1791,13 +1667,13 @@ PyGetSetDef Viewport3D::getsetters[] = {
 
     // Navigation grid properties
     {"grid_size", (getter)Viewport3D_get_grid_size_prop, (setter)Viewport3D_set_grid_size_prop,
-     MCRF_PROPERTY(grid_size, "Navigation grid dimensions as (width, depth) tuple."), NULL},
+     MCRF_PROPERTY(grid_size, "Navigation grid dimensions (tuple[int, int]) as (width, depth). Set with any 2-sequence of ints (resizes the grid)."), NULL},
     {"cell_size", (getter)Viewport3D_get_cell_size_prop, (setter)Viewport3D_set_cell_size_prop,
-     MCRF_PROPERTY(cell_size, "World units per navigation grid cell."), NULL},
+     MCRF_PROPERTY(cell_size, "World units per navigation grid cell (float)."), NULL},
 
     // Entity collection
     {"entities", (getter)Viewport3D_get_entities, NULL,
-     MCRF_PROPERTY(entities, "Collection of Entity3D objects (read-only). Use append/remove to modify."), NULL},
+     MCRF_PROPERTY(entities, "Collection of Entity3D objects (EntityCollection3D, read-only). Use append/remove to modify."), NULL},
 
     // Common UIDrawable properties
     UIDRAWABLE_GETSETTERS,
@@ -2774,26 +2650,26 @@ typedef PyViewport3DObject PyObjectType;
 PyMethodDef Viewport3D_methods[] = {
     UIDRAWABLE_METHODS,
     {"add_layer", (PyCFunction)mcrf::Viewport3D_add_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_layer(name, z_index=0) -> dict\n\n"
-     "Add a new mesh layer to the viewport.\n\n"
+     "add_layer(name: str, z_index: int = 0) -> dict[str, str | int]\n\n"
+     "Add a new mesh layer to the viewport. Returns a dict with the keys name, z_index, vertex_count and layer_ptr.\n\n"
      "Args:\n"
      "    name: Unique identifier for the layer\n"
      "    z_index: Render order (lower = rendered first)"},
     {"get_layer", (PyCFunction)mcrf::Viewport3D_get_layer, METH_VARARGS,
-     "get_layer(name) -> dict or None\n\n"
+     "get_layer(name: str, /) -> dict[str, str | int] | None\n\n"
      "Get a layer by name."},
     {"remove_layer", (PyCFunction)mcrf::Viewport3D_remove_layer, METH_VARARGS,
-     "remove_layer(name) -> bool\n\n"
+     "remove_layer(name: str, /) -> bool\n\n"
      "Remove a layer by name. Returns True if found and removed."},
     {"orbit_camera", (PyCFunction)mcrf::Viewport3D_orbit_camera, METH_VARARGS | METH_KEYWORDS,
-     "orbit_camera(angle=0, distance=10, height=5)\n\n"
+     "orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None\n\n"
      "Position camera to orbit around origin.\n\n"
      "Args:\n"
      "    angle: Orbit angle in radians\n"
      "    distance: Distance from origin\n"
      "    height: Camera height above XZ plane"},
     {"build_terrain", (PyCFunction)mcrf::Viewport3D_build_terrain, METH_VARARGS | METH_KEYWORDS,
-     "build_terrain(layer_name, heightmap, y_scale=1.0, cell_size=1.0) -> int\n\n"
+     "build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int\n\n"
      "Build terrain mesh from HeightMap on specified layer.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to build terrain on (created if doesn't exist)\n"
@@ -2803,7 +2679,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    Number of vertices in the generated mesh"},
     {"apply_terrain_colors", (PyCFunction)mcrf::Viewport3D_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
-     "apply_terrain_colors(layer_name, r_map, g_map, b_map)\n\n"
+     "apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None\n\n"
      "Apply per-vertex colors to terrain from RGB HeightMaps.\n\n"
      "Args:\n"
      "    layer_name: Name of terrain layer to colorize\n"
@@ -2817,27 +2693,27 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Navigation grid methods
     {"set_grid_size", (PyCFunction)mcrf::Viewport3D_set_grid_size, METH_VARARGS | METH_KEYWORDS,
-     "set_grid_size(width, depth)\n\n"
+     "set_grid_size(width: int, depth: int) -> None\n\n"
      "Initialize navigation grid with specified dimensions.\n\n"
      "Args:\n"
      "    width: Grid width (X axis)\n"
      "    depth: Grid depth (Z axis)"},
     {"at", (PyCFunction)mcrf::Viewport3D_at, METH_VARARGS,
-     "at(x, z) -> VoxelPoint\n\n"
-     "Get VoxelPoint at grid coordinates.\n\n"
+     "at(x: int, z: int, /) -> VoxelPoint\n\n"
+     "Get VoxelPoint at grid coordinates. Raises IndexError when out of range.\n\n"
      "Args:\n"
      "    x: X coordinate in grid\n"
      "    z: Z coordinate in grid\n\n"
      "Returns:\n"
      "    VoxelPoint object for the cell"},
     {"apply_heightmap", (PyCFunction)mcrf::Viewport3D_apply_heightmap, METH_VARARGS | METH_KEYWORDS,
-     "apply_heightmap(heightmap, y_scale=1.0)\n\n"
+     "apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None\n\n"
      "Set cell heights from HeightMap.\n\n"
      "Args:\n"
      "    heightmap: HeightMap object\n"
      "    y_scale: Vertical scale factor"},
     {"apply_threshold", (PyCFunction)mcrf::Viewport3D_apply_threshold, METH_VARARGS | METH_KEYWORDS,
-     "apply_threshold(heightmap, min_height, max_height, walkable=True)\n\n"
+     "apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None\n\n"
      "Set cell walkability based on height thresholds.\n\n"
      "Args:\n"
      "    heightmap: HeightMap object\n"
@@ -2845,13 +2721,13 @@ PyMethodDef Viewport3D_methods[] = {
      "    max_height: Maximum height (0-1)\n"
      "    walkable: Walkability value for cells in range"},
     {"set_slope_cost", (PyCFunction)mcrf::Viewport3D_set_slope_cost, METH_VARARGS | METH_KEYWORDS,
-     "set_slope_cost(max_slope=0.5, cost_multiplier=1.0)\n\n"
+     "set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None\n\n"
      "Calculate slope costs and mark steep cells unwalkable.\n\n"
      "Args:\n"
      "    max_slope: Maximum height difference before marking unwalkable\n"
      "    cost_multiplier: Cost increase per unit slope"},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
-     "find_path(start, end) -> list\n\n"
+     "find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]\n\n"
      "Find A* path between two points.\n\n"
      "Args:\n"
      "    start: Starting point as (x, z) tuple\n"
@@ -2859,7 +2735,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    List of (x, z) tuples forming the path, or empty list if no path"},
     {"compute_fov", (PyCFunction)mcrf::Viewport3D_compute_fov, METH_VARARGS | METH_KEYWORDS,
-     "compute_fov(origin, radius=10) -> list\n\n"
+     "compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]\n\n"
      "Compute field of view from a position.\n\n"
      "Args:\n"
      "    origin: Origin point as (x, z) tuple\n"
@@ -2867,7 +2743,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    List of visible (x, z) positions"},
     {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS,
-     "is_in_fov(x, z) -> bool\n\n"
+     "is_in_fov(x: int, z: int, /) -> bool\n\n"
      "Check if a cell is in the current FOV (after compute_fov).\n\n"
      "Args:\n"
      "    x: X coordinate\n"
@@ -2877,7 +2753,7 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Mesh instance methods (Milestone 6)
     {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name, model, pos, rotation=0, scale=1.0, color=None, pitch=0, roll=0) -> int\n\n"
+     "add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int\n\n"
      "Add a Model3D instance to a layer at the specified position.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to add mesh to (created if needed)\n"
@@ -2893,7 +2769,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    Index of the mesh instance"},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,
-     "place_blocking(grid_pos, footprint, walkable=False, transparent=False)\n\n"
+     "place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None\n\n"
      "Mark grid cells as blocking for pathfinding and FOV.\n\n"
      "Args:\n"
      "    grid_pos: Top-left grid position as (x, z) tuple\n"
@@ -2901,28 +2777,28 @@ PyMethodDef Viewport3D_methods[] = {
      "    walkable: Whether cells should be walkable (default: False)\n"
      "    transparent: Whether cells should be transparent (default: False)"},
     {"clear_meshes", (PyCFunction)mcrf::Viewport3D_clear_meshes, METH_VARARGS,
-     "clear_meshes(layer_name)\n\n"
-     "Clear all mesh instances from a layer.\n\n"
+     "clear_meshes(layer_name: str, /) -> None\n\n"
+     "Clear all mesh instances from a layer. Raises ValueError if the layer does not exist.\n\n"
      "Args:\n"
      "    layer_name: Name of layer to clear"},
 
     // Billboard methods (Milestone 6)
     {"add_billboard", (PyCFunction)mcrf::Viewport3D_add_billboard, METH_VARARGS | METH_KEYWORDS,
-     "add_billboard(billboard)\n\n"
+     "add_billboard(billboard: Billboard) -> None\n\n"
      "Add a Billboard to the viewport.\n\n"
      "Args:\n"
      "    billboard: Billboard object to add"},
     {"remove_billboard", (PyCFunction)mcrf::Viewport3D_remove_billboard, METH_VARARGS,
-     "remove_billboard(billboard)\n\n"
+     "remove_billboard(billboard: Billboard, /) -> None\n\n"
      "Remove a Billboard from the viewport.\n\n"
      "Args:\n"
      "    billboard: Billboard object to remove"},
     {"clear_billboards", (PyCFunction)mcrf::Viewport3D_clear_billboards, METH_NOARGS,
-     "clear_billboards()\n\n"
+     "clear_billboards() -> None\n\n"
      "Remove all billboards from the viewport."},
     {"get_billboard", (PyCFunction)mcrf::Viewport3D_get_billboard, METH_VARARGS,
-     "get_billboard(index) -> Billboard\n\n"
-     "Get a Billboard by index.\n\n"
+     "get_billboard(index: int, /) -> Billboard\n\n"
+     "Get a Billboard by index. Raises IndexError when out of range.\n\n"
      "Args:\n"
      "    index: Index of the billboard\n\n"
      "Returns:\n"
@@ -2935,7 +2811,7 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Camera & Input methods (Milestone 8)
     {"screen_to_world", (PyCFunction)mcrf::Viewport3D_screen_to_world, METH_VARARGS | METH_KEYWORDS,
-     "screen_to_world(x, y, y_plane=0.0) -> tuple or None\n\n"
+     "screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None\n\n"
      "Convert screen coordinates to world position via ray casting.\n\n"
      "Args:\n"
      "    x: Screen X coordinate relative to viewport\n"
@@ -2944,7 +2820,7 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    (x, y, z) world position tuple, or None if no intersection with the plane"},
     {"follow", (PyCFunction)mcrf::Viewport3D_follow, METH_VARARGS | METH_KEYWORDS,
-     "follow(entity, distance=10, height=5, smoothing=1.0)\n\n"
+     "follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None\n\n"
      "Position camera to follow an entity.\n\n"
      "Args:\n"
      "    entity: Entity3D to follow\n"
@@ -2954,13 +2830,13 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel layer methods (Milestone 10)
     {"add_voxel_layer", (PyCFunction)mcrf::Viewport3D_add_voxel_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_voxel_layer(voxel_grid, z_index=0)\n\n"
+     "add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None\n\n"
      "Add a VoxelGrid as a renderable layer.\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid object to render\n"
      "    z_index: Render order (lower = rendered first)"},
     {"remove_voxel_layer", (PyCFunction)mcrf::Viewport3D_remove_voxel_layer, METH_VARARGS,
-     "remove_voxel_layer(voxel_grid) -> bool\n\n"
+     "remove_voxel_layer(voxel_grid: VoxelGrid, /) -> bool\n\n"
      "Remove a VoxelGrid layer from the viewport.\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid object to remove\n\n"
@@ -2974,7 +2850,7 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel-to-Nav projection methods (Milestone 12)
     {"project_voxel_to_nav", (PyCFunction)mcrf::Viewport3D_project_voxel_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_voxel_to_nav(voxel_grid, headroom=2)\n\n"
+     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
      "Scans each column of the voxel grid and updates corresponding\n"
      "navigation cells with walkability, transparency, height, and cost.\n\n"
@@ -2982,14 +2858,14 @@ PyMethodDef Viewport3D_methods[] = {
      "    voxel_grid: VoxelGrid to project\n"
      "    headroom: Required air voxels above floor for walkability (default: 2)"},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_all_voxels_to_nav(headroom=2)\n\n"
+     "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"
      "Resets navigation grid and projects each voxel layer in z_index order.\n"
      "Later layers (higher z_index) overwrite earlier ones.\n\n"
      "Args:\n"
      "    headroom: Required air voxels above floor for walkability (default: 2)"},
     {"clear_voxel_nav_region", (PyCFunction)mcrf::Viewport3D_clear_voxel_nav_region, METH_VARARGS,
-     "clear_voxel_nav_region(voxel_grid)\n\n"
+     "clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None\n\n"
      "Clear navigation cells in a voxel grid's footprint.\n\n"
      "Resets walkability, transparency, height, and cost to defaults\n"
      "for all nav cells corresponding to the voxel grid's XZ extent.\n\n"

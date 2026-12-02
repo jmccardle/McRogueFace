@@ -37,6 +37,9 @@ def test_stub_syntax():
 
         # Check for key classes (Timer/Scene are the successors to setTimer/createScene)
         class_names = {cls.name for cls in classes}
+        # aliases of the same type object (`Grid = GridView`, #361)
+        class_names |= {t.id for n in tree.body if isinstance(n, ast.Assign)
+                        for t in n.targets if isinstance(t, ast.Name)}
         expected_classes = {'Frame', 'Caption', 'Sprite', 'Grid', 'GridView', 'GridData',
                             'Entity', 'Color', 'Vector', 'Scene', 'Timer', 'Window'}
         missing = expected_classes - class_names
@@ -165,6 +168,84 @@ def test_automation_module():
 
     return True
 
+# #611: classes whose stubs must be fully typed: every member the class defines (not the
+# shared Drawable surface) has a parseable signature with every parameter and the return
+# typed, and every property a declared type. Add a class here once its docstrings are typed.
+STRICT_CLASSES = ("Viewport3D", "Entity3D", "Model3D", "Billboard", "VoxelGrid",
+                  "VoxelRegion", "EntityCollection3D", "EntityCollection3DIter",
+                  "VoxelPoint", "Keyboard")
+
+
+def load_generator():
+    sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+    import generate_stubs_v2 as gen
+    return gen
+
+
+def test_complete():
+    """Every public mcrfpy name, and every internal type the API returns, is declared,
+    and nothing shadows the generated stub (#611)."""
+    ok = True
+    # A package stubs/mcrfpy/ wins over stubs/mcrfpy.pyi in every type checker: a stale
+    # hand-written one hid the 3D classes and mcrfpy.keyboard from editors.
+    for shadow in ("stubs/mcrfpy", "docs/stubs"):
+        if os.path.exists(os.path.join(REPO_ROOT, shadow)):
+            print(f"FAIL {shadow} exists and shadows or contradicts stubs/mcrfpy.pyi")
+            ok = False
+    tree = ast.parse(read_stub())
+    declared = {n.name for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
+    declared |= {n.target.id for n in tree.body
+                 if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
+    declared |= {t.id for n in tree.body if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+    gen = load_generator()
+    classes, functions, _constants, submodules, dynamic = gen.classify_module()
+    internal = gen.internal_types(classes)
+    wanted = set(classes) | set(functions) | set(submodules) | set(dynamic) | set(internal)
+    missing = sorted(wanted - declared)
+    if missing:
+        print(f"FAIL stub lacks: {missing} (regenerate: tools/generate_all_docs.sh)")
+        ok = False
+    else:
+        print(f"OK  all {len(wanted)} public names and internal types are declared")
+    return ok
+
+
+def test_strict_classes():
+    gen = load_generator()
+    classes, *_ = gen.classify_module()
+    everything = dict(classes)
+    everything.update(gen.internal_types(classes))
+    # The surface every drawable shares (pos, x, on_enter, animate, ...): its docstrings
+    # come from the common drawable code, not from these classes.
+    drawable_surface = (set(dir(mcrfpy.Frame)) & set(dir(mcrfpy.Caption))
+                        & set(dir(mcrfpy.Sprite)) & set(dir(mcrfpy.Circle)))
+    ok = True
+    for name in STRICT_CLASSES:
+        cls = everything[name]
+        gen.FALLBACKS.clear()
+        gen.UNTYPED.clear()
+        gen.emit_class(name, cls)
+        own = {f"{name}.{m}" for m in vars(cls) if m not in drawable_surface or m == "__init__"}
+        bad = [m for m in gen.FALLBACKS + gen.UNTYPED if m in own]
+        if f"{name}.__init__" in bad:
+            try:
+                cls()
+            except TypeError:
+                bad.remove(f"{name}.__init__")  # not constructible: no signature to give
+        for pname, attr in vars(cls).items():
+            if pname in drawable_surface or not gen.is_property_descriptor(attr):
+                continue
+            if gen.property_type_hint(attr.__doc__ or "") == "Any":
+                bad.append(f"{name}.{pname} (property type)")
+        if bad:
+            print(f"FAIL {name}: untyped in the docstring: {sorted(set(bad))}")
+            ok = False
+        else:
+            print(f"OK  {name} is fully typed")
+    return ok
+
+
 def main():
     """Run all stub tests."""
     print("Type Stub Validation Tests")
@@ -192,6 +273,16 @@ def main():
         all_passed = False
     print()
     
+    print("5. Completeness Test (#611):")
+    if not test_complete():
+        all_passed = False
+    print()
+
+    print("6. Fully typed classes (#611):")
+    if not test_strict_classes():
+        all_passed = False
+    print()
+
     if all_passed:
         print("PASS - All tests passed! Type stubs are valid and complete.")
         sys.exit(0)

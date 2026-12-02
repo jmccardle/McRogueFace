@@ -35,8 +35,9 @@ namespace mcrfpydef {
         .tp_as_mapping = &PyKeyboard::mapping,
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
-            "Keyboard state singleton (mcrfpy.keyboard).\n\n"
-            "keyboard[key] -> bool: is the key held right now? key is a mcrfpy.Key or a key name "
+            "Keyboard()\n\n"
+            "Keyboard state singleton. Use the existing mcrfpy.keyboard instance rather than constructing one.\n\n"
+            "keyboard[key: Key | int | str] -> bool: is the key held right now? key is a mcrfpy.Key, its integer value or a key name "
             "(keyboard[mcrfpy.Key.A], keyboard[\"A\"]). Read-only.\n"
             "keyboard.pressed -> frozenset[Key]: every held key.\n"
             "keyboard.shift / ctrl / alt / system: the modifiers carried by the key event being handled.\n\n"

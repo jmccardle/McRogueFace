@@ -327,11 +327,11 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
 
 PyGetSetDef Billboard::getsetters[] = {
     {"texture", Billboard::get_texture, Billboard::set_texture,
-     "Sprite sheet texture (Texture or None)", NULL},
+     "Sprite sheet texture (Texture | None)", NULL},
     {"sprite_index", Billboard::get_sprite_index, Billboard::set_sprite_index,
      "Index into sprite sheet (int)", NULL},
     {"pos", Billboard::get_pos, Billboard::set_pos,
-     "World position as (x, y, z) tuple", NULL},
+     "World position (tuple[float, float, float]) as (x, y, z)", NULL},
     {"scale", Billboard::get_scale, Billboard::set_scale,
      "Uniform scale factor (float)", NULL},
     {"facing", Billboard::get_facing, Billboard::set_facing,

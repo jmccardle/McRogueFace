@@ -362,10 +362,6 @@ private:
     vec3 lightColor_ = vec3(1.0f, 1.0f, 1.0f);
     vec3 ambientColor_ = vec3(0.3f, 0.3f, 0.3f);
 
-    // Render test geometry (temporary, will be replaced by layers)
-    float testRotation_ = 0.0f;
-    bool renderTestCube_ = true;  // Set to false when layers are added
-
     // Animation timing
     float lastFrameTime_ = 0.0f;
     bool firstFrame_ = true;
@@ -401,10 +397,6 @@ private:
     std::unique_ptr<Shader3D> shader_;
     std::unique_ptr<Shader3D> skinnedShader_;  // For skeletal animation
 
-    // Test geometry VBO (cube)
-    unsigned int testVBO_ = 0;
-    unsigned int testVertexCount_ = 0;
-
     // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
     std::unique_ptr<sf::Texture> blitTexture_;
 
@@ -412,10 +404,8 @@ private:
     void initFBO();
     void cleanupFBO();
 
-    // Initialize shader and test geometry
+    // Initialize shader
     void initShader();
-    void initTestGeometry();
-    void cleanupTestGeometry();
 
     // Render 3D content to FBO
     void render3DContent();
@@ -463,15 +453,15 @@ inline PyTypeObject PyViewport3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Viewport3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Viewport3D(pos=None, size=None, **kwargs)\n\n"
+    .tp_doc = PyDoc_STR("Viewport3D(pos: tuple[float, float] | Vector | None = None, size: tuple[float, float] | Vector | None = None, render_resolution: tuple[int, int] | None = None, fov: float = 60.0, camera_pos: tuple[float, float, float] | None = None, camera_target: tuple[float, float, float] | None = None, bg_color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, enable_vertex_snap: bool = True, enable_affine: bool = True, enable_dither: bool = True, enable_fog: bool = True, fog_color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, fog_near: float = 10.0, fog_far: float = 100.0, near_clip: float = 0.1, far_clip: float = 100.0, visible: bool = True, z_index: int = 0, name: str = \"\", light_dir: tuple[float, float, float] | None = None, light_color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, ambient_color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None)\n\n"
                         "A 3D rendering viewport that displays a 3D scene as a UI element.\n\n"
                         "Rendering it needs OpenGL, initialised when it is first drawn; like all\n"
                         "rendering (#451) that needs a display, also under --headless (use\n"
                         "xvfb-run). If GL cannot be initialised, the first draw raises\n"
                         "RuntimeError (as a callback error, #569) instead of drawing anything (#585).\n\n"
                         "Args:\n"
-                        "    pos (tuple, optional): Position as (x, y) tuple. Default: (0, 0)\n"
-                        "    size (tuple, optional): Display size as (width, height). Default: (320, 240)\n\n"
+                        "    pos (tuple, optional): Position as (x, y) tuple or Vector. Default: (0, 0)\n"
+                        "    size (tuple, optional): Display size as (width, height) tuple or Vector. Default: (320, 240)\n\n"
                         "Keyword Args:\n"
                         "    render_resolution (tuple): Internal render resolution (width, height). Default: (320, 240)\n"
                         "    fov (float): Camera field of view in degrees. Default: 60\n"
@@ -484,7 +474,7 @@ inline PyTypeObject PyViewport3DType = {
                         "    enable_affine (bool): PS1-style affine texture mapping. Default: True\n"
                         "    enable_dither (bool): PS1-style color dithering. Default: True\n"
                         "    enable_fog (bool): Distance fog. Default: True\n"
-                        "    fog_color (Color): Fog color. Default: (128, 128, 153)\n"
+                        "    fog_color (Color): Fog color. Default: (127, 127, 153)\n"
                         "    fog_near (float): Fog start distance. Default: 10\n"
                         "    fog_far (float): Fog end distance. Default: 100\n"
                         "    light_dir (tuple): Direction the light travels (x, y, z), normalised. Default: (0.5, -0.7, 0.5) normalised\n"

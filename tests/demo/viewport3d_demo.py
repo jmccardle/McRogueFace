@@ -29,6 +29,10 @@ viewport = mcrfpy.Viewport3D(
 )
 scene.children.append(viewport)
 
+# A cube at the origin for the camera to orbit (an empty viewport draws only bg_color)
+viewport.add_mesh("demo", mcrfpy.Model3D.cube(2.0, color=mcrfpy.Color(220, 80, 60)), pos=(0.0, 0.0, 0.0),
+                  rotation=30.0)
+
 # Info panel on the right
 info_panel = mcrfpy.Frame(pos=(670, 60), size=(330, 450),
                           fill_color=mcrfpy.Color(30, 30, 40),
@@ -161,7 +165,7 @@ timer = mcrfpy.Timer("camera_update", update_camera, 16)  # ~60fps
 mcrfpy.current_scene = scene
 
 print("Viewport3D Demo loaded!")
-print("3D rendering enabled - spinning colored cube should be visible.")
+print("3D rendering enabled - a red cube should be visible.")
 print()
 print("Controls:")
 print("  [1-4] Toggle PS1 effects")

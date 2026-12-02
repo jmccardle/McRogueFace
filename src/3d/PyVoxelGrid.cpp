@@ -1161,10 +1161,10 @@ PyObject* PyVoxelRegion::get_depth(PyVoxelRegionObject* self, void* closure) {
 
 PyGetSetDef PyVoxelRegion::getsetters[] = {
     {"size", (getter)get_size, nullptr,
-     "Dimensions (width, height, depth) of the region. Read-only.", nullptr},
-    {"width", (getter)get_width, nullptr, "Region width. Read-only.", nullptr},
-    {"height", (getter)get_height, nullptr, "Region height. Read-only.", nullptr},
-    {"depth", (getter)get_depth, nullptr, "Region depth. Read-only.", nullptr},
+     "Dimensions (tuple[int, int, int], read-only) as (width, height, depth) of the region.", nullptr},
+    {"width", (getter)get_width, nullptr, "Region width (int, read-only).", nullptr},
+    {"height", (getter)get_height, nullptr, "Region height (int, read-only).", nullptr},
+    {"depth", (getter)get_depth, nullptr, "Region depth (int, read-only).", nullptr},
     {nullptr}  // Sentinel
 };
 
@@ -1174,28 +1174,28 @@ PyGetSetDef PyVoxelRegion::getsetters[] = {
 
 PyMethodDef PyVoxelGrid::methods[] = {
     {"get", (PyCFunction)get, METH_VARARGS,
-     "get(x, y, z) -> int\n\n"
+     "get(x: int, y: int, z: int, /) -> int\n\n"
      "Get the material ID at integer coordinates.\n\n"
      "Returns 0 (air) for out-of-bounds coordinates."},
     {"set", (PyCFunction)set, METH_VARARGS,
-     "set(x, y, z, material) -> None\n\n"
+     "set(x: int, y: int, z: int, material: int, /) -> None\n\n"
      "Set the material ID at integer coordinates.\n\n"
      "Out-of-bounds coordinates are silently ignored."},
     {"add_material", (PyCFunction)add_material, METH_VARARGS | METH_KEYWORDS,
-     "add_material(name, color=Color(255,255,255), sprite_index=-1, transparent=False, path_cost=1.0) -> int\n\n"
+     "add_material(name: str, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = Color(255, 255, 255), sprite_index: int = -1, transparent: bool = False, path_cost: float = 1.0) -> int\n\n"
      "Add a new material to the palette. Returns the material ID (1-indexed).\n\n"
      "Material 0 is always air (implicit, never stored in palette).\n"
      "Maximum 255 materials can be added."},
     {"get_material", (PyCFunction)get_material, METH_VARARGS,
-     "get_material(id) -> dict\n\n"
+     "get_material(id: int, /) -> dict[str, str | Color | int | bool | float]\n\n"
      "Get material properties by ID.\n\n"
      "Returns dict with keys: name, color, sprite_index, transparent, path_cost.\n"
      "ID 0 returns the implicit air material."},
     {"fill", (PyCFunction)fill, METH_VARARGS,
-     "fill(material) -> None\n\n"
+     "fill(material: int, /) -> None\n\n"
      "Fill the entire grid with the specified material ID."},
     {"fill_box", (PyCFunction)fill_box, METH_VARARGS,
-     "fill_box(min_coord, max_coord, material) -> None\n\n"
+     "fill_box(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, /) -> None\n\n"
      "Fill a rectangular region with the specified material.\n\n"
      "Args:\n"
      "    min_coord: (x0, y0, z0) - minimum corner (inclusive)\n"
@@ -1203,7 +1203,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    material: material ID (0-255)\n\n"
      "Coordinates are clamped to grid bounds."},
     {"fill_box_hollow", (PyCFunction)fill_box_hollow, METH_VARARGS | METH_KEYWORDS,
-     "fill_box_hollow(min_coord, max_coord, material, thickness=1) -> None\n\n"
+     "fill_box_hollow(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, thickness: int = 1) -> None\n\n"
      "Create a hollow rectangular room (walls only, hollow inside).\n\n"
      "Args:\n"
      "    min_coord: (x0, y0, z0) - minimum corner (inclusive)\n"
@@ -1211,14 +1211,14 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    material: material ID for walls (0-255)\n"
      "    thickness: wall thickness in voxels (default 1)"},
     {"fill_sphere", (PyCFunction)fill_sphere, METH_VARARGS,
-     "fill_sphere(center, radius, material) -> None\n\n"
+     "fill_sphere(center: tuple[int, int, int], radius: int, material: int, /) -> None\n\n"
      "Fill a spherical region.\n\n"
      "Args:\n"
      "    center: (cx, cy, cz) - sphere center coordinates\n"
      "    radius: sphere radius in voxels\n"
      "    material: material ID (0-255, use 0 to carve)"},
     {"fill_cylinder", (PyCFunction)fill_cylinder, METH_VARARGS,
-     "fill_cylinder(base_pos, radius, height, material) -> None\n\n"
+     "fill_cylinder(base_pos: tuple[int, int, int], radius: int, height: int, material: int, /) -> None\n\n"
      "Fill a vertical cylinder (Y-axis aligned).\n\n"
      "Args:\n"
      "    base_pos: (cx, cy, cz) - base center position\n"
@@ -1226,7 +1226,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    height: cylinder height in voxels\n"
      "    material: material ID (0-255)"},
     {"fill_noise", (PyCFunction)fill_noise, METH_VARARGS | METH_KEYWORDS,
-     "fill_noise(min_coord, max_coord, material, threshold=0.5, scale=0.1, seed=0) -> None\n\n"
+     "fill_noise(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], material: int, threshold: float = 0.5, scale: float = 0.1, seed: int = 0) -> None\n\n"
      "Fill region with 3D noise-based pattern (caves, clouds).\n\n"
      "Args:\n"
      "    min_coord: (x0, y0, z0) - minimum corner\n"
@@ -1236,7 +1236,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    scale: noise scale (smaller = larger features)\n"
      "    seed: random seed (0 for default)"},
     {"copy_region", (PyCFunction)copy_region, METH_VARARGS,
-     "copy_region(min_coord, max_coord) -> VoxelRegion\n\n"
+     "copy_region(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], /) -> VoxelRegion\n\n"
      "Copy a rectangular region to a VoxelRegion prefab.\n\n"
      "Args:\n"
      "    min_coord: (x0, y0, z0) - minimum corner (inclusive)\n"
@@ -1244,7 +1244,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "Returns:\n"
      "    VoxelRegion object that can be pasted elsewhere."},
     {"paste_region", (PyCFunction)paste_region, METH_VARARGS | METH_KEYWORDS,
-     "paste_region(region, position, skip_air=True) -> None\n\n"
+     "paste_region(region: VoxelRegion, position: tuple[int, int, int], skip_air: bool = True) -> None\n\n"
      "Paste a VoxelRegion prefab at the specified position.\n\n"
      "Args:\n"
      "    region: VoxelRegion from copy_region()\n"
@@ -1260,10 +1260,10 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "count_non_air() -> int\n\n"
      "Count the number of non-air voxels in the grid."},
     {"count_material", (PyCFunction)count_material, METH_VARARGS,
-     "count_material(material) -> int\n\n"
+     "count_material(material: int, /) -> int\n\n"
      "Count the number of voxels with the specified material ID."},
     {"project_column", (PyCFunction)project_column, METH_VARARGS | METH_KEYWORDS,
-     "project_column(x, z, headroom=2) -> dict\n\n"
+     "project_column(x: int, z: int, headroom: int = 2) -> dict[str, float | bool]\n\n"
      "Project a single column to navigation info.\n\n"
      "Scans the column from top to bottom, finding the topmost floor\n"
      "(solid voxel with air above) and checking for adequate headroom.\n\n"
@@ -1278,7 +1278,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "        transparent (bool): True if no opaque voxels in column\n"
      "        path_cost (float): Floor material's path cost"},
     {"save", (PyCFunction)PyVoxelGrid::save, METH_VARARGS,
-     "save(path) -> bool\n\n"
+     "save(path: str, /) -> bool\n\n"
      "Save the voxel grid to a binary file.\n\n"
      "Args:\n"
      "    path: File path to save to (.mcvg extension recommended)\n\n"
@@ -1287,7 +1287,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "The file format includes grid dimensions, cell size, material palette,\n"
      "and RLE-compressed voxel data."},
     {"load", (PyCFunction)PyVoxelGrid::load, METH_VARARGS,
-     "load(path) -> bool\n\n"
+     "load(path: str, /) -> bool\n\n"
      "Load voxel data from a binary file.\n\n"
      "Args:\n"
      "    path: File path to load from\n\n"
@@ -1302,7 +1302,7 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    bytes object containing the serialized grid data.\n\n"
      "Useful for network transmission or custom storage."},
     {"from_bytes", (PyCFunction)PyVoxelGrid::from_bytes, METH_VARARGS,
-     "from_bytes(data) -> bool\n\n"
+     "from_bytes(data: bytes, /) -> bool\n\n"
      "Load voxel data from a bytes object.\n\n"
      "Args:\n"
      "    data: bytes object containing serialized grid data\n\n"
@@ -1318,30 +1318,30 @@ PyMethodDef PyVoxelGrid::methods[] = {
 
 PyGetSetDef PyVoxelGrid::getsetters[] = {
     {"size", (getter)get_size, nullptr,
-     "Dimensions (width, height, depth) of the grid. Read-only.", nullptr},
+     "Dimensions (tuple[int, int, int], read-only) as (width, height, depth) of the grid.", nullptr},
     {"width", (getter)get_width, nullptr,
-     "Grid width (X dimension). Read-only.", nullptr},
+     "Grid width (X dimension) (int, read-only).", nullptr},
     {"height", (getter)get_height, nullptr,
-     "Grid height (Y dimension). Read-only.", nullptr},
+     "Grid height (Y dimension) (int, read-only).", nullptr},
     {"depth", (getter)get_depth, nullptr,
-     "Grid depth (Z dimension). Read-only.", nullptr},
+     "Grid depth (Z dimension) (int, read-only).", nullptr},
     {"cell_size", (getter)get_cell_size, nullptr,
-     "World units per voxel. Read-only.", nullptr},
+     "World units per voxel (float, read-only).", nullptr},
     {"material_count", (getter)get_material_count, nullptr,
-     "Number of materials in the palette. Read-only.", nullptr},
+     "Number of materials in the palette (int, read-only).", nullptr},
     {"vertex_count", (getter)get_vertex_count, nullptr,
-     "Number of vertices after mesh generation. Read-only.", nullptr},
+     "Number of vertices after mesh generation (int, read-only).", nullptr},
     {"offset", (getter)get_offset, (setter)set_offset,
-     "World-space position (x, y, z) of the grid origin.", nullptr},
+     "World-space position (tuple[float, float, float]) as (x, y, z) of the grid origin.", nullptr},
     {"rotation", (getter)get_rotation, (setter)set_rotation,
-     "Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X), about the offset origin.", nullptr},
+     "Yaw (float) in degrees about the Y axis (0 faces +Z, positive turns toward +X), about the offset origin.", nullptr},
     {"pitch", (getter)get_pitch, (setter)set_pitch,
-     "Pitch in degrees, about the grid's own X axis: positive raises the +Z end. Applied after roll, before yaw.", nullptr},
+     "Pitch (float) in degrees, about the grid's own X axis: positive raises the +Z end. Applied after roll, before yaw.", nullptr},
     {"roll", (getter)get_roll, (setter)set_roll,
-     "Roll in degrees, about the grid's own Z axis: positive lowers the right (-X) side, seen from behind. Applied first.", nullptr},
+     "Roll (float) in degrees, about the grid's own Z axis: positive lowers the right (-X) side, seen from behind. Applied first.", nullptr},
     {"greedy_meshing", (getter)get_greedy_meshing, (setter)set_greedy_meshing,
-     "Enable greedy meshing optimization (reduces vertex count for uniform regions).", nullptr},
+     "Enable greedy meshing optimization (bool): reduces vertex count for uniform regions.", nullptr},
     {"visible", (getter)get_visible, (setter)set_visible,
-     "Show or hide this voxel grid in rendering.", nullptr},
+     "Show or hide this voxel grid in rendering (bool).", nullptr},
     {nullptr}  // Sentinel
 };
