@@ -49,6 +49,13 @@ int main(int argc, char* argv[])
 int run_game_engine(const McRogueFaceConfig& config)
 {
     GameEngine g(config);
+    // #584: --screenshot draws what scripts/game.py set up, saves it and exits; no frames.
+    // (A game.py that raised has failed the run already, #581: run() exits 1 at once.)
+    if (config.take_screenshot && !McRFPy_API::shouldExit()) {
+        int code = g.saveStartupScreenshot();
+        McRFPy_API::api_shutdown();
+        return code;
+    }
     g.run();
     if (Py_IsInitialized()) {
         McRFPy_API::api_shutdown();
@@ -207,6 +214,14 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             PyRun_InteractiveLoop(stdin, "<stdin>");
         }
 
+        // #584: --screenshot: draw what the script set up, save it, exit; no frames.
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
+
         // #505: invoked as python*, a script is a plain interpreter run: it ends with the
         // script. (sys.exit() already left through PyErr_Print inside runScriptSource, with
         // the script's own status; an uncaught exception has printed its traceback.)
@@ -246,6 +261,15 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         // A script that called sys.exit() has already decided the outcome.
         if (McRFPy_API::shouldExit()) {
             int code = McRFPy_API::exit_code.load();
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return code;
+        }
+
+        // #584: --screenshot is the outcome the scripts asked for: draw the scene they set
+        // up, save it, exit (0 if written, 1 if not). No frames run, so #350 does not apply.
+        if (config.take_screenshot) {
+            int code = engine->saveStartupScreenshot();
             McRFPy_API::api_shutdown();
             delete engine;
             return code;

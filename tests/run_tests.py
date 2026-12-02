@@ -157,6 +157,7 @@ SLOW_TESTS = {
     "regression/issue_578_from_font_cell_clip_test.py": 40,  # 5 s alone; timed out at 10 s under -j 8
     "regression/issue_529_first_frame_screenshot_test.py": 120,  # 20 child engines, half windowed: 19 s idle, ~55 s with all 8 cores busy
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
+    "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
     "integration/mcrf_project_test.py": 40,
     # Near the 10 s limit with the machine to themselves (procgen_interactive 11 s,
     # uicaption_visual 8.5 s on arecibo), so any contention timed them out (CI 1997/1998).

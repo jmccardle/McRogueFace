@@ -711,11 +711,7 @@ void GameEngine::doFrame()
         Py_BEGIN_ALLOW_THREADS
         headless_renderer->display();
         Py_END_ALLOW_THREADS
-        // Take screenshot if requested
-        if (config.take_screenshot) {
-            headless_renderer->saveScreenshot(config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path);
-            config.take_screenshot = false; // Only take one screenshot
-        }
+        // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
     } else {
         Py_BEGIN_ALLOW_THREADS
         window->display();
@@ -1565,6 +1561,23 @@ void GameEngine::renderScene() {
     }
 
     metrics.endRender();
+}
+
+// #584: see GameEngine.h.
+int GameEngine::saveStartupScreenshot() {
+    const std::string path = config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path;
+    sf::Image image;
+    if (!captureFrame(image)) {   // a Python error is set
+        PyErr_Print();
+        std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
+                  << std::endl;
+        return 1;
+    }
+    if (!image.saveToFile(path)) {  // SFML has printed its own reason
+        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;
+        return 1;
+    }
+    return 0;
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.

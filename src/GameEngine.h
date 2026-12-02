@@ -516,6 +516,11 @@ public:
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);
+    // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
+    // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
+    // configured path (default screenshot.png). Returns the process exit status: 0 if the
+    // file was written, 1 if not (the reason printed to stderr).
+    int saveStartupScreenshot();
 
     // #219 - Thread synchronization for background threads
     FrameLock& getFrameLock() { return frameLock; }
