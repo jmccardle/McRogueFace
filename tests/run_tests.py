@@ -157,6 +157,7 @@ SLOW_TESTS = {
     "regression/issue_539_chunk_vertex_array_test.py": 40,
     "regression/issue_578_from_font_cell_clip_test.py": 40,  # 5 s alone; timed out at 10 s under -j 8
     "regression/issue_529_first_frame_screenshot_test.py": 120,  # 20 child engines, half windowed: 19 s idle, ~55 s with all 8 cores busy
+    "integration/guide_3d_recipes_test.py": 40,  # every 3D guide snippet with pixel checks: 7 s alone
     "regression/issue_606_windowed_3d_screenshot_test.py": 60,  # windowed child engines; 6 s alone, >10 s under a parallel suite
     "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
