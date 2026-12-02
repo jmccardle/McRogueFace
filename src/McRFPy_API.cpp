@@ -1968,6 +1968,11 @@ void McRFPy_API::api_init(const McRogueFaceConfig& config) {
     
 }
 
+std::filesystem::path McRFPy_API::executableDirectory()
+{
+    return std::filesystem::path(executable_path());
+}
+
 bool McRFPy_API::executeScript(std::string filename, bool main_script)
 {
     std::string script_path_str;

@@ -162,6 +162,9 @@ SLOW_TESTS = {
     "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
     "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
+    # Two windowed children, each with a 30 s window-search/hang detector that must be able
+    # to fire before this timeout does (it is scaled by the same multiplier).
+    "regression/issue_601_real_pointer_mapping_test.py": 70,
     "integration/mcrf_project_test.py": 40,
     # Near the 10 s limit with the machine to themselves (procgen_interactive 11 s,
     # uicaption_visual 8.5 s on arecibo), so any contention timed them out (CI 1997/1998).

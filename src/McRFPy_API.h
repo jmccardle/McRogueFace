@@ -3,6 +3,7 @@
 #include "Python.h"
 #include <list>
 #include <atomic>
+#include <filesystem>
 
 #include "PyFont.h"
 #include "PyTexture.h"
@@ -80,6 +81,9 @@ public:
     // status 1 latched by signalCallbackException()). A script that raised returns true
     // only where an exception does not fail the run (--continue-after-exceptions, -i).
     static bool executeScript(std::string, bool main_script = false);
+    // The directory of the running engine binary (symlinks resolved). The engine's own
+    // resources (the ImGui console's font) are found here, whatever the working directory.
+    static std::filesystem::path executableDirectory();
     // Reads the script to run, as `python3 <path>` would (#580): a file, or a directory's
     // __main__.py. On success `path` names the file read and `from_directory` says it came
     // from a directory (whose directory then belongs at sys.path[0]). On failure prints
