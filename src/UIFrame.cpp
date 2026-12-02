@@ -174,6 +174,11 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
     if (use_texture) {
         // Update RenderTexture if dirty
         if (use_render_texture && render_dirty) {
+            // Cleared BEFORE the children draw: a child that marks itself dirty while drawing
+            // (a Viewport3D does, every draw) re-arms this cache for the next frame instead of
+            // having the mark wiped below.
+            render_dirty = false;
+
             // Clear the RenderTexture
             render_texture->clear(sf::Color::Transparent);
 
@@ -210,8 +215,6 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
 
             // Update sprite
             render_sprite.setTexture(render_texture->getTexture());
-
-            render_dirty = false;
         }
 
         // Draw the RenderTexture sprite (single blit!)

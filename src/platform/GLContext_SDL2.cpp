@@ -287,6 +287,12 @@ void setup3DState() {
     glDepthFunc(GL_LESS);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
+    // Every 3D pass composites "over" in the viewport framebuffer's premultiplied convention
+    // (the fragment shader writes (rgb * a, a); see Viewport3D::blitToScreen). Opaque geometry
+    // (a = 1) is unaffected; a translucent entity colour blends over what is behind it, never
+    // over whatever blend state the 2D renderer left.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 void restore2DState() {

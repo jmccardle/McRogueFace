@@ -640,10 +640,9 @@ void Entity3D::render(const mat4& view, const mat4& proj, unsigned int shader)
 
     // Get uniform locations (assuming shader is already bound)
     int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-    int modelLoc = glGetUniformLocation(shader, "u_model");
 
     if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    if (modelLoc >= 0) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.data());
+    setModelUniforms(shader, model);
 
     // Untextured, whatever drew before (#608)
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");

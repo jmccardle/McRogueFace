@@ -138,6 +138,15 @@ void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
 
     // Blit FBO to the target (SFML drawing, so after the state restore)
     blitToScreen(offset, target);
+
+    // A caching ancestor (Frame clip_children/cache_subtree) re-renders its children only
+    // while its render_dirty is set. The 3D picture can change every frame without any
+    // setter running -- entity animations advance inside render3DContent, a shared Model3D
+    // or a VoxelGrid can be edited through objects that do not know this viewport -- so a
+    // visible viewport re-arms its ancestors each time it draws instead of tracking every
+    // mutation. The cost: a cached subtree holding a visible Viewport3D re-renders every
+    // frame (UIFrame clears its flag before drawing children, so this mark survives).
+    markContentDirty();
 #endif
 }
 
@@ -686,14 +695,14 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 
     // Billboard::render sets the texture state per billboard; the rest comes from here.
     beginPass(*shader_, view, proj);
+    // Billboards are not directionally shaded: colour = texture * clamp(ambient + light, 0, 1)
+    // * tint/opacity, so a billboard does not change brightness as the camera moves round it.
+    shader_->setUniform("u_unlit", 1.0f);
     unsigned int shaderProgram = shader_->getProgram();
     vec3 cameraPos = camera_.getPosition();
 
-    // Enable blending for transparency. Alpha composites "over" (#614): with the plain
-    // SRC_ALPHA func the FBO's alpha dropped under a half-transparent billboard, and the
-    // blit then darkened it a second time.
-    glEnable(GL_BLEND);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    // Blending is on for every 3D pass, "over" in the framebuffer's premultiplied
+    // convention (gl::setup3DState; see blitToScreen).
 
     // Disable depth write but keep depth test for proper ordering
     glDepthMask(GL_FALSE);
@@ -714,7 +723,6 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 
     // Restore depth writing
     glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
 
     shader_->unbind();
 #endif
@@ -865,11 +873,18 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
     shader.setUniform("u_light_dir", lightDir_);
     shader.setUniform("u_light_color", lightColor_);
     shader.setUniform("u_ambient", ambientColor_);
+    // Directionally shaded; the billboard pass switches this on (billboards are unlit by the
+    // directional term: ambient + light colour only, whatever the camera position).
+    shader.setUniform("u_unlit", 0.0f);
 
-    // Fog
+    // Fog (enable_fog off: no fog contribution at any distance)
+    shader.setUniform("u_fog_on", fogEnabled_ ? 1.0f : 0.0f);
     shader.setUniform("u_fog_start", fogNear_);
     shader.setUniform("u_fog_end", fogFar_);
     shader.setUniform("u_fog_color", fogColor_);
+
+    // PS1 affine texture mapping (enable_affine)
+    shader.setUniform("u_affine", affineMappingEnabled_ ? 1.0f : 0.0f);
 
     // Untextured defaults; a textured draw (Billboard::render) sets and restores these.
     shader.setUniform("u_texture", 0);
@@ -911,7 +926,7 @@ void Viewport3D::renderMeshLayers() {
     unsigned int shaderProgram = shader_->getProgram();
     for (auto* layer : sortedLayers) {
         // Set model matrix for this layer
-        shader_->setUniform("u_model", layer->getModelMatrix());
+        setModelUniforms(shader_->getProgram(), layer->getModelMatrix());
 
         // Render the layer's geometry (terrain + mesh instances)
         layer->render(shaderProgram, layer->getModelMatrix(), view, projection);
@@ -1081,7 +1096,7 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         if (vertices.empty()) continue;
 
         // Set model matrix for this grid
-        shader_->setUniform("u_model", grid->getModelMatrix());
+        setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
         // Upload vertices to VBO
         glBindBuffer(GL_ARRAY_BUFFER, voxelVBO_);
@@ -1153,9 +1168,11 @@ void Viewport3D::render3DContent() {
     // Set viewport to internal resolution
     glViewport(0, 0, internalWidth_, internalHeight_);
 
-    // Clear with background color
-    glClearColor(bgColor_.r / 255.0f, bgColor_.g / 255.0f,
-                 bgColor_.b / 255.0f, bgColor_.a / 255.0f);
+    // Clear with the background colour, premultiplied like everything in this framebuffer
+    // (see blitToScreen)
+    const float bgA = bgColor_.a / 255.0f;
+    glClearColor(bgColor_.r / 255.0f * bgA, bgColor_.g / 255.0f * bgA,
+                 bgColor_.b / 255.0f * bgA, bgA);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Set up 3D state
@@ -1184,7 +1201,7 @@ void Viewport3D::render3DContent() {
         beginPass(*shader_, view, projection);
 
         mat4 model = mat4::rotateY(testRotation_) * mat4::rotateX(testRotation_ * 0.7f);
-        shader_->setUniform("u_model", model);
+        setModelUniforms(shader_->getProgram(), model);
 
         // Bind VBO and set up attributes
         glBindBuffer(GL_ARRAY_BUFFER, testVBO_);
@@ -1232,6 +1249,13 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
     // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
     // texture, a clip_children/cache_subtree parent's texture) through the target's view and
     // the states SFML tracks; no raw GL here.
+    //
+    // ALPHA CONVENTION: the framebuffer holds PREMULTIPLIED colour. The clear colour is
+    // premultiplied, the fragment shader writes (rgb * a, a), and the only blending 3D pass
+    // (billboards) blends with (ONE, ONE_MINUS_SRC_ALPHA). So the blit composites with
+    // kPremultipliedBlend, and `opacity` scales colour and alpha alike with a sprite colour of
+    // (o, o, o, o) -- the same contract as a Frame's cached texture (#562, Common.h). Drawn
+    // into such a cache it stores premultiplied colour, as that cache expects.
     sf::Sprite sprite(*blitTexture_);
 #if !defined(MCRF_SDL2)
     // GL rows run bottom-up: flip V with a negative-height texture rect.
@@ -1239,9 +1263,10 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
 #endif
     sprite.setPosition(position + offset);
     sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
-    // UIDrawable opacity, as Sprite and Frame apply it (the readback blit ignored it).
-    sprite.setColor(sf::Color(255, 255, 255, static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f))));
-    target.draw(sprite);
+    // UIDrawable opacity, premultiplied (see above)
+    const auto o = static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
+    sprite.setColor(sf::Color(o, o, o, o));
+    target.draw(sprite, kPremultipliedBlend);
 }
 
 // =============================================================================
@@ -1756,11 +1781,14 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"enable_vertex_snap", (getter)Viewport3D_get_enable_vertex_snap, (setter)Viewport3D_set_enable_vertex_snap,
      MCRF_PROPERTY(enable_vertex_snap, "Enable PS1-style vertex snapping (jittery vertices)."), NULL},
     {"enable_affine", (getter)Viewport3D_get_enable_affine, (setter)Viewport3D_set_enable_affine,
-     MCRF_PROPERTY(enable_affine, "Enable PS1-style affine texture mapping (warped textures)."), NULL},
+     MCRF_PROPERTY(enable_affine, "PS1-style affine texture mapping: textures are interpolated in screen space, so "
+                   "they warp on surfaces at an angle to the camera. False gives perspective-correct mapping. "
+                   "Default True."), NULL},
     {"enable_dither", (getter)Viewport3D_get_enable_dither, (setter)Viewport3D_set_enable_dither,
      MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering."), NULL},
     {"enable_fog", (getter)Viewport3D_get_enable_fog, (setter)Viewport3D_set_enable_fog,
-     MCRF_PROPERTY(enable_fog, "Enable distance fog."), NULL},
+     MCRF_PROPERTY(enable_fog, "Distance fog. False: no fog at any distance, whatever fog_near/fog_far say. "
+                   "Default True."), NULL},
 
     // Fog settings
     {"fog_color", (getter)Viewport3D_get_fog_color, (setter)Viewport3D_set_fog_color,
@@ -1782,8 +1810,10 @@ PyGetSetDef Viewport3D::getsetters[] = {
                    "toward +X/+Z, so tops are lit and +X/+Z faces get only ambient. Not animatable."), NULL},
     {"light_color", (getter)Viewport3D_get_light_color, (setter)Viewport3D_set_light_color,
      MCRF_PROPERTY(light_color, "Directional light colour (Color). Every lit vertex colour is multiplied by "
-                   "ambient_color + light_color * max(dot(normal, -light_dir), 0). Alpha is ignored and reads "
-                   "back as 255. Default white. Animatable."), NULL},
+                   "ambient_color + light_color * max(dot(normal, -light_dir), 0). Billboards take no directional "
+                   "term: they are multiplied by clamp(ambient_color + light_color, 0, 1), so they follow the "
+                   "lights' tint but not the camera position. Alpha is ignored and reads back as 255. Default "
+                   "white. Animatable."), NULL},
     {"ambient_color", (getter)Viewport3D_get_ambient_color, (setter)Viewport3D_set_ambient_color,
      MCRF_PROPERTY(ambient_color, "Ambient light colour (Color), added to the directional term on every face. "
                    "White ambient with a black light_color gives flat, unshaded colour. Alpha is ignored and "

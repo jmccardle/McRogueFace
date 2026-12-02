@@ -218,10 +218,7 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
     mat4 model = computeModelMatrix(cameraPos, view);
 
     // Set model matrix uniform
-    int modelLoc = glGetUniformLocation(shader, "u_model");
-    if (modelLoc >= 0) {
-        glUniformMatrix4fv(modelLoc, 1, GL_FALSE, model.m);
-    }
+    setModelUniforms(shader, model);
 
     // Opacity scales alpha (#614) through the per-draw tint (#609); the billboard pass blends.
     // Switched back off after the draw.
