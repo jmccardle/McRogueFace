@@ -215,18 +215,11 @@ void PyScene::update()
 
 void PyScene::do_mouse_input(std::string button, std::string type)
 {
-    sf::Vector2f mousepos;
+    // #601: the position of the event being dispatched, in game coordinates (set by
+    // GameEngine::processEvent). Asking the hardware cursor here put every injected click
+    // wherever the real cursor happened to be.
+    const sf::Vector2f mousepos = game->pointerPosition();
 
-    // #111 - In headless mode, use simulated mouse position
-    if (game->isHeadless()) {
-        sf::Vector2i simPos = McRFPy_Automation::getSimulatedMousePosition();
-        mousepos = sf::Vector2f(static_cast<float>(simPos.x), static_cast<float>(simPos.y));
-    } else {
-        auto unscaledmousepos = sf::Mouse::getPosition(game->getWindow());
-        // Convert window coordinates to game coordinates using the viewport
-        mousepos = game->windowToGameCoords(sf::Vector2f(unscaledmousepos));
-    }
-    
     // Only sort if z_index values have changed
     if (ui_elements_need_sort) {
         // Sort in ascending order (same as render)
@@ -283,17 +276,9 @@ void PyScene::doAction(std::string name, std::string type)
 }
 
 // #140 - Mouse enter/exit tracking
-void PyScene::do_mouse_hover(int x, int y)
+void PyScene::do_mouse_hover(sf::Vector2f mousepos)
 {
-    // In headless mode, use the coordinates directly (already in game space)
-    sf::Vector2f mousepos;
-    if (game->isHeadless()) {
-        mousepos = sf::Vector2f(static_cast<float>(x), static_cast<float>(y));
-    } else {
-        // Convert window coordinates to game coordinates using the viewport
-        mousepos = game->windowToGameCoords(sf::Vector2f(static_cast<float>(x), static_cast<float>(y)));
-    }
-
+    // Game coordinates: GameEngine::processEvent mapped a real event's window pixels (#601).
     last_mouse_pos = mousepos;
     dispatch_hover(mousepos, true);
 }

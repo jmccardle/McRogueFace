@@ -268,7 +268,14 @@ bool GameEngine::executeStartupScripts()
             std::cout << "Executing script: " << exec_script << std::endl;
             // A script that cannot be loaded ends the run (#580): carrying on without it
             // ran the game (or the headless sys.exit() check) for a script that never ran.
-            if (!McRFPy_API::executeScript(exec_script.string())) return false;
+            // #581: so does one that raised (unless exceptions are to be continued past):
+            // the later scripts never run, and the run ends with status 1.
+            if (!McRFPy_API::executeScript(exec_script.string())) {
+                if (McRFPy_API::shouldExit())
+                    std::cerr << "mcrogueface: --exec script failed: " << exec_script.string()
+                              << std::endl;
+                return false;
+            }
         }
         std::cout << "All --exec scripts completed" << std::endl;
     }
@@ -580,6 +587,8 @@ void GameEngine::run()
     }
 #else
     // Desktop: traditional blocking loop
+    // #581: a game.py that raised at top level has already failed the run; no frames.
+    if (McRFPy_API::shouldExit()) running = false;
     while (running)
     {
         doFrame();
@@ -731,11 +740,7 @@ void GameEngine::doFrame()
         Py_BEGIN_ALLOW_THREADS
         headless_renderer->display();
         Py_END_ALLOW_THREADS
-        // Take screenshot if requested
-        if (config.take_screenshot) {
-            headless_renderer->saveScreenshot(config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path);
-            config.take_screenshot = false; // Only take one screenshot
-        }
+        // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
     } else {
         Py_BEGIN_ALLOW_THREADS
         window->display();
@@ -1009,7 +1014,7 @@ struct KeystrokeScope {
 };
 }  // namespace
 
-void GameEngine::processEvent(const sf::Event& event)
+void GameEngine::processEvent(const sf::Event& event, bool injected)
 {
     std::string actionType;
     int actionCode = 0;
@@ -1030,6 +1035,20 @@ void GameEngine::processEvent(const sf::Event& event)
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseWheelScrolled) actionType = "start";
     else if (event.type == sf::Event::KeyReleased || event.type == sf::Event::MouseButtonReleased) actionType = "end";
 
+    // #601: the event's own position, in game coordinates, is where the pointer is: click
+    // handlers hit-test there (never at the hardware cursor, which an injected event does
+    // not move), and hover walks from there. Automation sends game coordinates already.
+    auto notePointer = [&](int x, int y) {
+        const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
+        pointer_pos = injected ? p : windowToGameCoords(p);
+    };
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
+        notePointer(event.mouseButton.x, event.mouseButton.y);
+    else if (event.type == sf::Event::MouseWheelScrolled)
+        notePointer(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
+    else if (event.type == sf::Event::MouseMoved)
+        notePointer(event.mouseMove.x, event.mouseMove.y);
+
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         actionCode = ActionCode::keycode(event.mouseButton.button);
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
@@ -1046,7 +1065,7 @@ void GameEngine::processEvent(const sf::Event& event)
     {
         // Cast to PyScene to call do_mouse_hover
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_hover(event.mouseMove.x, event.mouseMove.y);
+            pyscene->do_mouse_hover(pointer_pos);
         }
         return;
     }
@@ -1585,6 +1604,23 @@ void GameEngine::renderScene() {
     }
 
     metrics.endRender();
+}
+
+// #584: see GameEngine.h.
+int GameEngine::saveStartupScreenshot() {
+    const std::string path = config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path;
+    sf::Image image;
+    if (!captureFrame(image)) {   // a Python error is set
+        PyErr_Print();
+        std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
+                  << std::endl;
+        return 1;
+    }
+    if (!image.saveToFile(path)) {  // SFML has printed its own reason
+        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;
+        return 1;
+    }
+    return 0;
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.

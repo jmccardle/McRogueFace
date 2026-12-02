@@ -13,27 +13,11 @@ int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
     return 0;
 }
 
-// Helper to get current mouse position, handling headless mode
+// #601: the engine's pointer, in game coordinates, in every mode (it was window pixels of
+// the hardware cursor when windowed, and the automation cursor headless).
 static sf::Vector2i getMousePosition()
 {
-    GameEngine* engine = McRFPy_API::game;
-
-    if (!engine || !engine->getRenderTargetPtr()) {
-        return McRFPy_Automation::getSimulatedMousePosition();
-    }
-
-    if (engine->isHeadless()) {
-        // In headless mode, return simulated position from automation
-        return McRFPy_Automation::getSimulatedMousePosition();
-    }
-
-    // In windowed mode, get actual mouse position relative to window
-    if (auto* window = dynamic_cast<sf::RenderWindow*>(engine->getRenderTargetPtr())) {
-        return sf::Mouse::getPosition(*window);
-    }
-
-    // Fallback to simulated position
-    return McRFPy_Automation::getSimulatedMousePosition();
+    return McRFPy_Automation::pointerPosition();
 }
 
 PyObject* PyMouse::repr(PyObject* obj)
@@ -158,11 +142,11 @@ int PyMouse::set_grabbed(PyObject* self, PyObject* value, void* closure)
 PyGetSetDef PyMouse::getsetters[] = {
     // Position (read-only)
     {"x", (getter)PyMouse::get_x, NULL,
-     MCRF_PROPERTY(x, "Current mouse X position in window coordinates (read-only)."), NULL},
+     MCRF_PROPERTY(x, "Mouse X position in game coordinates, as of the last mouse event, real or injected by automation (read-only)."), NULL},
     {"y", (getter)PyMouse::get_y, NULL,
-     MCRF_PROPERTY(y, "Current mouse Y position in window coordinates (read-only)."), NULL},
+     MCRF_PROPERTY(y, "Mouse Y position in game coordinates, as of the last mouse event, real or injected by automation (read-only)."), NULL},
     {"pos", (getter)PyMouse::get_pos, NULL,
-     MCRF_PROPERTY(pos, "Current mouse position as Vector (read-only)."), NULL},
+     MCRF_PROPERTY(pos, "Mouse position as a Vector in game coordinates, as of the last mouse event, real or injected by automation (read-only)."), NULL},
 
     // Button state (read-only)
     {"left", (getter)PyMouse::get_left, NULL,

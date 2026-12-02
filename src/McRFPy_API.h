@@ -75,8 +75,10 @@ public:
     
 
     // main_script: this is the program (game.py), so its directory becomes sys.path[0] (#452).
-    // False if the script could not be loaded (loadScriptFile has printed why); a script
-    // that ran and raised still returns true (its error is printed by runScriptSource).
+    // False if the run must not go on: the script could not be loaded (loadScriptFile has
+    // printed why), or it raised and that failed the run (#581: traceback printed, exit
+    // status 1 latched by signalCallbackException()). A script that raised returns true
+    // only where an exception does not fail the run (--continue-after-exceptions, -i).
     static bool executeScript(std::string, bool main_script = false);
     // Reads the script to run, as `python3 <path>` would (#580): a file, or a directory's
     // __main__.py. On success `path` names the file read and `from_directory` says it came
