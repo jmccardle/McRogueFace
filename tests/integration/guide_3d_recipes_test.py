@@ -237,7 +237,7 @@ check(hit_px is not None, "a pixel of the viewport looks at cell (9, 3)")
 hero.teleport(2, 2)
 automation.click(hit_px)
 mcrfpy.step(0.016)
-expected = evp.find_path((2, 2), target)
+expected = [(int(v.x), int(v.y)) for v in evp.find_path((2, 2), target)]  # AStarPath (#659)
 check(hero.is_moving and hero.pos == expected[0], f"click: the hero sets off along the path to {target}")
 # Walk it out. Only draws advance the walk: each screenshot is one draw (13 draws per cell
 # at the 0.016 s a slow draw counts for; more if the machine is fast).

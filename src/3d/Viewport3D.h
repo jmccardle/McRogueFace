@@ -12,6 +12,7 @@
 #include "Math3D.h"
 #include "Camera3D.h"
 #include "VoxelPoint.h"
+#include "NavSource.h"
 #include <memory>
 #include <vector>
 #include <list>
@@ -49,7 +50,7 @@ namespace mcrf {
 // Renders 3D content to an FBO, then blits to screen at display size
 // =============================================================================
 
-class Viewport3D : public UIDrawable {
+class Viewport3D : public UIDrawable, public NavSource {
 public:
     Viewport3D();
     Viewport3D(float x, float y, float width, float height);
@@ -174,20 +175,30 @@ public:
     /// @param costMultiplier Cost increase per unit slope
     void setSlopeCost(float maxSlope, float costMultiplier);
 
-    /// Find path using A* pathfinding
-    /// @param startX Start X coordinate
-    /// @param startZ Start Z coordinate
-    /// @param endX End X coordinate
-    /// @param endZ End Z coordinate
-    /// @return Vector of (x, z) positions, or empty if no path
+    // #659: the nav grid is a NavSource, so GridData's A* / Dijkstra run on it
+    // unchanged, with cell (x, z) as (x, y). #636: a cell's step cost is its
+    // VoxelPoint::cost (set by set_slope_cost and voxel material path_cost);
+    // unwalkable cells, and cells with cost <= 0, are impassable.
+    int navWidth() const override { return gridWidth_; }
+    int navHeight() const override { return gridDepth_; }
+    bool navWalkable(int x, int z) const override { return navGrid_[z * gridWidth_ + x].walkable; }
+    bool navUniformCost() const override { return false; }
+    float navCost(int x, int z) const override {
+        const VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
+        return (vp.walkable && vp.cost > 0.0f) ? vp.cost : 0.0f;
+    }
+
+    /// A libtcod A* path over the nav grid with its step costs (caller deletes it).
+    TCOD_path_t newCostPath(float diagonalCost) const;
+
+    /// Find path using A* pathfinding over the step costs, diagonal cost 1.41
+    /// (Entity3D::path_to). @return (x, z) cells after the start, or empty if no path
     std::vector<std::pair<int, int>> findPath(int startX, int startZ, int endX, int endZ);
 
-    /// Compute field of view from a position
-    /// @param originX Origin X coordinate
-    /// @param originZ Origin Z coordinate
-    /// @param radius FOV radius
-    /// @return Set of visible (x, z) positions
-    std::vector<std::pair<int, int>> computeFOV(int originX, int originZ, int radius);
+    /// Compute field of view from a position, as GridData::computeFOV; read it with isInFOV.
+    /// An origin outside the grid does nothing.
+    void computeFOV(int originX, int originZ, int radius, bool lightWalls = true,
+                    TCOD_fov_algorithm_t algo = FOV_BASIC);
 
     /// Check if a cell is in current FOV (after computeFOV call)
     bool isInFOV(int x, int z) const;
@@ -428,6 +439,10 @@ private:
     // Blit FBO to screen
     void blitToScreen(sf::Vector2f offset, sf::RenderTarget& target);
 };
+
+/// #659: a nav cell (x, z) from a Python object, as 2D reads a grid cell: an Entity3D in
+/// `vp` (its cell), or a Vector / 2-sequence. Sets an error naming arg_name on failure.
+bool extractNavCell(Viewport3D* vp, PyObject* obj, int* x, int* z, const char* arg_name);
 
 } // namespace mcrf
 

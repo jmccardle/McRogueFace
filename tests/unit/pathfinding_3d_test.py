@@ -4,6 +4,11 @@
 import mcrfpy
 import sys
 
+
+def cells(path):
+    """find_path returns an AStarPath (or None, #659); as a list of (x, z) cells."""
+    return None if path is None else [(int(v.x), int(v.y)) for v in path]
+
 def test_simple_path():
     """Test pathfinding on an open grid"""
     print("Testing simple pathfinding...")
@@ -12,7 +17,7 @@ def test_simple_path():
     viewport.grid_size = (10, 10)
 
     # Find path from corner to corner
-    path = viewport.find_path((0, 0), (9, 9))
+    path = cells(viewport.find_path((0, 0), (9, 9)))
 
     # Should find a path
     assert len(path) > 0, "Expected a path, got empty list"
@@ -40,7 +45,7 @@ def test_path_with_obstacles():
         viewport.at(4, z).walkable = False
 
     # Find path from left side to right side
-    path = viewport.find_path((2, 5), (7, 5))
+    path = cells(viewport.find_path((2, 5), (7, 5)))
 
     # Should find a path (going around the wall via z=9)
     assert len(path) > 0, "Expected a path around the wall"
@@ -66,12 +71,12 @@ def test_no_path():
         viewport.at(5, z).walkable = False
 
     # Try to find path from left to right
-    path = viewport.find_path((2, 5), (7, 5))
+    path = cells(viewport.find_path((2, 5), (7, 5)))
 
-    # Should return empty list (no path)
-    assert len(path) == 0, f"Expected empty path, got {len(path)} steps"
+    # Should return None (no path), as Grid.find_path does
+    assert path is None, f"Expected None, got {path}"
 
-    print("  PASS: No path returns empty list")
+    print("  PASS: No path returns None")
 
 
 def test_start_equals_end():
@@ -82,7 +87,7 @@ def test_start_equals_end():
     viewport.grid_size = (10, 10)
 
     # Find path to same location
-    path = viewport.find_path((5, 5), (5, 5))
+    path = cells(viewport.find_path((5, 5), (5, 5)))
 
     # Should return empty path (already there)
     assert len(path) == 0, f"Expected empty path for start==end, got {len(path)} steps"
@@ -98,7 +103,7 @@ def test_adjacent_path():
     viewport.grid_size = (10, 10)
 
     # Find path to adjacent cell
-    path = viewport.find_path((5, 5), (5, 6))
+    path = cells(viewport.find_path((5, 5), (5, 6)))
 
     # Should be a single step
     assert len(path) == 1, f"Expected 1 step, got {len(path)}"
@@ -136,8 +141,8 @@ def test_heightmap_threshold():
     assert viewport.at(7, 5).walkable == False, "Right side should be unwalkable"
 
     # Pathfinding should fail to cross
-    path = viewport.find_path((2, 5), (7, 5))
-    assert len(path) == 0, "Path should not exist through unwalkable terrain"
+    path = cells(viewport.find_path((2, 5), (7, 5)))
+    assert path is None, "Path should not exist through unwalkable terrain"
 
     print("  PASS: HeightMap threshold")
 

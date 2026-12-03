@@ -374,6 +374,7 @@ public:
 
     // Methods
     static PyObject* py_path_to(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_find_path(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_teleport(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_at(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_update_visibility(PyEntity3DObject* self, PyObject* args);

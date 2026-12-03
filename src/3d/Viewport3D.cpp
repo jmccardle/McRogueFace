@@ -19,6 +19,8 @@
 #include "PythonObjectCache.h"
 #include "McRFPy_API.h"
 #include "PyHeightMap.h"
+#include "UIGridPathfinding.h"
+#include "PyFOV.h"
 #include <set>
 #include <cstring>
 #include <cmath>
@@ -531,44 +533,40 @@ void Viewport3D::setSlopeCost(float maxSlope, float costMultiplier) {
     syncToTCOD();
 }
 
+TCOD_path_t Viewport3D::newCostPath(float diagonalCost) const {
+    if (gridWidth_ <= 0 || gridDepth_ <= 0) return nullptr;
+    // #636: step costs come from the cells (navCost), not the walkable-only TCOD map.
+    return TCOD_path_new_using_function(gridWidth_, gridDepth_, &NavSource::tcodStepCost,
+                                        const_cast<NavSource*>(static_cast<const NavSource*>(this)),
+                                        diagonalCost);
+}
+
 std::vector<std::pair<int, int>> Viewport3D::findPath(int startX, int startZ, int endX, int endZ) {
     std::vector<std::pair<int, int>> result;
 
-    if (!tcodMap_ || !isValidCell(startX, startZ) || !isValidCell(endX, endZ)) {
+    if (!isValidCell(startX, startZ) || !isValidCell(endX, endZ)) {
         return result;
     }
 
-    // Ensure TCOD is synced
-    syncToTCOD();
-
-    // Create path with cost callback
-    struct PathUserData {
-        Viewport3D* viewport;
-    };
-    PathUserData userData = {this};
-
-    // Use TCODPath with diagonal movement
-    TCODPath path(tcodMap_, 1.41f);
-
-    // Compute path
-    if (!path.compute(startX, startZ, endX, endZ)) {
-        return result;  // No path found
+    TCOD_path_t path = newCostPath(1.41f);
+    if (!path) return result;
+    if (TCOD_path_compute(path, startX, startZ, endX, endZ)) {
+        const int size = TCOD_path_size(path);
+        result.reserve(size);
+        for (int i = 0; i < size; i++) {
+            int x, z;
+            TCOD_path_get(path, i, &x, &z);
+            result.push_back({x, z});
+        }
     }
-
-    // Extract path
-    int x, z;
-    while (path.walk(&x, &z, true)) {
-        result.push_back({x, z});
-    }
-
+    TCOD_path_delete(path);
     return result;
 }
 
-std::vector<std::pair<int, int>> Viewport3D::computeFOV(int originX, int originZ, int radius) {
-    std::vector<std::pair<int, int>> visible;
-
+void Viewport3D::computeFOV(int originX, int originZ, int radius, bool lightWalls,
+                            TCOD_fov_algorithm_t algo) {
     if (!tcodMap_ || !isValidCell(originX, originZ)) {
-        return visible;
+        return;
     }
 
     // Thread-safe FOV computation
@@ -577,19 +575,7 @@ std::vector<std::pair<int, int>> Viewport3D::computeFOV(int originX, int originZ
     // Ensure TCOD is synced
     syncToTCOD();
 
-    // Compute FOV
-    tcodMap_->computeFov(originX, originZ, radius, true, FOV_BASIC);
-
-    // Collect visible cells
-    for (int z = 0; z < gridDepth_; z++) {
-        for (int x = 0; x < gridWidth_; x++) {
-            if (tcodMap_->isInFov(x, z)) {
-                visible.push_back({x, z});
-            }
-        }
-    }
-
-    return visible;
+    tcodMap_->computeFov(originX, originZ, radius, lightWalls, algo);
 }
 
 bool Viewport3D::isInFOV(int x, int z) const {
@@ -2250,96 +2236,151 @@ static PyObject* Viewport3D_set_slope_cost(PyViewport3DObject* self, PyObject* a
     Py_RETURN_NONE;
 }
 
+// #659: a nav cell from a Python object, as UIGridPathfinding::ExtractPosition reads a 2D
+// one: an Entity3D (its cell; it must be in THIS viewport), else a Vector or 2-sequence.
+bool extractNavCell(Viewport3D* vp, PyObject* obj, int* x, int* z, const char* arg_name) {
+    if (PyObject_TypeCheck(obj, &mcrfpydef::PyEntity3DType)) {
+        auto* entity = (PyEntity3DObject*)obj;
+        if (!entity->data) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity has no data", arg_name);
+            return false;
+        }
+        if (entity->data->isChild()) {
+            PyErr_Format(PyExc_RuntimeError,
+                "%s: a child Entity3D has no place on the navigation grid", arg_name);
+            return false;
+        }
+        auto owner = entity->data->getViewport();
+        if (!owner) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity is not attached to any grid", arg_name);
+            return false;
+        }
+        if (owner.get() != vp) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity belongs to a different grid", arg_name);
+            return false;
+        }
+        *x = entity->data->getGridX();
+        *z = entity->data->getGridPos().second;
+        return true;
+    }
+    return PyPosition_FromObjectInt(obj, x, z, arg_name);
+}
+
+// #659: GridData.find_path, cell (x, z) for (x, y), on the nav grid's step costs (#636).
+// No collide=: 2D's collide names an entity label, and Entity3D has no labels.
 static PyObject* Viewport3D_find_path(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"start", "end", NULL};
+    static const char* kwlist[] = {"start", "end", "diagonal_cost", "heuristic", "weight", NULL};
     PyObject* start_obj = nullptr;
     PyObject* end_obj = nullptr;
+    double diagonal_cost = 1.41;
+    PyObject* heuristic_obj = nullptr;
+    float heuristic_weight = 1.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", const_cast<char**>(kwlist),
-                                      &start_obj, &end_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|dOf", const_cast<char**>(kwlist),
+                                     &start_obj, &end_obj, &diagonal_cost,
+                                     &heuristic_obj, &heuristic_weight)) {
         return NULL;
     }
 
-    // Parse start tuple
-    int start_x, start_z;
-    if (!PyArg_ParseTuple(start_obj, "ii", &start_x, &start_z)) {
-        PyErr_SetString(PyExc_TypeError, "start must be a tuple of (x, z) integers");
+    // Hold the viewport: the conversions below can run user code (#558).
+    std::shared_ptr<Viewport3D> vp = self->data;
+
+    TCOD_heuristic_func_t heuristic_func = nullptr;
+    if (!UIGridPathfinding::ParsePathOptions(diagonal_cost, heuristic_obj, heuristic_weight,
+                                             &heuristic_func)) {
         return NULL;
     }
 
-    // Parse end tuple
-    int end_x, end_z;
-    if (!PyArg_ParseTuple(end_obj, "ii", &end_x, &end_z)) {
-        PyErr_SetString(PyExc_TypeError, "end must be a tuple of (x, z) integers");
+    int x1, z1, x2, z2;
+    if (!extractNavCell(vp.get(), start_obj, &x1, &z1, "start")) return NULL;
+    if (!extractNavCell(vp.get(), end_obj, &x2, &z2, "end")) return NULL;
+
+    if (!vp->isValidCell(x1, z1) || !vp->isValidCell(x2, z2)) {
+        PyErr_SetString(PyExc_ValueError, "Position out of grid bounds");
         return NULL;
     }
 
-    // Find path
-    std::vector<std::pair<int, int>> path = self->data->findPath(start_x, start_z, end_x, end_z);
-
-    // Convert to Python list
-    PyObject* result = PyList_New(path.size());
-    if (!result) {
-        return NULL;
-    }
-
-    for (size_t i = 0; i < path.size(); i++) {
-        PyObject* tuple = Py_BuildValue("(ii)", path[i].first, path[i].second);
-        if (!tuple) {
-            Py_DECREF(result);
-            return NULL;
-        }
-        PyList_SET_ITEM(result, i, tuple);
-    }
-
-    return result;
+    return UIGridPathfinding::ComputeAStarPath(vp->newCostPath(static_cast<float>(diagonal_cost)),
+                                               x1, z1, x2, z2, heuristic_func, heuristic_weight);
 }
 
+// #659: GridData.get_dijkstra_map, on the nav grid's step costs (#636). Not cached (2D
+// caches single-root maps), and no collide= (see find_path).
+static PyObject* Viewport3D_get_dijkstra_map(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"root", "diagonal_cost", "roots", "radius", "heuristic", NULL};
+    PyObject* root_obj = NULL;
+    PyObject* roots_obj = NULL;
+    double diagonal_cost = 1.41;
+    PyObject* radius_obj = NULL;
+    PyObject* heuristic_obj = NULL;  // NULL = not passed (OCTILE); Py_None = no estimate
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OdOOO", const_cast<char**>(kwlist),
+                                     &root_obj, &diagonal_cost, &roots_obj,
+                                     &radius_obj, &heuristic_obj)) {
+        return NULL;
+    }
+
+    // #558: hold the viewport for the whole call; its size is read once.
+    std::shared_ptr<Viewport3D> vp = self->data;
+    Viewport3D* raw = vp.get();
+    UIGridPathfinding::DijkstraRequest req;
+    UIGridPathfinding::PositionExtractor extract = [raw](PyObject* obj, int* x, int* z, const char* name) {
+        return extractNavCell(raw, obj, x, z, name);
+    };
+    if (!UIGridPathfinding::ParseDijkstraRequest(root_obj, roots_obj, diagonal_cost, radius_obj,
+                                                 heuristic_obj, vp->getGridWidth(),
+                                                 vp->getGridDepth(), extract, &req)) {
+        return NULL;
+    }
+    // The conversions ran user code: the grid may have been resized under the roots.
+    for (const auto& r : req.roots) {
+        if (!vp->isValidCell(r.x, r.y)) {
+            PyErr_SetString(PyExc_ValueError, "Root position out of grid bounds");
+            return NULL;
+        }
+    }
+
+    auto dijkstra = std::make_shared<DijkstraMap>(std::static_pointer_cast<const NavSource>(vp),
+                                                  req.roots, diagonal_cost, req.radius,
+                                                  req.heuristic, std::vector<sf::Vector2i>());
+    return DijkstraMap::pyobject_for(dijkstra);
+}
+
+// #659: GridData.compute_fov, cell (x, z) for (x, y).
 static PyObject* Viewport3D_compute_fov(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"origin", "radius", NULL};
-    PyObject* origin_obj = nullptr;
-    int radius = 10;
+    static const char* kwlist[] = {"pos", "radius", "light_walls", "algorithm", NULL};
+    PyObject* pos_obj = NULL;
+    int radius = 0;
+    int light_walls = 1;
+    PyObject* algorithm_obj = NULL;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|i", const_cast<char**>(kwlist),
-                                      &origin_obj, &radius)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|ipO", const_cast<char**>(kwlist),
+                                     &pos_obj, &radius, &light_walls, &algorithm_obj)) {
         return NULL;
     }
 
-    // Parse origin tuple
-    int origin_x, origin_z;
-    if (!PyArg_ParseTuple(origin_obj, "ii", &origin_x, &origin_z)) {
-        PyErr_SetString(PyExc_TypeError, "origin must be a tuple of (x, z) integers");
+    int x, z;
+    if (!PyPosition_FromObjectInt(pos_obj, &x, &z)) {
         return NULL;
     }
 
-    // Compute FOV
-    std::vector<std::pair<int, int>> visible = self->data->computeFOV(origin_x, origin_z, radius);
-
-    // Convert to Python list
-    PyObject* result = PyList_New(visible.size());
-    if (!result) {
-        return NULL;
-    }
-
-    for (size_t i = 0; i < visible.size(); i++) {
-        PyObject* tuple = Py_BuildValue("(ii)", visible[i].first, visible[i].second);
-        if (!tuple) {
-            Py_DECREF(result);
+    TCOD_fov_algorithm_t algorithm = FOV_BASIC;
+    if (algorithm_obj != NULL) {
+        if (!PyFOV::from_arg(algorithm_obj, &algorithm)) {
             return NULL;
         }
-        PyList_SET_ITEM(result, i, tuple);
     }
 
-    return result;
+    self->data->computeFOV(x, z, radius, light_walls, algorithm);
+    Py_RETURN_NONE;
 }
 
-static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) {
+// #659: GridData.is_in_fov: is_in_fov(x, z), is_in_fov((x, z)), is_in_fov(pos=(x, z)).
+static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     int x, z;
-
-    if (!PyArg_ParseTuple(args, "ii", &x, &z)) {
+    if (!PyPosition_ParseInt(args, kwds, &x, &z, "z")) {
         return NULL;
     }
-
     return PyBool_FromLong(self->data->isInFOV(x, z));
 }
 
@@ -2834,29 +2875,52 @@ PyMethodDef Viewport3D_methods[] = {
      "    max_slope: Maximum height difference before marking unwalkable\n"
      "    cost_multiplier: Cost increase per unit slope"},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
-     "find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]\n\n"
-     "Find A* path between two points.\n\n"
-     "Args:\n"
-     "    start: Starting point as (x, z) tuple\n"
-     "    end: End point as (x, z) tuple\n\n"
-     "Returns:\n"
-     "    List of (x, z) tuples forming the path, or empty list if no path"},
+     MCRF_METHOD(Viewport3D, find_path,
+         MCRF_SIG("(start, end, diagonal_cost: float = 1.41, heuristic = None, weight: float = 1.0)", "AStarPath | None"),
+         MCRF_DESC("Compute A* path between two points. The returned AStarPath can be iterated or walked step-by-step. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
+         MCRF_ARGS_START
+         MCRF_ARG("start", "Starting position as Vector, Entity3D, or (x, z) tuple")
+         MCRF_ARG("end", "Target position as Vector, Entity3D, or (x, z) tuple")
+         MCRF_ARG("diagonal_cost", "Cost of diagonal movement (default: 1.41)")
+         MCRF_ARG("heuristic", "Heuristic enum member, string name, or int (EUCLIDEAN=0, MANHATTAN=1, CHEBYSHEV=2). None uses default (Euclidean).")
+         MCRF_ARG("weight", "Heuristic weight multiplier. Values > 1.0 trade optimality for speed (weighted A*).")
+         MCRF_RETURNS("AStarPath object if path exists, None otherwise")
+         MCRF_NOTE("Unwalkable cells and cells with cost 0 are impassable. Grid.find_path's collide= is absent: it names an entity label, and Entity3D has none.")
+     )},
+    {"get_dijkstra_map", (PyCFunction)mcrf::Viewport3D_get_dijkstra_map, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, get_dijkstra_map,
+         MCRF_SIG("(root=None, diagonal_cost: float = 1.41, roots=None, radius: int = None, heuristic: Heuristic = Heuristic.OCTILE)", "DijkstraMap"),
+         MCRF_DESC("Create a Dijkstra distance map for a root position. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
+         MCRF_ARGS_START
+         MCRF_ARG("root", "Root position as Vector, Entity3D, or (x, z) tuple.")
+         MCRF_ARG("diagonal_cost", "Cost of diagonal movement (default: 1.41)")
+         MCRF_ARG("roots", "Sequence of root positions or a DiscreteMap mask for multi-source Dijkstra. Pass 'roots' instead of 'root' for multi-source maps.")
+         MCRF_ARG("radius", "The field covers the roots' bounding box grown by radius, clipped to the grid; distances up to radius are exact. Default (None): the whole grid, up to 511 -- a field of at most 1023 x 1023 cells, 4 bytes each.")
+         MCRF_ARG("heuristic", "Estimate for positions beyond the exact field, including off the grid (default Heuristic.OCTILE, which uses diagonal_cost). None: such queries raise IndexError.")
+         MCRF_RETURNS("DijkstraMap object for querying distances and paths")
+         MCRF_NOTE("The returned map is a snapshot: it does not change when the grid does. Call get_dijkstra_map() again to follow edits. Unlike Grid's, the map is not cached, and there is no collide= (Entity3D has no labels).")
+     )},
     {"compute_fov", (PyCFunction)mcrf::Viewport3D_compute_fov, METH_VARARGS | METH_KEYWORDS,
-     "compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]\n\n"
-     "Compute field of view from a position.\n\n"
-     "Args:\n"
-     "    origin: Origin point as (x, z) tuple\n"
-     "    radius: FOV radius\n\n"
-     "Returns:\n"
-     "    List of visible (x, z) positions"},
-    {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS,
-     "is_in_fov(x: int, z: int, /) -> bool\n\n"
-     "Check if a cell is in the current FOV (after compute_fov).\n\n"
-     "Args:\n"
-     "    x: X coordinate\n"
-     "    z: Z coordinate\n\n"
-     "Returns:\n"
-     "    True if the cell is visible"},
+     MCRF_METHOD(Viewport3D, compute_fov,
+         MCRF_SIG("(pos, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC)", "None"),
+         MCRF_DESC("Compute field of view from a position. Updates the internal FOV state; use is_in_fov() to query visibility."),
+         MCRF_ARGS_START
+         MCRF_ARG("pos", "Cell as (x, z) tuple, list, or Vector (fractions are floored)")
+         MCRF_ARG("radius", "Maximum view distance (0 = unlimited)")
+         MCRF_ARG("light_walls", "Whether walls are lit when visible")
+         MCRF_ARG("algorithm", "FOV algorithm to use (FOV.BASIC, FOV.DIAMOND, FOV.SHADOW, FOV.PERMISSIVE_0-8)")
+         MCRF_RETURNS("None")
+     )},
+    {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, is_in_fov,
+         MCRF_SIG("(x: int, z: int)", "bool"),
+         MCRF_DESC("Check if a cell is in the field of view. Must call compute_fov() first to calculate visibility."),
+         MCRF_ARGS_START
+         MCRF_ARG("x", "Column index (0-based)")
+         MCRF_ARG("z", "Row index (0-based)")
+         MCRF_RETURNS("True if the cell is visible, False otherwise")
+         MCRF_NOTE("Also accepts a single positional tuple/list/Vector: is_in_fov((x, z)) or is_in_fov(vec), or keyword form: is_in_fov(pos=(x, z)).")
+     )},
 
     // Mesh instance methods (Milestone 6)
     {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
@@ -2961,10 +3025,14 @@ PyMethodDef Viewport3D_methods[] = {
      "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
      "Scans each column of the voxel grid and updates corresponding\n"
-     "navigation cells with walkability, transparency, height, and cost.\n\n"
+     "navigation cells with walkability, transparency, height, and cost\n"
+     "(the floor material's path_cost; 0 is impassable). A cell is opaque only\n"
+     "if an opaque voxel sits at eye level: headroom voxels above the lowest\n"
+     "floor among it and its 8 neighbours (see VoxelGrid.project_column).\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid to project\n"
-     "    headroom: Required air voxels above floor for walkability (default: 2)"},
+     "    headroom: Required air voxels above floor for walkability, and the\n"
+     "        eye height for transparency (default: 2)"},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
      "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"

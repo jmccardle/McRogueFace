@@ -363,11 +363,13 @@ public:
     // Parse integer position from method arguments
     // Supports: func(x, y) or func((x, y)) or func(Vector) or func(iterable)
     // Sets Python error and returns false on failure
-    static bool ParseInt(PyObject* args, PyObject* kwds, int* out_x, int* out_y) {
+    // y_name: the second coordinate's keyword ("z" for a 3D nav cell, #659).
+    static bool ParseInt(PyObject* args, PyObject* kwds, int* out_x, int* out_y,
+                         const char* y_name = "y") {
         // First try keyword arguments
         if (kwds) {
             PyObject* x_obj = PyDict_GetItemString(kwds, "x");
-            PyObject* y_obj = PyDict_GetItemString(kwds, "y");
+            PyObject* y_obj = PyDict_GetItemString(kwds, y_name);
             PyObject* pos_obj = PyDict_GetItemString(kwds, "pos");
 
             if (x_obj && y_obj) {
@@ -419,8 +421,9 @@ public:
 
 // Parse integer position from method args - simplest API
 // Usage: if (!PyPosition_ParseInt(args, kwds, &x, &y)) return NULL;
-inline bool PyPosition_ParseInt(PyObject* args, PyObject* kwds, int* x, int* y) {
-    return PyPositionHelper::ParseInt(args, kwds, x, y);
+inline bool PyPosition_ParseInt(PyObject* args, PyObject* kwds, int* x, int* y,
+                                const char* y_name = "y") {
+    return PyPositionHelper::ParseInt(args, kwds, x, y, y_name);
 }
 
 // Parse float position from method args

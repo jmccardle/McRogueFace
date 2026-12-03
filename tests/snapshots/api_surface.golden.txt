@@ -1053,8 +1053,9 @@ submodule automation
   meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation
   meth at :: at(x: int, z: int) -> dict[str, bool]
   meth clear_path :: clear_path() -> None
-  meth follow_path :: follow_path(path: list[tuple[int, int]], /) -> None
-  meth path_to :: path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]
+  meth find_path :: find_path(target, diagonal_cost: float = 1.41) -> AStarPath | None
+  meth follow_path :: follow_path(path: list[tuple[int, int]] | AStarPath, /) -> None
+  meth path_to :: path_to(x: int, z: int) -> list
   meth teleport :: teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None
   meth to_world :: to_world(point: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[float, float, float]
   meth update_visibility :: update_visibility() -> None
@@ -1230,12 +1231,13 @@ submodule automation
   meth clear_billboards :: clear_billboards() -> None
   meth clear_meshes :: clear_meshes(layer_name: str, /) -> None
   meth clear_voxel_nav_region :: clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None
-  meth compute_fov :: compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]
-  meth find_path :: find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]
+  meth compute_fov :: compute_fov(pos, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC) -> None
+  meth find_path :: find_path(start, end, diagonal_cost: float = 1.41, heuristic = None, weight: float = 1.0) -> AStarPath | None
   meth follow :: follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None
   meth get_billboard :: get_billboard(index: int, /) -> Billboard
+  meth get_dijkstra_map :: get_dijkstra_map(root=None, diagonal_cost: float = 1.41, roots=None, radius: int = None, heuristic: Heuristic = Heuristic.OCTILE) -> DijkstraMap
   meth get_layer :: get_layer(name: str, /) -> dict[str, str | int] | None
-  meth is_in_fov :: is_in_fov(x: int, z: int, /) -> bool
+  meth is_in_fov :: is_in_fov(x: int, z: int) -> bool
   meth layer_count :: layer_count() -> int
   meth move :: move(dx, dy) or (delta) -> None
   meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None

@@ -111,7 +111,8 @@ def test_pathfinding(viewport, entity):
 
     # Test find_path on viewport
     vp_path = viewport.find_path((8, 8), (12, 12))
-    assert isinstance(vp_path, list), "viewport.find_path should return list"
+    assert type(vp_path).__name__ == "AStarPath", "viewport.find_path should return AStarPath"
+    assert [(int(v.x), int(v.y)) for v in vp_path][-1] == (12, 12)
 
     print("[PASS] test_pathfinding")
     return path
@@ -135,14 +136,13 @@ def test_entity_movement(entity, path):
 
 def test_fov_computation(viewport):
     """Test field of view computation"""
-    visible = viewport.compute_fov((8, 8), radius=5)
-
-    assert isinstance(visible, list), "compute_fov should return list"
+    assert viewport.compute_fov((8, 8), radius=5) is None, "compute_fov returns None (read with is_in_fov)"
+    w, d = viewport.grid_size
+    visible = [(x, z) for z in range(int(d)) for x in range(int(w)) if viewport.is_in_fov(x, z)]
     assert len(visible) > 0, "FOV should see some cells"
 
     # Origin should be visible
-    origin_visible = (8, 8) in [(c[0], c[1]) for c in visible]
-    assert origin_visible, "Origin should be in FOV"
+    assert (8, 8) in visible, "Origin should be in FOV"
 
     # Test is_in_fov
     assert viewport.is_in_fov(8, 8) == True, "Origin should be in FOV"
