@@ -40,7 +40,10 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # tests/junit_report.py
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BUILD_DIR = REPO_ROOT / "build-playground"
@@ -595,6 +598,10 @@ def wait_runtime_ready(page, timeout_ms):
         "() => Module.ccall('get_python_state', 'string', [], []) === 'OK'", timeout=timeout_ms)
 
 
+# JUnit cases of this run (--junit): (classname, name, seconds, status, detail)
+JUNIT_CASES = []
+
+
 def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=None) -> int:
     try:
         from playwright.sync_api import sync_playwright
@@ -624,6 +631,7 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
             wait_runtime_ready(page, timeout_ms)
         except Exception as e:
             print(f"[wasm-test] FATAL: runtime never became ready: {e}", file=sys.stderr)
+            JUNIT_CASES.append(("wasm", "runtime_ready", 0.0, "error", str(e)))
             if console_errors:
                 print("  console errors:", file=sys.stderr)
                 for c in console_errors:
@@ -639,10 +647,13 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         passed = failed = 0
         tests = TESTS + ([("version", t_version(expect_version))] if expect_version else [])
         for name, fn in tests:
+            t0 = time.time()
             try:
                 ok, detail = fn(page)
             except Exception as e:  # a thrown test is a failure, not a crash
                 ok, detail = False, f"raised {type(e).__name__}: {e}"
+            JUNIT_CASES.append(("wasm", name, time.time() - t0, "pass" if ok else "fail",
+                                "" if ok else str(detail)))
             mark = "PASS" if ok else "FAIL"
             if ok:
                 passed += 1
@@ -662,6 +673,13 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         for c in page_errors:
             print(f"    {c}", file=sys.stderr)
         failed += 1
+        JUNIT_CASES.append(("wasm", "page_errors", 0.0, "fail", "\n".join(page_errors)))
+
+    # A failing run is diagnosed from the CI log alone: show what the page said to the console.
+    if failed and console_errors:
+        print(f"\n[wasm-test] {len(console_errors)} console error(s) during the run:", file=sys.stderr)
+        for c in console_errors[:40]:
+            print(f"    {c[:300]}", file=sys.stderr)
 
     print(f"\n[wasm-test] {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
@@ -678,11 +696,19 @@ def main() -> int:
     ap.add_argument("--headed", action="store_true", help="show the browser window")
     ap.add_argument("--timeout", type=int, default=60000, help="runtime-ready timeout in ms")
     ap.add_argument("-v", "--verbose", action="store_true", help="print detail for passing tests")
+    ap.add_argument("--junit", metavar="PATH", default=None,
+                    help="also write the results as JUnit XML to PATH")
     ap.add_argument("--expect-version", help="also require mcrfpy.__version__ to equal this")
     args = ap.parse_args()
 
+    def finish(rc):
+        if args.junit:
+            from junit_report import write_junit
+            write_junit(args.junit, f"wasm:{args.build_dir.name}", JUNIT_CASES)
+        return rc
+
     if args.url:
-        return run(args.url, args.headed, args.timeout, args.verbose, args.expect_version)
+        return finish(run(args.url, args.headed, args.timeout, args.verbose, args.expect_version))
 
     build_dir = args.build_dir
     # A packaged web build's entry point is index.html (#474); a build tree's is
@@ -698,7 +724,7 @@ def main() -> int:
     port = args.port or _free_port()
     with _Server(build_dir, port):
         url = f"http://127.0.0.1:{port}/{entry.name}"
-        return run(url, args.headed, args.timeout, args.verbose, args.expect_version)
+        return finish(run(url, args.headed, args.timeout, args.verbose, args.expect_version))
 
 
 if __name__ == "__main__":

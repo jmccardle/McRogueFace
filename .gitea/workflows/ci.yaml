@@ -34,6 +34,10 @@ env:
     curl xz-utils ca-certificates zstd ccache
   # The web job's toolchain: the emsdk tools/release.sh built 0.3.6's WASM package with.
   EMSDK_VERSION: "5.0.0"
+  # The playground image (publish job) is built with the runner image's crane (no docker daemon).
+  FORGE_URL: "https://forge.goblincorps.com"
+  # ffwf-iac, not john: the platform bot can read this private org's packages, not the user's.
+  FORGE_OWNER: "ffwf-iac"
   WEB_APT_PACKAGES: >-
     build-essential cmake git python3 python3-venv pkg-config
     autoconf automake libtool curl xz-utils ca-certificates zstd ccache
@@ -43,16 +47,14 @@ jobs:
   # headless Chromium by tests/wasm/ -- the check for the SDL2/Emscripten backend,
   # which the native jobs never compile. No native engine build: the web
   # build cross-compiles its own CPython (tools/build_deps_wasm.sh).
-  # Runs on master and on pull requests only (John, 2026-11-18, when a run took about
-  # 7 min; about 2.5 min warm since ccache and the runner image), on runners several
-  # branches share. A feature branch that touches the web build can be checked locally
-  # (tools/build_deps_wasm.sh; make wasm-game playground test-wasm) or through a PR.
+  # Runs on every push and pull request: the playground built here is what the publish job
+  # ships as a container for each branch (John, 2026-12-03; it was master + PRs only, from
+  # 2026-11-18, when a run took about 7 min; about 2.5 min warm since ccache and the runner image).
   web:
     runs-on: ffwf-k8s
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -155,7 +157,9 @@ jobs:
       - name: Build (web game + playground)
         run: |
           source "$HOME/emsdk/emsdk_env.sh"
-          make wasm-game
+          # The shell and engine are what this build tests; the full game's scripts need the
+          # untracked asset pack (kenney_TD_MR_IP.png...), absent on a fresh clone.
+          make wasm-game WASM_GAME_SCRIPTS=src/scripts_playground
           make playground
 
       - name: ccache statistics
@@ -181,7 +185,27 @@ jobs:
           fi
 
       - name: Test (headless Chromium)
-        run: make test-wasm
+        run: make test-wasm JUNIT_DIR=junit
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: junit-web
+          path: junit/
+          if-no-files-found: ignore
+
+      # The web build the image is made from (the publish job, once every job has passed).
+      - name: Upload the playground build
+        uses: actions/upload-artifact@v3
+        with:
+          name: playground-web
+          path: |
+            build-playground/mcrogueface.html
+            build-playground/mcrogueface.js
+            build-playground/mcrogueface.wasm
+            build-playground/mcrogueface.data
+          if-no-files-found: error
   # Source-only gates: no dependency build, runs in seconds.
   lint:
     runs-on: ffwf-k8s
@@ -189,11 +213,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # tools/ci_junit.py runs each gate and records it as one JUnit case.
       - name: Binding lint (#430) and its self-test
-        run: make lint-bindings
+        run: python3 tools/ci_junit.py junit/lint-bindings.xml lint bindings -- make lint-bindings
 
       - name: Frozen docstring gate
-        run: ./tools/check_frozen_docstrings.sh
+        run: python3 tools/ci_junit.py junit/lint-docstrings.xml lint frozen-docstrings -- ./tools/check_frozen_docstrings.sh
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: junit-lint
+          path: junit/
+          if-no-files-found: ignore
 
   build-and-test:
     runs-on: ffwf-k8s
@@ -295,7 +328,15 @@ jobs:
       # Up to 6 jobs share midlife's 12 cores, so a suite can get a third of its usual
       # CPU: double the per-test hang limits (the timeouts guard hangs, not speed).
       - name: Run tests (Release)
-        run: cd tests && MCRF_TIMEOUT_MULTIPLIER=2 python3 run_tests.py -v -j 8
+        run: cd tests && MCRF_TIMEOUT_MULTIPLIER=2 python3 run_tests.py -v -j 8 --junit "$GITHUB_WORKSPACE/junit/build-and-test.xml"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: junit-build-and-test
+          path: junit/
+          if-no-files-found: ignore
 
       - name: Test run left the tree clean
         run: |
@@ -403,7 +444,15 @@ jobs:
         run: LD_LIBRARY_PATH=$PWD/__lib_debug  xvfb-run -a -s "-noreset" ./build-debug/mcrogueface --headless --exec tools/generate_stubs_v2.py
 
       - name: Test (debug Python)
-        run: make debug-test TEST_JOBS=8
+        run: make debug-test TEST_JOBS=8 JUNIT_DIR=junit
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: junit-debug-test
+          path: junit/
+          if-no-files-found: ignore
 
   asan-test:
     runs-on: ffwf-k8s
@@ -600,3 +649,111 @@ jobs:
       - name: Test (Valgrind memcheck)
         run: make valgrind-test TEST_JOBS=8
         timeout-minutes: 30
+
+  # After every gating job has finished (pass or fail): publish that commit's results to the
+  # forge's package store, then -- only if all of them passed -- push the playground image.
+  # Order matters: the platform follows the moving tag :<branch-slug> and imports results by
+  # the image's org.opencontainers.image.revision label, so
+  #   1. :<sha> is pushed (nothing follows it), 2. the results are uploaded, 3. :<slug> moves.
+  # Pushes only: a pull request's sha is a merge commit nobody deploys.
+  # Needs the repo secret REGISTRY_TOKEN (package write in the ffwf-iac org; John's token).
+  publish:
+    runs-on: ffwf-k8s
+    needs: [web, lint, build-and-test, debug-test]
+    if: always() && github.event_name == 'push'
+    env:
+      REGISTRY_USER: ${{ github.repository_owner }}
+      REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Forgejo's artifact server speaks the v3 protocol only (v4 fails with
+      # GHESNotSupportedError). With no name, v3 downloads every artifact of the run into
+      # artifacts/<artifact name>/: junit-<job>/*.xml and playground-web/.
+      - name: Download the run's artifacts
+        uses: actions/download-artifact@v3
+        with:
+          path: artifacts
+
+      - name: Per-job reports and summary.json
+        shell: bash
+        run: |
+          mkdir -p results
+          for job in web lint build-and-test debug-test; do
+            files=$(ls artifacts/junit-$job/*.xml 2>/dev/null || true)
+            [ -n "$files" ] && python3 tools/ci_junit_merge.py "results/$job.xml" $files
+          done
+          python3 - <<'PY'
+          import json, os
+          needs = json.loads(os.environ["NEEDS"])
+          summary = {
+              "commit": os.environ["GITHUB_SHA"],
+              "branch": os.environ["GITHUB_REF_NAME"],
+              "run_url": f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
+              # exit code per job: 0 = success
+              "jobs": {name: 0 if job["result"] == "success" else 1 for name, job in needs.items()},
+          }
+          json.dump(summary, open("results/summary.json", "w"), indent=2)
+          print(json.dumps(summary, indent=2))
+          PY
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+
+      - name: All gates passed?
+        id: gates
+        shell: bash
+        run: |
+          if [ "${{ needs.web.result }}${{ needs.lint.result }}${{ needs.build-and-test.result }}${{ needs.debug-test.result }}" = "successsuccesssuccesssuccess" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::a gate failed: no image is pushed for $GITHUB_SHA"
+          fi
+
+      - name: crane present in the runner image?
+        if: steps.gates.outputs.ok == 'true'
+        run: crane version
+
+      - name: Push the playground image (:<sha>)
+        if: steps.gates.outputs.ok == 'true'
+        shell: bash
+        run: |
+          [ -n "$REGISTRY_TOKEN" ] || { echo "::error::repo secret REGISTRY_TOKEN is not set"; exit 1; }
+          tools/ci_image.sh build artifacts/playground-web "$GITHUB_SHA"
+
+      # Generic package mcrogueface-ci, version <full sha>, one file per job. summary.json goes
+      # LAST, so a reader that sees it sees every report. A re-run replaces files (DELETE first:
+      # the registry answers 409 to an existing one).
+      - name: Publish test results (generic package mcrogueface-ci/<sha>)
+        if: env.REGISTRY_TOKEN != ''
+        shell: bash
+        run: |
+          base="$FORGE_URL/api/packages/$FORGE_OWNER/generic/mcrogueface-ci/$GITHUB_SHA"
+          # -T, not --data-binary: that sends Content-Type: application/x-www-form-urlencoded,
+          # and Forgejo then tries to parse the body as multipart and answers 500.
+          # Reports the file, size, HTTP status and the registry's own words on a failure:
+          # curl -f alone only says "error: 500".
+          put() {
+            name=$(basename "$1")
+            curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$name" -o /dev/null || true
+            code=$(curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -T "$1" \
+                   -o resp.txt -w '%{http_code}' "$base/$name") || code=curl-failed
+            if [ "$code" != 201 ] && [ "$code" != 200 ]; then
+              echo "::error::PUT $name ($(wc -c < "$1") bytes) -> HTTP $code: $(head -c 500 resp.txt)"
+              return 1
+            fi
+            echo "published $name ($(wc -c < "$1") bytes)"
+          }
+          for f in results/*.xml; do [ -e "$f" ] && put "$f"; done
+          put results/summary.json
+
+      # <branch-slug>: lowercase, runs of anything but [a-z0-9] become "-", ends stripped, at
+      # most 63 characters, a trailing "-" stripped again; "x" if nothing is left. Same rule
+      # as the platform's, so the branch name maps to the same host everywhere.
+      - name: Move the branch tag (:<branch-slug>)
+        if: steps.gates.outputs.ok == 'true'
+        shell: bash
+        run: |
+          slug=$(printf '%s' "$GITHUB_REF_NAME" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-63 | sed -E 's/-+$//')
+          slug=${slug:-x}
+          tools/ci_image.sh tag "$GITHUB_SHA" "$slug"
