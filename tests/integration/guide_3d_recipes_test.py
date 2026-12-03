@@ -218,8 +218,15 @@ check(path[-1] == (9, 6) and not blocked & set(path), "path_to goes around the w
 check(hero.pos == path[0] and hero.is_moving, "follow_path: pos is the first step at once, is_moving")
 wx, wy, wz = hero.world_pos
 check((wx, wz) == (2.5, 6.5) and wy == 0.5, f"world_pos is the cell's middle, height + 0.5, got {hero.world_pos}")
-mcrfpy.step(1.0)
-check(hero.world_pos == (wx, wy, wz), "mcrfpy.step() does not advance the walk")
+automation.screenshot(os.path.join(TMP, "walk.png"))
+check(hero.world_pos == (wx, wy, wz), "a screenshot does not advance the walk")
+check(abs(hero.move_speed - 0.2) < 1e-6, f"move_speed: 0.2 s per cell by default, got {hero.move_speed}")
+dx, dz = path[0][0] - 2, path[0][1] - 6
+mcrfpy.step(0.1)                           # half of the first step
+check(abs(hero.world_pos[0] - (wx + 0.5 * dx)) < 1e-4 and abs(hero.world_pos[2] - (wz + 0.5 * dz)) < 1e-4,
+      f"mcrfpy.step(0.1) walks half a cell, got {hero.world_pos}")
+mcrfpy.step(0.2 * len(path))
+check(hero.pos == (9, 6) and not hero.is_moving, f"the walk ends at (9, 6) after len(path) * move_speed s, got {hero.pos}")
 check(drone.pos == (0, 0) and drone.world_x == 9.5, "free positioning: world_x set, pos (the cell) unchanged")
 
 # click-to-walk: find a window pixel whose ray hits the ground in cell (9, 3), click it
@@ -237,15 +244,26 @@ check(hit_px is not None, "a pixel of the viewport looks at cell (9, 3)")
 hero.teleport(2, 2)
 automation.click(hit_px)
 mcrfpy.step(0.016)
-expected = evp.find_path((2, 2), target)
+expected = [(int(v.x), int(v.y)) for v in evp.find_path((2, 2), target)]  # AStarPath (#659)
 check(hero.is_moving and hero.pos == expected[0], f"click: the hero sets off along the path to {target}")
-# Walk it out. Only draws advance the walk: each screenshot is one draw (13 draws per cell
-# at the 0.016 s a slow draw counts for; more if the machine is fast).
-for _ in range(14 * (len(expected) + 1)):
-    automation.screenshot(os.path.join(TMP, "walk.png"))
-    if not hero.is_moving:
+# A second click before it arrives replaces the route (#635): the hero turns toward the new
+# cell from the end of the step it is on.
+mid = hero.pos
+target2 = (9, 2)
+hit2 = None
+for sy in range(0, 480, 4):
+    for sx in range(0, 640, 4):
+        h = evp.screen_to_world(float(sx), float(sy))
+        if h and int(h[0] // 1) == target2[0] and int(h[2] // 1) == target2[1]:
+            hit2 = (int(evp.x) + sx, int(evp.y) + sy)
+            break
+    if hit2:
         break
-check(hero.pos == target and not hero.is_moving, f"click: the hero arrives at {target}, got {hero.pos}")
+check(hit2 is not None, "a pixel of the viewport looks at cell (9, 2)")
+automation.click(hit2)
+expected2 = evp.find_path(mid, target2)
+mcrfpy.step(0.2 * (len(expected2) + 2))
+check(hero.pos == target2 and not hero.is_moving, f"click again: the hero goes to {target2} instead, got {hero.pos}")
 
 # --- section 10: lighting --------------------------------------------------------------------
 print("section 10: lighting")

@@ -1,7 +1,5 @@
 # mcrf: objects=[Billboard,Model3D,Scene,Texture,Viewport3D] verified=0.4.1-dev status=ok
 # Billboards - sprites from a sheet standing in a 3D scene
-import math
-
 import mcrfpy
 
 scene = mcrfpy.Scene("demo")
@@ -28,11 +26,11 @@ vp.add_billboard(knight)
 torch = mcrfpy.Billboard(texture=sheet, sprite_index=88, pos=(4.0, 0.5, 5.0), facing="camera")
 vp.add_billboard(torch)
 
-# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in radians. Its front faces
+# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in degrees. Its front faces
 # +Z at theta 0, and it is one-sided: from behind it is not drawn.
 sign = mcrfpy.Billboard(texture=sheet, sprite_index=82, pos=(5.0, 0.5, 2.5),
                         facing="fixed")
-sign.theta = math.radians(225)           # face back toward -X, -Z (the camera)
+sign.theta = 225                         # face back toward -X, -Z (the camera)
 vp.add_billboard(sign)
 
 # opacity fades the sprite over what is behind it.

@@ -477,7 +477,9 @@ int UICollection::ass_subscript(PyUICollectionObject* self, PyObject* key, PyObj
                 // parent that no longer contains it
                 for (auto& d : removed) unlink_child(d);
             } else {
-                // Contiguous slice - can delete in one go
+                // Contiguous slice - can delete in one go. An empty slice written backwards
+                // (del c[3:1]) keeps start > stop: a reversed range to erase is UB (#667)
+                if (stop < start) stop = start;
                 std::vector<std::shared_ptr<UIDrawable>> removed(self->data->begin() + start,
                                                                   self->data->begin() + stop);
                 self->data->erase(self->data->begin() + start, self->data->begin() + stop);
@@ -572,7 +574,8 @@ int UICollection::ass_subscript(PyUICollectionObject* self, PyObject* key, PyObj
                 for (Py_ssize_t k = 0; k < start; k++)
                     if (!incoming(previous[k])) result.push_back(previous[k]);
                 result.insert(result.end(), new_items.begin(), new_items.end());
-                for (Py_ssize_t k = stop; k < static_cast<Py_ssize_t>(previous.size()); k++)
+                // A reversed slice (stop < start) is empty at `start`: the tail begins there (#667).
+                for (Py_ssize_t k = std::max(start, stop); k < static_cast<Py_ssize_t>(previous.size()); k++)
                     if (!incoming(previous[k])) result.push_back(previous[k]);
             } else {
                 std::vector<std::shared_ptr<UIDrawable>> slots = previous;

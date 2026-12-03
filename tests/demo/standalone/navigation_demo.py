@@ -198,14 +198,16 @@ def update_fov_visualization():
 def update_path():
     """Recompute path between start and end"""
     global current_path
-    current_path = viewport.find_path(tuple(path_start), tuple(path_end))
+    astar = viewport.find_path(tuple(path_start), tuple(path_end))  # AStarPath, or None
+    current_path = [(int(v.x), int(v.y)) for v in astar] if astar else []
     print(f"Path: {len(current_path)} steps")
     update_path_visualization()
 
 def update_fov():
     """Recompute FOV from start position"""
     global fov_visible
-    fov_visible = viewport.compute_fov(tuple(path_start), radius=8)
+    viewport.compute_fov(tuple(path_start), radius=8)
+    fov_visible = [(x, z) for z in range(GRID_H) for x in range(GRID_W) if viewport.is_in_fov(x, z)]
     print(f"FOV: {len(fov_visible)} cells visible")
     update_fov_visualization()
 

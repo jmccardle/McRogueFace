@@ -6,6 +6,7 @@
 #include "PyWrap.h"
 #include "../McRFPy_API.h"
 #include "../PyColor.h"
+#include "UIGridPathfinding.h"
 #include <sstream>
 
 // =============================================================================
@@ -403,12 +404,14 @@ PyObject* PyVoxelGrid::add_material(PyVoxelGridObject* self, PyObject* args, PyO
     PyObject* color_obj = nullptr;
     int sprite_index = -1;
     int transparent = 0;  // Python bool maps to int
-    float path_cost = 1.0f;
+    double path_cost = 1.0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|Oipf", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|Oipd", const_cast<char**>(kwlist),
                                       &name, &color_obj, &sprite_index, &transparent, &path_cost)) {
         return nullptr;
     }
+    // #636/#670: projected straight into nav cell costs
+    if (!UIGridPathfinding::ValidateNavCost(path_cost, "path_cost")) return nullptr;
 
     // Default color is white
     sf::Color color = sf::Color::White;
@@ -419,7 +422,8 @@ PyObject* PyVoxelGrid::add_material(PyVoxelGridObject* self, PyObject* args, PyO
     }
 
     try {
-        uint8_t id = self->data->addMaterial(name, color, sprite_index, transparent != 0, path_cost);
+        uint8_t id = self->data->addMaterial(name, color, sprite_index, transparent != 0,
+                                             static_cast<float>(path_cost));
         return PyLong_FromLong(id);
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
@@ -1185,7 +1189,9 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "add_material(name: str, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = Color(255, 255, 255), sprite_index: int = -1, transparent: bool = False, path_cost: float = 1.0) -> int\n\n"
      "Add a new material to the palette. Returns the material ID (1-indexed).\n\n"
      "Material 0 is always air (implicit, never stored in palette).\n"
-     "Maximum 255 materials can be added."},
+     "Maximum 255 materials can be added.\n"
+     "path_cost: the nav cost of a cell with this floor: 0 (impassable) or a finite number\n"
+     "in [0.01, 1e6], else ValueError."},
     {"get_material", (PyCFunction)get_material, METH_VARARGS,
      "get_material(id: int, /) -> dict[str, str | Color | int | bool | float]\n\n"
      "Get material properties by ID.\n\n"
@@ -1275,7 +1281,11 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    dict with keys:\n"
      "        height (float): World Y of floor surface\n"
      "        walkable (bool): True if floor found with adequate headroom\n"
-     "        transparent (bool): True if no opaque voxels in column\n"
+     "        transparent (bool): False only if an opaque voxel sits at eye level:\n"
+     "            headroom voxels above the column's own floor if it is walkable (a\n"
+     "            walkway or plateau is see-through), else above the lowest floor among\n"
+     "            it and its 8 neighbours (a pillar or wall blocks); or the grid's top\n"
+     "            layer if that is lower (a floor, a knee-high step or a ceiling does not block)\n"
      "        path_cost (float): Floor material's path cost"},
     {"save", (PyCFunction)PyVoxelGrid::save, METH_VARARGS,
      "save(path: str, /) -> bool\n\n"

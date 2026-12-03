@@ -70,12 +70,12 @@ def test_billboard_fixed_rotation():
     bb = mcrfpy.Billboard(facing="fixed")
 
     # Set theta (horizontal rotation)
-    bb.theta = 1.5708  # ~90 degrees
-    assert abs(bb.theta - 1.5708) < 0.001, f"Expected theta~=1.5708, got {bb.theta}"
+    bb.theta = 90.0  # degrees
+    assert abs(bb.theta - 90.0) < 0.001, f"Expected theta=90, got {bb.theta}"
 
     # Set phi (vertical tilt)
-    bb.phi = 0.7854  # ~45 degrees
-    assert abs(bb.phi - 0.7854) < 0.001, f"Expected phi~=0.7854, got {bb.phi}"
+    bb.phi = 45.0  # degrees
+    assert abs(bb.phi - 45.0) < 0.001, f"Expected phi=45, got {bb.phi}"
 
     print("[PASS] test_billboard_fixed_rotation")
 

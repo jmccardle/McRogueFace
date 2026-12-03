@@ -22,31 +22,9 @@
 #include "PyShader.h"  // #106: Shader support
 #include "PyUniformCollection.h"  // #106: Uniform collection support
 
-// Helper function to extract UIDrawable* from any Python UI object
-// Returns nullptr and sets Python error on failure
-static UIDrawable* extractDrawable(PyObject* self, PyObjectsEnum objtype) {
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            return ((PyUIFrameObject*)self)->data.get();
-        case PyObjectsEnum::UICAPTION:
-            return ((PyUICaptionObject*)self)->data.get();
-        case PyObjectsEnum::UISPRITE:
-            return ((PyUISpriteObject*)self)->data.get();
-        case PyObjectsEnum::UILINE:
-            return ((PyUILineObject*)self)->data.get();
-        case PyObjectsEnum::UICIRCLE:
-            return ((PyUICircleObject*)self)->data.get();
-        case PyObjectsEnum::UIARC:
-            return ((PyUIArcObject*)self)->data.get();
-        case PyObjectsEnum::UIGRIDVIEW:
-            return ((PyUIGridViewObject*)self)->data.get();
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
-            return nullptr;
-    }
-}
-
-// Helper to extract shared_ptr<UIDrawable> for ownership tracking
+// THE one list of drawable kinds that have a Python wrapper (every UIDrawable subclass in
+// PyObjectsEnum). Every shared getter/setter resolves `self` through here (#633): never
+// hand-copy this switch. Returns nullptr and sets TypeError on an unknown kind.
 static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjectsEnum objtype) {
     switch (objtype) {
         case PyObjectsEnum::UIFRAME:
@@ -61,11 +39,19 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyUICircleObject*)self)->data;
         case PyObjectsEnum::UIARC:
             return ((PyUIArcObject*)self)->data;
+        case PyObjectsEnum::UIVIEWPORT3D:
+            return ((PyViewport3DObject*)self)->data;
         case PyObjectsEnum::UIGRIDVIEW:
             return ((PyUIGridViewObject*)self)->data;
         default:
+            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
     }
+}
+
+// Raw pointer for the common case; `self` keeps the object alive for the call.
+static UIDrawable* extractDrawable(PyObject* self, PyObjectsEnum objtype) {
+    return extractDrawableShared(self, objtype).get();
 }
 
 UIDrawable::UIDrawable() : position(0.0f, 0.0f) { click_callable = NULL;  }
@@ -238,55 +224,12 @@ void UIDrawable::render()
 
 PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure)); // trust me bro, it's an Enum
-    PyObject* ptr;
+    PyObject* ptr = nullptr;
 
-    switch (objtype)
     {
-        case PyObjectsEnum::UIFRAME:
-            if (((PyUIFrameObject*)self)->data->click_callable)
-                ptr = ((PyUIFrameObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UICAPTION:
-            if (((PyUICaptionObject*)self)->data->click_callable)
-                ptr = ((PyUICaptionObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UISPRITE:
-            if (((PyUISpriteObject*)self)->data->click_callable)
-                ptr = ((PyUISpriteObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UILINE:
-            if (((PyUILineObject*)self)->data->click_callable)
-                ptr = ((PyUILineObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            if (((PyUICircleObject*)self)->data->click_callable)
-                ptr = ((PyUICircleObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UIARC:
-            if (((PyUIArcObject*)self)->data->click_callable)
-                ptr = ((PyUIArcObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            if (((PyUIGridViewObject*)self)->data->click_callable)
-                ptr = ((PyUIGridViewObject*)self)->data->click_callable->borrow();
-            else
-                ptr = NULL;
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "no idea how you did that; invalid UIDrawable derived instance for _get_click");
-            return NULL;
+        UIDrawable* d = extractDrawable(self, objtype);
+        if (!d) return NULL;
+        if (d->click_callable) ptr = d->click_callable->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -298,33 +241,8 @@ PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
 int UIDrawable::set_click(PyObject* self, PyObject* value, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure)); // trust me bro, it's an Enum
     UIDrawable* target;
-    switch (objtype)
-    {
-        case PyObjectsEnum::UIFRAME:
-            target = (((PyUIFrameObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UICAPTION:
-            target = (((PyUICaptionObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UISPRITE:
-            target = (((PyUISpriteObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UILINE:
-            target = (((PyUILineObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            target = (((PyUICircleObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UIARC:
-            target = (((PyUIArcObject*)self)->data.get());
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            target = (((PyUIGridViewObject*)self)->data.get());
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "no idea how you did that; invalid UIDrawable derived instance for _set_click");
-            return -1;
-    }
+    target = extractDrawable(self, objtype);
+    if (!target) return -1;
 
     if (value == Py_None)
     {
@@ -1440,32 +1358,8 @@ int UIDrawable::set_parent(PyObject* self, PyObject* value, void* closure) {
     std::shared_ptr<UIDrawable> drawable = nullptr;
 
     // Get the shared_ptr for self
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            drawable = ((PyUIFrameObject*)self)->data;
-            break;
-        case PyObjectsEnum::UICAPTION:
-            drawable = ((PyUICaptionObject*)self)->data;
-            break;
-        case PyObjectsEnum::UISPRITE:
-            drawable = ((PyUISpriteObject*)self)->data;
-            break;
-        case PyObjectsEnum::UILINE:
-            drawable = ((PyUILineObject*)self)->data;
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            drawable = ((PyUICircleObject*)self)->data;
-            break;
-        case PyObjectsEnum::UIARC:
-            drawable = ((PyUIArcObject*)self)->data;
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            drawable = ((PyUIGridViewObject*)self)->data;
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
-            return -1;
-    }
+    drawable = extractDrawableShared(self, objtype);
+    if (!drawable) return -1;
 
     // Handle None - remove from parent
     if (value == Py_None) {
@@ -1632,38 +1526,10 @@ PyObject* UIDrawable::get_on_enter(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     PyObject* ptr = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            if (((PyUIFrameObject*)self)->data->on_enter_callable)
-                ptr = ((PyUIFrameObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            if (((PyUICaptionObject*)self)->data->on_enter_callable)
-                ptr = ((PyUICaptionObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            if (((PyUISpriteObject*)self)->data->on_enter_callable)
-                ptr = ((PyUISpriteObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UILINE:
-            if (((PyUILineObject*)self)->data->on_enter_callable)
-                ptr = ((PyUILineObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            if (((PyUICircleObject*)self)->data->on_enter_callable)
-                ptr = ((PyUICircleObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UIARC:
-            if (((PyUIArcObject*)self)->data->on_enter_callable)
-                ptr = ((PyUIArcObject*)self)->data->on_enter_callable->borrow();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            if (((PyUIGridViewObject*)self)->data->on_enter_callable)
-                ptr = ((PyUIGridViewObject*)self)->data->on_enter_callable->borrow();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_enter");
-            return NULL;
+    {
+        UIDrawable* d = extractDrawable(self, objtype);
+        if (!d) return NULL;
+        if (d->on_enter_callable) ptr = d->on_enter_callable->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1676,32 +1542,8 @@ int UIDrawable::set_on_enter(PyObject* self, PyObject* value, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* target = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            target = ((PyUIFrameObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            target = ((PyUICaptionObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            target = ((PyUISpriteObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UILINE:
-            target = ((PyUILineObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            target = ((PyUICircleObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIARC:
-            target = ((PyUIArcObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            target = ((PyUIGridViewObject*)self)->data.get();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_enter");
-            return -1;
-    }
+    target = extractDrawable(self, objtype);
+    if (!target) return -1;
 
     if (value == Py_None) {
         target->on_enter_unregister();
@@ -1716,38 +1558,10 @@ PyObject* UIDrawable::get_on_exit(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     PyObject* ptr = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            if (((PyUIFrameObject*)self)->data->on_exit_callable)
-                ptr = ((PyUIFrameObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            if (((PyUICaptionObject*)self)->data->on_exit_callable)
-                ptr = ((PyUICaptionObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            if (((PyUISpriteObject*)self)->data->on_exit_callable)
-                ptr = ((PyUISpriteObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UILINE:
-            if (((PyUILineObject*)self)->data->on_exit_callable)
-                ptr = ((PyUILineObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            if (((PyUICircleObject*)self)->data->on_exit_callable)
-                ptr = ((PyUICircleObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UIARC:
-            if (((PyUIArcObject*)self)->data->on_exit_callable)
-                ptr = ((PyUIArcObject*)self)->data->on_exit_callable->borrow();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            if (((PyUIGridViewObject*)self)->data->on_exit_callable)
-                ptr = ((PyUIGridViewObject*)self)->data->on_exit_callable->borrow();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_exit");
-            return NULL;
+    {
+        UIDrawable* d = extractDrawable(self, objtype);
+        if (!d) return NULL;
+        if (d->on_exit_callable) ptr = d->on_exit_callable->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1760,32 +1574,8 @@ int UIDrawable::set_on_exit(PyObject* self, PyObject* value, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* target = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            target = ((PyUIFrameObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            target = ((PyUICaptionObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            target = ((PyUISpriteObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UILINE:
-            target = ((PyUILineObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            target = ((PyUICircleObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIARC:
-            target = ((PyUIArcObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            target = ((PyUIGridViewObject*)self)->data.get();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_exit");
-            return -1;
-    }
+    target = extractDrawable(self, objtype);
+    if (!target) return -1;
 
     if (value == Py_None) {
         target->on_exit_unregister();
@@ -1809,38 +1599,10 @@ PyObject* UIDrawable::get_on_move(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     PyObject* ptr = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            if (((PyUIFrameObject*)self)->data->on_move_callable)
-                ptr = ((PyUIFrameObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            if (((PyUICaptionObject*)self)->data->on_move_callable)
-                ptr = ((PyUICaptionObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            if (((PyUISpriteObject*)self)->data->on_move_callable)
-                ptr = ((PyUISpriteObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UILINE:
-            if (((PyUILineObject*)self)->data->on_move_callable)
-                ptr = ((PyUILineObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            if (((PyUICircleObject*)self)->data->on_move_callable)
-                ptr = ((PyUICircleObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UIARC:
-            if (((PyUIArcObject*)self)->data->on_move_callable)
-                ptr = ((PyUIArcObject*)self)->data->on_move_callable->borrow();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            if (((PyUIGridViewObject*)self)->data->on_move_callable)
-                ptr = ((PyUIGridViewObject*)self)->data->on_move_callable->borrow();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_move");
-            return NULL;
+    {
+        UIDrawable* d = extractDrawable(self, objtype);
+        if (!d) return NULL;
+        if (d->on_move_callable) ptr = d->on_move_callable->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1853,32 +1615,8 @@ int UIDrawable::set_on_move(PyObject* self, PyObject* value, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* target = nullptr;
 
-    switch (objtype) {
-        case PyObjectsEnum::UIFRAME:
-            target = ((PyUIFrameObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICAPTION:
-            target = ((PyUICaptionObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UISPRITE:
-            target = ((PyUISpriteObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UILINE:
-            target = ((PyUILineObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UICIRCLE:
-            target = ((PyUICircleObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIARC:
-            target = ((PyUIArcObject*)self)->data.get();
-            break;
-        case PyObjectsEnum::UIGRIDVIEW:
-            target = ((PyUIGridViewObject*)self)->data.get();
-            break;
-        default:
-            PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance for on_move");
-            return -1;
-    }
+    target = extractDrawable(self, objtype);
+    if (!target) return -1;
 
     if (value == Py_None) {
         target->on_move_unregister();

@@ -76,7 +76,14 @@ MAKERS = {
     "ColorLayer": lambda **kw: mcrfpy.ColorLayer(name="c", **kw),
     # #550: background starts as None (unset); give it a Color so the attribute is discovered.
     "TerminalLayer": lambda **kw: _terminal(**kw),
+    # #620: a handle from MeshLayer.add_mesh; its color= keyword is the "constructor" here.
+    "MeshInstance": lambda **kw: _mesh_instance(**kw),
 }
+
+
+def _mesh_instance(**kw):
+    kw.setdefault("color", C(1, 2, 3))   # untinted reads back None; give it a Color
+    return mcrfpy.MeshLayer(name="m").add_mesh(mcrfpy.Model3D.cube(1.0), (0.0, 0.0, 0.0), **kw)
 
 
 def _terminal(**kw):
@@ -90,6 +97,7 @@ def _terminal(**kw):
 # every other value converts exactly like Color(value). Listed one by one, never by pattern.
 OPTIONAL_NONE = {
     "TerminalLayer.background": "None = default-background cells are transparent (#550)",
+    "MeshInstance.color": "None = no tint, the model draws as it is (#620)",
 }
 # Attributes that store RGB only: the converter is the same, alpha reads back as 255.
 RGB_ONLY = {
@@ -188,7 +196,7 @@ for must in ("Frame.fill_color", "Frame.outline_color", "Caption.fill_color",
              "Caption.outline_color", "Circle.fill_color", "Circle.outline_color",
              "Arc.color", "Line.color", "Grid.fill_color", "GridView.fill_color",
              "Viewport3D.bg_color", "Viewport3D.fog_color", "Entity3D.color",
-             "TerminalLayer.background"):
+             "TerminalLayer.background", "MeshInstance.color"):
     check(must in covered, "%s discovered and checked" % must)
 
 

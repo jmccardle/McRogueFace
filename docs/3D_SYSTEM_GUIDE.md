@@ -85,8 +85,10 @@ viewport's display `size`.
   behind and `height` above an entity, looking the way it faces. It moves the camera once:
   call it every frame (from a `Timer`) to keep following. `smoothing` below 1 moves only that
   fraction of the way per call.
-- `vp.orbit_camera(angle, distance, height)` puts the camera on a circle around the world
-  origin, `angle` in radians, looking at the origin.
+- `vp.orbit_camera(angle, distance, height)` puts the camera on a circle around the current
+  `camera_target`, `height` above it, leaving the target unchanged. `angle` is a yaw in
+  degrees, as `Entity3D.rotation` (0 faces +Z, positive turns toward +X); the camera goes
+  behind that heading, so `vp.orbit_camera(e.rotation, d, h)` sits behind entity `e`.
 - `camera_pos` and `camera_target` are not animatable; move them from a `Timer`. `fov`,
   `near_clip` and `far_clip` are (`vp.animate("fov", 90.0, 1.0)`).
 
@@ -154,10 +156,15 @@ Terrain is a mesh only. Walking on it is the **navigation grid**: `apply_heightm
 y_scale)` sizes the grid to the map (one cell per sample) and sets each cell's `height` to
 `value * y_scale`. `set_slope_cost(max_slope, cost_multiplier)` then marks a cell not
 walkable when its height differs from one of its four neighbours by more than `max_slope`
-world units, and `apply_threshold(hm, min_height, max_height, walkable)` sets `walkable` on
+world units, and otherwise sets its `cost` to `1 + difference * cost_multiplier` (pathfinding
+prefers flat ground), and `apply_threshold(hm, min_height, max_height, walkable)` sets `walkable` on
 the cells whose raw map value (0 to 1, before `y_scale`) is in a range (water, pits).
 `vp.at(x, z)` returns a cell (`VoxelPoint`: `walkable`, `transparent`, `height`, `cost`), which
-you can also edit.
+you can also edit. `cost` is what stepping onto the cell costs a path (1.0 normal, 0
+impassable); any other cost is a finite number in [0.01, 1e6], and `cost`, `set_slope_cost`
+(its multiplier and every cost it makes) and a voxel material's `path_cost` raise ValueError
+outside it. Costs below 1 are fine: A* and Dijkstra scale their distance estimates by the
+map's cheapest cost, so paths stay the cheapest and a radius-limited Dijkstra map stays exact.
 
 <!-- snippet: 522_3d_terrain region=walkable -->
 ```python
@@ -255,23 +262,40 @@ vp.add_mesh("props", box, pos=(4.0, 1.0, 5.0), scale=(2.0, 0.2, 1.0), roll=30.0,
 ```
 <!-- /snippet -->
 
-Placed instances cannot be moved or removed one at a time: `clear_meshes(layer)` empties a
-layer and `remove_layer(name)` removes it. For things that move, use an `Entity3D`
-(section 8) or a `VoxelGrid` (section 7).
+`add_mesh` returns a `MeshInstance` handle. Its `pos`, `rotation`, `pitch`, `roll`, `scale`,
+`color` and `visible` are writable, and `remove()` takes that one instance out. Each instance
+has an `id` that stays the same for its life and is never reused, so removing one never
+disturbs another; `layer.mesh(id)` gets a handle back from a stored id. Once an instance is
+removed (or its layer's `clear_meshes()` runs), its handle and id raise `ValueError`. For
+things that walk, path-find or animate, use an `Entity3D` (section 8); for blocky structures,
+a `VoxelGrid` (section 7).
 
 <!-- snippet: 523_3d_meshes region=layers -->
 ```python
-# Layers draw in z_index order (lower first) and can be cleared or removed whole.
-vp.add_layer("effects", z_index=10)
-vp.add_mesh("effects", box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
-vp.clear_meshes("effects")       # empty it, keep the layer
-vp.remove_layer("effects")       # remove it
+# A layer is an object: vp.add_layer(name) gets or makes it, vp.layer(name) finds it,
+# vp.layers lists them. Layers draw in z_index order (lower first).
+effects = vp.add_layer("effects", z_index=10)
+# add_mesh returns a MeshInstance handle: move, recolour, hide or remove that one prop.
+spark = effects.add_mesh(box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
+spark.pos = (1.0, 2.5, 0.0)      # move it
+spark.color = "orange"           # recolour it
+spark.visible = False            # hide it
+spark.remove()                   # remove it; every other instance keeps its id
+effects.clear_meshes()           # empty the layer, keep it
+vp.remove_layer(effects)         # remove the layer (by object, or by name)
 ```
 <!-- /snippet -->
 
-`add_layer(name, z_index)` and `get_layer(name)` return a dict describing the layer (`name`,
-`z_index`, `vertex_count`, ...), not a layer object; `get_layer` returns None for an unknown
-name.
+Mesh layers follow the 2D layer model (`Grid.add_layer` / `layer()` / `layers` /
+`remove_layer`). A `MeshLayer` can be built on its own, `mcrfpy.MeshLayer(name="ground",
+z_index=0)`, given terrain and props, and attached later with `vp.add_layer(layer)`; a named
+layer replaces any layer of the same name. `layer.viewport` says where it is (setting it moves
+the layer; `None` detaches it). A layer removed from its viewport keeps its terrain and
+instances and can be attached again. `vertex_count` and `mesh_count` are live. The name-taking
+viewport methods do what the layer's own methods do: `build_terrain(name, ...)` and
+`add_mesh(name, ...)` make the layer (z_index 0) on first use, while `clear_meshes(name)` and
+`apply_terrain_colors(name, ...)` raise `ValueError` for an unknown name, as `remove_layer(name)`
+raises `KeyError`.
 
 ---
 
@@ -377,8 +401,15 @@ the voxel itself is still drawn opaque.
 
 `project_voxel_to_nav(grid, headroom)` derives the navigation grid from voxels: for each
 column, the top solid voxel with air above it is the floor (`height` = its top), walkable
-when at least `headroom` voxels of air are above it. A column with any opaque voxel, the floor
-included, is marked not `transparent`; section 15 says what that does to field of view.
+when at least `headroom` voxels of air are above it, and its `cost` is the floor material's
+`path_cost` (0: impassable). A column is marked not `transparent` only if an opaque voxel sits
+at eye level, `headroom` voxels above a floor (or the grid's top layer, if that is lower). For a
+walkable column that floor is its own, where an entity stands, so a raised walkway or a plateau
+(rim included) is see-through; for a column with no standing room on top, it is the lowest
+floor among the column and its eight neighbours. A floor, a knee-high step or a ceiling lets
+sight through; a wall or pillar rising from the floor, without standing room on top, does not.
+Sight is one value per column, the same for every viewer: a wall low enough to stand on is a
+walkway, and does not block a viewer on the ground beside it either.
 `project_all_voxels_to_nav(headroom)` does every voxel layer in `z_index` order.
 
 <!-- snippet: 525_3d_voxels region=nav -->
@@ -483,13 +514,24 @@ cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
 `((x + 0.5) * cell_size, height + 0.5, (z + 0.5) * cell_size)`.
 
 - `teleport(x, z)` jumps to a cell.
-- `follow_path(path)` walks a list of cells at 5 cells per second, one cell after another.
-  It **appends** to the steps already queued. `pos` is always the cell being walked to (it
-  changes at once when a step starts), `world_pos` follows it smoothly, and `is_moving` is True
-  until the last step ends. `clear_path()` drops the queued steps; the current one finishes.
+- `follow_path(path)` walks a list of cells, one cell after another, `move_speed` seconds per
+  cell (default 0.2, 5 cells per second; the same contract as a 2D `Entity.move_speed`). A new
+  path **replaces** the steps still queued: the step in progress finishes, then the entity
+  walks the new path (`follow_path(path, append=True)` queues it behind them instead). Every
+  step must be a cell of the entity's viewport grid (ValueError naming the first that is not,
+  and nothing is queued); an entity in no viewport queues its steps unchecked. `pos`
+  is always the cell being walked to (it changes at once when a step starts), `world_pos`
+  follows it smoothly, and `is_moving` is True until the last step ends. `clear_path()` drops
+  the queued steps; the current one finishes.
 - Assigning `pos` queues one move straight to that cell (in a line, not around walls).
-- `path_to(x, z)` is an A* path around cells that are not walkable (diagonal steps
-  allowed); `vp.find_path(start, end)` is the same between any two cells.
+- `path_to(x, z)` is the cheapest A* path (a list of cells) around cells that are not
+  walkable, each step costing the cell's `cost` (diagonal steps allowed). `follow_path` also
+  takes the `AStarPath` that `entity.find_path(target)` returns.
+- The navigation queries are the 2D `Grid`'s, with a cell `(x, z)` read as `(x, y)`:
+  `vp.find_path(start, end, diagonal_cost=1.41, heuristic=None, weight=1.0)` returns an
+  `AStarPath` (or None), `vp.get_dijkstra_map(root)` a `DijkstraMap`, both over the cells'
+  `cost`. There is no `collide=` (it names an entity label; `Entity3D` has none), and a
+  Dijkstra map is not cached.
 - `place_blocking(grid_pos, footprint)` marks a rectangle of cells blocked (walls, props).
 
 <!-- snippet: 527_3d_entities region=grid -->
@@ -513,9 +555,10 @@ hero.follow_path(path)                     # walk it, one cell after another
 ```
 <!-- /snippet -->
 
-The walk is advanced when the viewport is drawn, by the time since it was last drawn (a gap
-of more than 0.1 s counts as 0.016 s). It does not advance in `mcrfpy.step()`, which draws
-nothing (section 12).
+The walk and skeletal animation run on the simulation clock, with timers and `animate()`:
+every frame, and in `mcrfpy.step(dt)` by exactly `dt` (one long step walks across as many
+cells as that time covers). They run whether the viewport is drawn or not, and drawing it
+(a screenshot included) never advances them.
 
 **Free positioning.** For anything that is not grid-stepped, set `world_x`, `world_y` and
 `world_z` (floats, animatable). The cell (`pos`) does not follow: it is what pathfinding and
@@ -567,16 +610,16 @@ def on_click(pos, button, action):
         return
     cell = (int(hit[0] // vp.cell_size), int(hit[2] // vp.cell_size))
     if 0 <= cell[0] < vp.grid_size[0] and 0 <= cell[1] < vp.grid_size[1]:
-        hero.clear_path()                   # follow_path appends: drop the old route
-        hero.follow_path(hero.path_to(*cell))
+        hero.follow_path(hero.path_to(*cell))   # replaces the old route
 
 
 vp.on_click = on_click
 ```
 <!-- /snippet -->
 
-**Field of view.** `vp.compute_fov((x, z), radius)` returns the visible cells and remembers
-them for `vp.is_in_fov(x, z)`. Per entity, `entity.update_visibility()` computes from the
+**Field of view.** `vp.compute_fov((x, z), radius=0, light_walls=True, algorithm=FOV.BASIC)`
+computes it exactly as the 2D `Grid.compute_fov` does (radius 0 is unlimited) and returns None;
+`vp.is_in_fov(x, z)` reads it back. Per entity, `entity.update_visibility()` computes from the
 entity's cell, and `entity.at(x, z)` returns `{"visible": ..., "discovered": ...}` for that
 entity (discovered = ever seen).
 
@@ -606,11 +649,11 @@ vp.add_billboard(knight)
 torch = mcrfpy.Billboard(texture=sheet, sprite_index=88, pos=(4.0, 0.5, 5.0), facing="camera")
 vp.add_billboard(torch)
 
-# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in radians. Its front faces
+# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in degrees. Its front faces
 # +Z at theta 0, and it is one-sided: from behind it is not drawn.
 sign = mcrfpy.Billboard(texture=sheet, sprite_index=82, pos=(5.0, 0.5, 2.5),
                         facing="fixed")
-sign.theta = math.radians(225)           # face back toward -X, -Z (the camera)
+sign.theta = 225                         # face back toward -X, -Z (the camera)
 vp.add_billboard(sign)
 
 # opacity fades the sprite over what is behind it.
@@ -624,7 +667,7 @@ knight.sprite_index = 98
 <!-- /snippet -->
 
 - `facing`: `"camera_y"` (default) turns about the vertical axis to face the camera, staying
-  upright; `"camera"` faces the camera fully; `"fixed"` uses `theta` and `phi` (radians) and
+  upright; `"camera"` faces the camera fully; `"fixed"` uses `theta` and `phi` (degrees) and
   is drawn from the front only.
 - `sprite_index` counts the sheet's cells left to right, top to bottom; the sheet's cell
   size is the `Texture`'s sprite size. The quad is square whatever the cell's shape.
@@ -722,9 +765,9 @@ clean.enable_dither = False
   pathfinding and field of view all work.
 - If OpenGL cannot be started when a viewport is first drawn, that draw raises
   `RuntimeError` (as a callback error, so the run fails) instead of drawing nothing.
-- `mcrfpy.step()` draws nothing, so the things that advance only when a viewport is drawn
-  (an entity's walk between cells, skeletal animation) do not move under `step()`. Test
-  them through `pos` (which changes at once) or with screenshots.
+- `mcrfpy.step(dt)` advances an entity's walk and skeletal animation by `dt`, like timers and
+  animations; a screenshot draws the state as it is and advances nothing. A walk of n cells
+  takes n * `move_speed` seconds of `step()`.
 
 A complete headless test, from `tests/integration/guide_3d_testing_example_test.py`:
 
@@ -810,21 +853,17 @@ not surprised.
   texture mapping is always perspective-correct.
 - **`light_dir`, `camera_pos` and `camera_target` are not animatable;** a `VoxelGrid` and a
   `Billboard` have no `animate()`. Drive them from a `Timer`.
-- **Entity walks and skeletal animation advance only while the viewport is drawn,** on the
-  wall clock: not under `mcrfpy.step()`, and a frame that comes more than 0.1 s after the
-  previous one advances them by only 0.016 s, so a slow game walks in slow motion. The walk
-  speed (5 cells per second) cannot be changed.
 - **An entity always stands 0.5 above its cell's height**, the height of the cell's corner
   sample, not of its middle; on a slope it can float or sink, and a model whose origin is at
   its feet floats by 0.5 (set `world_y`; a grid move resets it).
 - **Entities are culled by a sphere of radius `2 * scale_x` around their position,** not by
   their model's size: a model much larger than that, or a long `scale_z`, can disappear while
   part of it is on screen.
-- **Pathfinding ignores `cost`:** `VoxelPoint.cost`, `set_slope_cost`'s `cost_multiplier` and
-  a material's `path_cost` are stored but A* uses only `walkable`.
-- **Field of view over voxels:** `project_voxel_to_nav` marks every column with an opaque
-  voxel as not transparent, the floor included, so field of view inside a voxel room stops at
-  the neighbouring cells. Set `vp.at(x, z).transparent` yourself after projecting.
+- **A Dijkstra distance is a sum of whole hundredths,** each step's cost truncated (as
+  libtcod does): fine costs such as 0.015 round down, and a very long path over costs near
+  1e6 can overflow the field's 32-bit hundredths.
+- **`project_voxel_to_nav` takes a column's topmost floor:** a room with a ceiling projects the
+  ceiling as its floor.
 - **`apply_threshold` does nothing** when the heightmap's size differs from the grid's; it
   does not raise.
 - **`screen_to_world` returns None for a hit whose x, y and z are all negative,** and it only
@@ -850,10 +889,12 @@ not surprised.
 
 | Class | Main members |
 |---|---|
-| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `get_layer()`, `remove_layer()`, `layer_count()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
+| `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
+| `MeshInstance` | `id`, `layer`, `model`, `pos`, `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`; `remove()` |
 | `Billboard` | `texture`, `sprite_index`, `pos`, `scale`, `facing`, `theta`, `phi`, `opacity`, `visible` |
 | `mcrfpy.keyboard` | `keyboard[key]`, `pressed` |
 

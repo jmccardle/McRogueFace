@@ -3,6 +3,7 @@
 #include "VoxelPoint.h"
 #include "Viewport3D.h"
 #include "PyWrap.h"
+#include "UIGridPathfinding.h"
 #include <cstdio>
 
 // Default constructor
@@ -145,12 +146,17 @@ PyObject* VoxelPoint::get_float_member(PyVoxelPointObject* self, void* closure)
 int VoxelPoint::set_float_member(PyVoxelPointObject* self, PyObject* value, void* closure)
 {
 
+    intptr_t member = reinterpret_cast<intptr_t>(closure);
+
     // The project's checked float converter: TypeError for a non-number, ValueError for nan/inf,
     // OverflowError for a value outside float range (an int too big for a double included).
+    // A cost is 0 (impassable) or within [0.01, 1e6] (#636/#670).
     float newValue;
-    if (!mcrf::to_float(value, newValue, "Value")) return -1;
-
-    intptr_t member = reinterpret_cast<intptr_t>(closure);
+    if (member == VOXEL_COST) {
+        if (!UIGridPathfinding::NavCostFromPy(value, newValue, "cost")) return -1;
+    } else if (!mcrf::to_float(value, newValue, "Value")) {
+        return -1;
+    }
 
     std::shared_ptr<mcrf::Viewport3D> keep;
     VoxelPoint* data = resolve(self, keep);
@@ -161,10 +167,6 @@ int VoxelPoint::set_float_member(PyVoxelPointObject* self, PyObject* value, void
             data->height = newValue;
             break;
         case VOXEL_COST:
-            if (newValue < 0.0f) {
-                PyErr_SetString(PyExc_ValueError, "Cost must be non-negative");
-                return -1;
-            }
             data->cost = newValue;
             break;
         default:
@@ -225,7 +227,7 @@ PyGetSetDef VoxelPoint::getsetters[] = {
     {"height", (getter)VoxelPoint::get_float_member, (setter)VoxelPoint::set_float_member,
      "World-space Y coordinate from terrain (float).", (void*)VOXEL_HEIGHT},
     {"cost", (getter)VoxelPoint::get_float_member, (setter)VoxelPoint::set_float_member,
-     "Movement cost multiplier (float). 1.0 = normal.", (void*)VOXEL_COST},
+     "Movement cost multiplier (float). 1.0 = normal; 0 = impassable; otherwise within [0.01, 1e6] (ValueError).", (void*)VOXEL_COST},
     {"grid_pos", (getter)VoxelPoint::get_grid_pos, NULL,
      "Grid coordinates (tuple[int, int], read-only) as (x, z).", NULL},
     {"entities", (getter)VoxelPoint::get_entities, NULL,

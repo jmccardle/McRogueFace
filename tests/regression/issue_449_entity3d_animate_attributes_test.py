@@ -3,7 +3,8 @@
 Same rule as #423/#426: every name animate() accepts is a readable attribute, and
 animating it ends where assigning it would. Entity3D's world position is exposed as
 world_x/world_y/world_z floats (pos/grid_pos stay the integer cell, not animatable).
-color, anim_time and anim_speed are writable but deliberately not animatable.
+color, anim_time, anim_speed and move_speed are writable but deliberately not animatable
+(move_speed as in 2D, #423/#426).
 """
 import sys
 import mcrfpy
@@ -27,7 +28,8 @@ def make():
     return e
 
 
-EXCLUDED = {"color", "anim_time", "anim_speed", "anim_frame", "anim_loop", "anim_paused", "auto_animate"}
+EXCLUDED = {"color", "anim_time", "anim_speed", "anim_frame", "anim_loop", "anim_paused", "auto_animate",
+            "move_speed"}
 probe = make()
 names = []
 for name in sorted(dir(probe)):

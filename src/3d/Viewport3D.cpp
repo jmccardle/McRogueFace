@@ -5,6 +5,7 @@
 #include "PyWrap.h"
 #include "Shader3D.h"
 #include "MeshLayer.h"
+#include "PyMeshLayer.h"
 #include "Entity3D.h"
 #include "EntityCollection3D.h"
 #include "Billboard.h"
@@ -19,6 +20,8 @@
 #include "PythonObjectCache.h"
 #include "McRFPy_API.h"
 #include "PyHeightMap.h"
+#include "UIGridPathfinding.h"
+#include "PyFOV.h"
 #include <set>
 #include <cstring>
 #include <cmath>
@@ -45,11 +48,21 @@ namespace mcrf {
 // Construction / Destruction
 // =============================================================================
 
+namespace {
+// #634: every live viewport, in construction order (updateAll walks them deterministically).
+// Never destroyed: a viewport released during static destruction must still find it.
+std::vector<Viewport3D*>& liveViewports() {
+    static auto* live = new std::vector<Viewport3D*>();
+    return *live;
+}
+} // namespace
+
 Viewport3D::Viewport3D()
     : size_(320.0f, 240.0f)
     , entities_(std::make_shared<std::vector<std::shared_ptr<Entity3D>>>())
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
+    liveViewports().push_back(this);
     position = sf::Vector2f(0, 0);
     camera_.setAspect(size_.x / size_.y);
 }
@@ -59,11 +72,14 @@ Viewport3D::Viewport3D(float x, float y, float width, float height)
     , entities_(std::make_shared<std::vector<std::shared_ptr<Entity3D>>>())
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
+    liveViewports().push_back(this);
     position = sf::Vector2f(x, y);
     camera_.setAspect(size_.x / size_.y);
 }
 
 Viewport3D::~Viewport3D() {
+    auto& live = liveViewports();
+    live.erase(std::remove(live.begin(), live.end(), this), live.end());
     if (entities_serial != 0) mcrf::unregister_wrapper(entities_serial);
 
     // #436: entities that outlive their viewport are detached, which also releases
@@ -265,14 +281,17 @@ void Viewport3D::setFogRange(float nearDist, float farDist) {
 // Camera Helpers
 // =============================================================================
 
-void Viewport3D::orbitCamera(float angle, float distance, float height) {
-    float x = std::cos(angle) * distance;
-    float z = std::sin(angle) * distance;
-    camera_.setPosition(vec3(x, height, z));
-    camera_.setTarget(vec3(0, 0, 0));
+void Viewport3D::orbitCamera(float angleDegrees, float distance, float height) {
+    // Same placement as followEntity() for an entity whose yaw is angleDegrees: behind it, `height`
+    // above the target (#657). The target stays where it is.
+    const float a = radians(angleDegrees);
+    const vec3 target = camera_.getTarget();
+    camera_.setPosition(vec3(target.x - std::sin(a) * distance,
+                             target.y + height,
+                             target.z - std::cos(a) * distance));
 }
 
-vec3 Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
+std::optional<vec3> Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
     // Convert screen coordinates to normalized device coordinates (-1 to 1)
     // screenX/Y are relative to the viewport position
     float ndcX = (2.0f * screenX / size_.x) - 1.0f;
@@ -302,8 +321,8 @@ vec3 Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
         }
     }
 
-    // Ray parallel to ground or pointing away - return invalid position
-    return vec3(-1.0f, -1.0f, -1.0f);
+    // Ray parallel to the plane or pointing away from it
+    return std::nullopt;
 }
 
 void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, float height, float smoothing) {
@@ -352,23 +371,19 @@ void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, 
 // Mesh Layer Management
 // =============================================================================
 
-std::shared_ptr<MeshLayer> Viewport3D::addLayer(const std::string& name, int zIndex) {
-    // Check if layer with this name already exists
-    for (auto& layer : meshLayers_) {
-        if (layer->getName() == name) {
-            return layer;  // Return existing layer
-        }
+void Viewport3D::joinLayer(const std::shared_ptr<Viewport3D>& vp,
+                           const std::shared_ptr<MeshLayer>& layer) {
+    if (layer->isAttachedTo(vp.get())) return;  // already one of vp's layers
+    if (!layer->getName().empty()) {
+        auto existing = vp->getLayer(layer->getName());
+        if (existing && existing != layer) vp->removeLayer(existing);
     }
-
-    // Create new layer
-    auto layer = std::make_shared<MeshLayer>(name, zIndex);
-    layer->setViewport(this);  // Allow layer to mark cells as blocking
-    meshLayers_.push_back(layer);
-
-    return layer;
+    vp->meshLayers_.push_back(layer);
+    layer->setViewport(vp);
 }
 
 std::shared_ptr<MeshLayer> Viewport3D::getLayer(const std::string& name) {
+    if (name.empty()) return nullptr;
     for (auto& layer : meshLayers_) {
         if (layer->getName() == name) {
             return layer;
@@ -377,14 +392,11 @@ std::shared_ptr<MeshLayer> Viewport3D::getLayer(const std::string& name) {
     return nullptr;
 }
 
-bool Viewport3D::removeLayer(const std::string& name) {
-    for (auto it = meshLayers_.begin(); it != meshLayers_.end(); ++it) {
-        if ((*it)->getName() == name) {
-            meshLayers_.erase(it);
-            return true;
-        }
-    }
-    return false;
+void Viewport3D::removeLayer(const std::shared_ptr<MeshLayer>& layer) {
+    auto it = std::find(meshLayers_.begin(), meshLayers_.end(), layer);
+    if (it == meshLayers_.end()) return;  // not ours: another viewport's layer keeps its link
+    meshLayers_.erase(it);
+    if (layer->isAttachedTo(this)) layer->clearViewport();
 }
 
 // =============================================================================
@@ -497,13 +509,16 @@ void Viewport3D::applyThreshold(TCOD_heightmap_t* hm, float minHeight, float max
     syncToTCOD();
 }
 
-void Viewport3D::setSlopeCost(float maxSlope, float costMultiplier) {
-    if (gridWidth_ < 2 || gridDepth_ < 2) return;
+bool Viewport3D::setSlopeCost(float maxSlope, float costMultiplier, float* badCost) {
+    if (gridWidth_ < 2 || gridDepth_ < 2) return true;
 
     // Neighbor offsets (4-directional)
     const int dx[] = {-1, 1, 0, 0};
     const int dz[] = {0, 0, -1, 1};
 
+    // Two passes over the same arithmetic: check every cost first, so a cost out of
+    // range (#670) changes nothing.
+    for (int pass = 0; pass < 2; pass++)
     for (int z = 0; z < gridDepth_; z++) {
         for (int x = 0; x < gridWidth_; x++) {
             VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
@@ -521,54 +536,58 @@ void Viewport3D::setSlopeCost(float maxSlope, float costMultiplier) {
 
             // Mark unwalkable if too steep, otherwise set cost
             if (maxNeighborDiff > maxSlope) {
-                vp.walkable = false;
+                if (pass == 1) vp.walkable = false;
             } else {
-                vp.cost = 1.0f + maxNeighborDiff * costMultiplier;
+                const float cost = 1.0f + maxNeighborDiff * costMultiplier;
+                if (pass == 0 && !navCostInRange(cost)) {
+                    if (badCost) *badCost = cost;
+                    return false;
+                }
+                if (pass == 1) vp.cost = cost;
             }
         }
     }
 
     syncToTCOD();
+    return true;
+}
+
+TCOD_path_t Viewport3D::newCostPath(float diagonalCost) const {
+    if (gridWidth_ <= 0 || gridDepth_ <= 0) return nullptr;
+    // #636: step costs come from the cells (navCost), not the walkable-only TCOD map.
+    return TCOD_path_new_using_function(gridWidth_, gridDepth_, &NavSource::tcodStepCost,
+                                        const_cast<NavSource*>(static_cast<const NavSource*>(this)),
+                                        diagonalCost);
 }
 
 std::vector<std::pair<int, int>> Viewport3D::findPath(int startX, int startZ, int endX, int endZ) {
     std::vector<std::pair<int, int>> result;
 
-    if (!tcodMap_ || !isValidCell(startX, startZ) || !isValidCell(endX, endZ)) {
+    if (!isValidCell(startX, startZ) || !isValidCell(endX, endZ)) {
         return result;
     }
 
-    // Ensure TCOD is synced
-    syncToTCOD();
-
-    // Create path with cost callback
-    struct PathUserData {
-        Viewport3D* viewport;
-    };
-    PathUserData userData = {this};
-
-    // Use TCODPath with diagonal movement
-    TCODPath path(tcodMap_, 1.41f);
-
-    // Compute path
-    if (!path.compute(startX, startZ, endX, endZ)) {
-        return result;  // No path found
+    TCOD_path_t path = newCostPath(1.41f);
+    if (!path) return result;
+    const float scale = navHeuristicScale();  // #670: admissible over sub-1 costs
+    if (scale != 1.0f) TCOD_path_set_heuristic(path, nullptr, scale);
+    if (TCOD_path_compute(path, startX, startZ, endX, endZ)) {
+        const int size = TCOD_path_size(path);
+        result.reserve(size);
+        for (int i = 0; i < size; i++) {
+            int x, z;
+            TCOD_path_get(path, i, &x, &z);
+            result.push_back({x, z});
+        }
     }
-
-    // Extract path
-    int x, z;
-    while (path.walk(&x, &z, true)) {
-        result.push_back({x, z});
-    }
-
+    TCOD_path_delete(path);
     return result;
 }
 
-std::vector<std::pair<int, int>> Viewport3D::computeFOV(int originX, int originZ, int radius) {
-    std::vector<std::pair<int, int>> visible;
-
+void Viewport3D::computeFOV(int originX, int originZ, int radius, bool lightWalls,
+                            TCOD_fov_algorithm_t algo) {
     if (!tcodMap_ || !isValidCell(originX, originZ)) {
-        return visible;
+        return;
     }
 
     // Thread-safe FOV computation
@@ -577,19 +596,7 @@ std::vector<std::pair<int, int>> Viewport3D::computeFOV(int originX, int originZ
     // Ensure TCOD is synced
     syncToTCOD();
 
-    // Compute FOV
-    tcodMap_->computeFov(originX, originZ, radius, true, FOV_BASIC);
-
-    // Collect visible cells
-    for (int z = 0; z < gridDepth_; z++) {
-        for (int x = 0; x < gridWidth_; x++) {
-            if (tcodMap_->isInFov(x, z)) {
-                visible.push_back({x, z});
-            }
-        }
-    }
-
-    return visible;
+    tcodMap_->computeFov(originX, originZ, radius, lightWalls, algo);
 }
 
 bool Viewport3D::isInFOV(int x, int z) const {
@@ -614,6 +621,7 @@ void updateEntityTree(const std::shared_ptr<Entity3D>& entity, float dt) {
     if (!kids || kids->empty()) return;
     const std::vector<std::shared_ptr<Entity3D>> snapshot = *kids;
     for (const auto& child : snapshot) {
+        if (McRFPy_API::exitPending()) return;  // #557/#569: a callback asked to stop the frame
         if (child) updateEntityTree(child, dt);
     }
 }
@@ -647,10 +655,25 @@ void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* par
 void Viewport3D::updateEntities(float dt) {
     if (!entities_ || entities_->empty()) return;
 
-    // A copy: an update can run Python that edits the list (the subtree walk does the same)
+    // A copy: an update can run Python that edits the list, or drops this viewport (nothing
+    // below touches `this` after the copy; the subtree walk copies the same way)
     const std::vector<std::shared_ptr<Entity3D>> snapshot = *entities_;
     for (const auto& entity : snapshot) {
+        if (McRFPy_API::exitPending()) return;  // #557/#569
         if (entity) updateEntityTree(entity, dt);
+    }
+}
+
+void Viewport3D::updateAll(float dt) {
+    if (!(dt > 0.0f)) return;
+    // A copy: a callback can create or destroy viewports. One destroyed before its turn is
+    // skipped (looked up again in the live list).
+    const std::vector<Viewport3D*> snapshot = liveViewports();
+    for (Viewport3D* vp : snapshot) {
+        if (McRFPy_API::exitPending()) return;
+        const auto& live = liveViewports();
+        if (std::find(live.begin(), live.end(), vp) == live.end()) continue;
+        vp->updateEntities(dt);
     }
 }
 
@@ -1119,18 +1142,7 @@ void Viewport3D::render3DContent() {
     }
 
 #ifdef MCRF_HAS_GL
-    // Calculate delta time for animation updates
-    static sf::Clock frameClock;
-    float currentTime = frameClock.getElapsedTime().asSeconds();
-    float dt = firstFrame_ ? 0.016f : (currentTime - lastFrameTime_);
-    lastFrameTime_ = currentTime;
-    firstFrame_ = false;
-
-    // Cap delta time to avoid huge jumps (e.g., after window minimize)
-    if (dt > 0.1f) dt = 0.016f;
-
-    // Update entity animations
-    updateEntities(dt);
+    // Drawing never advances entity time (#634): updateAll() does, on the simulation clock.
 
     // Save GL state
     gl::pushState();
@@ -1395,14 +1407,59 @@ static PyObject* Viewport3D_get_render_resolution(PyViewport3DObject* self, void
     return Py_BuildValue("(ii)", self->data->getInternalWidth(), self->data->getInternalHeight());
 }
 
+// The one conversion for render_resolution, shared by the setter and the constructor (#646):
+// a 2-sequence of ints, each > 0.
+static bool Viewport3D_to_render_resolution(PyObject* value, int& w, int& h) {
+    if (!value || !(PyTuple_Check(value) || PyList_Check(value)) || PySequence_Size(value) != 2) {
+        PyErr_SetString(PyExc_TypeError, "render_resolution must be (width, height)");
+        return false;
+    }
+    PyObject* items[2];
+    for (int i = 0; i < 2; i++) {
+        items[i] = PySequence_GetItem(value, i);
+        if (!items[i]) {
+            if (i == 1) Py_DECREF(items[0]);
+            return false;
+        }
+    }
+    // Integers only (a float is not silently truncated): ints and __index__ objects
+    int tmp[2];
+    bool ok = true;
+    for (int i = 0; ok && i < 2; i++) {
+        if (!PyIndex_Check(items[i])) {
+            PyErr_Format(PyExc_TypeError, "render_resolution %s must be an int",
+                         i == 0 ? "width" : "height");
+            ok = false;
+        } else {
+            ok = mcrf::to_int(items[i], tmp[i], i == 0 ? "render_resolution width" : "render_resolution height");
+        }
+    }
+    Py_DECREF(items[0]);
+    Py_DECREF(items[1]);
+    if (!ok) return false;
+    if (tmp[0] <= 0 || tmp[1] <= 0) {
+        PyErr_Format(PyExc_ValueError, "render_resolution must be positive, got (%d, %d)", tmp[0], tmp[1]);
+        return false;
+    }
+    w = tmp[0];
+    h = tmp[1];
+    return true;
+}
+
 static int Viewport3D_set_render_resolution(PyViewport3DObject* self, PyObject* value, void* closure) {
     int w, h;
-    if (!PyArg_ParseTuple(value, "ii", &w, &h)) {
-        PyErr_SetString(PyExc_TypeError, "render_resolution must be (width, height)");
-        return -1;
-    }
+    if (!Viewport3D_to_render_resolution(value, w, h)) return -1;
     self->data->setInternalResolution(w, h);
     return 0;
+}
+
+// camera_pos / camera_target: one conversion for setter and constructor (#646).
+static bool Viewport3D_to_camera_vec3(PyObject* value, mcrf::vec3& out, const char* what) {
+    if (!PyTuple_GetVec3(value, out)) {
+        if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "%s must be (x, y, z)", what);
+        return false;
+    }
+    return true;
 }
 
 // Camera position
@@ -1412,10 +1469,7 @@ static PyObject* Viewport3D_get_camera_pos(PyViewport3DObject* self, void* closu
 
 static int Viewport3D_set_camera_pos(PyViewport3DObject* self, PyObject* value, void* closure) {
     mcrf::vec3 pos;
-    if (!PyTuple_GetVec3(value, pos)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_pos must be (x, y, z)");
-        return -1;
-    }
+    if (!Viewport3D_to_camera_vec3(value, pos, "camera_pos")) return -1;
     self->data->setCameraPosition(pos);
     return 0;
 }
@@ -1427,10 +1481,7 @@ static PyObject* Viewport3D_get_camera_target(PyViewport3DObject* self, void* cl
 
 static int Viewport3D_set_camera_target(PyViewport3DObject* self, PyObject* value, void* closure) {
     mcrf::vec3 target;
-    if (!PyTuple_GetVec3(value, target)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_target must be (x, y, z)");
-        return -1;
-    }
+    if (!Viewport3D_to_camera_vec3(value, target, "camera_target")) return -1;
     self->data->setCameraTarget(target);
     return 0;
 }
@@ -1801,6 +1852,10 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"entities", (getter)Viewport3D_get_entities, NULL,
      MCRF_PROPERTY(entities, "Collection of Entity3D objects (EntityCollection3D, read-only). Use append/remove to modify."), NULL},
 
+    // Mesh layers (#645)
+    {"layers", (getter)PyMeshLayer::vp_get_layers, NULL,
+     MCRF_PROPERTY(layers, "Tuple of mesh layers sorted by z_index (tuple, read-only). Contains MeshLayer objects."), NULL},
+
     // Common UIDrawable properties
     UIDRAWABLE_GETSETTERS,
     UIDRAWABLE_PARENT_GETSETTERS(PyObjectsEnum::UIVIEWPORT3D),
@@ -1878,11 +1933,8 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     // Render resolution
     if (render_res_obj && render_res_obj != Py_None) {
         int rw, rh;
-        if (PyTuple_Check(render_res_obj) && PyTuple_Size(render_res_obj) == 2) {
-            rw = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(render_res_obj, 0)));
-            rh = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(render_res_obj, 1)));
-            self->data->setInternalResolution(rw, rh);
-        }
+        if (!Viewport3D_to_render_resolution(render_res_obj, rw, rh)) return -1;  // #646
+        self->data->setInternalResolution(rw, rh);
     }
 
     // FOV
@@ -1900,20 +1952,14 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     // Camera position
     if (camera_pos_obj && camera_pos_obj != Py_None) {
         mcrf::vec3 cam_pos;
-        if (!PyTuple_GetVec3(camera_pos_obj, cam_pos)) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_pos must be (x, y, z)");
-            return -1;
-        }
+        if (!Viewport3D_to_camera_vec3(camera_pos_obj, cam_pos, "camera_pos")) return -1;  // #646
         self->data->setCameraPosition(cam_pos);
     }
 
     // Camera target
     if (camera_target_obj && camera_target_obj != Py_None) {
         mcrf::vec3 cam_target;
-        if (!PyTuple_GetVec3(camera_target_obj, cam_target)) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_target must be (x, y, z)");
-            return -1;
-        }
+        if (!Viewport3D_to_camera_vec3(camera_target_obj, cam_target, "camera_target")) return -1;  // #646
         self->data->setCameraTarget(cam_target);
     }
 
@@ -1975,60 +2021,8 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 }
 
 // =============================================================================
-// Python Methods for Layer Management
+// Python Methods (the mesh layer bindings are in PyMeshLayer.cpp, #645)
 // =============================================================================
-
-static PyObject* Viewport3D_add_layer(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"name", "z_index", NULL};
-    const char* name = nullptr;
-    int z_index = 0;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|i", const_cast<char**>(kwlist), &name, &z_index)) {
-        return NULL;
-    }
-
-    auto layer = self->data->addLayer(name, z_index);
-    if (!layer) {
-        PyErr_SetString(PyExc_RuntimeError, "Failed to create layer");
-        return NULL;
-    }
-
-    // Return a dictionary with layer info (simple approach)
-    // TODO: Create proper PyMeshLayer type for full API
-    return Py_BuildValue("{s:s, s:i, s:i, s:n}",
-        "name", layer->getName().c_str(),
-        "z_index", layer->getZIndex(),
-        "vertex_count", static_cast<int>(layer->getVertexCount()),
-        "layer_ptr", reinterpret_cast<Py_ssize_t>(layer.get()));
-}
-
-static PyObject* Viewport3D_get_layer(PyViewport3DObject* self, PyObject* args) {
-    const char* name = nullptr;
-    if (!PyArg_ParseTuple(args, "s", &name)) {
-        return NULL;
-    }
-
-    auto layer = self->data->getLayer(name);
-    if (!layer) {
-        Py_RETURN_NONE;
-    }
-
-    return Py_BuildValue("{s:s, s:i, s:i, s:n}",
-        "name", layer->getName().c_str(),
-        "z_index", layer->getZIndex(),
-        "vertex_count", static_cast<int>(layer->getVertexCount()),
-        "layer_ptr", reinterpret_cast<Py_ssize_t>(layer.get()));
-}
-
-static PyObject* Viewport3D_remove_layer(PyViewport3DObject* self, PyObject* args) {
-    const char* name = nullptr;
-    if (!PyArg_ParseTuple(args, "s", &name)) {
-        return NULL;
-    }
-
-    bool removed = self->data->removeLayer(name);
-    return PyBool_FromLong(removed);
-}
 
 static PyObject* Viewport3D_orbit_camera(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"angle", "distance", "height", NULL};
@@ -2040,95 +2034,13 @@ static PyObject* Viewport3D_orbit_camera(PyViewport3DObject* self, PyObject* arg
                                       &angle, &distance, &height)) {
         return NULL;
     }
+    if (!std::isfinite(angle) || !std::isfinite(distance) || !std::isfinite(height)) {
+        PyErr_SetString(PyExc_ValueError, "orbit_camera angle, distance and height must be finite");
+        return NULL;
+    }
 
     self->data->orbitCamera(angle, distance, height);
     Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_build_terrain(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "heightmap", "y_scale", "cell_size", NULL};
-    const char* layer_name = nullptr;
-    PyObject* heightmap_obj = nullptr;
-    float y_scale = 1.0f;
-    float cell_size = 1.0f;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sO|ff", const_cast<char**>(kwlist),
-                                      &layer_name, &heightmap_obj, &y_scale, &cell_size)) {
-        return NULL;
-    }
-
-    // Get or create the layer
-    auto layer = self->data->getLayer(layer_name);
-    if (!layer) {
-        layer = self->data->addLayer(layer_name, 0);
-    }
-
-    // Check if heightmap_obj is a PyHeightMapObject
-    if (!PyObject_TypeCheck(heightmap_obj, &mcrfpydef::PyHeightMapType)) {
-        PyErr_SetString(PyExc_TypeError, "heightmap must be a HeightMap object");
-        return NULL;
-    }
-
-    // Get the TCOD heightmap pointer from the Python object
-    PyHeightMapObject* hm = reinterpret_cast<PyHeightMapObject*>(heightmap_obj);
-    if (!hm->heightmap) {
-        PyErr_SetString(PyExc_ValueError, "HeightMap has no data");
-        return NULL;
-    }
-
-    // Build the terrain mesh
-    layer->buildFromHeightmap(hm->heightmap, y_scale, cell_size);
-
-    return Py_BuildValue("i", static_cast<int>(layer->getVertexCount()));
-}
-
-static PyObject* Viewport3D_apply_terrain_colors(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "r_map", "g_map", "b_map", NULL};
-    const char* layer_name = nullptr;
-    PyObject* r_obj = nullptr;
-    PyObject* g_obj = nullptr;
-    PyObject* b_obj = nullptr;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOOO", const_cast<char**>(kwlist),
-                                      &layer_name, &r_obj, &g_obj, &b_obj)) {
-        return NULL;
-    }
-
-    // Get the layer
-    auto layer = self->data->getLayer(layer_name);
-    if (!layer) {
-        PyErr_Format(PyExc_ValueError, "Layer '%s' not found", layer_name);
-        return NULL;
-    }
-
-    // Validate all three are HeightMap objects
-    PyObject* heightmap_type = (PyObject*)&mcrfpydef::PyHeightMapType;
-
-    if (!PyObject_TypeCheck(r_obj, (PyTypeObject*)heightmap_type) ||
-        !PyObject_TypeCheck(g_obj, (PyTypeObject*)heightmap_type) ||
-        !PyObject_TypeCheck(b_obj, (PyTypeObject*)heightmap_type)) {
-        PyErr_SetString(PyExc_TypeError, "r_map, g_map, and b_map must all be HeightMap objects");
-        return NULL;
-    }
-
-    // Get the TCOD heightmap pointers
-    PyHeightMapObject* r_hm = reinterpret_cast<PyHeightMapObject*>(r_obj);
-    PyHeightMapObject* g_hm = reinterpret_cast<PyHeightMapObject*>(g_obj);
-    PyHeightMapObject* b_hm = reinterpret_cast<PyHeightMapObject*>(b_obj);
-
-    if (!r_hm->heightmap || !g_hm->heightmap || !b_hm->heightmap) {
-        PyErr_SetString(PyExc_ValueError, "One or more HeightMap objects have no data");
-        return NULL;
-    }
-
-    // Apply the color map
-    layer->applyColorMap(r_hm->heightmap, g_hm->heightmap, b_hm->heightmap);
-
-    Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_layer_count(PyViewport3DObject* self, PyObject* Py_UNUSED(args)) {
-    return PyLong_FromSize_t(self->data->getLayerCount());
 }
 
 // =============================================================================
@@ -2239,183 +2151,178 @@ static PyObject* Viewport3D_apply_threshold(PyViewport3DObject* self, PyObject* 
 static PyObject* Viewport3D_set_slope_cost(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"max_slope", "cost_multiplier", NULL};
     float max_slope = 0.5f;
-    float cost_multiplier = 1.0f;
+    double cost_multiplier = 1.0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ff", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fd", const_cast<char**>(kwlist),
                                       &max_slope, &cost_multiplier)) {
         return NULL;
     }
-
-    self->data->setSlopeCost(max_slope, cost_multiplier);
+    // #636/#670: the multiplier, and every cost it makes, is 0 or within [0.01, 1e6]
+    if (!UIGridPathfinding::ValidateNavCost(cost_multiplier, "cost_multiplier")) return NULL;
+    float worst = 0.0f;
+    if (!self->data->setSlopeCost(max_slope, static_cast<float>(cost_multiplier), &worst)) {
+        mcrf::PyRef v(PyFloat_FromDouble(worst));
+        if (!v) return NULL;
+        PyErr_Format(PyExc_ValueError,
+            "set_slope_cost: a cell's cost (1 + slope * cost_multiplier) would be %R; "
+            "a cost must be 0 (impassable) or a finite number in [0.01, 1e6]", v.get());
+        return NULL;
+    }
     Py_RETURN_NONE;
 }
 
+// #659: a nav cell from a Python object, as UIGridPathfinding::ExtractPosition reads a 2D
+// one: an Entity3D (its cell; it must be in THIS viewport), else a Vector or 2-sequence.
+bool extractNavCell(Viewport3D* vp, PyObject* obj, int* x, int* z, const char* arg_name) {
+    if (PyObject_TypeCheck(obj, &mcrfpydef::PyEntity3DType)) {
+        auto* entity = (PyEntity3DObject*)obj;
+        if (!entity->data) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity has no data", arg_name);
+            return false;
+        }
+        if (entity->data->isChild()) {
+            PyErr_Format(PyExc_RuntimeError,
+                "%s: a child Entity3D has no place on the navigation grid", arg_name);
+            return false;
+        }
+        auto owner = entity->data->getViewport();
+        if (!owner) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity is not attached to any grid", arg_name);
+            return false;
+        }
+        if (owner.get() != vp) {
+            PyErr_Format(PyExc_RuntimeError, "%s: Entity belongs to a different grid", arg_name);
+            return false;
+        }
+        *x = entity->data->getGridX();
+        *z = entity->data->getGridPos().second;
+        return true;
+    }
+    return PyPosition_FromObjectInt(obj, x, z, arg_name);
+}
+
+// #659: GridData.find_path, cell (x, z) for (x, y), on the nav grid's step costs (#636).
+// No collide=: 2D's collide names an entity label, and Entity3D has no labels.
 static PyObject* Viewport3D_find_path(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"start", "end", NULL};
+    static const char* kwlist[] = {"start", "end", "diagonal_cost", "heuristic", "weight", NULL};
     PyObject* start_obj = nullptr;
     PyObject* end_obj = nullptr;
+    double diagonal_cost = 1.41;
+    PyObject* heuristic_obj = nullptr;
+    float heuristic_weight = 1.0f;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", const_cast<char**>(kwlist),
-                                      &start_obj, &end_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|dOf", const_cast<char**>(kwlist),
+                                     &start_obj, &end_obj, &diagonal_cost,
+                                     &heuristic_obj, &heuristic_weight)) {
         return NULL;
     }
 
-    // Parse start tuple
-    int start_x, start_z;
-    if (!PyArg_ParseTuple(start_obj, "ii", &start_x, &start_z)) {
-        PyErr_SetString(PyExc_TypeError, "start must be a tuple of (x, z) integers");
+    // Hold the viewport: the conversions below can run user code (#558).
+    std::shared_ptr<Viewport3D> vp = self->data;
+
+    TCOD_heuristic_func_t heuristic_func = nullptr;
+    if (!UIGridPathfinding::ParsePathOptions(diagonal_cost, heuristic_obj, heuristic_weight,
+                                             &heuristic_func)) {
         return NULL;
     }
 
-    // Parse end tuple
-    int end_x, end_z;
-    if (!PyArg_ParseTuple(end_obj, "ii", &end_x, &end_z)) {
-        PyErr_SetString(PyExc_TypeError, "end must be a tuple of (x, z) integers");
+    int x1, z1, x2, z2;
+    if (!extractNavCell(vp.get(), start_obj, &x1, &z1, "start")) return NULL;
+    if (!extractNavCell(vp.get(), end_obj, &x2, &z2, "end")) return NULL;
+
+    if (!vp->isValidCell(x1, z1) || !vp->isValidCell(x2, z2)) {
+        PyErr_SetString(PyExc_ValueError, "Position out of grid bounds");
         return NULL;
     }
 
-    // Find path
-    std::vector<std::pair<int, int>> path = self->data->findPath(start_x, start_z, end_x, end_z);
-
-    // Convert to Python list
-    PyObject* result = PyList_New(path.size());
-    if (!result) {
-        return NULL;
-    }
-
-    for (size_t i = 0; i < path.size(); i++) {
-        PyObject* tuple = Py_BuildValue("(ii)", path[i].first, path[i].second);
-        if (!tuple) {
-            Py_DECREF(result);
-            return NULL;
-        }
-        PyList_SET_ITEM(result, i, tuple);
-    }
-
-    return result;
+    return UIGridPathfinding::ComputeAStarPath(vp->newCostPath(static_cast<float>(diagonal_cost)),
+                                               x1, z1, x2, z2, heuristic_func, heuristic_weight,
+                                               vp->navHeuristicScale());
 }
 
+// #659: GridData.get_dijkstra_map, on the nav grid's step costs (#636). Not cached (2D
+// caches single-root maps), and no collide= (see find_path).
+static PyObject* Viewport3D_get_dijkstra_map(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"root", "diagonal_cost", "roots", "radius", "heuristic", NULL};
+    PyObject* root_obj = NULL;
+    PyObject* roots_obj = NULL;
+    double diagonal_cost = 1.41;
+    PyObject* radius_obj = NULL;
+    PyObject* heuristic_obj = NULL;  // NULL = not passed (OCTILE); Py_None = no estimate
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OdOOO", const_cast<char**>(kwlist),
+                                     &root_obj, &diagonal_cost, &roots_obj,
+                                     &radius_obj, &heuristic_obj)) {
+        return NULL;
+    }
+
+    // #558: hold the viewport for the whole call; its size is read once.
+    std::shared_ptr<Viewport3D> vp = self->data;
+    Viewport3D* raw = vp.get();
+    UIGridPathfinding::DijkstraRequest req;
+    UIGridPathfinding::PositionExtractor extract = [raw](PyObject* obj, int* x, int* z, const char* name) {
+        return extractNavCell(raw, obj, x, z, name);
+    };
+    if (!UIGridPathfinding::ParseDijkstraRequest(root_obj, roots_obj, diagonal_cost, radius_obj,
+                                                 heuristic_obj, vp->getGridWidth(),
+                                                 vp->getGridDepth(), extract, &req)) {
+        return NULL;
+    }
+    // The conversions ran user code: the grid may have been resized under the roots.
+    for (const auto& r : req.roots) {
+        if (!vp->isValidCell(r.x, r.y)) {
+            PyErr_SetString(PyExc_ValueError, "Root position out of grid bounds");
+            return NULL;
+        }
+    }
+
+    auto dijkstra = std::make_shared<DijkstraMap>(std::static_pointer_cast<const NavSource>(vp),
+                                                  req.roots, diagonal_cost, req.radius,
+                                                  req.heuristic, std::vector<sf::Vector2i>());
+    return DijkstraMap::pyobject_for(dijkstra);
+}
+
+// #659: GridData.compute_fov, cell (x, z) for (x, y).
 static PyObject* Viewport3D_compute_fov(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"origin", "radius", NULL};
-    PyObject* origin_obj = nullptr;
-    int radius = 10;
+    static const char* kwlist[] = {"pos", "radius", "light_walls", "algorithm", NULL};
+    PyObject* pos_obj = NULL;
+    int radius = 0;
+    int light_walls = 1;
+    PyObject* algorithm_obj = NULL;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|i", const_cast<char**>(kwlist),
-                                      &origin_obj, &radius)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|ipO", const_cast<char**>(kwlist),
+                                     &pos_obj, &radius, &light_walls, &algorithm_obj)) {
         return NULL;
     }
 
-    // Parse origin tuple
-    int origin_x, origin_z;
-    if (!PyArg_ParseTuple(origin_obj, "ii", &origin_x, &origin_z)) {
-        PyErr_SetString(PyExc_TypeError, "origin must be a tuple of (x, z) integers");
+    int x, z;
+    if (!PyPosition_FromObjectInt(pos_obj, &x, &z)) {
         return NULL;
     }
 
-    // Compute FOV
-    std::vector<std::pair<int, int>> visible = self->data->computeFOV(origin_x, origin_z, radius);
-
-    // Convert to Python list
-    PyObject* result = PyList_New(visible.size());
-    if (!result) {
-        return NULL;
-    }
-
-    for (size_t i = 0; i < visible.size(); i++) {
-        PyObject* tuple = Py_BuildValue("(ii)", visible[i].first, visible[i].second);
-        if (!tuple) {
-            Py_DECREF(result);
+    TCOD_fov_algorithm_t algorithm = FOV_BASIC;
+    if (algorithm_obj != NULL) {
+        if (!PyFOV::from_arg(algorithm_obj, &algorithm)) {
             return NULL;
         }
-        PyList_SET_ITEM(result, i, tuple);
     }
 
-    return result;
+    self->data->computeFOV(x, z, radius, light_walls, algorithm);
+    Py_RETURN_NONE;
 }
 
-static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) {
+// #659: GridData.is_in_fov: is_in_fov(x, z), is_in_fov((x, z)), is_in_fov(pos=(x, z)).
+static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     int x, z;
-
-    if (!PyArg_ParseTuple(args, "ii", &x, &z)) {
+    if (!PyPosition_ParseInt(args, kwds, &x, &z, "z")) {
         return NULL;
     }
-
     return PyBool_FromLong(self->data->isInFOV(x, z));
 }
 
 // =============================================================================
 // Mesh Instance Methods (Milestone 6)
 // =============================================================================
-
-static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", "pitch", "roll", NULL};
-
-    const char* layerName = nullptr;
-    PyObject* modelObj = nullptr;
-    PyObject* posObj = nullptr;
-    float rotation = 0.0f;
-    PyObject* scaleObj = nullptr;
-    PyObject* colorObj = nullptr;
-    float pitch = 0.0f;
-    float roll = 0.0f;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOOff", const_cast<char**>(kwlist),
-                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj,
-                                     &pitch, &roll)) {
-        return NULL;
-    }
-    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
-        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
-        return NULL;
-    }
-
-    // Scale: a float (uniform) or an (sx, sy, sz) sequence (#609)
-    vec3 scale(1.0f, 1.0f, 1.0f);
-    if (scaleObj && scaleObj != Py_None && !Entity3D::parseScale(scaleObj, scale)) return NULL;
-
-    // Color: multiplied into the instance's vertex colour; None = no tint
-    vec4 tint;
-    bool hasTint = false;
-    if (colorObj && colorObj != Py_None) {
-        sf::Color c;
-        if (!PyColor::to_color(colorObj, c)) return NULL;
-        tint = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
-        hasTint = true;
-    }
-
-    // Validate model
-    if (!PyObject_TypeCheck(modelObj, &mcrfpydef::PyModel3DType)) {
-        PyErr_SetString(PyExc_TypeError, "model must be a Model3D object");
-        return NULL;
-    }
-    PyModel3DObject* modelPy = (PyModel3DObject*)modelObj;
-    if (!modelPy->data) {
-        PyErr_SetString(PyExc_ValueError, "model is invalid");
-        return NULL;
-    }
-
-    // Parse position
-    if (!PyTuple_Check(posObj) || PyTuple_Size(posObj) < 3) {
-        PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
-        return NULL;
-    }
-    float px, py, pz;
-    if (!mcrf::to_float(PyTuple_GetItem(posObj, 0), px, "pos") ||
-        !mcrf::to_float(PyTuple_GetItem(posObj, 1), py, "pos") ||
-        !mcrf::to_float(PyTuple_GetItem(posObj, 2), pz, "pos")) return NULL;
-
-    // Get or create layer
-    auto layer = self->data->getLayer(layerName);
-    if (!layer) {
-        layer = self->data->addLayer(layerName, 0);
-    }
-
-    // Add mesh instance
-    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, scale,
-                                 hasTint ? &tint : nullptr, pitch, roll);
-
-    return PyLong_FromSize_t(index);
-}
 
 static PyObject* Viewport3D_place_blocking(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"grid_pos", "footprint", "walkable", "transparent", NULL};
@@ -2462,23 +2369,6 @@ static PyObject* Viewport3D_place_blocking(PyViewport3DObject* self, PyObject* a
         }
     }
 
-    Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_clear_meshes(PyViewport3DObject* self, PyObject* args) {
-    const char* layerName = nullptr;
-
-    if (!PyArg_ParseTuple(args, "s", &layerName)) {
-        return NULL;
-    }
-
-    auto layer = self->data->getLayer(layerName);
-    if (!layer) {
-        PyErr_SetString(PyExc_ValueError, "Layer not found");
-        return NULL;
-    }
-
-    layer->clearMeshes();
     Py_RETURN_NONE;
 }
 
@@ -2570,14 +2460,14 @@ static PyObject* Viewport3D_screen_to_world(PyViewport3DObject* self, PyObject* 
     }
 
     // Adjust for viewport position (user passes screen coords relative to viewport)
-    vec3 worldPos = self->data->screenToWorld(x, y, y_plane);
+    std::optional<vec3> worldPos = self->data->screenToWorld(x, y, y_plane);
 
-    // Return None if no intersection (ray parallel to ground or invalid)
-    if (worldPos.x < 0 && worldPos.y < 0 && worldPos.z < 0) {
+    // None if the ray is parallel to the plane or points away from it (#642)
+    if (!worldPos) {
         Py_RETURN_NONE;
     }
 
-    return Py_BuildValue("(fff)", worldPos.x, worldPos.y, worldPos.z);
+    return Py_BuildValue("(fff)", worldPos->x, worldPos->y, worldPos->z);
 }
 
 static PyObject* Viewport3D_follow(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
@@ -2756,47 +2646,71 @@ typedef PyViewport3DObject PyObjectType;
 
 PyMethodDef Viewport3D_methods[] = {
     UIDRAWABLE_METHODS,
-    {"add_layer", (PyCFunction)mcrf::Viewport3D_add_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_layer(name: str, z_index: int = 0) -> dict[str, str | int]\n\n"
-     "Add a new mesh layer to the viewport. Returns a dict with the keys name, z_index, vertex_count and layer_ptr.\n\n"
-     "Args:\n"
-     "    name: Unique identifier for the layer\n"
-     "    z_index: Render order (lower = rendered first)"},
-    {"get_layer", (PyCFunction)mcrf::Viewport3D_get_layer, METH_VARARGS,
-     "get_layer(name: str, /) -> dict[str, str | int] | None\n\n"
-     "Get a layer by name."},
-    {"remove_layer", (PyCFunction)mcrf::Viewport3D_remove_layer, METH_VARARGS,
-     "remove_layer(name: str, /) -> bool\n\n"
-     "Remove a layer by name. Returns True if found and removed."},
+    {"add_layer", (PyCFunction)PyMeshLayer::vp_add_layer, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, add_layer,
+         MCRF_SIG("(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0)", "MeshLayer"),
+         MCRF_DESC("Attach a MeshLayer (as Grid.add_layer), or get the layer with this name, "
+                   "making an empty one (at z_index) if there is none; an existing one is moved "
+                   "to z_index when z_index is given."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer", "A MeshLayer. A named layer replaces any layer of the same name; "
+                  "adding a layer that is already here does nothing")
+         MCRF_ARG("name", "Name of the layer to get or make")
+         MCRF_ARG("z_index", "Draw order of the layer (lower draws first). Omitted: 0 for a new layer, unchanged for an existing one")
+         MCRF_RETURNS("The layer")
+         MCRF_RAISES("ValueError", "the layer is attached to another Viewport3D")
+         MCRF_RAISES("TypeError", "the argument is neither a MeshLayer nor a str")
+     )},
+    {"layer", (PyCFunction)PyMeshLayer::vp_layer, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, layer,
+         MCRF_SIG("(name: str)", "MeshLayer | None"),
+         MCRF_DESC("Get a mesh layer by its name."),
+         MCRF_ARGS_START
+         MCRF_ARG("name", "The name of the layer to find")
+         MCRF_RETURNS("The layer with the specified name, or None if not found")
+     )},
+    {"remove_layer", (PyCFunction)PyMeshLayer::vp_remove_layer, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, remove_layer,
+         MCRF_SIG("(name_or_layer: str | MeshLayer)", "None"),
+         MCRF_DESC("Remove a mesh layer by name or by object. The layer keeps its geometry and "
+                   "can be attached again; a layer that is not this viewport's is left alone."),
+         MCRF_ARGS_START
+         MCRF_ARG("name_or_layer", "Either a layer name (str) or the layer object itself")
+         MCRF_RAISES("KeyError", "If name is provided but no layer with that name exists")
+         MCRF_RAISES("TypeError", "If argument is not a string or MeshLayer")
+     )},
     {"orbit_camera", (PyCFunction)mcrf::Viewport3D_orbit_camera, METH_VARARGS | METH_KEYWORDS,
      "orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None\n\n"
-     "Position camera to orbit around origin.\n\n"
+     "Place the camera on a circle around the current camera_target, looking at it. The target is unchanged.\n\n"
      "Args:\n"
-     "    angle: Orbit angle in radians\n"
-     "    distance: Distance from origin\n"
-     "    height: Camera height above XZ plane"},
-    {"build_terrain", (PyCFunction)mcrf::Viewport3D_build_terrain, METH_VARARGS | METH_KEYWORDS,
-     "build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int\n\n"
-     "Build terrain mesh from HeightMap on specified layer.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to build terrain on (created if doesn't exist)\n"
-     "    heightmap: HeightMap object with height data\n"
-     "    y_scale: Vertical exaggeration factor\n"
-     "    cell_size: World-space size of each grid cell\n\n"
-     "Returns:\n"
-     "    Number of vertices in the generated mesh"},
-    {"apply_terrain_colors", (PyCFunction)mcrf::Viewport3D_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
-     "apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None\n\n"
-     "Apply per-vertex colors to terrain from RGB HeightMaps.\n\n"
-     "Args:\n"
-     "    layer_name: Name of terrain layer to colorize\n"
-     "    r_map: HeightMap for red channel (0-1 values)\n"
-     "    g_map: HeightMap for green channel (0-1 values)\n"
-     "    b_map: HeightMap for blue channel (0-1 values)\n\n"
-     "All HeightMaps must match the terrain's original dimensions."},
-    {"layer_count", (PyCFunction)mcrf::Viewport3D_layer_count, METH_NOARGS,
-     "layer_count() -> int\n\n"
-     "Get the number of mesh layers."},
+     "    angle: Yaw in degrees, as Entity3D.rotation: 0 faces +Z, positive turns toward +X. The camera goes BEHIND that heading, so vp.orbit_camera(e.rotation, d, h) sits behind entity e (angle 0 puts it at -Z of the target).\n"
+     "    distance: Horizontal distance from the target\n"
+     "    height: Camera height above the target\n\n"
+     "Raises:\n"
+     "    ValueError: If angle, distance or height is not finite"},
+    {"build_terrain", (PyCFunction)PyMeshLayer::vp_build_terrain, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, build_terrain,
+         MCRF_SIG("(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0)", "int"),
+         MCRF_DESC("layer_name's MeshLayer.build_terrain(heightmap, y_scale, cell_size); "
+                   "the layer is made (z_index 0) if there is none."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of the layer to build terrain on (created if it doesn't exist)")
+         MCRF_ARG("heightmap", "HeightMap of at least 2x2 cells")
+         MCRF_ARG("y_scale", "Vertical exaggeration factor")
+         MCRF_ARG("cell_size", "World-space size of each grid cell (> 0)")
+         MCRF_RETURNS("Number of vertices in the generated mesh")
+     )},
+    {"apply_terrain_colors", (PyCFunction)PyMeshLayer::vp_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, apply_terrain_colors,
+         MCRF_SIG("(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap)", "None"),
+         MCRF_DESC("layer_name's MeshLayer.apply_terrain_colors(r_map, g_map, b_map)."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of the terrain layer to colour")
+         MCRF_ARG("r_map", "HeightMap for red channel (0-1 values)")
+         MCRF_ARG("g_map", "HeightMap for green channel (0-1 values)")
+         MCRF_ARG("b_map", "HeightMap for blue channel (0-1 values)")
+         MCRF_RAISES("ValueError", "no layer has that name, it has no terrain, or a map's size differs from the terrain's heightmap")
+     )},
 
     // Navigation grid methods
     {"set_grid_size", (PyCFunction)mcrf::Viewport3D_set_grid_size, METH_VARARGS | METH_KEYWORDS,
@@ -2832,49 +2746,76 @@ PyMethodDef Viewport3D_methods[] = {
      "Calculate slope costs and mark steep cells unwalkable.\n\n"
      "Args:\n"
      "    max_slope: Maximum height difference before marking unwalkable\n"
-     "    cost_multiplier: Cost increase per unit slope"},
+     "    cost_multiplier: Cost increase per unit slope: 0, or within [0.01, 1e6]. Each cost made,\n"
+     "        1 + slope * cost_multiplier, must be within [0.01, 1e6] too, else ValueError and\n"
+     "        nothing changes."},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
-     "find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]\n\n"
-     "Find A* path between two points.\n\n"
-     "Args:\n"
-     "    start: Starting point as (x, z) tuple\n"
-     "    end: End point as (x, z) tuple\n\n"
-     "Returns:\n"
-     "    List of (x, z) tuples forming the path, or empty list if no path"},
+     MCRF_METHOD(Viewport3D, find_path,
+         MCRF_SIG("(start: tuple[int, int] | Vector | Entity3D, end: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41, heuristic: Heuristic | Callable | None = None, weight: float = 1.0)", "AStarPath | None"),
+         MCRF_DESC("Compute A* path between two points. The returned AStarPath can be iterated or walked step-by-step. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
+         MCRF_ARGS_START
+         MCRF_ARG("start", "Starting position as Vector, Entity3D, or (x, z) tuple")
+         MCRF_ARG("end", "Target position as Vector, Entity3D, or (x, z) tuple")
+         MCRF_ARG("diagonal_cost", "Cost of diagonal movement (default: 1.41)")
+         MCRF_ARG("heuristic", "Heuristic enum member, string name, or int (EUCLIDEAN=0, MANHATTAN=1, CHEBYSHEV=2). None uses default (Euclidean).")
+         MCRF_ARG("weight", "Heuristic weight multiplier. Values > 1.0 trade optimality for speed (weighted A*).")
+         MCRF_RETURNS("AStarPath object if path exists, None otherwise")
+         MCRF_NOTE("Unwalkable cells and cells with cost 0 are impassable. Grid.find_path's collide= is absent: it names an entity label, and Entity3D has none.")
+     )},
+    {"get_dijkstra_map", (PyCFunction)mcrf::Viewport3D_get_dijkstra_map, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, get_dijkstra_map,
+         MCRF_SIG("(root: tuple[int, int] | Vector | Entity3D | None = None, diagonal_cost: float = 1.41, roots: list[tuple[int, int] | Vector] | None = None, radius: int | None = None, heuristic: Heuristic = Heuristic.OCTILE)", "DijkstraMap"),
+         MCRF_DESC("Create a Dijkstra distance map for a root position. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
+         MCRF_ARGS_START
+         MCRF_ARG("root", "Root position as Vector, Entity3D, or (x, z) tuple.")
+         MCRF_ARG("diagonal_cost", "Cost of diagonal movement (default: 1.41)")
+         MCRF_ARG("roots", "Sequence of root positions or a DiscreteMap mask for multi-source Dijkstra. Pass 'roots' instead of 'root' for multi-source maps.")
+         MCRF_ARG("radius", "The field covers the roots' bounding box grown by radius, clipped to the grid; distances up to radius are exact. Default (None): the whole grid, up to 511 -- a field of at most 1023 x 1023 cells, 4 bytes each.")
+         MCRF_ARG("heuristic", "Estimate for positions beyond the exact field, including off the grid (default Heuristic.OCTILE, which uses diagonal_cost). None: such queries raise IndexError.")
+         MCRF_RETURNS("DijkstraMap object for querying distances and paths")
+         MCRF_NOTE("The returned map is a snapshot: it does not change when the grid does. Call get_dijkstra_map() again to follow edits. Unlike Grid's, the map is not cached, and there is no collide= (Entity3D has no labels).")
+     )},
     {"compute_fov", (PyCFunction)mcrf::Viewport3D_compute_fov, METH_VARARGS | METH_KEYWORDS,
-     "compute_fov(origin: tuple[int, int], radius: int = 10) -> list[tuple[int, int]]\n\n"
-     "Compute field of view from a position.\n\n"
-     "Args:\n"
-     "    origin: Origin point as (x, z) tuple\n"
-     "    radius: FOV radius\n\n"
-     "Returns:\n"
-     "    List of visible (x, z) positions"},
-    {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS,
-     "is_in_fov(x: int, z: int, /) -> bool\n\n"
-     "Check if a cell is in the current FOV (after compute_fov).\n\n"
-     "Args:\n"
-     "    x: X coordinate\n"
-     "    z: Z coordinate\n\n"
-     "Returns:\n"
-     "    True if the cell is visible"},
+     MCRF_METHOD(Viewport3D, compute_fov,
+         MCRF_SIG("(pos: tuple[int, int] | Vector | Entity3D, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC)", "None"),
+         MCRF_DESC("Compute field of view from a position. Updates the internal FOV state; use is_in_fov() to query visibility."),
+         MCRF_ARGS_START
+         MCRF_ARG("pos", "Cell as (x, z) tuple, list, or Vector (fractions are floored)")
+         MCRF_ARG("radius", "Maximum view distance (0 = unlimited)")
+         MCRF_ARG("light_walls", "Whether walls are lit when visible")
+         MCRF_ARG("algorithm", "FOV algorithm to use (FOV.BASIC, FOV.DIAMOND, FOV.SHADOW, FOV.PERMISSIVE_0-8)")
+         MCRF_RETURNS("None")
+     )},
+    {"is_in_fov", (PyCFunction)mcrf::Viewport3D_is_in_fov, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, is_in_fov,
+         MCRF_SIG("(x: int, z: int)", "bool"),
+         MCRF_DESC("Check if a cell is in the field of view. Must call compute_fov() first to calculate visibility."),
+         MCRF_ARGS_START
+         MCRF_ARG("x", "Column index (0-based)")
+         MCRF_ARG("z", "Row index (0-based)")
+         MCRF_RETURNS("True if the cell is visible, False otherwise")
+         MCRF_NOTE("Also accepts a single positional tuple/list/Vector: is_in_fov((x, z)) or is_in_fov(vec), or keyword form: is_in_fov(pos=(x, z)).")
+     )},
 
     // Mesh instance methods (Milestone 6)
-    {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int\n\n"
-     "Add a Model3D instance to a layer at the specified position.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to add mesh to (created if needed)\n"
-     "    model: Model3D object to place\n"
-     "    pos: World position as (x, y, z) tuple\n"
-     "    rotation: Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)\n"
-     "    scale: Uniform scale (float) or per-axis (sx, sy, sz) tuple\n"
-     "    color: Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this\n"
-     "        instance's vertex colour; None (default) draws the model as it is\n"
-     "    pitch: Nose-up tilt in degrees (about the instance's own X axis). Default 0\n"
-     "    roll: Right-side-down tilt in degrees (about its own Z axis). Default 0\n"
-     "        Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S\n\n"
-     "Returns:\n"
-     "    Index of the mesh instance"},
+    {"add_mesh", (PyCFunction)PyMeshLayer::vp_add_mesh, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, add_mesh,
+         MCRF_SIG("(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)", "MeshInstance"),
+         MCRF_DESC("layer_name's MeshLayer.add_mesh(model, pos, ...); the layer is made "
+                   "(z_index 0) if there is none."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of layer to add mesh to (created if needed)")
+         MCRF_ARG("model", "Model3D object to place")
+         MCRF_ARG("pos", "World position as (x, y, z) tuple")
+         MCRF_ARG("rotation", "Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)")
+         MCRF_ARG("scale", "Uniform scale (float) or per-axis (sx, sy, sz) tuple")
+         MCRF_ARG("color", "Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this "
+                  "instance's vertex colour; None (default) draws the model as it is")
+         MCRF_ARG("pitch", "Nose-up tilt in degrees (about the instance's own X axis). Default 0")
+         MCRF_ARG("roll", "Right-side-down tilt in degrees (about its own Z axis). Default 0. "
+                  "Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S")
+         MCRF_RETURNS("MeshInstance handle (move, recolour, hide or remove the instance through it)")
+     )},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,
      "place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None\n\n"
      "Mark grid cells as blocking for pathfinding and FOV.\n\n"
@@ -2883,11 +2824,14 @@ PyMethodDef Viewport3D_methods[] = {
      "    footprint: Size in cells as (width, depth) tuple\n"
      "    walkable: Whether cells should be walkable (default: False)\n"
      "    transparent: Whether cells should be transparent (default: False)"},
-    {"clear_meshes", (PyCFunction)mcrf::Viewport3D_clear_meshes, METH_VARARGS,
-     "clear_meshes(layer_name: str, /) -> None\n\n"
-     "Clear all mesh instances from a layer. Raises ValueError if the layer does not exist.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to clear"},
+    {"clear_meshes", (PyCFunction)PyMeshLayer::vp_clear_meshes, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, clear_meshes,
+         MCRF_SIG("(layer_name: str, /)", "None"),
+         MCRF_DESC("layer_name's MeshLayer.clear_meshes(): every instance on it is removed and its ids invalidated."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of layer to clear")
+         MCRF_RAISES("ValueError", "no layer has that name")
+     )},
 
     // Billboard methods (Milestone 6)
     {"add_billboard", (PyCFunction)mcrf::Viewport3D_add_billboard, METH_VARARGS | METH_KEYWORDS,
@@ -2961,10 +2905,15 @@ PyMethodDef Viewport3D_methods[] = {
      "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
      "Scans each column of the voxel grid and updates corresponding\n"
-     "navigation cells with walkability, transparency, height, and cost.\n\n"
+     "navigation cells with walkability, transparency, height, and cost\n"
+     "(the floor material's path_cost; 0 is impassable). A cell is opaque only\n"
+     "if an opaque voxel sits at eye level: headroom voxels above its own floor\n"
+     "when walkable, else above the lowest floor among it and its 8 neighbours\n"
+     "(see VoxelGrid.project_column).\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid to project\n"
-     "    headroom: Required air voxels above floor for walkability (default: 2)"},
+     "    headroom: Required air voxels above floor for walkability, and the\n"
+     "        eye height for transparency (default: 2)"},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
      "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"

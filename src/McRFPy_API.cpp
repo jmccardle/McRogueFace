@@ -79,6 +79,7 @@
 #include "3d/Model3D.h"     // 3D model resource
 #include "3d/Billboard.h"   // Billboard sprites
 #include "3d/PyVoxelGrid.h" // Voxel grid for 3D structures (Milestone 9)
+#include "3d/PyMeshLayer.h" // MeshLayer + MeshInstance (#645, #620)
 #include "tiled/PyTileSetFile.h"  // Tiled tileset loading
 #include "tiled/PyTileMapFile.h"  // Tiled tilemap loading
 #include "tiled/PyWangSet.h"      // Wang auto-tile sets
@@ -1042,6 +1043,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyEntityCollection3DIterType, &mcrfpydef::PyModel3DType,
         &mcrfpydef::PyBillboardType, &mcrfpydef::PyVoxelGridType,
         &mcrfpydef::PyVoxelRegionType,
+        &mcrfpydef::PyMeshLayerType, &mcrfpydef::PyMeshInstanceType,  // #645, #620
 
         /*grid layers (#147)*/
         &PyColorLayerType, &PyTileLayerType,
@@ -1163,6 +1165,13 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     mcrfpydef::PyVoxelGridType.tp_methods = PyVoxelGrid::methods;
     mcrfpydef::PyVoxelGridType.tp_getset = PyVoxelGrid::getsetters;
 
+    // MeshLayer (#645) and its MeshInstance handles (#620)
+    mcrfpydef::PyMeshLayerType.tp_init = (initproc)PyMeshLayer::init;
+    mcrfpydef::PyMeshLayerType.tp_methods = PyMeshLayer::methods;
+    mcrfpydef::PyMeshLayerType.tp_getset = PyMeshLayer::getsetters;
+    mcrfpydef::PyMeshInstanceType.tp_methods = PyMeshInstance::methods;
+    mcrfpydef::PyMeshInstanceType.tp_getset = PyMeshInstance::getsetters;
+
     // Set up PyVoxelRegionType getsetters (Milestone 11)
     mcrfpydef::PyVoxelRegionType.tp_getset = PyVoxelRegion::getsetters;
 
@@ -1209,6 +1218,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     mcrfpydef::PyEntity3DType.tp_weaklistoffset = offsetof(PyEntity3DObject, weakreflist);
     mcrfpydef::PyModel3DType.tp_weaklistoffset = offsetof(PyModel3DObject, weakreflist);
     mcrfpydef::PyBillboardType.tp_weaklistoffset = offsetof(PyBillboardObject, weakreflist);
+    mcrfpydef::PyMeshLayerType.tp_weaklistoffset = offsetof(PyMeshLayerObject, weakreflist);
 
     // #219 - Initialize PyLock context manager type
     if (PyLock::init() < 0) {

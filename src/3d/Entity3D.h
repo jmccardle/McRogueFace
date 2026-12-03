@@ -203,8 +203,9 @@ public:
     /// Compute path to target position
     std::vector<std::pair<int, int>> pathTo(int target_x, int target_z);
 
-    /// Follow a path (queue movement steps)
-    void followPath(const std::vector<std::pair<int, int>>& path);
+    /// Follow a path (#635): replaces the queued steps (the step in progress finishes), or
+    /// with append=true queues behind them.
+    void followPath(const std::vector<std::pair<int, int>>& path, bool append = false);
 
     /// Check if entity is currently moving
     bool isMoving() const { return !move_queue_.empty() || is_animating_; }
@@ -216,9 +217,14 @@ public:
     // Animation / Update
     // =========================================================================
 
-    /// Update entity state (called each frame)
-    /// @param dt Delta time in seconds
+    /// Advance the walk and skeletal animation by dt seconds of simulation time (#634).
+    /// Driven by Viewport3D::updateAll() from the engine's frame, never by drawing.
+    /// May run Python (on_anim_complete).
     void update(float dt);
+
+    /// Seconds per one-cell step (#634; the 2D Entity.move_speed contract). > 0.
+    float getMoveSpeed() const { return move_speed_; }
+    void setMoveSpeed(float s) { move_speed_ = s; }
 
     /// Property system for animation
     bool setProperty(const std::string& name, float value);
@@ -262,8 +268,12 @@ public:
     /// Get current animation frame (approximate)
     int getAnimFrame() const;
 
-    /// Update skeletal animation (call before render)
+    /// Advance skeletal animation time by dt (auto-animate, loop/complete, on_anim_complete).
     void updateAnimation(float dt);
+
+    /// Compute bone matrices for the current clip at the current anim_time. Pure: changes no
+    /// time and runs no callbacks, so drawing (a screenshot included) never advances anything.
+    void samplePose();
 
     /// Get computed bone matrices for shader
     const std::vector<mat4>& getBoneMatrices() const { return bone_matrices_; }
@@ -374,12 +384,15 @@ public:
 
     // Methods
     static PyObject* py_path_to(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_find_path(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_teleport(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_at(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_update_visibility(PyEntity3DObject* self, PyObject* args);
     static PyObject* py_animate(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
-    static PyObject* py_follow_path(PyEntity3DObject* self, PyObject* args);
+    static PyObject* py_follow_path(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static PyObject* py_clear_path(PyEntity3DObject* self, PyObject* args);
+    static PyObject* get_move_speed(PyEntity3DObject* self, void* closure);
+    static int set_move_speed(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_is_moving(PyEntity3DObject* self, void* closure);
     static PyObject* py_to_world(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
 
@@ -431,7 +444,7 @@ private:
     std::queue<std::pair<int, int>> move_queue_;
     bool is_animating_ = false;
     float move_progress_ = 0.0f;
-    float move_speed_ = 5.0f;  // Cells per second
+    float move_speed_ = 0.2f;  // Seconds per one-cell step (#634)
     vec3 move_start_pos_;
 
     // Skeletal animation state

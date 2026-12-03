@@ -10,6 +10,8 @@
 #include "PyDiscreteMap.h"
 #include "McRFPy_Doc.h"
 #include "PyWrap.h"
+#include "3d/Viewport3D.h"
+#include "3d/Entity3D.h"
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
@@ -25,7 +27,16 @@ static constexpr unsigned int DIJKSTRA_INF = 0xFFFFFFFFu;  // libtcod's "no dist
 static const int DESCENT_DX[8] = {-1, 0, 1, 0, -1, 1, 1, -1};
 static const int DESCENT_DY[8] = {0, -1, 0, 1, -1, -1, 1, 1};
 
-DijkstraMap::DijkstraMap(const std::shared_ptr<GridData>& g, const std::vector<sf::Vector2i>& roots_in,
+// #659: a window-sized copy of a NavSource's step costs, for libtcod's cost callback.
+namespace {
+struct WindowCosts { const std::vector<float>* costs; int w; };
+float windowStepCost(int, int, int xTo, int yTo, void* user_data) {
+    const auto* wc = static_cast<const WindowCosts*>(user_data);
+    return (*wc->costs)[static_cast<size_t>(yTo) * wc->w + xTo];
+}
+}  // namespace
+
+DijkstraMap::DijkstraMap(const std::shared_ptr<const NavSource>& g, const std::vector<sf::Vector2i>& roots_in,
                          float diag_cost, int radius_in, int heuristic_in,
                          const std::vector<sf::Vector2i>& blocked)
     : tcod_dijkstra(nullptr)
@@ -41,39 +52,65 @@ DijkstraMap::DijkstraMap(const std::shared_ptr<GridData>& g, const std::vector<s
     // The window: the roots' bounding box grown by `radius`, clipped to the grid. A
     // radius past the grid's own size changes nothing, so clamp it before the
     // arithmetic can overflow.
-    const int r = std::min(radius, std::max(g->grid_w, g->grid_h));
+    const int grid_w = g->navWidth(), grid_h = g->navHeight();
+    const int r = std::min(radius, std::max(grid_w, grid_h));
     int minx = roots[0].x, maxx = roots[0].x, miny = roots[0].y, maxy = roots[0].y;
     for (const auto& p : roots) {
         minx = std::min(minx, p.x); maxx = std::max(maxx, p.x);
         miny = std::min(miny, p.y); maxy = std::max(maxy, p.y);
     }
     const MapRegion win = MapRegion::window(minx - r, miny - r, maxx + r + 1, maxy + r + 1,
-                                            g->grid_w, g->grid_h);
+                                            grid_w, grid_h);
     win_x = win.src_x; win_y = win.src_y; win_w = win.width; win_h = win.height;
     if (win_w <= 0 || win_h <= 0) return;
 
-    // Exact threshold, in libtcod's integer hundredths: a path costing at most r steps'
-    // worth never leaves the window, since every step costs at least min(cardinal,
-    // diagonal) and moves the Chebyshev distance by at most 1.
+    // The cheapest step, in libtcod's integer hundredths, is min(cardinal, diagonal)
+    // times the cheapest cell's cost (libtcod truncates cost * units, monotonically).
     const int diag_units = static_cast<int>(diagonal_cost * 100.0f + 0.1f);  // as libtcod
     const unsigned int step_units = diag_units > 0 ? std::min(100, diag_units) : 100;
-    const unsigned long long limit = static_cast<unsigned long long>(r) * step_units;
-    threshold = static_cast<float>(limit) * 0.01f;
+    unsigned int min_step = step_units;
 
-    // A window-sized copy of the walkable plane, with the collide= cells blocked. The
-    // grid's own TCODMap is never touched (it used to be marked and restored).
-    TCODMap window(win_w, win_h);
-    for (int y = 0; y < win_h; y++) {
-        for (int x = 0; x < win_w; x++) {
-            window.setProperties(x, y, false, g->walkable_plane[win.src_idx(x, y)] != 0);
+    // Uniform costs (every 2D grid): libtcod's map flood, straight from walkability,
+    // with the collide= cells blocked. The grid's own TCODMap is never touched (it used
+    // to be marked and restored).
+    // Otherwise (#659, #636) its cost-callback flood over a window-sized copy of the
+    // step costs (0 = impassable): with every cost 1 the two agree exactly.
+    std::unique_ptr<TCODMap> window;
+    std::vector<float> costs;
+    WindowCosts wc{&costs, win_w};  // read only while computing; finish() drops the pointer
+    if (g->navUniformCost()) {
+        window = std::make_unique<TCODMap>(win_w, win_h);
+        for (int y = 0; y < win_h; y++) {
+            for (int x = 0; x < win_w; x++) {
+                window->setProperties(x, y, false, g->navWalkable(win_x + x, win_y + y));
+            }
         }
-    }
-    for (const auto& c : blocked) {
-        const int bx = c.x - win_x, by = c.y - win_y;
-        if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) window.setProperties(bx, by, false, false);
+        for (const auto& c : blocked) {
+            const int bx = c.x - win_x, by = c.y - win_y;
+            if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) window->setProperties(bx, by, false, false);
+        }
+        tcod_dijkstra = TCOD_dijkstra_new(window->data, diagonal_cost);
+    } else {
+        g->navCostWindow(win_x, win_y, win_w, win_h, costs);
+        for (const auto& c : blocked) {
+            const int bx = c.x - win_x, by = c.y - win_y;
+            if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) costs[static_cast<size_t>(by) * win_w + bx] = 0.0f;
+        }
+        // #670: a cell may cost under 1, so the threshold and the estimates use the
+        // cheapest step, not a unit one.
+        float cheapest = 0.0f;
+        for (float c : costs)
+            if (c > 0.0f && (cheapest == 0.0f || c < cheapest)) cheapest = c;
+        if (cheapest > 0.0f) min_step = static_cast<unsigned int>(cheapest * static_cast<float>(step_units));
+        heuristic_scale = g->navHeuristicScale();
+        tcod_dijkstra = TCOD_dijkstra_new_using_function(win_w, win_h, windowStepCost, &wc, diagonal_cost);
     }
 
-    tcod_dijkstra = TCOD_dijkstra_new(window.data, diagonal_cost);
+    // Exact threshold, in hundredths: a path costing at most r cheapest steps' worth
+    // never leaves the window, since every step costs at least min_step and moves the
+    // Chebyshev distance by at most 1.
+    const unsigned long long limit = static_cast<unsigned long long>(r) * min_step;
+    threshold = static_cast<float>(limit) * 0.01f;
     if (roots.size() == 1) {
         TCOD_dijkstra_compute(tcod_dijkstra, roots[0].x - win_x, roots[0].y - win_y);
     } else {
@@ -93,11 +130,11 @@ DijkstraMap::DijkstraMap(const std::shared_ptr<GridData>& g, const std::vector<s
     complete = true;
     for (int wy = 0; wy < win_h && complete; wy++) {
         if ((win_x > 0 && reached(0, wy)) ||
-            (win_x + win_w < g->grid_w && reached(win_w - 1, wy))) complete = false;
+            (win_x + win_w < grid_w && reached(win_w - 1, wy))) complete = false;
     }
     for (int wx = 0; wx < win_w && complete; wx++) {
         if ((win_y > 0 && reached(wx, 0)) ||
-            (win_y + win_h < g->grid_h && reached(wx, win_h - 1))) complete = false;
+            (win_y + win_h < grid_h && reached(wx, win_h - 1))) complete = false;
     }
     if (!complete) {
         // Cut at the threshold (#445 decision): every value kept is exact.
@@ -118,6 +155,8 @@ void DijkstraMap::finish(TCOD_Dijkstra* d)
     free(d->nodes);  // libtcod's own malloc (same toolchain/CRT on every target)
     d->nodes = nullptr;
     d->map = nullptr;
+    d->func = nullptr;       // #659: a cost callback's data lived only for the compute
+    d->user_data = nullptr;
 }
 
 DijkstraMap::DijkstraMap(const DijkstraMap& src, CopyField)
@@ -129,6 +168,7 @@ DijkstraMap::DijkstraMap(const DijkstraMap& src, CopyField)
     , heuristic(src.heuristic)
     , win_x(src.win_x), win_y(src.win_y), win_w(src.win_w), win_h(src.win_h)
     , threshold(src.threshold)
+    , heuristic_scale(src.heuristic_scale)
     , complete(src.complete)
     , is_inverted(src.is_inverted)
     , inverted_max(src.inverted_max)
@@ -183,8 +223,8 @@ float DijkstraMap::estimateAt(int x, int y) const {
     // construction, farther than the threshold from every root.
     float best = -1.0f;
     for (const auto& p : roots) {
-        const float e = PyHeuristic::estimate(heuristic, double(x) - p.x, double(y) - p.y,
-                                              diagonal_cost);
+        const float e = heuristic_scale * PyHeuristic::estimate(heuristic, double(x) - p.x,
+                                                                double(y) - p.y, diagonal_cost);
         if (best < 0.0f || e < best) best = e;
     }
     return std::max(best, threshold);
@@ -310,8 +350,8 @@ sf::Vector2i DijkstraMap::descentStep(int x, int y, bool* valid) const {
         Kind nk;
         const double v = key(nx, ny, &nk);
         if (nk == Kind::ESTIMATE) {
-            if (!g || nx < 0 || ny < 0 || nx >= g->grid_w || ny >= g->grid_h ||
-                !g->isWalkable(nx, ny)) continue;
+            if (!g || nx < 0 || ny < 0 || nx >= g->navWidth() || ny >= g->navHeight() ||
+                !g->navWalkable(nx, ny)) continue;
         } else if (nk != Kind::EXACT) {
             continue;
         }
@@ -356,6 +396,18 @@ bool UIGridPathfinding::ExtractPosition(PyObject* obj, int* x, int* y,
     // A Vector, tuple, list or other 2-sequence: the integer position helper (floored,
     // range-checked, held references; its TypeError names the argument).
     return PyPosition_FromObjectInt(obj, x, y, arg_name);
+}
+
+// #659: a DijkstraMap query position: what ExtractPosition reads, or an Entity3D under
+// find_path's rules for one (on this map's viewport, not a child; same messages).
+static bool ExtractMapPosition(const DijkstraMap* map, PyObject* obj, int* x, int* y,
+                               const char* arg_name) {
+    if (PyObject_TypeCheck(obj, &mcrfpydef::PyEntity3DType)) {
+        auto src = map->source();
+        auto* vp = const_cast<mcrf::Viewport3D*>(dynamic_cast<const mcrf::Viewport3D*>(src.get()));
+        return mcrf::extractNavCell(vp, obj, x, y, arg_name);  // vp null: "a different grid"
+    }
+    return UIGridPathfinding::ExtractPosition(obj, x, y, nullptr, arg_name);
 }
 
 //=============================================================================
@@ -547,7 +599,7 @@ PyObject* UIGridPathfinding::DijkstraMap_distance(PyDijkstraMapObject* self, PyO
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -574,7 +626,7 @@ PyObject* UIGridPathfinding::DijkstraMap_path_from(PyDijkstraMapObject* self, Py
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -613,7 +665,7 @@ PyObject* UIGridPathfinding::DijkstraMap_step_from(PyDijkstraMapObject* self, Py
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -670,7 +722,7 @@ PyObject* UIGridPathfinding::DijkstraMap_is_exact(PyDijkstraMapObject* self, PyO
         return nullptr;
     }
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) return nullptr;
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) return nullptr;
     return PyBool_FromLong(self->data->isExact(x, y));
 }
 
@@ -696,7 +748,7 @@ PyObject* UIGridPathfinding::DijkstraMap_descent_step(PyDijkstraMapObject* self,
         return nullptr;
     }
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return nullptr;
     }
     if (!dijkstra_require_answer(self->data.get(), x, y)) return nullptr;
@@ -776,6 +828,17 @@ PyObject* UIGridPathfinding::DijkstraMap_to_heightmap(PyDijkstraMapObject* self,
 //=============================================================================
 // GridData::DijkstraCache (#425)
 //=============================================================================
+
+// #659: GridData's NavSource window fill, straight from the walkable plane.
+void GridData::navCostWindow(int x0, int y0, int w, int h, std::vector<float>& out) const
+{
+    out.resize(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* row = &walkable_plane[static_cast<size_t>(y0 + y) * grid_w + x0];
+        float* dst = &out[static_cast<size_t>(y) * w];
+        for (int x = 0; x < w; x++) dst[x] = row[x] ? 1.0f : 0.0f;
+    }
+}
 
 void GridData::DijkstraCache::erase(std::map<Key, Entry>::iterator it)
 {
@@ -910,34 +973,14 @@ PyObject* UIGridPathfinding::Grid_find_path(PyGridDataObject* self, PyObject* ar
         return NULL;
     }
 
-    // diagonal_cost reaches (int)(diagonal_cost * 100 + 0.1) (and libtcod's own cost maths):
-    // finite, and small enough that the product fits an int (#540 item 7)
-    if (!mcrf::require_finite(diagonal_cost, "diagonal_cost")) return NULL;
-    if (std::fabs(diagonal_cost) > 1.0e6) {
-        PyErr_SetString(PyExc_OverflowError, "diagonal_cost must be within +/-1e6");
-        return NULL;
-    }
-
     if (!self->data) {
         PyErr_SetString(PyExc_RuntimeError, "Grid is invalid");
         return NULL;
     }
 
-    if (heuristic_weight <= 0.0f) {
-        PyErr_SetString(PyExc_ValueError, "weight must be positive");
-        return NULL;
-    }
-
-    // #558: the heuristic conversion (an enum's .value can be user code) comes BEFORE the positions are
-    // bounds-checked against the grid, so the check describes the grid as it is when it is used.
     TCOD_heuristic_func_t heuristic_func = nullptr;
-    if (heuristic_obj && heuristic_obj != Py_None) {
-        int hval = 0;
-        if (!PyHeuristic::from_arg(heuristic_obj, &hval)) {
-            return NULL;
-        }
-        heuristic_func = PyHeuristic::get_function(hval);
-        PyHeuristic::set_path_diagonal_cost(diagonal_cost);  // for OCTILE
+    if (!ParsePathOptions(diagonal_cost, heuristic_obj, heuristic_weight, &heuristic_func)) {
+        return NULL;
     }
 
     int x1, y1, x2, y2;
@@ -962,19 +1005,83 @@ PyObject* UIGridPathfinding::Grid_find_path(PyGridDataObject* self, PyObject* ar
     TCODMap* tcmap = self->data->getTCODMap();
 
     // Build path handle. Use C API so we can set the heuristic/weight when requested.
-    TCOD_path_t tcod_path = TCOD_path_new_using_map(tcmap->data, diagonal_cost);
+    PyObject* result = ComputeAStarPath(TCOD_path_new_using_map(tcmap->data, diagonal_cost),
+                                        x1, y1, x2, y2, heuristic_func, heuristic_weight);
+
+    // Restore walkability before returning
+    restoreCollisionLabel(self->data.get(), restore_list);
+    return result;
+}
+
+// #659: the find_path() options GridData and Viewport3D both take, validated in one place.
+bool UIGridPathfinding::ValidateDiagonalCost(double diagonal_cost) {
+    // diagonal_cost reaches (int)(diagonal_cost * 100 + 0.1) (and libtcod's own cost maths):
+    // finite, and small enough that the product fits an int (#540 item 7)
+    if (!mcrf::require_finite(diagonal_cost, "diagonal_cost")) return false;
+    if (std::fabs(diagonal_cost) > 1.0e6) {
+        PyErr_SetString(PyExc_OverflowError, "diagonal_cost must be within +/-1e6");
+        return false;
+    }
+    return true;
+}
+
+bool UIGridPathfinding::ValidateNavCost(double cost, const char* what) {
+    if (navCostInRange(cost)) return true;
+    mcrf::PyRef v(PyFloat_FromDouble(cost));
+    if (!v) return false;
+    PyErr_Format(PyExc_ValueError,
+        "%s must be 0 (impassable) or a finite number in [0.01, 1e6], got %R", what, v.get());
+    return false;
+}
+
+bool UIGridPathfinding::NavCostFromPy(PyObject* value, float& out, const char* what) {
+    if (!PyNumber_Check(value) && !PyIndex_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a number (int or float)", what);
+        return false;
+    }
+    const double d = PyFloat_AsDouble(value);
+    if (d == -1.0 && PyErr_Occurred()) return false;
+    if (!ValidateNavCost(d, what)) return false;
+    out = static_cast<float>(d);
+    return true;
+}
+
+bool UIGridPathfinding::ParsePathOptions(double diagonal_cost, PyObject* heuristic_obj, float weight,
+                                         TCOD_heuristic_func_t* heuristic_func) {
+    if (!ValidateDiagonalCost(diagonal_cost)) return false;
+
+    if (weight <= 0.0f) {
+        PyErr_SetString(PyExc_ValueError, "weight must be positive");
+        return false;
+    }
+
+    // #558: the heuristic conversion (an enum's .value can be user code) comes BEFORE the positions are
+    // bounds-checked against the grid, so the check describes the grid as it is when it is used.
+    *heuristic_func = nullptr;
+    if (heuristic_obj && heuristic_obj != Py_None) {
+        int hval = 0;
+        if (!PyHeuristic::from_arg(heuristic_obj, &hval)) {
+            return false;
+        }
+        *heuristic_func = PyHeuristic::get_function(hval);
+        PyHeuristic::set_path_diagonal_cost(diagonal_cost);  // for OCTILE
+    }
+    return true;
+}
+
+// #659: run a prepared libtcod path, taking ownership of it, and wrap the result.
+PyObject* UIGridPathfinding::ComputeAStarPath(TCOD_path_t tcod_path, int x1, int y1, int x2, int y2,
+                                              TCOD_heuristic_func_t heuristic_func, float heuristic_weight,
+                                              float heuristic_scale) {
+    if (!tcod_path) return PyErr_NoMemory();
+    heuristic_weight *= heuristic_scale;  // #670: a lower bound on maps with sub-1 costs
     if (heuristic_func || heuristic_weight != 1.0f) {
         // Passing null heuristic_func keeps the default (Euclidean) while still allowing
         // weight override; non-null installs the chosen built-in.
         TCOD_path_set_heuristic(tcod_path, heuristic_func, heuristic_weight);
     }
 
-    bool found = TCOD_path_compute(tcod_path, x1, y1, x2, y2);
-
-    // Restore walkability before returning
-    restoreCollisionLabel(self->data.get(), restore_list);
-
-    if (!found) {
+    if (!TCOD_path_compute(tcod_path, x1, y1, x2, y2)) {
         TCOD_path_delete(tcod_path);
         Py_RETURN_NONE;
     }
@@ -1009,7 +1116,9 @@ PyObject* UIGridPathfinding::Grid_find_path(PyGridDataObject* self, PyObject* ar
 //   - a DiscreteMap mask (non-zero cells become roots)
 // Returns true on success; populates `out_roots` and `out_mask_used`.
 // If a DiscreteMap mask is used, caller should prefer the masked C path.
-static bool collectRoots(PyObject* root_obj, GridData* grid,
+// #659: `extract` reads one position (a 2D grid's or a Viewport3D's), the map is grid_w x grid_h.
+static bool collectRoots(PyObject* root_obj, int grid_w, int grid_h,
+                         const UIGridPathfinding::PositionExtractor& extract,
                          std::vector<sf::Vector2i>* out_roots,
                          PyDiscreteMapObject** out_mask)
 {
@@ -1023,11 +1132,11 @@ static bool collectRoots(PyObject* root_obj, GridData* grid,
             PyErr_SetString(PyExc_RuntimeError, "DiscreteMap is invalid");
             return false;
         }
-        if (dmap->data->width() != grid->grid_w || dmap->data->height() != grid->grid_h) {
+        if (dmap->data->width() != grid_w || dmap->data->height() != grid_h) {
             PyErr_Format(PyExc_ValueError,
                 "DiscreteMap size (%dx%d) does not match grid size (%dx%d)",
                 dmap->data->width(), dmap->data->height(),
-                grid->grid_w, grid->grid_h);
+                grid_w, grid_h);
             return false;
         }
         if (out_mask) *out_mask = dmap;
@@ -1036,8 +1145,8 @@ static bool collectRoots(PyObject* root_obj, GridData* grid,
 
     // Single position path (Vector / Entity / (x,y) tuple): ExtractPosition accepts these.
     int x = 0, y = 0;
-    if (UIGridPathfinding::ExtractPosition(root_obj, &x, &y, grid, "root")) {
-        if (x < 0 || x >= grid->grid_w || y < 0 || y >= grid->grid_h) {
+    if (extract(root_obj, &x, &y, "root")) {
+        if (x < 0 || x >= grid_w || y < 0 || y >= grid_h) {
             PyErr_SetString(PyExc_ValueError, "Root position out of grid bounds");
             return false;
         }
@@ -1061,13 +1170,13 @@ static bool collectRoots(PyObject* root_obj, GridData* grid,
         PyObject* item;
         while ((item = PyIter_Next(iter)) != NULL) {
             int rx = 0, ry = 0;
-            if (!UIGridPathfinding::ExtractPosition(item, &rx, &ry, grid, "root")) {
+            if (!extract(item, &rx, &ry, "root")) {
                 Py_DECREF(item);
                 Py_DECREF(iter);
                 return false;
             }
             Py_DECREF(item);
-            if (rx < 0 || rx >= grid->grid_w || ry < 0 || ry >= grid->grid_h) {
+            if (rx < 0 || rx >= grid_w || ry < 0 || ry >= grid_h) {
                 Py_DECREF(iter);
                 PyErr_Format(PyExc_ValueError,
                     "Root (%d,%d) out of grid bounds", rx, ry);
@@ -1089,6 +1198,79 @@ static bool collectRoots(PyObject* root_obj, GridData* grid,
     return false;
 }
 
+// #659: everything get_dijkstra_map() takes except collide=, parsed and validated once for
+// GridData and Viewport3D. Runs user code (radius, heuristic, positions): the caller holds
+// its map for the whole call (#558) and passes its size.
+bool UIGridPathfinding::ParseDijkstraRequest(PyObject* root_obj, PyObject* roots_obj,
+                                             double diagonal_cost, PyObject* radius_obj,
+                                             PyObject* heuristic_obj, int grid_w, int grid_h,
+                                             const PositionExtractor& extract, DijkstraRequest* out)
+{
+    if (!ValidateDiagonalCost(diagonal_cost)) return false;
+    out->diagonal_cost = diagonal_cost;
+
+    // Accept either `root=` (back-compat, also accepts multi-input now) or `roots=`.
+    PyObject* input_obj = roots_obj ? roots_obj : root_obj;
+    if (!input_obj) {
+        PyErr_SetString(PyExc_TypeError,
+            "get_dijkstra_map() requires 'root' or 'roots' argument");
+        return false;
+    }
+    if (roots_obj && root_obj) {
+        PyErr_SetString(PyExc_TypeError,
+            "get_dijkstra_map(): pass 'root' or 'roots', not both");
+        return false;
+    }
+
+    // #445: radius of the field's window. Default: the whole grid, up to 511 (a field
+    // of at most 1023 x 1023), so grids up to 1023 on a side are unchanged.
+    out->radius = std::min(std::max(grid_w, grid_h), DijkstraMap::DEFAULT_MAX_RADIUS);
+    if (radius_obj && radius_obj != Py_None) {
+        if (!PyLong_Check(radius_obj)) {
+            PyErr_SetString(PyExc_TypeError, "radius must be an int or None");
+            return false;
+        }
+        long r = PyLong_AsLong(radius_obj);
+        if (r == -1 && PyErr_Occurred()) return false;
+        if (r < 0) {
+            PyErr_SetString(PyExc_ValueError, "radius must be >= 0");
+            return false;
+        }
+        out->radius = static_cast<int>(std::min<long>(r, INT32_MAX / 2));
+    }
+
+    // #445: the estimate beyond the exact field. None: such queries raise instead.
+    out->heuristic = PyHeuristic::OCTILE;
+    if (heuristic_obj == Py_None) {
+        out->heuristic = DijkstraMap::NO_HEURISTIC;
+    } else if (heuristic_obj && !PyHeuristic::from_arg(heuristic_obj, &out->heuristic)) {
+        return false;
+    }
+
+    PyDiscreteMapObject* mask_obj = nullptr;
+    if (!collectRoots(input_obj, grid_w, grid_h, extract, &out->roots, &mask_obj)) {
+        return false;
+    }
+    out->from_mask = mask_obj != nullptr;
+    if (mask_obj) {
+        // A mask is an explicit root list for compute_multi (same distances as
+        // compute_masked); its window is the set cells' bounding box grown by radius.
+        const uint8_t* buf = mask_obj->data->data();
+        const int w = mask_obj->data->width();
+        const int h = mask_obj->data->height();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (buf[y * w + x] != 0) out->roots.push_back(sf::Vector2i(x, y));
+            }
+        }
+        if (out->roots.empty()) {
+            PyErr_SetString(PyExc_ValueError, "DiscreteMap mask has no non-zero cells");
+            return false;
+        }
+    }
+    return true;
+}
+
 PyObject* UIGridPathfinding::Grid_get_dijkstra_map(PyGridDataObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"root", "diagonal_cost", "collide", "roots", "radius",
                                    "heuristic", NULL};
@@ -1105,29 +1287,8 @@ PyObject* UIGridPathfinding::Grid_get_dijkstra_map(PyGridDataObject* self, PyObj
         return NULL;
     }
 
-    // diagonal_cost reaches (int)(diagonal_cost * 100 + 0.1) (and libtcod's own cost maths):
-    // finite, and small enough that the product fits an int (#540 item 7)
-    if (!mcrf::require_finite(diagonal_cost, "diagonal_cost")) return NULL;
-    if (std::fabs(diagonal_cost) > 1.0e6) {
-        PyErr_SetString(PyExc_OverflowError, "diagonal_cost must be within +/-1e6");
-        return NULL;
-    }
-
     if (!self->data) {
         PyErr_SetString(PyExc_RuntimeError, "Grid is invalid");
-        return NULL;
-    }
-
-    // Accept either `root=` (back-compat, also accepts multi-input now) or `roots=`.
-    PyObject* input_obj = roots_obj ? roots_obj : root_obj;
-    if (!input_obj) {
-        PyErr_SetString(PyExc_TypeError,
-            "get_dijkstra_map() requires 'root' or 'roots' argument");
-        return NULL;
-    }
-    if (roots_obj && root_obj) {
-        PyErr_SetString(PyExc_TypeError,
-            "get_dijkstra_map(): pass 'root' or 'roots', not both");
         return NULL;
     }
 
@@ -1137,58 +1298,23 @@ PyObject* UIGridPathfinding::Grid_get_dijkstra_map(PyGridDataObject* self, PyObj
     const std::shared_ptr<GridData> grid_hold = self->data;
     GridData* grid = grid_hold.get();
 
-    // #445: radius of the field's window. Default: the whole grid, up to 511 (a field
-    // of at most 1023 x 1023), so grids up to 1023 on a side are unchanged.
-    int radius = std::min(std::max(grid->grid_w, grid->grid_h), DijkstraMap::DEFAULT_MAX_RADIUS);
-    if (radius_obj && radius_obj != Py_None) {
-        if (!PyLong_Check(radius_obj)) {
-            PyErr_SetString(PyExc_TypeError, "radius must be an int or None");
-            return NULL;
-        }
-        long r = PyLong_AsLong(radius_obj);
-        if (r == -1 && PyErr_Occurred()) return NULL;
-        if (r < 0) {
-            PyErr_SetString(PyExc_ValueError, "radius must be >= 0");
-            return NULL;
-        }
-        radius = static_cast<int>(std::min<long>(r, INT32_MAX / 2));
-    }
-
-    // #445: the estimate beyond the exact field. None: such queries raise instead.
-    int heuristic = PyHeuristic::OCTILE;
-    if (heuristic_obj == Py_None) {
-        heuristic = DijkstraMap::NO_HEURISTIC;
-    } else if (heuristic_obj && !PyHeuristic::from_arg(heuristic_obj, &heuristic)) {
+    DijkstraRequest req;
+    PositionExtractor extract = [grid](PyObject* obj, int* x, int* y, const char* name) {
+        return ExtractPosition(obj, x, y, grid, name);
+    };
+    if (!ParseDijkstraRequest(root_obj, roots_obj, diagonal_cost, radius_obj, heuristic_obj,
+                              grid->grid_w, grid->grid_h, extract, &req)) {
         return NULL;
     }
-
-    std::vector<sf::Vector2i> roots;
-    PyDiscreteMapObject* mask_obj = nullptr;
-    if (!collectRoots(input_obj, grid, &roots, &mask_obj)) {
-        return NULL;
-    }
-    if (mask_obj) {
-        // A mask is an explicit root list for compute_multi (same distances as
-        // compute_masked); its window is the set cells' bounding box grown by radius.
-        const uint8_t* buf = mask_obj->data->data();
-        const int w = mask_obj->data->width();
-        const int h = mask_obj->data->height();
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                if (buf[y * w + x] != 0) roots.push_back(sf::Vector2i(x, y));
-            }
-        }
-        if (roots.empty()) {
-            PyErr_SetString(PyExc_ValueError, "DiscreteMap mask has no non-zero cells");
-            return NULL;
-        }
-    }
+    const std::vector<sf::Vector2i>& roots = req.roots;
+    const int radius = req.radius;
+    const int heuristic = req.heuristic;
 
     std::string label_str = collide_label ? collide_label : "";
 
     // Single-root requests are cached (#425: see GridData::DijkstraCache -- a map is
     // returned only while it still describes the grid, and the cache bounds itself).
-    const bool cacheable = !mask_obj && roots.size() == 1;
+    const bool cacheable = !req.from_mask && roots.size() == 1;
     const auto key = cacheable
         ? std::make_tuple(roots[0].x, roots[0].y, label_str, static_cast<float>(diagonal_cost), radius, heuristic)
         : std::make_tuple(0, 0, std::string(), 0.0f, 0, 0);
@@ -1316,7 +1442,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "float | None"),
          MCRF_DESC("Get distance from position to the nearest root. Any position is answered, on or off the grid: exact within the map's field, otherwise the map's heuristic estimate (a lower bound). is_exact(pos) tells which.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Float distance or estimate, or None if the position is certainly unreachable")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1326,7 +1452,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "AStarPath"),
          MCRF_DESC("Get full path from position to root, along the exact field.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Starting position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Starting position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("AStarPath from pos toward root (empty at a root or if unreachable), or None if pos is beyond the exact field")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1336,7 +1462,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "Vector | None"),
          MCRF_DESC("Get single step from position toward root. Beyond the exact field this is a greedy step to the walkable neighbour with the lowest estimate (it needs the grid to still exist).")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Current position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Current position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Next position as Vector, or None if at root, unreachable, or no neighbour is closer")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1363,7 +1489,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "Vector | None"),
          MCRF_DESC("Get the adjacent cell with the lowest distance (steepest descent). Unlike step_from, this always returns the best neighbor in a single hop without following a precomputed path.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Current position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Current position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Next position as Vector, or None if pos is a local minimum")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1373,7 +1499,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "bool"),
          MCRF_DESC("Whether distance(pos) is certain: an exact distance, or certainly unreachable. False where it is the heuristic's estimate.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Position as Vector, Entity, or (x, y) tuple (any position, on or off the grid)")
+         MCRF_ARG("pos", "Position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple (any position, on or off the grid)")
          MCRF_RETURNS("True if the answer for pos is exact")
      )},
 

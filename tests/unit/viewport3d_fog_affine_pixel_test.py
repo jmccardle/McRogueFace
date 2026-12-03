@@ -62,7 +62,7 @@ vp2 = make_viewport("affine_px", (0, 0, 5), (0, 0, 0), **FLAT)
 vp2.add_layer("empty")
 bb = mcrfpy.Billboard(texture=half_and_half(), sprite_index=0, pos=(0, 0, 0), scale=4.0,
                       facing="fixed")
-bb.phi = 1.05  # ~60 degrees: one edge comes toward the camera, the other recedes
+bb.phi = 60.0  # degrees: one edge comes toward the camera, the other recedes
 vp2.add_billboard(bb)
 
 vp2.enable_affine = False

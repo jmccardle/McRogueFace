@@ -12,7 +12,9 @@
 #include "Math3D.h"
 #include "Camera3D.h"
 #include "VoxelPoint.h"
+#include "NavSource.h"
 #include <memory>
+#include <optional>
 #include <vector>
 #include <list>
 #include <algorithm>
@@ -49,7 +51,7 @@ namespace mcrf {
 // Renders 3D content to an FBO, then blits to screen at display size
 // =============================================================================
 
-class Viewport3D : public UIDrawable {
+class Viewport3D : public UIDrawable, public NavSource {
 public:
     Viewport3D();
     Viewport3D(float x, float y, float width, float height);
@@ -85,15 +87,17 @@ public:
     vec3 getCameraPosition() const { return camera_.getPosition(); }
     vec3 getCameraTarget() const { return camera_.getTarget(); }
 
-    // Camera orbit helper for demos
-    void orbitCamera(float angle, float distance, float height);
+    // Place the camera on a circle around the current target (#657). `angleDegrees` is a yaw as
+    // Entity3D's: 0 puts the camera at -Z of the target (behind something facing +Z), positive
+    // swings it toward -X (behind something turned toward +X). The target is left unchanged.
+    void orbitCamera(float angleDegrees, float distance, float height);
 
     /// Convert screen coordinates to world position via ray casting
     /// @param screenX X position relative to viewport
     /// @param screenY Y position relative to viewport
     /// @param yPlane Y value of the horizontal plane to intersect (default: 0)
-    /// @return World position on the given Y plane, or (-1,-1,-1) if no intersection
-    vec3 screenToWorld(float screenX, float screenY, float yPlane = 0.0f);
+    /// @return World position on the given Y plane, or nullopt if the ray misses it (#642)
+    std::optional<vec3> screenToWorld(float screenX, float screenY, float yPlane = 0.0f);
 
     /// Position camera to follow an entity
     /// @param entity Entity to follow
@@ -106,25 +110,25 @@ public:
     // Mesh Layer Management
     // =========================================================================
 
-    /// Add a new mesh layer
-    /// @param name Unique identifier for the layer
-    /// @param zIndex Render order (lower = rendered first, behind higher values)
-    /// @return Pointer to the new layer (owned by Viewport3D)
-    std::shared_ptr<MeshLayer> addLayer(const std::string& name, int zIndex = 0);
+    // #645: layers are shared objects (a Python MeshLayer can exist detached). A
+    // layer is in at most one viewport; joinLayer()/removeLayer() are the only ways
+    // in and out, and keep the layer's weak back-reference in step.
 
-    /// Get a layer by name
+    /// Attach `layer` to `vp` (2D Grid.add_layer semantics): a no-op if it already is
+    /// one of vp's layers; a named layer evicts a different layer of the same name.
+    /// The caller has checked that the layer is not attached to another viewport.
+    static void joinLayer(const std::shared_ptr<Viewport3D>& vp,
+                          const std::shared_ptr<MeshLayer>& layer);
+
+    /// Get a layer by name (an empty name never matches)
     /// @return Pointer to layer, or nullptr if not found
     std::shared_ptr<MeshLayer> getLayer(const std::string& name);
 
-    /// Remove a layer by name
-    /// @return true if layer was found and removed
-    bool removeLayer(const std::string& name);
+    /// Detach a layer. A no-op for a layer that is not one of this viewport's.
+    void removeLayer(const std::shared_ptr<MeshLayer>& layer);
 
-    /// Get all layers (read-only)
+    /// Get all layers (read-only, insertion order; drawing sorts by z_index)
     const std::vector<std::shared_ptr<MeshLayer>>& getLayers() const { return meshLayers_; }
-
-    /// Get number of layers
-    size_t getLayerCount() const { return meshLayers_.size(); }
 
     // =========================================================================
     // Navigation Grid (VoxelPoint System)
@@ -172,22 +176,38 @@ public:
     /// Calculate slope costs and mark steep cells unwalkable
     /// @param maxSlope Maximum height difference before marking unwalkable
     /// @param costMultiplier Cost increase per unit slope
-    void setSlopeCost(float maxSlope, float costMultiplier);
+    /// @return false (and nothing changed, *badCost set) when a resulting cost is out of
+    /// range: every cost is 0 or within [NAV_COST_MIN, NAV_COST_MAX] (#670)
+    bool setSlopeCost(float maxSlope, float costMultiplier, float* badCost = nullptr);
 
-    /// Find path using A* pathfinding
-    /// @param startX Start X coordinate
-    /// @param startZ Start Z coordinate
-    /// @param endX End X coordinate
-    /// @param endZ End Z coordinate
-    /// @return Vector of (x, z) positions, or empty if no path
+    // #659: the nav grid is a NavSource, so GridData's A* / Dijkstra run on it
+    // unchanged, with cell (x, z) as (x, y). #636: a cell's step cost is its
+    // VoxelPoint::cost (set by set_slope_cost and voxel material path_cost);
+    // unwalkable cells, and cells with cost <= 0, are impassable.
+    int navWidth() const override { return gridWidth_; }
+    int navHeight() const override { return gridDepth_; }
+    // The one passability rule: walkable and a cost above 0 (a cost-0 cell is impassable
+    // to A*, Dijkstra and the greedy steps beyond a Dijkstra field alike).
+    bool navWalkable(int x, int z) const override {
+        const VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
+        return vp.walkable && vp.cost > 0.0f;
+    }
+    bool navUniformCost() const override { return false; }
+    float navCost(int x, int z) const override {
+        return navWalkable(x, z) ? navGrid_[z * gridWidth_ + x].cost : 0.0f;
+    }
+
+    /// A libtcod A* path over the nav grid with its step costs (caller deletes it).
+    TCOD_path_t newCostPath(float diagonalCost) const;
+
+    /// Find path using A* pathfinding over the step costs, diagonal cost 1.41
+    /// (Entity3D::path_to). @return (x, z) cells after the start, or empty if no path
     std::vector<std::pair<int, int>> findPath(int startX, int startZ, int endX, int endZ);
 
-    /// Compute field of view from a position
-    /// @param originX Origin X coordinate
-    /// @param originZ Origin Z coordinate
-    /// @param radius FOV radius
-    /// @return Set of visible (x, z) positions
-    std::vector<std::pair<int, int>> computeFOV(int originX, int originZ, int radius);
+    /// Compute field of view from a position, as GridData::computeFOV; read it with isInFOV.
+    /// An origin outside the grid does nothing.
+    void computeFOV(int originX, int originZ, int radius, bool lightWalls = true,
+                    TCOD_fov_algorithm_t algo = FOV_BASIC);
 
     /// Check if a cell is in current FOV (after computeFOV call)
     bool isInFOV(int x, int z) const;
@@ -207,8 +227,15 @@ public:
     /// unregistered in ~Viewport3D.
     uint64_t entities_serial = 0;
 
-    /// Update all entities (call once per frame)
+    /// Advance this viewport's entities (walks and skeletal animation, children included) by
+    /// dt seconds of simulation time. May run Python (on_anim_complete).
     void updateEntities(float dt);
+
+    /// #634: advance the entities of every live viewport, drawn or not, in a scene or not (as
+    /// AnimationManager advances every animation). Called once per frame by GameEngine's
+    /// doFrame() and runSimFrame(), next to the animations, with the same dt; drawing never
+    /// advances entity time. Stops when a callback asked to exit (#557/#569).
+    static void updateAll(float dt);
 
     /// Render all entities
     void renderEntities(const mat4& view, const mat4& proj);
@@ -366,10 +393,6 @@ private:
     vec3 lightColor_ = vec3(1.0f, 1.0f, 1.0f);
     vec3 ambientColor_ = vec3(0.3f, 0.3f, 0.3f);
 
-    // Animation timing
-    float lastFrameTime_ = 0.0f;
-    bool firstFrame_ = true;
-
     // #585: a render that cannot happen (no GL, no framebuffer) is reported once, as an
     // exception (print_callback_error), never drawn as a placeholder.
     bool renderFailureReported_ = false;
@@ -428,6 +451,10 @@ private:
     // Blit FBO to screen
     void blitToScreen(sf::Vector2f offset, sf::RenderTarget& target);
 };
+
+/// #659: a nav cell (x, z) from a Python object, as 2D reads a grid cell: an Entity3D in
+/// `vp` (its cell), or a Vector / 2-sequence. Sets an error naming arg_name on failure.
+bool extractNavCell(Viewport3D* vp, PyObject* obj, int* x, int* z, const char* arg_name);
 
 } // namespace mcrf
 

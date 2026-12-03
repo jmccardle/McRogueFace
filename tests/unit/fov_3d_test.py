@@ -4,6 +4,14 @@
 import mcrfpy
 import sys
 
+
+def fov(viewport, origin, radius):
+    """compute_fov returns None and is read back with is_in_fov (#659, as Grid's);
+    the visible (x, z) cells as a set."""
+    assert viewport.compute_fov(origin, radius=radius) is None
+    w, d = viewport.grid_size
+    return {(x, z) for z in range(int(d)) for x in range(int(w)) if viewport.is_in_fov(x, z)}
+
 def test_basic_fov():
     """Test basic FOV computation"""
     print("Testing basic FOV...")
@@ -12,7 +20,7 @@ def test_basic_fov():
     viewport.grid_size = (20, 20)
 
     # Compute FOV from center
-    visible = viewport.compute_fov((10, 10), radius=5)
+    visible = fov(viewport, (10, 10), radius=5)
 
     # Should have visible cells
     assert len(visible) > 0, "Expected visible cells"
@@ -44,7 +52,7 @@ def test_fov_with_walls():
         viewport.at(12, z).transparent = False
 
     # Compute FOV from (10, 10)
-    visible = viewport.compute_fov((10, 10), radius=10)
+    visible = fov(viewport, (10, 10), radius=10)
 
     # Origin should be visible
     assert (10, 10) in visible, "Origin should be visible"
@@ -71,10 +79,10 @@ def test_fov_radius():
     viewport.grid_size = (30, 30)
 
     # Compute small FOV
-    visible_small = viewport.compute_fov((15, 15), radius=3)
+    visible_small = fov(viewport, (15, 15), radius=3)
 
     # Compute larger FOV
-    visible_large = viewport.compute_fov((15, 15), radius=8)
+    visible_large = fov(viewport, (15, 15), radius=8)
 
     # Larger radius should reveal more cells
     assert len(visible_large) > len(visible_small), \
@@ -113,7 +121,7 @@ def test_fov_corner():
     viewport.grid_size = (20, 20)
 
     # Compute FOV from corner
-    visible = viewport.compute_fov((0, 0), radius=5)
+    visible = fov(viewport, (0, 0), radius=5)
 
     # Origin should be visible
     assert (0, 0) in visible, "Origin should be visible"
@@ -135,10 +143,10 @@ def test_fov_empty_grid():
     viewport = mcrfpy.Viewport3D(pos=(0, 0), size=(320, 240))
 
     # Grid size is 0x0 by default
-    # Compute FOV should return empty list or handle gracefully
-    visible = viewport.compute_fov((0, 0), radius=5)
+    # Compute FOV should see nothing and not fail
+    visible = fov(viewport, (0, 0), radius=5)
 
-    assert len(visible) == 0, "FOV on empty grid should return empty list"
+    assert len(visible) == 0, "FOV on empty grid should see nothing"
 
     print("  PASS: FOV on empty grid")
 
@@ -151,11 +159,11 @@ def test_multiple_fov_calls():
     viewport.grid_size = (20, 20)
 
     # First FOV from (5, 5)
-    visible1 = viewport.compute_fov((5, 5), radius=4)
+    visible1 = fov(viewport, (5, 5), radius=4)
     assert (5, 5) in visible1, "First origin should be visible"
 
     # Second FOV from (15, 15)
-    visible2 = viewport.compute_fov((15, 15), radius=4)
+    visible2 = fov(viewport, (15, 15), radius=4)
     assert (15, 15) in visible2, "Second origin should be visible"
 
     # is_in_fov should reflect the LAST computed FOV

@@ -179,8 +179,9 @@ npc_controller = NPCController(npc, npc_waypoints)
 def update_fov_colors():
     """Update terrain colors based on FOV"""
     # Compute FOV from player position
-    visible_cells = viewport.compute_fov((player.pos[0], player.pos[1]), FOV_RADIUS)
-    visible_set = set((c[0], c[1]) for c in visible_cells)
+    viewport.compute_fov((player.pos[0], player.pos[1]), FOV_RADIUS)
+    visible_set = {(x, z) for z in range(GRID_DEPTH) for x in range(GRID_WIDTH)
+                   if viewport.is_in_fov(x, z)}
 
     # Update discovered
     discovered.update(visible_set)

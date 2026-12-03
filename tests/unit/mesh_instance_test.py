@@ -16,10 +16,10 @@ def test_viewport3d_add_mesh():
     # Add mesh instance at position
     result = vp.add_mesh("ground", model, pos=(5.0, 0.0, 5.0))
 
-    # Should return the index of the added mesh
-    assert result is not None, "Expected add_mesh to return something"
-    assert isinstance(result, int), f"Expected int index, got {type(result)}"
-    assert result == 0, f"Expected first mesh index 0, got {result}"
+    # #620: a MeshInstance handle on the layer
+    assert isinstance(result, mcrfpy.MeshInstance), f"Expected MeshInstance, got {type(result)}"
+    assert result.layer is vp.layer("ground"), "handle names its layer"
+    assert result.pos == (5.0, 0.0, 5.0), f"pos {result.pos}"
 
     print("[PASS] test_viewport3d_add_mesh")
 
@@ -31,16 +31,17 @@ def test_viewport3d_add_mesh_with_transform():
     model = mcrfpy.Model3D()
 
     # Add with rotation (in degrees as per API)
-    idx1 = vp.add_mesh("buildings", model, pos=(10.0, 0.0, 10.0), rotation=90)
-    assert idx1 == 0, f"Expected first mesh index 0, got {idx1}"
+    m1 = vp.add_mesh("buildings", model, pos=(10.0, 0.0, 10.0), rotation=90)
+    assert m1.rotation == 90.0, f"rotation {m1.rotation}"
 
     # Add with scale
-    idx2 = vp.add_mesh("buildings", model, pos=(15.0, 0.0, 15.0), scale=2.0)
-    assert idx2 == 1, f"Expected second mesh index 1, got {idx2}"
+    m2 = vp.add_mesh("buildings", model, pos=(15.0, 0.0, 15.0), scale=2.0)
+    assert m2.scale == (2.0, 2.0, 2.0), f"scale {m2.scale}"
 
     # Add with both rotation and scale
-    idx3 = vp.add_mesh("buildings", model, pos=(5.0, 0.0, 5.0), rotation=45, scale=0.5)
-    assert idx3 == 2, f"Expected third mesh index 2, got {idx3}"
+    m3 = vp.add_mesh("buildings", model, pos=(5.0, 0.0, 5.0), rotation=45, scale=0.5)
+    assert len({m1.id, m2.id, m3.id}) == 3, "each instance has its own id"
+    assert vp.layer("buildings").mesh_count == 3
 
     print("[PASS] test_viewport3d_add_mesh_with_transform")
 
@@ -59,9 +60,9 @@ def test_viewport3d_clear_meshes():
     # Clear meshes from layer
     vp.clear_meshes("objects")
 
-    # Add a new mesh - should get index 0 since list was cleared
-    idx = vp.add_mesh("objects", model, pos=(0.0, 0.0, 0.0))
-    assert idx == 0, f"Expected index 0 after clear, got {idx}"
+    assert vp.layer("objects").mesh_count == 0, "cleared"
+    vp.add_mesh("objects", model, pos=(0.0, 0.0, 0.0))
+    assert vp.layer("objects").mesh_count == 1
 
     print("[PASS] test_viewport3d_clear_meshes")
 
@@ -110,12 +111,9 @@ def test_viewport3d_mesh_layer_operations():
     vp.clear_meshes("walls")
 
     # Other layers should be unaffected
-    # (Can verify by adding to them and checking indices)
-    idx_floor = vp.add_mesh("floor", model, pos=(5.0, 0.0, 5.0))
-    assert idx_floor == 1, f"Expected floor mesh index 1, got {idx_floor}"
-
-    idx_walls = vp.add_mesh("walls", model, pos=(5.0, 0.0, 5.0))
-    assert idx_walls == 0, f"Expected walls mesh index 0 after clear, got {idx_walls}"
+    assert vp.layer("floor").mesh_count == 1
+    assert vp.layer("walls").mesh_count == 0
+    assert vp.layer("props").mesh_count == 1
 
     print("[PASS] test_viewport3d_mesh_layer_operations")
 
@@ -125,12 +123,12 @@ def test_auto_layer_creation():
     model = mcrfpy.Model3D()
 
     # Add mesh to a layer that doesn't exist yet - should auto-create it
-    idx = vp.add_mesh("auto_created", model, pos=(0.0, 0.0, 0.0))
-    assert idx == 0, f"Expected index 0 for auto-created layer, got {idx}"
+    m = vp.add_mesh("auto_created", model, pos=(0.0, 0.0, 0.0))
 
     # Verify the layer was created
-    layer = vp.get_layer("auto_created")
+    layer = vp.layer("auto_created")
     assert layer is not None, "Expected auto_created layer to exist"
+    assert m.layer is layer and layer.mesh_count == 1
 
     print("[PASS] test_auto_layer_creation")
 
