@@ -680,6 +680,12 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         failed += 1
         JUNIT_CASES.append(("wasm", "page_errors", 0.0, "fail", "\n".join(page_errors)))
 
+    # A failing run is diagnosed from the CI log alone: show what the page said to the console.
+    if failed and console_errors:
+        print(f"\n[wasm-test] {len(console_errors)} console error(s) during the run:", file=sys.stderr)
+        for c in console_errors[:40]:
+            print(f"    {c[:300]}", file=sys.stderr)
+
     print(f"\n[wasm-test] {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
