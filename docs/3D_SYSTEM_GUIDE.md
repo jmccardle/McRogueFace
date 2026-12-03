@@ -85,8 +85,10 @@ viewport's display `size`.
   behind and `height` above an entity, looking the way it faces. It moves the camera once:
   call it every frame (from a `Timer`) to keep following. `smoothing` below 1 moves only that
   fraction of the way per call.
-- `vp.orbit_camera(angle, distance, height)` puts the camera on a circle around the world
-  origin, `angle` in radians, looking at the origin.
+- `vp.orbit_camera(angle, distance, height)` puts the camera on a circle around the current
+  `camera_target`, `height` above it, leaving the target unchanged. `angle` is a yaw in
+  degrees, as `Entity3D.rotation` (0 faces +Z, positive turns toward +X); the camera goes
+  behind that heading, so `vp.orbit_camera(e.rotation, d, h)` sits behind entity `e`.
 - `camera_pos` and `camera_target` are not animatable; move them from a `Timer`. `fov`,
   `near_clip` and `far_clip` are (`vp.animate("fov", 90.0, 1.0)`).
 
@@ -606,11 +608,11 @@ vp.add_billboard(knight)
 torch = mcrfpy.Billboard(texture=sheet, sprite_index=88, pos=(4.0, 0.5, 5.0), facing="camera")
 vp.add_billboard(torch)
 
-# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in radians. Its front faces
+# 'fixed' does not turn at all: theta (yaw) and phi (tilt) in degrees. Its front faces
 # +Z at theta 0, and it is one-sided: from behind it is not drawn.
 sign = mcrfpy.Billboard(texture=sheet, sprite_index=82, pos=(5.0, 0.5, 2.5),
                         facing="fixed")
-sign.theta = math.radians(225)           # face back toward -X, -Z (the camera)
+sign.theta = 225                         # face back toward -X, -Z (the camera)
 vp.add_billboard(sign)
 
 # opacity fades the sprite over what is behind it.
@@ -624,7 +626,7 @@ knight.sprite_index = 98
 <!-- /snippet -->
 
 - `facing`: `"camera_y"` (default) turns about the vertical axis to face the camera, staying
-  upright; `"camera"` faces the camera fully; `"fixed"` uses `theta` and `phi` (radians) and
+  upright; `"camera"` faces the camera fully; `"fixed"` uses `theta` and `phi` (degrees) and
   is drawn from the front only.
 - `sprite_index` counts the sheet's cells left to right, top to bottom; the sheet's cell
   size is the `Texture`'s sprite size. The quad is square whatever the cell's shape.

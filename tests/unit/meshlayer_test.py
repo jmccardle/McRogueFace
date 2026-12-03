@@ -100,16 +100,17 @@ def test_orbit_camera():
     # Test orbit at different angles
     import math
 
+    # Degrees, behind a heading (0 faces +Z), around the unchanged target (#657)
     viewport.orbit_camera(angle=0, distance=10, height=5)
     pos = viewport.camera_pos
-    assert abs(pos[0] - 10.0) < 0.01, f"X should be 10 at angle=0, got {pos[0]}"
+    assert abs(pos[0]) < 0.01, f"X should be 0 at angle=0, got {pos[0]}"
     assert abs(pos[1] - 5.0) < 0.01, f"Y (height) should be 5, got {pos[1]}"
-    assert abs(pos[2]) < 0.01, f"Z should be 0 at angle=0, got {pos[2]}"
+    assert abs(pos[2] + 10.0) < 0.01, f"Z should be -10 at angle=0, got {pos[2]}"
 
-    viewport.orbit_camera(angle=math.pi/2, distance=10, height=5)
+    viewport.orbit_camera(angle=90, distance=10, height=5)
     pos = viewport.camera_pos
-    assert abs(pos[0]) < 0.01, f"X should be 0 at angle=pi/2, got {pos[0]}"
-    assert abs(pos[2] - 10.0) < 0.01, f"Z should be 10 at angle=pi/2, got {pos[2]}"
+    assert abs(pos[0] + 10.0) < 0.01, f"X should be -10 at angle=90, got {pos[0]}"
+    assert abs(pos[2]) < 0.01, f"Z should be 0 at angle=90, got {pos[2]}"
 
     print("  PASS: Camera orbit positioning")
 

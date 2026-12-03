@@ -265,14 +265,17 @@ void Viewport3D::setFogRange(float nearDist, float farDist) {
 // Camera Helpers
 // =============================================================================
 
-void Viewport3D::orbitCamera(float angle, float distance, float height) {
-    float x = std::cos(angle) * distance;
-    float z = std::sin(angle) * distance;
-    camera_.setPosition(vec3(x, height, z));
-    camera_.setTarget(vec3(0, 0, 0));
+void Viewport3D::orbitCamera(float angleDegrees, float distance, float height) {
+    // Same placement as followEntity() for an entity whose yaw is angleDegrees: behind it, `height`
+    // above the target (#657). The target stays where it is.
+    const float a = radians(angleDegrees);
+    const vec3 target = camera_.getTarget();
+    camera_.setPosition(vec3(target.x - std::sin(a) * distance,
+                             target.y + height,
+                             target.z - std::cos(a) * distance));
 }
 
-vec3 Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
+std::optional<vec3> Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
     // Convert screen coordinates to normalized device coordinates (-1 to 1)
     // screenX/Y are relative to the viewport position
     float ndcX = (2.0f * screenX / size_.x) - 1.0f;
@@ -302,8 +305,8 @@ vec3 Viewport3D::screenToWorld(float screenX, float screenY, float yPlane) {
         }
     }
 
-    // Ray parallel to ground or pointing away - return invalid position
-    return vec3(-1.0f, -1.0f, -1.0f);
+    // Ray parallel to the plane or pointing away from it
+    return std::nullopt;
 }
 
 void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, float height, float smoothing) {
@@ -1395,14 +1398,59 @@ static PyObject* Viewport3D_get_render_resolution(PyViewport3DObject* self, void
     return Py_BuildValue("(ii)", self->data->getInternalWidth(), self->data->getInternalHeight());
 }
 
+// The one conversion for render_resolution, shared by the setter and the constructor (#646):
+// a 2-sequence of ints, each > 0.
+static bool Viewport3D_to_render_resolution(PyObject* value, int& w, int& h) {
+    if (!value || !(PyTuple_Check(value) || PyList_Check(value)) || PySequence_Size(value) != 2) {
+        PyErr_SetString(PyExc_TypeError, "render_resolution must be (width, height)");
+        return false;
+    }
+    PyObject* items[2];
+    for (int i = 0; i < 2; i++) {
+        items[i] = PySequence_GetItem(value, i);
+        if (!items[i]) {
+            if (i == 1) Py_DECREF(items[0]);
+            return false;
+        }
+    }
+    // Integers only (a float is not silently truncated): ints and __index__ objects
+    int tmp[2];
+    bool ok = true;
+    for (int i = 0; ok && i < 2; i++) {
+        if (!PyIndex_Check(items[i])) {
+            PyErr_Format(PyExc_TypeError, "render_resolution %s must be an int",
+                         i == 0 ? "width" : "height");
+            ok = false;
+        } else {
+            ok = mcrf::to_int(items[i], tmp[i], i == 0 ? "render_resolution width" : "render_resolution height");
+        }
+    }
+    Py_DECREF(items[0]);
+    Py_DECREF(items[1]);
+    if (!ok) return false;
+    if (tmp[0] <= 0 || tmp[1] <= 0) {
+        PyErr_Format(PyExc_ValueError, "render_resolution must be positive, got (%d, %d)", tmp[0], tmp[1]);
+        return false;
+    }
+    w = tmp[0];
+    h = tmp[1];
+    return true;
+}
+
 static int Viewport3D_set_render_resolution(PyViewport3DObject* self, PyObject* value, void* closure) {
     int w, h;
-    if (!PyArg_ParseTuple(value, "ii", &w, &h)) {
-        PyErr_SetString(PyExc_TypeError, "render_resolution must be (width, height)");
-        return -1;
-    }
+    if (!Viewport3D_to_render_resolution(value, w, h)) return -1;
     self->data->setInternalResolution(w, h);
     return 0;
+}
+
+// camera_pos / camera_target: one conversion for setter and constructor (#646).
+static bool Viewport3D_to_camera_vec3(PyObject* value, mcrf::vec3& out, const char* what) {
+    if (!PyTuple_GetVec3(value, out)) {
+        if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "%s must be (x, y, z)", what);
+        return false;
+    }
+    return true;
 }
 
 // Camera position
@@ -1412,10 +1460,7 @@ static PyObject* Viewport3D_get_camera_pos(PyViewport3DObject* self, void* closu
 
 static int Viewport3D_set_camera_pos(PyViewport3DObject* self, PyObject* value, void* closure) {
     mcrf::vec3 pos;
-    if (!PyTuple_GetVec3(value, pos)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_pos must be (x, y, z)");
-        return -1;
-    }
+    if (!Viewport3D_to_camera_vec3(value, pos, "camera_pos")) return -1;
     self->data->setCameraPosition(pos);
     return 0;
 }
@@ -1427,10 +1472,7 @@ static PyObject* Viewport3D_get_camera_target(PyViewport3DObject* self, void* cl
 
 static int Viewport3D_set_camera_target(PyViewport3DObject* self, PyObject* value, void* closure) {
     mcrf::vec3 target;
-    if (!PyTuple_GetVec3(value, target)) {
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_target must be (x, y, z)");
-        return -1;
-    }
+    if (!Viewport3D_to_camera_vec3(value, target, "camera_target")) return -1;
     self->data->setCameraTarget(target);
     return 0;
 }
@@ -1878,11 +1920,8 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     // Render resolution
     if (render_res_obj && render_res_obj != Py_None) {
         int rw, rh;
-        if (PyTuple_Check(render_res_obj) && PyTuple_Size(render_res_obj) == 2) {
-            rw = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(render_res_obj, 0)));
-            rh = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(render_res_obj, 1)));
-            self->data->setInternalResolution(rw, rh);
-        }
+        if (!Viewport3D_to_render_resolution(render_res_obj, rw, rh)) return -1;  // #646
+        self->data->setInternalResolution(rw, rh);
     }
 
     // FOV
@@ -1900,20 +1939,14 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     // Camera position
     if (camera_pos_obj && camera_pos_obj != Py_None) {
         mcrf::vec3 cam_pos;
-        if (!PyTuple_GetVec3(camera_pos_obj, cam_pos)) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_pos must be (x, y, z)");
-            return -1;
-        }
+        if (!Viewport3D_to_camera_vec3(camera_pos_obj, cam_pos, "camera_pos")) return -1;  // #646
         self->data->setCameraPosition(cam_pos);
     }
 
     // Camera target
     if (camera_target_obj && camera_target_obj != Py_None) {
         mcrf::vec3 cam_target;
-        if (!PyTuple_GetVec3(camera_target_obj, cam_target)) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "camera_target must be (x, y, z)");
-            return -1;
-        }
+        if (!Viewport3D_to_camera_vec3(camera_target_obj, cam_target, "camera_target")) return -1;  // #646
         self->data->setCameraTarget(cam_target);
     }
 
@@ -2038,6 +2071,10 @@ static PyObject* Viewport3D_orbit_camera(PyViewport3DObject* self, PyObject* arg
 
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fff", const_cast<char**>(kwlist),
                                       &angle, &distance, &height)) {
+        return NULL;
+    }
+    if (!std::isfinite(angle) || !std::isfinite(distance) || !std::isfinite(height)) {
+        PyErr_SetString(PyExc_ValueError, "orbit_camera angle, distance and height must be finite");
         return NULL;
     }
 
@@ -2570,14 +2607,14 @@ static PyObject* Viewport3D_screen_to_world(PyViewport3DObject* self, PyObject* 
     }
 
     // Adjust for viewport position (user passes screen coords relative to viewport)
-    vec3 worldPos = self->data->screenToWorld(x, y, y_plane);
+    std::optional<vec3> worldPos = self->data->screenToWorld(x, y, y_plane);
 
-    // Return None if no intersection (ray parallel to ground or invalid)
-    if (worldPos.x < 0 && worldPos.y < 0 && worldPos.z < 0) {
+    // None if the ray is parallel to the plane or points away from it (#642)
+    if (!worldPos) {
         Py_RETURN_NONE;
     }
 
-    return Py_BuildValue("(fff)", worldPos.x, worldPos.y, worldPos.z);
+    return Py_BuildValue("(fff)", worldPos->x, worldPos->y, worldPos->z);
 }
 
 static PyObject* Viewport3D_follow(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
@@ -2770,11 +2807,13 @@ PyMethodDef Viewport3D_methods[] = {
      "Remove a layer by name. Returns True if found and removed."},
     {"orbit_camera", (PyCFunction)mcrf::Viewport3D_orbit_camera, METH_VARARGS | METH_KEYWORDS,
      "orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None\n\n"
-     "Position camera to orbit around origin.\n\n"
+     "Place the camera on a circle around the current camera_target, looking at it. The target is unchanged.\n\n"
      "Args:\n"
-     "    angle: Orbit angle in radians\n"
-     "    distance: Distance from origin\n"
-     "    height: Camera height above XZ plane"},
+     "    angle: Yaw in degrees, as Entity3D.rotation: 0 faces +Z, positive turns toward +X. The camera goes BEHIND that heading, so vp.orbit_camera(e.rotation, d, h) sits behind entity e (angle 0 puts it at -Z of the target).\n"
+     "    distance: Horizontal distance from the target\n"
+     "    height: Camera height above the target\n\n"
+     "Raises:\n"
+     "    ValueError: If angle, distance or height is not finite"},
     {"build_terrain", (PyCFunction)mcrf::Viewport3D_build_terrain, METH_VARARGS | METH_KEYWORDS,
      "build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int\n\n"
      "Build terrain mesh from HeightMap on specified layer.\n\n"

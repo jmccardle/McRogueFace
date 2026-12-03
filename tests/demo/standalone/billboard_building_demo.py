@@ -142,7 +142,7 @@ signpost = mcrfpy.Billboard(
     scale=1.0,
     facing="fixed",  # Manual orientation
 )
-signpost.theta = math.pi / 4  # 45 degrees horizontal
+signpost.theta = 45.0  # degrees, horizontal
 signpost.phi = 0.0  # No vertical tilt
 viewport.add_billboard(signpost)
 
@@ -267,7 +267,7 @@ def on_key(key, state):
         for i in range(len(tree_positions)):
             bb = viewport.get_billboard(i)
             bb.facing = "fixed"
-            bb.theta = i * 0.5  # Different angles
+            bb.theta = i * 30.0  # Different angles (degrees)
         status.text = "Trees now use 'fixed' facing (manual angles)"
 
     elif key == mcrfpy.Key.C:

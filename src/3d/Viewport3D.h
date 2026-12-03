@@ -13,6 +13,7 @@
 #include "Camera3D.h"
 #include "VoxelPoint.h"
 #include <memory>
+#include <optional>
 #include <vector>
 #include <list>
 #include <algorithm>
@@ -85,15 +86,17 @@ public:
     vec3 getCameraPosition() const { return camera_.getPosition(); }
     vec3 getCameraTarget() const { return camera_.getTarget(); }
 
-    // Camera orbit helper for demos
-    void orbitCamera(float angle, float distance, float height);
+    // Place the camera on a circle around the current target (#657). `angleDegrees` is a yaw as
+    // Entity3D's: 0 puts the camera at -Z of the target (behind something facing +Z), positive
+    // swings it toward -X (behind something turned toward +X). The target is left unchanged.
+    void orbitCamera(float angleDegrees, float distance, float height);
 
     /// Convert screen coordinates to world position via ray casting
     /// @param screenX X position relative to viewport
     /// @param screenY Y position relative to viewport
     /// @param yPlane Y value of the horizontal plane to intersect (default: 0)
-    /// @return World position on the given Y plane, or (-1,-1,-1) if no intersection
-    vec3 screenToWorld(float screenX, float screenY, float yPlane = 0.0f);
+    /// @return World position on the given Y plane, or nullopt if the ray misses it (#642)
+    std::optional<vec3> screenToWorld(float screenX, float screenY, float yPlane = 0.0f);
 
     /// Position camera to follow an entity
     /// @param entity Entity to follow
