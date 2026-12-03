@@ -252,6 +252,15 @@ def t_slice_set(k):
     c[::2] = [es[1], es[3]]
     check(names(c) == ["e1", "e3"], f"{k.label}: member in extended slice {names(c)}")
     check(es[0] not in c and es[2] not in c, f"{k.label}: displaced entities left")
+    # #667: assigning to an empty slice (reversed or not) inserts at `start`, as a list does,
+    # and never duplicates the members between stop and start
+    for sl in (slice(3, 1), slice(4, 0), slice(5, 2), slice(-1, -3), slice(2, 2), slice(0, 0), slice(9, 1)):
+        c, es = filled(k, 4)
+        ref = [e.name for e in es]
+        ref[sl] = ["n"]
+        c[sl] = [k.ent("n")]
+        check(names(c) == ref, f"{k.label}: c[{sl.start}:{sl.stop}] = [n] gave {names(c)}, a list gives {ref}")
+        check(all(c.count(e) == 1 for e in es), f"{k.label}: c[{sl.start}:{sl.stop}] = [n] duplicated a member")
 
 
 def t_setitem(k):

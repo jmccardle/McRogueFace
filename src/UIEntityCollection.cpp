@@ -428,7 +428,8 @@ int UIEntityCollection::ass_subscript(PyUIEntityCollectionObject* self, PyObject
             for (Py_ssize_t k = 0; k < start; k++)
                 if (!incoming(previous[k])) result.push_back(previous[k]);
             result.insert(result.end(), new_items.begin(), new_items.end());
-            for (Py_ssize_t k = stop; k < static_cast<Py_ssize_t>(previous.size()); k++)
+            // A reversed slice (stop < start) is empty at `start`: the tail begins there (#667).
+            for (Py_ssize_t k = std::max(start, stop); k < static_cast<Py_ssize_t>(previous.size()); k++)
                 if (!incoming(previous[k])) result.push_back(previous[k]);
         } else {
             std::vector<std::shared_ptr<UIEntity>> slots = previous;
