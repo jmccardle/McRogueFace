@@ -62,7 +62,7 @@ public:
     BillboardFacing getFacing() const { return facing_; }
     void setFacing(BillboardFacing f) { facing_ = f; }
 
-    // Fixed facing angles (radians)
+    // Fixed facing angles (degrees)
     float getTheta() const { return theta_; }
     void setTheta(float t) { theta_ = t; }
 
@@ -210,8 +210,8 @@ inline PyTypeObject PyBillboardType = {
         "    pos (tuple): World position (x, y, z)\n"
         "    scale (float): Uniform scale factor\n"
         "    facing (str): Facing mode - 'camera', 'camera_y', or 'fixed'\n"
-        "    theta (float): Horizontal rotation for 'fixed' mode (radians)\n"
-        "    phi (float): Vertical tilt for 'fixed' mode (radians)\n"
+        "    theta (float): Horizontal rotation for 'fixed' mode (degrees)\n"
+        "    phi (float): Vertical tilt for 'fixed' mode (degrees)\n"
         "    opacity (float): Opacity 0.0 (transparent) to 1.0 (opaque)\n"
         "    visible (bool): Visibility state"
     ),

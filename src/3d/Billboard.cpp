@@ -186,8 +186,8 @@ mat4 Billboard::computeModelMatrix(const vec3& cameraPos, const mat4& view) {
 
         case BillboardFacing::Fixed: {
             // Use theta (Y rotation) and phi (X tilt)
-            model = model * mat4::rotateY(theta_);
-            model = model * mat4::rotateX(phi_);
+            model = model * mat4::rotateY(radians(theta_));
+            model = model * mat4::rotateX(radians(phi_));
             break;
         }
     }
@@ -382,9 +382,9 @@ PyGetSetDef Billboard::getsetters[] = {
     {"facing", Billboard::get_facing, Billboard::set_facing,
      "Facing mode: 'camera', 'camera_y', or 'fixed' (str)", NULL},
     {"theta", Billboard::get_theta, Billboard::set_theta,
-     "Horizontal rotation for 'fixed' mode in radians (float)", NULL},
+     "Horizontal rotation for 'fixed' mode in degrees (float)", NULL},
     {"phi", Billboard::get_phi, Billboard::set_phi,
-     "Vertical tilt for 'fixed' mode in radians (float)", NULL},
+     "Vertical tilt for 'fixed' mode in degrees (float)", NULL},
     {"opacity", Billboard::get_opacity, Billboard::set_opacity,
      "Opacity (float) from 0.0 (transparent) to 1.0 (opaque). Must be finite; clamped to the range, like a 2D drawable's.", NULL},
     {"visible", Billboard::get_visible, Billboard::set_visible,
