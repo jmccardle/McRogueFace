@@ -104,3 +104,6 @@ docs/PROCEDURAL_GENERATION_SPEC.md
 
 # scratch working directories of `tests/run_tests.py -j N`
 /.test-worker-*/
+
+# CI test reports (JUnit XML), uploaded as artifacts by .gitea/workflows/ci.yaml
+/junit/
