@@ -1011,9 +1011,10 @@ timer = mcrfpy.Timer("test", run_test, 100)
   includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
   shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
   and the ImGui console are not part of it. A shot from a warnings hook during a draw raises.
-  A `Viewport3D`'s 3D content is part of the shot, headless and windowed (#585, #606); so is
-  everything that advances only when a viewport draws (entity walks, skeletal animation),
-  which `step()` therefore never advances.
+  A `Viewport3D`'s 3D content is part of the shot, headless and windowed (#585, #606). A shot
+  is a pure render: Entity3D walks and skeletal animation advance on the simulation clock with
+  timers and animations (`Viewport3D::updateAll`, every frame and every `step()`, drawn or
+  not, #634), never in a draw.
 - **`--screenshot [path]` (#584)**: once the startup script(s) (`--exec` scripts, a main
   script, or `scripts/game.py`) have set the scene up, draw it as `automation.screenshot()`
   does, save it to `path` (default `screenshot.png`) and exit: 0 if written, 1 if not. No frame

@@ -5,7 +5,7 @@ the 3D code ever set it, so the viewport froze after its first draw: camera move
 moves, bg_color, voxel edits and animations all left the cached picture as it was.
 
 A visible Viewport3D now re-arms its caching ancestors every time it draws (the 3D picture
-can change every frame: entity animations run inside the draw), so a cached parent re-renders
+can change every frame: entity walks and animations run every frame, #634), so a cached parent re-renders
 each frame while it holds a visible viewport. That is the documented cost of putting 3D in a
 cached subtree.
 
@@ -75,6 +75,7 @@ for kind in ("cache_subtree", "clip_children"):
     vp.camera_target = (0.5, 0.5, 0)
     a = px(shot(), 80, 60)
     e.pos = (30, 0)
+    mcrfpy.step(0.5)        # #634: the walk runs on the simulation clock, never in a draw
     b = px(shot(), 80, 60)
     check(white(a) and black(b), f"{kind}: entity move shows: {a} -> {b}")
 

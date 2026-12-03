@@ -46,11 +46,21 @@ namespace mcrf {
 // Construction / Destruction
 // =============================================================================
 
+namespace {
+// #634: every live viewport, in construction order (updateAll walks them deterministically).
+// Never destroyed: a viewport released during static destruction must still find it.
+std::vector<Viewport3D*>& liveViewports() {
+    static auto* live = new std::vector<Viewport3D*>();
+    return *live;
+}
+} // namespace
+
 Viewport3D::Viewport3D()
     : size_(320.0f, 240.0f)
     , entities_(std::make_shared<std::vector<std::shared_ptr<Entity3D>>>())
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
+    liveViewports().push_back(this);
     position = sf::Vector2f(0, 0);
     camera_.setAspect(size_.x / size_.y);
 }
@@ -60,11 +70,14 @@ Viewport3D::Viewport3D(float x, float y, float width, float height)
     , entities_(std::make_shared<std::vector<std::shared_ptr<Entity3D>>>())
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
+    liveViewports().push_back(this);
     position = sf::Vector2f(x, y);
     camera_.setAspect(size_.x / size_.y);
 }
 
 Viewport3D::~Viewport3D() {
+    auto& live = liveViewports();
+    live.erase(std::remove(live.begin(), live.end(), this), live.end());
     if (entities_serial != 0) mcrf::unregister_wrapper(entities_serial);
 
     // #436: entities that outlive their viewport are detached, which also releases
@@ -611,6 +624,7 @@ void updateEntityTree(const std::shared_ptr<Entity3D>& entity, float dt) {
     if (!kids || kids->empty()) return;
     const std::vector<std::shared_ptr<Entity3D>> snapshot = *kids;
     for (const auto& child : snapshot) {
+        if (McRFPy_API::exitPending()) return;  // #557/#569: a callback asked to stop the frame
         if (child) updateEntityTree(child, dt);
     }
 }
@@ -644,10 +658,25 @@ void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* par
 void Viewport3D::updateEntities(float dt) {
     if (!entities_ || entities_->empty()) return;
 
-    // A copy: an update can run Python that edits the list (the subtree walk does the same)
+    // A copy: an update can run Python that edits the list, or drops this viewport (nothing
+    // below touches `this` after the copy; the subtree walk copies the same way)
     const std::vector<std::shared_ptr<Entity3D>> snapshot = *entities_;
     for (const auto& entity : snapshot) {
+        if (McRFPy_API::exitPending()) return;  // #557/#569
         if (entity) updateEntityTree(entity, dt);
+    }
+}
+
+void Viewport3D::updateAll(float dt) {
+    if (!(dt > 0.0f)) return;
+    // A copy: a callback can create or destroy viewports. One destroyed before its turn is
+    // skipped (looked up again in the live list).
+    const std::vector<Viewport3D*> snapshot = liveViewports();
+    for (Viewport3D* vp : snapshot) {
+        if (McRFPy_API::exitPending()) return;
+        const auto& live = liveViewports();
+        if (std::find(live.begin(), live.end(), vp) == live.end()) continue;
+        vp->updateEntities(dt);
     }
 }
 
@@ -1116,18 +1145,7 @@ void Viewport3D::render3DContent() {
     }
 
 #ifdef MCRF_HAS_GL
-    // Calculate delta time for animation updates
-    static sf::Clock frameClock;
-    float currentTime = frameClock.getElapsedTime().asSeconds();
-    float dt = firstFrame_ ? 0.016f : (currentTime - lastFrameTime_);
-    lastFrameTime_ = currentTime;
-    firstFrame_ = false;
-
-    // Cap delta time to avoid huge jumps (e.g., after window minimize)
-    if (dt > 0.1f) dt = 0.016f;
-
-    // Update entity animations
-    updateEntities(dt);
+    // Drawing never advances entity time (#634): updateAll() does, on the simulation clock.
 
     // Save GL state
     gl::pushState();

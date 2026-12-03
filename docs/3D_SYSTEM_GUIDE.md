@@ -502,10 +502,13 @@ cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
 `((x + 0.5) * cell_size, height + 0.5, (z + 0.5) * cell_size)`.
 
 - `teleport(x, z)` jumps to a cell.
-- `follow_path(path)` walks a list of cells at 5 cells per second, one cell after another.
-  It **appends** to the steps already queued. `pos` is always the cell being walked to (it
-  changes at once when a step starts), `world_pos` follows it smoothly, and `is_moving` is True
-  until the last step ends. `clear_path()` drops the queued steps; the current one finishes.
+- `follow_path(path)` walks a list of cells, one cell after another, `move_speed` seconds per
+  cell (default 0.2, 5 cells per second; the same contract as a 2D `Entity.move_speed`). A new
+  path **replaces** the steps still queued: the step in progress finishes, then the entity
+  walks the new path (`follow_path(path, append=True)` queues it behind them instead). `pos`
+  is always the cell being walked to (it changes at once when a step starts), `world_pos`
+  follows it smoothly, and `is_moving` is True until the last step ends. `clear_path()` drops
+  the queued steps; the current one finishes.
 - Assigning `pos` queues one move straight to that cell (in a line, not around walls).
 - `path_to(x, z)` is an A* path around cells that are not walkable (diagonal steps
   allowed); `vp.find_path(start, end)` is the same between any two cells.
@@ -532,9 +535,10 @@ hero.follow_path(path)                     # walk it, one cell after another
 ```
 <!-- /snippet -->
 
-The walk is advanced when the viewport is drawn, by the time since it was last drawn (a gap
-of more than 0.1 s counts as 0.016 s). It does not advance in `mcrfpy.step()`, which draws
-nothing (section 12).
+The walk and skeletal animation run on the simulation clock, with timers and `animate()`:
+every frame, and in `mcrfpy.step(dt)` by exactly `dt` (one long step walks across as many
+cells as that time covers). They run whether the viewport is drawn or not, and drawing it
+(a screenshot included) never advances them.
 
 **Free positioning.** For anything that is not grid-stepped, set `world_x`, `world_y` and
 `world_z` (floats, animatable). The cell (`pos`) does not follow: it is what pathfinding and
@@ -586,8 +590,7 @@ def on_click(pos, button, action):
         return
     cell = (int(hit[0] // vp.cell_size), int(hit[2] // vp.cell_size))
     if 0 <= cell[0] < vp.grid_size[0] and 0 <= cell[1] < vp.grid_size[1]:
-        hero.clear_path()                   # follow_path appends: drop the old route
-        hero.follow_path(hero.path_to(*cell))
+        hero.follow_path(hero.path_to(*cell))   # replaces the old route
 
 
 vp.on_click = on_click
@@ -741,9 +744,9 @@ clean.enable_dither = False
   pathfinding and field of view all work.
 - If OpenGL cannot be started when a viewport is first drawn, that draw raises
   `RuntimeError` (as a callback error, so the run fails) instead of drawing nothing.
-- `mcrfpy.step()` draws nothing, so the things that advance only when a viewport is drawn
-  (an entity's walk between cells, skeletal animation) do not move under `step()`. Test
-  them through `pos` (which changes at once) or with screenshots.
+- `mcrfpy.step(dt)` advances an entity's walk and skeletal animation by `dt`, like timers and
+  animations; a screenshot draws the state as it is and advances nothing. A walk of n cells
+  takes n * `move_speed` seconds of `step()`.
 
 A complete headless test, from `tests/integration/guide_3d_testing_example_test.py`:
 
@@ -829,10 +832,6 @@ not surprised.
   texture mapping is always perspective-correct.
 - **`light_dir`, `camera_pos` and `camera_target` are not animatable;** a `VoxelGrid` and a
   `Billboard` have no `animate()`. Drive them from a `Timer`.
-- **Entity walks and skeletal animation advance only while the viewport is drawn,** on the
-  wall clock: not under `mcrfpy.step()`, and a frame that comes more than 0.1 s after the
-  previous one advances them by only 0.016 s, so a slow game walks in slow motion. The walk
-  speed (5 cells per second) cannot be changed.
 - **An entity always stands 0.5 above its cell's height**, the height of the cell's corner
   sample, not of its middle; on a slope it can float or sink, and a model whose origin is at
   its feet floats by 0.5 (set `world_y`; a grid move resets it).
@@ -870,7 +869,7 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |

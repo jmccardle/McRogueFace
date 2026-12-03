@@ -1,5 +1,6 @@
 #include "GameEngine.h"
 #include "TerminalLayer.h"  // #550: blink clock
+#include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
 #include "Display.h"
 #include "ActionCode.h"
 #include <sys/stat.h>
@@ -636,6 +637,9 @@ void GameEngine::doFrame()
         ScopedTimer animTimer(metrics.animationTime);
         AnimationManager::getInstance().update(frameTime);
     }
+    if (McRFPy_API::exitPending()) return;
+    // #634: 3D entity walks and skeletal animation, on the same clock as the animations
+    mcrf::Viewport3D::updateAll(frameTime);
     if (McRFPy_API::exitPending()) return;
 
     if (!headless) {
@@ -1494,6 +1498,9 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
         ScopedTimer animTimer(metrics.animationTime);
         AnimationManager::getInstance().update(actual_dt);
     }
+    if (McRFPy_API::exitPending()) return actual_dt;
+    // #634: 3D entity walks and skeletal animation, on the same clock as the animations
+    mcrf::Viewport3D::updateAll(actual_dt);
     if (McRFPy_API::exitPending()) return actual_dt;
 
     // Advance scene transitions, and finalize them when complete. Without this a
