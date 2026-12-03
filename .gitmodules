@@ -3,14 +3,15 @@
 	url = https://github.com/ocornut/imgui.git
 [submodule "modules/imgui-sfml"]
 	path = modules/imgui-sfml
-	url = https://github.com/SFML/imgui-sfml.git
+	url = https://github.com/jmccardle/imgui-sfml.git
+	branch = mcrogueface/2.6.x
 [submodule "modules/cpython"]
 	path = modules/cpython
 	url = https://github.com/python/cpython.git
 [submodule "modules/SFML"]
 	path = modules/SFML
 	url = https://github.com/jmccardle/SFML.git
-	branch = mcrogueface/2.6.1
+	branch = mcrogueface/2.6.x
 [submodule "modules/libtcod-headless"]
 	path = modules/libtcod-headless
 	url = https://github.com/jmccardle/libtcod-headless.git
