@@ -509,13 +509,16 @@ void Viewport3D::applyThreshold(TCOD_heightmap_t* hm, float minHeight, float max
     syncToTCOD();
 }
 
-void Viewport3D::setSlopeCost(float maxSlope, float costMultiplier) {
-    if (gridWidth_ < 2 || gridDepth_ < 2) return;
+bool Viewport3D::setSlopeCost(float maxSlope, float costMultiplier, float* badCost) {
+    if (gridWidth_ < 2 || gridDepth_ < 2) return true;
 
     // Neighbor offsets (4-directional)
     const int dx[] = {-1, 1, 0, 0};
     const int dz[] = {0, 0, -1, 1};
 
+    // Two passes over the same arithmetic: check every cost first, so a cost out of
+    // range (#670) changes nothing.
+    for (int pass = 0; pass < 2; pass++)
     for (int z = 0; z < gridDepth_; z++) {
         for (int x = 0; x < gridWidth_; x++) {
             VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
@@ -533,14 +536,20 @@ void Viewport3D::setSlopeCost(float maxSlope, float costMultiplier) {
 
             // Mark unwalkable if too steep, otherwise set cost
             if (maxNeighborDiff > maxSlope) {
-                vp.walkable = false;
+                if (pass == 1) vp.walkable = false;
             } else {
-                vp.cost = 1.0f + maxNeighborDiff * costMultiplier;
+                const float cost = 1.0f + maxNeighborDiff * costMultiplier;
+                if (pass == 0 && !navCostInRange(cost)) {
+                    if (badCost) *badCost = cost;
+                    return false;
+                }
+                if (pass == 1) vp.cost = cost;
             }
         }
     }
 
     syncToTCOD();
+    return true;
 }
 
 TCOD_path_t Viewport3D::newCostPath(float diagonalCost) const {
@@ -560,6 +569,8 @@ std::vector<std::pair<int, int>> Viewport3D::findPath(int startX, int startZ, in
 
     TCOD_path_t path = newCostPath(1.41f);
     if (!path) return result;
+    const float scale = navHeuristicScale();  // #670: admissible over sub-1 costs
+    if (scale != 1.0f) TCOD_path_set_heuristic(path, nullptr, scale);
     if (TCOD_path_compute(path, startX, startZ, endX, endZ)) {
         const int size = TCOD_path_size(path);
         result.reserve(size);
@@ -2140,14 +2151,23 @@ static PyObject* Viewport3D_apply_threshold(PyViewport3DObject* self, PyObject* 
 static PyObject* Viewport3D_set_slope_cost(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"max_slope", "cost_multiplier", NULL};
     float max_slope = 0.5f;
-    float cost_multiplier = 1.0f;
+    double cost_multiplier = 1.0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ff", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|fd", const_cast<char**>(kwlist),
                                       &max_slope, &cost_multiplier)) {
         return NULL;
     }
-
-    self->data->setSlopeCost(max_slope, cost_multiplier);
+    // #636/#670: the multiplier, and every cost it makes, is 0 or within [0.01, 1e6]
+    if (!UIGridPathfinding::ValidateNavCost(cost_multiplier, "cost_multiplier")) return NULL;
+    float worst = 0.0f;
+    if (!self->data->setSlopeCost(max_slope, static_cast<float>(cost_multiplier), &worst)) {
+        mcrf::PyRef v(PyFloat_FromDouble(worst));
+        if (!v) return NULL;
+        PyErr_Format(PyExc_ValueError,
+            "set_slope_cost: a cell's cost (1 + slope * cost_multiplier) would be %R; "
+            "a cost must be 0 (impassable) or a finite number in [0.01, 1e6]", v.get());
+        return NULL;
+    }
     Py_RETURN_NONE;
 }
 
@@ -2216,7 +2236,8 @@ static PyObject* Viewport3D_find_path(PyViewport3DObject* self, PyObject* args, 
     }
 
     return UIGridPathfinding::ComputeAStarPath(vp->newCostPath(static_cast<float>(diagonal_cost)),
-                                               x1, z1, x2, z2, heuristic_func, heuristic_weight);
+                                               x1, z1, x2, z2, heuristic_func, heuristic_weight,
+                                               vp->navHeuristicScale());
 }
 
 // #659: GridData.get_dijkstra_map, on the nav grid's step costs (#636). Not cached (2D
@@ -2724,7 +2745,9 @@ PyMethodDef Viewport3D_methods[] = {
      "Calculate slope costs and mark steep cells unwalkable.\n\n"
      "Args:\n"
      "    max_slope: Maximum height difference before marking unwalkable\n"
-     "    cost_multiplier: Cost increase per unit slope"},
+     "    cost_multiplier: Cost increase per unit slope: 0, or within [0.01, 1e6]. Each cost made,\n"
+     "        1 + slope * cost_multiplier, must be within [0.01, 1e6] too, else ValueError and\n"
+     "        nothing changes."},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Viewport3D, find_path,
          MCRF_SIG("(start: tuple[int, int] | Vector | Entity3D, end: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41, heuristic: Heuristic | Callable | None = None, weight: float = 1.0)", "AStarPath | None"),

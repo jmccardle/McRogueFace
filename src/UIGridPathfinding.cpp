@@ -62,38 +62,53 @@ DijkstraMap::DijkstraMap(const std::shared_ptr<const NavSource>& g, const std::v
     win_x = win.src_x; win_y = win.src_y; win_w = win.width; win_h = win.height;
     if (win_w <= 0 || win_h <= 0) return;
 
-    // Exact threshold, in libtcod's integer hundredths: a path costing at most r steps'
-    // worth never leaves the window, since every step costs at least min(cardinal,
-    // diagonal) and moves the Chebyshev distance by at most 1.
+    // The cheapest step, in libtcod's integer hundredths, is min(cardinal, diagonal)
+    // times the cheapest cell's cost (libtcod truncates cost * units, monotonically).
     const int diag_units = static_cast<int>(diagonal_cost * 100.0f + 0.1f);  // as libtcod
     const unsigned int step_units = diag_units > 0 ? std::min(100, diag_units) : 100;
-    const unsigned long long limit = static_cast<unsigned long long>(r) * step_units;
-    threshold = static_cast<float>(limit) * 0.01f;
+    unsigned int min_step = step_units;
 
-    // A window-sized copy of the step costs (0 = unwalkable), with the collide= cells
-    // blocked. The grid's own TCODMap is never touched (it used to be marked and restored).
-    std::vector<float> costs;
-    g->navCostWindow(win_x, win_y, win_w, win_h, costs);
-    for (const auto& c : blocked) {
-        const int bx = c.x - win_x, by = c.y - win_y;
-        if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) costs[static_cast<size_t>(by) * win_w + bx] = 0.0f;
-    }
-
-    // Uniform costs (every 2D grid): libtcod's map flood. Otherwise (#659, #636) its
-    // cost-callback flood over the same window: with every cost 1 the two agree exactly.
+    // Uniform costs (every 2D grid): libtcod's map flood, straight from walkability,
+    // with the collide= cells blocked. The grid's own TCODMap is never touched (it used
+    // to be marked and restored).
+    // Otherwise (#659, #636) its cost-callback flood over a window-sized copy of the
+    // step costs (0 = impassable): with every cost 1 the two agree exactly.
     std::unique_ptr<TCODMap> window;
+    std::vector<float> costs;
     WindowCosts wc{&costs, win_w};  // read only while computing; finish() drops the pointer
     if (g->navUniformCost()) {
         window = std::make_unique<TCODMap>(win_w, win_h);
         for (int y = 0; y < win_h; y++) {
             for (int x = 0; x < win_w; x++) {
-                window->setProperties(x, y, false, costs[static_cast<size_t>(y) * win_w + x] > 0.0f);
+                window->setProperties(x, y, false, g->navWalkable(win_x + x, win_y + y));
             }
+        }
+        for (const auto& c : blocked) {
+            const int bx = c.x - win_x, by = c.y - win_y;
+            if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) window->setProperties(bx, by, false, false);
         }
         tcod_dijkstra = TCOD_dijkstra_new(window->data, diagonal_cost);
     } else {
+        g->navCostWindow(win_x, win_y, win_w, win_h, costs);
+        for (const auto& c : blocked) {
+            const int bx = c.x - win_x, by = c.y - win_y;
+            if (bx >= 0 && by >= 0 && bx < win_w && by < win_h) costs[static_cast<size_t>(by) * win_w + bx] = 0.0f;
+        }
+        // #670: a cell may cost under 1, so the threshold and the estimates use the
+        // cheapest step, not a unit one.
+        float cheapest = 0.0f;
+        for (float c : costs)
+            if (c > 0.0f && (cheapest == 0.0f || c < cheapest)) cheapest = c;
+        if (cheapest > 0.0f) min_step = static_cast<unsigned int>(cheapest * static_cast<float>(step_units));
+        heuristic_scale = g->navHeuristicScale();
         tcod_dijkstra = TCOD_dijkstra_new_using_function(win_w, win_h, windowStepCost, &wc, diagonal_cost);
     }
+
+    // Exact threshold, in hundredths: a path costing at most r cheapest steps' worth
+    // never leaves the window, since every step costs at least min_step and moves the
+    // Chebyshev distance by at most 1.
+    const unsigned long long limit = static_cast<unsigned long long>(r) * min_step;
+    threshold = static_cast<float>(limit) * 0.01f;
     if (roots.size() == 1) {
         TCOD_dijkstra_compute(tcod_dijkstra, roots[0].x - win_x, roots[0].y - win_y);
     } else {
@@ -151,6 +166,7 @@ DijkstraMap::DijkstraMap(const DijkstraMap& src, CopyField)
     , heuristic(src.heuristic)
     , win_x(src.win_x), win_y(src.win_y), win_w(src.win_w), win_h(src.win_h)
     , threshold(src.threshold)
+    , heuristic_scale(src.heuristic_scale)
     , complete(src.complete)
     , is_inverted(src.is_inverted)
     , inverted_max(src.inverted_max)
@@ -205,8 +221,8 @@ float DijkstraMap::estimateAt(int x, int y) const {
     // construction, farther than the threshold from every root.
     float best = -1.0f;
     for (const auto& p : roots) {
-        const float e = PyHeuristic::estimate(heuristic, double(x) - p.x, double(y) - p.y,
-                                              diagonal_cost);
+        const float e = heuristic_scale * PyHeuristic::estimate(heuristic, double(x) - p.x,
+                                                                double(y) - p.y, diagonal_cost);
         if (best < 0.0f || e < best) best = e;
     }
     return std::max(best, threshold);
@@ -995,6 +1011,27 @@ bool UIGridPathfinding::ValidateDiagonalCost(double diagonal_cost) {
     return true;
 }
 
+bool UIGridPathfinding::ValidateNavCost(double cost, const char* what) {
+    if (navCostInRange(cost)) return true;
+    mcrf::PyRef v(PyFloat_FromDouble(cost));
+    if (!v) return false;
+    PyErr_Format(PyExc_ValueError,
+        "%s must be 0 (impassable) or a finite number in [0.01, 1e6], got %R", what, v.get());
+    return false;
+}
+
+bool UIGridPathfinding::NavCostFromPy(PyObject* value, float& out, const char* what) {
+    if (!PyNumber_Check(value) && !PyIndex_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a number (int or float)", what);
+        return false;
+    }
+    const double d = PyFloat_AsDouble(value);
+    if (d == -1.0 && PyErr_Occurred()) return false;
+    if (!ValidateNavCost(d, what)) return false;
+    out = static_cast<float>(d);
+    return true;
+}
+
 bool UIGridPathfinding::ParsePathOptions(double diagonal_cost, PyObject* heuristic_obj, float weight,
                                          TCOD_heuristic_func_t* heuristic_func) {
     if (!ValidateDiagonalCost(diagonal_cost)) return false;
@@ -1020,8 +1057,10 @@ bool UIGridPathfinding::ParsePathOptions(double diagonal_cost, PyObject* heurist
 
 // #659: run a prepared libtcod path, taking ownership of it, and wrap the result.
 PyObject* UIGridPathfinding::ComputeAStarPath(TCOD_path_t tcod_path, int x1, int y1, int x2, int y2,
-                                              TCOD_heuristic_func_t heuristic_func, float heuristic_weight) {
+                                              TCOD_heuristic_func_t heuristic_func, float heuristic_weight,
+                                              float heuristic_scale) {
     if (!tcod_path) return PyErr_NoMemory();
+    heuristic_weight *= heuristic_scale;  // #670: a lower bound on maps with sub-1 costs
     if (heuristic_func || heuristic_weight != 1.0f) {
         // Passing null heuristic_func keeps the default (Euclidean) while still allowing
         // weight override; non-null installs the chosen built-in.

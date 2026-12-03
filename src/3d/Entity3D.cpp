@@ -1480,7 +1480,7 @@ PyObject* Entity3D::py_find_path(PyEntity3DObject* self, PyObject* args, PyObjec
     }
     return UIGridPathfinding::ComputeAStarPath(vp->newCostPath(diagonal_cost),
                                                start_x, start_z, target_x, target_z,
-                                               heuristic_func, 1.0f);
+                                               heuristic_func, 1.0f, vp->navHeuristicScale());
 }
 
 PyObject* Entity3D::py_teleport(PyEntity3DObject* self, PyObject* args, PyObject* kwds)

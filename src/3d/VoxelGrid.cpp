@@ -4,6 +4,7 @@
 #include "VoxelGrid.h"
 #include "VoxelMesher.h"
 #include "MeshLayer.h"  // For MeshVertex
+#include "NavSource.h"
 #include <cmath>
 #include <algorithm>
 #include <cstring>   // For memcpy, memcmp
@@ -758,6 +759,7 @@ bool VoxelGrid::loadFromBuffer(const uint8_t* data, size_t size) {
         mat.transparent = (transp != 0);
 
         if (!reader.readF32(mat.pathCost)) return false;
+        if (!navCostInRange(mat.pathCost)) return false;  // #670: as add_material
 
         newMaterials.push_back(mat);
     }

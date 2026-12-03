@@ -176,7 +176,9 @@ public:
     /// Calculate slope costs and mark steep cells unwalkable
     /// @param maxSlope Maximum height difference before marking unwalkable
     /// @param costMultiplier Cost increase per unit slope
-    void setSlopeCost(float maxSlope, float costMultiplier);
+    /// @return false (and nothing changed, *badCost set) when a resulting cost is out of
+    /// range: every cost is 0 or within [NAV_COST_MIN, NAV_COST_MAX] (#670)
+    bool setSlopeCost(float maxSlope, float costMultiplier, float* badCost = nullptr);
 
     // #659: the nav grid is a NavSource, so GridData's A* / Dijkstra run on it
     // unchanged, with cell (x, z) as (x, y). #636: a cell's step cost is its

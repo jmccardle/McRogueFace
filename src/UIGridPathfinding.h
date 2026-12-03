@@ -124,6 +124,7 @@ private:
     int heuristic = NO_HEURISTIC;
     int win_x = 0, win_y = 0, win_w = 0, win_h = 0;  // the window, in grid coordinates
     float threshold = 0.0f;   // distances up to this are exact (#445)
+    float heuristic_scale = 1.0f;  // #670: min(1, cheapest cost): estimates stay lower bounds
     bool complete = false;    // the field holds the roots' whole reachable region
     bool is_inverted = false;
     float inverted_max = 0.0f;  // max finite distance before inversion
@@ -164,8 +165,15 @@ namespace UIGridPathfinding {
                           TCOD_heuristic_func_t* heuristic_func);
 
     // Computes a prepared libtcod path (owning and deleting it): AStarPath, or None.
+    // heuristic_scale multiplies the weight: NavSource::navHeuristicScale() (#670).
     PyObject* ComputeAStarPath(TCOD_path_t tcod_path, int x1, int y1, int x2, int y2,
-                               TCOD_heuristic_func_t heuristic_func, float heuristic_weight);
+                               TCOD_heuristic_func_t heuristic_func, float heuristic_weight,
+                               float heuristic_scale = 1.0f);
+
+    // #636/#670: a step cost is 0 (impassable) or finite in [0.01, 1e6], else ValueError
+    // naming `what` and the range. NavCostFromPy also converts (TypeError for a non-number).
+    bool ValidateNavCost(double cost, const char* what);
+    bool NavCostFromPy(PyObject* value, float& out, const char* what);
 
     // get_dijkstra_map()'s root/roots/diagonal_cost/radius/heuristic, validated.
     struct DijkstraRequest {

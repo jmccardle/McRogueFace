@@ -161,7 +161,10 @@ prefers flat ground), and `apply_threshold(hm, min_height, max_height, walkable)
 the cells whose raw map value (0 to 1, before `y_scale`) is in a range (water, pits).
 `vp.at(x, z)` returns a cell (`VoxelPoint`: `walkable`, `transparent`, `height`, `cost`), which
 you can also edit. `cost` is what stepping onto the cell costs a path (1.0 normal, 0
-impassable).
+impassable); any other cost is a finite number in [0.01, 1e6], and `cost`, `set_slope_cost`
+(its multiplier and every cost it makes) and a voxel material's `path_cost` raise ValueError
+outside it. Costs below 1 are fine: A* and Dijkstra scale their distance estimates by the
+map's cheapest cost, so paths stay the cheapest and a radius-limited Dijkstra map stays exact.
 
 <!-- snippet: 522_3d_terrain region=walkable -->
 ```python
@@ -850,8 +853,9 @@ not surprised.
 - **Entities are culled by a sphere of radius `2 * scale_x` around their position,** not by
   their model's size: a model much larger than that, or a long `scale_z`, can disappear while
   part of it is on screen.
-- **A cost below 1 can give a longer path than the cheapest:** A*'s distance estimate assumes
-  every step costs at least 1.
+- **A Dijkstra distance is a sum of whole hundredths,** each step's cost truncated (as
+  libtcod does): fine costs such as 0.015 round down, and a very long path over costs near
+  1e6 can overflow the field's 32-bit hundredths.
 - **`project_voxel_to_nav` takes a column's topmost floor:** a room with a ceiling projects the
   ceiling as its floor.
 - **`apply_threshold` does nothing** when the heightmap's size differs from the grid's; it
