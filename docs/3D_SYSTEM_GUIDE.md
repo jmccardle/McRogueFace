@@ -403,9 +403,13 @@ the voxel itself is still drawn opaque.
 column, the top solid voxel with air above it is the floor (`height` = its top), walkable
 when at least `headroom` voxels of air are above it, and its `cost` is the floor material's
 `path_cost` (0: impassable). A column is marked not `transparent` only if an opaque voxel sits
-at eye level: `headroom` voxels above the lowest floor among it and its eight neighbours (or the
-grid's top layer, if that is lower). A floor, a knee-high step or a ceiling lets sight through;
-a wall or pillar rising from the floor does not.
+at eye level, `headroom` voxels above a floor (or the grid's top layer, if that is lower). For a
+walkable column that floor is its own, where an entity stands, so a raised walkway or a plateau
+(rim included) is see-through; for a column with no standing room on top, it is the lowest
+floor among the column and its eight neighbours. A floor, a knee-high step or a ceiling lets
+sight through; a wall or pillar rising from the floor, without standing room on top, does not.
+Sight is one value per column, the same for every viewer: a wall low enough to stand on is a
+walkway, and does not block a viewer on the ground beside it either.
 `project_all_voxels_to_nav(headroom)` does every voxel layer in `z_index` order.
 
 <!-- snippet: 525_3d_voxels region=nav -->

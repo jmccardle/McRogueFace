@@ -439,14 +439,18 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
     }
 
     // #637: the column blocks sight only if an opaque voxel sits at eye level -- the top of
-    // a standing entity's headroom, `headroom` voxels above the lowest floor among this
-    // column and its 8 neighbours. Not the floor itself (every floor used to make its
-    // column opaque, so FOV in a room reached only the origin's neighbours), not a knee-high
-    // step, not a ceiling; but a pillar or wall rising from the floor beside it does block.
+    // a standing entity's headroom, `headroom` voxels above a floor. Not the floor itself
+    // (every floor used to make its column opaque, so FOV in a room reached only the
+    // origin's neighbours), not a knee-high step, not a ceiling.
+    // Which floor: a walkable column's OWN floor -- an entity stands there, so a raised
+    // walkway or a plateau (rim included) is see-through to it. A column with no standing
+    // room (a pillar or wall) is judged from the lowest floor among it and its 8
+    // neighbours, so it blocks sight from the ground beside it.
     // With no floor around, eye level is counted from below the grid (y = headroom - 1).
     // Eye level above the grid is read at its top layer, as walkability counts the grid top
     // as having no headroom: a column solid to the top is a wall.
     int ref = floorY;
+    if (!info.walkable)
     for (int dz = -1; dz <= 1; dz++) {
         for (int dx = -1; dx <= 1; dx++) {
             const int nx = x + dx, nz = z + dz;

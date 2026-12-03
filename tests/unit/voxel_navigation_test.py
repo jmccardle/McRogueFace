@@ -95,9 +95,12 @@ test("Transparent voxel - column is transparent", nav6['transparent'] == True)
 vg7 = mcrfpy.VoxelGrid((10, 10, 10), cell_size=1.0)
 wall = vg7.add_material("wall", (100, 100, 100), transparent=False)
 vg7.fill_box((0, 0, 0), (9, 0, 9), wall)  # floor at y=0
-vg7.set(5, 2, 5, wall)                     # opaque voxel at eye level (headroom 2)
+vg7.fill_box((5, 2, 5), (5, 9, 5), wall)   # opaque at eye level (headroom 2), no standing room on top
 nav7 = vg7.project_column(5, 5)
 test("Opaque voxel at eye level - column not transparent", nav7['transparent'] == False)
+vg7.fill_box((5, 3, 5), (5, 9, 5), 0)      # now a ledge at y=2 an entity can stand on
+test("Walkable ledge - eye level above its own floor, transparent",
+     vg7.project_column(5, 5)['walkable'] and vg7.project_column(5, 5)['transparent'] == True)
 vg7.set(5, 2, 5, 0)
 vg7.set(5, 1, 5, wall)                     # knee-high step: sight passes over it
 test("Opaque knee-high step - column transparent", vg7.project_column(5, 5)['transparent'] == True)

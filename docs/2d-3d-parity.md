@@ -64,7 +64,7 @@ content differs for a stated reason), **diverges** (deliberate, reason given),
 | `get_dijkstra_map` | `-> DijkstraMap` | same type, without `collide` | same shape | same test; both sides implement `src/NavSource.h` |
 | `compute_fov` / `is_in_fov` | `(pos, radius=0, light_walls=True, algorithm=FOV.BASIC) -> None` | same | same | same test, every algorithm and `light_walls` value |
 | Step cost | always 1 | `VoxelPoint.cost` (slope, voxel material); 0 is impassable | 3D only | height and material are extra inputs to the same call (#636). A cost is 0 or within [0.01, 1e6] (ValueError at every setter); costs below 1 keep A* and radius-limited Dijkstra exact (estimates scaled by the cheapest cost, #670). `issue_670_nav_cost_bounds_test.py` |
-| Voxel projection | none | `project_voxel_to_nav` (opacity judged at eye level) | 3D only | a volume has to be flattened to cells; `tests/regression/issue_637_voxel_floor_fov_test.py`; ceilings: #670 |
+| Voxel projection | none | `project_voxel_to_nav` (opacity judged at eye level: above a walkable column's own floor, else the lowest neighbouring floor) | 3D only | a volume has to be flattened to cells; `tests/regression/issue_637_voxel_floor_fov_test.py`; ceilings: #670 |
 | `entities_in_radius` | yes | none | gap | #661 |
 
 ## Layers
