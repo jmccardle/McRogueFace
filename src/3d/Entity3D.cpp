@@ -412,8 +412,11 @@ std::vector<std::pair<int, int>> Entity3D::pathTo(int target_x, int target_z)
     return vp->findPath(grid_x_, grid_z_, target_x, target_z);
 }
 
-void Entity3D::followPath(const std::vector<std::pair<int, int>>& path)
+void Entity3D::followPath(const std::vector<std::pair<int, int>>& path, bool append)
 {
+    // #635: a new path replaces the queued steps, as 2D set_behavior() replaces a behavior;
+    // the step in progress finishes (no snap), as with clear_path().
+    if (!append) clearPath();
     for (const auto& step : path) {
         move_queue_.push(step);
     }
@@ -459,23 +462,20 @@ void Entity3D::processNextMove()
 
 void Entity3D::update(float dt)
 {
-    // Update movement animation
-    if (is_animating_) {
-        move_progress_ += dt * move_speed_;
-
-        if (move_progress_ >= 1.0f) {
-            // Animation complete
-            world_pos_ = target_world_pos_;
-            is_animating_ = false;
-
-            // Process next move in queue
-            if (!move_queue_.empty()) {
-                processNextMove();
-            }
-        } else {
-            // Interpolate position
+    // Walk: move_speed_ seconds per cell (#634). A dt longer than the rest of the current step
+    // carries over into the next ones, so one long frame walks as far as many short ones.
+    float remaining = dt;
+    while (is_animating_ && remaining > 0.0f) {
+        const float left = (1.0f - move_progress_) * move_speed_;  // seconds to finish this step
+        if (remaining < left) {
+            move_progress_ += remaining / move_speed_;
             world_pos_ = vec3::lerp(move_start_pos_, target_world_pos_, move_progress_);
+            break;
         }
+        remaining -= left;
+        world_pos_ = target_world_pos_;
+        is_animating_ = false;
+        if (!move_queue_.empty()) processNextMove();
     }
 
     // Update skeletal animation
@@ -484,7 +484,7 @@ void Entity3D::update(float dt)
 
 // #449: every name animate() accepts is a readable attribute, animated in its units.
 // World position is world_x/world_y/world_z (floats); `pos`/`grid_pos` is the integer
-// cell and is not animatable. `color`, anim_time and anim_speed are excluded.
+// cell and is not animatable. `color`, anim_time, anim_speed and move_speed are excluded.
 bool Entity3D::checkFloatTarget(const std::string& name, float final_value) const
 {
     if (name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z") {
@@ -657,21 +657,32 @@ void Entity3D::updateAnimation(float dt)
             // Fire Python callback with this entity's wrapper (#430: the cached
             // wrapper, so a subclass instance comes back as itself)
             if (py_anim_callback_) {
+                // Held: the callback may replace on_anim_complete (dropping the last reference)
+                PyObject* cb = py_anim_callback_;
+                Py_INCREF(cb);
                 PyObject* target = pyobject_for(shared_from_this());
                 PyObject* result = target
-                    ? PyObject_CallFunction(py_anim_callback_, "(Os)", target, anim_clip_.c_str())
+                    ? PyObject_CallFunction(cb, "(Os)", target, anim_clip_.c_str())
                     : nullptr;
                 Py_XDECREF(target);
+                Py_DECREF(cb);
                 if (result) {
                     Py_DECREF(result);
                 } else {
-                    mcrf::print_callback_exception();
+                    // #569: a callback inside the frame; step() re-raises it
+                    mcrf::print_callback_error("Entity3D on_anim_complete");
                 }
             }
         }
     }
+}
 
-    // Sample animation
+void Entity3D::samplePose()
+{
+    if (!model_ || !model_->hasSkeleton() || anim_clip_.empty()) return;
+    const AnimationClip* clip = model_->findClip(anim_clip_);
+    if (!clip) return;
+
     const Skeleton& skeleton = model_->getSkeleton();
     const std::vector<mat4>& default_transforms = model_->getDefaultBoneTransforms();
 
@@ -801,7 +812,9 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         const mat4& model = world;
         const vec4 tint(color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
-        // Use skinned rendering if model has skeleton and we have bone matrices
+        // The pose of the current clip at the current anim_time (#634: drawing samples the
+        // state, it never advances it). Use skinned rendering if there are bone matrices.
+        samplePose();
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
             model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
         } else {
@@ -1486,11 +1499,14 @@ PyObject* Entity3D::py_animate(PyEntity3DObject* self, PyObject* args, PyObject*
         [](Animation& a, const std::shared_ptr<Entity3D>& t) { a.startEntity3D(t); });
 }
 
-PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args)
+PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     if (refuseChild(self, "follow_path()")) return NULL;
+    static const char* kwlist[] = {"", "append", NULL};
     PyObject* path_list;
-    if (!PyArg_ParseTuple(args, "O", &path_list)) {
+    int append = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$p", const_cast<char**>(kwlist),
+                                     &path_list, &append)) {
         return NULL;
     }
 
@@ -1517,7 +1533,7 @@ PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args)
         path.emplace_back(x, z);
     }
 
-    self->data->followPath(path);
+    self->data->followPath(path, append != 0);
     Py_RETURN_NONE;
 }
 
@@ -1525,6 +1541,25 @@ PyObject* Entity3D::py_clear_path(PyEntity3DObject* self, PyObject* args)
 {
     self->data->clearPath();
     Py_RETURN_NONE;
+}
+
+PyObject* Entity3D::get_move_speed(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->getMoveSpeed());
+}
+
+int Entity3D::set_move_speed(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    float val;
+    if (!mcrf::to_float(value, val, "move_speed")) return -1;
+    // 2D allows 0 (instant); a 3D walk is timed, and a zero-length step would walk a whole
+    // path in no time, so it must be > 0 (#634).
+    if (!(val > 0.0f)) {
+        PyErr_Format(PyExc_ValueError, "move_speed must be > 0, got %R", value);
+        return -1;
+    }
+    self->data->setMoveSpeed(val);
+    return 0;
 }
 
 PyObject* Entity3D::get_is_moving(PyEntity3DObject* self, void* closure)
@@ -1564,12 +1599,16 @@ PyMethodDef Entity3D::methods[] = {
      "    delta: If True, target is relative to current value\n"
      "    callback: Called with (target, property, value) when complete\n"
      "    conflict_mode: 'replace', 'queue', or 'error'"},
-    {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS,
-     "follow_path(path: list[tuple[int, int]], /) -> None\n\n"
-     "Queue path positions for smooth movement.\n\n"
-     "Args:\n"
-     "    path: List of (x, z) tuples (as returned by path_to())\n\n"
-     "Raises RuntimeError on a child."},
+    {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, follow_path,
+         MCRF_SIG("(path: list[tuple[int, int]], /, *, append: bool = False)", "None"),
+         MCRF_DESC("Walk the cells of path one after another, move_speed seconds per cell. "
+                   "The path replaces any steps still queued; the step in progress finishes first."),
+         MCRF_ARGS_START
+         MCRF_ARG("path", "List of (x, z) cells, as returned by path_to()")
+         MCRF_ARG("append", "Queue the path behind the steps already queued instead of replacing them")
+         MCRF_RAISES("RuntimeError", "On a child entity")
+     )},
     {"clear_path", (PyCFunction)Entity3D::py_clear_path, METH_NOARGS,
      "clear_path() -> None\n\n"
      "Clear the movement queue and stop at current position."},
@@ -1662,6 +1701,10 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Animation clip to play when entity is moving (str).", NULL},
     {"idle_clip", (getter)Entity3D::get_idle_clip, (setter)Entity3D::set_idle_clip,
      "Animation clip to play when entity is stationary (str).", NULL},
+    {"move_speed", (getter)Entity3D::get_move_speed, (setter)Entity3D::set_move_speed,
+     MCRF_PROPERTY(move_speed,
+         "Animation duration for movement in seconds per one-cell step (float), as "
+         "Entity.move_speed in 2D. Must be finite and > 0. Default: 0.2 (5 cells per second)."), NULL},
     {"is_moving", (getter)Entity3D::get_is_moving, NULL,
      "Whether entity is currently moving (bool, read-only).", NULL},
 

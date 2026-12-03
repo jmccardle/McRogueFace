@@ -207,8 +207,15 @@ public:
     /// unregistered in ~Viewport3D.
     uint64_t entities_serial = 0;
 
-    /// Update all entities (call once per frame)
+    /// Advance this viewport's entities (walks and skeletal animation, children included) by
+    /// dt seconds of simulation time. May run Python (on_anim_complete).
     void updateEntities(float dt);
+
+    /// #634: advance the entities of every live viewport, drawn or not, in a scene or not (as
+    /// AnimationManager advances every animation). Called once per frame by GameEngine's
+    /// doFrame() and runSimFrame(), next to the animations, with the same dt; drawing never
+    /// advances entity time. Stops when a callback asked to exit (#557/#569).
+    static void updateAll(float dt);
 
     /// Render all entities
     void renderEntities(const mat4& view, const mat4& proj);
@@ -365,10 +372,6 @@ private:
     vec3 lightDir_ = vec3(0.5f, -0.7f, 0.5f).normalized();
     vec3 lightColor_ = vec3(1.0f, 1.0f, 1.0f);
     vec3 ambientColor_ = vec3(0.3f, 0.3f, 0.3f);
-
-    // Animation timing
-    float lastFrameTime_ = 0.0f;
-    bool firstFrame_ = true;
 
     // #585: a render that cannot happen (no GL, no framebuffer) is reported once, as an
     // exception (print_callback_error), never drawn as a placeholder.

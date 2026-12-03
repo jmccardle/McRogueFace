@@ -64,8 +64,7 @@ def on_click(pos, button, action):
         return
     cell = (int(hit[0] // vp.cell_size), int(hit[2] // vp.cell_size))
     if 0 <= cell[0] < vp.grid_size[0] and 0 <= cell[1] < vp.grid_size[1]:
-        hero.clear_path()                   # follow_path appends: drop the old route
-        hero.follow_path(hero.path_to(*cell))
+        hero.follow_path(hero.path_to(*cell))   # replaces the old route
 
 
 vp.on_click = on_click
