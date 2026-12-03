@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Regression test for #633: Viewport3D is a UIDrawable but parent, bounds, global_bounds,
+global_position, hovered and on_enter/on_exit/on_move raised
+"TypeError: Invalid UIDrawable derived instance".
+
+Cause: the shared accessors resolved `self` through hand-copied type switches that had no
+UIVIEWPORT3D case. There is now ONE list (extractDrawableShared); this test sweeps every
+drawable type the module exports over every shared member so a new type cannot be missed,
+and drives real hover (automation.moveTo) over a Viewport3D at top level and inside a Frame.
+"""
+import sys
+import mcrfpy
+from mcrfpy import automation
+
+FAILURES = []
+
+
+def check(cond, msg):
+    if not cond:
+        print(f"FAIL: {msg}", file=sys.stderr)
+        FAILURES.append(msg)
+
+
+def vec(v):
+    return (float(v[0]), float(v[1]))
+
+
+def make_all():
+    """One instance of every drawable type."""
+    return {
+        "Frame": mcrfpy.Frame(pos=(30, 40), size=(80, 60)),
+        "Caption": mcrfpy.Caption(text="hi", pos=(30, 40)),
+        "Sprite": mcrfpy.Sprite(pos=(30, 40)),
+        "Line": mcrfpy.Line(start=(30, 40), end=(110, 100)),
+        "Circle": mcrfpy.Circle(center=(70, 70), radius=30),
+        "Arc": mcrfpy.Arc(center=(70, 70), radius=30, start_angle=0, end_angle=90),
+        "GridView": mcrfpy.Grid(grid_size=(5, 5), texture=mcrfpy.default_texture,
+                                pos=(30, 40), size=(80, 60)),
+        "Viewport3D": mcrfpy.Viewport3D(pos=(30, 40), size=(80, 60)),
+    }
+
+
+def case_every_drawable_type_has_every_shared_member():
+    # Discover drawable classes: anything exposing the shared hover surface.
+    discovered = set()
+    for name in dir(mcrfpy):
+        obj = getattr(mcrfpy, name)
+        if isinstance(obj, type) and all(
+                hasattr(obj, a) for a in ("on_enter", "on_exit", "on_move", "hovered", "parent")):
+            discovered.add(obj.__name__)
+    drawables = make_all()
+    covered = {type(d).__name__ for d in drawables.values()}
+    check(discovered == covered,
+          f"drawable types the module exports {sorted(discovered)} != the types this sweep "
+          f"covers {sorted(covered)}: add the new type to make_all()")
+
+    for tname, d in drawables.items():
+        tag = tname
+        for member in ("parent", "bounds", "global_bounds", "global_position", "hovered",
+                       "on_enter", "on_exit", "on_move", "on_click", "visible", "opacity"):
+            try:
+                getattr(d, member)
+            except Exception as e:
+                check(False, f"{tag}.{member} getter raised {type(e).__name__}: {e}")
+        check(d.parent is None, f"{tag}.parent should be None; got {d.parent!r}")
+        check(d.hovered is False, f"{tag}.hovered should be False; got {d.hovered!r}")
+        pos, size = d.bounds
+        check(len(vec(pos)) == 2 and len(vec(size)) == 2, f"{tag}.bounds shape: {d.bounds}")
+        # Known, separate inconsistency (not #633): for Caption/Line/Circle/Arc an unparented
+        # global_bounds origin differs from bounds origin. Pinned for the types where it holds.
+        if tname in ("Frame", "Sprite", "GridView", "Viewport3D"):
+            check(vec(d.global_bounds[0]) == vec(pos),
+                  f"{tag}.global_bounds origin {d.global_bounds[0]} != bounds origin {pos} (unparented)")
+        gp = d.global_position
+
+        # the three hover callbacks: set, read back, clear
+        for cb in ("on_enter", "on_exit", "on_move"):
+            fn = lambda pos: None
+            try:
+                setattr(d, cb, fn)
+                check(getattr(d, cb) is fn, f"{tag}.{cb} did not read back what was set")
+                setattr(d, cb, None)
+                check(getattr(d, cb) is None, f"{tag}.{cb} not cleared by None")
+            except Exception as e:
+                check(False, f"{tag}.{cb} set/clear raised {type(e).__name__}: {e}")
+
+        # parent: assignment and children.append both round-trip
+        parent = mcrfpy.Frame(pos=(100, 200), size=(400, 400))
+        try:
+            d.parent = parent
+            check(d.parent is parent, f"{tag}.parent after assignment is {d.parent!r}")
+            d.parent = None
+            check(d.parent is None, f"{tag}.parent not cleared by None")
+            parent.children.append(d)
+            check(d.parent is parent, f"{tag}.parent after children.append is {d.parent!r}")
+            gp2 = d.global_position
+            check(vec(gp2) == (vec(gp)[0] + 100, vec(gp)[1] + 200),
+                  f"{tag}.global_position under a Frame at (100,200): {gp2} (was {gp})")
+        except Exception as e:
+            check(False, f"{tag} parent round-trip raised {type(e).__name__}: {e}")
+
+
+def case_viewport_bounds_match_pos_size():
+    vp = mcrfpy.Viewport3D(pos=(30, 40), size=(80, 60))
+    pos, size = vp.bounds
+    check(vec(pos) == (30.0, 40.0) and vec(size) == (80.0, 60.0),
+          f"Viewport3D.bounds {vp.bounds} != pos (30,40) size (80,60)")
+    frame = mcrfpy.Frame(pos=(10, 20), size=(300, 300))
+    frame.children.append(vp)
+    check(vec(vp.global_position) == (40.0, 60.0), f"global_position {vp.global_position}")
+    gpos, gsize = vp.global_bounds
+    check(vec(gpos) == (40.0, 60.0) and vec(gsize) == (80.0, 60.0),
+          f"global_bounds {vp.global_bounds}")
+
+
+def hover_case(name, nested):
+    scene = mcrfpy.Scene(name)
+    scene.activate()
+    vp = mcrfpy.Viewport3D(pos=(50, 50), size=(100, 100))
+    if nested:
+        frame = mcrfpy.Frame(pos=(100, 100), size=(400, 400))
+        scene.children.append(frame)
+        frame.children.append(vp)
+        inside = (200, 200)    # centre of the viewport in screen space
+        outside = (120, 120)   # on the frame, off the viewport
+    else:
+        scene.children.append(vp)
+        inside = (100, 100)
+        outside = (500, 500)
+    ev = []
+    vp.on_enter = lambda pos: ev.append("enter")
+    vp.on_move = lambda pos: ev.append("move")
+    vp.on_exit = lambda pos: ev.append("exit")
+
+    automation.moveTo(outside)
+    check(ev == [] and vp.hovered is False, f"{name}: nothing should fire off the viewport; got {ev}")
+    automation.moveTo(inside)
+    check(ev[:1] == ["enter"], f"{name}: moving onto the viewport should fire on_enter first; got {ev}")
+    check(vp.hovered is True, f"{name}: hovered should be True over the viewport")
+    automation.moveTo((inside[0] + 5, inside[1] + 5))
+    check("move" in ev, f"{name}: moving within the viewport should fire on_move; got {ev}")
+    check("exit" not in ev, f"{name}: no exit yet; got {ev}")
+    automation.moveTo(outside)
+    check(ev[-1:] == ["exit"], f"{name}: moving off the viewport should fire on_exit; got {ev}")
+    check(vp.hovered is False, f"{name}: hovered should be False after leaving")
+    n = len(ev)
+    vp.on_enter = None
+    automation.moveTo(inside)
+    check("enter" not in ev[n:], f"{name}: cleared on_enter fired anyway; got {ev[n:]}")
+
+
+def main():
+    case_every_drawable_type_has_every_shared_member()
+    case_viewport_bounds_match_pos_size()
+    hover_case("vp633_top", nested=False)
+    hover_case("vp633_nested", nested=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+        if FAILURES:
+            print(f"\n{len(FAILURES)} FAILURE(S)", file=sys.stderr)
+            sys.exit(1)
+        print("PASS")
+        sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"\nTEST CRASHED: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
