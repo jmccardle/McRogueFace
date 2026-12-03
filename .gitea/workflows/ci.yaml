@@ -729,10 +729,18 @@ jobs:
         shell: bash
         run: |
           base="$FORGE_URL/api/packages/$FORGE_OWNER/generic/mcrogueface-ci/$GITHUB_SHA"
+          # Reports the file, size, HTTP status and the registry's own words on a failure:
+          # curl -f alone only says "error: 500".
           put() {
-            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$(basename "$1")" -o /dev/null || true
-            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X PUT --data-binary "@$1" "$base/$(basename "$1")" -o /dev/null
-            echo "published $(basename "$1")"
+            name=$(basename "$1")
+            curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$name" -o /dev/null || true
+            code=$(curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X PUT --data-binary "@$1" \
+                   -o resp.txt -w '%{http_code}' "$base/$name") || code=curl-failed
+            if [ "$code" != 201 ] && [ "$code" != 200 ]; then
+              echo "::error::PUT $name ($(wc -c < "$1") bytes) -> HTTP $code: $(head -c 500 resp.txt)"
+              return 1
+            fi
+            echo "published $name ($(wc -c < "$1") bytes)"
           }
           for f in results/*.xml; do [ -e "$f" ] && put "$f"; done
           put results/summary.json
