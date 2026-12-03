@@ -556,6 +556,8 @@ def main():
     ap.add_argument('dirs', nargs='*', metavar='DIR',
                     help=f"test directories to run (default: all of {', '.join(TEST_DIRS)})")
     ap.add_argument('-v', '--verbose', action='store_true', help="show failure details")
+    ap.add_argument('--junit', metavar='PATH', default=None,
+                    help="also write the results as JUnit XML to PATH")
     ap.add_argument('--checksums', action='store_true', help="show screenshot checksums")
     ap.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, metavar='N',
                     help=f"per-test timeout in seconds (default {DEFAULT_TIMEOUT})")
@@ -802,6 +804,19 @@ def main():
             # check that failed.
             for line in output.rstrip().split('\n'):
                 print(f"    {line}")
+
+    if args.junit:
+        cases = []
+        for e in entries:
+            if e.skip:
+                cases.append((e.dir, e.name, 0.0, 'fail' if e.skip_is_fail else 'skip',
+                              f"--no-skip: {e.skip}" if e.skip_is_fail else e.skip))
+                continue
+            passed, duration, output, san_errors, _ = e.result
+            detail = '' if passed else '\n'.join(san_errors[:3] + [output])
+            cases.append((e.dir, e.name, duration, 'pass' if passed else 'fail', detail))
+        from junit_report import write_junit
+        write_junit(args.junit, 'run_tests', cases)
 
     sys.exit(0 if results['fail'] == 0 else 1)
 
