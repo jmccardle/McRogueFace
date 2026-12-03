@@ -737,4 +737,5 @@ jobs:
         run: |
           [ -n "$REGISTRY_TOKEN" ] || { echo "::error::repo secret REGISTRY_TOKEN is not set"; exit 1; }
           slug=$(printf '%s' "$GITHUB_REF_NAME" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-63 | sed -E 's/-+$//')
+          slug=${slug:-x}   # a branch name with no [a-z0-9] at all: the platform's rule says "x" too
           tools/ci_image.sh build-playground "$GITHUB_SHA" "$slug"
