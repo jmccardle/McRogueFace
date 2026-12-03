@@ -34,10 +34,7 @@ env:
     curl xz-utils ca-certificates zstd ccache
   # The web job's toolchain: the emsdk tools/release.sh built 0.3.6's WASM package with.
   EMSDK_VERSION: "5.0.0"
-  # The playground image (publish job): built with crane, no docker daemon. Pinned release,
-  # sha256 of go-containerregistry_Linux_x86_64.tar.gz from the release's checksums.txt.
-  CRANE_VERSION: "0.22.1"
-  CRANE_SHA256: "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
+  # The playground image (publish job) is built with the runner image's crane (no docker daemon).
   FORGE_URL: "https://forge.goblincorps.com"
   FORGE_OWNER: "john"
   WEB_APT_PACKAGES: >-
@@ -728,16 +725,9 @@ jobs:
           name: playground-web
           path: build-playground
 
-      - name: crane ${{ env.CRANE_VERSION }}
+      - name: crane present in the runner image?
         if: steps.gates.outputs.ok == 'true'
-        shell: bash
-        run: |
-          if ! command -v crane >/dev/null 2>&1 || ! crane version | grep -qx "$CRANE_VERSION"; then
-            curl -fsSL -o crane.tgz "https://github.com/google/go-containerregistry/releases/download/v$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
-            echo "$CRANE_SHA256  crane.tgz" | sha256sum -c -
-            mkdir -p "$HOME/.local/bin" && tar -xzf crane.tgz -C "$HOME/.local/bin" crane
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          fi
+        run: crane version
 
       # <sha> and <branch-slug>: lowercase, runs of anything but [a-z0-9] become "-", at most
       # 63 characters, so the tag is also a valid DNS label for a per-branch hostname.
