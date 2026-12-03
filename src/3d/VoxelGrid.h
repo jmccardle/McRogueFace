@@ -133,6 +133,10 @@ public:
     /// @return Navigation info for this column
     NavInfo projectColumn(int x, int z, int headroom = 2) const;
 
+    /// The y of a column's floor (its topmost solid with air or the grid top above it),
+    /// or -1 for an empty column. x, z must be in bounds.
+    int columnFloor(int x, int z) const;
+
     // Transform
     void setOffset(const vec3& offset) { offset_ = offset; }
     void setOffset(float x, float y, float z) { offset_ = vec3(x, y, z); }
