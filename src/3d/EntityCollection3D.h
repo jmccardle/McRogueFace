@@ -56,16 +56,20 @@ public:
     // cycles through them (Viewport3D / Entity3D traverseOwned).
     static void release_view(PyEntityCollection3DObject* self);
 
-    // Python sequence protocol
+    // Python sequence + mapping protocol (the 2D EntityCollection's, #658)
     static PySequenceMethods sqmethods;
+    static PyMappingMethods mpmethods;
 
     // Collection methods
     static PyObject* append(PyEntityCollection3DObject* self, PyObject* o);
     static PyObject* remove(PyEntityCollection3DObject* self, PyObject* o);
     static PyObject* clear(PyEntityCollection3DObject* self, PyObject* args);
-    static PyObject* pop(PyEntityCollection3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* pop(PyEntityCollection3DObject* self, PyObject* args);
     static PyObject* extend(PyEntityCollection3DObject* self, PyObject* o);
     static PyObject* find(PyEntityCollection3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* insert(PyEntityCollection3DObject* self, PyObject* args);
+    static PyObject* index_method(PyEntityCollection3DObject* self, PyObject* value);
+    static PyObject* count(PyEntityCollection3DObject* self, PyObject* value);
     static PyMethodDef methods[];
 
     // Python type slots
@@ -76,6 +80,11 @@ public:
     // Sequence methods
     static Py_ssize_t len(PyEntityCollection3DObject* self);
     static PyObject* getitem(PyEntityCollection3DObject* self, Py_ssize_t index);
+    static int setitem(PyEntityCollection3DObject* self, Py_ssize_t index, PyObject* value);
+    static PyObject* concat(PyEntityCollection3DObject* self, PyObject* other);
+    static PyObject* inplace_concat(PyEntityCollection3DObject* self, PyObject* other);
+    static PyObject* subscript(PyEntityCollection3DObject* self, PyObject* key);
+    static int ass_subscript(PyEntityCollection3DObject* self, PyObject* key, PyObject* value);
     static int contains(PyEntityCollection3DObject* self, PyObject* value);
 };
 
@@ -133,12 +142,15 @@ inline PyTypeObject PyEntityCollection3DType = {
     },
     .tp_repr = (reprfunc)EntityCollection3D::repr,
     .tp_as_sequence = &EntityCollection3D::sqmethods,
+    .tp_as_mapping = &EntityCollection3D::mpmethods,
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_doc = PyDoc_STR("Collection of Entity3D objects: a Viewport3D's entities, or an Entity3D's children.\n\n"
-                        "Supports list-like operations: integer indexing (negative indices count from the end; slices are not supported),\n"
-                        "len(), iteration, membership tests, append, remove, clear, pop, extend and find.\n"
-                        "An entity is in one such collection at most once: append and extend move it here.\n\n"
-                        "entities[index: int] -> Entity3D: the entity at index; IndexError when out of range.\n\n"
+                        "Supports the list operations of the 2D EntityCollection: indexing (negative indices count from the end),\n"
+                        "slicing (get, assign, delete), len(), iteration, membership tests, +, +=, append, extend, insert,\n"
+                        "remove, pop, clear, index, count and find.\n"
+                        "An entity is in one such collection at most once: every add moves it here, out of its old\n"
+                        "collection. Adding an entity to its own children, or to a descendant's, raises ValueError.\n\n"
+                        "entities[key: int | slice] -> Entity3D | list[Entity3D]: IndexError when an index is out of range.\n\n"
                         "Example:\n"
                         "    viewport.entities.append(entity)\n"
                         "    for entity in viewport.entities:\n"
