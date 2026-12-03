@@ -173,6 +173,24 @@ except KeyError as exc:
     check("from on_anim_complete" in str(exc), f"the original exception comes out, got {exc!r}")
 man.on_anim_complete = None
 
+# A callback that drops viewports (its own, and one not yet updated this frame) is safe.
+doomed = {"a": make_vp(in_scene=False), "b": make_vp(in_scene=False)}
+d_ent = mcrfpy.Entity3D(pos=(0, 0))
+doomed["a"].entities.append(d_ent)
+d_ent.model = model
+d_ent.anim_clip = clip
+d_ent.anim_loop = False
+later = mcrfpy.Entity3D(pos=(0, 0))
+doomed["b"].entities.append(later)
+later.follow_path([(1, 0)])
+d_ent.on_anim_complete = lambda ent, name: doomed.clear()
+d_ent.anim_time = 1000.0
+del later
+mcrfpy.step(0.016)
+check(not doomed, "the callback ran and dropped both viewports")
+mcrfpy.step(0.016)
+check(d_ent.anim_paused, "the entity outlives its dropped viewport")
+
 # --- #635: follow_path replaces the queue; append=True queues -----------------------------
 r = mcrfpy.Entity3D(pos=(0, 2))
 vp.entities.append(r)
