@@ -118,6 +118,9 @@ if [ "$CLEAN" -eq 1 ] || ! sfml_staged; then
         -DSFML_BUILD_NETWORK=OFF \
         -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
         "${SYSROOT_CMAKE[@]}" > /dev/null
+    # The build tree is reused, and a version bump changes the library file names: the old
+    # version's libraries would stay in lib/ and be copied below with the new ones.
+    rm -f "$B"/lib/libsfml-*.so*
     cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -30 "$B/build.log"; exit 1; }
     # libFLAC goes too: the new SFML would resolve it from here, and a stale one from
     # another host must be replaced, not kept.
