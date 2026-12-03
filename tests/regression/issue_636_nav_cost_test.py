@@ -79,5 +79,21 @@ vp.project_voxel_to_nav(vg)
 p = cells(vp.find_path((0, 1), (9, 1)))
 assert p is not None and any(x == 5 for x, z in p), p
 
+# --- cost 0 is impassable everywhere: greedy steps beyond a Dijkstra field too ---------
+# (navWalkable ignored cost: step_from((11, 0)) stepped onto the cost-0 cell (10, 0) that
+# find_path treats as impassable.)
+for block in ("cost", "walkable"):
+    vp = open_viewport(20, 1)
+    if block == "cost":
+        vp.at(10, 0).cost = 0.0
+    else:
+        vp.at(10, 0).walkable = False
+    assert vp.find_path((0, 0), (15, 0)) is None, block
+    d = vp.get_dijkstra_map((0, 0), radius=2)
+    s = d.step_from((11, 0))
+    assert s is None, f"{block}: step_from((11, 0)) stepped to {s}, onto an impassable cell"
+    s = d.step_from((9, 0))
+    assert s is not None and (int(s.x), int(s.y)) == (8, 0), f"{block}: step_from((9, 0)) = {s}"
+
 print("PASS")
 sys.exit(0)

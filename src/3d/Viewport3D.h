@@ -186,11 +186,15 @@ public:
     // unwalkable cells, and cells with cost <= 0, are impassable.
     int navWidth() const override { return gridWidth_; }
     int navHeight() const override { return gridDepth_; }
-    bool navWalkable(int x, int z) const override { return navGrid_[z * gridWidth_ + x].walkable; }
+    // The one passability rule: walkable and a cost above 0 (a cost-0 cell is impassable
+    // to A*, Dijkstra and the greedy steps beyond a Dijkstra field alike).
+    bool navWalkable(int x, int z) const override {
+        const VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
+        return vp.walkable && vp.cost > 0.0f;
+    }
     bool navUniformCost() const override { return false; }
     float navCost(int x, int z) const override {
-        const VoxelPoint& vp = navGrid_[z * gridWidth_ + x];
-        return (vp.walkable && vp.cost > 0.0f) ? vp.cost : 0.0f;
+        return navWalkable(x, z) ? navGrid_[z * gridWidth_ + x].cost : 0.0f;
     }
 
     /// A libtcod A* path over the nav grid with its step costs (caller deletes it).
