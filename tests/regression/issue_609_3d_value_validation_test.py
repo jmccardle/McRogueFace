@@ -62,7 +62,7 @@ m = mcrfpy.Model3D.cube(1.0)
 for bad in (0, -1.0, NAN, (1, 0, 1), (-1, 1, 1)):
     raises(ValueError, lambda b=bad: vp.add_mesh("l", m, (0, 0, 0), scale=b), "add_mesh(scale=%r)" % (bad,))
 raises(ValueError, lambda: vp.add_mesh("l", m, (0, NAN, 0)), "add_mesh(pos with NaN)")
-check(isinstance(vp.add_mesh("l", m, (0, 0, 0), scale=(1, 2, 1)), int), "add_mesh with a valid scale")
+check(isinstance(vp.add_mesh("l", m, (0, 0, 0), scale=(1, 2, 1)), mcrfpy.MeshInstance), "add_mesh with a valid scale")
 
 # --- angles / positions ---
 for bad in (NAN, INF):

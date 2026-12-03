@@ -5,6 +5,7 @@
 #include "PyWrap.h"
 #include "Shader3D.h"
 #include "MeshLayer.h"
+#include "PyMeshLayer.h"
 #include "Entity3D.h"
 #include "EntityCollection3D.h"
 #include "Billboard.h"
@@ -352,23 +353,19 @@ void Viewport3D::followEntity(std::shared_ptr<Entity3D> entity, float distance, 
 // Mesh Layer Management
 // =============================================================================
 
-std::shared_ptr<MeshLayer> Viewport3D::addLayer(const std::string& name, int zIndex) {
-    // Check if layer with this name already exists
-    for (auto& layer : meshLayers_) {
-        if (layer->getName() == name) {
-            return layer;  // Return existing layer
-        }
+void Viewport3D::joinLayer(const std::shared_ptr<Viewport3D>& vp,
+                           const std::shared_ptr<MeshLayer>& layer) {
+    if (layer->isAttachedTo(vp.get())) return;  // already one of vp's layers
+    if (!layer->getName().empty()) {
+        auto existing = vp->getLayer(layer->getName());
+        if (existing && existing != layer) vp->removeLayer(existing);
     }
-
-    // Create new layer
-    auto layer = std::make_shared<MeshLayer>(name, zIndex);
-    layer->setViewport(this);  // Allow layer to mark cells as blocking
-    meshLayers_.push_back(layer);
-
-    return layer;
+    vp->meshLayers_.push_back(layer);
+    layer->setViewport(vp);
 }
 
 std::shared_ptr<MeshLayer> Viewport3D::getLayer(const std::string& name) {
+    if (name.empty()) return nullptr;
     for (auto& layer : meshLayers_) {
         if (layer->getName() == name) {
             return layer;
@@ -377,14 +374,11 @@ std::shared_ptr<MeshLayer> Viewport3D::getLayer(const std::string& name) {
     return nullptr;
 }
 
-bool Viewport3D::removeLayer(const std::string& name) {
-    for (auto it = meshLayers_.begin(); it != meshLayers_.end(); ++it) {
-        if ((*it)->getName() == name) {
-            meshLayers_.erase(it);
-            return true;
-        }
-    }
-    return false;
+void Viewport3D::removeLayer(const std::shared_ptr<MeshLayer>& layer) {
+    auto it = std::find(meshLayers_.begin(), meshLayers_.end(), layer);
+    if (it == meshLayers_.end()) return;  // not ours: another viewport's layer keeps its link
+    meshLayers_.erase(it);
+    if (layer->isAttachedTo(this)) layer->clearViewport();
 }
 
 // =============================================================================
@@ -1801,6 +1795,10 @@ PyGetSetDef Viewport3D::getsetters[] = {
     {"entities", (getter)Viewport3D_get_entities, NULL,
      MCRF_PROPERTY(entities, "Collection of Entity3D objects (EntityCollection3D, read-only). Use append/remove to modify."), NULL},
 
+    // Mesh layers (#645)
+    {"layers", (getter)PyMeshLayer::vp_get_layers, NULL,
+     MCRF_PROPERTY(layers, "Tuple of mesh layers sorted by z_index (tuple, read-only). Contains MeshLayer objects."), NULL},
+
     // Common UIDrawable properties
     UIDRAWABLE_GETSETTERS,
     UIDRAWABLE_PARENT_GETSETTERS(PyObjectsEnum::UIVIEWPORT3D),
@@ -1975,60 +1973,8 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 }
 
 // =============================================================================
-// Python Methods for Layer Management
+// Python Methods (the mesh layer bindings are in PyMeshLayer.cpp, #645)
 // =============================================================================
-
-static PyObject* Viewport3D_add_layer(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"name", "z_index", NULL};
-    const char* name = nullptr;
-    int z_index = 0;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|i", const_cast<char**>(kwlist), &name, &z_index)) {
-        return NULL;
-    }
-
-    auto layer = self->data->addLayer(name, z_index);
-    if (!layer) {
-        PyErr_SetString(PyExc_RuntimeError, "Failed to create layer");
-        return NULL;
-    }
-
-    // Return a dictionary with layer info (simple approach)
-    // TODO: Create proper PyMeshLayer type for full API
-    return Py_BuildValue("{s:s, s:i, s:i, s:n}",
-        "name", layer->getName().c_str(),
-        "z_index", layer->getZIndex(),
-        "vertex_count", static_cast<int>(layer->getVertexCount()),
-        "layer_ptr", reinterpret_cast<Py_ssize_t>(layer.get()));
-}
-
-static PyObject* Viewport3D_get_layer(PyViewport3DObject* self, PyObject* args) {
-    const char* name = nullptr;
-    if (!PyArg_ParseTuple(args, "s", &name)) {
-        return NULL;
-    }
-
-    auto layer = self->data->getLayer(name);
-    if (!layer) {
-        Py_RETURN_NONE;
-    }
-
-    return Py_BuildValue("{s:s, s:i, s:i, s:n}",
-        "name", layer->getName().c_str(),
-        "z_index", layer->getZIndex(),
-        "vertex_count", static_cast<int>(layer->getVertexCount()),
-        "layer_ptr", reinterpret_cast<Py_ssize_t>(layer.get()));
-}
-
-static PyObject* Viewport3D_remove_layer(PyViewport3DObject* self, PyObject* args) {
-    const char* name = nullptr;
-    if (!PyArg_ParseTuple(args, "s", &name)) {
-        return NULL;
-    }
-
-    bool removed = self->data->removeLayer(name);
-    return PyBool_FromLong(removed);
-}
 
 static PyObject* Viewport3D_orbit_camera(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"angle", "distance", "height", NULL};
@@ -2043,92 +1989,6 @@ static PyObject* Viewport3D_orbit_camera(PyViewport3DObject* self, PyObject* arg
 
     self->data->orbitCamera(angle, distance, height);
     Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_build_terrain(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "heightmap", "y_scale", "cell_size", NULL};
-    const char* layer_name = nullptr;
-    PyObject* heightmap_obj = nullptr;
-    float y_scale = 1.0f;
-    float cell_size = 1.0f;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sO|ff", const_cast<char**>(kwlist),
-                                      &layer_name, &heightmap_obj, &y_scale, &cell_size)) {
-        return NULL;
-    }
-
-    // Get or create the layer
-    auto layer = self->data->getLayer(layer_name);
-    if (!layer) {
-        layer = self->data->addLayer(layer_name, 0);
-    }
-
-    // Check if heightmap_obj is a PyHeightMapObject
-    if (!PyObject_TypeCheck(heightmap_obj, &mcrfpydef::PyHeightMapType)) {
-        PyErr_SetString(PyExc_TypeError, "heightmap must be a HeightMap object");
-        return NULL;
-    }
-
-    // Get the TCOD heightmap pointer from the Python object
-    PyHeightMapObject* hm = reinterpret_cast<PyHeightMapObject*>(heightmap_obj);
-    if (!hm->heightmap) {
-        PyErr_SetString(PyExc_ValueError, "HeightMap has no data");
-        return NULL;
-    }
-
-    // Build the terrain mesh
-    layer->buildFromHeightmap(hm->heightmap, y_scale, cell_size);
-
-    return Py_BuildValue("i", static_cast<int>(layer->getVertexCount()));
-}
-
-static PyObject* Viewport3D_apply_terrain_colors(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "r_map", "g_map", "b_map", NULL};
-    const char* layer_name = nullptr;
-    PyObject* r_obj = nullptr;
-    PyObject* g_obj = nullptr;
-    PyObject* b_obj = nullptr;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOOO", const_cast<char**>(kwlist),
-                                      &layer_name, &r_obj, &g_obj, &b_obj)) {
-        return NULL;
-    }
-
-    // Get the layer
-    auto layer = self->data->getLayer(layer_name);
-    if (!layer) {
-        PyErr_Format(PyExc_ValueError, "Layer '%s' not found", layer_name);
-        return NULL;
-    }
-
-    // Validate all three are HeightMap objects
-    PyObject* heightmap_type = (PyObject*)&mcrfpydef::PyHeightMapType;
-
-    if (!PyObject_TypeCheck(r_obj, (PyTypeObject*)heightmap_type) ||
-        !PyObject_TypeCheck(g_obj, (PyTypeObject*)heightmap_type) ||
-        !PyObject_TypeCheck(b_obj, (PyTypeObject*)heightmap_type)) {
-        PyErr_SetString(PyExc_TypeError, "r_map, g_map, and b_map must all be HeightMap objects");
-        return NULL;
-    }
-
-    // Get the TCOD heightmap pointers
-    PyHeightMapObject* r_hm = reinterpret_cast<PyHeightMapObject*>(r_obj);
-    PyHeightMapObject* g_hm = reinterpret_cast<PyHeightMapObject*>(g_obj);
-    PyHeightMapObject* b_hm = reinterpret_cast<PyHeightMapObject*>(b_obj);
-
-    if (!r_hm->heightmap || !g_hm->heightmap || !b_hm->heightmap) {
-        PyErr_SetString(PyExc_ValueError, "One or more HeightMap objects have no data");
-        return NULL;
-    }
-
-    // Apply the color map
-    layer->applyColorMap(r_hm->heightmap, g_hm->heightmap, b_hm->heightmap);
-
-    Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_layer_count(PyViewport3DObject* self, PyObject* Py_UNUSED(args)) {
-    return PyLong_FromSize_t(self->data->getLayerCount());
 }
 
 // =============================================================================
@@ -2347,76 +2207,6 @@ static PyObject* Viewport3D_is_in_fov(PyViewport3DObject* self, PyObject* args) 
 // Mesh Instance Methods (Milestone 6)
 // =============================================================================
 
-static PyObject* Viewport3D_add_mesh(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"layer_name", "model", "pos", "rotation", "scale", "color", "pitch", "roll", NULL};
-
-    const char* layerName = nullptr;
-    PyObject* modelObj = nullptr;
-    PyObject* posObj = nullptr;
-    float rotation = 0.0f;
-    PyObject* scaleObj = nullptr;
-    PyObject* colorObj = nullptr;
-    float pitch = 0.0f;
-    float roll = 0.0f;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|fOOff", const_cast<char**>(kwlist),
-                                     &layerName, &modelObj, &posObj, &rotation, &scaleObj, &colorObj,
-                                     &pitch, &roll)) {
-        return NULL;
-    }
-    if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
-        PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
-        return NULL;
-    }
-
-    // Scale: a float (uniform) or an (sx, sy, sz) sequence (#609)
-    vec3 scale(1.0f, 1.0f, 1.0f);
-    if (scaleObj && scaleObj != Py_None && !Entity3D::parseScale(scaleObj, scale)) return NULL;
-
-    // Color: multiplied into the instance's vertex colour; None = no tint
-    vec4 tint;
-    bool hasTint = false;
-    if (colorObj && colorObj != Py_None) {
-        sf::Color c;
-        if (!PyColor::to_color(colorObj, c)) return NULL;
-        tint = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
-        hasTint = true;
-    }
-
-    // Validate model
-    if (!PyObject_TypeCheck(modelObj, &mcrfpydef::PyModel3DType)) {
-        PyErr_SetString(PyExc_TypeError, "model must be a Model3D object");
-        return NULL;
-    }
-    PyModel3DObject* modelPy = (PyModel3DObject*)modelObj;
-    if (!modelPy->data) {
-        PyErr_SetString(PyExc_ValueError, "model is invalid");
-        return NULL;
-    }
-
-    // Parse position
-    if (!PyTuple_Check(posObj) || PyTuple_Size(posObj) < 3) {
-        PyErr_SetString(PyExc_TypeError, "pos must be a tuple of (x, y, z)");
-        return NULL;
-    }
-    float px, py, pz;
-    if (!mcrf::to_float(PyTuple_GetItem(posObj, 0), px, "pos") ||
-        !mcrf::to_float(PyTuple_GetItem(posObj, 1), py, "pos") ||
-        !mcrf::to_float(PyTuple_GetItem(posObj, 2), pz, "pos")) return NULL;
-
-    // Get or create layer
-    auto layer = self->data->getLayer(layerName);
-    if (!layer) {
-        layer = self->data->addLayer(layerName, 0);
-    }
-
-    // Add mesh instance
-    size_t index = layer->addMesh(modelPy->data, vec3(px, py, pz), rotation, scale,
-                                 hasTint ? &tint : nullptr, pitch, roll);
-
-    return PyLong_FromSize_t(index);
-}
-
 static PyObject* Viewport3D_place_blocking(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"grid_pos", "footprint", "walkable", "transparent", NULL};
 
@@ -2462,23 +2252,6 @@ static PyObject* Viewport3D_place_blocking(PyViewport3DObject* self, PyObject* a
         }
     }
 
-    Py_RETURN_NONE;
-}
-
-static PyObject* Viewport3D_clear_meshes(PyViewport3DObject* self, PyObject* args) {
-    const char* layerName = nullptr;
-
-    if (!PyArg_ParseTuple(args, "s", &layerName)) {
-        return NULL;
-    }
-
-    auto layer = self->data->getLayer(layerName);
-    if (!layer) {
-        PyErr_SetString(PyExc_ValueError, "Layer not found");
-        return NULL;
-    }
-
-    layer->clearMeshes();
     Py_RETURN_NONE;
 }
 
@@ -2756,18 +2529,38 @@ typedef PyViewport3DObject PyObjectType;
 
 PyMethodDef Viewport3D_methods[] = {
     UIDRAWABLE_METHODS,
-    {"add_layer", (PyCFunction)mcrf::Viewport3D_add_layer, METH_VARARGS | METH_KEYWORDS,
-     "add_layer(name: str, z_index: int = 0) -> dict[str, str | int]\n\n"
-     "Add a new mesh layer to the viewport. Returns a dict with the keys name, z_index, vertex_count and layer_ptr.\n\n"
-     "Args:\n"
-     "    name: Unique identifier for the layer\n"
-     "    z_index: Render order (lower = rendered first)"},
-    {"get_layer", (PyCFunction)mcrf::Viewport3D_get_layer, METH_VARARGS,
-     "get_layer(name: str, /) -> dict[str, str | int] | None\n\n"
-     "Get a layer by name."},
-    {"remove_layer", (PyCFunction)mcrf::Viewport3D_remove_layer, METH_VARARGS,
-     "remove_layer(name: str, /) -> bool\n\n"
-     "Remove a layer by name. Returns True if found and removed."},
+    {"add_layer", (PyCFunction)PyMeshLayer::vp_add_layer, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, add_layer,
+         MCRF_SIG("(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0)", "MeshLayer"),
+         MCRF_DESC("Attach a MeshLayer (as Grid.add_layer), or get the layer with this name, "
+                   "making an empty one (at z_index) if there is none."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer", "A MeshLayer. A named layer replaces any layer of the same name; "
+                  "adding a layer that is already here does nothing")
+         MCRF_ARG("name", "Name of the layer to get or make")
+         MCRF_ARG("z_index", "Draw order of a layer made by this call (lower draws first)")
+         MCRF_RETURNS("The layer")
+         MCRF_RAISES("ValueError", "the layer is attached to another Viewport3D")
+         MCRF_RAISES("TypeError", "the argument is neither a MeshLayer nor a str")
+     )},
+    {"layer", (PyCFunction)PyMeshLayer::vp_layer, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, layer,
+         MCRF_SIG("(name: str)", "MeshLayer | None"),
+         MCRF_DESC("Get a mesh layer by its name."),
+         MCRF_ARGS_START
+         MCRF_ARG("name", "The name of the layer to find")
+         MCRF_RETURNS("The layer with the specified name, or None if not found")
+     )},
+    {"remove_layer", (PyCFunction)PyMeshLayer::vp_remove_layer, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, remove_layer,
+         MCRF_SIG("(name_or_layer: str | MeshLayer)", "None"),
+         MCRF_DESC("Remove a mesh layer by name or by object. The layer keeps its geometry and "
+                   "can be attached again; a layer that is not this viewport's is left alone."),
+         MCRF_ARGS_START
+         MCRF_ARG("name_or_layer", "Either a layer name (str) or the layer object itself")
+         MCRF_RAISES("KeyError", "If name is provided but no layer with that name exists")
+         MCRF_RAISES("TypeError", "If argument is not a string or MeshLayer")
+     )},
     {"orbit_camera", (PyCFunction)mcrf::Viewport3D_orbit_camera, METH_VARARGS | METH_KEYWORDS,
      "orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None\n\n"
      "Position camera to orbit around origin.\n\n"
@@ -2775,28 +2568,29 @@ PyMethodDef Viewport3D_methods[] = {
      "    angle: Orbit angle in radians\n"
      "    distance: Distance from origin\n"
      "    height: Camera height above XZ plane"},
-    {"build_terrain", (PyCFunction)mcrf::Viewport3D_build_terrain, METH_VARARGS | METH_KEYWORDS,
-     "build_terrain(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int\n\n"
-     "Build terrain mesh from HeightMap on specified layer.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to build terrain on (created if doesn't exist)\n"
-     "    heightmap: HeightMap object with height data\n"
-     "    y_scale: Vertical exaggeration factor\n"
-     "    cell_size: World-space size of each grid cell\n\n"
-     "Returns:\n"
-     "    Number of vertices in the generated mesh"},
-    {"apply_terrain_colors", (PyCFunction)mcrf::Viewport3D_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
-     "apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None\n\n"
-     "Apply per-vertex colors to terrain from RGB HeightMaps.\n\n"
-     "Args:\n"
-     "    layer_name: Name of terrain layer to colorize\n"
-     "    r_map: HeightMap for red channel (0-1 values)\n"
-     "    g_map: HeightMap for green channel (0-1 values)\n"
-     "    b_map: HeightMap for blue channel (0-1 values)\n\n"
-     "All HeightMaps must match the terrain's original dimensions."},
-    {"layer_count", (PyCFunction)mcrf::Viewport3D_layer_count, METH_NOARGS,
-     "layer_count() -> int\n\n"
-     "Get the number of mesh layers."},
+    {"build_terrain", (PyCFunction)PyMeshLayer::vp_build_terrain, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, build_terrain,
+         MCRF_SIG("(layer_name: str, heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0)", "int"),
+         MCRF_DESC("layer_name's MeshLayer.build_terrain(heightmap, y_scale, cell_size); "
+                   "the layer is made (z_index 0) if there is none."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of the layer to build terrain on (created if it doesn't exist)")
+         MCRF_ARG("heightmap", "HeightMap of at least 2x2 cells")
+         MCRF_ARG("y_scale", "Vertical exaggeration factor")
+         MCRF_ARG("cell_size", "World-space size of each grid cell (> 0)")
+         MCRF_RETURNS("Number of vertices in the generated mesh")
+     )},
+    {"apply_terrain_colors", (PyCFunction)PyMeshLayer::vp_apply_terrain_colors, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, apply_terrain_colors,
+         MCRF_SIG("(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap)", "None"),
+         MCRF_DESC("layer_name's MeshLayer.apply_terrain_colors(r_map, g_map, b_map)."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of the terrain layer to colour")
+         MCRF_ARG("r_map", "HeightMap for red channel (0-1 values)")
+         MCRF_ARG("g_map", "HeightMap for green channel (0-1 values)")
+         MCRF_ARG("b_map", "HeightMap for blue channel (0-1 values)")
+         MCRF_RAISES("ValueError", "no layer has that name, it has no terrain, or a map's size differs from the terrain's heightmap")
+     )},
 
     // Navigation grid methods
     {"set_grid_size", (PyCFunction)mcrf::Viewport3D_set_grid_size, METH_VARARGS | METH_KEYWORDS,
@@ -2859,22 +2653,24 @@ PyMethodDef Viewport3D_methods[] = {
      "    True if the cell is visible"},
 
     // Mesh instance methods (Milestone 6)
-    {"add_mesh", (PyCFunction)mcrf::Viewport3D_add_mesh, METH_VARARGS | METH_KEYWORDS,
-     "add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int\n\n"
-     "Add a Model3D instance to a layer at the specified position.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to add mesh to (created if needed)\n"
-     "    model: Model3D object to place\n"
-     "    pos: World position as (x, y, z) tuple\n"
-     "    rotation: Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)\n"
-     "    scale: Uniform scale (float) or per-axis (sx, sy, sz) tuple\n"
-     "    color: Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this\n"
-     "        instance's vertex colour; None (default) draws the model as it is\n"
-     "    pitch: Nose-up tilt in degrees (about the instance's own X axis). Default 0\n"
-     "    roll: Right-side-down tilt in degrees (about its own Z axis). Default 0\n"
-     "        Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S\n\n"
-     "Returns:\n"
-     "    Index of the mesh instance"},
+    {"add_mesh", (PyCFunction)PyMeshLayer::vp_add_mesh, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Viewport3D, add_mesh,
+         MCRF_SIG("(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0)", "MeshInstance"),
+         MCRF_DESC("layer_name's MeshLayer.add_mesh(model, pos, ...); the layer is made "
+                   "(z_index 0) if there is none."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of layer to add mesh to (created if needed)")
+         MCRF_ARG("model", "Model3D object to place")
+         MCRF_ARG("pos", "World position as (x, y, z) tuple")
+         MCRF_ARG("rotation", "Yaw in degrees about the Y axis (0 faces +Z, positive turns toward +X)")
+         MCRF_ARG("scale", "Uniform scale (float) or per-axis (sx, sy, sz) tuple")
+         MCRF_ARG("color", "Optional Color (or (r, g, b[, a]) tuple, or name) multiplied into this "
+                  "instance's vertex colour; None (default) draws the model as it is")
+         MCRF_ARG("pitch", "Nose-up tilt in degrees (about the instance's own X axis). Default 0")
+         MCRF_ARG("roll", "Right-side-down tilt in degrees (about its own Z axis). Default 0. "
+                  "Orientation is T * Ry(rotation) * Rx(-pitch) * Rz(roll) * S")
+         MCRF_RETURNS("MeshInstance handle (move, recolour, hide or remove the instance through it)")
+     )},
     {"place_blocking", (PyCFunction)mcrf::Viewport3D_place_blocking, METH_VARARGS | METH_KEYWORDS,
      "place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None\n\n"
      "Mark grid cells as blocking for pathfinding and FOV.\n\n"
@@ -2883,11 +2679,14 @@ PyMethodDef Viewport3D_methods[] = {
      "    footprint: Size in cells as (width, depth) tuple\n"
      "    walkable: Whether cells should be walkable (default: False)\n"
      "    transparent: Whether cells should be transparent (default: False)"},
-    {"clear_meshes", (PyCFunction)mcrf::Viewport3D_clear_meshes, METH_VARARGS,
-     "clear_meshes(layer_name: str, /) -> None\n\n"
-     "Clear all mesh instances from a layer. Raises ValueError if the layer does not exist.\n\n"
-     "Args:\n"
-     "    layer_name: Name of layer to clear"},
+    {"clear_meshes", (PyCFunction)PyMeshLayer::vp_clear_meshes, METH_VARARGS,
+     MCRF_METHOD(Viewport3D, clear_meshes,
+         MCRF_SIG("(layer_name: str, /)", "None"),
+         MCRF_DESC("layer_name's MeshLayer.clear_meshes(): every instance on it is removed and its ids invalidated."),
+         MCRF_ARGS_START
+         MCRF_ARG("layer_name", "Name of layer to clear")
+         MCRF_RAISES("ValueError", "no layer has that name")
+     )},
 
     // Billboard methods (Milestone 6)
     {"add_billboard", (PyCFunction)mcrf::Viewport3D_add_billboard, METH_VARARGS | METH_KEYWORDS,

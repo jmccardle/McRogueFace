@@ -11,34 +11,35 @@ def test_viewport3d_layer_creation():
     viewport = mcrfpy.Viewport3D(pos=(0, 0), size=(320, 240))
 
     # Initial layer count should be 0
-    assert viewport.layer_count() == 0, f"Expected 0 layers, got {viewport.layer_count()}"
+    assert len(viewport.layers) == 0, f"Expected 0 layers, got {len(viewport.layers)}"
 
-    # Add a layer
-    layer_info = viewport.add_layer("test_layer", z_index=5)
-    assert layer_info is not None, "add_layer returned None"
-    assert layer_info["name"] == "test_layer", f"Layer name mismatch: {layer_info['name']}"
-    assert layer_info["z_index"] == 5, f"Z-index mismatch: {layer_info['z_index']}"
+    # Add a layer (#645: a MeshLayer object, not a dict)
+    layer = viewport.add_layer("test_layer", z_index=5)
+    assert isinstance(layer, mcrfpy.MeshLayer), f"add_layer returned {type(layer)}"
+    assert layer.name == "test_layer", f"Layer name mismatch: {layer.name}"
+    assert layer.z_index == 5, f"Z-index mismatch: {layer.z_index}"
 
     # Layer count should be 1
-    assert viewport.layer_count() == 1, f"Expected 1 layer, got {viewport.layer_count()}"
+    assert len(viewport.layers) == 1, f"Expected 1 layer, got {len(viewport.layers)}"
 
     # Get the layer
-    retrieved = viewport.get_layer("test_layer")
-    assert retrieved is not None, "get_layer returned None"
-    assert retrieved["name"] == "test_layer"
+    retrieved = viewport.layer("test_layer")
+    assert retrieved is layer, "layer() returns the same object"
 
     # Get non-existent layer
-    missing = viewport.get_layer("nonexistent")
+    missing = viewport.layer("nonexistent")
     assert missing is None, "Expected None for missing layer"
 
     # Remove the layer
-    removed = viewport.remove_layer("test_layer")
-    assert removed == True, "remove_layer should return True"
-    assert viewport.layer_count() == 0, "Layer count should be 0 after removal"
+    assert viewport.remove_layer("test_layer") is None, "remove_layer returns None"
+    assert len(viewport.layers) == 0, "Layer count should be 0 after removal"
 
-    # Remove non-existent layer
-    removed_again = viewport.remove_layer("test_layer")
-    assert removed_again == False, "remove_layer should return False for missing layer"
+    # Remove non-existent layer: KeyError, as Grid.remove_layer
+    try:
+        viewport.remove_layer("test_layer")
+        assert False, "remove_layer should raise KeyError for a missing layer"
+    except KeyError:
+        pass
 
     print("  PASS: Layer creation and management")
 
@@ -65,9 +66,9 @@ def test_terrain_from_heightmap():
     assert vertex_count == expected_verts, f"Expected {expected_verts} vertices, got {vertex_count}"
 
     # Verify layer exists
-    layer = viewport.get_layer("terrain")
+    layer = viewport.layer("terrain")
     assert layer is not None, "Terrain layer not found"
-    assert layer["vertex_count"] == expected_verts
+    assert layer.vertex_count == expected_verts
 
     print(f"  PASS: Built terrain with {vertex_count} vertices")
 
@@ -156,11 +157,14 @@ def test_terrain_color_map():
     # Apply colors - should not raise
     viewport.apply_terrain_colors("colored_terrain", r_map, g_map, b_map)
 
-    # Test with mismatched dimensions (should fail silently or raise)
+    # Mismatched dimensions raise (#645: this used to be a silent no-op)
     wrong_size = mcrfpy.HeightMap((5, 5))
     wrong_size.fill(0.5)
-    # This should not crash, just do nothing due to dimension mismatch
-    viewport.apply_terrain_colors("colored_terrain", wrong_size, wrong_size, wrong_size)
+    try:
+        viewport.apply_terrain_colors("colored_terrain", wrong_size, wrong_size, wrong_size)
+        assert False, "Should have raised ValueError for mismatched color map size"
+    except ValueError:
+        pass  # Expected
 
     # Test with non-existent layer
     try:

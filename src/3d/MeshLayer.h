@@ -8,6 +8,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <cstdint>
 #include <libtcod.h>  // For TCOD_heightmap_t
 
 // Forward declarations
@@ -68,6 +70,8 @@ struct MeshInstance {
     vec3 scale = vec3(1.0f, 1.0f, 1.0f);  // Scale factors
     bool tinted = false;                   // Multiply `tint` into the vertex colour (#609)
     vec4 tint = vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    bool visible = true;                   // Hidden instances are skipped when drawing (#620)
+    uint64_t id = 0;                       // Stable id within its layer, never reused (#620)
 
     MeshInstance()
         : model(nullptr), position(0, 0, 0), rotation(0.0f), scale(1.0f, 1.0f, 1.0f)
@@ -88,11 +92,15 @@ public:
     MeshLayer(const std::string& name, int zIndex = 0);
     ~MeshLayer();
 
-    // No copy, allow move
+    // #645: a MeshLayer is an identity object (always held by shared_ptr, one Python
+    // wrapper keyed on serial_number), so it is neither copied nor moved.
     MeshLayer(const MeshLayer&) = delete;
     MeshLayer& operator=(const MeshLayer&) = delete;
-    MeshLayer(MeshLayer&& other) noexcept;
-    MeshLayer& operator=(MeshLayer&& other) noexcept;
+    MeshLayer(MeshLayer&&) = delete;
+    MeshLayer& operator=(MeshLayer&&) = delete;
+
+    // Wrapper-cache key (#645); unregistered in ~MeshLayer.
+    uint64_t serial_number = 0;
 
     // =========================================================================
     // Core Properties
@@ -154,32 +162,37 @@ public:
     /// @param rotation Y-axis rotation in degrees
     /// @param scale Scale factor (uniform or per-axis)
     /// @param tint Optional colour multiplied into the instance's vertex colour (nullptr = none)
-    /// @return Instance index for later removal
-    size_t addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
-                   float rotation = 0.0f, const vec3& scale = vec3(1, 1, 1),
-                   const vec4* tint = nullptr, float pitch = 0.0f, float roll = 0.0f);
+    /// @return The instance's id: stable for the instance's life, never reused (#620)
+    uint64_t addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
+                     float rotation = 0.0f, const vec3& scale = vec3(1, 1, 1),
+                     const vec4* tint = nullptr, float pitch = 0.0f, float roll = 0.0f);
 
-    /// Remove a mesh instance by index
-    /// @param index Index returned by addMesh()
-    void removeMesh(size_t index);
+    /// Remove a mesh instance by id. Other instances keep their ids.
+    /// @return false if no instance has that id
+    bool removeMesh(uint64_t id);
 
-    /// Clear all mesh instances
+    /// Clear all mesh instances (every id becomes invalid)
     void clearMeshes();
 
     /// Get number of mesh instances
     size_t getMeshInstanceCount() const { return meshInstances_.size(); }
 
-    /// Get mesh instance by index (for Python access)
-    MeshInstance* getMeshInstance(size_t index);
-    const MeshInstance* getMeshInstance(size_t index) const;
+    /// The instance with this id, or nullptr. The pointer is valid until the next
+    /// add/remove/clear on this layer: hold the id, not the pointer.
+    MeshInstance* findMesh(uint64_t id);
+    const MeshInstance* findMesh(uint64_t id) const;
 
     // =========================================================================
     // Collision Helpers
     // =========================================================================
 
-    /// Set parent viewport (for collision marking)
-    void setViewport(Viewport3D* vp) { viewport_ = vp; }
-    Viewport3D* getViewport() const { return viewport_; }
+    /// The viewport this layer is attached to (#645). Weak: a layer the user still
+    /// holds outlives its viewport and then reports none. Set only by the attach/detach
+    /// choke points (PyMeshLayer::join / Viewport3D::removeLayer).
+    void setViewport(const std::shared_ptr<Viewport3D>& vp) { viewport_ = vp; }
+    void clearViewport() { viewport_.reset(); }
+    std::shared_ptr<Viewport3D> getViewport() const { return viewport_.lock(); }
+    bool isAttachedTo(const Viewport3D* vp) const;
 
     /// Mark grid cells as blocking for pathfinding/FOV
     /// @param gridX Grid X coordinate (top-left of footprint)
@@ -224,6 +237,9 @@ public:
     // =========================================================================
 
     size_t getVertexCount() const { return vertices_.size(); }
+    // Dimensions of the heightmap the terrain was built from (0 before any build)
+    int getTerrainWidth() const { return heightmapWidth_; }
+    int getTerrainDepth() const { return heightmapHeight_; }
     bool isDirty() const { return dirty_; }
 
 private:
@@ -250,11 +266,15 @@ private:
     // Transform
     mat4 modelMatrix_ = mat4::identity();
 
-    // Mesh instances (Model3D placements)
+    // Mesh instances (Model3D placements). Dense for drawing; meshIndex_ maps an
+    // instance's stable id to its slot (#620). Removal swaps the last instance into
+    // the hole, so draw order is not stable, ids are.
     std::vector<MeshInstance> meshInstances_;
+    std::unordered_map<uint64_t, size_t> meshIndex_;
+    uint64_t nextMeshId_ = 1;
 
-    // Parent viewport for collision helpers
-    Viewport3D* viewport_ = nullptr;
+    // Parent viewport (#645): weak, see setViewport()
+    std::weak_ptr<Viewport3D> viewport_;
 
     // Helper methods
     void cleanupGPU();

@@ -106,25 +106,25 @@ public:
     // Mesh Layer Management
     // =========================================================================
 
-    /// Add a new mesh layer
-    /// @param name Unique identifier for the layer
-    /// @param zIndex Render order (lower = rendered first, behind higher values)
-    /// @return Pointer to the new layer (owned by Viewport3D)
-    std::shared_ptr<MeshLayer> addLayer(const std::string& name, int zIndex = 0);
+    // #645: layers are shared objects (a Python MeshLayer can exist detached). A
+    // layer is in at most one viewport; joinLayer()/removeLayer() are the only ways
+    // in and out, and keep the layer's weak back-reference in step.
 
-    /// Get a layer by name
+    /// Attach `layer` to `vp` (2D Grid.add_layer semantics): a no-op if it already is
+    /// one of vp's layers; a named layer evicts a different layer of the same name.
+    /// The caller has checked that the layer is not attached to another viewport.
+    static void joinLayer(const std::shared_ptr<Viewport3D>& vp,
+                          const std::shared_ptr<MeshLayer>& layer);
+
+    /// Get a layer by name (an empty name never matches)
     /// @return Pointer to layer, or nullptr if not found
     std::shared_ptr<MeshLayer> getLayer(const std::string& name);
 
-    /// Remove a layer by name
-    /// @return true if layer was found and removed
-    bool removeLayer(const std::string& name);
+    /// Detach a layer. A no-op for a layer that is not one of this viewport's.
+    void removeLayer(const std::shared_ptr<MeshLayer>& layer);
 
-    /// Get all layers (read-only)
+    /// Get all layers (read-only, insertion order; drawing sorts by z_index)
     const std::vector<std::shared_ptr<MeshLayer>>& getLayers() const { return meshLayers_; }
-
-    /// Get number of layers
-    size_t getLayerCount() const { return meshLayers_.size(); }
 
     // =========================================================================
     // Navigation Grid (VoxelPoint System)
