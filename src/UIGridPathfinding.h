@@ -6,6 +6,8 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <functional>
+#include "NavSource.h"
 
 // Forward declarations
 class GridData;
@@ -38,8 +40,9 @@ public:
     // of the walkable plane with `blocked` cells (the collide= label's entities) made
     // unwalkable. The grid itself is not touched, and nothing of it is kept but a weak
     // reference for greedy steps beyond the field. roots must be non-empty (#315: more
-    // than one is a multi-root field).
-    DijkstraMap(const std::shared_ptr<GridData>& grid, const std::vector<sf::Vector2i>& roots,
+    // than one is a multi-root field). #659: `grid` is any NavSource (a 2D GridData or
+    // a Viewport3D's nav grid); a source without uniform costs is flooded with them.
+    DijkstraMap(const std::shared_ptr<const NavSource>& grid, const std::vector<sf::Vector2i>& roots,
                 float diagonal_cost, int radius, int heuristic,
                 const std::vector<sf::Vector2i>& blocked);
 
@@ -124,7 +127,7 @@ private:
     bool complete = false;    // the field holds the roots' whole reachable region
     bool is_inverted = false;
     float inverted_max = 0.0f;  // max finite distance before inversion
-    std::weak_ptr<GridData> grid;  // for walkability on greedy steps beyond the field
+    std::weak_ptr<const NavSource> grid;  // for walkability on greedy steps beyond the field
 };
 
 struct PyDijkstraMapObject {
@@ -144,6 +147,38 @@ namespace UIGridPathfinding {
     bool ExtractPosition(PyObject* obj, int* x, int* y,
                          GridData* expected_grid = nullptr,
                          const char* arg_name = "position");
+
+    //=========================================================================
+    // #659: shared by GridData and Viewport3D (a 3D cell (x, z) is (x, y) here)
+    //=========================================================================
+
+    // Reads one cell position from a Python object; sets an error and returns false.
+    using PositionExtractor = std::function<bool(PyObject*, int*, int*, const char*)>;
+
+    // diagonal_cost: finite and within +/-1e6, else OverflowError/ValueError.
+    bool ValidateDiagonalCost(double diagonal_cost);
+
+    // find_path()'s diagonal_cost / heuristic / weight, validated; heuristic_func is
+    // nullptr for the default (Euclidean).
+    bool ParsePathOptions(double diagonal_cost, PyObject* heuristic_obj, float weight,
+                          TCOD_heuristic_func_t* heuristic_func);
+
+    // Computes a prepared libtcod path (owning and deleting it): AStarPath, or None.
+    PyObject* ComputeAStarPath(TCOD_path_t tcod_path, int x1, int y1, int x2, int y2,
+                               TCOD_heuristic_func_t heuristic_func, float heuristic_weight);
+
+    // get_dijkstra_map()'s root/roots/diagonal_cost/radius/heuristic, validated.
+    struct DijkstraRequest {
+        std::vector<sf::Vector2i> roots;
+        bool from_mask = false;  // roots came from a DiscreteMap mask
+        double diagonal_cost = 1.41;
+        int radius = 0;
+        int heuristic = DijkstraMap::NO_HEURISTIC;
+    };
+    bool ParseDijkstraRequest(PyObject* root_obj, PyObject* roots_obj, double diagonal_cost,
+                              PyObject* radius_obj, PyObject* heuristic_obj,
+                              int grid_w, int grid_h, const PositionExtractor& extract,
+                              DijkstraRequest* out);
 
     //=========================================================================
     // AStarPath Python Type Methods
