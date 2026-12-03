@@ -102,6 +102,66 @@ def _elf_needed(path, data):
     return [data[base + n:data.index(b"\0", base + n)].decode() for n in needed]
 
 
+def pe_imports(path):
+    """The DLL names a PE image (exe, dll, pyd) imports, delay-loaded ones included, in order.
+
+    The Windows twin of elf_needed(), for the same reason: `mcrf_project dist` runs this on
+    end-user machines, where there is no objdump.
+    """
+    data = Path(path).read_bytes()
+    try:
+        return _pe_imports(path, data)
+    except (struct.error, ValueError, IndexError) as e:
+        raise ProjectError("%s is a truncated or corrupt PE file (%s)" % (path, e))
+
+
+def _pe_imports(path, data):
+    if data[:2] != b"MZ":
+        raise ProjectError("%s is not a PE file" % path)
+    pe, = struct.unpack_from("<I", data, 0x3C)
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ProjectError("%s is not a PE file" % path)
+    nsections, = struct.unpack_from("<H", data, pe + 6)
+    opt_size, = struct.unpack_from("<H", data, pe + 20)
+    opt = pe + 24
+    magic, = struct.unpack_from("<H", data, opt)
+    if magic == 0x20B:       # PE32+
+        dirs = opt + 112
+    elif magic == 0x10B:     # PE32
+        dirs = opt + 96
+    else:
+        raise ProjectError("%s has an unknown optional-header magic %#x" % (path, magic))
+    sections = [struct.unpack_from("<III", data, opt + opt_size + i * 40 + 12)
+                for i in range(nsections)]   # VirtualAddress, SizeOfRawData, PointerToRawData
+
+    def offset(rva):
+        for vaddr, size, raw in sections:
+            if vaddr <= rva < vaddr + size:
+                return raw + rva - vaddr
+        raise ProjectError("%s: RVA %#x is outside every section" % (path, rva))
+
+    def name_at(rva):
+        o = offset(rva)
+        return data[o:data.index(b"\0", o)].decode("ascii")
+
+    names = []
+    # (data directory, descriptor size, offset of the DLL-name RVA in a descriptor)
+    for index, size, name_field in ((1, 20, 12), (13, 32, 4)):   # imports, delay imports
+        rva, length = struct.unpack_from("<II", data, dirs + index * 8)
+        if not rva or not length:
+            continue
+        o = offset(rva)
+        while True:
+            descriptor = data[o:o + size]
+            if len(descriptor) < size:
+                raise ProjectError("%s: import table runs past the end of the file" % path)
+            if descriptor == bytes(size):
+                break
+            names.append(name_at(struct.unpack_from("<I", descriptor, name_field)[0]))
+            o += size
+    return names
+
+
 def _one(paths, what, where):
     """The single match in `paths`, or a ProjectError naming what was found."""
     paths = sorted(paths)
@@ -265,16 +325,48 @@ class Runtime:
         run_sh.write_text(RUN_SH)
         run_sh.chmod(0o755)
 
-    def _stage_windows(self, dest):
-        shutil.copy2(self.exe, dest / "mcrogueface.exe")
-        for dll in sorted(self.dir.glob("*.dll")):
-            shutil.copy2(dll, dest / dll.name)
-        self._stage_stdlib(dest)
+    def windows_dlls(self):
+        """The DLLs beside mcrogueface.exe that the package ships, as paths in self.dir.
+
+        What the engine and its extension modules import, transitively, and is found here:
+        the build directory is merged into, never cleared, so a DLL an older dependency
+        put there stays, and a glob shipped it (#675). A name not found here is a Windows
+        system DLL. python3.dll is the one DLL nothing here imports: it is the stable-ABI
+        forwarder that abi3 extensions a game installs link against.
+        """
         dlls = self.dir / "lib" / "Python" / "DLLs"
         if not dlls.is_dir():
             raise ProjectError("%s is missing: socket, ssl, asyncio and ctypes would not import"
                                % dlls)
-        shutil.copytree(dlls, dest / "lib" / "Python" / "DLLs")
+        here = {p.name.lower(): p for p in self.dir.glob("*.dll")}   # Windows ignores case
+        beside_pyds = {p.name.lower() for p in dlls.iterdir()}
+        if "python3.dll" not in here:
+            raise ProjectError("no python3.dll in %s" % self.dir)
+        shipped = {"python3.dll": here["python3.dll"]}
+        # A .pyd's own directory is searched first (it is loaded with an altered search
+        # path), so what lib/Python/DLLs holds is taken from there.
+        todo = [(self.exe, set())] + [(p, beside_pyds) for p in sorted(dlls.glob("*.pyd"))]
+        todo.append((here["python3.dll"], set()))
+        seen = set()
+        while todo:
+            image, local = todo.pop()
+            if image in seen:
+                continue
+            seen.add(image)
+            for name in pe_imports(image):
+                name = name.lower()
+                if name in local or name not in here:
+                    continue
+                shipped[name] = here[name]
+                todo.append((here[name], set()))
+        return sorted(shipped.values())
+
+    def _stage_windows(self, dest):
+        shutil.copy2(self.exe, dest / "mcrogueface.exe")
+        for dll in self.windows_dlls():
+            shutil.copy2(dll, dest / dll.name)
+        self._stage_stdlib(dest)
+        shutil.copytree(self.dir / "lib" / "Python" / "DLLs", dest / "lib" / "Python" / "DLLs")
         # No python3NN.zip: the build directory has one (bytecode of the whole stdlib, 4.7 MB),
         # but the engine sets module_search_paths itself (McRFPy_API.cpp), which skips
         # python3NN._pth, so nothing ever reads it and lib/Python/Lib above is the stdlib.

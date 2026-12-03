@@ -139,6 +139,7 @@ EXTERNAL_INPUTS = {
     # `mcrf_project init` copies the stubs into typings/ (#513: its only fresh-clone failure)
     "integration/mcrf_project_test.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
     "packaging/network_stdlib_packaged_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
+    "packaging/issue_675_windows_dll_closure_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and llvm-readobj)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
 }
 
