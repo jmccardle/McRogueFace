@@ -100,6 +100,7 @@ public:
     int getWidth() const { return win_w; }    // window size
     int getHeight() const { return win_h; }
     float fieldAtWindow(int wx, int wy) const;  // window coords; -1 if not in the field
+    std::shared_ptr<const NavSource> source() const { return grid.lock(); }  // null once it died
 
     // #430: PythonObjectCache key (0 = no wrapper yet). Unregistered in ~DijkstraMap.
     uint64_t serial_number = 0;

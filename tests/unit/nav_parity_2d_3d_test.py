@@ -164,5 +164,44 @@ assert e2.path_to(10, 8) == e3.path_to(10, 8)
 assert e2.path_to((10, 8)) == e3.path_to((10, 8))
 assert all(type(c) is tuple for c in e3.path_to(10, 8))
 
+# DijkstraMap queries take an entity as the position, 2D and 3D alike
+e2.grid_pos = (10, 8)
+e3.pos = (10, 8)
+d2, d3 = g.get_dijkstra_map((0, 0)), v.get_dijkstra_map((0, 0))
+for name in ("distance", "path_from", "step_from", "is_exact", "descent_step"):
+    r2, r3 = getattr(d2, name)(e2), getattr(d3, name)(e3)
+    if name == "path_from":
+        r2, r3 = cells(r2), cells(r3)
+    elif name in ("step_from", "descent_step"):
+        r2, r3 = (None if r2 is None else (int(r2.x), int(r2.y))), (None if r3 is None else (int(r3.x), int(r3.y)))
+    assert r2 == r3, f"DijkstraMap.{name}(entity): 2D {r2} != 3D {r3}"
+assert d3.distance(e3) == d3.distance((10, 8))
+
+
+def err(fn):
+    try:
+        fn()
+    except Exception as ex:
+        return f"{type(ex).__name__}: {ex}"
+    return "no error"
+
+
+# an Entity3D obeys find_path's rules: in this viewport, not a child
+other = build_3d()
+stranger = mcrfpy.Entity3D(pos=(1, 1))
+other.entities.append(stranger)
+loose = mcrfpy.Entity3D(pos=(1, 1))
+child = mcrfpy.Entity3D()
+e3.children.append(child)
+for name in ("distance", "path_from", "step_from", "is_exact", "descent_step"):
+    fn = getattr(d3, name)
+    assert err(lambda: fn(stranger)) == "RuntimeError: pos: Entity belongs to a different grid", err(lambda: fn(stranger))
+    assert err(lambda: fn(loose)) == "RuntimeError: pos: Entity is not attached to any grid", err(lambda: fn(loose))
+    assert err(lambda: fn(child)) == "RuntimeError: pos: a child Entity3D has no place on the navigation grid", \
+        err(lambda: fn(child))
+    # 2D's message for an unattached entity is the same
+    assert err(lambda: getattr(d2, name)(mcrfpy.Entity(grid_pos=(1, 1)))) == err(lambda: fn(loose))
+e3.children.remove(child)
+
 print("PASS")
 sys.exit(0)

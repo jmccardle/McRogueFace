@@ -392,25 +392,33 @@ static PyObject* MeshLayer_get_z_index(PyMeshLayerObject* self, void*) {
     return PyLong_FromLong(layer->getZIndex());
 }
 
+// A z_index value, as the property and add_layer(name, z_index=) take one.
+static bool z_index_from(PyObject* value, int& out) {
+    if (!PyLong_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "z_index must be an integer");
+        return false;
+    }
+    int overflow = 0;
+    long z = PyLong_AsLongAndOverflow(value, &overflow);
+    if (z == -1 && PyErr_Occurred()) return false;
+    if (overflow || z < INT_MIN || z > INT_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "z_index out of range");
+        return false;
+    }
+    out = (int)z;
+    return true;
+}
+
 static int MeshLayer_set_z_index(PyMeshLayerObject* self, PyObject* value, void*) {
     if (!value) {
         PyErr_SetString(PyExc_AttributeError, "cannot delete z_index");
         return -1;
     }
-    if (!PyLong_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "z_index must be an integer");
-        return -1;
-    }
-    int overflow = 0;
-    long z = PyLong_AsLongAndOverflow(value, &overflow);
-    if (z == -1 && PyErr_Occurred()) return -1;
-    if (overflow || z < INT_MIN || z > INT_MAX) {
-        PyErr_SetString(PyExc_OverflowError, "z_index out of range");
-        return -1;
-    }
+    int z;
+    if (!z_index_from(value, z)) return -1;
     MeshLayer* layer = layer_of(self);
     if (!layer) return -1;
-    layer->setZIndex((int)z);
+    layer->setZIndex(z);
     return 0;
 }
 
@@ -508,9 +516,11 @@ PyObject* PyMeshLayer::vp_add_layer(PyObject* vp, PyObject* args, PyObject* kwds
     if (name_form) {
         static const char* kwlist[] = {"name", "z_index", NULL};
         const char* name = nullptr;
+        PyObject* z_obj = nullptr;
+        if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|O", const_cast<char**>(kwlist),
+                                         &name, &z_obj)) return NULL;
         int z_index = 0;
-        if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|i", const_cast<char**>(kwlist),
-                                         &name, &z_index)) return NULL;
+        if (z_obj && !z_index_from(z_obj, z_index)) return NULL;
         if (!*name) {
             PyErr_SetString(PyExc_ValueError, "layer name must not be empty");
             return NULL;
@@ -519,6 +529,9 @@ PyObject* PyMeshLayer::vp_add_layer(PyObject* vp, PyObject* args, PyObject* kwds
         if (!layer) {
             layer = std::make_shared<MeshLayer>(name, z_index);
             Viewport3D::joinLayer(viewport, layer);
+        } else if (z_obj) {
+            // The caller asked for the layer `name` at z_index: an existing one moves there.
+            layer->setZIndex(z_index);
         }
         return pyobject_for(layer);
     }

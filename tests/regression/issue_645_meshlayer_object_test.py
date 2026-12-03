@@ -42,6 +42,12 @@ check(not isinstance(a, dict), "not a dict")
 check(not hasattr(a, "layer_ptr"), "no layer_ptr attribute")
 check(a.name == "a" and a.z_index == 2, "name/z_index from add_layer")
 check(vp.add_layer("a") is a, "add_layer(name) on an existing name returns that layer")
+check(a.z_index == 2, "add_layer(name) without z_index leaves an existing layer's z_index")
+check(vp.add_layer("a", z_index=9) is a and a.z_index == 9,
+      f"add_layer(name, z_index=9) on an existing layer sets its z_index (got {a.z_index})")
+check(vp.add_layer("a", z_index=2) is a and a.z_index == 2, "and back")
+check(raises(TypeError, vp.add_layer, "a", z_index="x") is not None and a.z_index == 2,
+      "a bad z_index raises and changes nothing")
 check(vp.layer("a") is vp.layer("a"), "vp.layer('a') is vp.layer('a')")
 check(vp.layer("a") is a, "vp.layer returns the same wrapper add_layer returned")
 check(vp.layer("missing") is None, "unknown name -> None")

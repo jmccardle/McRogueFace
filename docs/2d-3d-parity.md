@@ -61,7 +61,7 @@ content differs for a stated reason), **diverges** (deliberate, reason given),
 | Idea | 2D (`GridData`) | 3D (`Viewport3D`) | Status | Why / test |
 |---|---|---|---|---|
 | `find_path` | `(start, end, diagonal_cost=1.41, collide=None, heuristic=None, weight=1.0) -> AStarPath \| None` | same, without `collide` | same shape | `collide` names an entity label and `Entity3D` has no labels yet: the parameter is absent, not ignored. `nav_parity_2d_3d_test.py` |
-| `get_dijkstra_map` | `-> DijkstraMap` | same type, without `collide` | same shape | same test; both sides implement `src/NavSource.h` |
+| `get_dijkstra_map` | `-> DijkstraMap` | same type, without `collide` | same shape | same test; both sides implement `src/NavSource.h`. Its queries (`distance`, `path_from`, `step_from`, `is_exact`, `descent_step`) take an `Entity` / `Entity3D` as the position; an `Entity3D` under `find_path`'s rules (in the map's viewport, not a child). Cost-0 cells are impassable to the greedy steps beyond the field too |
 | `compute_fov` / `is_in_fov` | `(pos, radius=0, light_walls=True, algorithm=FOV.BASIC) -> None` | same | same | same test, every algorithm and `light_walls` value |
 | Step cost | always 1 | `VoxelPoint.cost` (slope, voxel material); 0 is impassable | 3D only | height and material are extra inputs to the same call (#636). A cost is 0 or within [0.01, 1e6] (ValueError at every setter); costs below 1 keep A* and radius-limited Dijkstra exact (estimates scaled by the cheapest cost, #670). `issue_670_nav_cost_bounds_test.py` |
 | Voxel projection | none | `project_voxel_to_nav` (opacity judged at eye level: above a walkable column's own floor, else the lowest neighbouring floor) | 3D only | a volume has to be flattened to cells; `tests/regression/issue_637_voxel_floor_fov_test.py`; ceilings: #670 |
@@ -72,7 +72,7 @@ content differs for a stated reason), **diverges** (deliberate, reason given),
 | Idea | 2D | 3D | Status | Why / issue |
 |---|---|---|---|---|
 | A layer is an object you hold | `TileLayer`, `ColorLayer` | `MeshLayer` | same | `tests/regression/issue_645_meshlayer_object_test.py` |
-| Attach / find / list / detach | `add_layer(obj)`, `layer(name)`, `layers`, `remove_layer(name_or_layer)` | the same four on `Viewport3D` | same | #645. 3D also keeps `add_layer(name, z_index)` and name-taking `add_mesh` / `build_terrain` / `clear_meshes`: gap, #664 asks whether to delete them (2D removed its string form) |
+| Attach / find / list / detach | `add_layer(obj)`, `layer(name)`, `layers`, `remove_layer(name_or_layer)` | the same four on `Viewport3D` | same | #645. 3D also keeps `add_layer(name, z_index)` (an explicit `z_index` moves an existing layer of that name) and name-taking `add_mesh` / `build_terrain` / `clear_meshes`: gap, #664 asks whether to delete them (2D removed its string form) |
 | Detached layer | keeps working; `layer.grid` is None | keeps working; `layer.viewport` is None | same | #645 |
 | Contents | one value per cell: `fill`, `set((x, y), v)` | world-space geometry: terrain, `add_mesh(...) -> MeshInstance` | diverges | 3D geometry is not cell-shaped; nothing cell-like is invented for it |
 | Items in a layer | a cell value | `MeshInstance`: `pos`, `rotation`, `scale`, `color`, `visible`, `remove()`, stable `id` | 3D only | #620 |

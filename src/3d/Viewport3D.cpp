@@ -2650,12 +2650,13 @@ PyMethodDef Viewport3D_methods[] = {
      MCRF_METHOD(Viewport3D, add_layer,
          MCRF_SIG("(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0)", "MeshLayer"),
          MCRF_DESC("Attach a MeshLayer (as Grid.add_layer), or get the layer with this name, "
-                   "making an empty one (at z_index) if there is none."),
+                   "making an empty one (at z_index) if there is none; an existing one is moved "
+                   "to z_index when z_index is given."),
          MCRF_ARGS_START
          MCRF_ARG("layer", "A MeshLayer. A named layer replaces any layer of the same name; "
                   "adding a layer that is already here does nothing")
          MCRF_ARG("name", "Name of the layer to get or make")
-         MCRF_ARG("z_index", "Draw order of a layer made by this call (lower draws first)")
+         MCRF_ARG("z_index", "Draw order of the layer (lower draws first). Omitted: 0 for a new layer, unchanged for an existing one")
          MCRF_RETURNS("The layer")
          MCRF_RAISES("ValueError", "the layer is attached to another Viewport3D")
          MCRF_RAISES("TypeError", "the argument is neither a MeshLayer nor a str")

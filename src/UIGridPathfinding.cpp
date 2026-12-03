@@ -10,6 +10,8 @@
 #include "PyDiscreteMap.h"
 #include "McRFPy_Doc.h"
 #include "PyWrap.h"
+#include "3d/Viewport3D.h"
+#include "3d/Entity3D.h"
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
@@ -396,6 +398,18 @@ bool UIGridPathfinding::ExtractPosition(PyObject* obj, int* x, int* y,
     return PyPosition_FromObjectInt(obj, x, y, arg_name);
 }
 
+// #659: a DijkstraMap query position: what ExtractPosition reads, or an Entity3D under
+// find_path's rules for one (on this map's viewport, not a child; same messages).
+static bool ExtractMapPosition(const DijkstraMap* map, PyObject* obj, int* x, int* y,
+                               const char* arg_name) {
+    if (PyObject_TypeCheck(obj, &mcrfpydef::PyEntity3DType)) {
+        auto src = map->source();
+        auto* vp = const_cast<mcrf::Viewport3D*>(dynamic_cast<const mcrf::Viewport3D*>(src.get()));
+        return mcrf::extractNavCell(vp, obj, x, y, arg_name);  // vp null: "a different grid"
+    }
+    return UIGridPathfinding::ExtractPosition(obj, x, y, nullptr, arg_name);
+}
+
 //=============================================================================
 // AStarPath Python Methods
 //=============================================================================
@@ -585,7 +599,7 @@ PyObject* UIGridPathfinding::DijkstraMap_distance(PyDijkstraMapObject* self, PyO
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -612,7 +626,7 @@ PyObject* UIGridPathfinding::DijkstraMap_path_from(PyDijkstraMapObject* self, Py
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -651,7 +665,7 @@ PyObject* UIGridPathfinding::DijkstraMap_step_from(PyDijkstraMapObject* self, Py
     }
 
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return NULL;
     }
 
@@ -708,7 +722,7 @@ PyObject* UIGridPathfinding::DijkstraMap_is_exact(PyDijkstraMapObject* self, PyO
         return nullptr;
     }
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) return nullptr;
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) return nullptr;
     return PyBool_FromLong(self->data->isExact(x, y));
 }
 
@@ -734,7 +748,7 @@ PyObject* UIGridPathfinding::DijkstraMap_descent_step(PyDijkstraMapObject* self,
         return nullptr;
     }
     int x, y;
-    if (!ExtractPosition(pos_obj, &x, &y, nullptr, "pos")) {
+    if (!ExtractMapPosition(self->data.get(), pos_obj, &x, &y, "pos")) {
         return nullptr;
     }
     if (!dijkstra_require_answer(self->data.get(), x, y)) return nullptr;
@@ -1428,7 +1442,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "float | None"),
          MCRF_DESC("Get distance from position to the nearest root. Any position is answered, on or off the grid: exact within the map's field, otherwise the map's heuristic estimate (a lower bound). is_exact(pos) tells which.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Float distance or estimate, or None if the position is certainly unreachable")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1438,7 +1452,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "AStarPath"),
          MCRF_DESC("Get full path from position to root, along the exact field.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Starting position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Starting position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("AStarPath from pos toward root (empty at a root or if unreachable), or None if pos is beyond the exact field")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1448,7 +1462,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "Vector | None"),
          MCRF_DESC("Get single step from position toward root. Beyond the exact field this is a greedy step to the walkable neighbour with the lowest estimate (it needs the grid to still exist).")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Current position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Current position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Next position as Vector, or None if at root, unreachable, or no neighbour is closer")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1475,7 +1489,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "Vector | None"),
          MCRF_DESC("Get the adjacent cell with the lowest distance (steepest descent). Unlike step_from, this always returns the best neighbor in a single hop without following a precomputed path.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Current position as Vector, Entity, or (x, y) tuple")
+         MCRF_ARG("pos", "Current position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple")
          MCRF_RETURNS("Next position as Vector, or None if pos is a local minimum")
          MCRF_RAISES("IndexError", "pos is beyond the exact field and the map was built with heuristic=None")
      )},
@@ -1485,7 +1499,7 @@ PyMethodDef PyDijkstraMap_methods[] = {
          MCRF_SIG("(pos: Vector | tuple)", "bool"),
          MCRF_DESC("Whether distance(pos) is certain: an exact distance, or certainly unreachable. False where it is the heuristic's estimate.")
          MCRF_ARGS_START
-         MCRF_ARG("pos", "Position as Vector, Entity, or (x, y) tuple (any position, on or off the grid)")
+         MCRF_ARG("pos", "Position as Vector, Entity, Entity3D (in this map's viewport), or (x, y) tuple (any position, on or off the grid)")
          MCRF_RETURNS("True if the answer for pos is exact")
      )},
 
