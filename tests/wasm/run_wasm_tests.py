@@ -83,6 +83,11 @@ class _Server:
         self._httpd.server_close()
 
 
+# Headless Chromium on a runner with no GPU gets WebGL only from SwiftShader, and Chromium
+# (since 137) enables that software fallback only on request. Without it every test that
+# draws fails with "Cannot read properties of undefined (reading 'createTexture')".
+CHROMIUM_ARGS = ["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+
 def _free_port() -> int:
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -614,7 +619,7 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
     page_errors = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=not headed)
+        browser = p.chromium.launch(headless=not headed, args=CHROMIUM_ARGS)
         page = browser.new_page()
         page.on("console", lambda m: console_errors.append(m.text)
                 if m.type == "error" else None)

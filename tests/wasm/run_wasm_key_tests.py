@@ -27,6 +27,11 @@ SETUP = r'''
 import json, mcrfpy
 _s = mcrfpy.Scene("keytest"); _s.activate()
 _log = []
+# Headless Chromium on a runner with no GPU gets WebGL only from SwiftShader, and Chromium
+# (since 137) enables that software fallback only on request. Without it every test that
+# draws fails with "Cannot read properties of undefined (reading 'createTexture')".
+CHROMIUM_ARGS = ["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+
 def _on_key(k, a):
     kb = mcrfpy.keyboard
     _log.append(["key", k.name, a.name, kb.shift, kb.ctrl, kb.alt, kb.system])
@@ -194,7 +199,7 @@ def run(url, headed, timeout_ms, verbose):
         return 2
     page_errors = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=not headed)
+        browser = p.chromium.launch(headless=not headed, args=CHROMIUM_ARGS)
         page = browser.new_page()
         page.on("pageerror", lambda e: page_errors.append(str(e)))
         page.add_init_script(RUNTIME_READY_INIT_SCRIPT)
