@@ -729,12 +729,14 @@ jobs:
         shell: bash
         run: |
           base="$FORGE_URL/api/packages/$FORGE_OWNER/generic/mcrogueface-ci/$GITHUB_SHA"
+          # -T, not --data-binary: that sends Content-Type: application/x-www-form-urlencoded,
+          # and Forgejo then tries to parse the body as multipart and answers 500.
           # Reports the file, size, HTTP status and the registry's own words on a failure:
           # curl -f alone only says "error: 500".
           put() {
             name=$(basename "$1")
             curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$name" -o /dev/null || true
-            code=$(curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X PUT --data-binary "@$1" \
+            code=$(curl -sS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -T "$1" \
                    -o resp.txt -w '%{http_code}' "$base/$name") || code=curl-failed
             if [ "$code" != 201 ] && [ "$code" != 200 ]; then
               echo "::error::PUT $name ($(wc -c < "$1") bytes) -> HTTP $code: $(head -c 500 resp.txt)"
