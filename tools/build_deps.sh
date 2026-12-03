@@ -92,8 +92,13 @@ mkdir -p "$LIB_DIR"
 # --- SFML -------------------------------------------------------------------
 # Also re-run for a checkout staged before #525: no libFLAC, or SFML with a RUNPATH that is
 # not $ORIGIN (the build tree's), which packaging can't use.
+# A build from another commit of modules/SFML (a new pin, #673) is not staged: the stamp
+# records the commit __lib/'s SFML was built from.
+SFML_STAMP="$LIB_DIR/.sfml-commit"
+sfml_commit() { git -C "$PROJECT_ROOT/modules/SFML" rev-parse HEAD; }
 sfml_staged() {
     ls "$LIB_DIR"/libsfml-graphics.so.* >/dev/null 2>&1 || return 1
+    [ "$(cat "$SFML_STAMP" 2>/dev/null)" = "$(sfml_commit)" ] || return 1
     ls "$LIB_DIR"/libFLAC.so.* >/dev/null 2>&1 || return 1
     local m
     for m in "$LIB_DIR"/libsfml-*.so.?.?.?; do
@@ -116,7 +121,7 @@ if [ "$CLEAN" -eq 1 ] || ! sfml_staged; then
     cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -30 "$B/build.log"; exit 1; }
     # libFLAC goes too: the new SFML would resolve it from here, and a stale one from
     # another host must be replaced, not kept.
-    rm -f "$LIB_DIR"/libsfml-*.so* "$LIB_DIR"/libFLAC.so*
+    rm -f "$LIB_DIR"/libsfml-*.so* "$LIB_DIR"/libFLAC.so* "$SFML_STAMP"
     cp -a "$B"/lib/libsfml-*.so* "$LIB_DIR/"
     for m in "$LIB_DIR"/libsfml-*.so.?.?.?; do
         if [ "$(sfml_runpath "$m")" != '$ORIGIN' ]; then
@@ -141,6 +146,7 @@ if [ "$CLEAN" -eq 1 ] || ! sfml_staged; then
         exit 1
     fi
     cp -L "$FLAC_PATH" "$LIB_DIR/$FLAC"
+    sfml_commit > "$SFML_STAMP"
 else
     log "SFML already staged (skip)"
 fi

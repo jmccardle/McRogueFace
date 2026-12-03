@@ -9,7 +9,8 @@
 	url = https://github.com/python/cpython.git
 [submodule "modules/SFML"]
 	path = modules/SFML
-	url = https://github.com/SFML/SFML.git
+	url = https://github.com/jmccardle/SFML.git
+	branch = mcrogueface/2.6.1
 [submodule "modules/libtcod-headless"]
 	path = modules/libtcod-headless
 	url = https://github.com/jmccardle/libtcod-headless.git
