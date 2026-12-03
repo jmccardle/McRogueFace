@@ -126,6 +126,7 @@ _ASSET_PACK = "untracked asset pack (assets/ is gitignored)"
 _GENERATED_DOCS = "generated docs: run tools/generate_all_docs.sh"
 EXTERNAL_INPUTS = {
     "unit/animated_model_test.py": (["assets/models/RiggedSimple.glb", "assets/models/CesiumMan.glb"], _ASSET_PACK),
+    "regression/issue_634_entity3d_sim_clock_test.py": (["assets/models/RiggedSimple.glb"], _ASSET_PACK),
     "unit/audio_and_keyboard_test.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
     "regression/issue_430_identity_tilesets_audio_test.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
     "snippets/253_Music.py": (["assets/sfx/splat1.ogg"], _ASSET_PACK),
