@@ -517,7 +517,9 @@ cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
 - `follow_path(path)` walks a list of cells, one cell after another, `move_speed` seconds per
   cell (default 0.2, 5 cells per second; the same contract as a 2D `Entity.move_speed`). A new
   path **replaces** the steps still queued: the step in progress finishes, then the entity
-  walks the new path (`follow_path(path, append=True)` queues it behind them instead). `pos`
+  walks the new path (`follow_path(path, append=True)` queues it behind them instead). Every
+  step must be a cell of the entity's viewport grid (ValueError naming the first that is not,
+  and nothing is queued); an entity in no viewport queues its steps unchecked. `pos`
   is always the cell being walked to (it changes at once when a step starts), `world_pos`
   follows it smoothly, and `is_moving` is True until the last step ends. `clear_path()` drops
   the queued steps; the current one finishes.

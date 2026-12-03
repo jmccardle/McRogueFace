@@ -1554,12 +1554,26 @@ PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args, PyObj
         return NULL;
     }
 
+    // Every step must be a cell of the entity's viewport grid, checked before anything is
+    // queued. An entity in no viewport has no grid to check against: its steps are queued
+    // unchecked and walk once it is in one.
+    auto in_bounds = [&](long long x, long long z) -> bool {
+        auto vp = self->data->getViewport();
+        if (!vp) return true;
+        if (x >= 0 && z >= 0 && x < vp->getGridWidth() && z < vp->getGridDepth()) return true;
+        PyErr_Format(PyExc_ValueError,
+            "follow_path: step (%lld, %lld) is out of grid bounds (0-%d, 0-%d)",
+            x, z, vp->getGridWidth() - 1, vp->getGridDepth() - 1);
+        return false;
+    };
+
     // #659: an AStarPath (find_path) is followed from its next step, as 2D's
     // set_behavior(pathfinder=) takes one; the AStarPath itself is not consumed.
     if (PyObject_TypeCheck(path_list, &mcrfpydef::PyAStarPathType)) {
         auto* apath = (PyAStarPathObject*)path_list;
         std::vector<std::pair<int, int>> steps;
         for (size_t i = apath->current_index; i < apath->path.size(); ++i) {
+            if (!in_bounds(apath->path[i].x, apath->path[i].y)) return NULL;
             steps.emplace_back(apath->path[i].x, apath->path[i].y);
         }
         self->data->followPath(steps, append != 0);
@@ -1572,6 +1586,7 @@ PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args, PyObj
     }
 
     std::vector<std::pair<int, int>> path;
+    std::vector<std::pair<long long, long long>> wide;
     // The list can shrink while an element's __index__ runs (user code), and an element dropped by
     // it would be freed under a borrowed reference: re-read with a bounds check and hold each (#560).
     for (Py_ssize_t i = 0; i < PyList_Size(path_list); ++i) {
@@ -1583,10 +1598,16 @@ PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args, PyObj
             PyErr_SetString(PyExc_TypeError, "Each path element must be (x, z) tuple");
             return NULL;
         }
-        int x = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(item, 0)));
-        int z = static_cast<int>(PyLong_AsLong(PyTuple_GetItem(item, 1)));
-        if (PyErr_Occurred()) return NULL;
-        path.emplace_back(x, z);
+        const long long x = PyLong_AsLongLong(PyTuple_GetItem(item, 0));
+        if (x == -1 && PyErr_Occurred()) return NULL;
+        const long long z = PyLong_AsLongLong(PyTuple_GetItem(item, 1));
+        if (z == -1 && PyErr_Occurred()) return NULL;
+        wide.emplace_back(x, z);
+    }
+    // After every conversion (they can run user code that resizes the grid, #558)
+    for (const auto& c : wide) {
+        if (!in_bounds(c.first, c.second)) return NULL;
+        path.emplace_back(static_cast<int>(c.first), static_cast<int>(c.second));
     }
 
     self->data->followPath(path, append != 0);
@@ -1679,6 +1700,7 @@ PyMethodDef Entity3D::methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("path", "List of (x, z) cells (as returned by path_to()), or an AStarPath (find_path()), followed from its next step without consuming it")
          MCRF_ARG("append", "Queue the path behind the steps already queued instead of replacing them")
+         MCRF_RAISES("ValueError", "A step is not a cell of the entity's viewport grid (nothing is queued). An entity in no viewport queues its steps unchecked")
          MCRF_RAISES("RuntimeError", "On a child entity")
      )},
     {"clear_path", (PyCFunction)Entity3D::py_clear_path, METH_NOARGS,
