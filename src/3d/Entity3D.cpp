@@ -1639,7 +1639,7 @@ PyMethodDef Entity3D::methods[] = {
      )},
     {"find_path", (PyCFunction)Entity3D::py_find_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, find_path,
-         MCRF_SIG("(target, diagonal_cost: float = 1.41)", "AStarPath | None"),
+         MCRF_SIG("(target: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41)", "AStarPath | None"),
          MCRF_DESC("Find a path from this entity to the target position."),
          MCRF_ARGS_START
          MCRF_ARG("target", "Target as Vector, Entity3D, or (x, z) tuple")

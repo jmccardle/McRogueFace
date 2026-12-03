@@ -620,24 +620,24 @@ PyObject* EntityCollection3D::find(PyEntityCollection3DObject* self, PyObject* a
 
 PyMethodDef EntityCollection3D::methods[] = {
     {"append", (PyCFunction)EntityCollection3D::append, METH_O,
-     "append(entity: Entity3D)\n\n"
+     "append(entity: Entity3D) -> None\n\n"
      "Add an entity to the end of the collection, moving it out of any collection it is in.\n"
      "Raises ValueError if it would be its own ancestor (children)."},
     {"extend", (PyCFunction)EntityCollection3D::extend, METH_O,
-     "extend(iterable)\n\n"
+     "extend(iterable: Iterable[Entity3D]) -> None\n\n"
      "Add all entities from an iterable, validated first, each moved here. Raises TypeError for\n"
      "a non-Entity3D item, ValueError for a duplicate or an ancestor (children)."},
     {"insert", (PyCFunction)EntityCollection3D::insert, METH_VARARGS,
-     "insert(index: int, entity: Entity3D)\n\n"
+     "insert(index: int, entity: Entity3D) -> None\n\n"
      "Insert entity at index. Like list.insert(), indices past the end append; a member moves."},
     {"remove", (PyCFunction)EntityCollection3D::remove, METH_O,
-     "remove(entity: Entity3D)\n\n"
+     "remove(entity: Entity3D) -> None\n\n"
      "Remove first occurrence of entity from the collection. Raises ValueError if absent."},
     {"pop", (PyCFunction)EntityCollection3D::pop, METH_VARARGS,
      "pop(index: int = -1) -> Entity3D\n\n"
      "Remove and return entity at index (default: last). Raises IndexError if empty or out of range."},
     {"clear", (PyCFunction)EntityCollection3D::clear, METH_NOARGS,
-     "clear()\n\n"
+     "clear() -> None\n\n"
      "Remove every entity, detaching each as remove() does."},
     {"index", (PyCFunction)EntityCollection3D::index_method, METH_O,
      "index(entity: Entity3D) -> int\n\n"

@@ -2727,7 +2727,7 @@ PyMethodDef Viewport3D_methods[] = {
      "    cost_multiplier: Cost increase per unit slope"},
     {"find_path", (PyCFunction)mcrf::Viewport3D_find_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Viewport3D, find_path,
-         MCRF_SIG("(start, end, diagonal_cost: float = 1.41, heuristic = None, weight: float = 1.0)", "AStarPath | None"),
+         MCRF_SIG("(start: tuple[int, int] | Vector | Entity3D, end: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41, heuristic: Heuristic | Callable | None = None, weight: float = 1.0)", "AStarPath | None"),
          MCRF_DESC("Compute A* path between two points. The returned AStarPath can be iterated or walked step-by-step. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
          MCRF_ARGS_START
          MCRF_ARG("start", "Starting position as Vector, Entity3D, or (x, z) tuple")
@@ -2740,7 +2740,7 @@ PyMethodDef Viewport3D_methods[] = {
      )},
     {"get_dijkstra_map", (PyCFunction)mcrf::Viewport3D_get_dijkstra_map, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Viewport3D, get_dijkstra_map,
-         MCRF_SIG("(root=None, diagonal_cost: float = 1.41, roots=None, radius: int = None, heuristic: Heuristic = Heuristic.OCTILE)", "DijkstraMap"),
+         MCRF_SIG("(root: tuple[int, int] | Vector | Entity3D | None = None, diagonal_cost: float = 1.41, roots: list[tuple[int, int] | Vector] | None = None, radius: int | None = None, heuristic: Heuristic = Heuristic.OCTILE)", "DijkstraMap"),
          MCRF_DESC("Create a Dijkstra distance map for a root position. Cells are (x, z); each step costs the entered cell's VoxelPoint.cost (times diagonal_cost on a diagonal).")
          MCRF_ARGS_START
          MCRF_ARG("root", "Root position as Vector, Entity3D, or (x, z) tuple.")
@@ -2753,7 +2753,7 @@ PyMethodDef Viewport3D_methods[] = {
      )},
     {"compute_fov", (PyCFunction)mcrf::Viewport3D_compute_fov, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Viewport3D, compute_fov,
-         MCRF_SIG("(pos, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC)", "None"),
+         MCRF_SIG("(pos: tuple[int, int] | Vector | Entity3D, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC)", "None"),
          MCRF_DESC("Compute field of view from a position. Updates the internal FOV state; use is_in_fov() to query visibility."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell as (x, z) tuple, list, or Vector (fractions are floored)")
