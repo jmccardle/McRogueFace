@@ -157,7 +157,9 @@ jobs:
       - name: Build (web game + playground)
         run: |
           source "$HOME/emsdk/emsdk_env.sh"
-          make wasm-game
+          # The shell and engine are what this build tests; the full game's scripts need the
+          # untracked asset pack (kenney_TD_MR_IP.png...), absent on a fresh clone.
+          make wasm-game WASM_GAME_SCRIPTS=src/scripts_playground
           make playground
 
       - name: ccache statistics

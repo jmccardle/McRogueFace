@@ -571,6 +571,9 @@ test-wasm-diff:
 		echo "No oracle shots. Run 'make snippet-shots' first."; exit 1; }
 	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py $(SNIPPETS)
 
+# WASM_GAME_SCRIPTS=dir preloads that directory as /scripts instead of src/scripts (first
+# configure only). CI sets it: the full game needs the untracked asset pack (assets/ is
+# gitignored but for two files), so on a fresh clone game.py dies at its first texture.
 wasm-game:
 	@if ! command -v emcmake >/dev/null 2>&1; then \
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
@@ -582,7 +585,8 @@ wasm-game:
 		cd build-wasm-game && emcmake cmake .. \
 			-DCMAKE_BUILD_TYPE=Release \
 			-DMCRF_SDL2=ON \
-			-DMCRF_GAME_SHELL=ON; \
+			-DMCRF_GAME_SHELL=ON \
+			$(if $(WASM_GAME_SCRIPTS),-DMCRF_SCRIPTS_DIR=$(abspath $(WASM_GAME_SCRIPTS))); \
 	fi
 	@echo "Building McRogueFace game for WebAssembly..."
 	@emmake make -C build-wasm-game -j$(JOBS)
