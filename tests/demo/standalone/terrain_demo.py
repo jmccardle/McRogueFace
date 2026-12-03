@@ -127,7 +127,7 @@ props = [
     ("  Roughness:", "0.5"),
     ("  Erosion:", "1000 drops"),
     ("", ""),
-    ("Layer Count:", f"{viewport.layer_count()}"),
+    ("Layer Count:", f"{len(viewport.layers)}"),
 ]
 
 y_offset = 100

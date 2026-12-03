@@ -257,23 +257,40 @@ vp.add_mesh("props", box, pos=(4.0, 1.0, 5.0), scale=(2.0, 0.2, 1.0), roll=30.0,
 ```
 <!-- /snippet -->
 
-Placed instances cannot be moved or removed one at a time: `clear_meshes(layer)` empties a
-layer and `remove_layer(name)` removes it. For things that move, use an `Entity3D`
-(section 8) or a `VoxelGrid` (section 7).
+`add_mesh` returns a `MeshInstance` handle. Its `pos`, `rotation`, `pitch`, `roll`, `scale`,
+`color` and `visible` are writable, and `remove()` takes that one instance out. Each instance
+has an `id` that stays the same for its life and is never reused, so removing one never
+disturbs another; `layer.mesh(id)` gets a handle back from a stored id. Once an instance is
+removed (or its layer's `clear_meshes()` runs), its handle and id raise `ValueError`. For
+things that walk, path-find or animate, use an `Entity3D` (section 8); for blocky structures,
+a `VoxelGrid` (section 7).
 
 <!-- snippet: 523_3d_meshes region=layers -->
 ```python
-# Layers draw in z_index order (lower first) and can be cleared or removed whole.
-vp.add_layer("effects", z_index=10)
-vp.add_mesh("effects", box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
-vp.clear_meshes("effects")       # empty it, keep the layer
-vp.remove_layer("effects")       # remove it
+# A layer is an object: vp.add_layer(name) gets or makes it, vp.layer(name) finds it,
+# vp.layers lists them. Layers draw in z_index order (lower first).
+effects = vp.add_layer("effects", z_index=10)
+# add_mesh returns a MeshInstance handle: move, recolour, hide or remove that one prop.
+spark = effects.add_mesh(box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
+spark.pos = (1.0, 2.5, 0.0)      # move it
+spark.color = "orange"           # recolour it
+spark.visible = False            # hide it
+spark.remove()                   # remove it; every other instance keeps its id
+effects.clear_meshes()           # empty the layer, keep it
+vp.remove_layer(effects)         # remove the layer (by object, or by name)
 ```
 <!-- /snippet -->
 
-`add_layer(name, z_index)` and `get_layer(name)` return a dict describing the layer (`name`,
-`z_index`, `vertex_count`, ...), not a layer object; `get_layer` returns None for an unknown
-name.
+Mesh layers follow the 2D layer model (`Grid.add_layer` / `layer()` / `layers` /
+`remove_layer`). A `MeshLayer` can be built on its own, `mcrfpy.MeshLayer(name="ground",
+z_index=0)`, given terrain and props, and attached later with `vp.add_layer(layer)`; a named
+layer replaces any layer of the same name. `layer.viewport` says where it is (setting it moves
+the layer; `None` detaches it). A layer removed from its viewport keeps its terrain and
+instances and can be attached again. `vertex_count` and `mesh_count` are live. The name-taking
+viewport methods do what the layer's own methods do: `build_terrain(name, ...)` and
+`add_mesh(name, ...)` make the layer (z_index 0) on first use, while `clear_meshes(name)` and
+`apply_terrain_colors(name, ...)` raise `ValueError` for an unknown name, as `remove_layer(name)`
+raises `KeyError`.
 
 ---
 
@@ -852,10 +869,12 @@ not surprised.
 
 | Class | Main members |
 |---|---|
-| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `get_layer()`, `remove_layer()`, `layer_count()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
+| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
 | `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
+| `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
+| `MeshInstance` | `id`, `layer`, `model`, `pos`, `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`; `remove()` |
 | `Billboard` | `texture`, `sprite_index`, `pos`, `scale`, `facing`, `theta`, `phi`, `opacity`, `visible` |
 | `mcrfpy.keyboard` | `keyboard[key]`, `pressed` |
 

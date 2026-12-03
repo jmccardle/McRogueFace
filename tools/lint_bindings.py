@@ -125,7 +125,7 @@ TYPE_CLASS = {
     # 3D
     "PyEntity3DType": "identity", "PyEntityCollection3DType": "identity",
     "PyModel3DType": "identity", "PyBillboardType": "identity",
-    "PyVoxelGridType": "identity",
+    "PyVoxelGridType": "identity", "PyMeshLayerType": "identity",  # #645
     # shared resources
     "PyTextureType": "identity", "PyFontType": "identity",
     "PySoundBufferType": "identity", "PyTileSetFileType": "identity",
@@ -136,6 +136,7 @@ TYPE_CLASS = {
     # accessors onto a parent-owned record: fresh per call, no state of their own
     "PyUIGridPointType": "value", "PyVoxelPointType": "value",
     "PyWangSetType": "value", "PyAutoRuleSetType": "value",
+    "PyMeshInstanceType": "value",  # #620: (layer, id) accessor; compares by that pair
     # values: fresh per call is correct
     "PyVectorType": "value", "PyColorType": "value",
     "PyAnimationType": "value", "PyAStarPathType": "value",

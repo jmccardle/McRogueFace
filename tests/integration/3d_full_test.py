@@ -177,22 +177,21 @@ def test_layer_management(viewport):
     """Test mesh layer management"""
     # Add layer
     layer = viewport.add_layer("test_layer", z_index=5)
-    assert layer is not None, "add_layer should return layer dict"
+    assert isinstance(layer, mcrfpy.MeshLayer), "add_layer should return a MeshLayer"
 
     # Get layer
-    layer2 = viewport.get_layer("test_layer")
-    assert layer2 is not None, "get_layer should find layer"
+    layer2 = viewport.layer("test_layer")
+    assert layer2 is layer, "layer() should find the same layer"
 
     # Layer count
-    count = viewport.layer_count()
+    count = len(viewport.layers)
     assert count >= 1, "Should have at least 1 layer"
 
     # Remove layer
-    removed = viewport.remove_layer("test_layer")
-    assert removed == True, "remove_layer should return True"
+    assert viewport.remove_layer("test_layer") is None, "remove_layer returns None"
 
     # Verify removed
-    layer3 = viewport.get_layer("test_layer")
+    layer3 = viewport.layer("test_layer")
     assert layer3 is None, "Layer should be removed"
 
     print("[PASS] test_layer_management")

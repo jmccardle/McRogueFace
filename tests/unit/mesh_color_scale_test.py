@@ -25,11 +25,12 @@ def raises(exc, fn, msg):
 vp = mcrfpy.Viewport3D()
 cube = mcrfpy.Model3D.cube(1.0)
 
-# existing call shapes still work and return consecutive indices
+# existing call shapes still work; each returns a handle to a distinct instance (#620)
 i0 = vp.add_mesh("rocks", cube, (0, 0, 0))
 i1 = vp.add_mesh("rocks", cube, (1, 0, 0), 30.0, 2.0)
 i2 = vp.add_mesh("rocks", cube, (1, 0, 0), rotation=30.0, scale=2.0)
-check((i0, i1, i2) == (0, 1, 2), f"indices {(i0, i1, i2)}")
+check(len({i0.id, i1.id, i2.id}) == 3 and vp.layer("rocks").mesh_count == 3, f"instances {(i0, i1, i2)}")
+check(i1.rotation == 30.0 and i1.scale == (2.0, 2.0, 2.0), "positional rotation/scale applied")
 
 # new forms
 vp.add_mesh("rocks", cube, (0, 0, 0), scale=(1.0, 2.0, 3.0))

@@ -266,7 +266,7 @@ submodule automation
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (33) ===
+=== FROZEN TYPES (35) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -786,6 +786,30 @@ submodule automation
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+[MeshInstance]
+  prop color: Color | None (rw)
+  prop id: int (ro)
+  prop layer: MeshLayer (ro)
+  prop model: Model3D (ro)
+  prop pitch: float (rw)
+  prop pos: Any (rw)
+  prop roll: float (rw)
+  prop rotation: float (rw)
+  prop scale: Any (rw)
+  prop visible: bool (rw)
+  meth remove :: remove() -> None
+[MeshLayer]
+  prop mesh_count: int (ro)
+  prop name: str (ro)
+  prop vertex_count: int (ro)
+  prop viewport: Viewport3D | None (rw)
+  prop visible: bool (rw)
+  prop z_index: int (rw)
+  meth add_mesh :: add_mesh(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
+  meth apply_terrain_colors :: apply_terrain_colors(r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
+  meth build_terrain :: build_terrain(heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int
+  meth clear_meshes :: clear_meshes() -> None
+  meth mesh :: mesh(id: int, /) -> MeshInstance
 [Mouse]
   prop grabbed: Any (rw)
   prop left: Any (ro)
@@ -1202,6 +1226,7 @@ submodule automation
   prop grid_size: Any (rw)
   prop h: float (rw)
   prop hovered: Any (ro)
+  prop layers: tuple (ro)
   prop light_color: Color (rw)
   prop light_dir: Any (rw)
   prop near_clip: float (rw)
@@ -1220,8 +1245,8 @@ submodule automation
   prop y: float (rw)
   prop z_index: Any (rw)
   meth add_billboard :: add_billboard(billboard: Billboard) -> None
-  meth add_layer :: add_layer(name: str, z_index: int = 0) -> dict[str, str | int]
-  meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> int
+  meth add_layer :: add_layer(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0) -> MeshLayer
+  meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
   meth add_voxel_layer :: add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
   meth apply_heightmap :: apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None
@@ -1237,9 +1262,8 @@ submodule automation
   meth find_path :: find_path(start: tuple[int, int], end: tuple[int, int]) -> list[tuple[int, int]]
   meth follow :: follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None
   meth get_billboard :: get_billboard(index: int, /) -> Billboard
-  meth get_layer :: get_layer(name: str, /) -> dict[str, str | int] | None
   meth is_in_fov :: is_in_fov(x: int, z: int, /) -> bool
-  meth layer_count :: layer_count() -> int
+  meth layer :: layer(name: str) -> MeshLayer | None
   meth move :: move(dx, dy) or (delta) -> None
   meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None
   meth place_blocking :: place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None
@@ -1247,7 +1271,7 @@ submodule automation
   meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None
   meth realign :: realign() -> None
   meth remove_billboard :: remove_billboard(billboard: Billboard, /) -> None
-  meth remove_layer :: remove_layer(name: str, /) -> bool
+  meth remove_layer :: remove_layer(name_or_layer: str | MeshLayer) -> None
   meth remove_voxel_layer :: remove_voxel_layer(voxel_grid: VoxelGrid, /) -> bool
   meth resize :: resize(width, height) or (size) -> None
   meth screen_to_world :: screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None

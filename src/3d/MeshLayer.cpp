@@ -5,6 +5,7 @@
 #include "Viewport3D.h"
 #include "Shader3D.h"
 #include "../platform/GLContext.h"
+#include "PyWrap.h"
 #include <cmath>
 
 // GL headers based on backend
@@ -41,47 +42,12 @@ MeshLayer::MeshLayer(const std::string& name, int zIndex)
 
 MeshLayer::~MeshLayer() {
     cleanupGPU();
+    if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
 }
 
-MeshLayer::MeshLayer(MeshLayer&& other) noexcept
-    : name_(std::move(other.name_))
-    , zIndex_(other.zIndex_)
-    , visible_(other.visible_)
-    , vertices_(std::move(other.vertices_))
-    , heightData_(std::move(other.heightData_))
-    , heightmapWidth_(other.heightmapWidth_)
-    , heightmapHeight_(other.heightmapHeight_)
-    , vbo_(other.vbo_)
-    , dirty_(other.dirty_)
-    , texture_(other.texture_)
-    , tilesPerRow_(other.tilesPerRow_)
-    , tilesPerCol_(other.tilesPerCol_)
-    , modelMatrix_(other.modelMatrix_)
-{
-    other.vbo_ = 0;  // Prevent cleanup in moved-from object
-}
-
-MeshLayer& MeshLayer::operator=(MeshLayer&& other) noexcept {
-    if (this != &other) {
-        cleanupGPU();
-
-        name_ = std::move(other.name_);
-        zIndex_ = other.zIndex_;
-        visible_ = other.visible_;
-        vertices_ = std::move(other.vertices_);
-        heightData_ = std::move(other.heightData_);
-        heightmapWidth_ = other.heightmapWidth_;
-        heightmapHeight_ = other.heightmapHeight_;
-        vbo_ = other.vbo_;
-        dirty_ = other.dirty_;
-        texture_ = other.texture_;
-        tilesPerRow_ = other.tilesPerRow_;
-        tilesPerCol_ = other.tilesPerCol_;
-        modelMatrix_ = other.modelMatrix_;
-
-        other.vbo_ = 0;
-    }
-    return *this;
+bool MeshLayer::isAttachedTo(const Viewport3D* vp) const {
+    auto mine = viewport_.lock();
+    return vp != nullptr && mine.get() == vp;
 }
 
 // =============================================================================
@@ -457,9 +423,9 @@ vec3 MeshLayer::computeFaceNormal(const vec3& v0, const vec3& v1, const vec3& v2
 // Mesh Instances
 // =============================================================================
 
-size_t MeshLayer::addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
-                          float rotation, const vec3& scale, const vec4* tint,
-                          float pitch, float roll) {
+uint64_t MeshLayer::addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
+                            float rotation, const vec3& scale, const vec4* tint,
+                            float pitch, float roll) {
     MeshInstance instance(model, pos, rotation, scale);
     instance.pitch = pitch;
     instance.roll = roll;
@@ -467,32 +433,39 @@ size_t MeshLayer::addMesh(std::shared_ptr<Model3D> model, const vec3& pos,
         instance.tinted = true;
         instance.tint = *tint;
     }
+    instance.id = nextMeshId_++;
+    meshIndex_[instance.id] = meshInstances_.size();
     meshInstances_.push_back(std::move(instance));
-    return meshInstances_.size() - 1;
+    return meshInstances_.back().id;
 }
 
-void MeshLayer::removeMesh(size_t index) {
-    if (index < meshInstances_.size()) {
-        meshInstances_.erase(meshInstances_.begin() + index);
+bool MeshLayer::removeMesh(uint64_t id) {
+    auto it = meshIndex_.find(id);
+    if (it == meshIndex_.end()) return false;
+    size_t slot = it->second;
+    meshIndex_.erase(it);
+    size_t last = meshInstances_.size() - 1;
+    if (slot != last) {
+        meshInstances_[slot] = std::move(meshInstances_[last]);
+        meshIndex_[meshInstances_[slot].id] = slot;
     }
+    meshInstances_.pop_back();
+    return true;
 }
 
 void MeshLayer::clearMeshes() {
     meshInstances_.clear();
+    meshIndex_.clear();
 }
 
-MeshInstance* MeshLayer::getMeshInstance(size_t index) {
-    if (index < meshInstances_.size()) {
-        return &meshInstances_[index];
-    }
-    return nullptr;
+MeshInstance* MeshLayer::findMesh(uint64_t id) {
+    auto it = meshIndex_.find(id);
+    return it == meshIndex_.end() ? nullptr : &meshInstances_[it->second];
 }
 
-const MeshInstance* MeshLayer::getMeshInstance(size_t index) const {
-    if (index < meshInstances_.size()) {
-        return &meshInstances_[index];
-    }
-    return nullptr;
+const MeshInstance* MeshLayer::findMesh(uint64_t id) const {
+    auto it = meshIndex_.find(id);
+    return it == meshIndex_.end() ? nullptr : &meshInstances_[it->second];
 }
 
 void MeshLayer::renderMeshInstances(unsigned int shader, const mat4& view, const mat4& projection) {
@@ -502,7 +475,7 @@ void MeshLayer::renderMeshInstances(unsigned int shader, const mat4& view, const
     }
 
     for (const auto& inst : meshInstances_) {
-        if (!inst.model) continue;
+        if (!inst.model || !inst.visible) continue;
 
         // Build model matrix: T * Ry(yaw) * Rx(-pitch) * Rz(roll) * S
         mat4 model = mat4::translate(inst.position) *
@@ -522,17 +495,18 @@ void MeshLayer::renderMeshInstances(unsigned int shader, const mat4& view, const
 
 void MeshLayer::placeBlocking(int gridX, int gridZ, int footprintW, int footprintD,
                               bool walkable, bool transparent) {
-    if (!viewport_) return;
+    auto viewport = viewport_.lock();
+    if (!viewport) return;
 
     for (int dz = 0; dz < footprintD; dz++) {
         for (int dx = 0; dx < footprintW; dx++) {
             int cx = gridX + dx;
             int cz = gridZ + dz;
-            if (viewport_->isValidCell(cx, cz)) {
-                VoxelPoint& cell = viewport_->at(cx, cz);
+            if (viewport->isValidCell(cx, cz)) {
+                VoxelPoint& cell = viewport->at(cx, cz);
                 cell.walkable = walkable;
                 cell.transparent = transparent;
-                viewport_->syncTCODCell(cx, cz);
+                viewport->syncTCODCell(cx, cz);
             }
         }
     }
@@ -540,9 +514,10 @@ void MeshLayer::placeBlocking(int gridX, int gridZ, int footprintW, int footprin
 
 void MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
                                   float rotation, bool walkable, bool transparent) {
-    if (!viewport_ || !model) return;
+    auto viewport = viewport_.lock();
+    if (!viewport || !model) return;
 
-    float cellSize = viewport_->getCellSize();
+    float cellSize = viewport->getCellSize();
     if (cellSize <= 0) cellSize = 1.0f;
 
     // Get model bounds

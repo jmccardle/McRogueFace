@@ -34,9 +34,15 @@ vp.add_mesh("props", box, pos=(4.0, 1.0, 5.0), scale=(2.0, 0.2, 1.0), roll=30.0,
 # endregion
 
 # region: layers
-# Layers draw in z_index order (lower first) and can be cleared or removed whole.
-vp.add_layer("effects", z_index=10)
-vp.add_mesh("effects", box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
-vp.clear_meshes("effects")       # empty it, keep the layer
-vp.remove_layer("effects")       # remove it
+# A layer is an object: vp.add_layer(name) gets or makes it, vp.layer(name) finds it,
+# vp.layers lists them. Layers draw in z_index order (lower first).
+effects = vp.add_layer("effects", z_index=10)
+# add_mesh returns a MeshInstance handle: move, recolour, hide or remove that one prop.
+spark = effects.add_mesh(box, pos=(0.0, 2.0, 0.0), scale=0.4, color=(255, 255, 0))
+spark.pos = (1.0, 2.5, 0.0)      # move it
+spark.color = "orange"           # recolour it
+spark.visible = False            # hide it
+spark.remove()                   # remove it; every other instance keeps its id
+effects.clear_meshes()           # empty the layer, keep it
+vp.remove_layer(effects)         # remove the layer (by object, or by name)
 # endregion
