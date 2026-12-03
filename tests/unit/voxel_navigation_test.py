@@ -46,7 +46,7 @@ vg2.fill_box((0, 0, 0), (9, 0, 9), stone)  # Floor at y=0
 nav2 = vg2.project_column(5, 5)
 test("Floor at y=0 - height is 1.0 (top of floor voxel)", approx_eq(nav2['height'], 1.0))
 test("Floor at y=0 - walkable", nav2['walkable'] == True)
-test("Floor at y=0 - not transparent (has solid voxel)", nav2['transparent'] == False)
+test("Floor at y=0 - transparent (#637: a floor does not block sight)", nav2['transparent'] == True)
 
 # Test 3: Solid column extending to top - no headroom at boundary
 vg3 = mcrfpy.VoxelGrid((10, 10, 10), cell_size=1.0)
@@ -94,9 +94,13 @@ test("Transparent voxel - column is transparent", nav6['transparent'] == True)
 # Test 8: Non-transparent material
 vg7 = mcrfpy.VoxelGrid((10, 10, 10), cell_size=1.0)
 wall = vg7.add_material("wall", (100, 100, 100), transparent=False)
-vg7.set(5, 5, 5, wall)
+vg7.fill_box((0, 0, 0), (9, 0, 9), wall)  # floor at y=0
+vg7.set(5, 2, 5, wall)                     # opaque voxel at eye level (headroom 2)
 nav7 = vg7.project_column(5, 5)
-test("Opaque voxel - column not transparent", nav7['transparent'] == False)
+test("Opaque voxel at eye level - column not transparent", nav7['transparent'] == False)
+vg7.set(5, 2, 5, 0)
+vg7.set(5, 1, 5, wall)                     # knee-high step: sight passes over it
+test("Opaque knee-high step - column transparent", vg7.project_column(5, 5)['transparent'] == True)
 
 # Test 9: Path cost from material
 vg8 = mcrfpy.VoxelGrid((10, 10, 10), cell_size=1.0)
@@ -148,7 +152,7 @@ vp.project_voxel_to_nav(vg_nav, headroom=2)
 cell_in = vp.at(10, 10)  # World (10, 10) = voxel grid local (5, 5)
 test("Projected cell - walkable (floor present)", cell_in.walkable == True)
 test("Projected cell - height is 1.0", approx_eq(cell_in.height, 1.0))
-test("Projected cell - not transparent", cell_in.transparent == False)
+test("Projected cell - transparent (#637: floor only)", cell_in.transparent == True)
 
 # Check cell outside grid footprint (unchanged)
 cell_out = vp.at(0, 0)  # Outside voxel grid area

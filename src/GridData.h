@@ -21,6 +21,7 @@
 #include "UIGridPoint.h"
 #include "SpatialHash.h"
 #include "GridLayers.h"
+#include "NavSource.h"
 
 // Forward declarations
 class DijkstraMap;
@@ -33,7 +34,7 @@ class PyTexture;
 // camera, and no render(). Only UIGridView -- which holds a camera and points
 // at a GridData -- is a UIDrawable. `mcrfpy.Grid` is a GridView that creates
 // its own GridData; N views may share one GridData (split-screen, minimap).
-class GridData {
+class GridData : public NavSource {
 public:
     GridData();
     GridData(int gx, int gy, std::shared_ptr<PyTexture> texture);
@@ -104,6 +105,15 @@ public:
     bool isTransparent(int x, int y) const { return transparent_plane[(size_t)y * grid_w + x] != 0; }
     void setWalkable(int x, int y, bool v) { walkable_plane[(size_t)y * grid_w + x] = v ? 1 : 0; }
     void setTransparent(int x, int y, bool v) { transparent_plane[(size_t)y * grid_w + x] = v ? 1 : 0; }
+
+    // #659: the shared pathfinding code (UIGridPathfinding) reads the map through
+    // NavSource. A 2D cell costs 1 to enter when walkable, else 0.
+    int navWidth() const override { return grid_w; }
+    int navHeight() const override { return grid_h; }
+    bool navWalkable(int x, int y) const override { return isWalkable(x, y); }
+    bool navUniformCost() const override { return true; }
+    float navCost(int x, int y) const override { return isWalkable(x, y) ? 1.0f : 0.0f; }
+    void navCostWindow(int x0, int y0, int w, int h, std::vector<float>& out) const override;
 
     // =========================================================================
     // Entity management

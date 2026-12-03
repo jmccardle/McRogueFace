@@ -17,6 +17,8 @@
 #include "PyEasing.h"
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
+#include "PyPositionHelper.h"
+#include "UIGridPathfinding.h"
 #include <cstdio>
 #include <cstring>
 
@@ -357,15 +359,18 @@ void Entity3D::updateVisibility()
         state.visible = false;
     }
 
-    // Compute FOV from entity position
-    auto visible_cells = vp->computeFOV(grid_x_, grid_z_, 10);  // Default radius 10
+    // Compute FOV from entity position (radius 10, light walls, FOV.BASIC)
+    if (!vp->isValidCell(grid_x_, grid_z_)) return;
+    vp->computeFOV(grid_x_, grid_z_, 10);
 
     // Mark visible cells
-    for (const auto& cell : visible_cells) {
-        int idx = cell.second * w + cell.first;
-        if (idx >= 0 && idx < static_cast<int>(voxel_state_.size())) {
-            voxel_state_[idx].visible = true;
-            voxel_state_[idx].discovered = true;
+    for (int z = 0; z < d; z++) {
+        for (int x = 0; x < w; x++) {
+            int idx = z * w + x;
+            if (idx < static_cast<int>(voxel_state_.size()) && vp->isInFOV(x, z)) {
+                voxel_state_[idx].visible = true;
+                voxel_state_[idx].discovered = true;
+            }
         }
     }
 }
@@ -1405,38 +1410,77 @@ int Entity3D::set_idle_clip(PyEntity3DObject* self, PyObject* value, void* closu
 PyObject* Entity3D::py_path_to(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     if (refuseChild(self, "path_to()")) return NULL;
-    static const char* kwlist[] = {"x", "z", "pos", NULL};
 
-    int x = -1, z = -1;
-    PyObject* pos_obj = nullptr;
-
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|iiO", const_cast<char**>(kwlist),
-            &x, &z, &pos_obj)) {
+    // #659: parsed and checked as Entity.path_to: path_to(x, z), path_to((x, z)),
+    // path_to(pos=(x, z)), path_to(Vector(x, z)).
+    int x, z;
+    if (!PyPosition_ParseInt(args, kwds, &x, &z, "z")) {
         return NULL;
     }
 
-    // Parse position from tuple if provided
-    if (pos_obj && pos_obj != Py_None) {
-        if (PyTuple_Check(pos_obj) && PyTuple_Size(pos_obj) >= 2) {
-            x = PyLong_AsLong(PyTuple_GetItem(pos_obj, 0));
-            z = PyLong_AsLong(PyTuple_GetItem(pos_obj, 1));
-            if (PyErr_Occurred()) return NULL;
-        }
+    auto vp = self->data->getViewport();
+    if (!vp) {
+        PyErr_SetString(PyExc_ValueError, "Entity must be associated with a grid to compute paths");
+        return NULL;
     }
-
-    if (x < 0 || z < 0) {
-        PyErr_SetString(PyExc_ValueError, "Target position required");
+    if (!vp->isValidCell(x, z)) {
+        PyErr_Format(PyExc_ValueError, "Target position (%d, %d) is out of grid bounds (0-%d, 0-%d)",
+                     x, z, vp->getGridWidth() - 1, vp->getGridDepth() - 1);
         return NULL;
     }
 
     auto path = self->data->pathTo(x, z);
 
     PyObject* path_list = PyList_New(path.size());
+    if (!path_list) return NULL;
     for (size_t i = 0; i < path.size(); ++i) {
         PyObject* tuple = Py_BuildValue("(ii)", path[i].first, path[i].second);
+        if (!tuple) { Py_DECREF(path_list); return NULL; }
         PyList_SET_ITEM(path_list, i, tuple);
     }
     return path_list;
+}
+
+// #659: Entity.find_path, from this entity's cell, on the nav grid's step costs (#636).
+// No collide=: Entity3D has no labels.
+PyObject* Entity3D::py_find_path(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    if (refuseChild(self, "find_path()")) return NULL;
+    static const char* kwlist[] = {"target", "diagonal_cost", NULL};
+    PyObject* target_obj = NULL;
+    float diagonal_cost = 1.41f;
+
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|f", const_cast<char**>(kwlist),
+                                     &target_obj, &diagonal_cost)) {
+        return NULL;
+    }
+
+    auto vp = self->data->getViewport();
+    if (!vp) {
+        PyErr_SetString(PyExc_ValueError,
+            "Entity must be associated with a grid to compute paths");
+        return NULL;
+    }
+
+    int target_x, target_z;
+    if (!extractNavCell(vp.get(), target_obj, &target_x, &target_z, "target")) {
+        return NULL;
+    }
+
+    const int start_x = self->data->grid_x_;
+    const int start_z = self->data->grid_z_;
+    if (!vp->isValidCell(start_x, start_z) || !vp->isValidCell(target_x, target_z)) {
+        PyErr_SetString(PyExc_ValueError, "Position out of grid bounds");
+        return NULL;
+    }
+
+    TCOD_heuristic_func_t heuristic_func = nullptr;
+    if (!UIGridPathfinding::ParsePathOptions(diagonal_cost, nullptr, 1.0f, &heuristic_func)) {
+        return NULL;
+    }
+    return UIGridPathfinding::ComputeAStarPath(vp->newCostPath(diagonal_cost),
+                                               start_x, start_z, target_x, target_z,
+                                               heuristic_func, 1.0f);
 }
 
 PyObject* Entity3D::py_teleport(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
@@ -1510,8 +1554,20 @@ PyObject* Entity3D::py_follow_path(PyEntity3DObject* self, PyObject* args, PyObj
         return NULL;
     }
 
+    // #659: an AStarPath (find_path) is followed from its next step, as 2D's
+    // set_behavior(pathfinder=) takes one; the AStarPath itself is not consumed.
+    if (PyObject_TypeCheck(path_list, &mcrfpydef::PyAStarPathType)) {
+        auto* apath = (PyAStarPathObject*)path_list;
+        std::vector<std::pair<int, int>> steps;
+        for (size_t i = apath->current_index; i < apath->path.size(); ++i) {
+            steps.emplace_back(apath->path[i].x, apath->path[i].y);
+        }
+        self->data->followPath(steps, append != 0);
+        Py_RETURN_NONE;
+    }
+
     if (!PyList_Check(path_list)) {
-        PyErr_SetString(PyExc_TypeError, "follow_path() requires a list of (x, z) tuples");
+        PyErr_SetString(PyExc_TypeError, "follow_path() requires a list of (x, z) tuples or an AStarPath");
         return NULL;
     }
 
@@ -1571,10 +1627,26 @@ PyObject* Entity3D::get_is_moving(PyEntity3DObject* self, void* closure)
 
 PyMethodDef Entity3D::methods[] = {
     {"path_to", (PyCFunction)Entity3D::py_path_to, METH_VARARGS | METH_KEYWORDS,
-     "path_to(x: int, z: int) -> list[tuple[int, int]] or path_to(*, pos: tuple[int, int]) -> list[tuple[int, int]]\n\n"
-     "Compute A* path to target position.\n"
-     "Returns list of (x, z) tuples, or empty list if no path exists.\n"
-     "Raises ValueError if no target is given or a coordinate is negative; RuntimeError on a child."},
+     MCRF_METHOD(Entity3D, path_to,
+         MCRF_SIG("(x: int, z: int)", "list"),
+         MCRF_DESC("Find a path to the target position using A* pathfinding."),
+         MCRF_ARGS_START
+         MCRF_ARG("x", "Target X coordinate (also accepts a tuple/Vector as first positional arg)")
+         MCRF_ARG("z", "Target Z coordinate (omit when passing a tuple or Vector)")
+         MCRF_RETURNS("List of (x, z) tuples representing the path from current position to target")
+         MCRF_RAISES("ValueError", "If entity has no grid or target is out of bounds")
+         MCRF_NOTE("Each step costs the entered cell's VoxelPoint.cost. RuntimeError on a child entity.")
+     )},
+    {"find_path", (PyCFunction)Entity3D::py_find_path, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, find_path,
+         MCRF_SIG("(target, diagonal_cost: float = 1.41)", "AStarPath | None"),
+         MCRF_DESC("Find a path from this entity to the target position."),
+         MCRF_ARGS_START
+         MCRF_ARG("target", "Target as Vector, Entity3D, or (x, z) tuple")
+         MCRF_ARG("diagonal_cost", "Cost of diagonal movement (default 1.41)")
+         MCRF_RETURNS("AStarPath object, or None if no path exists")
+         MCRF_NOTE("Entity.find_path's collide= is absent: it names an entity label, and Entity3D has none. RuntimeError on a child entity.")
+     )},
     {"teleport", (PyCFunction)Entity3D::py_teleport, METH_VARARGS | METH_KEYWORDS,
      "teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None\n\n"
      "Instantly move to target position without animation.\n"
@@ -1601,11 +1673,11 @@ PyMethodDef Entity3D::methods[] = {
      "    conflict_mode: 'replace', 'queue', or 'error'"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
-         MCRF_SIG("(path: list[tuple[int, int]], /, *, append: bool = False)", "None"),
+         MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),
          MCRF_DESC("Walk the cells of path one after another, move_speed seconds per cell. "
                    "The path replaces any steps still queued; the step in progress finishes first."),
          MCRF_ARGS_START
-         MCRF_ARG("path", "List of (x, z) cells, as returned by path_to()")
+         MCRF_ARG("path", "List of (x, z) cells (as returned by path_to()), or an AStarPath (find_path()), followed from its next step without consuming it")
          MCRF_ARG("append", "Queue the path behind the steps already queued instead of replacing them")
          MCRF_RAISES("RuntimeError", "On a child entity")
      )},

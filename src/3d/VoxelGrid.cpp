@@ -385,6 +385,21 @@ void VoxelGrid::pasteRegion(const VoxelRegion& region, int x, int y, int z, bool
 // Navigation Projection - Milestone 12
 // =============================================================================
 
+int VoxelGrid::columnFloor(int x, int z) const {
+    // Scan from top to bottom, find first solid with air above (floor)
+    for (int y = height_ - 1; y >= 0; y--) {
+        uint8_t mat = get(x, y, z);
+        if (mat != 0) {
+            // Found solid - check if it's a floor (air above) or ceiling
+            bool hasAirAbove = (y == height_ - 1) || (get(x, y + 1, z) == 0);
+            if (hasAirAbove) {
+                return y;
+            }
+        }
+    }
+    return -1;
+}
+
 VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
     NavInfo info;
     info.height = 0.0f;
@@ -397,19 +412,7 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
         return info;
     }
 
-    // Scan from top to bottom, find first solid with air above (floor)
-    int floorY = -1;
-    for (int y = height_ - 1; y >= 0; y--) {
-        uint8_t mat = get(x, y, z);
-        if (mat != 0) {
-            // Found solid - check if it's a floor (air above) or ceiling
-            bool hasAirAbove = (y == height_ - 1) || (get(x, y + 1, z) == 0);
-            if (hasAirAbove) {
-                floorY = y;
-                break;
-            }
-        }
-    }
+    const int floorY = columnFloor(x, z);
 
     if (floorY >= 0) {
         // Found a floor
@@ -434,13 +437,27 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
         info.pathCost = getMaterial(floorMat).pathCost;
     }
 
-    // Check transparency: any non-transparent solid in column blocks FOV
-    for (int y = 0; y < height_; y++) {
-        uint8_t mat = get(x, y, z);
-        if (mat != 0 && !getMaterial(mat).transparent) {
-            info.transparent = false;
-            break;
+    // #637: the column blocks sight only if an opaque voxel sits at eye level -- the top of
+    // a standing entity's headroom, `headroom` voxels above the lowest floor among this
+    // column and its 8 neighbours. Not the floor itself (every floor used to make its
+    // column opaque, so FOV in a room reached only the origin's neighbours), not a knee-high
+    // step, not a ceiling; but a pillar or wall rising from the floor beside it does block.
+    // With no floor around, eye level is counted from below the grid (y = headroom - 1).
+    // Eye level above the grid is read at its top layer, as walkability counts the grid top
+    // as having no headroom: a column solid to the top is a wall.
+    int ref = floorY;
+    for (int dz = -1; dz <= 1; dz++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            const int nx = x + dx, nz = z + dz;
+            if ((dx == 0 && dz == 0) || nx < 0 || nx >= width_ || nz < 0 || nz >= depth_) continue;
+            const int f = columnFloor(nx, nz);
+            if (f >= 0 && (ref < 0 || f < ref)) ref = f;
         }
+    }
+    const int eyeY = std::min(ref + std::max(headroom, 1), height_ - 1);
+    if (eyeY >= 0) {
+        const uint8_t mat = get(x, eyeY, z);
+        info.transparent = (mat == 0) || getMaterial(mat).transparent;
     }
 
     return info;

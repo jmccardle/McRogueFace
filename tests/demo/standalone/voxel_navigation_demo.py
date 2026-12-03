@@ -112,12 +112,14 @@ def create_demo_scene():
     info3.fill_color = mcrfpy.Color(100, 255, 100)
 
     # Find path example
-    path = viewport.find_path((1, 1), (13, 13))
+    astar = viewport.find_path((1, 1), (13, 13))  # AStarPath, or None
+    path = [(int(v.x), int(v.y)) for v in astar] if astar else []
     info4 = mcrfpy.Caption(text=f"Path length: {len(path)}", pos=(10, 135))
     info4.fill_color = mcrfpy.Color(255, 200, 100)
 
     # FOV example
-    fov = viewport.compute_fov((8, 8), 10)
+    viewport.compute_fov((8, 8), 10)
+    fov = [(x, z) for z in range(16) for x in range(16) if viewport.is_in_fov(x, z)]
     info5 = mcrfpy.Caption(text=f"FOV cells: {len(fov)}", pos=(10, 155))
     info5.fill_color = mcrfpy.Color(200, 150, 255)
 
@@ -192,7 +194,8 @@ def create_demo_scene():
             ox = (ox + 3) % 14 + 1
             oz = (oz + 5) % 14 + 1
             demo_fov_origin = (ox, oz)
-            fov = demo_viewport.compute_fov((ox, oz), 8)
+            demo_viewport.compute_fov((ox, oz), 8)
+            fov = [(x, z) for z in range(16) for x in range(16) if demo_viewport.is_in_fov(x, z)]
             info5.text = f"FOV from ({ox},{oz}): {len(fov)}"
         elif key == mcrfpy.Key.P:
             # Show path info

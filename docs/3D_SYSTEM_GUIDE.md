@@ -156,10 +156,12 @@ Terrain is a mesh only. Walking on it is the **navigation grid**: `apply_heightm
 y_scale)` sizes the grid to the map (one cell per sample) and sets each cell's `height` to
 `value * y_scale`. `set_slope_cost(max_slope, cost_multiplier)` then marks a cell not
 walkable when its height differs from one of its four neighbours by more than `max_slope`
-world units, and `apply_threshold(hm, min_height, max_height, walkable)` sets `walkable` on
+world units, and otherwise sets its `cost` to `1 + difference * cost_multiplier` (pathfinding
+prefers flat ground), and `apply_threshold(hm, min_height, max_height, walkable)` sets `walkable` on
 the cells whose raw map value (0 to 1, before `y_scale`) is in a range (water, pits).
 `vp.at(x, z)` returns a cell (`VoxelPoint`: `walkable`, `transparent`, `height`, `cost`), which
-you can also edit.
+you can also edit. `cost` is what stepping onto the cell costs a path (1.0 normal, 0
+impassable).
 
 <!-- snippet: 522_3d_terrain region=walkable -->
 ```python
@@ -396,8 +398,11 @@ the voxel itself is still drawn opaque.
 
 `project_voxel_to_nav(grid, headroom)` derives the navigation grid from voxels: for each
 column, the top solid voxel with air above it is the floor (`height` = its top), walkable
-when at least `headroom` voxels of air are above it. A column with any opaque voxel, the floor
-included, is marked not `transparent`; section 15 says what that does to field of view.
+when at least `headroom` voxels of air are above it, and its `cost` is the floor material's
+`path_cost` (0: impassable). A column is marked not `transparent` only if an opaque voxel sits
+at eye level: `headroom` voxels above the lowest floor among it and its eight neighbours (or the
+grid's top layer, if that is lower). A floor, a knee-high step or a ceiling lets sight through;
+a wall or pillar rising from the floor does not.
 `project_all_voxels_to_nav(headroom)` does every voxel layer in `z_index` order.
 
 <!-- snippet: 525_3d_voxels region=nav -->
@@ -510,8 +515,14 @@ cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
   follows it smoothly, and `is_moving` is True until the last step ends. `clear_path()` drops
   the queued steps; the current one finishes.
 - Assigning `pos` queues one move straight to that cell (in a line, not around walls).
-- `path_to(x, z)` is an A* path around cells that are not walkable (diagonal steps
-  allowed); `vp.find_path(start, end)` is the same between any two cells.
+- `path_to(x, z)` is the cheapest A* path (a list of cells) around cells that are not
+  walkable, each step costing the cell's `cost` (diagonal steps allowed). `follow_path` also
+  takes the `AStarPath` that `entity.find_path(target)` returns.
+- The navigation queries are the 2D `Grid`'s, with a cell `(x, z)` read as `(x, y)`:
+  `vp.find_path(start, end, diagonal_cost=1.41, heuristic=None, weight=1.0)` returns an
+  `AStarPath` (or None), `vp.get_dijkstra_map(root)` a `DijkstraMap`, both over the cells'
+  `cost`. There is no `collide=` (it names an entity label; `Entity3D` has none), and a
+  Dijkstra map is not cached.
 - `place_blocking(grid_pos, footprint)` marks a rectangle of cells blocked (walls, props).
 
 <!-- snippet: 527_3d_entities region=grid -->
@@ -597,8 +608,9 @@ vp.on_click = on_click
 ```
 <!-- /snippet -->
 
-**Field of view.** `vp.compute_fov((x, z), radius)` returns the visible cells and remembers
-them for `vp.is_in_fov(x, z)`. Per entity, `entity.update_visibility()` computes from the
+**Field of view.** `vp.compute_fov((x, z), radius=0, light_walls=True, algorithm=FOV.BASIC)`
+computes it exactly as the 2D `Grid.compute_fov` does (radius 0 is unlimited) and returns None;
+`vp.is_in_fov(x, z)` reads it back. Per entity, `entity.update_visibility()` computes from the
 entity's cell, and `entity.at(x, z)` returns `{"visible": ..., "discovered": ...}` for that
 entity (discovered = ever seen).
 
@@ -838,11 +850,10 @@ not surprised.
 - **Entities are culled by a sphere of radius `2 * scale_x` around their position,** not by
   their model's size: a model much larger than that, or a long `scale_z`, can disappear while
   part of it is on screen.
-- **Pathfinding ignores `cost`:** `VoxelPoint.cost`, `set_slope_cost`'s `cost_multiplier` and
-  a material's `path_cost` are stored but A* uses only `walkable`.
-- **Field of view over voxels:** `project_voxel_to_nav` marks every column with an opaque
-  voxel as not transparent, the floor included, so field of view inside a voxel room stops at
-  the neighbouring cells. Set `vp.at(x, z).transparent` yourself after projecting.
+- **A cost below 1 can give a longer path than the cheapest:** A*'s distance estimate assumes
+  every step costs at least 1.
+- **`project_voxel_to_nav` takes a column's topmost floor:** a room with a ceiling projects the
+  ceiling as its floor.
 - **`apply_threshold` does nothing** when the heightmap's size differs from the grid's; it
   does not raise.
 - **`screen_to_world` returns None for a hit whose x, y and z are all negative,** and it only
@@ -868,8 +879,8 @@ not surprised.
 
 | Class | Main members |
 |---|---|
-| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |

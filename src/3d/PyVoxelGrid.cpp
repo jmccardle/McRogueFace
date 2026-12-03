@@ -1275,7 +1275,10 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    dict with keys:\n"
      "        height (float): World Y of floor surface\n"
      "        walkable (bool): True if floor found with adequate headroom\n"
-     "        transparent (bool): True if no opaque voxels in column\n"
+     "        transparent (bool): False only if an opaque voxel sits at eye level:\n"
+     "            headroom voxels above the lowest floor among this column and its\n"
+     "            8 neighbours, or the grid's top layer if that is lower (a floor, a\n"
+     "            knee-high step or a ceiling does not block)\n"
      "        path_cost (float): Floor material's path cost"},
     {"save", (PyCFunction)PyVoxelGrid::save, METH_VARARGS,
      "save(path: str, /) -> bool\n\n"
