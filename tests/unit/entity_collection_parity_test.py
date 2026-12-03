@@ -220,11 +220,10 @@ def t_slice_del(k):
     del c[0]
     check(names(c) == ["e5"], f"{k.label}: del int")
     k.raises(IndexError, "delitem oob", lambda: c.__delitem__(5))
-    if k.label.startswith("3D"):
-        # skipped for 2D: `del grid.entities[3:1]` (start > stop) segfaults in UIEntityCollection (found by #658)
-        c2, _ = filled(k, 4)
-        del c2[3:1]
-        check(len(c2) == 4, f"{k.label}: del of an empty reversed slice removes nothing")
+    # #667: this segfaulted on the 2D collection (reversed range passed to erase)
+    c2, _ = filled(k, 4)
+    del c2[3:1]
+    check(len(c2) == 4, f"{k.label}: del of an empty reversed slice removes nothing")
     del c[:]
     check(len(c) == 0, f"{k.label}: del [:]")
     check(es[0] not in c, f"{k.label}: removed not contained")

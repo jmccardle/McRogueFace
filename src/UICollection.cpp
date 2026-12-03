@@ -477,7 +477,9 @@ int UICollection::ass_subscript(PyUICollectionObject* self, PyObject* key, PyObj
                 // parent that no longer contains it
                 for (auto& d : removed) unlink_child(d);
             } else {
-                // Contiguous slice - can delete in one go
+                // Contiguous slice - can delete in one go. An empty slice written backwards
+                // (del c[3:1]) keeps start > stop: a reversed range to erase is UB (#667)
+                if (stop < start) stop = start;
                 std::vector<std::shared_ptr<UIDrawable>> removed(self->data->begin() + start,
                                                                   self->data->begin() + stop);
                 self->data->erase(self->data->begin() + start, self->data->begin() + stop);

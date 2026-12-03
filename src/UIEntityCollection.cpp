@@ -360,7 +360,9 @@ int UIEntityCollection::ass_subscript(PyUIEntityCollectionObject* self, PyObject
             // link (an identity-pin release: a subclass __del__ is user code) only afterwards
             std::vector<std::shared_ptr<UIEntity>> removed;
             if (step == 1) {
-                // Contiguous slice deletion
+                // Contiguous slice deletion. An empty slice written backwards (del c[3:1])
+                // keeps start > stop after AdjustIndices: erase(start, stop) on that is UB.
+                if (stop < start) stop = start;
                 auto start_it = self->data->begin();
                 std::advance(start_it, start);
                 auto stop_it = self->data->begin();
