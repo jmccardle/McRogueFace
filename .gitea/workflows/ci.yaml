@@ -187,7 +187,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: junit-web
           path: junit/
@@ -195,7 +195,7 @@ jobs:
 
       # The web build the image is made from (the publish job, once every job has passed).
       - name: Upload the playground build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: playground-web
           path: |
@@ -220,7 +220,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: junit-lint
           path: junit/
@@ -330,7 +330,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: junit-build-and-test
           path: junit/
@@ -446,7 +446,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: junit-debug-test
           path: junit/
@@ -666,19 +666,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # One directory per uploading job: junit/junit-<job>/*.xml
-      - name: Download test results
-        uses: actions/download-artifact@v4
+      # Forgejo's artifact server speaks the v3 protocol only (v4 fails with
+      # GHESNotSupportedError). With no name, v3 downloads every artifact of the run into
+      # artifacts/<artifact name>/: junit-<job>/*.xml and playground-web/.
+      - name: Download the run's artifacts
+        uses: actions/download-artifact@v3
         with:
-          pattern: junit-*
-          path: junit
+          path: artifacts
 
       - name: Per-job reports and summary.json
         shell: bash
         run: |
           mkdir -p results
           for job in web lint build-and-test debug-test; do
-            files=$(ls junit/junit-$job/*.xml 2>/dev/null || true)
+            files=$(ls artifacts/junit-$job/*.xml 2>/dev/null || true)
             [ -n "$files" ] && python3 tools/ci_junit_merge.py "results/$job.xml" $files
           done
           python3 - <<'PY'
@@ -707,13 +708,6 @@ jobs:
             echo "::notice::a gate failed: no image is pushed for $GITHUB_SHA"
           fi
 
-      - name: Download the playground build
-        if: steps.gates.outputs.ok == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: playground-web
-          path: build-playground
-
       - name: crane present in the runner image?
         if: steps.gates.outputs.ok == 'true'
         run: crane version
@@ -723,7 +717,7 @@ jobs:
         shell: bash
         run: |
           [ -n "$REGISTRY_TOKEN" ] || { echo "::error::repo secret REGISTRY_TOKEN is not set"; exit 1; }
-          tools/ci_image.sh build build-playground "$GITHUB_SHA"
+          tools/ci_image.sh build artifacts/playground-web "$GITHUB_SHA"
 
       # Generic package mcrogueface-ci, version <full sha>, one file per job. summary.json goes
       # LAST, so a reader that sees it sees every report. A re-run replaces files (DELETE first:
