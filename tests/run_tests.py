@@ -166,6 +166,7 @@ SLOW_TESTS = {
     # Two windowed children, each with a 30 s window-search/hang detector that must be able
     # to fire before this timeout does (it is scaled by the same multiplier).
     "regression/issue_601_real_pointer_mapping_test.py": 70,
+    "regression/issue_601_shader_mouse_uniform_test.py": 30,   # 4.4 s alone; times out at 10 s under -j
     "integration/mcrf_project_test.py": 40,
     # Near the 10 s limit with the machine to themselves (procgen_interactive 11 s,
     # uicaption_visual 8.5 s on arecibo), so any contention timed them out (CI 1997/1998).
