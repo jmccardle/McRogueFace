@@ -1059,12 +1059,15 @@ submodule automation
   meth to_world :: to_world(point: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[float, float, float]
   meth update_visibility :: update_visibility() -> None
 [EntityCollection3D]
-  meth append :: append(entity: Entity3D, /) -> None
-  meth clear :: clear() -> None
-  meth extend :: extend(iterable: Iterable[Entity3D], /) -> None
-  meth find :: find(name: str) -> Entity3D | None
+  meth append :: append(entity: Entity3D)
+  meth clear :: clear()
+  meth count :: count(entity: Entity3D) -> int
+  meth extend :: extend(iterable)
+  meth find :: find(name: str) -> Entity3D | list[Entity3D] | None
+  meth index :: index(entity: Entity3D) -> int
+  meth insert :: insert(index: int, entity: Entity3D)
   meth pop :: pop(index: int = -1) -> Entity3D
-  meth remove :: remove(entity: Entity3D, /) -> None
+  meth remove :: remove(entity: Entity3D)
 [EntityCollection3DIter]
 [LdtkProject]
   prop enums: Any (ro)
