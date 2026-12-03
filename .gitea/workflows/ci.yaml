@@ -36,7 +36,8 @@ env:
   EMSDK_VERSION: "5.0.0"
   # The playground image (publish job) is built with the runner image's crane (no docker daemon).
   FORGE_URL: "https://forge.goblincorps.com"
-  FORGE_OWNER: "john"
+  # ffwf-iac, not john: the platform bot can read this private org's packages, not the user's.
+  FORGE_OWNER: "ffwf-iac"
   WEB_APT_PACKAGES: >-
     build-essential cmake git python3 python3-venv pkg-config
     autoconf automake libtool curl xz-utils ca-certificates zstd ccache
@@ -649,10 +650,11 @@ jobs:
 
   # After every gating job has finished (pass or fail): publish that commit's results to the
   # forge's package store, then -- only if all of them passed -- push the playground image.
-  # Pushes only: a pull request's sha is a merge commit nobody deploys. The platform
-  # (ffwf-iac/mcrogueface) follows the image tags and imports these results by the image's
-  # org.opencontainers.image.revision label, so nothing runs twice.
-  # Needs the repo secret REGISTRY_TOKEN (package write; a personal token, not a bot's).
+  # Order matters: the platform follows the moving tag :<branch-slug> and imports results by
+  # the image's org.opencontainers.image.revision label, so
+  #   1. :<sha> is pushed (nothing follows it), 2. the results are uploaded, 3. :<slug> moves.
+  # Pushes only: a pull request's sha is a merge commit nobody deploys.
+  # Needs the repo secret REGISTRY_TOKEN (package write in the ffwf-iac org; John's token).
   publish:
     runs-on: ffwf-k8s
     needs: [web, lint, build-and-test, debug-test]
@@ -664,16 +666,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # One directory per uploading job: junit/junit-<job>/*.xml
       - name: Download test results
         uses: actions/download-artifact@v4
         with:
           pattern: junit-*
           path: junit
-          merge-multiple: true
 
-      - name: Summary
+      - name: Per-job reports and summary.json
         shell: bash
         run: |
+          mkdir -p results
+          for job in web lint build-and-test debug-test; do
+            files=$(ls junit/junit-$job/*.xml 2>/dev/null || true)
+            [ -n "$files" ] && python3 tools/ci_junit_merge.py "results/$job.xml" $files
+          done
           python3 - <<'PY'
           import json, os
           needs = json.loads(os.environ["NEEDS"])
@@ -681,32 +688,14 @@ jobs:
               "commit": os.environ["GITHUB_SHA"],
               "branch": os.environ["GITHUB_REF_NAME"],
               "run_url": f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
-              "jobs": {name: {"result": job["result"], "exit_code": 0 if job["result"] == "success" else 1}
-                       for name, job in needs.items()},
+              # exit code per job: 0 = success
+              "jobs": {name: 0 if job["result"] == "success" else 1 for name, job in needs.items()},
           }
-          summary["passed"] = all(j["result"] == "success" for j in summary["jobs"].values())
-          os.makedirs("junit", exist_ok=True)
-          json.dump(summary, open("junit/summary.json", "w"), indent=2)
+          json.dump(summary, open("results/summary.json", "w"), indent=2)
           print(json.dumps(summary, indent=2))
           PY
         env:
           NEEDS: ${{ toJSON(needs) }}
-
-      # Generic package mcrogueface-ci, version <sha>, one file per report. summary.json goes
-      # LAST, so a reader that sees it sees every report. A re-run replaces files (DELETE first:
-      # the registry answers 409 to an existing one).
-      - name: Publish test results (generic package mcrogueface-ci/<sha>)
-        if: env.REGISTRY_TOKEN != ''
-        shell: bash
-        run: |
-          base="$FORGE_URL/api/packages/$FORGE_OWNER/generic/mcrogueface-ci/$GITHUB_SHA"
-          put() {
-            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$(basename "$1")" -o /dev/null || true
-            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X PUT --data-binary "@$1" "$base/$(basename "$1")" -o /dev/null
-            echo "published $(basename "$1")"
-          }
-          for f in junit/*.xml; do [ -e "$f" ] && put "$f"; done
-          put junit/summary.json
 
       - name: All gates passed?
         id: gates
@@ -729,13 +718,36 @@ jobs:
         if: steps.gates.outputs.ok == 'true'
         run: crane version
 
-      # <sha> and <branch-slug>: lowercase, runs of anything but [a-z0-9] become "-", at most
-      # 63 characters, so the tag is also a valid DNS label for a per-branch hostname.
-      - name: Build and push the playground image
+      - name: Push the playground image (:<sha>)
         if: steps.gates.outputs.ok == 'true'
         shell: bash
         run: |
           [ -n "$REGISTRY_TOKEN" ] || { echo "::error::repo secret REGISTRY_TOKEN is not set"; exit 1; }
+          tools/ci_image.sh build build-playground "$GITHUB_SHA"
+
+      # Generic package mcrogueface-ci, version <full sha>, one file per job. summary.json goes
+      # LAST, so a reader that sees it sees every report. A re-run replaces files (DELETE first:
+      # the registry answers 409 to an existing one).
+      - name: Publish test results (generic package mcrogueface-ci/<sha>)
+        if: env.REGISTRY_TOKEN != ''
+        shell: bash
+        run: |
+          base="$FORGE_URL/api/packages/$FORGE_OWNER/generic/mcrogueface-ci/$GITHUB_SHA"
+          put() {
+            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X DELETE "$base/$(basename "$1")" -o /dev/null || true
+            curl -fsS -u "$REGISTRY_USER:$REGISTRY_TOKEN" -X PUT --data-binary "@$1" "$base/$(basename "$1")" -o /dev/null
+            echo "published $(basename "$1")"
+          }
+          for f in results/*.xml; do [ -e "$f" ] && put "$f"; done
+          put results/summary.json
+
+      # <branch-slug>: lowercase, runs of anything but [a-z0-9] become "-", ends stripped, at
+      # most 63 characters, a trailing "-" stripped again; "x" if nothing is left. Same rule
+      # as the platform's, so the branch name maps to the same host everywhere.
+      - name: Move the branch tag (:<branch-slug>)
+        if: steps.gates.outputs.ok == 'true'
+        shell: bash
+        run: |
           slug=$(printf '%s' "$GITHUB_REF_NAME" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-63 | sed -E 's/-+$//')
-          slug=${slug:-x}   # a branch name with no [a-z0-9] at all: the platform's rule says "x" too
-          tools/ci_image.sh build-playground "$GITHUB_SHA" "$slug"
+          slug=${slug:-x}
+          tools/ci_image.sh tag "$GITHUB_SHA" "$slug"
