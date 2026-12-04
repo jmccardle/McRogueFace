@@ -5,6 +5,16 @@ on:
     branches: ["**"]
   pull_request:
     branches: [master]
+  # Manual sanitizer runs (Actions -> CI -> "Run workflow", or the dispatch API): only the
+  # chosen sanitizer jobs run, on the chosen branch; none of the push jobs, no publish.
+  # Never automatic: TSan takes hours (John, 2026-12-04).
+  workflow_dispatch:
+    inputs:
+      sanitizer:
+        description: "Sanitizer suite(s) to run"
+        type: choice
+        options: [asan, tsan, valgrind, all]
+        default: asan
 
 # Every job starts from a plain checkout: `make deps` shallow-inits the
 # submodules it needs and builds SFML, libtcod and CPython into __lib/ and libghostty-vt
@@ -52,6 +62,7 @@ jobs:
   # 2026-11-18, when a run took about 7 min; about 2.5 min warm since ccache and the runner image).
   web:
     runs-on: ffwf-k8s
+    if: github.event_name != 'workflow_dispatch'
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -209,6 +220,7 @@ jobs:
   # Source-only gates: no dependency build, runs in seconds.
   lint:
     runs-on: ffwf-k8s
+    if: github.event_name != 'workflow_dispatch'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -230,6 +242,7 @@ jobs:
 
   build-and-test:
     runs-on: ffwf-k8s
+    if: github.event_name != 'workflow_dispatch'
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -348,6 +361,7 @@ jobs:
 
   debug-test:
     runs-on: ffwf-k8s
+    if: github.event_name != 'workflow_dispatch'
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -459,7 +473,7 @@ jobs:
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'asan' || github.event.inputs.sanitizer == 'all'))
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -560,7 +574,7 @@ jobs:
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'valgrind' || github.event.inputs.sanitizer == 'all'))
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -649,6 +663,100 @@ jobs:
       - name: Test (Valgrind memcheck)
         run: make valgrind-test TEST_JOBS=8
         timeout-minutes: 30
+
+  # ThreadSanitizer, with free-threaded pydebug CPython (3.Xtd) and an instrumented libtcod in
+  # __lib_tsan/. Manual only (workflow_dispatch): the suite runs 100-200x slower than Release,
+  # about 2 h on a desktop. Known non-race failures (2026-11-18: render/screenshot timeouts,
+  # build-variant size asserts, venv tests) make this job red; read it for
+  # "WARNING: ThreadSanitizer" reports with frames in src/, which are real bugs.
+  tsan-test:
+    runs-on: ffwf-k8s
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'tsan' || github.event.inputs.sanitizer == 'all')
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          pkgs="$APT_PACKAGES"
+          dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
+
+      - name: Dependency cache key
+        id: deps-key
+        run: |
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh tools/build_debug_libs.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore built dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            __lib
+            __lib_static
+            __lib_tsan
+          key: deps-tsan-${{ steps.deps-key.outputs.key }}
+
+      - name: Restore Zig cache
+        id: zig-cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-deps/dl
+            build-deps/zig-global-cache
+            build-deps/zig-pkg
+          key: zig-${{ steps.deps-key.outputs.zig }}
+
+      - name: Build dependencies (+ free-threaded pydebug CPython, TSan libtcod)
+        run: |
+          make deps
+          ls __lib_tsan/libpython3.*td.so.1.0 >/dev/null 2>&1 || make python-tsan
+          [ -f __lib_tsan/libtcod.so ] || tools/build_debug_libs.sh --tsan
+
+      - name: Save built dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            __lib
+            __lib_static
+            __lib_tsan
+          key: deps-tsan-${{ steps.deps-key.outputs.key }}
+
+      - name: ccache base directory
+        run: echo "CCACHE_BASEDIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-tsan-${{ github.run_id }}
+          restore-keys: ccache-tsan-
+
+      - name: Build (TSan)
+        run: make tsan
+
+      - name: Save ccache
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-tsan-${{ github.run_id }}
+
+      # Fails in seconds, not hours, if the runner's kernel and TSan disagree (for example
+      # "FATAL: ThreadSanitizer: unexpected memory mapping" with high vm.mmap_rnd_bits).
+      - name: TSan smoke run
+        run: LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless -c "import mcrfpy, sys; print('tsan ok', sys.version); sys.exit(0)"
+
+      - name: Generate API stubs
+        run: LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless --exec tools/generate_stubs_v2.py
+
+      - name: Test (TSan)
+        run: make tsan-test TEST_JOBS=8
 
   # After every gating job has finished (pass or fail): publish that commit's results to the
   # forge's package store, then -- only if all of them passed -- push the playground image.
