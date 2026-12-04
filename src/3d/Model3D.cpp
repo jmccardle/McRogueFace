@@ -1821,7 +1821,8 @@ bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& w
     }
     for (Py_ssize_t i = 0; i < n; ++i) {
         PyObject* item = PyList_GET_ITEM(items.get(), i);
-        if (!PyFloat_Check(item) && !PyLong_Check(item)) {
+        // Anything real-valued (float, int, numpy scalars: __float__ / __index__), as to_float.
+        if (!PyNumber_Check(item) && !PyIndex_Check(item)) {
             PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what.c_str(),
                          Py_TYPE(item)->tp_name);
             return false;
@@ -1925,16 +1926,19 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
             for (Py_ssize_t c = 0; c < nc; ++c) {
                 PyObject* item = PyList_GET_ITEM(corners.get(), c);
                 std::string cw = what + "[" + std::to_string(c) + "]";
-                if (!PyLong_Check(item)) {
+                // An int or anything with __index__ (numpy integers); a float is refused.
+                if (!PyIndex_Check(item)) {
                     PyErr_Format(PyExc_TypeError, "%s must be an int, not %s", cw.c_str(),
                                  Py_TYPE(item)->tp_name);
                     return NULL;
                 }
+                mcrf::PyRef index(PyNumber_Index(item));
+                if (!index) { prefix_error(cw); return NULL; }
                 int overflow = 0;
-                long long v = PyLong_AsLongLongAndOverflow(item, &overflow);
+                long long v = PyLong_AsLongLongAndOverflow(index.get(), &overflow);
                 if (overflow) {
                     PyErr_Format(PyExc_IndexError, "%s = %S is out of range for %zd vertices",
-                                 cw.c_str(), item, (Py_ssize_t)in.vertices.size());
+                                 cw.c_str(), index.get(), (Py_ssize_t)in.vertices.size());
                     return NULL;
                 }
                 if (v == -1 && PyErr_Occurred()) return NULL;
@@ -2223,8 +2227,8 @@ PyMethodDef Model3D::methods[] = {
                    "so a face seen from behind is invisible: add it again reversed for a two-sided card. "
                    "Every face gets its own vertices (vertex_count is the total number of face corners).")
          MCRF_ARGS_START
-         MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers")
-         MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices")
+         MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers: anything with __float__ or __index__ (int, float, bool, numpy scalars)")
+         MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices: ints or anything with __index__ (numpy integers; a float is a TypeError)")
          MCRF_ARG("face_colors", "one colour for every face, or one per face. Not with vertex_colors. Default white")
          MCRF_ARG("vertex_colors", "one colour per vertex, interpolated across faces. Not with face_colors")
          MCRF_ARG("uvs", "per face, one (u, v) per corner, 0..1 across the whole texture with (0, 0) its "
