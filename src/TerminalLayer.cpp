@@ -3312,6 +3312,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("allow_unsafe", "Send text that could run commands (see Raises)")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
          MCRF_RAISES("ValueError", "The text could run commands (a line break while bracketed paste is off, or a bracketed-paste end sequence) and allow_unsafe is False; nothing is sent")
+         MCRF_NOTE("To paste the clipboard (#592): term.paste(mcrfpy.clipboard.get()), for example from a Ctrl+Shift+V handler in on_key.")
      )},
     {"focus", (PyCFunction)TL_focus, METH_O,
      MCRF_METHOD(TerminalLayer, focus,
@@ -3320,6 +3321,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("gained", "True when the terminal gained focus")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")
+         MCRF_NOTE("To follow the window's focus (#591): window.on_focus = lambda: term.focus(True) and window.on_unfocus = lambda: term.focus(False).")
      )},
     {"move", (PyCFunction)TL_move, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, move,
@@ -3472,7 +3474,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
      MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
     {"on_select", TL_get_on_select, TL_set_on_select,
-     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the motion or press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
+     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the motion or press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy each selection to the clipboard, set on_select = mcrfpy.clipboard.set (#592). Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px); if the engine font cannot be loaded, that raises RuntimeError with the OSError naming the font path as its cause."), NULL},
     {"title", TL_get_title, NULL,
@@ -3590,8 +3592,8 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"
         "Cleared by: a press of any mouse button (the wheel excepted), input typed to the program (a key\n"
         "press or repeat that sends bytes, text(), paste()), clear_selection(), a full reset (RIS) and a\n"
-        "screen switch (alternate screen on or off; a drag in progress then selects nothing). The engine\n"
-        "does not write the system clipboard: copy the text in on_select.\n\n"
+        "screen switch (alternate screen on or off; a drag in progress then selects nothing). To copy\n"
+        "each selection to the clipboard: term.on_select = mcrfpy.clipboard.set (#592).\n\n"
         "Mouse wheel: nothing is bound to it; the program decides what it means, and mouse_tracking,\n"
         "alt_screen and alternate_scroll tell a handler which. In a wheel handler (up is True for SCROLL_UP):\n"
         "    if term.mouse_tracking: term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)\n"
