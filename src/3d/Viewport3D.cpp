@@ -992,7 +992,7 @@ void Viewport3D::clearVoxelNavRegion(std::shared_ptr<VoxelGrid> grid) {
     syncToTCOD();
 }
 
-void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom) {
+void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom, double reference) {
     if (!grid || navGrid_.empty()) return;
 
     // Get voxel grid offset in world space
@@ -1004,6 +1004,10 @@ void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom
     int navOffsetX = static_cast<int>(std::floor(offset.x / cellSize_));
     int navOffsetZ = static_cast<int>(std::floor(offset.z / cellSize_));
 
+    // The highest voxel layer that may be a floor (#670): its top, in world Y (the grid's
+    // offset included, as `cell.height` below), at or below the reference.
+    const int maxFloorY = grid->floorLimit(reference, offset.y);
+
     // Project each column of the voxel grid to the navigation grid
     for (int vz = 0; vz < grid->depth(); vz++) {
         for (int vx = 0; vx < grid->width(); vx++) {
@@ -1013,7 +1017,7 @@ void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom
             if (!isValidCell(navX, navZ)) continue;
 
             // Get projection info from voxel column
-            VoxelGrid::NavInfo navInfo = grid->projectColumn(vx, vz, headroom);
+            VoxelGrid::NavInfo navInfo = grid->projectColumn(vx, vz, headroom, maxFloorY);
 
             // Update nav cell
             VoxelPoint& cell = at(navX, navZ);
@@ -2565,12 +2569,13 @@ static PyObject* Viewport3D_voxel_layer_count(PyViewport3DObject* self, PyObject
 // =============================================================================
 
 static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"voxel_grid", "headroom", NULL};
+    static const char* kwlist[] = {"voxel_grid", "headroom", "reference", NULL};
     PyObject* voxel_grid_obj = nullptr;
     int headroom = 2;
+    PyObject* reference_obj = Py_None;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|i", const_cast<char**>(kwlist),
-                                      &voxel_grid_obj, &headroom)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|iO", const_cast<char**>(kwlist),
+                                      &voxel_grid_obj, &headroom, &reference_obj)) {
         return NULL;
     }
 
@@ -2593,7 +2598,21 @@ static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObj
         return NULL;
     }
 
-    self->data->projectVoxelToNav(vg->data, headroom);
+    // #670: world Y; each column's floor is its highest standing surface at or below it.
+    double reference = std::numeric_limits<double>::infinity();
+    if (reference_obj != Py_None) {
+        reference = PyFloat_AsDouble(reference_obj);
+        if (reference == -1.0 && PyErr_Occurred()) {
+            return NULL;
+        }
+        if (std::isnan(reference)) {
+            PyErr_SetString(PyExc_ValueError,
+                            "reference must be a height (a number, or None for no limit), not NaN");
+            return NULL;
+        }
+    }
+
+    self->data->projectVoxelToNav(vg->data, headroom, reference);
     Py_RETURN_NONE;
 }
 
@@ -2902,18 +2921,28 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel-to-Nav projection methods (Milestone 12)
     {"project_voxel_to_nav", (PyCFunction)mcrf::Viewport3D_project_voxel_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
+     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2, reference: float | None = None) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
-     "Scans each column of the voxel grid and updates corresponding\n"
-     "navigation cells with walkability, transparency, height, and cost\n"
-     "(the floor material's path_cost; 0 is impassable). A cell is opaque only\n"
-     "if an opaque voxel sits at eye level: headroom voxels above its own floor\n"
-     "when walkable, else above the lowest floor among it and its 8 neighbours\n"
+     "Each column of the voxel grid sets its navigation cell. The column's floor is\n"
+     "its highest standing voxel whose top is at or below reference: a solid voxel\n"
+     "with headroom air voxels above it, inside the grid (the grid's top counts as no\n"
+     "air). A roof, or an upper storey, above the reference is skipped, so the\n"
+     "reference picks the storey to project; None means no limit (the highest standing\n"
+     "surface, which is the roof of a room with open sky above it). A column with a\n"
+     "floor is walkable, its height is the floor's top and its cost the floor\n"
+     "material's path_cost (0 is impassable); a column without one is not walkable.\n"
+     "A cell is opaque only if an opaque voxel sits at eye level: headroom voxels\n"
+     "above its own floor when walkable, else above the lowest floor among its 8\n"
+     "neighbours, all taken at the same reference, so sight is judged per storey\n"
      "(see VoxelGrid.project_column).\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid to project\n"
      "    headroom: Required air voxels above floor for walkability, and the\n"
-     "        eye height for transparency (default: 2)"},
+     "        eye height for transparency (default: 2)\n"
+     "    reference: World Y (the grid's offset included, as cell heights are). A\n"
+     "        floor qualifies when its top is <= reference, so a cell's height, or an\n"
+     "        entity's foot height, passed back selects its storey. None (default):\n"
+     "        no limit. NaN raises ValueError."},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
      "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"
