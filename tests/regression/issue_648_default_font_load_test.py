@@ -107,8 +107,12 @@ with tempfile.TemporaryDirectory(prefix="mcrf_648_engine_", dir=os.getcwd()) as 
 # 3. Windowed, from an empty cwd: the engine's own font loads from next to the engine.
 WINDOWED = r'''
 import mcrfpy, sys
-mcrfpy.Scene("w").activate()
-mcrfpy.Timer("done", lambda t, r: (print("RAN", flush=True), sys.exit(0)), 50)
+from mcrfpy import automation
+def go(timer, runtime):
+    timer.stop()
+    automation.keyDown("f3"); automation.keyUp("f3")   # the profiler overlay uses the font
+    mcrfpy.Timer("done", lambda t, r: (print("RAN", flush=True), sys.exit(0)), 50)
+mcrfpy.Timer("go", go, 50)   # the engine's start-up scene draws first: it uses the font too
 '''
 with tempfile.TemporaryDirectory(prefix="mcrf_648_win_", dir=os.getcwd()) as tmp:
     p = run([ENGINE], tmp, WINDOWED)
@@ -116,15 +120,17 @@ with tempfile.TemporaryDirectory(prefix="mcrf_648_win_", dir=os.getcwd()) as tmp
         if p.returncode != 0 or "RAN" not in p.stdout:
             failures.append("3: windowed child: rc=%d\n%s\n%s"
                             % (p.returncode, p.stdout[-800:], p.stderr[-800:]))
-        if "Failed to load font" in p.stderr or "could not be loaded" in p.stderr:
+        if ("Failed to load font" in p.stderr or "could not be loaded" in p.stderr
+                or "Profiler overlay:" in p.stderr):
             failures.append("3: windowed engine font failed from an empty cwd:\n" + p.stderr[-800:])
 
 # 4. Windowed, broken install: the profiler overlay is where the engine font is used, so its
-#    key reports the missing file, naming it; the game carries on.
+#    key reports the missing file, naming it; the game carries on (the start-up scene, which
+#    also uses that font, draws without it).
 F3 = r'''
 import mcrfpy, sys
 from mcrfpy import automation
-mcrfpy.Scene("w").activate()
+# No scene activated: the engine's start-up scene draws with the missing font, and must not crash.
 def go(timer, runtime):
     timer.stop()
     automation.keyDown("f3"); automation.keyUp("f3")

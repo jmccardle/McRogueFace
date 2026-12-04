@@ -18,7 +18,6 @@
 #include "imgui-SFML.h"
 #endif
 #include <cmath>
-#include <stdexcept>
 #include <Python.h>
 #include "Audio.h"
 #include "Utf8.h"  // #477
@@ -430,18 +429,19 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
 }
 void GameEngine::quit() { running = false; }
 void GameEngine::setPause(bool p) { paused = p; }
-sf::Font & GameEngine::getFont() {
-    // The engine font, found next to the engine whatever the working directory (#648), and
-    // loaded on first use (#451). A failed load throws std::runtime_error naming the path and
-    // is not cached, so a later use tries again.
+// Loads Resources::font, the engine font, found next to the engine whatever the working
+// directory (#648), on first use (#451). A failure is not cached: a later call tries again.
+static bool loadEngineFont()
+{
     static bool loaded = false;
-    if (!loaded) {
-        const std::string path = McRFPy_API::engineFontPath().string();
-        if (!Resources::font.loadFromFile(path)) {
-            throw std::runtime_error("the engine font " + path + " could not be loaded");
-        }
-        loaded = true;
-    }
+    if (!loaded) loaded = Resources::font.loadFromFile(McRFPy_API::engineFontPath().string());
+    return loaded;
+}
+
+sf::Font & GameEngine::getFont() {
+    // An engine font that can't be loaded leaves this font empty (text draws nothing); the
+    // profiler overlay, which needs it, reports the path (#648).
+    loadEngineFont();
     return Resources::font;
 }
 sf::RenderWindow & GameEngine::getWindow() { 
@@ -1153,11 +1153,12 @@ bool GameEngine::filterDevInput(const sf::Event& event)
         event.key.code == profiler_key) {
         if (event.type == sf::Event::KeyPressed && !key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
-                try {
-                    profilerOverlay = new ProfilerOverlay(getFont());
-                } catch (const std::runtime_error& e) {
+                if (loadEngineFont()) {
+                    profilerOverlay = new ProfilerOverlay(Resources::font);
+                } else {
                     // #648: no Python caller to raise to; say why the overlay can't open.
-                    fprintf(stderr, "Profiler overlay: %s\n", e.what());
+                    fprintf(stderr, "Profiler overlay: the engine font %s could not be loaded\n",
+                            McRFPy_API::engineFontPath().string().c_str());
                 }
             }
             if (profilerOverlay) profilerOverlay->toggle();
