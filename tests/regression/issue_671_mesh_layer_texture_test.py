@@ -139,6 +139,9 @@ check(msg is not None and "sprite_sheet_layout" in msg, "no layout set raises, n
 
 layer.sprite_sheet_layout = (2, 1)
 check(layer.sprite_sheet_layout == (2, 1), "layout reads back")
+msg = raises(ValueError, layer.apply_texture_ranges, [(0.0, 1.0, 0)])
+check(msg is not None and "texture" in msg, "no texture set raises, naming it: %r" % msg)
+layer.texture = tex   # the refusals below must be about their own input, not the missing texture
 for bad, why in (([(0.0, 1.0, 2)], "index past the sheet"),
                  ([(0.0, 1.0, -1)], "negative index"),
                  ([(0.0, 1.0)], "2-tuple"),
@@ -158,17 +161,64 @@ msg = raises(ValueError, empty.apply_texture_ranges, [(0.0, 1.0, 0)])
 check(msg is not None and "build_terrain" in msg, "a layer with no terrain raises: %r" % msg)
 
 # --- the texture draws -------------------------------------------------------------
-layer.texture = tex
 check(layer.texture is tex or layer.texture == tex, "texture reads back")
 layer.apply_texture_ranges([(0.0, 0.5, 0), (0.5, 1.0, 1)])
 left, right = look()
 check(kind(left) == "red", "low half samples sprite 0 (red): %s" % (left,))
 check(kind(right) == "blue", "high half samples sprite 1 (blue): %s" % (right,))
 
+# A refused call writes nothing: the same pixels afterwards
+for bad in ([(0.0, 1.0, 2)], [(0.0, 0.5, 1)], [(0.0, 1.0)], [(0.0, 1.0, 0.5)], []):
+    check(raises((ValueError, TypeError), layer.apply_texture_ranges, bad) is not None,
+          "a refused apply_texture_ranges(%r) raises" % (bad,))
+l2, r2 = look()
+check(kind(l2) == "red" and kind(r2) == "blue" and l2 == left and r2 == right,
+      "refused calls changed no pixel: %s, %s (was %s, %s)" % (l2, r2, left, right))
+
 layer.apply_texture_ranges([(0.0, 0.5, 1), (0.5, 1.0, 0)])
 left, right = look()
 check(kind(left) == "blue" and kind(right) == "red",
       "swapping the sprite indices swaps the colours: %s, %s" % (left, right))
+
+# --- no seams: a cell never samples its neighbour sprite ------------------------------------
+# (Deterministic detection is not feasible: with nearest filtering a fragment only samples the
+# neighbour when its interpolated u lands exactly on the cell edge, which a rasterised frame hits
+# rarely and not reproducibly; with the inset removed this scan still passes. It guards against
+# gross bleed, e.g. a mis-ordered or mis-scaled UV write.)
+# The draw clamps to the whole sheet, so UVs on a cell's edge could pick the neighbour's first
+# texel. Every cell of the terrain shows one sprite; no pixel of the interior (which holds many
+# cell borders) may show the other one.
+def bleed(expected_kind, other):
+    patch_img = os.path.join(TMP, "seam%d.png" % bleed.n)
+    bleed.n += 1
+    check(automation.screenshot(patch_img) is True, "screenshot seam")
+    w, h, ch, p = read_png(patch_img)
+    bad = total = 0
+    for y in range(int(H * 0.38), int(H * 0.62)):
+        for x in range(int(W * 0.32), int(W * 0.68)):
+            i = (y * w + x) * ch
+            c = (p[i], p[i + 1], p[i + 2])
+            total += 1
+            if kind(c) != expected_kind:
+                bad += 1
+    return bad, total
+
+
+bleed.n = 0
+layer.build_terrain(mcrfpy.HeightMap((8, 8), fill=0.2), y_scale=0.1)
+for idx, want in ((0, "red"), (1, "blue")):
+    layer.apply_texture_ranges([(0.0, 1.0, idx)])
+    bad, total = bleed(want, None)
+    check(bad == 0, "sprite %d across every cell border: %d of %d pixels are not %s" % (idx, bad, total, want))
+# vertically: a 1x2 sheet, red over blue
+col = bytes(RED + (255,)) * 256 + bytes(BLUE + (255,)) * 256
+layer.texture = mcrfpy.Texture.from_bytes(col, 16, 32, 16, 16, name="i671_col")
+layer.sprite_sheet_layout = (1, 2)
+for idx, want in ((0, "red"), (1, "blue")):
+    layer.apply_texture_ranges([(0.0, 1.0, idx)])
+    bad, total = bleed(want, None)
+    check(bad == 0, "stacked sheet, sprite %d: %d of %d pixels are not %s" % (idx, bad, total, want))
+layer.build_terrain(hm, y_scale=0.1)   # the two-level terrain again
 
 layer.texture = tex3
 layer.sprite_sheet_layout = (3, 1)

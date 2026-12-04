@@ -148,7 +148,7 @@ public:
 
     /// Apply height-based texture ranges
     /// Updates vertex UVs based on stored height data. Throws std::invalid_argument (nothing is
-    /// changed) when: no layout is set, there is no terrain, `ranges` is empty or a range is
+    /// changed) when: no layout is set, the layer has no texture (its size sets the half-texel inset), there is no terrain, `ranges` is empty or a range is
     /// malformed (non-finite, min > max, sprite index outside the layout), or a terrain cell's
     /// mean height falls in no range.
     void applyTextureRanges(const std::vector<TextureRange>& ranges);

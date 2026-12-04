@@ -216,6 +216,20 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
         }
     }
 
+    // The sprites are inset by half a texel of the sheet: the draw clamps to the whole sheet (the
+    // terrain mixes sprites), so a cell's UVs sitting on the cell edge could sample the
+    // neighbouring sprite's first texel. The texture's size is read now: set the final texture
+    // before applying ranges.
+    if (!texture_) {
+        throw std::invalid_argument("the layer has no texture: set texture before apply_texture_ranges");
+    }
+    const sf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
+    if (texSize.x == 0 || texSize.y == 0) {
+        throw std::invalid_argument("the layer's texture has no pixels");
+    }
+    const float insetU = 0.5f / static_cast<float>(texSize.x);
+    const float insetV = 0.5f / static_cast<float>(texSize.y);
+
     // Pick a sprite per cell first, so a cell no range covers refuses before anything changes.
     const int numQuadsX = heightmapWidth_ - 1;
     const int numQuadsZ = heightmapHeight_ - 1;
@@ -262,8 +276,9 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
             // Update UVs for all 6 vertices of this quad, in the order buildFromHeightmap
             // emits them: p00, p01, p10, then p10, p01, p11 (u grows with x, v with z)
             if (baseVertex + 5 < static_cast<int>(vertices_.size())) {
-                const vec2 uv00(uOffset, vOffset), uv10(uOffset + tileU, vOffset);
-                const vec2 uv01(uOffset, vOffset + tileV), uv11(uOffset + tileU, vOffset + tileV);
+                const float u0 = uOffset + insetU, u1 = uOffset + tileU - insetU;
+                const float v0 = vOffset + insetV, v1 = vOffset + tileV - insetV;
+                const vec2 uv00(u0, v0), uv10(u1, v0), uv01(u0, v1), uv11(u1, v1);
                 vertices_[baseVertex + 0].texcoord = uv00;
                 vertices_[baseVertex + 1].texcoord = uv01;
                 vertices_[baseVertex + 2].texcoord = uv10;

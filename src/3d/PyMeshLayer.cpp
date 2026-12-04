@@ -375,11 +375,14 @@ PyMethodDef PyMeshLayer::methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("ranges", "List of (min_height, max_height, sprite_index); the index counts row by row "
                   "through the sprite_sheet_layout grid")
-         MCRF_RAISES("ValueError", "no sprite_sheet_layout set, no terrain (build_terrain first), an empty list, "
+         MCRF_RAISES("ValueError", "no sprite_sheet_layout set, no texture set, no terrain (build_terrain first), an empty list, "
                      "a range with a non-finite height or min_height > max_height, a sprite_index outside the "
                      "layout, a tuple not of length 3, or a terrain cell that no range covers (nothing is changed)")
          MCRF_RAISES("TypeError", "ranges is not a sequence of tuples, or an entry has the wrong types")
-         MCRF_NOTE("Set texture too: the sprites are only drawn while the layer has a texture.")
+         MCRF_NOTE("Set texture and sprite_sheet_layout first: the sprites are inset by half a texel of "
+                   "the texture's size so a cell never samples its neighbour. The UVs are written now: "
+                   "changing the layout or the texture afterwards leaves them stale, so call "
+                   "apply_texture_ranges again after either changes.")
      )},
     {"add_mesh", (PyCFunction)MeshLayer_add_mesh, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(MeshLayer, add_mesh,
@@ -721,7 +724,8 @@ PyGetSetDef PyMeshLayer::getsetters[] = {
     {"sprite_sheet_layout", (getter)MeshLayer_get_sprite_sheet_layout, (setter)MeshLayer_set_sprite_sheet_layout,
      MCRF_PROPERTY(sprite_sheet_layout,
          "How the texture divides into sprites for apply_texture_ranges: (tiles_per_row, tiles_per_col) "
-         "(tuple[int, int] | None; None until set). Set a 2-sequence of positive ints; anything else "
+         "(tuple[int, int] | None; None until set). Changing it does not touch the UVs already written: "
+         "call apply_texture_ranges again after a layout change. Set a 2-sequence of positive ints; anything else "
          "raises (ValueError for non-positive counts or the wrong length, TypeError for non-ints)."), NULL},
     {"vertex_count", (getter)MeshLayer_get_vertex_count, NULL,
      MCRF_PROPERTY(vertex_count, "Vertices in the terrain mesh (int, read-only)."), NULL},
