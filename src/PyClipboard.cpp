@@ -104,6 +104,7 @@ static PyMethodDef clipboard_methods[] = {
          MCRF_SIG("()", "str"),
          MCRF_DESC("Return the text on the clipboard ('' when there is none)."),
          MCRF_RETURNS("str: the clipboard's text")
+         MCRF_RAISES("UnicodeDecodeError", "the system clipboard holds text that is not valid UTF-8 (a lone surrogate)")
          MCRF_NOTE("Windowed: the system clipboard. Headless: the text set() last stored in this "
                    "process, '' at first. Web: a clipboard inside the page, not the browser's.")
      )},

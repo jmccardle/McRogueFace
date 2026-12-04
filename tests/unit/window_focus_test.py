@@ -93,10 +93,12 @@ automation.gainFocus()
 check(win.focused is True, "focused back to True")
 
 # A callback that replaces itself while running is kept alive for the call.
-def replacer():
-    win.on_unfocus = None
-    events.append("replaced")
-win.on_unfocus = replacer
+def make_replacer():
+    def replacer():                   # held only by the slot: dropped by its own setter call
+        win.on_unfocus = None
+        events.append("replaced")
+    return replacer
+win.on_unfocus = make_replacer()
 automation.loseFocus()
 check(events[-1] == "replaced" and win.on_unfocus is None, "a callback may replace itself")
 automation.gainFocus()
