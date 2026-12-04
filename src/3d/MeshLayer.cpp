@@ -532,42 +532,56 @@ MeshLayer::CellRect MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model,
     if (gridW <= 0 || gridD <= 0) {
         throw std::logic_error("the viewport has no navigation grid: set grid_size first");
     }
-    const float cellSize = viewport->getCellSize();  // the cell_size setter keeps it > 0
+    const double cellSize = viewport->getCellSize();  // the cell_size setter keeps it > 0
 
-    // The model's bounds placed as add_mesh draws it (T * Ry(rotation) * S; pitch and roll
-    // are not footprint changes a grid can express), projected onto the XZ plane.
+    // The model's bounds placed as add_mesh draws it (T * Ry(rotation) * S, the yaw of
+    // mat4::rotateY; pitch and roll are not footprint changes a grid can express),
+    // projected onto the XZ plane. In double, with sin/cos snapped to exact 0 / +-1 at
+    // the quarter turns: float's cos(90 deg) = -4e-8 moved an edge lying on a cell
+    // boundary into the next cell.
+    auto snap = [](double v) {
+        for (double exact : {-1.0, 0.0, 1.0})
+            if (std::abs(v - exact) < 1e-12) return exact;
+        return v;
+    };
+    const double yaw = static_cast<double>(rotation) * (3.14159265358979323846 / 180.0);
+    const double c = snap(std::cos(yaw)), s = snap(std::sin(yaw));
     auto [lo, hi] = model->getBounds();
-    const mat4 place = mat4::translate(worldPos) * mat4::rotateY(rotation * DEG_TO_RAD) *
-                       mat4::scale(scale);
-    float minX = INFINITY, maxX = -INFINITY, minZ = INFINITY, maxZ = -INFINITY;
-    for (float x : {lo.x, hi.x}) {
-        for (float z : {lo.z, hi.z}) {
-            vec3 p = place.transformPoint(vec3(x, 0.0f, z));
-            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
-            minZ = std::min(minZ, p.z); maxZ = std::max(maxZ, p.z);
+    double minX = INFINITY, maxX = -INFINITY, minZ = INFINITY, maxZ = -INFINITY;
+    for (double bx : {(double)lo.x, (double)hi.x}) {
+        for (double bz : {(double)lo.z, (double)hi.z}) {
+            const double x = bx * scale.x, z = bz * scale.z;
+            const double px = worldPos.x + c * x + s * z;
+            const double pz = worldPos.z - s * x + c * z;
+            minX = std::min(minX, px); maxX = std::max(maxX, px);
+            minZ = std::min(minZ, pz); maxZ = std::max(maxZ, pz);
         }
     }
 
     // Cell (cx, cz) covers world [cx, cx + 1) * cell_size on each axis. The footprint is
-    // every cell the projected bounds overlap; a bound on a cell edge does not reach into
-    // the next cell, and a flat (zero-extent) axis still covers the cell it lies in.
-    auto first = [&](float v) { return static_cast<int>(std::floor(v / cellSize)); };
-    auto last = [&](float lo_, float hi_) {
-        int c = static_cast<int>(std::ceil(hi_ / cellSize)) - 1;
-        return std::max(c, first(lo_));
+    // every cell the projected bounds overlap; a bound on a cell edge (within EDGE of a
+    // cell's width, for float inputs such as 0.9 / 0.3) does not reach into the next cell,
+    // and a flat (zero-extent) axis still covers the cell it lies in. Computed in cell
+    // units as doubles and checked against the grid BEFORE any cast to int, so a huge
+    // position is "off the grid", not an int overflow.
+    constexpr double EDGE = 1e-6;
+    auto span = [&](double lo_, double hi_, double& first, double& last) {
+        first = std::floor(lo_ / cellSize + EDGE);
+        last = std::max(std::ceil(hi_ / cellSize - EDGE) - 1.0, first);
     };
-    int x0 = first(minX), x1 = last(minX, maxX);
-    int z0 = first(minZ), z1 = last(minZ, maxZ);
+    double x0, x1, z0, z1;
+    span(minX, maxX, x0, x1);
+    span(minZ, maxZ, z0, z1);
 
     // Mark the part on the grid; a footprint wholly off the grid is an error.
-    int cx0 = std::max(x0, 0), cx1 = std::min(x1, gridW - 1);
-    int cz0 = std::max(z0, 0), cz1 = std::min(z1, gridD - 1);
-    if (cx0 > cx1 || cz0 > cz1) {
+    if (x1 < 0.0 || x0 > gridW - 1 || z1 < 0.0 || z0 > gridD - 1) {
         std::ostringstream ss;
-        ss << "footprint cells x " << x0 << ".." << x1 << ", z " << z0 << ".." << z1
-           << " lie outside the " << gridW << "x" << gridD << " grid";
+        ss << "footprint (world x " << minX << ".." << maxX << ", z " << minZ << ".." << maxZ
+           << ") lies outside the " << gridW << "x" << gridD << " grid";
         throw std::invalid_argument(ss.str());
     }
+    const int cx0 = static_cast<int>(std::max(x0, 0.0)), cx1 = static_cast<int>(std::min(x1, gridW - 1.0));
+    const int cz0 = static_cast<int>(std::max(z0, 0.0)), cz1 = static_cast<int>(std::min(z1, gridD - 1.0));
     CellRect r{cx0, cz0, cx1 - cx0 + 1, cz1 - cz0 + 1};
     placeBlocking(r.x, r.z, r.w, r.d, walkable, transparent);
     return r;

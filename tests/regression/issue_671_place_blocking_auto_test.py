@@ -89,7 +89,26 @@ vp.cell_size = 2.0
 rect = layer.place_blocking_auto(cube2, (5.0, 0.0, 5.0))
 check(rect == ((2, 2), (1, 1)), "cell_size 2: world 4..6 is cell 2 (got %r)" % (rect,))
 vp.place_blocking(*rect, walkable=True, transparent=True)
+vp.cell_size = 0.3
+rect = layer.place_blocking_auto(mcrfpy.Model3D.cube(0.9), (0.45, 0.0, 0.45))
+check(rect == ((0, 0), (3, 3)), "cell_size 0.3: world 0..0.9 is cells 0..2, not 0..3 (got %r)" % (rect,))
+vp.place_blocking(*rect, walkable=True, transparent=True)
 vp.cell_size = 1.0
+
+# --- edges exactly on cell boundaries after a quarter turn (float cos(90) != 0) ---------
+for deg in (90.0, 270.0, -90.0):
+    rect = layer.place_blocking_auto(unit, (10.0, 0.0, 2.5), rotation=deg, scale=(1.0, 1.0, 10.0))
+    check(rect == ((5, 2), (10, 1)), "a 1x10 box turned %g degrees covers x 5..14, z 2 only (got %r)" % (deg, rect))
+    vp.place_blocking(*rect, walkable=True, transparent=True)
+rect = layer.place_blocking_auto(unit, (10.5, 0.0, 2.5), rotation=180.0, scale=(1.0, 1.0, 4.0))
+check(rect == ((10, 0), (1, 5)), "turned 180 degrees: x 10 only, z 0..4 (got %r)" % (rect,))
+vp.place_blocking(*rect, walkable=True, transparent=True)
+
+# --- a huge position is off the grid, not an int overflow ------------------------------
+for pos in ((1e10, 0.0, 5.0), (-1e10, 0.0, 5.0), (5.0, 0.0, 3e9)):
+    msg = error_of(ValueError, layer.place_blocking_auto, cube2, pos)
+    check(msg is not None, "a footprint at %r raises ValueError: %r" % (pos, msg))
+check(blocked(vp) == set(), "nothing is left blocked by the cases above")
 
 rect = layer.place_blocking_auto(mcrfpy.Model3D.cube(4.0), (0.5, 0.0, 0.5))
 check(rect == ((0, 0), (3, 3)), "a footprint over the edge is clipped to the grid (got %r)" % (rect,))

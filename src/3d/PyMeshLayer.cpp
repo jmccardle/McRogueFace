@@ -408,7 +408,8 @@ PyMethodDef PyMeshLayer::methods[] = {
          MCRF_ARG("walkable", "Walkability given to the cells")
          MCRF_ARG("transparent", "Transparency given to the cells")
          MCRF_RETURNS("(grid_pos, footprint) of the cells marked, as Viewport3D.place_blocking "
-                      "takes them: place_blocking(*rect, walkable=True) undoes it")
+                      "takes them: place_blocking(*rect, walkable=True, transparent=True) reopens "
+                      "those cells (including any that were blocked before)")
          MCRF_RAISES("ValueError", "the footprint lies wholly outside the grid")
          MCRF_RAISES("RuntimeError", "the layer is not attached to a Viewport3D, or it has no grid_size")
          MCRF_NOTE("Cell (x, z) covers world [x, x + 1) * cell_size on each axis. The part of a "
