@@ -38,8 +38,9 @@ attr save_dir (ro) :: Directory used for persistent save data (str, read-only). 
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
 
-=== SUBMODULES (1) ===
+=== SUBMODULES (2) ===
 submodule automation
+submodule clipboard
 
 === ENUMS (FROZEN) (13) ===
 [Alignment]
@@ -1002,9 +1003,12 @@ submodule automation
 [Window]
   prop console_key: Key (rw)
   prop explorer_key: Key (rw)
+  prop focused: bool (ro)
   prop framerate_limit: int (rw)
   prop fullscreen: bool (rw)
   prop game_resolution: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop profiler_key: Key (rw)
   prop resolution: Any (rw)
   prop scaling_mode: str (rw)
@@ -1402,6 +1406,7 @@ func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, i
 func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None) -> None
 func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
 func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
+func gainFocus :: gainFocus() -> None
 func hotkey :: hotkey(*keys: str) -> None
 func keyDown :: keyDown(key: str) -> None
 func keyUp :: keyUp(key: str) -> None

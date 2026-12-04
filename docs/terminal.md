@@ -12,7 +12,9 @@ change in a minor release.
 
 The examples come from the snippet library (`tests/snippets/510_terminal_hello.py` to
 `515_terminal_resize.py`), where each one runs as a test. In the examples, `term` is a
-`TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`.
+`TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`. The focus, copy and
+paste recipes (sections 6, 7 and 9) are gated by
+`tests/integration/terminal_focus_clipboard_recipe_test.py`.
 
 | I want to | Read |
 |---|---|
@@ -500,7 +502,8 @@ Notes on the listing:
 - **Output.** Read in 64 KiB chunks and loop until `BlockingIOError`, as `pump` does: a burst
   of output is then parsed in one tick and drawn once.
 - **Mouse and selection.** The mouse wiring is the one from section 7; `term.on_select = print`
-  prints each selection (the engine has no clipboard, section 9).
+  prints each selection. A game would copy with `term.on_select = mcrfpy.clipboard.set`
+  (section 9).
 
 **Developer hotkeys.** The engine's developer tools take their hotkeys before the scene sees
 them. By default the console takes `` ` `` (backtick), the explorer F4 and the profiler F3. A
@@ -603,8 +606,8 @@ The keys reach `key()` only if nothing takes them first: see "Developer hotkeys"
 scroll the history, a paste hotkey. Handle them in your own `on_key` and pass the rest to
 `term.key(key, state)`. Called from your handler, `key()` still uses the modifiers held during
 the event, and still leaves typed characters to `text()`, so nothing is sent twice.
-`mcrfpy.keyboard` tells you which modifiers are held. `my_clipboard_text()` stands for your own
-code (the engine has no clipboard):
+`mcrfpy.keyboard` tells you which modifiers are held. `mcrfpy.clipboard.get()` reads the
+clipboard (section 9):
 
 ```python
 def on_key(key, state):
@@ -615,7 +618,7 @@ def on_key(key, state):
         return
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
-            term.paste(my_clipboard_text())
+            term.paste(mcrfpy.clipboard.get())
         return
     term.key(key, state)          # everything else goes to the program
 
@@ -701,9 +704,21 @@ tmux, vim, mc, htop) needs.
 ### Focus
 
 `term.focus(gained)` reports focus gained (`ESC [ I`) or lost (`ESC [ O`) to the program, and
-only if it turned focus reporting on (mode 1004). The engine has no callback for the window
-gaining or losing focus, so there is nothing to call `focus()` from unless your own code
-decides when the terminal has focus (for example, when the player clicks into it or away).
+only if it turned focus reporting on (mode 1004). The window's focus events reach the terminal
+this way:
+
+```python
+mcrfpy.window.on_focus = lambda: term.focus(True)
+mcrfpy.window.on_unfocus = lambda: term.focus(False)
+```
+
+`window.on_focus` and `window.on_unfocus` each take a callable with no arguments, or None, and
+fire once per change of focus. `window.focused` is a read-only bool. A program that turned
+mode 1004 on gets `ESC [ I` and `ESC [ O`.
+
+The engine has no notion of which terminal has focus. If a game has several terminals, or the
+terminal is focused only while the player has clicked into it, call `focus()` from your own
+code instead (or as well).
 
 ### Paste
 
@@ -721,8 +736,8 @@ Control characters other than tab and line breaks are sent as spaces, with or wi
 For example, `term.paste("git status")` is sent as typed, and `term.paste("make\nmake install")`
 raises `ValueError` unless the program has bracketed paste on.
 
-The engine has no clipboard API. `paste()` takes a string you supply; reading the system
-clipboard is your code.
+`paste()` takes a string. `mcrfpy.clipboard.get()` reads the clipboard (see the hotkey in
+section 6).
 
 ---
 
@@ -808,8 +823,15 @@ call. `term.clear_selection()` removes the selection.
 | output that rewrites selected cells (they stay selected, with the new text) | a full terminal reset (RIS) |
 | | a switch to or from the alternate screen |
 
-**Copying.** The engine never writes the system clipboard. Copy the text yourself in
-`on_select`.
+**Copying.** `on_select` receives the selected text as a `str`, so the clipboard's `set` can be
+the callback itself:
+
+```python
+term.on_select = mcrfpy.clipboard.set
+```
+
+`mcrfpy.clipboard` is the system clipboard on desktop, an in-process store when run with
+`--headless`, and page-local on the web (see [web-parity-matrix.md](web-parity-matrix.md)).
 
 **A drag released outside the Grid finishes late** (#590). The Grid only receives mouse events
 over itself, so a release outside it never reaches `mouse()`, and there is no scene-wide mouse
@@ -1008,10 +1030,10 @@ to time rendering.
 - **Selection:** no autoscroll while dragging, no word or line selection.
 - **A selection drag released outside the Grid completes late** (#590, section 9): when the
   pointer comes back with the button up, or at the next click. There is no mouse capture yet.
-- **No clipboard** (#592). The engine neither reads nor writes the system clipboard: `paste()` needs a
-  string from your code, and copying is your code in `on_select`.
-- **No window-focus callback** (#591). Nothing tells you when the window gains or loses focus, so
-  programs that ask for focus reports (mode 1004) get them only if your code calls `focus()`.
+- **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
+  another tab or app, and text copied outside the page is not seen by `get()`.
+- **The engine does not know which terminal has focus** (#591). The window's focus events reach
+  `focus()` only through the callbacks you wire (section 7).
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
   size, call your own resize code (section 4).
 - **Changing the font takes two assignments** (#594): `term.texture` and `grid.texture`
@@ -1032,6 +1054,11 @@ to time rendering.
 | `Texture.from_font` | yes, needs a display | yes, needs a display | the default atlas is tested; fonts must be preloaded assets |
 | Hosting an OS program on a PTY | yes (section 5.2) | not provided: Python has no `pty` module on Windows, so a console program needs ConPTY through your own code; there is no recipe and no test | no: no processes, no PTY |
 | Reading on a background thread | yes | yes | no: single-threaded |
+
+On the web, `mcrfpy.clipboard` keeps its text inside the page: text set there cannot be pasted
+into another tab or app, and text copied outside the page is not seen by `get()`. There is no
+permission prompt and nothing is asynchronous. `window.on_focus` and `window.on_unfocus` work
+on the web as on desktop.
 
 On the web, the "program" is Python running in the page (the shape of section 5.1), or bytes
 from a WebSocket that your page supplies.
@@ -1055,6 +1082,10 @@ Full signatures and docstrings are in the generated [API reference](API_REFERENC
 | Appearance | `background`, `palette`, `show_cursor`, `blink_interval` |
 | Performance | `chunk_repaints` |
 
+Related engine APIs the guide uses: `mcrfpy.window.on_focus`, `mcrfpy.window.on_unfocus`,
+`mcrfpy.window.focused` (section 7); `mcrfpy.clipboard.get()`, `mcrfpy.clipboard.set(text)`
+(sections 6 and 9).
+
 | Topic | `Texture` members |
 |---|---|
 | Building | `from_font`, `sprite_width`, `sprite_height` |
@@ -1072,7 +1103,6 @@ properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), 
 #595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
 takes a character), #598 (no unreachable key error).
 
-Open: #589 (text shaping), #590 (drag released outside the Grid), #591 (window-focus
-callback), #592 (clipboard), #593 (multi-character strs in `codepoints`), #594 (font change
+Open: #589 (text shaping), #590 (drag released outside the Grid), #593 (multi-character strs in `codepoints`), #594 (font change
 takes two assignments), #599 (scrollback below the number asked for), #600 (code page 437 in
 the bundled font).
