@@ -78,6 +78,19 @@ def parse_base_version(repo):
     raise RuntimeError("Could not parse MCRFPY_VERSION from " + header)
 
 
+def version_key(version):
+    """Sort key for an engine version: "X.Y.Z" or "X.Y.Z-dev" (X.Y.Z-dev < X.Y.Z).
+
+    Any other form raises ValueError: the lifecycle stamps are compared with this,
+    and a stamp it cannot order is a bug in whatever wrote it.
+    """
+    core, sep, suffix = version.partition("-")
+    parts = core.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts) or (sep and suffix != "dev"):
+        raise ValueError("unrecognised version %r: expected X.Y.Z or X.Y.Z-dev" % (version,))
+    return (int(parts[0]), int(parts[1]), int(parts[2]), 0 if sep else 1)
+
+
 def compute_version_info(repo):
     # The header is the only source of truth, "-dev" included (#475); git tags are
     # never consulted, so a release commit says its version before it is tagged.
@@ -356,8 +369,22 @@ def build_tree(classes, functions, module_attrs, prev, first_run, base_version, 
     attrs_out = {}
     for aname, aentry in module_attrs.items():
         aentry = dict(aentry)
-        aentry["lifecycle"] = assign_lifecycle(
+        lifecycle = assign_lifecycle(
             aentry, prev_attrs.get(aname), new_since, version, commit, has_signature=False)
+        # #649: an attribute holding an instance of an mcrfpy class (the keyboard, mouse,
+        # window and config singletons) is as old as that class: each type was added to
+        # be that singleton. Listing it for the first time does not make it new, so its
+        # "since" is never later than its type's. This also corrects a stamp an earlier
+        # run already recorded as the version that first listed it.
+        tname = aentry.get("type")
+        if tname is not None:
+            if tname not in objects_out:
+                raise RuntimeError(
+                    "module attribute %r holds a %s, which is not in objects" % (aname, tname))
+            type_since = objects_out[tname]["lifecycle"]["since"]
+            if version_key(lifecycle["since"]) > version_key(type_since):
+                lifecycle["since"] = type_since
+        aentry["lifecycle"] = lifecycle
         attrs_out[aname] = aentry
 
     return objects_out, functions_out, attrs_out
