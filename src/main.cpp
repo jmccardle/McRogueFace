@@ -15,13 +15,61 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 // Forward declarations
 int run_game_engine(const McRogueFaceConfig& config);
 int run_python_interpreter(const McRogueFaceConfig& config);
 
+#ifdef _WIN32
+// #605: main()'s argv is in the legacy (ANSI) code page, but arguments go to Python as bytes
+// decoded as UTF-8 (#603). Read them as UTF-16 and convert to UTF-8 here, at the entry point.
+// An argument that is not valid UTF-16 (a lone surrogate) is an error, not replaced.
+static bool utf8_arguments(std::vector<std::string>& out)
+{
+    int n = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!wargv) return false;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+        int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wargv[i], -1,
+                                      nullptr, 0, nullptr, nullptr);
+        if (len <= 0) { ok = false; break; }
+        std::string arg(static_cast<size_t>(len), '\0');
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wargv[i], -1,
+                                arg.data(), len, nullptr, nullptr) != len) { ok = false; break; }
+        arg.resize(static_cast<size_t>(len) - 1);  // drop the terminator
+        out.push_back(std::move(arg));
+    }
+    LocalFree(wargv);
+    return ok;
+}
+#endif
+
 int main(int argc, char* argv[])
 {
+#ifdef _WIN32
+    std::vector<std::string> utf8_args;
+    if (!utf8_arguments(utf8_args)) {
+        std::cerr << "mcrogueface: the command line could not be converted to UTF-8 "
+                     "(an argument is not valid UTF-16)" << std::endl;
+        return 1;
+    }
+    std::vector<char*> utf8_argv;
+    for (auto& a : utf8_args) utf8_argv.push_back(a.data());
+    utf8_argv.push_back(nullptr);
+    argc = static_cast<int>(utf8_args.size());
+    argv = utf8_argv.data();
+#endif
     McRogueFaceConfig config;
     CommandLineParser parser(argc, argv);
 

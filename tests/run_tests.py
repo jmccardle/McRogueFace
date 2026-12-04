@@ -142,6 +142,7 @@ EXTERNAL_INPUTS = {
     "packaging/network_stdlib_packaged_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "packaging/issue_675_windows_dll_closure_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and llvm-readobj)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
+    "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
 }
 
 
@@ -151,6 +152,7 @@ EXTERNAL_INPUTS = {
 SLOW_TESTS = {
     "regression/issue_478_caption_baseline_test.py": 40,  # 2 s alone, 12 s at load 23 even after the PNG crop
     "regression/issue_566_windows_freetype_test.py": 180,  # starts a Wine engine (cold wineserver: ~20 s)
+    "regression/issue_605_windows_utf8_argv_test.py": 180,  # 4 Wine engines (cold wineserver: ~20 s)
     "regression/issue_676_exec_with_positional_test.py": 40,  # 9 child engines; 20 s hang detector each
     "regression/issue_677_headless_script_return_test.py": 90,  # 14 child engines + 4 that must stay up 3 s
     # 5-7 s alone (software-rendered screenshots; llvmpipe uses every core), 10-15 s with
