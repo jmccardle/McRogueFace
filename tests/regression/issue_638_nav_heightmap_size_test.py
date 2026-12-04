@@ -4,7 +4,9 @@ differs from the navigation grid.
 Before: apply_threshold returned None and changed nothing; apply_heightmap silently
 resized the grid to the map, discarding every cell's walkable/transparent/cost data.
 Now both raise ValueError naming both sizes and suggesting the fix (#638 decision,
-same style as #625), and leave the grid as it was.
+same style as #625), and leave the grid as it was. On a grid that was never sized
+(0x0) either call sets grid_size to the map's size instead: both ways of creating
+the initial grid are valid.
 """
 import sys
 
@@ -86,6 +88,24 @@ check(fresh.grid_size == (12, 8), "and the grid keeps its size")
 doc = mcrfpy.Viewport3D.apply_heightmap.__doc__
 check("never" in doc and "sets grid_size" in doc and "raises ValueError" in doc,
       "the docstring states the never-sized rule")
+
+# --- the never-sized branch, apply_threshold: same rule as apply_heightmap -----------
+fresh2 = mcrfpy.Viewport3D(pos=(0, 0), size=(160, 120))
+check(fresh2.grid_size == (0, 0), "a new viewport's grid is 0x0 (got %r)" % (fresh2.grid_size,))
+thm = mcrfpy.HeightMap((12, 8), fill=0.5)
+thm[3, 2] = 0.9
+fresh2.apply_threshold(thm, 0.8, 1.0, walkable=False)
+check(fresh2.grid_size == (12, 8), "apply_threshold on a never-sized grid sets grid_size to the "
+      "map's size (got %r)" % (fresh2.grid_size,))
+check(not fresh2.at(3, 2).walkable and fresh2.at(0, 0).walkable,
+      "the never-sized grid got the threshold marks")
+msg = error_of(ValueError, fresh2.apply_threshold, mcrfpy.HeightMap((5, 5)), 0.0, 1.0)
+check(msg is not None and "5x5" in msg and "12x8" in msg,
+      "once sized, a different map raises: %r" % msg)
+check(fresh2.grid_size == (12, 8), "and the grid keeps its size")
+doc = mcrfpy.Viewport3D.apply_threshold.__doc__
+check("never" in doc and "sets grid_size" in doc and "raises ValueError" in doc,
+      "the apply_threshold docstring states the never-sized rule")
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

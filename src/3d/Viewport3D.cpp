@@ -504,6 +504,12 @@ void Viewport3D::applyHeightmap(TCOD_heightmap_t* hm, float yScale) {
 
 void Viewport3D::applyThreshold(TCOD_heightmap_t* hm, float minHeight, float maxHeight, bool walkable) {
     if (!hm) throw std::invalid_argument("heightmap has no data");
+
+    // A grid that was never sized (0x0) takes the map's size; any other grid must match.
+    // Same rule as applyHeightmap: both ways of creating the initial grid are valid.
+    if (gridWidth_ == 0 && gridDepth_ == 0) {
+        setGridSize(hm->w, hm->h);
+    }
     requireGridSize(hm, gridWidth_, gridDepth_);
 
     for (int z = 0; z < gridDepth_; z++) {
@@ -2770,6 +2776,10 @@ PyMethodDef Viewport3D_methods[] = {
          MCRF_ARG("max_height", "Highest map value in range")
          MCRF_ARG("walkable", "Walkability given to the cells in range")
          MCRF_RAISES("ValueError", "the map's size differs from grid_size")
+         MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
+                   "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
+                   "grid is not resized: set grid_size first (it resets every cell), or copy the map into "
+                   "one of the grid's size with HeightMap.copy_from(..., pos=).")
      )},
     {"set_slope_cost", (PyCFunction)mcrf::Viewport3D_set_slope_cost, METH_VARARGS | METH_KEYWORDS,
      "set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None\n\n"
