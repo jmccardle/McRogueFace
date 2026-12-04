@@ -1271,7 +1271,7 @@ submodule automation
   meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None
   meth place_blocking :: place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None
   meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom: int = 2) -> None
-  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None
+  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2, reference: float | None = None) -> None
   meth realign :: realign() -> None
   meth remove_billboard :: remove_billboard(billboard: Billboard, /) -> None
   meth remove_layer :: remove_layer(name_or_layer: str | MeshLayer) -> None
@@ -1319,7 +1319,7 @@ submodule automation
   meth get_material :: get_material(id: int, /) -> dict[str, str | Color | int | bool | float]
   meth load :: load(path: str, /) -> bool
   meth paste_region :: paste_region(region: VoxelRegion, position: tuple[int, int, int], skip_air: bool = True) -> None
-  meth project_column :: project_column(x: int, z: int, headroom: int = 2) -> dict[str, float | bool]
+  meth project_column :: project_column(x: int, z: int, headroom: int = 2, reference: float | None = None) -> dict[str, float | bool]
   meth rebuild_mesh :: rebuild_mesh() -> None
   meth save :: save(path: str, /) -> bool
   meth set :: set(x: int, y: int, z: int, material: int, /) -> None
