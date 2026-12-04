@@ -750,10 +750,10 @@ jobs:
       # Fails in seconds, not hours, if the runner's kernel and TSan disagree (for example
       # "FATAL: ThreadSanitizer: unexpected memory mapping" with high vm.mmap_rnd_bits).
       - name: TSan smoke run
-        run: LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless -c "import mcrfpy, sys; print('tsan ok', sys.version); sys.exit(0)"
+        run: TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$PWD/sanitizers/tsan.supp" LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless -c "import mcrfpy, sys; print('tsan ok', sys.version); sys.exit(0)"
 
       - name: Generate API stubs
-        run: LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless --exec tools/generate_stubs_v2.py
+        run: TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$PWD/sanitizers/tsan.supp" LD_LIBRARY_PATH=$PWD/__lib_tsan xvfb-run -a -s "-noreset" ./build-tsan/mcrogueface --headless --exec tools/generate_stubs_v2.py
 
       - name: Test (TSan)
         run: make tsan-test TEST_JOBS=8
