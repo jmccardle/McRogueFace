@@ -2340,7 +2340,7 @@ PyMethodDef Model3D::methods[] = {
      )},
     {"from_mesh", (PyCFunction)py_from_mesh, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
      MCRF_METHOD(Model3D, from_mesh,
-         MCRF_SIG("(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, "
+         MCRF_SIG("(vertices: Sequence[tuple[float, float, float]] | Buffer, faces: Sequence[Sequence[int]] | Buffer, *, "
                   "face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, "
                   "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
                   "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, "
