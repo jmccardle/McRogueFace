@@ -13,9 +13,15 @@ What it does, in order; any failed step exits non-zero and writes nothing:
   2. subsets JuliaMono-Regular.ttf to UNICODE_RANGES with fontTools, with no OpenType layout
      features (no ligatures or contextual alternates: a terminal cell is one character);
   3. rewrites name IDs 1, 3, 4, 6, 16 and 17;
-  4. checks that every code page 437 character (CP437_GLYPHS) is in the cmap, and that no name
-     record but the copyright notice (ID 0) contains "JuliaMono";
-  5. writes the font and the OFL text into the output directory (default: assets/).
+  4. fits code page 437 into one cell, so Texture.from_font clips none of it: the ascent and
+     descent (hhea, OS/2 typo and win) are widened to the tallest CP437 glyphs (Aring, Eacute
+     and the integral halves reach above and below JuliaMono's), and the few glyphs wider than
+     the advance (onequarter, onehalf, the up triangle, the top integral) are moved or narrowed
+     into it, their hinting dropped. Box drawing and block elements (U+2500-U+259F) are left
+     alone: the engine stretches those to the cell;
+  5. checks that every code page 437 character (CP437_GLYPHS) is in the cmap and inside the
+     cell, and that no name record but the copyright notice (ID 0) contains "JuliaMono";
+  6. writes the font and the OFL text into the output directory (default: assets/).
 
 The output is deterministic (the head table keeps the upstream timestamp), so rerunning it on the
 same pin reproduces the committed file byte for byte.
@@ -41,6 +47,7 @@ from pathlib import Path
 try:
     from fontTools import subset
     from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables import ttProgram
 except ImportError:
     sys.exit("build_font.py needs fontTools: pip install fonttools")
 
@@ -93,6 +100,9 @@ CP437_GLYPHS = (
     + bytes(range(0x80, 0x100)).decode("cp437")
 )
 assert len(CP437_GLYPHS) == 256 and len(set(CP437_GLYPHS)) == 256
+
+# Texture.from_font stretches these to the cell (is_cell_filling_codepoint), so they may overhang.
+STRETCHED = range(0x2500, 0x25A0)
 
 
 def fail(msg):
@@ -149,7 +159,57 @@ def build(font_bytes):
         elif rec.nameID == 3:
             unique = rec.toUnicode().replace(RESERVED, POSTSCRIPT.split("-")[0])
             names.setName(unique, 3, rec.platformID, rec.platEncID, rec.langID)
+    fit_cp437(font)
     return font, upstream_copyright
+
+
+def cp437_outlines(font):
+    """(codepoint, glyph name, glyph) for each CP437 character with an outline to fit."""
+    cmap = font.getBestCmap()
+    glyf = font["glyf"]
+    for c in CP437_GLYPHS:
+        cp = ord(c)
+        if cp in STRETCHED or cp not in cmap:
+            continue
+        glyph = glyf[cmap[cp]]
+        if glyph.numberOfContours == 0:
+            continue
+        glyph.recalcBounds(glyf)
+        yield cp, cmap[cp], glyph
+
+
+def fit_cp437(font):
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    # Horizontally: move a glyph into [0, advance], narrowing it if it is wider than that.
+    for cp, name, glyph in cp437_outlines(font):
+        advance = hmtx[name][0]
+        if glyph.xMin >= 0 and glyph.xMax <= advance:
+            continue
+        if glyph.isComposite():
+            fail(f"U+{cp:04X} ({name}) overhangs its advance and is a composite glyph")
+        width = glyph.xMax - glyph.xMin
+        scale = min(1.0, advance / width)
+        left = min(max(glyph.xMin, 0), advance - width * scale)
+        coords = glyph.coordinates
+        x0 = glyph.xMin
+        for i, (x, y) in enumerate(coords):
+            coords[i] = (round(left + (x - x0) * scale), y)
+        glyph.program = ttProgram.Program()
+        glyph.program.fromBytecode(b"")
+        glyph.recalcBounds(glyf)
+        # Rounding can leave a unit over; the check below catches anything it misses.
+        if glyph.xMax > advance:
+            coords.translate((advance - glyph.xMax, 0))
+            glyph.recalcBounds(glyf)
+        hmtx[name] = (advance, glyph.xMin)
+    # Vertically: the ascent and descent take in the tallest glyphs, unscaled.
+    ascent = max([font["hhea"].ascent] + [g.yMax for _, _, g in cp437_outlines(font)])
+    descent = min([font["hhea"].descent] + [g.yMin for _, _, g in cp437_outlines(font)])
+    font["hhea"].ascent, font["hhea"].descent = ascent, descent
+    os2 = font["OS/2"]
+    os2.sTypoAscender, os2.sTypoDescender = ascent, descent
+    os2.usWinAscent = max(os2.usWinAscent, ascent)
+    os2.usWinDescent = max(os2.usWinDescent, -descent)
 
 
 def check(font, upstream_copyright):
@@ -158,6 +218,15 @@ def check(font, upstream_copyright):
     missing = [f"U+{ord(c):04X}" for c in CP437_GLYPHS if ord(c) not in cmap]
     if missing:
         errors.append(f"code page 437 characters not in the cmap: {' '.join(missing)}")
+    ascent, descent = font["hhea"].ascent, font["hhea"].descent
+    if (font["OS/2"].sTypoAscender, font["OS/2"].sTypoDescender) != (ascent, descent):
+        errors.append("OS/2 typo ascender/descender differ from hhea")
+    for cp, name, glyph in cp437_outlines(font):
+        advance = font["hmtx"][name][0]
+        if glyph.xMin < 0 or glyph.xMax > advance or glyph.yMin < descent or glyph.yMax > ascent:
+            errors.append(f"U+{cp:04X} ({name}) is outside the cell: bounds "
+                          f"({glyph.xMin}, {glyph.yMin}, {glyph.xMax}, {glyph.yMax}), "
+                          f"advance {advance}, ascent {ascent}, descent {descent}")
     for rec in font["name"].names:
         text = rec.toUnicode()
         if rec.nameID == 0:
