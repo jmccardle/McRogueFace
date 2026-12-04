@@ -15,3 +15,9 @@ race:libgallium*.so
 # mutex; another path takes them in the other order. Both are taken on the main
 # thread (only the main thread touches GL), so the inversion cannot deadlock.
 deadlock:sf::priv::GlContext::acquireTransientContext
+# The same SFML mutexes, from the other end: GlContext::cleanupResource() when the engine
+# releases its GL resources at exit (`delete engine` after a headless --screenshot, #584,
+# #529). Main thread only, as above. Separate line: without SFML debug info the inlined
+# acquireTransientContext frame is not in this report's stacks (CI TSan run 115,
+# Ubuntu 24.04).
+deadlock:sf::priv::GlContext::cleanupResource

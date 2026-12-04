@@ -64,6 +64,11 @@ JOBS := $(shell nproc 2>/dev/null || echo 4)
 # Test workers for the *-test targets (tests/run_tests.py -j; >1 runs each worker on its own Xvfb)
 TEST_JOBS ?= 1
 
+# tsan-test's per-test timeout multiplier. x10 was too little: TSan plus software GL runs the
+# rendering tests 12x slower alone (issue_9: 119 s on a 10 s budget), more under -j 8
+# (CI run 112: six timeouts, zero race reports).
+TSAN_TIMEOUT_MULTIPLIER ?= 30
+
 all: linux
 
 linux:
@@ -400,7 +405,7 @@ tsan-test: tsan
 	@echo "Running test suite under TSan..."
 	cd tests && MCRF_BUILD_DIR=../build-tsan \
 		MCRF_LIB_DIR=../__lib_tsan \
-		MCRF_TIMEOUT_MULTIPLIER=10 \
+		MCRF_TIMEOUT_MULTIPLIER=$(TSAN_TIMEOUT_MULTIPLIER) \
 		TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$(CURDIR)/sanitizers/tsan.supp" \
 		python3 run_tests.py -v -j $(TEST_JOBS) --sanitizer=tsan --exclude=packaging
 

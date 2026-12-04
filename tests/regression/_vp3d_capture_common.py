@@ -15,6 +15,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHILD = os.path.join(HERE, "_vp3d_capture_child.py")
 GREEN, MAGENTA, BLACK = (0, 200, 0), (255, 0, 255), (0, 0, 0)
 VP_AREA = 512 * 384
+# The child's deadline scales with the runner's (x10 debug, x30 TSan), so a slow instrumented
+# engine is not reported as a hang; the runner's own timeout still bounds the test.
+CHILD_TIMEOUT = 120 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -29,7 +32,7 @@ def run(case, windowed):
     env = dict(os.environ, CASE_3D=case, OUT_3D=out_dir)
     cmd = [sys.executable] + ([] if windowed else ["--headless"]) + ["--exec", CHILD]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env, cwd=os.getcwd())
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=CHILD_TIMEOUT, env=env, cwd=os.getcwd())
     except subprocess.TimeoutExpired:
         check(False, "%s (windowed=%s) timed out" % (case, windowed))
         return None
