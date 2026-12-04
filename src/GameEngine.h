@@ -407,6 +407,9 @@ public:
     std::shared_ptr<Timer> getTimer(const std::string& name);
     void setWindowScale(float);
     bool isHeadless() const { return headless; }
+    // #591: whether the window has keyboard focus, as the focus events last reported it
+    // (mcrfpy.window.focused). Headless starts focused.
+    bool isWindowFocused() const { return window_focused; }
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
     void setExitOnException(bool enabled) { config.exit_on_exception = enabled; }  // #501
@@ -485,6 +488,10 @@ public:
 private:
     KeyModifiers key_mods;
     std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
+    bool window_focused = true;   // #591: updated by noteFocus() from GainedFocus/LostFocus
+    // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
+    // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
+    void noteFocus(bool gained);
     std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
     bool console_had_keyboard = false;               // #613: edge detector, see noteGameKey
     bool devConsoleOwnsKeyboard() const;

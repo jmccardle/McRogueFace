@@ -953,6 +953,7 @@ public:
     void display();  // Implemented in SDL2Renderer.cpp
 
     void setTitle(const std::string& title);  // Implemented in SDL2Renderer.cpp
+    bool hasFocus() const;                    // #591: SDL_WINDOW_INPUT_FOCUS; SDL2Renderer.cpp
     void setFramerateLimit(unsigned int limit);  // Implemented in SDL2Renderer.cpp
     void setVerticalSyncEnabled(bool enabled);  // Implemented in SDL2Renderer.cpp
     void setVisible(bool visible);  // Implemented in SDL2Renderer.cpp

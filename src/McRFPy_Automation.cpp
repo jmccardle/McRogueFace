@@ -371,6 +371,14 @@ PyObject* McRFPy_Automation::_loseFocus(PyObject* self, PyObject* args) {
     return exitOrNone();
 }
 
+// #591 - Simulate the window gaining focus. Restores no hover: that waits for the next
+// mouse movement, as it does for a real window.
+PyObject* McRFPy_Automation::_gainFocus(PyObject* self, PyObject* args) {
+    if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
+    injectWindowEvent(sf::Event::GainedFocus);
+    return exitOrNone();
+}
+
 // Move mouse relative - accepts moveRel(offset, duration)
 PyObject* McRFPy_Automation::_moveRel(PyObject* self, PyObject* args, PyObject* kwargs) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
@@ -1086,7 +1094,16 @@ static PyMethodDef automationMethods[] = {
                    "on_cell_exit, and Grid.hovered_cell becomes None."),
          MCRF_NOTE("An unfocused window is delivered no mouse motion, so the engine cannot "
                    "know where the pointer is; hovering nothing is the only truthful state. "
-                   "Hover is restored by the next mouse movement after focus returns.")
+                   "Hover is restored by the next mouse movement after focus returns. "
+                   "Also forgets held keys, sets window.focused False and, if the window was "
+                   "focused, calls window.on_unfocus.")
+     )},
+    {"gainFocus", (PyCFunction)McRFPy_Automation::_gainFocus, METH_NOARGS,
+     MCRF_METHOD(automation, gainFocus,
+         MCRF_SIG("()", "None"),
+         MCRF_DESC("Simulate the window gaining focus: window.focused becomes True and, if the "
+                   "window was not focused, window.on_focus is called."),
+         MCRF_NOTE("Hover is not restored until the next mouse movement, as for a real window.")
      )},
 
     {"typewrite", (PyCFunction)McRFPy_Automation::_typewrite, METH_VARARGS | METH_KEYWORDS,

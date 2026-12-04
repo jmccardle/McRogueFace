@@ -22,7 +22,7 @@ public:
     // Both mcrfpy.window and Window.get() return it. New reference, or nullptr with
     // an error set.
     static PyObject* instance();
-    // #468: drop the singleton's strong reference.
+    // #468: drop the singleton's strong reference, and the focus callbacks (#591).
     static void release_instance();
     static PyObject* repr(PyWindowObject* self);
     
@@ -49,6 +49,15 @@ public:
     static int set_profiler_key(PyWindowObject* self, PyObject* value, void* closure);
     static PyObject* get_scaling_mode(PyWindowObject* self, void* closure);
     static int set_scaling_mode(PyWindowObject* self, PyObject* value, void* closure);
+    // #591: focus callbacks and state
+    static PyObject* get_on_focus(PyWindowObject* self, void* closure);
+    static int set_on_focus(PyWindowObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_unfocus(PyWindowObject* self, void* closure);
+    static int set_on_unfocus(PyWindowObject* self, PyObject* value, void* closure);
+    static PyObject* get_focused(PyWindowObject* self, void* closure);
+    // #591: run on_focus (gained) or on_unfocus (lost), if set. Called by GameEngine when
+    // the window's focus changes; errors go through mcrf::print_callback_error (#569).
+    static void call_focus_callback(bool gained);
     
     // Methods
     static PyObject* center(PyWindowObject* self, PyObject* args);
