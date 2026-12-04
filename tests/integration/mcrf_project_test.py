@@ -170,6 +170,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 1 and "engine's own directory" in out, "init refuses the engine's own directory")
     rc, out = tool("dist", "--platform", "windows", "--engine", str(ENGINE.parent), cwd=game)
     check(rc == 1 and "not windows" in out, "a Linux engine can't make a Windows package")
+    # A project from before the engine font changed (#600, #648) has no McRogueFaceMono: dist
+    # says so and how to fix it, instead of shipping a game whose captions raise OSError.
+    stale = tmp / "stale-game"
+    tool("init", "stale-game", cwd=tmp)
+    (stale / "assets" / "McRogueFaceMono-Regular.ttf").unlink()
+    rc, out = tool("dist", "--platform", "linux", cwd=stale)
+    check(rc == 1 and "McRogueFaceMono-Regular.ttf is missing" in out and "init" in out
+          and "Traceback" not in out, "dist without the engine font fails, naming it")
+    rc, out = tool("init", cwd=stale)
+    check(rc == 0 and (stale / "assets" / "McRogueFaceMono-Regular.ttf").is_file(),
+          "init copies the engine font into an existing project")
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))
