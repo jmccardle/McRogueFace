@@ -70,6 +70,46 @@ raises(ValueError, lambda: M.from_mesh(array.array("f", flat(PV)[:12] + [float("
 raises(IndexError, lambda: M.from_mesh(AV, array.array("I", [0, 1, 7])), "faces[0][2]", "7")
 raises(ValueError, lambda: M.from_mesh(AV, PF, normals=array.array("f", [0, 0, 1] * 4 + [0, 0, 0])), "normals[4]", "zero")
 
+# --- review fixes (#656) ---------------------------------------------------------------------
+# Only bytes/bytearray are raw; a typed 'B' buffer (array('B'), uint8 numpy) is never reinterpreted.
+raises(TypeError, lambda: M.from_mesh(array.array("B", bytes(array.array("f", flat(PV)))), PF), "vertices", "'B'")
+raises(TypeError, lambda: M.from_mesh(PV, array.array("B", bytes(array.array("I", flat(PF))))), "faces", "'B'")
+M.from_mesh(memoryview(struct.pack("15f", *flat(PV))), PF)
+check(True, "memoryview of bytes is still raw")
+raises(TypeError, lambda: M.from_mesh(memoryview(array.array("B", bytes(array.array("f", flat(PV))))), PF),
+       "vertices", "'B'")
+
+# Empty normals buffer = normals given, zero of them: same ValueError as an empty list.
+raises(ValueError, lambda: M.from_mesh(PV, PF, normals=[]), "normals", "0")
+raises(ValueError, lambda: M.from_mesh(PV, PF, normals=array.array("f")), "normals", "0")
+raises(ValueError, lambda: M.from_mesh(PV, PF, normals=b""), "normals", "0")
+raises(ValueError, lambda: M.from_mesh(PV, PF, normals=array.array("f"), smooth=True), "normals")
+raises(ValueError, lambda: M.from_mesh(PV, PF, normals=[], smooth=True), "normals")
+
+# The real cause of a buffer failure is reported, not a blanket "C-contiguous".
+rel = memoryview(array.array("f", flat(PV)))
+rel.release()
+try:
+    M.from_mesh(rel, PF)
+    check(False, "released memoryview raised nothing")
+except ValueError as e:
+    check("released" in str(e) and "vertices" in str(e) and "contiguous" not in str(e),
+          "released memoryview: %r" % str(e))
+raises(ValueError, lambda: M.from_mesh(memoryview(array.array("f", flat(PV)))[::2], PF), "vertices", "contiguous")
+
+# Explicit byte order: host order accepted (ctypes reports '<f'), the opposite refused.
+import ctypes  # noqa: E402
+cv = (ctypes.c_float * 15)(*flat(PV))
+cf = (ctypes.c_uint32 * 9)(*flat(PF))
+check(memoryview(cv).format in ("<f", "f"), "ctypes format %r" % memoryview(cv).format)
+cb = M.from_mesh(cv, cf)
+check(cb.bounds == lst.bounds and cb.triangle_count == lst.triangle_count, "ctypes c_float/c_uint32 arrays")
+swap = (ctypes.c_float.__ctype_be__ if sys.byteorder == "little" else ctypes.c_float.__ctype_le__) * 15
+sw = swap(*flat(PV))
+raises(TypeError, lambda: M.from_mesh(sw, PF), "vertices", "float32")
+swi = (ctypes.c_uint32.__ctype_be__ if sys.byteorder == "little" else ctypes.c_uint32.__ctype_le__) * 9
+raises(TypeError, lambda: M.from_mesh(PV, swi(*flat(PF))), "faces", "uint32")
+
 
 # --- identical pixels ----------------------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

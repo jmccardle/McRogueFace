@@ -24,6 +24,7 @@
 #endif
 
 #include <cmath>
+#include <bit>
 #include <cstring>
 #include <algorithm>
 
@@ -1913,17 +1914,34 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
     Py_buffer view;
     if (PyObject_GetBuffer(obj, &view, PyBUF_FORMAT | PyBUF_C_CONTIGUOUS) < 0) {
         PyErr_Clear();
+        // Report the real cause: if the buffer can be had with strides, contiguity was the problem;
+        // otherwise the exception of the second attempt (released memoryview, MemoryError...) is it.
+        if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) < 0) {
+            prefix_error(what);
+            return false;
+        }
+        PyBuffer_Release(&view);
         PyErr_Format(PyExc_ValueError, "%s buffer must be C-contiguous", what);
         return false;
     }
     struct Release { Py_buffer* v; ~Release() { PyBuffer_Release(v); } } release{&view};
+    // Raw bytes are only bytes / bytearray (or a memoryview of one): a typed 'B' buffer
+    // (array('B'), numpy uint8) is data of another type and is never reinterpreted.
+    bool bytes_like = PyBytes_Check(obj) || PyByteArray_Check(obj);
+    if (!bytes_like && PyMemoryView_Check(obj)) {
+        PyObject* base = PyMemoryView_GET_BUFFER(obj)->obj;
+        bytes_like = base && (PyBytes_Check(base) || PyByteArray_Check(base));
+    }
     const char* f = view.format ? view.format : "B";
-    if (*f == '@' || *f == '=') ++f;
-    const bool raw = f[0] == 'B' && f[1] == '\0';
+    // An explicit byte order is fine when it is the host's ('<' little-endian, '>' big-endian);
+    // the opposite order stays in the string and fails the format check below.
+    const char native_order = std::endian::native == std::endian::little ? '<' : '>';
+    if (*f == '@' || *f == '=' || *f == native_order) ++f;
+    const bool raw = bytes_like && f[0] == 'B' && f[1] == '\0';
     const bool typed = f[0] == code && f[1] == '\0' && view.itemsize == 4;
     if (!raw && !typed) {
-        PyErr_Format(PyExc_TypeError, "%s buffer has format '%s' (itemsize %zd); expected %s "
-                     "(or raw bytes of it)", what, view.format ? view.format : "B", view.itemsize, want);
+        PyErr_Format(PyExc_TypeError, "%s buffer has format '%s' (itemsize %zd); expected host-order %s "
+                     "(or bytes / bytearray of it)", what, view.format ? view.format : "B", view.itemsize, want);
         return false;
     }
     if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != 3 && !raw)) {
@@ -2056,6 +2074,11 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         if (!read_buffer3(normals_obj, "normals", 'f', flat)) return NULL;
         in.normals.resize(flat.size() / 3);
         std::memcpy(in.normals.data(), flat.data(), flat.size() * sizeof(float));
+        if (in.normals.empty() && !in.vertices.empty()) {
+            PyErr_Format(PyExc_ValueError, "normals has 0 entries for %zd vertices (one per vertex)",
+                         (Py_ssize_t)in.vertices.size());
+            return NULL;
+        }
     } else if (normals_obj != Py_None) {
         mcrf::PyRef items(as_items(normals_obj, "normals", "a sequence of (x, y, z), one per vertex"));
         if (!items) return NULL;
@@ -2070,6 +2093,11 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
                          (Py_ssize_t)in.vertices.size());
             return NULL;
         }
+    }
+
+    if (normals_obj != Py_None && in.smooth) {   // given at all, even empty
+        PyErr_SetString(PyExc_ValueError, "give normals or smooth=True, not both (smooth computes normals)");
+        return NULL;
     }
 
     if (face_colors_obj != Py_None) {
@@ -2354,9 +2382,10 @@ PyMethodDef Model3D::methods[] = {
                    "Every face gets its own vertices (vertex_count is the total number of face corners). "
                    "Bulk input: vertices and normals may be any C-contiguous buffer of float32 (array('f'), "
                    "memoryview, numpy float32 array, 1-D with a multiple of 3 values or N x 3), and faces a "
-                   "buffer of uint32 (array('I'), 3 per triangle, 1-D or N x 3); raw bytes/bytearray are read "
-                   "as native-endian float32 / uint32. A buffer of any other format (float64, int64, int32...) "
-                   "is a TypeError, never converted. face_colors, vertex_colors and uvs take sequences only.")
+                   "buffer of uint32 (array('I'), 3 per triangle, 1-D or N x 3); bytes/bytearray (and a memoryview of them) are read "
+                   "as native-endian float32 / uint32. A buffer of any other format (float64, int64, int32, uint8...) "
+                   "or the opposite byte order is a TypeError, never converted; an explicit host byte-order prefix ('<' on "
+                   "little-endian, as ctypes arrays report) is accepted. face_colors, vertex_colors and uvs take sequences only.")
          MCRF_ARGS_START
          MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers: anything with __float__ or __index__ (int, float, bool, numpy scalars)")
          MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices: ints or anything with __index__ (numpy integers; a float is a TypeError)")
