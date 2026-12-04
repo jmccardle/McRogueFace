@@ -515,6 +515,17 @@ void Model3D::render(unsigned int shader, const mat4& model,
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
 
+    // A skinned model with no pose given (no clip playing, #656): its vertices live in
+    // skinned_meshes_, which only renderSkinned draws. Draw the rest pose: the default local
+    // transforms through the skeleton, as a clip sampled at a keyframe would produce.
+    if (has_skeleton_ && !skinned_meshes_.empty()) {
+        std::vector<mat4> global, rest;
+        skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
+        skeleton_.computeBoneMatrices(global, rest);
+        renderSkinned(shader, model, view, projection, rest, tint, unlit);
+        return;
+    }
+
     // Calculate MVP
     mat4 mvp = projection * view * model;
 
