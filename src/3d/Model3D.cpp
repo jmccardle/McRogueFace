@@ -811,12 +811,28 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
     if (!in.vertex_colors.empty() && in.vertex_colors.size() != nv)
         return fail(BuildError::Value, "vertex_colors has " + std::to_string(in.vertex_colors.size()) +
                     " colours for " + std::to_string(nv) + " vertices");
+    if (!in.normals.empty() && in.smooth)
+        return fail(BuildError::Value, "give normals or smooth=True, not both (smooth computes normals)");
+    if (!in.normals.empty() && in.normals.size() != nv)
+        return fail(BuildError::Value, "normals has " + std::to_string(in.normals.size()) +
+                    " entries for " + std::to_string(nv) + " vertices (one per vertex)");
     if (!in.uvs.empty() && in.uvs.size() != nf)
         return fail(BuildError::Value, "uvs has " + std::to_string(in.uvs.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
     if (!in.unlit.empty() && in.unlit.size() != nf)
         return fail(BuildError::Value, "unlit has " + std::to_string(in.unlit.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
+
+    std::vector<vec3> givenNormals(in.normals.size());
+    for (size_t i = 0; i < in.normals.size(); ++i) {
+        const vec3& n = in.normals[i];
+        if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z))
+            return fail(BuildError::Value, "normals" + at(i) + " is not finite");
+        double l = std::sqrt(double(n.x) * n.x + double(n.y) * n.y + double(n.z) * n.z);
+        if (!(l > 1e-12))
+            return fail(BuildError::Value, "normals" + at(i) + " has zero length");
+        givenNormals[i] = vec3(float(n.x / l), float(n.y / l), float(n.z / l));
+    }
 
     // Validate every face; keep its (area-weighted) Newell normal.
     std::vector<dvec3> faceNormal(nf);
@@ -936,7 +952,9 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
             MeshVertex v;
             v.position = in.vertices[face[c]];
             v.normal = flat;
-            if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
+            if (!givenNormals.empty())
+                v.normal = givenNormals[face[c]];
+            else if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
                 v.normal = unit(vertexSum[face[c]]);
             if (!in.face_colors.empty())
                 v.color = in.face_colors.size() == 1 ? in.face_colors[0] : in.face_colors[f];
@@ -1873,19 +1891,20 @@ bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
-                                   "smooth", "unlit", "texture", "name", NULL};
+                                   "normals", "smooth", "unlit", "texture", "name", NULL};
     PyObject* vertices_obj = nullptr;
     PyObject* faces_obj = nullptr;
     PyObject* face_colors_obj = Py_None;
     PyObject* vertex_colors_obj = Py_None;
     PyObject* uvs_obj = Py_None;
-    int smooth = 0;
+    PyObject* normals_obj = Py_None;
+    PyObject* smooth_obj = Py_None;
     PyObject* unlit_obj = Py_None;
     PyObject* texture_obj = Py_None;
     PyObject* name_obj = nullptr;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOpOOO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOO", const_cast<char**>(kwlist),
             &vertices_obj, &faces_obj, &face_colors_obj, &vertex_colors_obj, &uvs_obj,
-            &smooth, &unlit_obj, &texture_obj, &name_obj)) {
+            &normals_obj, &smooth_obj, &unlit_obj, &texture_obj, &name_obj)) {
         return NULL;
     }
     const char* name = "mesh";
@@ -1899,7 +1918,11 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     FaceMeshInput in;
-    in.smooth = smooth != 0;
+    if (smooth_obj != Py_None) {
+        int smooth = PyObject_IsTrue(smooth_obj);
+        if (smooth < 0) return NULL;
+        in.smooth = smooth != 0;
+    }
 
     {
         mcrf::PyRef items(as_items(vertices_obj, "vertices", "a sequence of (x, y, z)"));
@@ -1944,6 +1967,22 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
                 if (v == -1 && PyErr_Occurred()) return NULL;
                 in.faces[f][c] = v;
             }
+        }
+    }
+
+    if (normals_obj != Py_None) {
+        mcrf::PyRef items(as_items(normals_obj, "normals", "a sequence of (x, y, z), one per vertex"));
+        if (!items) return NULL;
+        Py_ssize_t n = PyList_GET_SIZE(items.get());
+        in.normals.resize(n);
+        for (Py_ssize_t i = 0; i < n; ++i) {
+            if (!parse_numbers(PyList_GET_ITEM(items.get(), i), 3, &in.normals[i].x,
+                               "normals[" + std::to_string(i) + "]")) return NULL;
+        }
+        if (n == 0 && !in.vertices.empty()) {
+            PyErr_Format(PyExc_ValueError, "normals has 0 entries for %zd vertices (one per vertex)",
+                         (Py_ssize_t)in.vertices.size());
+            return NULL;
         }
     }
 
@@ -2218,7 +2257,8 @@ PyMethodDef Model3D::methods[] = {
          MCRF_SIG("(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, "
                   "face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, "
                   "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
-                  "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, "
+                  "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, "
+                  "normals: Sequence[tuple[float, float, float]] | None = None, smooth: bool = False, "
                   "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh')", "Model3D"),
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
@@ -2234,6 +2274,10 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("uvs", "per face, one (u, v) per corner, 0..1 across the whole texture with (0, 0) its "
                          "top-left pixel (v runs down like image rows), or None for a face drawn untextured. "
                          "Values outside 0..1 clamp to the edge texels")
+         MCRF_ARG("normals", "one (x, y, z) per vertex, finite and not zero (normalized for you), used for "
+                             "lighting instead of the computed normals; interpolated across a face. Length must "
+                             "equal vertices. Not with smooth=True (ValueError: smooth computes normals); "
+                             "smooth=False is fine. Does not change which side of a face is the front (winding)")
          MCRF_ARG("smooth", "False: flat shading, each face lit by its own normal. True: a vertex's normal is "
                             "the area-weighted average of the faces using it (a corner whose faces cancel, "
                             "back to back, keeps its face's normal)")
@@ -2245,7 +2289,7 @@ PyMethodDef Model3D::methods[] = {
          MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
                       "faces become separate submeshes (mesh_count)")
          MCRF_RAISES("TypeError", "a value of the wrong type; IndexError: an index out of range; ValueError: wrong "
-                     "lengths, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
+                     "lengths (normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
                      "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
                      "(including a corner collinear with the first, which leaves an empty fan triangle), both "
                      "colour arguments, or a texture without uvs. The message names the offending index")

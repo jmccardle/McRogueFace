@@ -77,6 +77,22 @@ raises(TypeError, lambda: M.from_mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1,
 raises(TypeError, lambda: M.from_mesh([(0, 0, 0), (1, 0, 0), (Opaque(), 1, 0)], [(0, 1, 2)]), "vertices[2]", "Opaque")
 raises(TypeError, lambda: M.from_mesh([(0, 0, 0), (1, 0, 0), ("1", 1, 0)], [(0, 1, 2)]), "vertices[2]")
 
+# --- 2. normals= validation ----------------------------------------------------------------
+Q = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+Z = (0, 0, 1)
+m = M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z, Z, (Flt(0), Flt(0), Flt(1)), Z])
+check(m.vertex_count == 4, "normals= accepts __float__ numbers")
+M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z] * 4, smooth=False)
+check(True, "normals= with smooth=False is fine")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z] * 4, smooth=True), "normals", "smooth")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z] * 3), "normals", "3", "4")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z] * 5), "normals", "5", "4")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z, Z, (0, float("nan"), 1), Z]), "normals[2]")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z, (0, 0, 0), Z, Z]), "normals[1]", "zero")
+raises(ValueError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z, Z, Z, (0, 1)]), "normals[3]")
+raises(TypeError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=[Z, Z, Z, (0, 1, "a")]), "normals[3]")
+raises(TypeError, lambda: M.from_mesh(Q, [(0, 1, 2, 3)], normals=5), "normals")
+
 if failures:
     print("FAILED: %d" % len(failures))
     sys.exit(1)

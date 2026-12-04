@@ -253,6 +253,7 @@ public:
         std::vector<std::vector<long long>> faces;   // vertex indices, checked by fromFaces
         std::vector<vec4> face_colors;     // empty, one for all faces, or one per face
         std::vector<vec4> vertex_colors;   // empty or one per vertex (not with face_colors)
+        std::vector<vec3> normals;         // empty or one per vertex; overrides flat/smooth (not with smooth)
         std::vector<std::vector<vec2>> uvs;  // empty, or per face one (u, v) per corner
         std::vector<bool> unlit;           // empty or one per face
         bool smooth = false;
