@@ -131,9 +131,13 @@ a1.move(10, 10)
 new_center = (a1.center.x, a1.center.y)
 assert new_center == (old_center[0] + 10, old_center[1] + 10), \
     f"Expected move to offset center by (10, 10): {old_center} -> {new_center}"
-# global_bounds tracks the moved arc; local bounds size is unchanged by a move
-assert a1.global_bounds[0].x == new_center[0], \
-    f"global_bounds should follow center x {new_center[0]}, got {a1.global_bounds[0].x}"
+# global_bounds tracks the moved arc: unparented it IS bounds, the box around the
+# center (#668; it used to start at the center)
+outer = a1.radius + a1.thickness / 2
+assert a1.global_bounds[0].x == new_center[0] - outer, \
+    f"global_bounds should start at center x - {outer} = {new_center[0] - outer}, got {a1.global_bounds[0].x}"
+assert tuple(a1.global_bounds[0]) == tuple(a1.bounds[0]), \
+    f"unparented global_bounds {a1.global_bounds} != bounds {a1.bounds}"
 print(f"  a1 moved from {old_center} to {new_center}")
 
 # Test 9: Negative angle span (draws in reverse)
