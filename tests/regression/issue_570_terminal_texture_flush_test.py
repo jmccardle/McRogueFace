@@ -18,7 +18,7 @@ def test(name, cond, msg=""):
         print(f"  FAIL: {name} {msg}")
 
 
-FONT = mcrfpy.Font("assets/JetbrainsMono.ttf")
+FONT = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 TEX16 = mcrfpy.Texture.from_font(FONT, 16)
 TEX24 = mcrfpy.Texture.from_font(FONT, 24)
 assert (TEX16.sprite_width, TEX16.sprite_height) != (TEX24.sprite_width, TEX24.sprite_height)

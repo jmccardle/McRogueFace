@@ -14,7 +14,7 @@ import random
 
 # -- Assets ------------------------------------------------------------------
 texture = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Try to load Wang tileset for pretty autotiling
 try:

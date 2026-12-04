@@ -15,7 +15,7 @@ import unicodedata
 
 import mcrfpy
 
-FONT = mcrfpy.Font("assets/JetbrainsMono.ttf")
+FONT = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 TEX = mcrfpy.Texture.from_font(FONT, 8, codepoints="aX")
 X = TEX.index("X")
 ROWS = 1000

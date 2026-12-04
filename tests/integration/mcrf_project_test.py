@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- init ---
     rc, out = tool("init", "my-game", cwd=tmp)
     check(rc == 0, "init exits 0 with no display (%d)%s" % (rc, "" if rc == 0 else "\n" + out[-400:]))
-    for rel in ("scripts/game.py", "assets/JetbrainsMono.ttf", "assets/kenney_tinydungeon.png",
+    for rel in ("scripts/game.py", "assets/McRogueFaceMono-Regular.ttf", "assets/McRogueFaceMono-OFL.txt",
+                "assets/kenney_tinydungeon.png",
                 "Makefile", ".mcrf.mk", ".gitignore", "VERSION", "pyrightconfig.json",
                 "typings/mcrfpy.pyi"):
         check((game / rel).is_file(), "init creates %s" % rel)
@@ -153,7 +154,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 nodot = PY.replace(".", "")
                 for rel in ("mcrogueface.exe", "python%s.dll" % nodot, "lib/Python/Lib/os.py",
                             "lib/Python/Lib/mcrf_project/runtime.py", "scripts/game.py",
-                            "assets/JetbrainsMono.ttf"):
+                            "assets/McRogueFaceMono-Regular.ttf"):
                     check(rel in names, "the Windows package has %s" % rel)
                 check(any(n.startswith("lib/Python/DLLs/_socket") for n in names),
                       "the Windows package has the extension modules (lib/Python/DLLs)")

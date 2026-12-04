@@ -9,7 +9,7 @@ TILESET_PATH = "assets/kenney_TD_MR_IP.png"
 TILESET_TILE_SIZE = 16
 BUTTON_TEXTURE_PATH = "assets/48px_ui_icons-KenneyNL.png"
 BUTTON_TEXTURE_SIZE = 48
-FONT_PATH = "assets/JetbrainsMono.ttf"
+FONT_PATH = "assets/McRogueFaceMono-Regular.ttf"
 
 # -- Sprite indices: entities ---------------------------------------------
 SPRITE_PLAYER = 84

@@ -28,8 +28,9 @@ from . import deps
 from . import runtime as rt
 
 # Copied into a new project's assets/: the files the engine loads when a Font or Texture
-# isn't given (mcrfpy.default_font, mcrfpy.default_texture).
-DEFAULT_ASSETS = ("JetbrainsMono.ttf", "kenney_tinydungeon.png")
+# isn't given (mcrfpy.default_font, mcrfpy.default_texture), and the engine font's licence,
+# which the SIL Open Font License requires to travel with the font.
+DEFAULT_ASSETS = ("McRogueFaceMono-Regular.ttf", "McRogueFaceMono-OFL.txt", "kenney_tinydungeon.png")
 
 STARTER_GAME = '''"""{name} - a McRogueFace game."""
 import mcrfpy

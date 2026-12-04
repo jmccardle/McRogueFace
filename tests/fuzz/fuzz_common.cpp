@@ -102,7 +102,7 @@ extern "C" int LLVMFuzzerInitialize(int* /*argc*/, char*** /*argv*/) {
     // reachable from cwd — CMake post-build copies them to build-fuzz/assets.
     try {
         McRFPy_API::default_font =
-            std::make_shared<PyFont>("assets/JetbrainsMono.ttf");
+            std::make_shared<PyFont>("assets/McRogueFaceMono-Regular.ttf");
         McRFPy_API::default_texture = std::make_shared<PyTexture>(
             "assets/kenney_tinydungeon.png", 16, 16);
         PyObject_SetAttrString(McRFPy_API::mcrf_module, "default_font",

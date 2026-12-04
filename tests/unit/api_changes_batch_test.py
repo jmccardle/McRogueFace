@@ -53,7 +53,7 @@ def test_issue_182_caption_size():
     """Test Caption read-only size, w, h properties"""
     print("Testing #182: Caption read-only size/w/h properties...")
 
-    font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+    font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
     caption = mcrfpy.Caption(text="Test Caption", pos=(100, 100), font=font)
 
     # Test size property

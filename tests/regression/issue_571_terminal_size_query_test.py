@@ -18,7 +18,7 @@ def check(cond, msg):
         failures.append(msg)
 
 
-FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "JetbrainsMono.ttf")
+FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "McRogueFaceMono-Regular.ttf")
 if not os.path.isfile(FONT_PATH):
     print("FAIL: missing", FONT_PATH)
     sys.exit(1)
