@@ -206,11 +206,24 @@ PyObjectsEnum UILine::derived_type() {
     return PyObjectsEnum::UILINE;
 }
 
+// #668: the box the drawn quad covers (the endpoints widened by thickness/2 across the
+// line, the same corners updateVertices() builds), in the parent's coordinates. It used
+// to be the endpoints' box alone, so an axis-aligned line had zero height and no point
+// on it was inside its own bounds.
 sf::FloatRect UILine::get_bounds() const {
-    float min_x = std::min(start_pos.x, end_pos.x);
-    float min_y = std::min(start_pos.y, end_pos.y);
-    float max_x = std::max(start_pos.x, end_pos.x);
-    float max_y = std::max(start_pos.y, end_pos.y);
+    const sf::Vector2f direction = end_pos - start_pos;
+    const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    const float half = thickness / 2.0f;
+    sf::Vector2f across;  // half the quad's extent on each axis, beyond the endpoints
+    if (length < 0.0001f) {
+        across = {half, half};  // zero-length: updateVertices draws a square dot
+    } else {
+        across = {std::abs(direction.y / length) * half, std::abs(direction.x / length) * half};
+    }
+    const float min_x = std::min(start_pos.x, end_pos.x) - across.x;
+    const float min_y = std::min(start_pos.y, end_pos.y) - across.y;
+    const float max_x = std::max(start_pos.x, end_pos.x) + across.x;
+    const float max_y = std::max(start_pos.y, end_pos.y) + across.y;
 
     return sf::FloatRect(min_x, min_y, max_x - min_x, max_y - min_y);
 }
