@@ -467,7 +467,7 @@ void Entity3D::update(float dt)
     // carries over into the next ones, so one long frame walks as far as many short ones.
     // #669: move_speed 0 is instant (as in 2D): the walk jumps to the end of its path on this
     // update, whatever dt is, and finishes as a timed walk does.
-    if (move_speed_ == 0.0f) {
+    if (move_speed_ == 0.0f) {   // the explicit instant rule (#669); also covers dt <= 0
         while (is_animating_) {
             world_pos_ = target_world_pos_;
             is_animating_ = false;
