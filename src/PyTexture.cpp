@@ -3,19 +3,26 @@
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
 #include "PyWrap.h"
+#include "PyColor.h"
 #include <cmath>
 #include <algorithm>
+#include <vector>
 
 PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
 : source(filename), sprite_width(sprite_w), sprite_height(sprite_h), sheet_width(0), sheet_height(0),
   display_width(-1), display_height(-1), display_offset_x(0), display_offset_y(0)
 {
     texture = sf::Texture();
-    if (!texture.loadFromFile(source)) {
-        // Failed to load texture - leave sheet dimensions as 0
-        // This will be checked in init()
-        return;
-    }
+    // Failed to load: leave sheet dimensions as 0, checked in init().
+#if defined(MCRF_HEADLESS)
+    // No image decoder in a headless build: its texture stub reports a size without
+    // pixels, and pixelImage() mirrors that stub (as from_rendered textures do).
+    if (!texture.loadFromFile(source)) return;
+#else
+    // #515: decode into the CPU mirror, then upload it (what loadFromFile does inside).
+    if (!image.loadFromFile(source) || !texture.loadFromImage(image)) return;
+    has_image = true;
+#endif
     texture.setSmooth(false);  // Disable smoothing for pixel art
     auto size = texture.getSize();
     sheet_width = (size.x / sprite_width);
@@ -77,6 +84,8 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
         return nullptr;
     }
     ptex->texture.setSmooth(false);
+    ptex->image = img;  // #515: the CPU mirror
+    ptex->has_image = true;
 
     ptex->source = name;
     ptex->sprite_width = sprite_w;
@@ -388,7 +397,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     // Validate all elements are Texture objects and collect images
-    std::vector<sf::Image> images;
+    std::vector<const sf::Image*> images;  // #515: the layers' CPU mirrors
     unsigned int tex_w = 0, tex_h = 0;
 
     PyTypeObject* texture_type = &mcrfpydef::PyTextureType;
@@ -407,7 +416,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
             return NULL;
         }
 
-        sf::Image img = ptex->texture.copyToImage();
+        const sf::Image& img = ptex->pixelImage();
         auto size = img.getSize();
 
         if (i == 0) {
@@ -420,7 +429,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
                 tex_w, tex_h, i, size.x, size.y);
             return NULL;
         }
-        images.push_back(std::move(img));
+        images.push_back(&img);
     }
 
     // Alpha-composite all layers bottom-to-top
@@ -430,11 +439,11 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
     for (unsigned int y = 0; y < tex_h; y++) {
         for (unsigned int x = 0; x < tex_w; x++) {
             // Start with first layer
-            sf::Color dst = images[0].getPixel(x, y);
+            sf::Color dst = images[0]->getPixel(x, y);
 
             // Composite each subsequent layer on top
             for (size_t i = 1; i < images.size(); i++) {
-                sf::Color src = images[i].getPixel(x, y);
+                sf::Color src = images[i]->getPixel(x, y);
                 if (src.a == 0) continue;
                 if (src.a == 255 || dst.a == 0) {
                     dst = src;
@@ -553,7 +562,7 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
         return NULL;
     }
 
-    sf::Image img = self->data->texture.copyToImage();
+    sf::Image img = self->data->pixelImage();  // #515: a copy of the CPU mirror
     auto size = img.getSize();
 
     for (unsigned int y = 0; y < size.y; y++) {
@@ -579,6 +588,89 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
         self->data->source + "+hsl");
     if (!ptex) return NULL;
     return PyTexture::pyobject_for(ptex);
+}
+
+// ============================================================================
+// #515: pixel access -- pixels(), copy(), tinted(color)
+// ============================================================================
+const sf::Image& PyTexture::pixelImage()
+{
+    // Only a texture made on the GPU (from_rendered) lacks a mirror. Its pixels never
+    // change after it is made, so one readback serves every later call.
+    if (!has_image) {
+        image = texture.copyToImage();
+        has_image = true;
+    }
+    return image;
+}
+
+std::shared_ptr<PyTexture> PyTexture::derive(const sf::Image& img, const std::string& name) const
+{
+    auto out = PyTexture::from_image(img, sprite_width, sprite_height, name);
+    if (!out) return nullptr;
+    out->display_width = display_width;
+    out->display_height = display_height;
+    out->display_offset_x = display_offset_x;
+    out->display_offset_y = display_offset_y;
+    // Every tile is where it was, so a font atlas's tables still describe the result.
+    if (font_atlas) out->font_atlas = std::make_unique<FontAtlasData>(*font_atlas);
+    return out;
+}
+
+static bool texture_valid_or_raise(PyTextureObject* self)
+{
+    if (self->data) return true;
+    PyErr_SetString(PyExc_RuntimeError, "Texture has invalid internal data (was __init__ called?)");
+    return false;
+}
+
+PyObject* PyTexture::py_pixels(PyTextureObject* self, PyObject* Py_UNUSED(args))
+{
+    if (!texture_valid_or_raise(self)) return NULL;
+    // No display check: the mirror is CPU memory, and a texture exists only if one was
+    // available when it was made.
+    const sf::Image& img = self->data->pixelImage();
+    auto size = img.getSize();
+    Py_ssize_t len = (Py_ssize_t)size.x * size.y * 4;
+    return PyBytes_FromStringAndSize(len ? (const char*)img.getPixelsPtr() : "", len);
+}
+
+PyObject* PyTexture::py_copy(PyTextureObject* self, PyObject* Py_UNUSED(args))
+{
+    if (!texture_valid_or_raise(self)) return NULL;
+    if (!mcrf::require_display_py("Texture.copy()")) return NULL;  // #451: a GL texture
+    auto out = self->data->derive(self->data->pixelImage(), self->data->source);
+    if (!out) return NULL;
+    return PyTexture::pyobject_for(out);
+}
+
+PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* keywords[] = {"color", nullptr};
+    PyObject* color_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(keywords), &color_obj))
+        return NULL;
+    sf::Color c;
+    if (!PyColor::to_color(color_obj, c)) return NULL;
+    if (!texture_valid_or_raise(self)) return NULL;
+    if (!mcrf::require_display_py("Texture.tinted()")) return NULL;  // #451: a GL texture
+
+    // Per-channel multiply, alpha included: out = (src * c + 127) / 255, integer maths,
+    // so white x c == c exactly and the result is the same on every backend.
+    const sf::Image& src = self->data->pixelImage();
+    auto size = src.getSize();
+    size_t n = (size_t)size.x * size.y * 4;
+    const sf::Uint8* in = src.getPixelsPtr();
+    const unsigned mul[4] = {c.r, c.g, c.b, c.a};
+    std::vector<sf::Uint8> buf(n);
+    for (size_t i = 0; i < n; i++)
+        buf[i] = (sf::Uint8)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
+    sf::Image img;
+    img.create(size.x, size.y, buf.data());
+
+    auto out = self->data->derive(img, self->data->source + "+tint");
+    if (!out) return NULL;
+    return PyTexture::pyobject_for(out);
 }
 
 // ============================================================================
@@ -678,6 +770,36 @@ PyMethodDef PyTexture::methods[] = {
          MCRF_ARG("lit_shift", "Lightness adjustment [-1.0, 1.0] (default 0.0)")
          MCRF_RETURNS("Texture: New texture with color-shifted pixels")
          MCRF_NOTE("Preserves alpha channel. Skips fully transparent pixels.")
+     )},
+    {"pixels", (PyCFunction)PyTexture::py_pixels, METH_NOARGS,
+     MCRF_METHOD(Texture, pixels,
+         MCRF_SIG("()", "bytes"),
+         MCRF_DESC("The texture's pixels as RGBA8 bytes, row-major from the top row down: "
+                   "pixel (x, y) is at offset (y * width + x) * 4."),
+         MCRF_RETURNS("bytes: a copy (never a live view), width * height * 4 long, where width = sheet_width * sprite_width and height = sheet_height * sprite_height for an evenly divided sheet")
+         MCRF_NOTE("Read from the texture's CPU copy of its pixels, so it works headless and on the web without reading the GPU back.")
+     )},
+    {"copy", (PyCFunction)PyTexture::py_copy, METH_NOARGS,
+     MCRF_METHOD(Texture, copy,
+         MCRF_SIG("()", "Texture"),
+         MCRF_DESC("A new, independent texture with the same pixels and geometry "
+                   "(sprite size, display bounds, source, and a font atlas's tile tables)."),
+         MCRF_RETURNS("Texture: a new texture that shares nothing with this one")
+         MCRF_RAISES("RuntimeError", "no display (#451)")
+     )},
+    {"tinted", (PyCFunction)PyTexture::py_tinted, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Texture, tinted,
+         MCRF_SIG("(color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str)", "Texture"),
+         MCRF_DESC("A new texture with every pixel multiplied by color, channel by channel, alpha included: "
+                   "out = (src * color + 127) // 255. White becomes exactly color, grey keeps its shade, "
+                   "and anti-aliased edges keep their alpha. Colour a white or grey sheet with this; "
+                   "hsl_shift cannot, since grey has no hue."),
+         MCRF_ARGS_START
+         MCRF_ARG("color", "Anything Color() accepts: a Color, an (r, g, b[, a]) tuple of ints 0-255, or a colour name / '#hex' string")
+         MCRF_RETURNS("Texture: a new texture with the same geometry; this one is unchanged")
+         MCRF_RAISES("TypeError", "color is not a colour value")
+         MCRF_RAISES("ValueError", "a component is outside 0-255, or the colour name is unknown")
+         MCRF_RAISES("RuntimeError", "no display (#451)")
      )},
     {NULL}  // Sentinel
 };
