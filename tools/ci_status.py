@@ -6,7 +6,8 @@
 REF is a branch name or a commit sha (7-40 hex digits); default: the current branch.
 A branch is resolved on the forge, so it reports what was PUSHED, not your local HEAD.
 
---wait polls until every job has finished and, when they all passed, until the
+--wait polls (once a minute, the floor: the forge bans faster pollers) until every
+job has finished and, when they all passed, until the
 branch's preview host answers (a new branch's host appears minutes after CI passes). Exit status: 0 all jobs passed, 1 a job
 failed, 2 still running (without --wait, or --timeout reached), 3 a usage, config or
 API error.
@@ -150,13 +151,16 @@ def failures_from_junit(xml_bytes, limit=40):
         sysout = case.find("system-out")
         if sysout is not None and sysout.text:
             text += "\n" + sysout.text
-        lines = [l for l in text.strip().splitlines() if l.strip()]
+        lines = []
+        for l in text.strip().splitlines():   # the message often repeats the body's first line
+            if l.strip() and (not lines or l != lines[-1]):
+                lines.append(l)
         out.append({"test": case.get("name"), "classname": case.get("classname"),
                     "tail": lines[-limit:]})
     return out
 
 
-def results(forge, sha, failed_jobs):
+def results(forge, sha, failed_jobs, publish_failed=False):
     """Published test results: {'state': ..., 'failures': {job: [...]}}."""
     template = env("MCRF_CI_RESULTS", required=False)
     if not template:
@@ -166,6 +170,8 @@ def results(forge, sha, failed_jobs):
     if code in (401, 403):
         return {"state": f"HTTP {code}: the token cannot read packages (it needs read:package)"}
     if code == 404:
+        if publish_failed:
+            return {"state": "not published: the publish job failed (see the run URL)"}
         return {"state": "not published (yet): the publish job writes them last"}
     if code != 200:
         return {"state": f"HTTP {code}: {body[:200]!r}"}
@@ -200,10 +206,13 @@ def preview(branch, passed):
         up = e.code
     except urllib.error.URLError as e:
         up = f"unreachable ({e.reason})"
+    except OSError as e:                      # a timeout, a reset connection
+        up = f"unreachable ({e})"
     return {"url": url, "http": up, "note": note}
 
 
-def snapshot(forge, sha, branch):
+def snapshot(forge, sha, branch, with_run=True):
+    """The commit's combined status: ONE request, plus the run lookup when with_run."""
     status = forge.need(f"commits/{sha}/status")
     jobs = {}
     for s in status.get("statuses") or []:
@@ -211,12 +220,19 @@ def snapshot(forge, sha, branch):
         jobs[name] = {"status": s["status"], "description": s.get("description"),
                       "url": forge.base + s["target_url"] if s.get("target_url", "").startswith("/")
                       else s.get("target_url")}
-    run = find_run(forge, sha)
+    run = find_run(forge, sha) if with_run else None
     if branch is None and run:
         branch = run.get("prettyref")
-    state = status.get("state") or ("pending" if run else "none")
-    if not jobs and not run:
+    # The forge calls a commit "failure" as soon as one job fails, while others still run.
+    # Finished means no job is pending; until then the state is "running" ("failing" once
+    # a job has failed).
+    if not jobs:
         state = "none"
+    elif any(j["status"] == "pending" for j in jobs.values()):
+        state = "failing" if any(j["status"] in ("failure", "error") for j in jobs.values()) \
+            else "running"
+    else:
+        state = status.get("state") or "error"
     return {"sha": sha, "branch": branch, "state": state,
             "run": run and {"url": run.get("html_url") or f"{forge.base}/{forge.repo}/actions/runs/{run['index_in_repo']}",
                             "status": run.get("status")},
@@ -248,22 +264,29 @@ def main():
     ap.add_argument("ref", nargs="?", help="branch name or commit sha (default: current branch)")
     ap.add_argument("--wait", action="store_true", help="poll until every job has finished")
     ap.add_argument("--timeout", type=int, default=3600, help="--wait gives up after this (s)")
-    ap.add_argument("--interval", type=int, default=30, help="--wait poll interval (s)")
+    ap.add_argument("--interval", type=int, default=60,
+                    help="--wait poll interval in seconds; at least 60 (the forge bans faster pollers)")
     ap.add_argument("--json", action="store_true", help="print one JSON object")
     args = ap.parse_args()
+    if args.interval < 60:
+        ap.error("--interval must be at least 60: the forge rate-limits and bans faster polling")
     try:
         forge = Forge()
         sha, branch = resolve(forge, args.ref)
         deadline = time.monotonic() + args.timeout
-        while True:
-            snap = snapshot(forge, sha, branch)
-            if snap["state"] in FINISHED or not args.wait or time.monotonic() > deadline:
+        # Polls make one forge request each, at most once a minute: the forge's rate limit
+        # and fail2ban ban an address that polls faster, and every agent shares one.
+        while args.wait:
+            state = snapshot(forge, sha, branch, with_run=False)["state"]
+            if state in FINISHED or time.monotonic() > deadline:
                 break
             time.sleep(args.interval)
+        snap = snapshot(forge, sha, branch)
         finished = snap["state"] in FINISHED
         passed = snap["state"] == "success"
         failed_jobs = [n for n, j in snap["jobs"].items() if j["status"] in ("failure", "error")]
-        res = results(forge, sha, failed_jobs) if finished else None
+        res = results(forge, sha, [j for j in failed_jobs if j != "publish"],
+                      publish_failed="publish" in failed_jobs) if finished else None
         prev = preview(snap["branch"], passed) if finished else None
         # A new branch's host appears some minutes after CI passes (the platform deploys it).
         while (args.wait and passed and prev and prev["url"] and prev.get("http") != 200
