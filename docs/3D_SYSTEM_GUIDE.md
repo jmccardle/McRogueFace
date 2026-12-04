@@ -221,21 +221,28 @@ primitives centred on their origin, with `color` baked into their vertices (defa
 `Model3D.cylinder(radius, height, segments, color)` and `Model3D.cone(...)` (defaults 0.5, 1.0,
 12) stand on the y axis, centred on the origin, capped, with flat-shaded sides.
 
-`Model3D.from_mesh(vertices, faces, *, face_colors, vertex_colors, uvs, smooth, unlit,
-texture, name)` builds a model from your own data: `vertices` are `(x, y, z)` in the model's
+`Model3D.from_mesh(vertices, faces, *, face_colors, vertex_colors, uvs, normals, smooth,
+unlit, texture, name)` builds a model from your own data: `vertices` are `(x, y, z)` in the model's
 own space (their origin is the pivot it is placed and rotated about), and each face is 3 or
 more vertex indices forming a planar, convex polygon. Counter-clockwise seen from outside is
 the front (+y up, +z forward, as everywhere here); back faces are not drawn, so a card meant to
 be seen from both sides needs its face twice, once reversed. `face_colors` is one colour or
 one per face, `vertex_colors` one per vertex; `smooth=True` averages normals over the faces
-sharing a vertex. `uvs` gives one `(u, v)` per corner of each face, 0..1 across the whole
+sharing a vertex; `normals=` gives one `(x, y, z)` per vertex instead (finite, not zero,
+normalized for you), interpolated across each face, and cannot be combined with `smooth=True`
+(`ValueError`). `uvs` gives one `(u, v)` per corner of each face, 0..1 across the whole
 texture with `(0, 0)` its top-left pixel, or `None` for a face that stays untextured.
 `Model3D.texture` (or `texture=`) is sampled nearest; the texel colour multiplies the
 face/vertex colour and the per-draw tint. A model without UVs refuses a texture; the
 primitives all have UVs. `unlit` (True, or one bool per face) draws those faces at full
 brightness, as billboards are, whatever `light_dir` says: lamps, screens, glowing pickups.
-`Entity3D.unlit = True` does the same for a whole entity. Bad data raises `ValueError`,
-`IndexError` or `TypeError` naming the offending index.
+`Entity3D.unlit = True` does the same for a whole entity. Numbers may be anything with `__float__` (vertices) or `__index__`
+(face indices), so numpy scalars work; a float index is a `TypeError`. For big meshes,
+`vertices` and `normals` may be a C-contiguous float32 buffer (`array('f')`, a `memoryview`, a
+numpy float32 array, 1-D or N x 3) and `faces` a uint32 buffer of triangles (3 per face); a buffer
+of any other format (float64, int64, int32...) is a `TypeError`, never converted. Colours and
+`uvs` take sequences only. Bad data raises `ValueError`, `IndexError` or `TypeError` naming the
+offending index.
 
 <!-- snippet: 523_3d_meshes region=primitives -->
 ```python
@@ -340,6 +347,8 @@ man.pitch = 90.0
 man.world_y = 0.0
 ```
 <!-- /snippet -->
+
+A skinned model with no clip playing (no `anim_clip` set) draws its rest pose.
 
 **What the loader reads:** mesh vertices (position, normal, vertex colour), the skin and
 the animation clips. It does **not** apply the transforms of the file's scene nodes (other
