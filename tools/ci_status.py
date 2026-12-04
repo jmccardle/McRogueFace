@@ -308,7 +308,8 @@ def run_snapshot(forge, run, number):
     else:
         state = "success"
     return {"sha": run["commit_sha"], "branch": run.get("prettyref"), "state": state,
-            "run": {"number": number, "url": run_url(forge, run), "status": run.get("status"),
+            # The run record is fetched once, before any --wait: its status would be stale.
+            "run": {"number": number, "url": run_url(forge, run), "status": state,
                     "event": event(run)},
             "manual_runs": [], "jobs": jobs}
 
