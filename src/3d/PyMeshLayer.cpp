@@ -342,6 +342,7 @@ static PyObject* MeshLayer_place_blocking_auto(PyMeshLayerObject* self, PyObject
 }
 
 static PyObject* MeshLayer_apply_texture_ranges(PyMeshLayerObject* self, PyObject* args, PyObject* kwds);
+static PyObject* MeshLayer_debug_quad_uvs(PyMeshLayerObject* self, PyObject* unused);
 
 PyMethodDef PyMeshLayer::methods[] = {
     {"build_terrain", (PyCFunction)MeshLayer_build_terrain, METH_VARARGS | METH_KEYWORDS,
