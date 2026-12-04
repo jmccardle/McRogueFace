@@ -208,7 +208,9 @@ def log_tail(forge, job_id, lines):
     end = max((i for i, l in enumerate(text) if "[runner]: RUN exit status" in l), default=None)
     step = text[:end + 1] if end is not None else text
     # A sanitizer's report can be far above the tail; its one-line SUMMARY says what it was.
-    summaries = list(dict.fromkeys(l.strip() for l in step if l.startswith("SUMMARY: ")))
+    # Indented when a test printed a child engine's stderr; BuildIds are noise.
+    summaries = list(dict.fromkeys(re.sub(r" \(BuildId: \w+\)", "", l.strip()) for l in step
+                                   if l.lstrip().startswith("SUMMARY: ")))
     tests = []
     starts = [i for i, l in enumerate(step) if l.strip() == "Failures:"]
     if starts:
