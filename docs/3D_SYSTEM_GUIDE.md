@@ -11,7 +11,7 @@ options, testing, performance and the limits.
 are not part of the 1.0 API freeze. They can change in a minor release.
 
 The examples come from the snippet library (`tests/snippets/520_3d_hello.py` to
-`530_3d_ps1_look.py`), where each one runs as a test; `tests/integration/guide_3d_recipes_test.py`
+`531_3d_moving_parts.py`), where each one runs as a test; `tests/integration/guide_3d_recipes_test.py`
 drives their callbacks and checks what the guide says they do. In the examples, `vp` is a
 `Viewport3D` and `scene` a `Scene`.
 
@@ -23,6 +23,7 @@ drives their callbacks and checks what the guide says they do. In the examples, 
 | place models | sections 5 and 6 |
 | build with blocks, or drive a vehicle | section 7 |
 | move characters on a grid, click to walk | section 8 |
+| build a vehicle or a crane from parts | section 8, "Moving parts" |
 | show sprites in 3D | section 9 |
 | change the light | section 10 |
 | test a 3D scene | section 12 |
@@ -334,7 +335,7 @@ man.anim_loop = True
 # The file stands the figure up with a rotation on its scene node, which the loader does
 # not apply (it reads the meshes and skin only): its +Z is up. Tilt it nose-up by 90
 # degrees, and put its feet (its origin) on the ground: an entity stands 0.5 above its
-# cell, where the centre of the 1-unit placeholder cube goes.
+# cell, where the centre of a 1-unit model (Model3D.cube) goes.
 man.pitch = 90.0
 man.world_y = 0.0
 ```
@@ -506,16 +507,18 @@ A `VoxelGrid` has no `animate()`: move it from a `Timer`, as here.
 
 An `Entity3D` is an object on the viewport's navigation grid. Give the viewport a grid
 first (`set_grid_size(width, depth)`, or `apply_heightmap` / `project_voxel_to_nav`), then
-append entities to `vp.entities`. With no `model`, an entity draws as a 1-unit cube in its
-`color`; with one, `color` multiplies the model's colours (default white).
+append entities to `vp.entities`. An entity draws its `model`, and `color` multiplies the
+model's colours (default white). With no `model` it draws nothing: give it `Model3D.cube()`
+for a 1-unit cube.
 
 An entity's cell is `pos` (`(x, z)`, integers). It stands in the middle of the cell, at the
-cell's `height` + 0.5 (the centre of the placeholder cube): `world_pos` is
+cell's `height` + 0.5 (the centre of a 1-unit model such as `Model3D.cube()`): `world_pos` is
 `((x + 0.5) * cell_size, height + 0.5, (z + 0.5) * cell_size)`.
 
 - `teleport(x, z)` jumps to a cell.
 - `follow_path(path)` walks a list of cells, one cell after another, `move_speed` seconds per
-  cell (default 0.2, 5 cells per second; the same contract as a 2D `Entity.move_speed`). A new
+  cell (default 0.2, 5 cells per second; the same contract as a 2D `Entity.move_speed`: 0 is
+  instant, a negative value raises `ValueError`). A new
   path **replaces** the steps still queued: the step in progress finishes, then the entity
   walks the new path (`follow_path(path, append=True)` queues it behind them instead). Every
   step must be a cell of the entity's viewport grid (ValueError naming the first that is not,
@@ -544,9 +547,11 @@ vp.place_blocking((5, 2), (1, 8))          # a wall: cells x=5, z=2..9
 for z in range(2, 10):
     vp.add_mesh("walls", mcrfpy.Model3D.cube(1.0, color=(140, 130, 120)), pos=(5.5, 0.5, z + 0.5))
 
-# With no model an entity draws as a 1-unit cube in its color. It stands in the
-# middle of its cell, 0.5 above the cell's height.
+# An entity draws its model, tinted by color; with no model it draws nothing. It stands in
+# the middle of its cell, 0.5 above the cell's height, which suits a 1-unit cube.
+cube = mcrfpy.Model3D.cube(1.0)
 hero = mcrfpy.Entity3D(pos=(2, 5), color=(80, 200, 255))
+hero.model = cube
 vp.entities.append(hero)
 
 hero.teleport(2, 6)                        # jump to a cell
@@ -569,6 +574,7 @@ field of view use. A later grid move puts the entity back on its cell.
 # Anything that is not grid-stepped (a projectile, a hovering drone) is placed in world
 # units with world_x / world_y / world_z, which animate() also drives.
 drone = mcrfpy.Entity3D(pos=(0, 0), color=(255, 200, 60), scale=0.5)
+drone.model = cube
 vp.entities.append(drone)
 drone.world_x, drone.world_y, drone.world_z = 9.5, 2.5, 2.5
 drone.animate("world_z", 9.5, 4.0, mcrfpy.Easing.EASE_IN_OUT, loop=True)
@@ -625,6 +631,200 @@ entity (discovered = ever seen).
 
 `vp.entities` is a list-like `EntityCollection3D`: `append`, `extend`, `remove`, `pop`,
 `find(name)`, `len()`, indexing (negative too) and iteration.
+
+### Moving parts: children
+
+An entity can own other entities. `entity.children` is a collection like `vp.entities`
+(`append`, `extend`, `remove`, `pop`, `clear`, `find(name)`, `len()`, indexing, iteration), and
+`child.parent` (read-only) is the owner, or None. Only roots are in `vp.entities` and on the
+navigation grid; a child draws and moves with its parent. This is how to build a vehicle, a
+crane or a character: one tree per object.
+
+**A group node.** An entity with no `model` draws nothing (`Model3D.cube()` is the way to get a
+cube). It is still a node: its children draw, and a model-less parent never hides them from
+frustum culling, because each child is culled by its own bounds (a model-less entity's own are
+a point). So the root of a tree is usually a model-less handle that stands on the grid, and
+the visible parts hang under it.
+
+<!-- snippet: 531_3d_moving_parts region=build -->
+```python
+# A vehicle is a tree of entities. The root, "car", has no model: it is a group node that
+# draws nothing itself and stands on the navigation grid. Its parts are its children.
+box = mcrfpy.Model3D.cube(1.0)               # white; each part tints it with color
+
+
+def part(name, color, scale):
+    e = mcrfpy.Entity3D(color=color, scale=scale)
+    e.model = box
+    e.name = name
+    return e
+
+
+car = mcrfpy.Entity3D(pos=(3, 6))
+car.name = "car"
+vp.entities.append(car)
+
+body = part("body", (200, 60, 50), (1.2, 0.5, 2.4))
+car.children.append(body)
+body.world_y = 0.15                          # a child's world_x/y/z are relative to car
+
+wheels = []
+for x, z in ((-0.7, -0.8), (0.7, -0.8), (-0.7, 0.8), (0.7, 0.8)):
+    wheel = part("wheel", (40, 40, 40), (0.3, 0.6, 0.6))
+    car.children.append(wheel)
+    wheel.world_x, wheel.world_y, wheel.world_z = x, -0.2, z
+    wheels.append(wheel)
+
+# A crane: "arm" is another group node, pitched; its beam and its hook are its children, so
+# the hook sits at the end of the beam whatever the pitch. A scale reaches a node's children
+# too, which is why the beam's long scale is on the beam and not on arm.
+arm = mcrfpy.Entity3D(pitch=40.0)
+car.children.append(arm)
+arm.world_y, arm.world_z = 0.55, -0.9
+beam = part("beam", (230, 200, 60), (0.12, 0.12, 1.6))
+arm.children.append(beam)
+beam.world_z = 0.8
+hook = part("hook", (230, 230, 230), (0.2, 0.2, 0.2))
+arm.children.append(hook)
+hook.world_z = 1.6
+
+assert car.model is None                     # #655: no model, nothing drawn by car itself
+assert list(car.children) == [body] + wheels + [arm]
+assert hook.parent is arm and arm.parent is car
+assert car.parent is None and car.viewport is vp and hook.viewport is vp
+```
+<!-- /snippet -->
+
+**One owner.** An entity is in one place: a viewport, or one parent's `children`. Appending it
+somewhere else moves it, whether it was a root or a child. Appending an entity to its own
+children, or to a descendant's, would make it its own ancestor: that raises `ValueError` and
+changes nothing. (`raises` here is `unittest`'s `assertRaises`, shorthand for "this call must
+raise".) Removing a root from the viewport takes its children with it.
+
+<!-- snippet: 531_3d_moving_parts region=owner -->
+```python
+# An entity has one owner: a viewport, or one parent. Appending it somewhere else moves it.
+raises = unittest.TestCase().assertRaises    # shorthand: the call inside must raise
+
+spare = part("spare", (40, 40, 40), (0.3, 0.6, 0.6))
+car.children.append(spare)
+arm.children.append(spare)                   # the crane picks it up: out of car.children
+assert spare.parent is arm and spare not in car.children
+vp.entities.append(spare)                    # ...a root belongs to the viewport
+assert spare.parent is None and spare in vp.entities
+car.children.append(spare)                   # ...and back on the car
+assert spare.parent is car and spare not in vp.entities
+spare.world_y, spare.world_z = 0.2, -1.5
+
+# A cycle would make an entity its own ancestor; it raises, and nothing changes.
+with raises(ValueError):
+    hook.children.append(car)
+with raises(ValueError):
+    car.children.append(car)
+assert car.parent is None and hook.parent is arm
+```
+<!-- /snippet -->
+
+**Parent-relative values.** A child's `world_x`/`world_y`/`world_z`, `rotation`, `pitch`,
+`roll` and `scale` are relative to its parent, and so is what `animate()` drives: spin a
+wheel with `wheel.animate("pitch", ...)` and it turns on the car, wherever the car is. They
+compose down the tree, the scale included, so give a node with children a plain scale and put
+a squashed one on a leaf, as the crane's beam does. `to_world(point=(0, 0, 0))` returns where a
+point of the entity's own space is in the world (a tuple of floats).
+
+<!-- snippet: 531_3d_moving_parts region=frames -->
+```python
+# world_x/y/z, rotation, pitch, roll and scale of a child are relative to its parent.
+# to_world(point) says where a point of the entity's own space is in the world.
+assert tuple(round(v, 3) for v in wheels[3].to_world()) == (4.2, 0.3, 7.3)
+car.rotation = 90.0                          # turn the whole car: +Z (ahead) is now +X
+assert tuple(round(v, 3) for v in wheels[3].to_world()) == (4.3, 0.3, 5.8)
+assert round(wheels[3].world_x, 3) == 0.7            # its own values did not change
+car.scale = 2.0                              # a parent's scale reaches its children
+assert tuple(round(v, 3) for v in wheels[3].to_world()) == (5.1, 0.1, 5.1)
+car.scale = 1.0
+```
+<!-- /snippet -->
+
+**No cell for a child.** A child is placed by its offset, not by a cell. `pos` and `grid_pos`
+(read or assign), `teleport()`, `path_to()`, `follow_path()`, `at()` and `update_visibility()`
+raise `RuntimeError` on one. Walk the root; its children go along. Becoming a child drops any
+path the entity was following.
+
+<!-- snippet: 531_3d_moving_parts region=grid -->
+```python
+# A child has no cell: the navigation grid and pos/grid_pos belong to roots.
+with raises(RuntimeError):
+    wheels[0].pos
+with raises(RuntimeError):
+    wheels[0].teleport(1, 1)
+with raises(RuntimeError):
+    wheels[0].follow_path([(1, 1)])
+assert car.pos == (3, 6)                     # the root has one
+```
+<!-- /snippet -->
+
+**Moving between owners.** A root that becomes a child keeps where it stood: its offset from
+the new parent is the position it had in the world, the middle of its cell. So set the offset
+*after* appending. A child moved back to `vp.entities` is a root again and snaps to the cell
+it had before, whatever its offset was.
+
+<!-- snippet: 531_3d_moving_parts region=reparent -->
+```python
+# A root moved into children keeps where it stood, as its offset from the new parent: the
+# middle of its cell. Set the offset after appending. Moved back to vp.entities, the entity
+# snaps to the cell it had before, whatever its offset was.
+crate = part("crate", (150, 110, 70), (0.6, 0.6, 0.6))
+vp.entities.append(crate)
+crate.teleport(8, 2)
+assert crate.world_pos == (8.5, 0.5, 2.5)
+car.children.append(crate)
+assert crate.world_pos == (8.5, 0.5, 2.5)    # now an offset from car, not a place in the world
+crate.world_x, crate.world_y, crate.world_z = 0.0, 0.7, 0.0
+vp.entities.append(crate)
+assert crate.pos == (8, 2) and crate.world_pos == (8.5, 0.5, 2.5)
+```
+<!-- /snippet -->
+
+**Flags are not inherited.** `unlit` belongs to one entity: unlit parts and lit parts can share
+a tree. `color` is the same, and each part tints its own model. `Entity3D(viewport=vp)` puts the new entity in `vp.entities`, as `append` does.
+
+<!-- snippet: 531_3d_moving_parts region=flags -->
+```python
+# unlit is not inherited: a child is lit unless it says otherwise.
+body.unlit = True                            # the body shows its colours flat
+assert wheels[0].unlit is False and beam.unlit is False
+
+# Entity3D(viewport=vp) attaches the new entity to vp.entities, as append does.
+post = mcrfpy.Entity3D(pos=(9, 9), scale=(0.3, 1.5, 0.3), color=(200, 200, 200), viewport=vp)
+post.model = box
+assert post.viewport is vp and post in vp.entities
+```
+<!-- /snippet -->
+
+**Walking speed.** `move_speed` is the seconds a one-cell step takes, as on a 2D `Entity`
+(default 0.2). 0 is instant: a path completes on the next update, and `is_moving` is False
+afterwards. A negative or non-finite value raises `ValueError`.
+
+<!-- snippet: 531_3d_moving_parts region=speed -->
+```python
+# move_speed is the seconds one cell step takes (the same on a 2D Entity). 0 is instant: the
+# walk is done on the next update. Negative and non-finite values raise ValueError.
+with raises(ValueError):
+    car.move_speed = -0.1
+with raises(ValueError):
+    car.move_speed = float("nan")
+car.move_speed = 0.0
+car.follow_path([(4, 6), (5, 6), (6, 6)])
+assert car.is_moving                         # queued; nothing has updated yet
+mcrfpy.step(0.016)
+assert car.pos == (6, 6) and not car.is_moving
+```
+<!-- /snippet -->
+
+The tree is walked recursively, so a chain of very many levels fails: tens of thousands of
+levels work here (50,000 tried), a hundred thousand crash the process. Real objects are a few
+levels deep.
 
 ---
 
@@ -853,6 +1053,8 @@ not surprised.
   texture mapping is always perspective-correct.
 - **`light_dir`, `camera_pos` and `camera_target` are not animatable;** a `VoxelGrid` and a
   `Billboard` have no `animate()`. Drive them from a `Timer`.
+- **A deep entity tree crashes:** `children` nest recursively, and a chain of about 100,000
+  levels overflows the stack (section 8, "Moving parts").
 - **An entity always stands 0.5 above its cell's height**, the height of the cell's corner
   sample, not of its middle; on a slope it can float or sink, and a model whose origin is at
   its feet floats by 0.5 (set `world_y`; a grid move resets it).
@@ -890,7 +1092,7 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |

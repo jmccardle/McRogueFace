@@ -33,7 +33,7 @@ man.anim_loop = True
 # The file stands the figure up with a rotation on its scene node, which the loader does
 # not apply (it reads the meshes and skin only): its +Z is up. Tilt it nose-up by 90
 # degrees, and put its feet (its origin) on the ground: an entity stands 0.5 above its
-# cell, where the centre of the 1-unit placeholder cube goes.
+# cell, where the centre of a 1-unit model (Model3D.cube) goes.
 man.pitch = 90.0
 man.world_y = 0.0
 # endregion
