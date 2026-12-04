@@ -377,12 +377,22 @@ PyMethodDef PyMeshLayer::methods[] = {
                   "through the sprite_sheet_layout grid")
          MCRF_RAISES("ValueError", "no sprite_sheet_layout set, no texture set, no terrain (build_terrain first), an empty list, "
                      "a range with a non-finite height or min_height > max_height, a sprite_index outside the "
-                     "layout, a tuple not of length 3, or a terrain cell that no range covers (nothing is changed)")
+                     "layout, a tuple not of length 3, a terrain cell that no range covers (nothing is changed), "
+                     "a layout finer than the texture, or a layout with more sprites than a sprite index can address")
          MCRF_RAISES("TypeError", "ranges is not a sequence of tuples, or an entry has the wrong types")
          MCRF_NOTE("Set texture and sprite_sheet_layout first: the sprites are inset by half a texel of "
                    "the texture's size so a cell never samples its neighbour. The UVs are written now: "
                    "changing the layout or the texture afterwards leaves them stale, so call "
                    "apply_texture_ranges again after either changes.")
+     )},
+    {"debug_quad_uvs", (PyCFunction)MeshLayer_debug_quad_uvs, METH_NOARGS,
+     MCRF_METHOD(MeshLayer, debug_quad_uvs,
+         MCRF_SIG("()", "list[tuple[float, float, float, float]]"),
+         MCRF_DESC("Diagnostic: one (u0, v0, u1, v1) UV rectangle per terrain quad, in build order. "
+                   "Empty when the layer has no terrain. For tests: it is how the half-texel sprite "
+                   "inset is verified."),
+         MCRF_RETURNS("UV rectangles actually written (the whole texture per cell before any "
+                      "apply_texture_ranges call)")
      )},
     {"add_mesh", (PyCFunction)MeshLayer_add_mesh, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(MeshLayer, add_mesh,
@@ -664,6 +674,24 @@ static PyObject* MeshLayer_apply_texture_ranges(PyMeshLayerObject* self, PyObjec
     Py_RETURN_NONE;
 }
 
+// Diagnostic for tests: the UV rectangles actually written per terrain quad.
+static PyObject* MeshLayer_debug_quad_uvs(PyMeshLayerObject* self, PyObject* /*unused*/) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    const auto quads = layer->terrainQuadUVs();
+    PyObject* list = PyList_New(quads.size());
+    if (!list) return NULL;
+    for (size_t i = 0; i < quads.size(); i++) {
+        PyObject* tup = Py_BuildValue("(ffff)", quads[i][0], quads[i][1], quads[i][2], quads[i][3]);
+        if (!tup) {
+            Py_DECREF(list);
+            return NULL;
+        }
+        PyList_SET_ITEM(list, i, tup);
+    }
+    return list;
+}
+
 static PyObject* MeshLayer_get_vertex_count(PyMeshLayerObject* self, void*) {
     MeshLayer* layer = layer_of(self);
     if (!layer) return NULL;
@@ -723,10 +751,11 @@ PyGetSetDef PyMeshLayer::getsetters[] = {
          "textures. Anything but a Texture or None raises TypeError."), NULL},
     {"sprite_sheet_layout", (getter)MeshLayer_get_sprite_sheet_layout, (setter)MeshLayer_set_sprite_sheet_layout,
      MCRF_PROPERTY(sprite_sheet_layout,
-         "How the texture divides into sprites for apply_texture_ranges: (tiles_per_row, tiles_per_col) "
-         "(tuple[int, int] | None; None until set). Changing it does not touch the UVs already written: "
-         "call apply_texture_ranges again after a layout change. Set a 2-sequence of positive ints; anything else "
-         "raises (ValueError for non-positive counts or the wrong length, TypeError for non-ints)."), NULL},
+         "How the texture divides into sprites for apply_texture_ranges (tuple | None). None until set. "
+         "Changing it does not touch the UVs already written: call apply_texture_ranges again after a layout "
+         "change. Set a 2-sequence of positive ints; anything else raises (ValueError for non-positive counts "
+         "or the wrong length, TypeError for non-ints). The layout must fit the texture: more columns than "
+         "the texture is wide, or more rows than it is tall, raises ValueError when ranges are applied."), NULL},
     {"vertex_count", (getter)MeshLayer_get_vertex_count, NULL,
      MCRF_PROPERTY(vertex_count, "Vertices in the terrain mesh (int, read-only)."), NULL},
     {"mesh_count", (getter)MeshLayer_get_mesh_count, NULL,

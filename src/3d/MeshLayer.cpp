@@ -7,6 +7,7 @@
 #include "Shader3D.h"
 #include "../platform/GLContext.h"
 #include "PyWrap.h"
+#include <climits>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
@@ -197,7 +198,16 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     if (ranges.empty()) {
         throw std::invalid_argument("ranges is empty: give at least one (min_height, max_height, sprite_index)");
     }
-    const int sprites = tilesPerRow_ * tilesPerCol_;
+    // The sprite count is computed in 64 bits: tilesPerRow_ * tilesPerCol_ overflows
+    // an int for very large layouts, which is undefined behaviour. A count no int
+    // sprite index can address is refused outright.
+    const long long sprites = static_cast<long long>(tilesPerRow_) * tilesPerCol_;
+    if (sprites > INT_MAX) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout (" << tilesPerRow_ << ", " << tilesPerCol_ << ") has " << sprites
+           << " sprites, more than the " << INT_MAX << " a sprite index can address";
+        throw std::invalid_argument(ss.str());
+    }
     for (size_t i = 0; i < ranges.size(); i++) {
         const auto& r = ranges[i];
         std::ostringstream ss;
@@ -226,6 +236,16 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     const sf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
     if (texSize.x == 0 || texSize.y == 0) {
         throw std::invalid_argument("the layer's texture has no pixels");
+    }
+    // The layout must fit the texture: a tile narrower than one texel would be
+    // mirrored or collapsed (its UV interval inverts or vanishes once inset).
+    if (static_cast<unsigned>(tilesPerRow_) > texSize.x ||
+        static_cast<unsigned>(tilesPerCol_) > texSize.y) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout (" << tilesPerRow_ << ", " << tilesPerCol_ << ") is finer than the "
+           << texSize.x << "x" << texSize.y << " texture: each tile would be less than one texel; "
+           << "use a layout no finer than the texture, or a larger texture";
+        throw std::invalid_argument(ss.str());
     }
     const float insetU = 0.5f / static_cast<float>(texSize.x);
     const float insetV = 0.5f / static_cast<float>(texSize.y);
@@ -290,6 +310,26 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     }
 
     dirty_ = true;
+}
+
+std::vector<std::array<float, 4>> MeshLayer::terrainQuadUVs() const {
+    std::vector<std::array<float, 4>> quads;
+    // Vertices are stored as triangles, 6 per quad, in buildFromHeightmap order.
+    const size_t nquads = vertices_.size() / 6;
+    quads.reserve(nquads);
+    for (size_t q = 0; q < nquads; q++) {
+        float u0 = vertices_[q * 6].texcoord.x, u1 = u0;
+        float v0 = vertices_[q * 6].texcoord.y, v1 = v0;
+        for (size_t k = 1; k < 6; k++) {
+            const vec2& uv = vertices_[q * 6 + k].texcoord;
+            u0 = std::min(u0, uv.x);
+            u1 = std::max(u1, uv.x);
+            v0 = std::min(v0, uv.y);
+            v1 = std::max(v1, uv.y);
+        }
+        quads.push_back({u0, v0, u1, v1});
+    }
+    return quads;
 }
 
 // =============================================================================

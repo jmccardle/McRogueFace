@@ -181,10 +181,10 @@ check(kind(left) == "blue" and kind(right) == "red",
       "swapping the sprite indices swaps the colours: %s, %s" % (left, right))
 
 # --- no seams: a cell never samples its neighbour sprite ------------------------------------
-# (Deterministic detection is not feasible: with nearest filtering a fragment only samples the
-# neighbour when its interpolated u lands exactly on the cell edge, which a rasterised frame hits
-# rarely and not reproducibly; with the inset removed this scan still passes. It guards against
-# gross bleed, e.g. a mis-ordered or mis-scaled UV write.)
+# (This scan guards gross bleed only, e.g. a mis-ordered or mis-scaled UV write: textures are
+# nearest-filtered, and a fragment centre always lands strictly inside its quad, so no fragment
+# ever samples across a sprite edge with or without the inset. The inset itself is checked
+# on the UV rectangles below, via debug_quad_uvs.)
 # The draw clamps to the whole sheet, so UVs on a cell's edge could pick the neighbour's first
 # texel. Every cell of the terrain shows one sprite; no pixel of the interior (which holds many
 # cell borders) may show the other one.
@@ -244,6 +244,51 @@ got = [kind(patch(cx - dx, cy - dy)), kind(patch(cx + dx, cy - dy)),
        kind(patch(cx - dx, cy + dy)), kind(patch(cx + dx, cy + dy))]
 check(got[:3] == ["red", "blue", "green"] and got[3] == "other",
       "quadrants land top-left red, top-right blue, bottom-left green, bottom-right yellow: %s" % got)
+
+# --- the layout must fit the texture, and its sprite count must fit an int --------------
+# A layout finer than the texture would give a tile less than one texel: mirrored or
+# collapsed sprites with no error before. A layout whose sprite count overflows an int
+# multiply is refused too. Both are refused before any UV changes.
+layer.texture = tex
+layer.sprite_sheet_layout = (2, 1)
+layer.build_terrain(hm, y_scale=0.1)
+layer.apply_texture_ranges([(0.0, 1.0, 0)])
+left, right = look()
+check(kind(left) == "red" and kind(right) == "red",
+      "baseline for the refusal checks: %s, %s" % (left, right))
+for bad_layout, why in (((64, 1), "64 columns on a 32px-wide sheet"),
+                        ((2, 32), "32 rows on a 16px-tall sheet"),
+                        ((2147483647, 2), "a sprite count that overflows an int")):
+    layer.sprite_sheet_layout = bad_layout
+    msg = raises(ValueError, layer.apply_texture_ranges, [(0.0, 1.0, 0)])
+    check(msg is not None and "sprite sheet layout" in msg,
+          "layout %s refused (%s): %r" % (bad_layout, why, msg))
+    l2, r2 = look()
+    check(l2 == left and r2 == right, "a refused layout changed no pixel")
+layer.sprite_sheet_layout = (2, 1)
+
+# --- the half-texel inset, checked on the UVs themselves ---------------------------------
+# Screenshots cannot see the inset (see the bleed scan's comment). The inset itself is
+# checked here, on the UV rectangles the layer actually wrote: each quad's interval must
+# sit inside one sprite cell by half a texel of the sheet. With the inset removed the
+# interval starts exactly on the cell edge, and this fails.
+layer.build_terrain(hm, y_scale=0.1)
+layer.apply_texture_ranges([(0.0, 0.5, 1), (0.5, 1.0, 0)])
+quads = layer.debug_quad_uvs()
+check(len(quads) == 49, "one UV rectangle per terrain quad: got %d" % len(quads))
+tex_w, tex_h = 32, 16
+cols, rows = 2, 1
+inset_u, inset_v = 0.5 / tex_w, 0.5 / tex_h
+cell_u, cell_v = 1.0 / cols, 1.0 / rows
+ok_inset = True
+for (u0, v0, u1, v1) in quads:
+    ku = min(cols - 1, max(0, int(u0 // cell_u)))
+    kv = min(rows - 1, max(0, int(v0 // cell_v)))
+    if not (u0 >= ku * cell_u + inset_u * 0.9 and u1 <= (ku + 1) * cell_u - inset_u * 0.9 and
+            v0 >= kv * cell_v + inset_v * 0.9 and v1 <= (kv + 1) * cell_v - inset_v * 0.9):
+        ok_inset = False
+        break
+check(ok_inset, "every quad's UVs sit inside one sprite cell by half a texel")
 
 # --- removing the texture restores the untextured look -----------------------------------
 layer.texture = None

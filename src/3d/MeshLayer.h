@@ -5,6 +5,7 @@
 
 #include "Common.h"
 #include "Math3D.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -252,6 +253,11 @@ public:
     // =========================================================================
 
     size_t getVertexCount() const { return vertices_.size(); }
+    // One (u0, v0, u1, v1) UV rectangle per 6-vertex terrain quad, in the order
+    // buildFromHeightmap emits them. Diagnostic for tests: it is how the
+    // half-texel sprite inset is verified (screenshots cannot see it under
+    // nearest filtering). Empty when the layer has no terrain.
+    std::vector<std::array<float, 4>> terrainQuadUVs() const;
     // Dimensions of the heightmap the terrain was built from (0 before any build)
     int getTerrainWidth() const { return heightmapWidth_; }
     int getTerrainDepth() const { return heightmapHeight_; }
