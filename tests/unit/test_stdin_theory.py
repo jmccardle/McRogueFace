@@ -48,8 +48,10 @@ with open(child_fallthrough, "w") as f:
     # Deliberately falls off the end: the historical case where >>> showed up.
     f.write("import mcrfpy\nprint('CHILD_RAN')\n")
 
+# #677: headless, a script that falls off the end with nothing pending exits 0, as python
+# does (it was #350's error, status 1, before).
 for name, path, expect_zero in (("clean-exit", child_exit, True),
-                                ("fall-through", child_fallthrough, False)):
+                                ("fall-through", child_fallthrough, True)):
     try:
         proc = subprocess.run(
             [sys.executable, "--headless", "--exec", path],
@@ -68,8 +70,6 @@ for name, path, expect_zero in (("clean-exit", child_exit, True),
                         % name)
     if expect_zero and proc.returncode != 0:
         failures.append("%s child should exit 0, got %d" % (name, proc.returncode))
-    if not expect_zero and proc.returncode == 0:
-        failures.append("fall-through child should exit nonzero (#350 exit contract)")
 
 for path in (child_exit, child_fallthrough):
     if os.path.exists(path):
