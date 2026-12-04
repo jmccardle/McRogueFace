@@ -163,6 +163,10 @@ SLOW_TESTS = {
     "regression/issue_606_windowed_3d_screenshot_test.py": 60,  # windowed child engines; 6 s alone, >10 s under a parallel suite
     "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
     "unit/model3d_draw_state_leak_pixel_test.py": 40,  # ~70 3D screenshots: 6.5 s alone
+    # Debug build (x3): 10-24 s in passing CI runs, so the 30 s budget timed both out
+    # when other runs shared the cluster (CI runs 91, 95, 2026-12-04).
+    "regression/issue_421_frame_pointer_test.py": 40,
+    "regression/issue_608_placeholder_cube_texture_test.py": 40,
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
     "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
     # Two windowed children, each with a 30 s window-search/hang detector that must be able
