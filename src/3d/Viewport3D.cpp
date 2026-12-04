@@ -2755,9 +2755,10 @@ PyMethodDef Viewport3D_methods[] = {
          MCRF_ARG("heightmap", "HeightMap the size of the grid")
          MCRF_ARG("y_scale", "Vertical scale factor")
          MCRF_RAISES("ValueError", "the map's size differs from grid_size")
-         MCRF_NOTE("A grid that was never sized takes the map's size. A sized grid is never resized: "
-                   "set grid_size first (it resets every cell), or copy the map into one of the grid's "
-                   "size with HeightMap.copy_from(..., pos=).")
+         MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
+                   "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
+                   "grid is not resized: set grid_size first (it resets every cell), or copy the map into "
+                   "one of the grid's size with HeightMap.copy_from(..., pos=).")
      )},
     {"apply_threshold", (PyCFunction)mcrf::Viewport3D_apply_threshold, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Viewport3D, apply_threshold,

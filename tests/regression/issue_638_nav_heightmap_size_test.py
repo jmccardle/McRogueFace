@@ -72,6 +72,21 @@ vp.apply_threshold(hm, 0.8, 1.0, walkable=False)
 check(not vp.at(7, 2).walkable and vp.at(0, 0).walkable,
       "apply_threshold marks only the cells in range")
 
+# --- the never-sized branch: a 0x0 grid takes the map's size -----------------------------
+fresh = mcrfpy.Viewport3D(pos=(0, 0), size=(160, 120))
+check(fresh.grid_size == (0, 0), "a new viewport's grid is 0x0 (got %r)" % (fresh.grid_size,))
+fresh.apply_heightmap(mcrfpy.HeightMap((12, 8), fill=0.5), 2.0)
+check(fresh.grid_size == (12, 8), "apply_heightmap on a never-sized grid sets grid_size to the "
+      "map's size (got %r)" % (fresh.grid_size,))
+check(abs(fresh.at(11, 7).height - 1.0) < 1e-5, "the never-sized grid got the heights")
+msg = error_of(ValueError, fresh.apply_heightmap, mcrfpy.HeightMap((5, 5)))
+check(msg is not None and "5x5" in msg and "12x8" in msg,
+      "once sized, a different map raises: %r" % msg)
+check(fresh.grid_size == (12, 8), "and the grid keeps its size")
+doc = mcrfpy.Viewport3D.apply_heightmap.__doc__
+check("never" in doc and "sets grid_size" in doc and "raises ValueError" in doc,
+      "the docstring states the never-sized rule")
+
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))
     sys.exit(1)
