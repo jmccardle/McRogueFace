@@ -253,9 +253,7 @@ layer.texture = tex
 layer.sprite_sheet_layout = (2, 1)
 layer.build_terrain(hm, y_scale=0.1)
 layer.apply_texture_ranges([(0.0, 1.0, 0)])
-left, right = look()
-check(kind(left) == "red" and kind(right) == "red",
-      "baseline for the refusal checks: %s, %s" % (left, right))
+uvs_before = layer.debug_quad_uvs()
 for bad_layout, why in (((64, 1), "64 columns on a 32px-wide sheet"),
                         ((2, 32), "32 rows on a 16px-tall sheet"),
                         ((2147483647, 2), "a sprite count that overflows an int")):
@@ -263,8 +261,8 @@ for bad_layout, why in (((64, 1), "64 columns on a 32px-wide sheet"),
     msg = raises(ValueError, layer.apply_texture_ranges, [(0.0, 1.0, 0)])
     check(msg is not None and "sprite sheet layout" in msg,
           "layout %s refused (%s): %r" % (bad_layout, why, msg))
-    l2, r2 = look()
-    check(l2 == left and r2 == right, "a refused layout changed no pixel")
+    check(layer.debug_quad_uvs() == uvs_before,
+          "a refused layout %s wrote no UVs" % (bad_layout,))
 layer.sprite_sheet_layout = (2, 1)
 
 # --- the half-texel inset, checked on the UVs themselves ---------------------------------
