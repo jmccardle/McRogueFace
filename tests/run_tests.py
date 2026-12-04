@@ -151,6 +151,7 @@ EXTERNAL_INPUTS = {
 SLOW_TESTS = {
     "regression/issue_478_caption_baseline_test.py": 40,  # 2 s alone, 12 s at load 23 even after the PNG crop
     "regression/issue_566_windows_freetype_test.py": 180,  # starts a Wine engine (cold wineserver: ~20 s)
+    "regression/issue_676_exec_with_positional_test.py": 40,  # 9 child engines; 20 s hang detector each
     # 5-7 s alone (software-rendered screenshots; llvmpipe uses every core), 10-15 s with
     # several engines rendering at once under -j N.
     "regression/issue_536_visible_chunk_range_test.py": 40,

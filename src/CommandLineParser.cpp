@@ -147,20 +147,20 @@ CommandLineParser::ParseResult CommandLineParser::parse(McRogueFaceConfig& confi
             config.exec_scripts.push_back(argv[current_arg]);
             config.python_mode = true;
             current_arg++;
-            // Look for `--` passthrough marker: everything after it becomes script_args
-            // (forwarded to sys.argv so fuzzers/libFuzzer can receive their flags).
-            int scan = current_arg;
-            while (scan < argc) {
-                if (std::string(argv[scan]) == "--") {
-                    for (int i = scan + 1; i < argc; i++) {
-                        config.script_args.push_back(argv[i]);
-                    }
-                    current_arg = argc;
-                    break;
-                }
-                scan++;
-            }
             continue;
+        }
+
+        // After --exec, `--` ends the options: everything after it is the scripts'
+        // sys.argv[1:] (fuzzers/libFuzzer receive their flags this way). It is handled
+        // where the parser meets it; scanning ahead for it from each --exec skipped every
+        // argument in between, later --exec scripts included (#676).
+        if (arg == "--" && !config.exec_scripts.empty()) {
+            current_arg++;
+            while (current_arg < argc) {
+                config.script_args.push_back(argv[current_arg]);
+                current_arg++;
+            }
+            break;
         }
 
         if (arg == "--continue-after-exceptions") {
@@ -171,6 +171,15 @@ CommandLineParser::ParseResult CommandLineParser::parse(McRogueFaceConfig& confi
         
         // If no flags matched, treat as positional argument (script name)
         if (arg[0] != '-') {
+            // #676: the main script would replace every --exec script without a word.
+            // Stopgap until #604 (--attach) replaces --exec: the combination has no meaning.
+            if (!config.exec_scripts.empty()) {
+                std::cerr << "mcrogueface: --exec cannot be combined with a script argument ("
+                          << arg << "); see #604" << std::endl;
+                result.should_exit = true;
+                result.exit_code = 1;
+                return result;
+            }
             config.script_path = arg;
             config.python_mode = true;
             current_arg++;
@@ -267,7 +276,9 @@ void CommandLineParser::print_help() {
               << "  (invoked as python, python3, ... a script runs headless and exits, like CPython;\n"
               << "   as mcrogueface it is game mode. A venv's bin/python is such a link; see\n"
               << "   docs/python-environments.md)\n"
-              << "  --exec file  : run this script instead of scripts/game.py (can be used multiple times)\n"
+              << "  --exec file  : run this script instead of scripts/game.py (can be used multiple times;\n"
+              << "                       not with a script argument). Arguments after -- are the\n"
+              << "                       scripts' sys.argv[1:]\n"
               << "  --headless   : run without creating a window (implies --audio-off)\n"
               << "  --run-forever : keep running after --exec scripts finish, instead of\n"
               << "                       exiting (for a long-lived headless process)\n"
