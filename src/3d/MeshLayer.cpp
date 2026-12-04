@@ -2,6 +2,7 @@
 
 #include "MeshLayer.h"
 #include "Model3D.h"
+#include "PyTexture.h"
 #include "Viewport3D.h"
 #include "Shader3D.h"
 #include "../platform/GLContext.h"
@@ -58,8 +59,14 @@ bool MeshLayer::isAttachedTo(const Viewport3D* vp) const {
 // =============================================================================
 
 void MeshLayer::setSpriteSheetLayout(int tilesPerRow, int tilesPerCol) {
-    tilesPerRow_ = tilesPerRow > 0 ? tilesPerRow : 1;
-    tilesPerCol_ = tilesPerCol > 0 ? tilesPerCol : 1;
+    if (tilesPerRow <= 0 || tilesPerCol <= 0) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout needs positive counts, got (" << tilesPerRow << ", " << tilesPerCol << ")";
+        throw std::invalid_argument(ss.str());
+    }
+    tilesPerRow_ = tilesPerRow;
+    tilesPerCol_ = tilesPerCol;
+    layoutSet_ = true;
 }
 
 // =============================================================================
@@ -107,11 +114,12 @@ void MeshLayer::buildFromHeightmap(TCOD_heightmap_t* heightmap, float yScale, fl
             vec3 p01(x * cellSize, h01, (z + 1) * cellSize);
             vec3 p11((x + 1) * cellSize, h11, (z + 1) * cellSize);
 
-            // UVs (tiled across terrain, will be adjusted by applyTextureRanges)
-            vec2 uv00(static_cast<float>(x), static_cast<float>(z));
-            vec2 uv10(static_cast<float>(x + 1), static_cast<float>(z));
-            vec2 uv01(static_cast<float>(x), static_cast<float>(z + 1));
-            vec2 uv11(static_cast<float>(x + 1), static_cast<float>(z + 1));
+            // UVs: the whole texture on every cell, until applyTextureRanges picks sprites.
+            // (The draw clamps to 0..1, so cell-index UVs would smear one edge texel.)
+            vec2 uv00(0.0f, 0.0f);
+            vec2 uv10(1.0f, 0.0f);
+            vec2 uv01(0.0f, 1.0f);
+            vec2 uv11(1.0f, 1.0f);
 
             // Default color (white, will be modulated by texture)
             vec4 color(1.0f, 1.0f, 1.0f, 1.0f);
@@ -179,41 +187,71 @@ void MeshLayer::buildPlane(float width, float depth, float y) {
 // =============================================================================
 
 void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
-    if (ranges.empty() || heightData_.empty() || vertices_.empty()) {
-        return;
+    // #671: every refusal throws (the binding raises ValueError) before any UV changes.
+    if (!layoutSet_) {
+        throw std::invalid_argument("no sprite sheet layout is set: set sprite_sheet_layout first");
+    }
+    if (heightData_.empty() || vertices_.empty()) {
+        throw std::invalid_argument("layer has no terrain: call build_terrain() first");
+    }
+    if (ranges.empty()) {
+        throw std::invalid_argument("ranges is empty: give at least one (min_height, max_height, sprite_index)");
+    }
+    const int sprites = tilesPerRow_ * tilesPerCol_;
+    for (size_t i = 0; i < ranges.size(); i++) {
+        const auto& r = ranges[i];
+        std::ostringstream ss;
+        if (!std::isfinite(r.minHeight) || !std::isfinite(r.maxHeight)) {
+            ss << "ranges[" << i << "] has a non-finite height";
+            throw std::invalid_argument(ss.str());
+        }
+        if (r.minHeight > r.maxHeight) {
+            ss << "ranges[" << i << "] has min_height " << r.minHeight << " above max_height " << r.maxHeight;
+            throw std::invalid_argument(ss.str());
+        }
+        if (r.spriteIndex < 0 || r.spriteIndex >= sprites) {
+            ss << "ranges[" << i << "] sprite index " << r.spriteIndex << " is outside the " << tilesPerRow_
+               << "x" << tilesPerCol_ << " layout (0.." << sprites - 1 << ")";
+            throw std::invalid_argument(ss.str());
+        }
     }
 
-    // Calculate tile UV size
-    float tileU = 1.0f / tilesPerRow_;
-    float tileV = 1.0f / tilesPerCol_;
-
-    // For each vertex, find its height and apply the appropriate texture
-    // Vertices are stored as triangles, 6 per quad (2 triangles × 3 vertices)
-    int numQuadsX = heightmapWidth_ - 1;
-    int numQuadsZ = heightmapHeight_ - 1;
-
+    // Pick a sprite per cell first, so a cell no range covers refuses before anything changes.
+    const int numQuadsX = heightmapWidth_ - 1;
+    const int numQuadsZ = heightmapHeight_ - 1;
+    std::vector<int> picked(static_cast<size_t>(numQuadsX) * numQuadsZ);
     for (int z = 0; z < numQuadsZ; z++) {
         for (int x = 0; x < numQuadsX; x++) {
-            int quadIndex = z * numQuadsX + x;
-            int baseVertex = quadIndex * 6;
-
-            // Get heights at quad corners (normalized 0-1)
-            float h00 = heightData_[z * heightmapWidth_ + x];
-            float h10 = heightData_[z * heightmapWidth_ + (x + 1)];
-            float h01 = heightData_[(z + 1) * heightmapWidth_ + x];
-            float h11 = heightData_[(z + 1) * heightmapWidth_ + (x + 1)];
-
-            // Use average height to select texture
-            float avgHeight = (h00 + h10 + h01 + h11) * 0.25f;
-
-            // Find matching range
-            int spriteIndex = 0;
+            float avgHeight = (heightData_[z * heightmapWidth_ + x] + heightData_[z * heightmapWidth_ + x + 1] +
+                               heightData_[(z + 1) * heightmapWidth_ + x] +
+                               heightData_[(z + 1) * heightmapWidth_ + x + 1]) * 0.25f;
+            int spriteIndex = -1;
             for (const auto& range : ranges) {
                 if (avgHeight >= range.minHeight && avgHeight <= range.maxHeight) {
                     spriteIndex = range.spriteIndex;
                     break;
                 }
             }
+            if (spriteIndex < 0) {
+                std::ostringstream ss;
+                ss << "terrain cell (" << x << ", " << z << ") has mean height " << avgHeight
+                   << ", which no range covers; add a range for it";
+                throw std::invalid_argument(ss.str());
+            }
+            picked[static_cast<size_t>(z) * numQuadsX + x] = spriteIndex;
+        }
+    }
+
+    // Calculate tile UV size
+    float tileU = 1.0f / tilesPerRow_;
+    float tileV = 1.0f / tilesPerCol_;
+
+    // Vertices are stored as triangles, 6 per quad (2 triangles x 3 vertices)
+    for (int z = 0; z < numQuadsZ; z++) {
+        for (int x = 0; x < numQuadsX; x++) {
+            int quadIndex = z * numQuadsX + x;
+            int baseVertex = quadIndex * 6;
+            int spriteIndex = picked[quadIndex];
 
             // Calculate sprite UV offset in sprite sheet
             int tileX = spriteIndex % tilesPerRow_;
@@ -221,18 +259,17 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
             float uOffset = tileX * tileU;
             float vOffset = tileY * tileV;
 
-            // Update UVs for all 6 vertices of this quad
-            // Triangle 1: p00, p10, p01
+            // Update UVs for all 6 vertices of this quad, in the order buildFromHeightmap
+            // emits them: p00, p01, p10, then p10, p01, p11 (u grows with x, v with z)
             if (baseVertex + 5 < static_cast<int>(vertices_.size())) {
-                // Local UV within quad (0-1) scaled to tile size and offset
-                vertices_[baseVertex + 0].texcoord = vec2(uOffset, vOffset);
-                vertices_[baseVertex + 1].texcoord = vec2(uOffset + tileU, vOffset);
-                vertices_[baseVertex + 2].texcoord = vec2(uOffset, vOffset + tileV);
-
-                // Triangle 2: p10, p11, p01
-                vertices_[baseVertex + 3].texcoord = vec2(uOffset + tileU, vOffset);
-                vertices_[baseVertex + 4].texcoord = vec2(uOffset + tileU, vOffset + tileV);
-                vertices_[baseVertex + 5].texcoord = vec2(uOffset, vOffset + tileV);
+                const vec2 uv00(uOffset, vOffset), uv10(uOffset + tileU, vOffset);
+                const vec2 uv01(uOffset, vOffset + tileV), uv11(uOffset + tileU, vOffset + tileV);
+                vertices_[baseVertex + 0].texcoord = uv00;
+                vertices_[baseVertex + 1].texcoord = uv01;
+                vertices_[baseVertex + 2].texcoord = uv10;
+                vertices_[baseVertex + 3].texcoord = uv10;
+                vertices_[baseVertex + 4].texcoord = uv01;
+                vertices_[baseVertex + 5].texcoord = uv11;
             }
         }
     }
@@ -392,8 +429,32 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
             glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
                                   stride, reinterpret_cast<void*>(offsetof(MeshVertex, color)));
 
+            // #671: a layer with a texture draws its terrain from it, bound as Model3D's
+            // SurfaceState binds a model's: UVs span the sheet (0..1) with whole-texture clamp.
+            // The pass defaults (u_has_texture off, nothing bound) are put back afterwards, so
+            // the mesh instances and the next layer start from them. No texture: untouched.
+            const unsigned int texHandle = texture_ ? texture_->getSFMLTexture()->getNativeHandle() : 0;
+            const int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
+            if (texHandle != 0) {
+                const int off = glGetUniformLocation(shader, "u_uv_offset");
+                const int scale = glGetUniformLocation(shader, "u_uv_scale");
+                const int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+                if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
+                if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
+                if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, texHandle);
+                if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 1);
+            }
+
             // Draw triangles
             glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(vertices_.size()));
+
+            if (texHandle != 0) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
+            }
 
             // Cleanup
             glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);

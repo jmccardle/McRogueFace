@@ -13,6 +13,8 @@
 #include <libtcod.h>  // For TCOD_heightmap_t
 
 // Forward declarations
+class PyTexture;  // global namespace, as PyTexture.h declares it
+
 namespace mcrf {
 class Viewport3D;
 class Model3D;
@@ -116,11 +118,17 @@ public:
     void setVisible(bool v) { visible_ = v; }
 
     // Texture (sprite sheet for height-based mapping)
-    void setTexture(sf::Texture* tex) { texture_ = tex; }
-    sf::Texture* getTexture() const { return texture_; }
+    // Shared with the Python Texture, so the sheet outlives a script's last reference to it (#671).
+    // Drawn on the terrain only; nullptr draws the terrain from its vertex colours.
+    void setTexture(std::shared_ptr<PyTexture> tex) { texture_ = std::move(tex); }
+    const std::shared_ptr<PyTexture>& getTexture() const { return texture_; }
 
-    // Sprite sheet configuration (for texture ranges)
+    // Sprite sheet configuration (for texture ranges). Throws std::invalid_argument on a
+    // non-positive count (#671 part 3: it used to clamp to 1).
     void setSpriteSheetLayout(int tilesPerRow, int tilesPerCol);
+    bool hasSpriteSheetLayout() const { return layoutSet_; }
+    int getTilesPerRow() const { return tilesPerRow_; }
+    int getTilesPerCol() const { return tilesPerCol_; }
 
     // =========================================================================
     // Mesh Generation
@@ -139,7 +147,10 @@ public:
     void buildPlane(float width, float depth, float y = 0.0f);
 
     /// Apply height-based texture ranges
-    /// Updates vertex UVs based on stored height data
+    /// Updates vertex UVs based on stored height data. Throws std::invalid_argument (nothing is
+    /// changed) when: no layout is set, there is no terrain, `ranges` is empty or a range is
+    /// malformed (non-finite, min > max, sprite index outside the layout), or a terrain cell's
+    /// mean height falls in no range.
     void applyTextureRanges(const std::vector<TextureRange>& ranges);
 
     /// Apply per-vertex colors from RGB heightmaps
@@ -263,9 +274,10 @@ private:
     bool dirty_ = false;  // Needs GPU re-upload
 
     // Texture
-    sf::Texture* texture_ = nullptr;  // Not owned
+    std::shared_ptr<PyTexture> texture_;
     int tilesPerRow_ = 1;
     int tilesPerCol_ = 1;
+    bool layoutSet_ = false;  // setSpriteSheetLayout was called
 
     // Transform
     mat4 modelMatrix_ = mat4::identity();
