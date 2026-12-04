@@ -35,6 +35,7 @@
 
 #include "UIDrawable.h"
 #include "McRFPy_Automation.h"
+#include "PyClipboard.h"  // #592
 // Note: McRFPy_Libtcod.h removed in #215 - functionality moved to mcrfpy.bresenham()
 #include "McRFPy_Doc.h"
 #include "platform.h"
@@ -1404,6 +1405,19 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         // Also add to sys.modules for proper import behavior
         PyObject* sys_modules = PyImport_GetModuleDict();
         PyDict_SetItemString(sys_modules, "mcrfpy.automation", automation_module);
+    }
+
+    // #592: mcrfpy.clipboard submodule (importable as mcrfpy.clipboard too)
+    PyObject* clipboard_module = PyClipboard::init_module();
+    if (!clipboard_module || PyModule_AddObject(m, "clipboard", clipboard_module) < 0) {
+        Py_XDECREF(clipboard_module);
+        Py_DECREF(m);
+        return NULL;
+    }
+    // borrowed from here on: m owns it
+    if (PyDict_SetItemString(PyImport_GetModuleDict(), "mcrfpy.clipboard", clipboard_module) < 0) {
+        Py_DECREF(m);
+        return NULL;
     }
 
     // Note: mcrfpy.libtcod submodule removed in #215
