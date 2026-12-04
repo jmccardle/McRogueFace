@@ -312,6 +312,33 @@ static PyObject* MeshLayer_clear_meshes(PyMeshLayerObject* self, PyObject* Py_UN
     Py_RETURN_NONE;
 }
 
+// #671: placeBlockingAuto, reachable. Arguments as add_mesh takes them, so a prop is
+// placed and blocked with the same values.
+static PyObject* MeshLayer_place_blocking_auto(PyMeshLayerObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"model", "pos", "rotation", "scale", "walkable", "transparent", NULL};
+    PyObject *modelObj = nullptr, *posObj = nullptr, *scaleObj = nullptr;
+    float rotation = 0.0f;
+    int walkable = 0, transparent = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|fOpp", const_cast<char**>(kwlist),
+                                     &modelObj, &posObj, &rotation, &scaleObj,
+                                     &walkable, &transparent)) return NULL;
+    MeshArgs a;
+    if (!parse_mesh_args(modelObj, posObj, rotation, scaleObj, nullptr, 0.0f, 0.0f, a)) return NULL;
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    MeshLayer::CellRect r;
+    try {
+        r = layer->placeBlockingAuto(a.model, a.pos, a.rotation, a.scale, walkable != 0, transparent != 0);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return NULL;
+    }
+    return Py_BuildValue("((ii)(ii))", r.x, r.z, r.w, r.d);
+}
+
 PyMethodDef PyMeshLayer::methods[] = {
     {"build_terrain", (PyCFunction)MeshLayer_build_terrain, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(MeshLayer, build_terrain,
@@ -366,6 +393,26 @@ PyMethodDef PyMeshLayer::methods[] = {
          MCRF_SIG("()", "None"),
          MCRF_DESC("Remove every mesh instance from this layer. Every MeshInstance handle and id "
                    "for them becomes invalid; the terrain is kept.")
+     )},
+    {"place_blocking_auto", (PyCFunction)MeshLayer_place_blocking_auto, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(MeshLayer, place_blocking_auto,
+         MCRF_SIG("(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False)", "tuple[tuple[int, int], tuple[int, int]]"),
+         MCRF_DESC("Mark the navigation cells under a model placed as add_mesh places it: the "
+                   "model's bounds, scaled, turned by rotation and moved to pos, seen from above. "
+                   "Every cell they overlap gets walkable and transparent."),
+         MCRF_ARGS_START
+         MCRF_ARG("model", "Model3D whose bounds give the footprint")
+         MCRF_ARG("pos", "World position as (x, y, z), as given to add_mesh")
+         MCRF_ARG("rotation", "Yaw in degrees, as given to add_mesh")
+         MCRF_ARG("scale", "Uniform scale (float) or per-axis (sx, sy, sz); every factor > 0")
+         MCRF_ARG("walkable", "Walkability given to the cells")
+         MCRF_ARG("transparent", "Transparency given to the cells")
+         MCRF_RETURNS("(grid_pos, footprint) of the cells marked, as Viewport3D.place_blocking "
+                      "takes them: place_blocking(*rect, walkable=True) undoes it")
+         MCRF_RAISES("ValueError", "the footprint lies wholly outside the grid")
+         MCRF_RAISES("RuntimeError", "the layer is not attached to a Viewport3D, or it has no grid_size")
+         MCRF_NOTE("Cell (x, z) covers world [x, x + 1) * cell_size on each axis. The part of a "
+                   "footprint past the grid's edge is left out of the result.")
      )},
     {NULL}
 };

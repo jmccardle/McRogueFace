@@ -204,14 +204,18 @@ public:
     void placeBlocking(int gridX, int gridZ, int footprintW, int footprintD,
                        bool walkable = false, bool transparent = false);
 
-    /// Auto-detect footprint from model bounds and place blocking
-    /// @param model The model to compute footprint from
-    /// @param worldPos World position of the model
-    /// @param rotation Y-axis rotation of the model
-    /// @param walkable Set cells walkable state
-    /// @param transparent Set cells transparent state
-    void placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
-                           float rotation, bool walkable = false, bool transparent = false);
+    /// A rectangle of navigation cells: top-left (x, z) and size (w, d)
+    struct CellRect { int x, z, w, d; };
+
+    /// Mark the cells under a model placed as add_mesh places it (#671): its bounds,
+    /// scaled, yawed by `rotation` degrees and moved to worldPos, projected on XZ.
+    /// Cells off the grid are left out of the returned rectangle.
+    /// @throws std::invalid_argument no model, or the footprint is wholly off the grid
+    /// @throws std::logic_error the layer is detached, or the viewport has no grid
+    /// @return the cells marked
+    CellRect placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
+                               float rotation, const vec3& scale,
+                               bool walkable = false, bool transparent = false);
 
     // =========================================================================
     // GPU Upload and Rendering

@@ -521,31 +521,56 @@ void MeshLayer::placeBlocking(int gridX, int gridZ, int footprintW, int footprin
     }
 }
 
-void MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
-                                  float rotation, bool walkable, bool transparent) {
+MeshLayer::CellRect MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
+                                                 float rotation, const vec3& scale,
+                                                 bool walkable, bool transparent) {
+    // #671: every refusal throws; nothing is clamped or skipped silently.
+    if (!model) throw std::invalid_argument("model is invalid");
     auto viewport = viewport_.lock();
-    if (!viewport || !model) return;
+    if (!viewport) throw std::logic_error("layer is not attached to a Viewport3D");
+    const int gridW = viewport->getGridWidth(), gridD = viewport->getGridDepth();
+    if (gridW <= 0 || gridD <= 0) {
+        throw std::logic_error("the viewport has no navigation grid: set grid_size first");
+    }
+    const float cellSize = viewport->getCellSize();  // the cell_size setter keeps it > 0
 
-    float cellSize = viewport->getCellSize();
-    if (cellSize <= 0) cellSize = 1.0f;
+    // The model's bounds placed as add_mesh draws it (T * Ry(rotation) * S; pitch and roll
+    // are not footprint changes a grid can express), projected onto the XZ plane.
+    auto [lo, hi] = model->getBounds();
+    const mat4 place = mat4::translate(worldPos) * mat4::rotateY(rotation * DEG_TO_RAD) *
+                       mat4::scale(scale);
+    float minX = INFINITY, maxX = -INFINITY, minZ = INFINITY, maxZ = -INFINITY;
+    for (float x : {lo.x, hi.x}) {
+        for (float z : {lo.z, hi.z}) {
+            vec3 p = place.transformPoint(vec3(x, 0.0f, z));
+            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+            minZ = std::min(minZ, p.z); maxZ = std::max(maxZ, p.z);
+        }
+    }
 
-    // Get model bounds
-    auto [minBounds, maxBounds] = model->getBounds();
+    // Cell (cx, cz) covers world [cx, cx + 1) * cell_size on each axis. The footprint is
+    // every cell the projected bounds overlap; a bound on a cell edge does not reach into
+    // the next cell, and a flat (zero-extent) axis still covers the cell it lies in.
+    auto first = [&](float v) { return static_cast<int>(std::floor(v / cellSize)); };
+    auto last = [&](float lo_, float hi_) {
+        int c = static_cast<int>(std::ceil(hi_ / cellSize)) - 1;
+        return std::max(c, first(lo_));
+    };
+    int x0 = first(minX), x1 = last(minX, maxX);
+    int z0 = first(minZ), z1 = last(minZ, maxZ);
 
-    // Calculate world-space extents (ignoring rotation for simplicity)
-    float extentX = (maxBounds.x - minBounds.x);
-    float extentZ = (maxBounds.z - minBounds.z);
-
-    // Calculate footprint in cells (always at least 1x1)
-    int footprintW = std::max(1, static_cast<int>(std::ceil(extentX / cellSize)));
-    int footprintD = std::max(1, static_cast<int>(std::ceil(extentZ / cellSize)));
-
-    // Calculate grid position (center the footprint on the world position)
-    int gridX = static_cast<int>(std::floor(worldPos.x / cellSize - footprintW * 0.5f));
-    int gridZ = static_cast<int>(std::floor(worldPos.z / cellSize - footprintD * 0.5f));
-
-    // Place blocking cells
-    placeBlocking(gridX, gridZ, footprintW, footprintD, walkable, transparent);
+    // Mark the part on the grid; a footprint wholly off the grid is an error.
+    int cx0 = std::max(x0, 0), cx1 = std::min(x1, gridW - 1);
+    int cz0 = std::max(z0, 0), cz1 = std::min(z1, gridD - 1);
+    if (cx0 > cx1 || cz0 > cz1) {
+        std::ostringstream ss;
+        ss << "footprint cells x " << x0 << ".." << x1 << ", z " << z0 << ".." << z1
+           << " lie outside the " << gridW << "x" << gridD << " grid";
+        throw std::invalid_argument(ss.str());
+    }
+    CellRect r{cx0, cz0, cx1 - cx0 + 1, cz1 - cz0 + 1};
+    placeBlocking(r.x, r.z, r.w, r.d, walkable, transparent);
+    return r;
 }
 
 // =============================================================================
