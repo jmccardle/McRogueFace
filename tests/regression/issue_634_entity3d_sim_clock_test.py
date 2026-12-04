@@ -88,7 +88,7 @@ check(e.pos == (10, 1) and not e.is_moving and close(e.world_x, 10.5),
       f"one 10 s step walks the whole 10-cell path, got {e.pos} {e.world_x}")
 
 # --- invalid values ----------------------------------------------------------------------
-for bad in (0, 0.0, -0.1, float("nan"), float("inf"), -float("inf")):
+for bad in (-0.1, float("nan"), float("inf"), -float("inf")):
     try:
         e.move_speed = bad
         check(False, f"move_speed = {bad!r} should raise ValueError")

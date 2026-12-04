@@ -1387,6 +1387,10 @@ PyObject* UIEntity::get_move_speed(PyUIEntityObject* self, void* closure) {
 int UIEntity::set_move_speed(PyUIEntityObject* self, PyObject* value, void* closure) {
     float val = 0.0f;
     if (!mcrf::to_float(value, val, "move_speed")) return -1;
+    if (val < 0.0f) {
+        PyErr_Format(PyExc_ValueError, "move_speed must be >= 0, got %R", value);
+        return -1;
+    }
     self->data->move_speed = static_cast<float>(val);
     return 0;
 }
@@ -1749,7 +1753,7 @@ PyGetSetDef UIEntity::getsetters[] = {
     {"turn_order", (getter)UIEntity::get_turn_order, (setter)UIEntity::set_turn_order,
      MCRF_PROPERTY(turn_order, "Turn order for grid.step() (int). 0 = skip, higher values go later. Default: 1."), NULL},
     {"move_speed", (getter)UIEntity::get_move_speed, (setter)UIEntity::set_move_speed,
-     MCRF_PROPERTY(move_speed, "Animation duration for behavior movement in seconds (float). 0 = instant. Default: 0.15."), NULL},
+     MCRF_PROPERTY(move_speed, "Animation duration for behavior movement in seconds (float). Must be finite and >= 0; 0 = instant. Default: 0.15."), NULL},
     {"target_label", (getter)UIEntity::get_target_label, (setter)UIEntity::set_target_label,
      MCRF_PROPERTY(target_label, "Label to search for with TARGET trigger (str or None). Default: None."), NULL},
     {"sight_radius", (getter)UIEntity::get_sight_radius, (setter)UIEntity::set_sight_radius,

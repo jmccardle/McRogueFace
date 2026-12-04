@@ -465,6 +465,15 @@ void Entity3D::update(float dt)
 {
     // Walk: move_speed_ seconds per cell (#634). A dt longer than the rest of the current step
     // carries over into the next ones, so one long frame walks as far as many short ones.
+    // #669: move_speed 0 is instant (as in 2D): the walk jumps to the end of its path on this
+    // update, whatever dt is, and finishes as a timed walk does.
+    if (move_speed_ == 0.0f) {
+        while (is_animating_) {
+            world_pos_ = target_world_pos_;
+            is_animating_ = false;
+            if (!move_queue_.empty()) processNextMove();
+        }
+    }
     float remaining = dt;
     while (is_animating_ && remaining > 0.0f) {
         const float left = (1.0f - move_progress_) * move_speed_;  // seconds to finish this step
@@ -1511,10 +1520,9 @@ int Entity3D::set_move_speed(PyEntity3DObject* self, PyObject* value, void* clos
 {
     float val;
     if (!mcrf::to_float(value, val, "move_speed")) return -1;
-    // 2D allows 0 (instant); a 3D walk is timed, and a zero-length step would walk a whole
-    // path in no time, so it must be > 0 (#634).
-    if (!(val > 0.0f)) {
-        PyErr_Format(PyExc_ValueError, "move_speed must be > 0, got %R", value);
+    // #669: the 2D rule: 0 is instant (the walk finishes on the next update), negative is an error.
+    if (val < 0.0f) {
+        PyErr_Format(PyExc_ValueError, "move_speed must be >= 0, got %R", value);
         return -1;
     }
     self->data->setMoveSpeed(val);
@@ -1680,7 +1688,7 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"move_speed", (getter)Entity3D::get_move_speed, (setter)Entity3D::set_move_speed,
      MCRF_PROPERTY(move_speed,
          "Animation duration for movement in seconds per one-cell step (float), as "
-         "Entity.move_speed in 2D. Must be finite and > 0. Default: 0.2 (5 cells per second)."), NULL},
+         "Entity.move_speed in 2D. Must be finite and >= 0; 0 is instant (a walk completes on the next update). Default: 0.2 (5 cells per second)."), NULL},
     {"is_moving", (getter)Entity3D::get_is_moving, NULL,
      "Whether entity is currently moving (bool, read-only).", NULL},
 

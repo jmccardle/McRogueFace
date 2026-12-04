@@ -222,7 +222,7 @@ public:
     /// May run Python (on_anim_complete).
     void update(float dt);
 
-    /// Seconds per one-cell step (#634; the 2D Entity.move_speed contract). > 0.
+    /// Seconds per one-cell step (#634; the 2D Entity.move_speed contract). >= 0; 0 is instant (#669).
     float getMoveSpeed() const { return move_speed_; }
     void setMoveSpeed(float s) { move_speed_ = s; }
 
