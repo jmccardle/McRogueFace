@@ -62,10 +62,18 @@ for n, stmt in enumerate(stmts):
     m = call_re.search(stmt)
     if m is None:
         continue
-    # The call's result must be tested where it is made: "if (...call(...)...)",
+    # The call's result must be tested where it is made: the call is inside the
+    # condition of an if ("if (...call(...)...)", not "if (x) call(...)"),
     head = stmt[:m.start()]
-    if re.search(r"\bif\s*\(", head):
-        continue
+    cond = None
+    for cond in re.finditer(r"\bif\s*\(", head):
+        pass
+    if cond is not None:
+        depth = 0
+        for ch in head[cond.start():]:
+            depth += (ch == "(") - (ch == ")")
+        if depth > 0:
+            continue
     # or held in a PyRef that the very next statement tests: "if (!name".
     held = re.match(r"\s*mcrf::PyRef\s+(\w+)\s*\(\s*$", head)
     if held and n + 1 < len(stmts) and \
