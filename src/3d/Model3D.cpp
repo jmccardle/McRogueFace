@@ -24,6 +24,7 @@
 #endif
 
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 
 namespace mcrf {
@@ -1886,6 +1887,64 @@ bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
     }
     return true;
 }
+
+// Bulk input (#621): an object with the buffer protocol (array.array, memoryview, bytes, a numpy
+// array) read as a flat run of float32 ('f') or uint32 ('I') values, C-contiguous, either 1-D
+// (length a multiple of 3) or 2-D with 3 columns. Raw bytes (format 'B': bytes, bytearray) are
+// read as native-endian 4-byte values. Any other format (a float64 array, int64, int32...) is a
+// TypeError: never reinterpreted or converted. `out` receives the values.
+static_assert(sizeof(vec3) == 3 * sizeof(float), "vec3 is three packed floats");
+
+template <typename T>
+bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out)
+{
+    const char* want = code == 'f' ? "float32 ('f')" : "uint32 ('I')";
+    Py_buffer view;
+    if (PyObject_GetBuffer(obj, &view, PyBUF_FORMAT | PyBUF_C_CONTIGUOUS) < 0) {
+        PyErr_Clear();
+        PyErr_Format(PyExc_ValueError, "%s buffer must be C-contiguous", what);
+        return false;
+    }
+    struct Release { Py_buffer* v; ~Release() { PyBuffer_Release(v); } } release{&view};
+    const char* f = view.format ? view.format : "B";
+    if (*f == '@' || *f == '=') ++f;
+    const bool raw = f[0] == 'B' && f[1] == '\0';
+    const bool typed = f[0] == code && f[1] == '\0' && view.itemsize == 4;
+    if (!raw && !typed) {
+        PyErr_Format(PyExc_TypeError, "%s buffer has format '%s' (itemsize %zd); expected %s "
+                     "(or raw bytes of it)", what, view.format ? view.format : "B", view.itemsize, want);
+        return false;
+    }
+    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != 3 && !raw)) {
+        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with 3 columns (it has %d "
+                     "dimension(s)%s)", what, view.ndim,
+                     view.ndim == 2 ? " and a different column count" : "");
+        return false;
+    }
+    if (raw && view.ndim != 1) {
+        PyErr_Format(PyExc_ValueError, "%s raw byte buffer must be 1-D", what);
+        return false;
+    }
+    Py_ssize_t count = raw ? view.len / 4 : view.len / view.itemsize;
+    if (raw && view.len % 4 != 0) {
+        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of 12 "
+                     "(three 4-byte values per element)", what, view.len);
+        return false;
+    }
+    if (count % 3 != 0) {
+        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of 3",
+                     what, count);
+        return false;
+    }
+    out.resize(count);
+    if (count) std::memcpy(out.data(), view.buf, count * sizeof(T));
+    return true;
+}
+
+bool buffer_wanted(PyObject* obj)
+{
+    return PyObject_CheckBuffer(obj) != 0;
+}
 }  // namespace
 
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
@@ -1924,7 +1983,12 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         in.smooth = smooth != 0;
     }
 
-    {
+    if (buffer_wanted(vertices_obj)) {
+        std::vector<float> flat;
+        if (!read_buffer3(vertices_obj, "vertices", 'f', flat)) return NULL;
+        in.vertices.resize(flat.size() / 3);
+        std::memcpy(in.vertices.data(), flat.data(), flat.size() * sizeof(float));
+    } else {
         mcrf::PyRef items(as_items(vertices_obj, "vertices", "a sequence of (x, y, z)"));
         if (!items) return NULL;
         Py_ssize_t n = PyList_GET_SIZE(items.get());
@@ -1934,7 +1998,13 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
                                "vertices[" + std::to_string(i) + "]")) return NULL;
         }
     }
-    {
+    if (buffer_wanted(faces_obj)) {
+        std::vector<uint32_t> flat;
+        if (!read_buffer3(faces_obj, "faces", 'I', flat)) return NULL;
+        in.faces.resize(flat.size() / 3);
+        for (size_t f = 0; f < in.faces.size(); ++f)
+            in.faces[f] = {flat[3 * f], flat[3 * f + 1], flat[3 * f + 2]};
+    } else {
         mcrf::PyRef items(as_items(faces_obj, "faces", "a sequence of index sequences"));
         if (!items) return NULL;
         Py_ssize_t n = PyList_GET_SIZE(items.get());
@@ -1970,7 +2040,12 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         }
     }
 
-    if (normals_obj != Py_None) {
+    if (normals_obj != Py_None && buffer_wanted(normals_obj)) {
+        std::vector<float> flat;
+        if (!read_buffer3(normals_obj, "normals", 'f', flat)) return NULL;
+        in.normals.resize(flat.size() / 3);
+        std::memcpy(in.normals.data(), flat.data(), flat.size() * sizeof(float));
+    } else if (normals_obj != Py_None) {
         mcrf::PyRef items(as_items(normals_obj, "normals", "a sequence of (x, y, z), one per vertex"));
         if (!items) return NULL;
         Py_ssize_t n = PyList_GET_SIZE(items.get());
@@ -2258,14 +2333,19 @@ PyMethodDef Model3D::methods[] = {
                   "face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, "
                   "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
                   "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, "
-                  "normals: Sequence[tuple[float, float, float]] | None = None, smooth: bool = False, "
+                  "normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, "
                   "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh')", "Model3D"),
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
                    "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
                    "Counter-clockwise seen from outside is the front; back faces are culled (not drawn), "
                    "so a face seen from behind is invisible: add it again reversed for a two-sided card. "
-                   "Every face gets its own vertices (vertex_count is the total number of face corners).")
+                   "Every face gets its own vertices (vertex_count is the total number of face corners). "
+                   "Bulk input: vertices and normals may be any C-contiguous buffer of float32 (array('f'), "
+                   "memoryview, numpy float32 array, 1-D with a multiple of 3 values or N x 3), and faces a "
+                   "buffer of uint32 (array('I'), 3 per triangle, 1-D or N x 3); raw bytes/bytearray are read "
+                   "as native-endian float32 / uint32. A buffer of any other format (float64, int64, int32...) "
+                   "is a TypeError, never converted. face_colors, vertex_colors and uvs take sequences only.")
          MCRF_ARGS_START
          MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers: anything with __float__ or __index__ (int, float, bool, numpy scalars)")
          MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices: ints or anything with __index__ (numpy integers; a float is a TypeError)")
@@ -2288,8 +2368,8 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("name", "the model's name")
          MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
                       "faces become separate submeshes (mesh_count)")
-         MCRF_RAISES("TypeError", "a value of the wrong type; IndexError: an index out of range; ValueError: wrong "
-                     "lengths (normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
+         MCRF_RAISES("TypeError", "a value of the wrong type or a buffer of the wrong format; IndexError: an index out of range; ValueError: wrong "
+                     "lengths (a buffer not a multiple of 3, normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
                      "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
                      "(including a corner collinear with the first, which leaves an empty fan triangle), both "
                      "colour arguments, or a texture without uvs. The message names the offending index")
