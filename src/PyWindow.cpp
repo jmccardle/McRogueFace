@@ -17,6 +17,14 @@
 static uint64_t window_serial = 0;
 static PyObject* window_instance = nullptr;
 
+// #591: the focus callbacks. Strong references, or nullptr for None. The Window is a
+// process-lifetime singleton with no per-object state, so they live here and are dropped
+// at exit teardown (#468) by release_instance(). The Window is not GC-tracked: a cycle
+// through a callback (a closure reaching its own module) is broken at that teardown, as
+// every other engine-held reference is.
+static PyObject* on_focus_cb = nullptr;
+static PyObject* on_unfocus_cb = nullptr;
+
 PyObject* PyWindow::instance()
 {
     PyObject* w = mcrf::cached_wrapper<PyWindowObject>(window_serial, &mcrfpydef::PyWindowType,
@@ -31,6 +39,8 @@ PyObject* PyWindow::instance()
 
 void PyWindow::release_instance()
 {
+    Py_CLEAR(on_focus_cb);
+    Py_CLEAR(on_unfocus_cb);
     Py_CLEAR(window_instance);
 }
 
@@ -559,6 +569,62 @@ int PyWindow::set_profiler_key(PyWindowObject* self, PyObject* value, void* clos
     return 0;
 }
 
+// #591 - Focus callbacks: a callable taking no arguments, or None.
+static int focus_cb_set(PyObject* value, const char* what, PyObject** slot)
+{
+    if (value == NULL) {
+        PyErr_Format(PyExc_AttributeError, "cannot delete %s; set it to None for no callback", what);
+        return -1;
+    }
+    if (value == Py_None) {
+        Py_CLEAR(*slot);
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be callable or None, not %.200s",
+                     what, Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    Py_XSETREF(*slot, Py_NewRef(value));
+    return 0;
+}
+
+PyObject* PyWindow::get_on_focus(PyWindowObject* self, void* closure)
+{
+    return Py_NewRef(on_focus_cb ? on_focus_cb : Py_None);
+}
+
+int PyWindow::set_on_focus(PyWindowObject* self, PyObject* value, void* closure)
+{
+    return focus_cb_set(value, "on_focus", &on_focus_cb);
+}
+
+PyObject* PyWindow::get_on_unfocus(PyWindowObject* self, void* closure)
+{
+    return Py_NewRef(on_unfocus_cb ? on_unfocus_cb : Py_None);
+}
+
+int PyWindow::set_on_unfocus(PyWindowObject* self, PyObject* value, void* closure)
+{
+    return focus_cb_set(value, "on_unfocus", &on_unfocus_cb);
+}
+
+PyObject* PyWindow::get_focused(PyWindowObject* self, void* closure)
+{
+    GameEngine* game = McRFPy_API::game;
+    if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return NULL; }
+    return PyBool_FromLong(game->isWindowFocused());
+}
+
+void PyWindow::call_focus_callback(bool gained)
+{
+    PyObject* slot = gained ? on_focus_cb : on_unfocus_cb;
+    if (!slot) return;
+    mcrf::PyRef cb(Py_NewRef(slot));   // the callback may replace or clear itself
+    mcrf::PyRef r(PyObject_CallNoArgs(cb.get()));
+    if (!r) mcrf::print_callback_error(gained ? "Window.on_focus" : "Window.on_unfocus");
+}
+
 // Property definitions
 PyGetSetDef PyWindow::getsetters[] = {
     {"resolution", (getter)get_resolution, (setter)set_resolution,
@@ -577,6 +643,19 @@ PyGetSetDef PyWindow::getsetters[] = {
      MCRF_PROPERTY(game_resolution, "Fixed game resolution as (width, height) tuple. Enables resolution-independent rendering with scaling."), NULL},
     {"scaling_mode", (getter)get_scaling_mode, (setter)set_scaling_mode,
      MCRF_PROPERTY(scaling_mode, "Viewport scaling mode (str): 'center' (no scaling), 'stretch' (fill window), or 'fit' (maintain aspect ratio)."), NULL},
+    {"on_focus", (getter)get_on_focus, (setter)set_on_focus,
+     MCRF_PROPERTY(on_focus, "Called with no arguments when the window gains keyboard focus (Callable | None). "
+         "Default None. Fires once per change: a focus event while already focused calls nothing. "
+         "An exception from it follows the callback error rules (config.exit_on_exception). "
+         "Headless, automation.gainFocus() delivers the event."), NULL},
+    {"on_unfocus", (getter)get_on_unfocus, (setter)set_on_unfocus,
+     MCRF_PROPERTY(on_unfocus, "Called with no arguments when the window loses keyboard focus (Callable | None), "
+         "for example to pause the game. Default None. Fires once per change, after hover state "
+         "is cleared and held keys are forgotten. Headless, automation.loseFocus() delivers the event."), NULL},
+    {"focused", (getter)get_focused, NULL,
+     MCRF_PROPERTY(focused, "Whether the window has keyboard focus (bool, read-only), as the focus events "
+         "last reported it. Windowed, it starts from the window system's answer when the window is "
+         "created; headless starts True, and automation.loseFocus()/gainFocus() change it."), NULL},
     {"console_key", (getter)get_console_key, (setter)set_console_key,
      MCRF_PROPERTY(console_key, "Key that toggles the developer console (Key, or None for no hotkey). "
          "Default Key.GRAVE. Takes effect immediately; while it is a dev hotkey neither its key "

@@ -22,6 +22,7 @@
 #include "Audio.h"
 #include "Utf8.h"  // #477
 #include "PyKey.h"
+#include "PyWindow.h"  // #591: focus callbacks
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #endif
@@ -192,6 +193,9 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
 #endif
         window->setFramerateLimit(60);
         render_target = window.get();
+#ifndef MCRF_HEADLESS
+        window_focused = window->hasFocus();   // #591: the events report changes from here on
+#endif
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
         // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
@@ -950,6 +954,17 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
     }
 }
 
+// #591: one dispatch point for both backends (SDL2 translates its focus window events into
+// these sf::Event types) and for automation's injected events. The state is recorded even
+// when an exit is pending; only the callback is skipped then (#557).
+void GameEngine::noteFocus(bool gained)
+{
+    if (gained == window_focused) return;
+    window_focused = gained;
+    if (McRFPy_API::exitPending()) return;
+    PyWindow::call_focus_callback(gained);
+}
+
 bool GameEngine::devConsoleOwnsKeyboard() const
 {
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -1097,6 +1112,12 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
             pyscene->do_mouse_leave();
         }
+        if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
+        return;
+    }
+    else if (event.type == sf::Event::GainedFocus)
+    {
+        noteFocus(true);   // #591
         return;
     }
     // #495 - Typed text: what a key press produced after layout, dead-key and IME
