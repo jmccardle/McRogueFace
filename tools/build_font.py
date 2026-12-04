@@ -23,8 +23,9 @@ What it does, in order; any failed step exits non-zero and writes nothing:
      cell, and that no name record but the copyright notice (ID 0) contains "JuliaMono";
   6. writes the font and the OFL text into the output directory (default: assets/).
 
-The output is deterministic (the head table keeps the upstream timestamp), so rerunning it on the
-same pin reproduces the committed file byte for byte.
+The output is deterministic (the head table keeps the upstream timestamp): rerunning it on the
+same pin with the same fontTools reproduces the committed file byte for byte. The committed
+file was built with fontTools 4.57.0; another version may subset differently.
 
 Requirements: Python 3.9+ and fontTools (pip install fonttools). fontTools is a maintainer-tool
 dependency only: the engine and its tests never import it, and nothing in the build runs this.
