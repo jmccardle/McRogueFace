@@ -977,13 +977,14 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     if (!name) {
         return NULL;
     }
-    PyObject* m = PyModule_NewObject(name);
+    // #672: every failure below returns NULL with the error set, so `import mcrfpy`
+    // (and engine startup) fails with the real reason; `module` releases the module.
+    mcrf::PyRef module(PyModule_NewObject(name));
     Py_DECREF(name);
-
-    if (m == NULL)
-    {
+    if (!module) {
         return NULL;
     }
+    PyObject* m = module.get();
 
     // #151: Set up custom module type for current_scene/scenes property support
     // The custom type inherits from PyModule_Type and adds __setattr__ handling
@@ -1235,7 +1236,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
             std::cout << "ERROR: PyType_Ready failed for " << t->tp_name << std::endl;
             return NULL;
         }
-        PyModule_AddType(m, t);
+        if (PyModule_AddType(m, t) < 0) {
+            return NULL;
+        }
         i++;
         t = exported_types[i];
     }
@@ -1259,8 +1262,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     // It is NOT deprecated: now that GridData is a separate public type,
     // Grid(grid_size=...) is simply "a GridView that creates its own GridData" --
     // a constructor overload, not legacy behavior.
-    Py_INCREF(&mcrfpydef::PyUIGridViewType);
-    PyModule_AddObject(m, "Grid", (PyObject*)&mcrfpydef::PyUIGridViewType);
+    if (PyModule_AddObjectRef(m, "Grid", (PyObject*)&mcrfpydef::PyUIGridViewType) < 0) {
+        return NULL;
+    }
 
     // #453: mcrfpy.TextureWarning
     McRFPy_API::texture_warning = PyErr_NewExceptionWithDoc("mcrfpy.TextureWarning",
@@ -1270,140 +1274,73 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         "warnings.simplefilter('ignore', mcrfpy.TextureWarning).",
         PyExc_UserWarning, NULL);
     if (!McRFPy_API::texture_warning) return NULL;
-    Py_INCREF(McRFPy_API::texture_warning);
-    PyModule_AddObject(m, "TextureWarning", McRFPy_API::texture_warning);
+    if (PyModule_AddObjectRef(m, "TextureWarning", McRFPy_API::texture_warning) < 0) {
+        return NULL;
+    }
 
     // Add default_font and default_texture to module
     // default_font and default_texture are module properties, loaded on first use (#451).
 
     // Add keyboard singleton (#160)
-    PyObject* keyboard_instance = PyObject_CallObject((PyObject*)&PyKeyboardType, NULL);
-    if (keyboard_instance) {
-        PyModule_AddObject(m, "keyboard", keyboard_instance);
+    mcrf::PyRef keyboard_instance(PyObject_CallNoArgs((PyObject*)&PyKeyboardType));
+    if (!keyboard_instance || PyModule_AddObjectRef(m, "keyboard", keyboard_instance.get()) < 0) {
+        return NULL;
     }
 
     // Add mouse singleton (#186)
-    PyObject* mouse_instance = PyObject_CallObject((PyObject*)&PyMouseType, NULL);
-    if (mouse_instance) {
-        PyModule_AddObject(m, "mouse", mouse_instance);
+    mcrf::PyRef mouse_instance(PyObject_CallNoArgs((PyObject*)&PyMouseType));
+    if (!mouse_instance || PyModule_AddObjectRef(m, "mouse", mouse_instance.get()) < 0) {
+        return NULL;
     }
 
     // Add the run-configuration singleton (#501)
-    PyObject* config_instance = PyObject_CallObject((PyObject*)&mcrfpydef::PyEngineConfigType, NULL);
-    if (!config_instance || PyModule_AddObject(m, "config", config_instance) < 0) {
-        Py_XDECREF(config_instance);
-        Py_DECREF(m);
+    mcrf::PyRef config_instance(PyObject_CallNoArgs((PyObject*)&mcrfpydef::PyEngineConfigType));
+    if (!config_instance || PyModule_AddObjectRef(m, "config", config_instance.get()) < 0) {
         return NULL;
     }
 
     // Add window singleton (#184). The same object Window.get() returns (#430).
-    PyObject* window_instance = PyWindow::instance();
-    if (!window_instance || PyModule_AddObject(m, "window", window_instance) < 0) {
-        Py_XDECREF(window_instance);
-        Py_DECREF(m);
+    mcrf::PyRef window_instance(PyWindow::instance());
+    if (!window_instance || PyModule_AddObjectRef(m, "window", window_instance.get()) < 0) {
         return NULL;
     }
 
     // Add version string (#164)
-    PyModule_AddStringConstant(m, "__version__", MCRFPY_VERSION);
+    if (PyModule_AddStringConstant(m, "__version__", MCRFPY_VERSION) < 0) {
+        return NULL;
+    }
 
     // Add FOV enum class (uses Python's IntEnum) (#114). A failure here is fatal:
     // default_fov, Grid.fov and every fov= argument need the enum (#493).
     // mcrfpy.default_fov is a module property backed by PyFOV::default_fov.
     if (!PyFOV::create_enum_class(m)) {
-        Py_DECREF(m);
         return NULL;
     }
 
-    // Add Transition enum class (uses Python's IntEnum)
-    PyObject* transition_class = PyTransition::create_enum_class(m);
-    if (!transition_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-    // Note: default_transition and default_transition_duration are handled via
-    // mcrfpy_module_getattr/setattro using PyTransition::default_transition/default_duration
+    // The other enum classes. Each is required (#672): a failure fails the import.
+    // Each create_enum_class adds its class to the module and returns it borrowed.
+    // default_transition and default_transition_duration are module properties backed
+    // by PyTransition::default_transition/default_duration.
+    if (!PyTransition::create_enum_class(m)) return NULL;
+    if (!PyEasing::create_enum_class(m)) return NULL;
+    if (!PyTraversal::create_enum_class(m)) return NULL;      // BSP traversal order
+    if (!PyKey::create_enum_class(m)) return NULL;            // keyboard input
+    if (!PyMouseButton::create_enum_class(m)) return NULL;    // mouse input
+    if (!PyInputState::create_enum_class(m)) return NULL;     // pressed/repeated/released
+    if (!PyPerspective::create_enum_class(m)) return NULL;    // perspective_map values (#294)
+    if (!PyHeuristic::create_enum_class(m)) return NULL;      // A* heuristics (#315)
+    if (!PyAlignment::create_enum_class(m)) return NULL;      // child positioning
+    if (!PyTextBaseline::create_enum_class(m)) return NULL;   // Caption anchoring (#478)
+    if (!PyBehavior::create_enum_class(m)) return NULL;       // entity behaviors (#297)
+    if (!PyTrigger::create_enum_class(m)) return NULL;        // step triggers (#298)
 
-    // Add Easing enum class (uses Python's IntEnum)
-    PyObject* easing_class = PyEasing::create_enum_class(m);
-    if (!easing_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add Traversal enum class for BSP traversal (uses Python's IntEnum)
-    PyObject* traversal_class = PyTraversal::create_enum_class(m);
-    if (!traversal_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add Key enum class for keyboard input
-    PyObject* key_class = PyKey::create_enum_class(m);
-    if (!key_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add MouseButton enum class for mouse input
-    PyObject* mouse_button_class = PyMouseButton::create_enum_class(m);
-    if (!mouse_button_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add InputState enum class for input event states (pressed/released)
-    PyObject* input_state_class = PyInputState::create_enum_class(m);
-    if (!input_state_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add Perspective enum class for entity perspective_map values (#294)
-    PyObject* perspective_class = PyPerspective::create_enum_class(m);
-    if (!perspective_class) {
-        PyErr_Clear();
-    }
-
-    // Add Heuristic enum class for A* heuristic selection (#315)
-    PyObject* heuristic_class = PyHeuristic::create_enum_class(m);
-    if (!heuristic_class) {
-        PyErr_Clear();
-    }
-
-    // Add Alignment enum class for automatic child positioning
-    PyObject* alignment_class = PyAlignment::create_enum_class(m);
-    if (!alignment_class) {
-        // If enum creation fails, continue without it (non-fatal)
-        PyErr_Clear();
-    }
-
-    // Add TextBaseline enum class for Caption vertical anchoring (#478)
-    PyObject* text_baseline_class = PyTextBaseline::create_enum_class(m);
-    if (!text_baseline_class) {
-        PyErr_Clear();
-    }
-
-    // Add Behavior enum class for entity behavior types (#297)
-    PyObject* behavior_class = PyBehavior::create_enum_class(m);
-    if (!behavior_class) {
-        PyErr_Clear();
-    }
-
-    // Add Trigger enum class for entity step callback triggers (#298)
-    PyObject* trigger_class = PyTrigger::create_enum_class(m);
-    if (!trigger_class) {
-        PyErr_Clear();
-    }
-
-    // Add automation submodule
-    PyObject* automation_module = McRFPy_Automation::init_automation_module();
-    if (automation_module != NULL) {
-        PyModule_AddObject(m, "automation", automation_module);
-        
-        // Also add to sys.modules for proper import behavior
-        PyObject* sys_modules = PyImport_GetModuleDict();
-        PyDict_SetItemString(sys_modules, "mcrfpy.automation", automation_module);
+    // Add automation submodule, also in sys.modules so `import mcrfpy.automation` works
+    mcrf::PyRef automation_module(McRFPy_Automation::init_automation_module());
+    if (!automation_module) return NULL;
+    if (PyModule_AddObjectRef(m, "automation", automation_module.get()) < 0) return NULL;
+    if (PyDict_SetItemString(PyImport_GetModuleDict(), "mcrfpy.automation",
+                             automation_module.get()) < 0) {
+        return NULL;
     }
 
     // Note: mcrfpy.libtcod submodule removed in #215
@@ -1413,7 +1350,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 #ifdef __EMSCRIPTEN__
     // WASM: Monkeypatch builtins.open() so that writes to /save/ auto-sync IDBFS.
     // This makes `with open(path, 'w') as f: ...` persist transparently on web.
-    PyRun_SimpleString(R"(
+    if (PyRun_SimpleString(R"(
 import builtins as _builtins
 _mcrf_original_open = _builtins.open
 
@@ -1454,17 +1391,21 @@ def _mcrf_syncing_open(path, mode='r', *args, **kwargs):
 
 _builtins.open = _mcrf_syncing_open
 del _builtins
-)");
+)") != 0) {
+        // PyRun_SimpleString prints the exception and clears it; say what failed.
+        PyErr_SetString(PyExc_RuntimeError,
+            "mcrfpy: installing the /save auto-sync open() patch failed (see the traceback above)");
+        return NULL;
+    }
 #endif
 
     // #468: from here the engine may hold Python references, and must release them.
     mcrf::mark_python_alive();
     if (register_atexit_release() < 0) {
-        Py_DECREF(m);
         return NULL;
     }
     mcrfpy_module_instance = Py_NewRef(m);
-    return m;
+    return module.release();
 }
 
 // init_python - configure interpreter details here
