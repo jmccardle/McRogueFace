@@ -39,10 +39,6 @@
 
 namespace mcrf {
 
-// Static members for placeholder cube
-unsigned int Entity3D::cubeVBO_ = 0;
-unsigned int Entity3D::cubeVertexCount_ = 0;
-bool Entity3D::cubeInitialized_ = false;
 
 // =============================================================================
 // Constructor / Destructor
@@ -727,82 +723,14 @@ mat4 Entity3D::getModelMatrix() const
            mat4::scale(scale_);
 }
 
-void Entity3D::initCubeGeometry()
-{
-    if (cubeInitialized_) return;
-#ifdef MCRF_HAS_GL
-
-    // Unit cube vertices: x, y, z, nx, ny, nz. The colour is the entity's `color`, given
-    // per draw as a constant vertex attribute; faces differ only by lighting (#608).
-    float vertices[] = {
-        // Front face
-        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-         0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-        -0.5f, -0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-         0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-        -0.5f,  0.5f,  0.5f,  0.0f, 0.0f, 1.0f,
-
-        // Back face
-         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-        -0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-         0.5f, -0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-         0.5f,  0.5f, -0.5f,  0.0f, 0.0f, -1.0f,
-
-        // Right face
-         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f, -0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f, -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  1.0f, 0.0f, 0.0f,
-         0.5f,  0.5f,  0.5f,  1.0f, 0.0f, 0.0f,
-
-        // Left face
-        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
-        -0.5f, -0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
-        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
-        -0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
-        -0.5f,  0.5f,  0.5f, -1.0f, 0.0f, 0.0f,
-        -0.5f,  0.5f, -0.5f, -1.0f, 0.0f, 0.0f,
-
-        // Top face
-        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-         0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
-        -0.5f,  0.5f,  0.5f,  0.0f, 1.0f, 0.0f,
-         0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
-        -0.5f,  0.5f, -0.5f,  0.0f, 1.0f, 0.0f,
-
-        // Bottom face
-        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
-         0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
-         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
-        -0.5f, -0.5f, -0.5f,  0.0f, -1.0f, 0.0f,
-         0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
-        -0.5f, -0.5f,  0.5f,  0.0f, -1.0f, 0.0f,
-    };
-
-    cubeVertexCount_ = 36;
-
-    glGenBuffers(1, &cubeVBO_);
-    glBindBuffer(GL_ARRAY_BUFFER, cubeVBO_);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-    cubeInitialized_ = true;
-#endif // MCRF_HAS_GL
-}
-
 BoundingSphere Entity3D::worldBounds(const mat4& world) const
 {
     if (model_) {
         auto b = model_->getBounds();
         return worldBoundingSphere(world, b.first, b.second);
     }
-    // The placeholder cube: unit, centred on the origin (initCubeGeometry)
-    return worldBoundingSphere(world, vec3(-0.5f, -0.5f, -0.5f), vec3(0.5f, 0.5f, 0.5f));
+    // #655: no model draws nothing, so there is nothing to cull; a point at the origin.
+    return {world.transformPoint(vec3(0.0f, 0.0f, 0.0f)), 0.0f};
 }
 
 void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, unsigned int shader)
@@ -811,7 +739,7 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
     // skips a hidden entity's whole subtree.
 #ifdef MCRF_HAS_GL
 
-    // If we have a model, use it. `color` multiplies the model's vertex colours (#614), through
+    // `color` multiplies the model's vertex colours (#614), through
     // the same per-draw tint as add_mesh(color=) (#609); white leaves them unchanged.
     if (model_) {
         const mat4& model = world;
@@ -828,54 +756,8 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         return;
     }
 
-    // Otherwise, fall back to placeholder cube
-    // Initialize cube geometry if needed
-    if (!cubeInitialized_) {
-        initCubeGeometry();
-    }
-
-    // Set model matrix uniform
-    const mat4& model = world;
-    mat4 mvp = proj * view * model;
-
-    // Get uniform locations (assuming shader is already bound)
-    int mvpLoc = glGetUniformLocation(shader, "u_mvp");
-
-    if (mvpLoc >= 0) glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, mvp.data());
-    setModelUniforms(shader, model);
-
-    // Untextured, whatever drew before (#608); lit unless Entity3D.unlit (#654), reset below
-    int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
-    glUniform1i(hasTexLoc, 0);
-    int unlitLoc = glGetUniformLocation(shader, "u_unlit");
-    glUniform1f(unlitLoc, unlit_ ? 1.0f : 0.0f);
-
-    // Bind VBO and set up attributes at the shader's locations (Shader3D::ATTRIB_*). The cube
-    // has no texcoords (array off) and one colour: the entity's, as a constant attribute.
-    glBindBuffer(GL_ARRAY_BUFFER, cubeVBO_);
-    const GLsizei stride = 6 * sizeof(float);
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-    glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-    glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride,
-                          (void*)(3 * sizeof(float)));
-
-    glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-    glVertexAttrib2f(Shader3D::ATTRIB_TEXCOORD, 0.0f, 0.0f);
-    glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-    glVertexAttrib4f(Shader3D::ATTRIB_COLOR,
-                     color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
-
-    // Draw
-    glDrawArrays(GL_TRIANGLES, 0, cubeVertexCount_);
-
-    // Cleanup
-    glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-    glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glUniform1f(unlitLoc, 0.0f);
+    // #655: no model, nothing to draw (children are drawn by their own pass entries). A
+    // cube is Model3D.cube().
 #else
     (void)world; (void)view; (void)proj; (void)shader;
 #endif // MCRF_HAS_GL
@@ -1763,16 +1645,16 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Sprite index for billboard rendering (int). Animatable.", NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
-     "with no model, the placeholder cube's colour.", NULL},
+     "a model-less entity draws nothing.", NULL},
     {"unlit", (getter)Entity3D::get_unlit, (setter)Entity3D::set_unlit,
      "Draw at full brightness (bool, default False): ambient + light colour with no directional "
      "term, as billboards are, so lamps do not dim with light_dir; still fogged (#654). Applies to "
-     "the model (every face) or the placeholder cube.", NULL},
+     "the model (every face).", NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
      "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
      "or for a child its root ancestor's. None while not in one.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
-     "3D model (Model3D | None). If None, uses placeholder cube.", NULL},
+     "3D model (Model3D | None). If None the entity draws nothing itself (its children still draw); use Model3D.cube() for a cube.", NULL},
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,

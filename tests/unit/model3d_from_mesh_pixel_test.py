@@ -177,7 +177,8 @@ img = shot()
 l, r = px(img, *LEFT), px(img, *RIGHT)
 check(min(l) > 240 and min(r) > 240, "lit from the front both are bright: %s %s" % (l, r))
 
-# 5b. Entity3D.unlit: the whole entity, model or placeholder cube.
+# 5b. Entity3D.unlit: the whole entity (#655: a model-less entity draws nothing, so the
+# second case is Model3D.cube()).
 def entity_shot(unlit, model):
     vp = view(**BEHIND)
     vp.add_layer("empty")
@@ -191,8 +192,8 @@ def entity_shot(unlit, model):
 quad = M.from_mesh(QUAD_V, [(0, 1, 2, 3)])
 off, on = entity_shot(False, quad), entity_shot(True, quad)
 check(max(off) < 60 and min(on) > 240, "Entity3D.unlit with a model: %s -> %s" % (off, on))
-off, on = entity_shot(False, None), entity_shot(True, None)
-check(max(off) < 60 and min(on) > 240, "Entity3D.unlit, placeholder cube: %s -> %s" % (off, on))
+off, on = entity_shot(False, M.cube(1.0)), entity_shot(True, M.cube(1.0))
+check(max(off) < 60 and min(on) > 240, "Entity3D.unlit, Model3D.cube(): %s -> %s" % (off, on))
 
 # 6. Cylinder and cone silhouettes (axis +y, centred on the origin).
 vp = view(**FLAT)

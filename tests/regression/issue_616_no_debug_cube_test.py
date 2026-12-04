@@ -40,6 +40,7 @@ for frame in (1, 2):
 # --- 2. An entity-only viewport shows the entity and nothing at the origin ---
 vp = bg_viewport("e616_entity")
 e = mcrfpy.Entity3D(pos=(2, 0), color=(255, 0, 0))  # stands at world x = 2.5, right of centre
+e.model = mcrfpy.Model3D.cube(1.0)  # #655: no model draws nothing
 vp.entities.append(e)
 img = shot()
 centre = px(img, W // 2, H // 2)
