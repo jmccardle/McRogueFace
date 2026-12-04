@@ -810,6 +810,7 @@ submodule automation
   meth build_terrain :: build_terrain(heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int
   meth clear_meshes :: clear_meshes() -> None
   meth mesh :: mesh(id: int, /) -> MeshInstance
+  meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
   prop grabbed: Any (rw)
   prop left: Any (ro)
