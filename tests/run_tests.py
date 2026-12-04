@@ -167,6 +167,8 @@ SLOW_TESTS = {
     # when other runs shared the cluster (CI runs 91, 95, 2026-12-04).
     "regression/issue_421_frame_pointer_test.py": 40,
     "regression/issue_608_placeholder_cube_texture_test.py": 40,
+    # 5-19 s in passing build-and-test runs (x2: 20 s budget); timed out in CI runs 89, 101.
+    "unit/snippet_tools_test.py": 40,
     "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
     "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
     # Two windowed children, each with a 30 s window-search/hang detector that must be able
