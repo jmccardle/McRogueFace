@@ -18,6 +18,7 @@
 #include "imgui-SFML.h"
 #endif
 #include <cmath>
+#include <stdexcept>
 #include <Python.h>
 #include "Audio.h"
 #include "Utf8.h"  // #477
@@ -207,7 +208,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
             imguiInitialized = true;
             // Register settings handler before .ini is loaded (happens on first frame)
             ImGuiConsole::registerSettingsHandler();
-            // Load JetBrains Mono for crisp console text (will be overridden by .ini if present)
+            // Load the engine font for crisp console text (will be overridden by .ini if present)
             ImGuiConsole::reloadFont(16.0f);
         }
 #endif
@@ -227,9 +228,8 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     McRFPy_API::game = this;
     mcrf::audio::configure(config.audio_enabled);  // #406: before any Python runs
 
-    // Initialize profiler overlay
-    // (Never shown headless, and it would load the font, #451.)
-    if (!headless) profilerOverlay = new ProfilerOverlay(getFont());
+    // The profiler overlay is made by the first press of its key (#648): that is where the
+    // engine font is used, so a font that can't be loaded is reported there.
     
     // Only load game.py if no custom script/command/module/exec is specified
     bool should_load_game = config.script_path.empty() && 
@@ -431,11 +431,16 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
 void GameEngine::quit() { running = false; }
 void GameEngine::setPause(bool p) { paused = p; }
 sf::Font & GameEngine::getFont() {
-    // Loaded on first use, not at startup (#451): -c / -m runs from any directory.
+    // The engine font, found next to the engine whatever the working directory (#648), and
+    // loaded on first use (#451). A failed load throws std::runtime_error naming the path and
+    // is not cached, so a later use tries again.
     static bool loaded = false;
     if (!loaded) {
+        const std::string path = McRFPy_API::engineFontPath().string();
+        if (!Resources::font.loadFromFile(path)) {
+            throw std::runtime_error("the engine font " + path + " could not be loaded");
+        }
         loaded = true;
-        Resources::font.loadFromFile("./assets/JetbrainsMono.ttf");
     }
     return Resources::font;
 }
@@ -1143,11 +1148,19 @@ bool GameEngine::filterDevInput(const sf::Event& event)
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
     // has none, so there F3 always reaches the game.
-    if (profilerOverlay && profiler_key != sf::Keyboard::Unknown &&
+    if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
         if (event.type == sf::Event::KeyPressed && !key_event_repeat) {  // #549: not on repeats
-            profilerOverlay->toggle();
+            if (!profilerOverlay) {
+                try {
+                    profilerOverlay = new ProfilerOverlay(getFont());
+                } catch (const std::runtime_error& e) {
+                    // #648: no Python caller to raise to; say why the overlay can't open.
+                    fprintf(stderr, "Profiler overlay: %s\n", e.what());
+                }
+            }
+            if (profilerOverlay) profilerOverlay->toggle();
             hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke

@@ -13,6 +13,8 @@ Now:
    the failure is not cached, so the next use raises again, and assigning a Font fixes it.
 3. The windowed engine's own font (the profiler overlay's, GameEngine::getFont) is resolved
    next to the engine too: a windowed run from an empty directory prints no font failure.
+4. On a broken install the profiler overlay's key (where that font is used) reports the
+   missing file by its path, and the game carries on.
 """
 import os
 import shutil
@@ -116,6 +118,32 @@ with tempfile.TemporaryDirectory(prefix="mcrf_648_win_", dir=os.getcwd()) as tmp
                             % (p.returncode, p.stdout[-800:], p.stderr[-800:]))
         if "Failed to load font" in p.stderr or "could not be loaded" in p.stderr:
             failures.append("3: windowed engine font failed from an empty cwd:\n" + p.stderr[-800:])
+
+# 4. Windowed, broken install: the profiler overlay is where the engine font is used, so its
+#    key reports the missing file, naming it; the game carries on.
+F3 = r'''
+import mcrfpy, sys
+from mcrfpy import automation
+mcrfpy.Scene("w").activate()
+def go(timer, runtime):
+    timer.stop()
+    automation.keyDown("f3"); automation.keyUp("f3")
+    mcrfpy.Timer("done", lambda t, r: (print("RAN", flush=True), sys.exit(0)), 50)
+mcrfpy.Timer("go", go, 50)
+'''
+with tempfile.TemporaryDirectory(prefix="mcrf_648_f3_", dir=os.getcwd()) as tmp:
+    engine_copy = os.path.join(tmp, os.path.basename(ENGINE))
+    shutil.copy2(ENGINE, engine_copy)
+    os.symlink(os.path.join(ENGINE_DIR, "lib"), os.path.join(tmp, "lib"))
+    want = os.path.join(os.path.realpath(tmp), FONT_REL)
+    p = run([engine_copy], tmp, F3)
+    if p is not None:
+        if p.returncode != 0 or "RAN" not in p.stdout:
+            failures.append("4: windowed broken install: rc=%d\n%s\n%s"
+                            % (p.returncode, p.stdout[-800:], p.stderr[-800:]))
+        if ("Profiler overlay: the engine font %s could not be loaded" % want) not in p.stderr:
+            failures.append("4: the profiler key did not report the missing font:\n"
+                            + p.stderr[-800:])
 
 for f in failures:
     print("FAIL: " + f)
