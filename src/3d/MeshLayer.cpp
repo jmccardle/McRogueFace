@@ -7,6 +7,9 @@
 #include "../platform/GLContext.h"
 #include "PyWrap.h"
 #include <cmath>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 
 // GL headers based on backend
 #if defined(MCRF_SDL2)
@@ -242,19 +245,25 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
 // =============================================================================
 
 void MeshLayer::applyColorMap(TCOD_heightmap_t* rMap, TCOD_heightmap_t* gMap, TCOD_heightmap_t* bMap) {
-    if (!rMap || !gMap || !bMap) {
-        return;
+    // #625: every refusal throws (the binding raises ValueError); nothing is skipped silently.
+    const std::pair<const char*, TCOD_heightmap_t*> maps[] = {{"r_map", rMap}, {"g_map", gMap}, {"b_map", bMap}};
+    for (const auto& [name, map] : maps) {
+        if (!map) throw std::invalid_argument(std::string(name) + " has no data");
     }
 
     if (vertices_.empty() || heightmapWidth_ < 2 || heightmapHeight_ < 2) {
-        return;
+        throw std::invalid_argument("layer has no terrain: call build_terrain() first");
     }
 
-    // Verify color maps match terrain dimensions
-    if (rMap->w != heightmapWidth_ || rMap->h != heightmapHeight_ ||
-        gMap->w != heightmapWidth_ || gMap->h != heightmapHeight_ ||
-        bMap->w != heightmapWidth_ || bMap->h != heightmapHeight_) {
-        return;  // Dimension mismatch
+    // The maps must match the terrain's heightmap; name the first that does not (#638's style)
+    for (const auto& [name, map] : maps) {
+        if (map->w == heightmapWidth_ && map->h == heightmapHeight_) continue;
+        std::ostringstream ss;
+        ss << name << " is " << map->w << "x" << map->h << " but the terrain is " << heightmapWidth_
+           << "x" << heightmapHeight_ << "; build the terrain from a " << map->w << "x" << map->h
+           << " heightmap, or copy " << name << " into a " << heightmapWidth_ << "x" << heightmapHeight_
+           << " map with copy_from(..., pos=)";
+        throw std::invalid_argument(ss.str());
     }
 
     int numQuadsX = heightmapWidth_ - 1;

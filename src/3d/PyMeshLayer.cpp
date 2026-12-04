@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <stdexcept>
 
 using mcrf::MeshLayer;
 using mcrf::MeshInstance;
@@ -172,20 +173,13 @@ PyObject* apply_colors_on(MeshLayer& layer, PyObject* r_obj, PyObject* g_obj, Py
     if (!g) return NULL;
     TCOD_heightmap_t* b = heightmap_arg(b_obj, "b_map");
     if (!b) return NULL;
-    const int w = layer.getTerrainWidth(), d = layer.getTerrainDepth();
-    if (w < 2 || d < 2) {
-        PyErr_SetString(PyExc_ValueError, "layer has no terrain: call build_terrain() first");
+    // #625: applyColorMap refuses a layer with no terrain and names a wrong-sized map
+    try {
+        layer.applyColorMap(r, g, b);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
         return NULL;
     }
-    for (TCOD_heightmap_t* m : {r, g, b}) {
-        if (m->w != w || m->h != d) {
-            PyErr_Format(PyExc_ValueError,
-                         "color maps must match the terrain's heightmap size (%d, %d), got (%d, %d)",
-                         w, d, m->w, m->h);
-            return NULL;
-        }
-    }
-    layer.applyColorMap(r, g, b);
     Py_RETURN_NONE;
 }
 
