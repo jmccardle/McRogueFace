@@ -1057,8 +1057,8 @@ to time rendering.
 
 On the web, `mcrfpy.clipboard` keeps its text inside the page: text set there cannot be pasted
 into another tab or app, and text copied outside the page is not seen by `get()`. There is no
-permission prompt and nothing is asynchronous. `window.on_focus` and `window.on_unfocus` work
-on the web as on desktop.
+permission prompt and nothing is asynchronous. `window.on_focus` and `window.on_unfocus` use
+the same events on the web (SDL2 translates them); that path is not yet tested there.
 
 On the web, the "program" is Python running in the page (the shape of section 5.1), or bytes
 from a WebSocket that your page supplies.

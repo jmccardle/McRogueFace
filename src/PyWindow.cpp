@@ -655,7 +655,8 @@ PyGetSetDef PyWindow::getsetters[] = {
     {"focused", (getter)get_focused, NULL,
      MCRF_PROPERTY(focused, "Whether the window has keyboard focus (bool, read-only), as the focus events "
          "last reported it. Windowed, it starts from the window system's answer when the window is "
-         "created; headless starts True, and automation.loseFocus()/gainFocus() change it."), NULL},
+         "created (it can start False, then on_focus fires once the window is given focus); "
+         "headless starts True, and automation.loseFocus()/gainFocus() change it."), NULL},
     {"console_key", (getter)get_console_key, (setter)set_console_key,
      MCRF_PROPERTY(console_key, "Key that toggles the developer console (Key, or None for no hotkey). "
          "Default Key.GRAVE. Takes effect immediately; while it is a dev hotkey neither its key "
