@@ -34,6 +34,7 @@ int run_python_interpreter(const McRogueFaceConfig& config);
 // #605: main()'s argv is in the legacy (ANSI) code page, but arguments go to Python as bytes
 // decoded as UTF-8 (#603). Read them as UTF-16 and convert to UTF-8 here, at the entry point.
 // An argument that is not valid UTF-16 (a lone surrogate) is an error, not replaced.
+// CommandLineToArgvW splits as msvcrt's parser does (they differ only on `""` inside quotes).
 static bool utf8_arguments(std::vector<std::string>& out)
 {
     int n = 0;

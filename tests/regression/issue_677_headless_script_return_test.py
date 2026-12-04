@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 MULT = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 TIMEOUT = 20 * MULT
@@ -53,6 +55,17 @@ SCRIPTS = {
                 '            pass\n'
                 '    print("THREAD677 done", flush=True)\n'
                 'threading.Thread(target=drive).start()\nprint("SETUP677", flush=True)\n'),
+    # #556: a non-owner waiting in lock() when nobody can drive the clock is refused, ends,
+    # and the run exits once it has.
+    "waiter": ('import mcrfpy, threading, time\n'
+               'def wait():\n'
+               '    time.sleep(0.3)\n'
+               '    try:\n'
+               '        with mcrfpy.lock():\n'
+               '            print("LOCKED677", flush=True)\n'
+               '    except RuntimeError as e:\n'
+               '        print("LOCKERR677", e, flush=True)\n'
+               'threading.Thread(target=wait).start()\nprint("SETUP677", flush=True)\n'),
     "sleeper": ('import threading, time\n'
                 'def work():\n'
                 '    time.sleep(0.5)\n'
@@ -100,19 +113,28 @@ def run(label, args, expect_rc, out_has=(), err_has=(), err_lacks=()):
         check(m not in r.stderr, "%s: stderr lacks %r" % (label, m), detail)
 
 
-def stays_up(label, args, seconds=3.0):
+def stays_up(label, args, after=2.0):
+    """The script runs (SETUP677 printed; a slow start under load is fine), then the process
+    is still running `after` seconds later."""
     proc = subprocess.Popen([sys.executable] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, text=True)
+    lines = []
+    reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
+    reader.start()
+    deadline = time.monotonic() + TIMEOUT
+    while not any("SETUP677" in l for l in lines) and proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ran = any("SETUP677" in l for l in lines)
     try:
-        proc.wait(timeout=seconds * MULT)
-        out, err = proc.communicate()
-        check(False, "%s: kept running (exited %d)" % (label, proc.returncode),
-              "\n--- stderr:\n" + err[-600:])
+        proc.wait(timeout=after * MULT)
+        exited = True
     except subprocess.TimeoutExpired:
-        proc.kill()
-        out, err = proc.communicate()
-        check("SETUP677" in out, "%s: kept running after the script ran" % label,
-              "\n--- stdout:\n" + out[-300:] + "\n--- stderr:\n" + err[-300:])
+        exited = False
+    proc.kill()
+    proc.wait()
+    err = proc.stderr.read()
+    check(ran and not exited, "%s: kept running after the script ran" % label,
+          " (ran=%r, exited=%r rc=%r)\n--- stderr:\n%s" % (ran, exited, proc.returncode, err[-600:]))
 
 
 try:
@@ -126,6 +148,8 @@ try:
             out_has=["SETUP677", "THREAD677 done"], err_lacks=[MSG])
         run("%s, background thread drives step() (#411, #556)" % form, args(path("stepper")), 0,
             out_has=["SETUP677", "FIRED677", "THREAD677 done"], err_lacks=[MSG])
+        run("%s, non-daemon thread waiting in mcrfpy.lock() (#556)" % form, args(path("waiter")), 0,
+            out_has=["SETUP677", "LOCKERR677 engine is shutting down"], err_lacks=[MSG])
         # row 3: timers or animations pending -> exit 1, naming them
         run("%s, pending timer" % form, args(path("timer")), 1,
             out_has=["SETUP677"], err_has=[MSG, CLOCK, "'t677'", "--run-forever"])
