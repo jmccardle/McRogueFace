@@ -7,10 +7,14 @@
 #include "McRFPy_API.h"
 #include "PyFont.h"
 #include "PyTexture.h"
+#include "Animation.h"
+#include "Timer.h"
 #include <Python.h>
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 // Forward declarations
 int run_game_engine(const McRogueFaceConfig& config);
@@ -66,6 +70,103 @@ int run_game_engine(const McRogueFaceConfig& config)
         return McRFPy_API::exit_code.load();
     }
     return 0;
+}
+
+// #677: a headless script's top level has returned to the engine. Nothing on the main
+// thread can call step() any more (headless, it is the only clock), so the run ends as
+// `python script.py` does: non-daemon threads are waited for (they may drive step(), #411);
+// otherwise timers or animations left active can never run, which fails the run (#350's
+// false pass: a test that set up timers and fell off the end). Returns the exit status;
+// the engine and the interpreter are shut down.
+
+// Live non-daemon threads other than the main thread, which CPython's finalization joins.
+// Threads exist only if `threading` was imported. -1 with an exception set on error.
+static int live_non_daemon_threads()
+{
+    mcrf::PyRef name(PyUnicode_FromString("threading"));
+    if (!name) return -1;
+    mcrf::PyRef threading(PyImport_GetModule(name.get()));
+    if (!threading) return PyErr_Occurred() ? -1 : 0;
+    mcrf::PyRef threads(PyObject_CallMethod(threading.get(), "enumerate", NULL));
+    if (!threads) return -1;
+    mcrf::PyRef main_thread(PyObject_CallMethod(threading.get(), "main_thread", NULL));
+    if (!main_thread) return -1;
+    mcrf::PyRef seq(PySequence_Fast(threads.get(), "threading.enumerate() is not a sequence"));
+    if (!seq) return -1;
+    int count = 0;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq.get()); i++) {
+        PyObject* t = PySequence_Fast_GET_ITEM(seq.get(), i);  // borrowed; seq holds it
+        if (t == main_thread.get()) continue;
+        mcrf::PyRef daemon(PyObject_GetAttrString(t, "daemon"));
+        if (!daemon) return -1;
+        int is_daemon = PyObject_IsTrue(daemon.get());
+        if (is_daemon < 0) return -1;
+        if (is_daemon) continue;
+        mcrf::PyRef alive(PyObject_CallMethod(t, "is_alive", NULL));
+        if (!alive) return -1;
+        int is_alive = PyObject_IsTrue(alive.get());
+        if (is_alive < 0) return -1;
+        if (is_alive) count++;
+    }
+    return count;
+}
+
+// "timer 'a', 2 animations ('x', 'opacity')", or "" when nothing can fire.
+static std::string describe_pending_work(const GameEngine& engine)
+{
+    std::vector<std::string> timer_names;
+    for (const auto& [name, timer] : engine.timers) {
+        if (timer && timer->isActive()) timer_names.push_back("'" + name + "'");
+    }
+    std::vector<std::string> properties;
+    for (const auto& anim : AnimationManager::getInstance().getActiveAnimations()) {
+        if (anim && !anim->isComplete() && anim->hasValidTarget())
+            properties.push_back("'" + anim->getTargetProperty() + "'");
+    }
+    auto join = [](const std::vector<std::string>& v) {
+        std::string s;
+        for (size_t i = 0; i < v.size(); i++) s += (i ? ", " : "") + v[i];
+        return s;
+    };
+    std::string out;
+    if (!timer_names.empty())
+        out += (timer_names.size() == 1 ? "timer " : "timers ") + join(timer_names);
+    if (!properties.empty()) {
+        if (!out.empty()) out += " and ";
+        out += std::to_string(properties.size()) +
+               (properties.size() == 1 ? " animation (" : " animations (") + join(properties) + ")";
+    }
+    return out;
+}
+
+static int end_headless_run(GameEngine* engine, const std::string& what)
+{
+    int threads = live_non_daemon_threads();
+    if (threads < 0) {
+        PyErr_Print();
+        McRFPy_API::api_shutdown();
+        delete engine;
+        return 1;
+    }
+    if (threads == 0) {
+        std::string pending = describe_pending_work(*engine);
+        if (!pending.empty()) {
+            std::cerr << "mcrogueface: " << what << " finished without calling sys.exit(), "
+                      << "leaving " << pending << " pending.\n"
+                      << "  In headless mode the engine cannot advance time on its own: "
+                      << "mcrfpy.step() is the clock, so these can never run.\n"
+                      << "  Call mcrfpy.step() until they are done, end the script with "
+                      << "sys.exit(), or pass --run-forever to keep the process alive.\n";
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return 1;
+        }
+    }
+    // Nothing pending, or threads still running: Py_Finalize joins them, after #556's hook
+    // has closed the frame lock to threads that would wait on a clock nobody drives.
+    McRFPy_API::api_shutdown();
+    delete engine;
+    return McRFPy_API::shouldExit() ? McRFPy_API::exit_code.load() : 0;
 }
 
 int run_python_interpreter(const McRogueFaceConfig& config)
@@ -257,6 +358,11 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             return result == 0 ? 0 : 1;
         }
 
+        // #677: headless, nothing can advance the clock once the script has returned.
+        if (config.headless && !config.run_forever && !config.interactive_mode) {
+            return end_headless_run(engine, script_path);
+        }
+
         // Run the game engine after script execution
         engine->run();
 
@@ -308,26 +414,11 @@ int run_python_interpreter(const McRogueFaceConfig& config)
             return code;
         }
 
-        // #350: headless --exec that falls off the end without exiting is an error.
-        //
-        // step() is the only headless clock, so the run loop cannot advance timers on
-        // its own: entering it here used to spin forever with a frozen clock, and any
-        // headless script with a pending timer hung until it was killed. Worse, a
-        // script that died during setup registered no timers, auto-exited 0, and was
-        // scored as a passing test.
-        //
-        // An --exec script must state its outcome with sys.exit(). If a long-lived
-        // headless process is genuinely wanted (a server, a REPL host), say so with
-        // --run-forever.
+        // #350, #677: headless, the frame loop would spin forever on a frozen clock (step()
+        // is the only one). The run ends as the script form's does; a script that died
+        // during setup has already failed the run (#581).
         if (config.headless && !config.run_forever) {
-            std::cerr << "mcrogueface: --exec scripts finished without calling sys.exit().\n"
-                      << "  In headless mode the engine cannot advance time on its own: "
-                      << "mcrfpy.step() is the clock.\n"
-                      << "  End the script with sys.exit(0), or pass --run-forever to keep "
-                      << "the process alive.\n";
-            McRFPy_API::api_shutdown();
-            delete engine;
-            return 1;
+            return end_headless_run(engine, "--exec scripts");
         }
 
         engine->run();

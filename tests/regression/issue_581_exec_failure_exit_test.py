@@ -102,10 +102,11 @@ run("headless main script raise", ["raise"], lambda p: ["--headless", p[0]], 1,
 run("continue: later script runs", ["raise", "clean"], execs("--headless", "--continue-after-exceptions"), 0,
     out_has=["SECOND RAN"], err_has=["RuntimeError: top581"], err_lacks=[FAILED])
 
-# --- unchanged ---
+# --- unchanged (but see #677 below) ---
 run("sys.exit(3) propagates", ["exit3"], H, 3)
-run("#350: clean headless script falling off the end", ["fall_off"], H, 1,
-    out_has=["FELL OFF"], err_has=[SECOND_SCRIPT_GUARD])
+# #677 (was #350's error): with nothing pending, falling off the end exits 0, as python does
+run("#677: clean headless script falling off the end", ["fall_off"], H, 0,
+    out_has=["FELL OFF"], err_lacks=[SECOND_SCRIPT_GUARD])
 
 # --- windowed: these ran the game loop until killed ---
 run("windowed raise", ["raise"], W, 1, err_has=["RuntimeError: top581", FAILED])
