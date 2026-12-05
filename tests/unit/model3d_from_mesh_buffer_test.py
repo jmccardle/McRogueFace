@@ -94,13 +94,18 @@ raises(IndexError, lambda: M.from_mesh(AV, array.array("I", [0, 1, 7])), "faces[
 raises(ValueError, lambda: M.from_mesh(AV, PF, normals=array.array("f", [0, 0, 1] * 4 + [0, 0, 0])), "normals[4]", "zero")
 
 # --- review fixes (#656) ---------------------------------------------------------------------
-# Only bytes/bytearray are raw; a typed 'B' buffer (array('B'), uint8 numpy) is never reinterpreted.
-raises(TypeError, lambda: M.from_mesh(array.array("B", bytes(array.array("f", flat(PV)))), PF), "vertices", "'B'")
-raises(TypeError, lambda: M.from_mesh(PV, array.array("B", bytes(array.array("I", flat(PF))))), "faces", "'B'")
+# Only bytes/bytearray (and memoryviews of them) are raw; a typed 'B' buffer (array('B'),
+# uint8 numpy) converts by value like the other integer formats — it is never reinterpreted
+# as native 4-byte values.
+UV = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0), (1, 3, 1)]
+UF = [(0, 1, 2), (0, 2, 3), (3, 2, 4)]
+ub = M.from_mesh(array.array("B", flat(UV)), array.array("B", flat(UF)))
+check(ub.bounds == M.from_mesh(UV, UF).bounds and ub.vertex_count == 5 and ub.triangle_count == 3,
+      "array('B') vertices + faces: same mesh as lists (%s)" % (ub.bounds,))
+ub2 = M.from_mesh(memoryview(array.array("B", flat(UV))), array.array("B", flat(UF)))
+check(ub2.bounds == ub.bounds, "memoryview of array('B') vertices converts by value")
 M.from_mesh(memoryview(struct.pack("15f", *flat(PV))), PF)
 check(True, "memoryview of bytes is still raw")
-raises(TypeError, lambda: M.from_mesh(memoryview(array.array("B", bytes(array.array("f", flat(PV))))), PF),
-       "vertices", "'B'")
 
 # Empty normals buffer = normals given, zero of them: same ValueError as an empty list.
 raises(ValueError, lambda: M.from_mesh(PV, PF, normals=[]), "normals", "0")

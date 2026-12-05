@@ -1906,9 +1906,9 @@ bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
 // integer formats, an integer target accepts the integer formats only. Converted values get the
 // list path's checks, naming the flat index: a non-finite double is ValueError, a double beyond
 // float range is OverflowError, an integer outside uint32 range is IndexError. Raw bytes (format
-// 'B': bytes, bytearray) are read as native-endian 4-byte values. A typed 'B' buffer, 'e', and a
-// non-native byte order are TypeErrors: never reinterpreted or converted. `out` receives the
-// values.
+// 'B': bytes, bytearray) are read as native-endian 4-byte values. A typed 'B' buffer converts by
+// value like the other integer formats (it is never reinterpreted as raw 4-byte values); 'e' and
+// a non-native byte order are TypeErrors. `out` receives the values.
 static_assert(sizeof(vec3) == 3 * sizeof(float), "vec3 is three packed floats");
 
 // Only bytes / bytearray (or a memoryview of one) are raw byte data: a typed 'B' buffer
@@ -1945,11 +1945,13 @@ static bool read_unsigned_value(const char* p, Py_ssize_t size, unsigned long lo
 
 // Whether the buffer's single-character format converts by value into a target of `code`
 // ('f': 'd' and the integer formats; 'I': the integer formats). The native code itself is
-// owned by the verbatim path, and a typed 'B' never converts.
+// owned by the verbatim path, and untyped 'B' (bytes / bytearray) is owned by the raw path;
+// a typed 'B' converts by value like the other 1-byte integer format.
 static bool convertible_format(char fmt, char code, Py_ssize_t itemsize)
 {
     switch (fmt) {
         case 'd': return code == 'f' && itemsize == 8;
+        case 'B': return itemsize == 1;
         case 'b': case 'h': case 'i': case 'l': case 'q': case 'n':
         case 'H': case 'L': case 'Q': case 'N':
             return itemsize == 1 || itemsize == 2 || itemsize == 4 || itemsize == 8;
