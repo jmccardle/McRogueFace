@@ -14,18 +14,30 @@ What it does, in order; any failed step exits non-zero and writes nothing:
      features (no ligatures or contextual alternates: a terminal cell is one character);
   3. rewrites name IDs 1, 3, 4, 6, 16 and 17;
   4. fits code page 437 into one cell, so Texture.from_font clips none of it: the ascent and
-     descent (hhea, OS/2 typo and win) are widened to the tallest CP437 glyphs (Aring, Eacute
-     and the integral halves reach above and below JuliaMono's), and the few glyphs wider than
-     the advance (onequarter, onehalf, the up triangle, the top integral) are moved or narrowed
-     into it, their hinting dropped. Box drawing and block elements (U+2500-U+259F) are left
-     alone: the engine stretches those to the cell;
+     descent (hhea, OS/2 typo and win) are widened to the tallest CP437 glyphs, and the few
+     glyphs wider than the advance (onequarter, onehalf, the up triangle, the top integral)
+     are moved or narrowed into it, their hinting dropped. The integral halves (U+2320/U+2321)
+     are the exception: they are drawn joining across rows, so instead of stretching every
+     line to hold them they are squashed into the cell, anchored to their own side. Box
+     drawing and block elements (U+2500-U+259F) are left alone: the engine stretches those
+     to the cell;
   5. checks that every code page 437 character (CP437_GLYPHS) is in the cmap and inside the
      cell, and that no name record but the copyright notice (ID 0) contains "JuliaMono";
   6. writes the font and the OFL text into the output directory (default: assets/).
 
+Coverage note: UNICODE_RANGES deliberately covers more than the brief's range list (#685
+review): Cyrillic, Latin Extended Additional, Spacing Modifier Letters, Letterlike Symbols,
+Control Pictures, Powerline symbols, Symbols for Legacy Computing, and the replacement
+character, on top of the brief's ranges. The built font is 794 KB against the brief's ~584 KB
+estimate, and every WASM build and new project carries it. Nothing the old JetBrains Mono
+covered is lost (verified in the #685 review).
+
 The output is deterministic (the head table keeps the upstream timestamp): rerunning it on the
-same pin with the same fontTools reproduces the committed file byte for byte. The committed
-file was built with fontTools 4.57.0; another version may subset differently.
+same pin with the same fontTools reproduces the committed file byte for byte. main() enforces
+both pins: it refuses to run under another fontTools version, and it refuses to write a font
+whose sha256 is not EXPECTED_SHA256, so a drifting rebuild is noticed instead of silently
+committed. To move either pin, update FONTTOOLS_VERSION and EXPECTED_SHA256 together, rerun,
+and check the TerminalLayer / Caption tests that measure the font.
 
 Requirements: Python 3.9+ and fontTools (pip install fonttools). fontTools is a maintainer-tool
 dependency only: the engine and its tests never import it, and nothing in the build runs this.
@@ -46,11 +58,15 @@ import urllib.request
 from pathlib import Path
 
 try:
+    import fontTools
     from fontTools import subset
     from fontTools.ttLib import TTFont
     from fontTools.ttLib.tables import ttProgram
 except ImportError:
     sys.exit("build_font.py needs fontTools: pip install fonttools")
+
+FONTTOOLS_VERSION = "4.57.0"
+EXPECTED_SHA256 = "58c41ee548d78e56607bb6bd8c9f2d898103481144078365edc1a15cb5fb41dd"
 
 VERSION = "v0.63.2"
 URL = f"https://github.com/cormullion/juliamono/releases/download/{VERSION}/JuliaMono-ttf.tar.gz"
@@ -203,9 +219,33 @@ def fit_cp437(font):
             coords.translate((advance - glyph.xMax, 0))
             glyph.recalcBounds(glyf)
         hmtx[name] = (advance, glyph.xMin)
-    # Vertically: the ascent and descent take in the tallest glyphs, unscaled.
-    ascent = max([font["hhea"].ascent] + [g.yMax for _, _, g in cp437_outlines(font)])
-    descent = min([font["hhea"].descent] + [g.yMin for _, _, g in cp437_outlines(font)])
+    # Vertically: the ascent and descent take in the tallest glyphs, unscaled — except the
+    # integral halves, which are drawn joining across rows and must not stretch every line.
+    halves = (0x2320, 0x2321)
+    others = [(cp, name, g) for cp, name, g in cp437_outlines(font) if cp not in halves]
+    ascent = max([font["hhea"].ascent] + [g.yMax for _, _, g in others])
+    descent = min([font["hhea"].descent] + [g.yMin for _, _, g in others])
+    # Squash each half into the cell, anchored to its own side: the top half keeps its top at
+    # the ascent, the bottom half its bottom at the descent, scaling only if taller than the
+    # cell. Hinting is dropped, as in the horizontal fit.
+    for cp, name, glyph in cp437_outlines(font):
+        if cp not in halves:
+            continue
+        if glyph.isComposite():
+            fail(f"U+{cp:04X} ({name}) is a composite glyph; cannot squash it into the cell")
+        height = glyph.yMax - glyph.yMin
+        cell = ascent - descent
+        scale = min(1.0, cell / height) if height > 0 else 1.0
+        y_max, y_min = glyph.yMax, glyph.yMin
+        coords = glyph.coordinates
+        for i, (x, y) in enumerate(coords):
+            if cp == 0x2320:
+                coords[i] = (x, round(ascent - (y_max - y) * scale))
+            else:
+                coords[i] = (x, round(descent + (y - y_min) * scale))
+        glyph.program = ttProgram.Program()
+        glyph.program.fromBytecode(b"")
+        glyph.recalcBounds(glyf)
     font["hhea"].ascent, font["hhea"].descent = ascent, descent
     os2 = font["OS/2"]
     os2.sTypoAscender, os2.sTypoDescender = ascent, descent
@@ -256,6 +296,10 @@ def main():
                         help="output directory (default: the repository's assets/)")
     args = parser.parse_args()
 
+    if fontTools.version != FONTTOOLS_VERSION:
+        fail(f"fontTools {fontTools.version}, expected {FONTTOOLS_VERSION}: the subset output "
+             "drifts between versions. To move, update FONTTOOLS_VERSION and EXPECTED_SHA256 "
+             "together and rerun.")
     font_bytes, license_text = download()
     font, upstream_copyright = build(font_bytes)
     errors = check(font, upstream_copyright)
@@ -269,6 +313,10 @@ def main():
     errors = check(saved, upstream_copyright)
     if errors:
         fail("the saved font failed its checks:\n  " + "\n  ".join(errors))
+    digest = hashlib.sha256(buf.getvalue()).hexdigest()
+    if digest != EXPECTED_SHA256:
+        fail(f"built font sha256 {digest}, expected {EXPECTED_SHA256}: fontTools or the pin "
+             "drifted. To move, update FONTTOOLS_VERSION and EXPECTED_SHA256 together.")
 
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
