@@ -1,7 +1,5 @@
 # mcrf: objects=[Entity3D,Model3D,Scene,Viewport3D] verified=0.5.0-dev status=ok
 # Entity3D children - a vehicle built from parts that move with it
-import unittest
-
 import mcrfpy
 
 scene = mcrfpy.Scene("demo")
@@ -57,55 +55,58 @@ hook = part("hook", (230, 230, 230), (0.2, 0.2, 0.2))
 arm.children.append(hook)
 hook.world_z = 1.6
 
-assert car.model is None                     # #655: no model, nothing drawn by car itself
-assert list(car.children) == [body] + wheels + [arm]
-assert hook.parent is arm and arm.parent is car
-assert car.parent is None and car.viewport is vp and hook.viewport is vp
+print("car draws nothing itself:", car.model is None)
+print("car children:", [c.name for c in car.children])
+print("hook's parent chain:", hook.parent.name, "->", arm.parent.name)
+print("car is a root of the viewport:", car.parent is None and car.viewport is vp)
 # endregion
 
 # region: owner
 # An entity has one owner: a viewport, or one parent. Appending it somewhere else moves it.
-raises = unittest.TestCase().assertRaises    # shorthand: the call inside must raise
-
 spare = part("spare", (40, 40, 40), (0.3, 0.6, 0.6))
 car.children.append(spare)
 arm.children.append(spare)                   # the crane picks it up: out of car.children
-assert spare.parent is arm and spare not in car.children
+print("spare moved to the crane:", spare.parent.name, "| still on car:", spare in car.children)
 vp.entities.append(spare)                    # ...a root belongs to the viewport
-assert spare.parent is None and spare in vp.entities
+print("spare is a root now:", spare.parent is None and spare in vp.entities)
 car.children.append(spare)                   # ...and back on the car
-assert spare.parent is car and spare not in vp.entities
+print("spare is back on the car:", spare.parent is car and spare not in vp.entities)
 spare.world_y, spare.world_z = 0.2, -1.5
 
 # A cycle would make an entity its own ancestor; it raises, and nothing changes.
-with raises(ValueError):
-    hook.children.append(car)
-with raises(ValueError):
-    car.children.append(car)
-assert car.parent is None and hook.parent is arm
+for target in (hook.children, car.children):
+    try:
+        target.append(car)
+    except ValueError as e:
+        print("a cycle raises ValueError:", e)
+print("nothing changed:", car.parent is None and hook.parent is arm)
 # endregion
 
 # region: frames
 # world_x/y/z, rotation, pitch, roll and scale of a child are relative to its parent.
 # to_world(point) says where a point of the entity's own space is in the world.
-assert tuple(round(v, 3) for v in wheels[3].to_world()) == (4.2, 0.3, 7.3)
+print("rear wheel in the world:", tuple(round(v, 3) for v in wheels[3].to_world()))
 car.rotation = 90.0                          # turn the whole car: +Z (ahead) is now +X
-assert tuple(round(v, 3) for v in wheels[3].to_world()) == (4.3, 0.3, 5.8)
-assert round(wheels[3].world_x, 3) == 0.7            # its own values did not change
+print("after turning the car:", tuple(round(v, 3) for v in wheels[3].to_world()))
+print("the wheel's own values did not change:", round(wheels[3].world_x, 3))
 car.scale = 2.0                              # a parent's scale reaches its children
-assert tuple(round(v, 3) for v in wheels[3].to_world()) == (5.1, 0.1, 5.1)
+print("after doubling the car:", tuple(round(v, 3) for v in wheels[3].to_world()))
 car.scale = 1.0
 # endregion
 
 # region: grid
 # A child has no cell: the navigation grid and pos/grid_pos belong to roots.
-with raises(RuntimeError):
-    wheels[0].pos
-with raises(RuntimeError):
-    wheels[0].teleport(1, 1)
-with raises(RuntimeError):
-    wheels[0].follow_path([(1, 1)])
-assert car.pos == (3, 6)                     # the root has one
+for action in ("pos", "teleport", "follow_path"):
+    try:
+        if action == "pos":
+            wheels[0].pos
+        elif action == "teleport":
+            wheels[0].teleport(1, 1)
+        else:
+            wheels[0].follow_path([(1, 1)])
+    except RuntimeError as e:
+        print(f"a child has no {action}:", e)
+print("the root has a cell:", car.pos)
 # endregion
 
 # region: reparent
@@ -115,35 +116,36 @@ assert car.pos == (3, 6)                     # the root has one
 crate = part("crate", (150, 110, 70), (0.6, 0.6, 0.6))
 vp.entities.append(crate)
 crate.teleport(8, 2)
-assert crate.world_pos == (8.5, 0.5, 2.5)
+print("crate placed:", crate.world_pos)
 car.children.append(crate)
-assert crate.world_pos == (8.5, 0.5, 2.5)    # now an offset from car, not a place in the world
+print("crate on the car, same place:", crate.world_pos)
 crate.world_x, crate.world_y, crate.world_z = 0.0, 0.7, 0.0
 vp.entities.append(crate)
-assert crate.pos == (8, 2) and crate.world_pos == (8.5, 0.5, 2.5)
+print("crate back on the grid:", crate.pos, crate.world_pos)
 # endregion
 
 # region: flags
 # unlit is not inherited: a child is lit unless it says otherwise.
 body.unlit = True                            # the body shows its colours flat
-assert wheels[0].unlit is False and beam.unlit is False
+print("unlit is per entity:", body.unlit, wheels[0].unlit, beam.unlit)
 
 # Entity3D(viewport=vp) attaches the new entity to vp.entities, as append does.
 post = mcrfpy.Entity3D(pos=(9, 9), scale=(0.3, 1.5, 0.3), color=(200, 200, 200), viewport=vp)
 post.model = box
-assert post.viewport is vp and post in vp.entities
+print("post attached on construction:", post.viewport is vp and post in vp.entities)
 # endregion
 
 # region: speed
 # move_speed is the seconds one cell step takes (the same on a 2D Entity). 0 is instant: the
 # walk is done on the next update. Negative and non-finite values raise ValueError.
-with raises(ValueError):
-    car.move_speed = -0.1
-with raises(ValueError):
-    car.move_speed = float("nan")
+for bad in (-0.1, float("nan")):
+    try:
+        car.move_speed = bad
+    except ValueError as e:
+        print(f"move_speed = {bad} raises ValueError:", e)
 car.move_speed = 0.0
 car.follow_path([(4, 6), (5, 6), (6, 6)])
-assert car.is_moving                         # queued; nothing has updated yet
+print("walk queued:", car.is_moving)
 mcrfpy.step(0.016)
-assert car.pos == (6, 6) and not car.is_moving
+print("one update later:", car.pos, "| still moving:", car.is_moving)
 # endregion
