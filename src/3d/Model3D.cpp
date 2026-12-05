@@ -1852,6 +1852,12 @@ bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& w
     }
     for (Py_ssize_t i = 0; i < n; ++i) {
         PyObject* item = PyList_GET_ITEM(items.get(), i);
+        // Non-numbers name their type, as before: to_float's TypeError does not.
+        if (!PyNumber_Check(item) && !PyIndex_Check(item)) {
+            PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what.c_str(),
+                         Py_TYPE(item)->tp_name);
+            return false;
+        }
         // Anything real-valued (float, int, numpy scalars: __float__ / __index__), through
         // mcrf::to_float: nan/inf is ValueError, a finite value beyond float range is
         // OverflowError ("out of range"), not "not finite".
