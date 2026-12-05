@@ -18,7 +18,8 @@ What it does, in order; any failed step exits non-zero and writes nothing:
      glyphs wider than the advance (onequarter, onehalf, the up triangle, the top integral)
      are moved or narrowed into it, their hinting dropped. The integral halves (U+2320/U+2321)
      are the exception: they are drawn joining across rows, so instead of stretching every
-     line to hold them they are squashed into the cell, anchored to their own side. Box
+     line to hold them they are fitted into the cell with each stem reaching the edge where it
+     meets the other half (the top half's at the descent, the bottom half's at the ascent). Box
      drawing and block elements (U+2500-U+259F) are left alone: the engine stretches those
      to the cell;
   5. checks that every code page 437 character (CP437_GLYPHS) is in the cmap and inside the
@@ -66,7 +67,7 @@ except ImportError:
     sys.exit("build_font.py needs fontTools: pip install fonttools")
 
 FONTTOOLS_VERSION = "4.57.0"
-EXPECTED_SHA256 = "58c41ee548d78e56607bb6bd8c9f2d898103481144078365edc1a15cb5fb41dd"
+EXPECTED_SHA256 = "bd2533733d98bd02a064c2109f9ddc5915b0d9b064cdaa142dcc15b739d4de24"
 
 VERSION = "v0.63.2"
 URL = f"https://github.com/cormullion/juliamono/releases/download/{VERSION}/JuliaMono-ttf.tar.gz"
@@ -225,9 +226,11 @@ def fit_cp437(font):
     others = [(cp, name, g) for cp, name, g in cp437_outlines(font) if cp not in halves]
     ascent = max([font["hhea"].ascent] + [g.yMax for _, _, g in others])
     descent = min([font["hhea"].descent] + [g.yMin for _, _, g in others])
-    # Squash each half into the cell, anchored to its own side: the top half keeps its top at
-    # the ascent, the bottom half its bottom at the descent, scaling only if taller than the
-    # cell. Hinting is dropped, as in the horizontal fit.
+    # Squash each half into the cell, anchored on the side where it meets the other half: the
+    # top half (U+2320, hook up, stem down) keeps its stem's end at the descent, so it joins the
+    # bottom half in the row below; the bottom half (U+2321, stem up, hook down) keeps its stem's
+    # end at the ascent. Each scales only if taller than the cell. Hinting is dropped, as in the
+    # horizontal fit.
     for cp, name, glyph in cp437_outlines(font):
         if cp not in halves:
             continue
@@ -240,9 +243,9 @@ def fit_cp437(font):
         coords = glyph.coordinates
         for i, (x, y) in enumerate(coords):
             if cp == 0x2320:
-                coords[i] = (x, round(ascent - (y_max - y) * scale))
-            else:
                 coords[i] = (x, round(descent + (y - y_min) * scale))
+            else:
+                coords[i] = (x, round(ascent - (y_max - y) * scale))
         glyph.program = ttProgram.Program()
         glyph.program.fromBytecode(b"")
         glyph.recalcBounds(glyf)
@@ -268,6 +271,15 @@ def check(font, upstream_copyright):
             errors.append(f"U+{cp:04X} ({name}) is outside the cell: bounds "
                           f"({glyph.xMin}, {glyph.yMin}, {glyph.xMax}, {glyph.yMax}), "
                           f"advance {advance}, ascent {ascent}, descent {descent}")
+    # The integral halves join across rows: the top half's stem must reach the cell bottom,
+    # the bottom half's stem the cell top. "Inside the cell" alone does not prove that.
+    outlines = {cp: glyph for cp, _, glyph in cp437_outlines(font)}
+    for cp, edge, want, label in ((0x2320, "yMin", descent, "descent"),
+                                  (0x2321, "yMax", ascent, "ascent")):
+        got = getattr(outlines[cp], edge)
+        if got != want:
+            errors.append(f"U+{cp:04X} {edge} is {got}, not the {label} {want}: the integral "
+                          "halves would not join across rows")
     for rec in font["name"].names:
         text = rec.toUnicode()
         if rec.nameID == 0:
