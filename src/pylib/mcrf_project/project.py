@@ -27,10 +27,14 @@ from .errors import ProjectError
 from . import deps
 from . import runtime as rt
 
+# The engine font and its licence, which the SIL Open Font License requires to travel with
+# the font. These two lead DEFAULT_ASSETS; _require_engine_font checks them by name, not by
+# position in the tuple.
+ENGINE_FONT_FILES = ("McRogueFaceMono-Regular.ttf", "McRogueFaceMono-OFL.txt")
+
 # Copied into a new project's assets/: the files the engine loads when a Font or Texture
-# isn't given (mcrfpy.default_font, mcrfpy.default_texture), and the engine font's licence,
-# which the SIL Open Font License requires to travel with the font.
-DEFAULT_ASSETS = ("McRogueFaceMono-Regular.ttf", "McRogueFaceMono-OFL.txt", "kenney_tinydungeon.png")
+# isn't given (mcrfpy.default_font, mcrfpy.default_texture), and the engine font's licence.
+DEFAULT_ASSETS = ENGINE_FONT_FILES + ("kenney_tinydungeon.png",)
 
 STARTER_GAME = '''"""{name} - a McRogueFace game."""
 import mcrfpy
@@ -266,7 +270,7 @@ class Project:
         """A package's assets/ is the game's, so it must hold the engine font (#648): without it
         mcrfpy.default_font and every Caption without a font raise OSError. A project made
         before the font changed (#600) has the old one; init copies the new one in."""
-        for asset in DEFAULT_ASSETS[:2]:
+        for asset in ENGINE_FONT_FILES:
             if not (self.assets / asset).is_file():
                 raise ProjectError("assets/%s is missing: the packaged game needs the engine font "
                                    "and its licence; run `mcrogueface -m mcrf_project init` here to "
