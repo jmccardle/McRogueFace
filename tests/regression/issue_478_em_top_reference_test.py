@@ -7,7 +7,9 @@ the change (0.3.3-dev at c1b05a7), by running this script with
 MCRF_478_WRITE_REFERENCE=1 (which skips the comparison and writes the reference).
 It was recaptured the same way when the engine font changed (#600): c1b05a7 with
 McRogueFaceMono-Regular.ttf in place of its assets/JetbrainsMono.ttf, after checking that
-build still reproduced the old reference pixel for pixel with the old font.
+build still reproduced the old reference pixel for pixel with the old font. It was recaptured
+once more, the same way, when fitting the integral halves into the cell lowered the engine
+font's line height (#685); that build first reproduced both earlier references.
 
 Everything is drawn at whole-pixel positions without rotation, so the image is the
 font rasterizer's output blitted 1:1 and does not depend on the GL implementation.
