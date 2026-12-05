@@ -2760,7 +2760,7 @@ PyMethodDef Viewport3D_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("heightmap", "HeightMap the size of the grid")
          MCRF_ARG("y_scale", "Vertical scale factor")
-         MCRF_RAISES("ValueError", "the map's size differs from grid_size")
+         MCRF_RAISES("ValueError", "the map's size differs from grid_size on a grid that has already been sized")
          MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
                    "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
                    "grid is not resized: set grid_size first (it resets every cell), or copy the map into "
@@ -2775,7 +2775,7 @@ PyMethodDef Viewport3D_methods[] = {
          MCRF_ARG("min_height", "Lowest map value in range")
          MCRF_ARG("max_height", "Highest map value in range")
          MCRF_ARG("walkable", "Walkability given to the cells in range")
-         MCRF_RAISES("ValueError", "the map's size differs from grid_size")
+         MCRF_RAISES("ValueError", "the map's size differs from grid_size on a grid that has already been sized")
          MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
                    "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
                    "grid is not resized: set grid_size first (it resets every cell), or copy the map into "

@@ -386,8 +386,8 @@ PyMethodDef PyMeshLayer::methods[] = {
                    "changing the layout or the texture afterwards leaves them stale, so call "
                    "apply_texture_ranges again after either changes.")
      )},
-    {"debug_quad_uvs", (PyCFunction)MeshLayer_debug_quad_uvs, METH_NOARGS,
-     MCRF_METHOD(MeshLayer, debug_quad_uvs,
+    {"_debug_quad_uvs", (PyCFunction)MeshLayer_debug_quad_uvs, METH_NOARGS,
+     MCRF_METHOD(MeshLayer, _debug_quad_uvs,
          MCRF_SIG("()", "list[tuple[float, float, float, float]]"),
          MCRF_DESC("Diagnostic: one (u0, v0, u1, v1) UV rectangle per terrain quad, in build order. "
                    "Empty when the layer has no terrain. For tests: it is how the half-texel sprite "

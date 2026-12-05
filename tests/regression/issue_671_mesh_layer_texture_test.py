@@ -184,7 +184,7 @@ check(kind(left) == "blue" and kind(right) == "red",
 # (This scan guards gross bleed only, e.g. a mis-ordered or mis-scaled UV write: textures are
 # nearest-filtered, and a fragment centre always lands strictly inside its quad, so no fragment
 # ever samples across a sprite edge with or without the inset. The inset itself is checked
-# on the UV rectangles below, via debug_quad_uvs.)
+# on the UV rectangles below, via _debug_quad_uvs.)
 # The draw clamps to the whole sheet, so UVs on a cell's edge could pick the neighbour's first
 # texel. Every cell of the terrain shows one sprite; no pixel of the interior (which holds many
 # cell borders) may show the other one.
@@ -253,26 +253,27 @@ layer.texture = tex
 layer.sprite_sheet_layout = (2, 1)
 layer.build_terrain(hm, y_scale=0.1)
 layer.apply_texture_ranges([(0.0, 1.0, 0)])
-uvs_before = layer.debug_quad_uvs()
-for bad_layout, why in (((64, 1), "64 columns on a 32px-wide sheet"),
-                        ((2, 32), "32 rows on a 16px-tall sheet"),
-                        ((2147483647, 2), "a sprite count that overflows an int")):
+uvs_before = layer._debug_quad_uvs()
+for bad_layout, why, want in (((64, 1), "64 columns on a 32px-wide sheet", "finer than the"),
+                        ((2, 32), "32 rows on a 16px-tall sheet", "finer than the"),
+                        ((2147483647, 2), "a sprite count that overflows an int", "more than the")):
     layer.sprite_sheet_layout = bad_layout
     msg = raises(ValueError, layer.apply_texture_ranges, [(0.0, 1.0, 0)])
-    check(msg is not None and "sprite sheet layout" in msg,
-          "layout %s refused (%s): %r" % (bad_layout, why, msg))
-    check(layer.debug_quad_uvs() == uvs_before,
+    check(msg is not None and "sprite sheet layout" in msg and want in msg,
+          "layout %s refused by the %s check (%s): %r" % (bad_layout, want, why, msg))
+    check(layer._debug_quad_uvs() == uvs_before,
           "a refused layout %s wrote no UVs" % (bad_layout,))
 layer.sprite_sheet_layout = (2, 1)
 
 # --- the half-texel inset, checked on the UVs themselves ---------------------------------
 # Screenshots cannot see the inset (see the bleed scan's comment). The inset itself is
 # checked here, on the UV rectangles the layer actually wrote: each quad's interval must
-# sit inside one sprite cell by half a texel of the sheet. With the inset removed the
-# interval starts exactly on the cell edge, and this fails.
+# sit inside one sprite cell by half a texel of the sheet, within 10% either way. With
+# the inset removed the interval starts exactly on the cell edge, and with a whole-texel
+# inset it sits a full texel in; both fail.
 layer.build_terrain(hm, y_scale=0.1)
 layer.apply_texture_ranges([(0.0, 0.5, 1), (0.5, 1.0, 0)])
-quads = layer.debug_quad_uvs()
+quads = layer._debug_quad_uvs()
 check(len(quads) == 49, "one UV rectangle per terrain quad: got %d" % len(quads))
 tex_w, tex_h = 32, 16
 cols, rows = 2, 1
@@ -282,11 +283,13 @@ ok_inset = True
 for (u0, v0, u1, v1) in quads:
     ku = min(cols - 1, max(0, int(u0 // cell_u)))
     kv = min(rows - 1, max(0, int(v0 // cell_v)))
-    if not (u0 >= ku * cell_u + inset_u * 0.9 and u1 <= (ku + 1) * cell_u - inset_u * 0.9 and
-            v0 >= kv * cell_v + inset_v * 0.9 and v1 <= (kv + 1) * cell_v - inset_v * 0.9):
+    if not (u0 >= ku * cell_u + inset_u * 0.9 and u0 <= ku * cell_u + inset_u * 1.1 and
+            u1 >= (ku + 1) * cell_u - inset_u * 1.1 and u1 <= (ku + 1) * cell_u - inset_u * 0.9 and
+            v0 >= kv * cell_v + inset_v * 0.9 and v0 <= kv * cell_v + inset_v * 1.1 and
+            v1 >= (kv + 1) * cell_v - inset_v * 1.1 and v1 <= (kv + 1) * cell_v - inset_v * 0.9):
         ok_inset = False
         break
-check(ok_inset, "every quad's UVs sit inside one sprite cell by half a texel")
+check(ok_inset, "every quad's UVs sit inside one sprite cell by half a texel, within 10%")
 
 # --- removing the texture restores the untextured look -----------------------------------
 layer.texture = None
