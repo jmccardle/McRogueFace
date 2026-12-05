@@ -661,6 +661,7 @@ PyMethodDef PyTexture::methods[] = {
          MCRF_DESC("EXPERIMENTAL. Code page 437, the PC character set, as 256 characters in byte order: cp437()[b] is the character for byte b. "
                    "Pass it as from_font's codepoints for an atlas of all of it; the engine font has every one, none clipped."),
          MCRF_RETURNS("str: 0x01-0x1F and 0x7F are the PC's glyphs (smileys, card suits, arrows, house); 0x00 is U+2007 FIGURE SPACE, a blank")
+         MCRF_NOTE("This is a class method.")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide: coverage")
      )},
     {"from_font", (PyCFunction)PyTexture::from_font, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
