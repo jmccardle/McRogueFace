@@ -100,10 +100,14 @@ raises(ValueError, lambda: M.from_mesh(AV, PF, normals=array.array("f", [0, 0, 1
 UV = [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0), (1, 3, 1)]
 UF = [(0, 1, 2), (0, 2, 3), (3, 2, 4)]
 ub = M.from_mesh(array.array("B", flat(UV)), array.array("B", flat(UF)))
-check(ub.bounds == M.from_mesh(UV, UF).bounds and ub.vertex_count == 5 and ub.triangle_count == 3,
+lm = M.from_mesh(UV, UF)
+# fromFaces expands every face corner to its own vertex: 3 faces x 3 corners = 9 vertices.
+check(ub.bounds == lm.bounds and ub.vertex_count == lm.vertex_count == 9
+      and ub.triangle_count == lm.triangle_count == 3,
       "array('B') vertices + faces: same mesh as lists (%s)" % (ub.bounds,))
 ub2 = M.from_mesh(memoryview(array.array("B", flat(UV))), array.array("B", flat(UF)))
-check(ub2.bounds == ub.bounds, "memoryview of array('B') vertices converts by value")
+check(ub2.bounds == ub.bounds and ub2.vertex_count == ub.vertex_count,
+      "memoryview of array('B') vertices converts by value")
 M.from_mesh(memoryview(struct.pack("15f", *flat(PV))), PF)
 check(True, "memoryview of bytes is still raw")
 
