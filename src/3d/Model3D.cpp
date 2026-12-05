@@ -25,6 +25,8 @@
 
 #include <cmath>
 #include <bit>
+#include <cfloat>
+#include <cstdint>
 #include <cstring>
 #include <algorithm>
 
@@ -967,7 +969,7 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
             v.normal = flat;
             if (!givenNormals.empty())
                 v.normal = givenNormals[face[c]];
-            else if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
+            if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
                 v.normal = unit(vertexSum[face[c]]);
             if (!in.face_colors.empty())
                 v.color = in.face_colors.size() == 1 ? in.face_colors[0] : in.face_colors[f];
@@ -1898,11 +1900,68 @@ bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
 }
 
 // Bulk input (#621): an object with the buffer protocol (array.array, memoryview, bytes, a numpy
-// array) read as a flat run of float32 ('f') or uint32 ('I') values, C-contiguous, either 1-D
-// (length a multiple of 3) or 2-D with 3 columns. Raw bytes (format 'B': bytes, bytearray) are
-// read as native-endian 4-byte values. Any other format (a float64 array, int64, int32...) is a
-// TypeError: never reinterpreted or converted. `out` receives the values.
+// array) read as a flat run of values, C-contiguous, either 1-D (length a multiple of 3) or 2-D
+// with 3 columns. The native layout ('f' / 'I', itemsize 4) is copied verbatim; any other
+// arithmetic format is converted by value, element by element: a float target accepts 'd' and the
+// integer formats, an integer target accepts the integer formats only. Converted values get the
+// list path's checks, naming the flat index: a non-finite double is ValueError, a double beyond
+// float range is OverflowError, an integer outside uint32 range is IndexError. Raw bytes (format
+// 'B': bytes, bytearray) are read as native-endian 4-byte values. A typed 'B' buffer, 'e', and a
+// non-native byte order are TypeErrors: never reinterpreted or converted. `out` receives the
+// values.
 static_assert(sizeof(vec3) == 3 * sizeof(float), "vec3 is three packed floats");
+
+// Only bytes / bytearray (or a memoryview of one) are raw byte data: a typed 'B' buffer
+// (array('B'), numpy uint8) is data of another type and is never reinterpreted.
+static bool is_bytes_like(PyObject* obj)
+{
+    if (PyBytes_Check(obj) || PyByteArray_Check(obj)) return true;
+    if (!PyMemoryView_Check(obj)) return false;
+    PyObject* base = PyMemoryView_GET_BUFFER(obj)->obj;
+    return base && (PyBytes_Check(base) || PyByteArray_Check(base));
+}
+
+static bool read_signed_value(const char* p, Py_ssize_t size, long long& v)
+{
+    switch (size) {
+        case 1: { int8_t t; std::memcpy(&t, p, 1); v = t; return true; }
+        case 2: { int16_t t; std::memcpy(&t, p, 2); v = t; return true; }
+        case 4: { int32_t t; std::memcpy(&t, p, 4); v = t; return true; }
+        case 8: { int64_t t; std::memcpy(&t, p, 8); v = t; return true; }
+        default: return false;
+    }
+}
+
+static bool read_unsigned_value(const char* p, Py_ssize_t size, unsigned long long& v)
+{
+    switch (size) {
+        case 1: { uint8_t t; std::memcpy(&t, p, 1); v = t; return true; }
+        case 2: { uint16_t t; std::memcpy(&t, p, 2); v = t; return true; }
+        case 4: { uint32_t t; std::memcpy(&t, p, 4); v = t; return true; }
+        case 8: { uint64_t t; std::memcpy(&t, p, 8); v = t; return true; }
+        default: return false;
+    }
+}
+
+// Whether the buffer's single-character format converts by value into a target of `code`
+// ('f': 'd' and the integer formats; 'I': the integer formats). The native code itself is
+// owned by the verbatim path, and a typed 'B' never converts.
+static bool convertible_format(char fmt, char code, Py_ssize_t itemsize)
+{
+    switch (fmt) {
+        case 'd': return code == 'f' && itemsize == 8;
+        case 'b': case 'h': case 'i': case 'l': case 'q': case 'n':
+        case 'H': case 'L': case 'Q': case 'N':
+            return itemsize == 1 || itemsize == 2 || itemsize == 4 || itemsize == 8;
+        case 'I': return code == 'f';
+        default: return false;
+    }
+}
+
+static bool is_signed_format(char fmt)
+{
+    return fmt == 'b' || fmt == 'h' || fmt == 'i' || fmt == 'l' || fmt == 'q' || fmt == 'n';
+}
 
 template <typename T>
 bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out)
@@ -1922,13 +1981,7 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
         return false;
     }
     struct Release { Py_buffer* v; ~Release() { PyBuffer_Release(v); } } release{&view};
-    // Raw bytes are only bytes / bytearray (or a memoryview of one): a typed 'B' buffer
-    // (array('B'), numpy uint8) is data of another type and is never reinterpreted.
-    bool bytes_like = PyBytes_Check(obj) || PyByteArray_Check(obj);
-    if (!bytes_like && PyMemoryView_Check(obj)) {
-        PyObject* base = PyMemoryView_GET_BUFFER(obj)->obj;
-        bytes_like = base && (PyBytes_Check(base) || PyByteArray_Check(base));
-    }
+    const bool bytes_like = is_bytes_like(obj);
     const char* f = view.format ? view.format : "B";
     // An explicit byte order is fine when it is the host's ('<' little-endian, '>' big-endian);
     // the opposite order stays in the string and fails the format check below.
@@ -1936,7 +1989,8 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
     if (*f == '@' || *f == '=' || *f == native_order) ++f;
     const bool raw = bytes_like && f[0] == 'B' && f[1] == '\0';
     const bool typed = f[0] == code && f[1] == '\0' && view.itemsize == 4;
-    if (!raw && !typed) {
+    const bool convert = !raw && !typed && f[1] == '\0' && convertible_format(f[0], code, view.itemsize);
+    if (!raw && !typed && !convert) {
         PyErr_Format(PyExc_TypeError, "%s buffer has format '%s' (itemsize %zd); expected host-order %s "
                      "(or bytes / bytearray of it)", what, view.format ? view.format : "B", view.itemsize, want);
         return false;
@@ -1963,7 +2017,57 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
         return false;
     }
     out.resize(count);
-    if (count) std::memcpy(out.data(), view.buf, count * sizeof(T));
+    if (!convert) {
+        if (count) std::memcpy(out.data(), view.buf, count * sizeof(T));
+        return true;
+    }
+    // Converted by value, element by element, with the list path's checks, naming the flat index.
+    const char* base = static_cast<const char*>(view.buf);
+    const bool to_float_target = code == 'f';
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        const char* p = base + i * view.itemsize;
+        std::string at = std::string(what) + "[" + std::to_string(i) + "]";
+        if (to_float_target) {
+            double d = 0;
+            if (f[0] == 'd') {
+                std::memcpy(&d, p, sizeof(d));
+            } else if (is_signed_format(f[0])) {
+                long long v = 0;
+                if (!read_signed_value(p, view.itemsize, v)) return false;
+                d = static_cast<double>(v);
+            } else {
+                unsigned long long v = 0;
+                if (!read_unsigned_value(p, view.itemsize, v)) return false;
+                d = static_cast<double>(v);
+            }
+            if (!std::isfinite(d)) {
+                PyErr_Format(PyExc_ValueError, "%s must be finite (got %s)", at.c_str(),
+                             std::isnan(d) ? "nan" : (d > 0 ? "inf" : "-inf"));
+                return false;
+            }
+            if (std::fabs(d) > static_cast<double>(FLT_MAX)) {
+                PyErr_Format(PyExc_OverflowError, "%s is out of range for a float", at.c_str());
+                return false;
+            }
+            out[i] = static_cast<float>(d);
+        } else if (is_signed_format(f[0])) {
+            long long v = 0;
+            if (!read_signed_value(p, view.itemsize, v)) return false;
+            if (v < 0 || v > static_cast<long long>(UINT32_MAX)) {
+                PyErr_Format(PyExc_IndexError, "%s = %lld is out of range for uint32", at.c_str(), v);
+                return false;
+            }
+            out[i] = static_cast<uint32_t>(v);
+        } else {
+            unsigned long long v = 0;
+            if (!read_unsigned_value(p, view.itemsize, v)) return false;
+            if (v > UINT32_MAX) {
+                PyErr_Format(PyExc_IndexError, "%s = %llu is out of range for uint32", at.c_str(), v);
+                return false;
+            }
+            out[i] = static_cast<uint32_t>(v);
+        }
+    }
     return true;
 }
 

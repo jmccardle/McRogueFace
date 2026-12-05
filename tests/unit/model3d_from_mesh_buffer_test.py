@@ -53,12 +53,35 @@ nb = M.from_mesh(array.array("f", flat(PV)), array.array("I", flat(PF)), normals
 check(nb.vertex_count == lst.vertex_count, "normals as an array('f') buffer")
 
 AV, AF = array.array("f", flat(PV)), array.array("I", flat(PF))
-raises(TypeError, lambda: M.from_mesh(array.array("d", flat(PV)), PF), "vertices", "'d'", "float32")
-raises(TypeError, lambda: M.from_mesh(array.array("i", flat(PV)), PF), "vertices", "'i'")
-raises(TypeError, lambda: M.from_mesh(PV, array.array("i", flat(PF))), "faces", "'i'", "uint32")
-raises(TypeError, lambda: M.from_mesh(PV, array.array("q", flat(PF))), "faces", "'q'")
+# Converted by value (#684 review): float64 / integer buffers are the same mesh as the lists,
+# with the list path's finite and range checks. A float buffer for faces stays a TypeError.
+for label, v, f in [
+    ("array('d') vertices", array.array("d", flat(PV)), array.array("I", flat(PF))),
+    ("array('i') vertices", array.array("i", flat(PV)), array.array("I", flat(PF))),
+    ("array('d') vertices, N x 3", memoryview(array.array("d", flat(PV))).cast("B").cast("d", (5, 3)),
+     array.array("I", flat(PF))),
+    ("array('i') faces", PV, array.array("i", flat(PF))),
+    ("array('q') faces", PV, array.array("q", flat(PF))),
+    ("array('l') faces", PV, array.array("l", flat(PF))),
+    ("array('Q') faces", PV, array.array("Q", flat(PF))),
+]:
+    b = M.from_mesh(v, f)
+    check(b.bounds == lst.bounds and b.vertex_count == lst.vertex_count and
+          b.triangle_count == lst.triangle_count, "%s: same mesh as lists (%s)" % (label, b.bounds))
+nb = M.from_mesh(array.array("d", flat(PV)), array.array("I", flat(PF)),
+                 normals=array.array("d", [0, 0, 1] * 5))
+check(nb.vertex_count == lst.vertex_count and nb.bounds == lst.bounds,
+      "array('d') vertices + array('d') normals: same mesh as lists")
 raises(TypeError, lambda: M.from_mesh(PV, array.array("f", flat(PF))), "faces", "'f'")
-raises(TypeError, lambda: M.from_mesh(AV, PF, normals=array.array("d", [0, 0, 1] * 5)), "normals", "'d'")
+raises(ValueError, lambda: M.from_mesh(array.array("d", flat(PV)[:12] + [float("nan"), 0, 0]), PF),
+       "vertices[12]", "finite")
+raises(ValueError, lambda: M.from_mesh(array.array("d", flat(PV)[:12] + [float("inf"), 0, 0]), PF),
+       "vertices[12]", "finite")
+raises(OverflowError, lambda: M.from_mesh(array.array("d", flat(PV)[:12] + [1e300, 0, 0]), PF),
+       "vertices[12]", "out of range")
+raises(IndexError, lambda: M.from_mesh(PV, array.array("q", [0, 1, -1])), "faces[2]", "out of range")
+raises(IndexError, lambda: M.from_mesh(PV, array.array("Q", [0, 1, 2 ** 32])), "faces[2]", "out of range")
+raises(IndexError, lambda: M.from_mesh(PV, array.array("Q", [0, 1, 2 ** 64 - 1])), "faces[2]", "out of range")
 raises(ValueError, lambda: M.from_mesh(array.array("f", flat(PV)[:-1]), PF), "vertices", "multiple of 3")
 raises(ValueError, lambda: M.from_mesh(PV, array.array("I", flat(PF)[:-1])), "faces", "multiple of 3")
 raises(ValueError, lambda: M.from_mesh(b"\0" * 13, PF), "vertices", "bytes")
