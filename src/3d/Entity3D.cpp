@@ -612,6 +612,13 @@ void Entity3D::setAnimClip(const std::string& name)
 
     // Initialize bone matrices if model has skeleton
     if (model_ && model_->hasSkeleton()) {
+        if (name.empty() || !model_->findClip(name)) {
+            // No usable clip: draw the rest pose, as when no clip was ever set.
+            // (Sizing the matrices to identity here would draw the bind pose
+            // instead: samplePose leaves them untouched with no clip to sample.)
+            bone_matrices_.clear();
+            return;
+        }
         size_t bone_count = model_->getBoneCount();
         bone_matrices_.resize(bone_count);
         for (auto& m : bone_matrices_) {
@@ -1666,7 +1673,8 @@ PyGetSetDef Entity3D::getsetters[] = {
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,
-     "Current animation clip name (str). Set to play an animation.", NULL},
+     "Current animation clip name (str). Set to play an animation. Empty, or a name with no clip, "
+     "draws the model's rest pose.", NULL},
     {"anim_time", (getter)Entity3D::get_anim_time, (setter)Entity3D::set_anim_time,
      "Current time position in animation (float, seconds).", NULL},
     {"anim_speed", (getter)Entity3D::get_anim_speed, (setter)Entity3D::set_anim_speed,

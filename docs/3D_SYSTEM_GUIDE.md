@@ -239,8 +239,9 @@ brightness, as billboards are, whatever `light_dir` says: lamps, screens, glowin
 `Entity3D.unlit = True` does the same for a whole entity. Numbers may be anything with `__float__` (vertices) or `__index__`
 (face indices), so numpy scalars work; a float index is a `TypeError`. For big meshes,
 `vertices` and `normals` may be a C-contiguous float32 buffer (`array('f')`, a `memoryview`, a
-numpy float32 array, 1-D or N x 3) and `faces` a uint32 buffer of triangles (3 per face); a buffer
-of any other format (float64, int64, int32...) is a `TypeError`, never converted. Colours and
+numpy float32 array, 1-D or N x 3) and `faces` a uint32 buffer of triangles (3 per face);
+float64 and integer buffers are converted by value instead, with the same finite and range
+checks as the sequence path, and a buffer of any other format is a `TypeError`. Colours and
 `uvs` take sequences only. Bad data raises `ValueError`, `IndexError` or `TypeError` naming the
 offending index.
 
@@ -348,7 +349,7 @@ man.world_y = 0.0
 ```
 <!-- /snippet -->
 
-A skinned model with no clip playing (no `anim_clip` set) draws its rest pose.
+A skinned model with no clip playing (no usable `anim_clip`: unset, empty, or naming no clip) draws its rest pose.
 
 **What the loader reads:** mesh vertices (position, normal, vertex colour), the skin and
 the animation clips. It does **not** apply the transforms of the file's scene nodes (other

@@ -1852,19 +1852,10 @@ bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& w
     }
     for (Py_ssize_t i = 0; i < n; ++i) {
         PyObject* item = PyList_GET_ITEM(items.get(), i);
-        // Anything real-valued (float, int, numpy scalars: __float__ / __index__), as to_float.
-        if (!PyNumber_Check(item) && !PyIndex_Check(item)) {
-            PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what.c_str(),
-                         Py_TYPE(item)->tp_name);
-            return false;
-        }
-        double d = PyFloat_AsDouble(item);
-        if (d == -1.0 && PyErr_Occurred()) { prefix_error(what); return false; }
-        out[i] = static_cast<float>(d);
-        if (!std::isfinite(out[i])) {
-            PyErr_Format(PyExc_ValueError, "%s is not finite", what.c_str());
-            return false;
-        }
+        // Anything real-valued (float, int, numpy scalars: __float__ / __index__), through
+        // mcrf::to_float: nan/inf is ValueError, a finite value beyond float range is
+        // OverflowError ("out of range"), not "not finite".
+        if (!mcrf::to_float(item, out[i], what.c_str())) return false;
     }
     return true;
 }
@@ -2377,15 +2368,11 @@ PyMethodDef Model3D::methods[] = {
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
                    "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
-                   "Counter-clockwise seen from outside is the front; back faces are culled (not drawn), "
-                   "so a face seen from behind is invisible: add it again reversed for a two-sided card. "
-                   "Every face gets its own vertices (vertex_count is the total number of face corners). "
-                   "Bulk input: vertices and normals may be any C-contiguous buffer of float32 (array('f'), "
-                   "memoryview, numpy float32 array, 1-D with a multiple of 3 values or N x 3), and faces a "
-                   "buffer of uint32 (array('I'), 3 per triangle, 1-D or N x 3); bytes/bytearray (and a memoryview of them) are read "
-                   "as native-endian float32 / uint32. A buffer of any other format (float64, int64, int32, uint8...) "
-                   "or the opposite byte order is a TypeError, never converted; an explicit host byte-order prefix ('<' on "
-                   "little-endian, as ctypes arrays report) is accepted. face_colors, vertex_colors and uvs take sequences only.")
+                   "Counter-clockwise seen from outside is the front; back faces are culled (not drawn).")
+         MCRF_LINK("docs/3D_SYSTEM_GUIDE.md", "Building models from data")
+         MCRF_NOTE("Bulk input: vertices, normals and faces may be C-contiguous buffers; float64 and "
+                   "integer formats are converted by value, with the same finite and range checks as the "
+                   "sequence path. face_colors, vertex_colors and uvs take sequences only.")
          MCRF_ARGS_START
          MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers: anything with __float__ or __index__ (int, float, bool, numpy scalars)")
          MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices: ints or anything with __index__ (numpy integers; a float is a TypeError)")
