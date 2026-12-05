@@ -27,10 +27,9 @@ def draw(i, clip=_UNSET, as_entity=True):
         vp.entities.append(e)
         e.model = model
         if clip is not _UNSET:
-            if clip:
-                # Set a real clip first: the regression is clearing back to "" (or to
-                # a missing name) after a clip played, which used to leave the bind pose.
-                e.anim_clip = "animation_0"
+            # Set a real clip first: the regression is clearing back to "" (or to
+            # a missing name) after a clip played, which used to leave the bind pose.
+            e.anim_clip = "animation_0"
             e.anim_clip = clip
     else:
         vp.add_mesh("m", model, (0, 0, 0))

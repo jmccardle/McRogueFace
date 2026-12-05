@@ -55,7 +55,9 @@ path = write_skinned_cube(os.path.join(tempfile.mkdtemp(prefix="mcrf614_"), "ski
 skinned = mcrfpy.Model3D(path)
 check(skinned.has_skeleton, "test asset loads as a skinned model")
 vp, e = entity_scene("e614_skinned", skinned)
-e.anim_clip = "bind"  # no such clip: holds the bind pose, which puts it on the skinned path
+e.anim_clip = "bind"  # no such clip in this asset: the colour check needs the skinned path,
+# which a missing name used to select (the bind pose). The rest-pose change routes a missing
+# name to the plain render instead, so this case stands or falls with the rest-pose rule (D1).
 c = px(shot(), *CENTRE)
 check(near(c, (255, 255, 255)), f"skinned entity, default colour white: unchanged {c}")
 e.color = (0, 255, 0)
