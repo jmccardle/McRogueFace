@@ -1246,6 +1246,7 @@ submodule automation
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
+  meth _debug_cull_stats :: _debug_cull_stats() -> tuple[int, int]
   meth add_billboard :: add_billboard(billboard: Billboard) -> None
   meth add_layer :: add_layer(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0) -> MeshLayer
   meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance

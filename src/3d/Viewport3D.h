@@ -222,6 +222,11 @@ public:
     /// Get the entity list (for EntityCollection3D)
     std::shared_ptr<std::vector<std::shared_ptr<Entity3D>>> getEntities() { return entities_; }
 
+    /// Last rendered frame's entity frustum-culling counts (#656): (entities bounds-tested,
+    /// entities culled). A test diagnostic: no pixel test can tell culling from rasterization,
+    /// so the counts are what a culling test asserts on. Billboard culling is not counted.
+    std::pair<size_t, size_t> lastCullStats() const { return {cullConsidered_, cullCulled_}; }
+
     /// #430: cache key for this viewport's EntityCollection3D wrapper (`vp.entities`).
     /// The collection has no C++ object of its own, so its identity lives here;
     /// unregistered in ~Viewport3D.
@@ -417,6 +422,10 @@ private:
     // #641: scratch list of (squared camera distance, billboard) reused each frame so the
     // visible billboards can draw back to front without reordering billboards_.
     std::vector<std::pair<float, Billboard*>> billboardDrawOrder_;
+
+    // Last frame's entity frustum-culling counts, for lastCullStats() (#656).
+    size_t cullConsidered_ = 0;
+    size_t cullCulled_ = 0;
 
     // Voxel layer storage (Milestone 10)
     // Pairs of (VoxelGrid, z_index) for render ordering
