@@ -837,7 +837,7 @@ print("one update later:", car.pos, "| still moving:", car.is_moving)
 <!-- /snippet -->
 
 The tree is walked recursively, so a chain of very many levels fails: tens of thousands of
-levels work here (50,000 tried), a hundred thousand crash the process. Real objects are a few
+levels work here (50,000 tried), a hundred thousand crash the process (filed as #695). Real objects are a few
 levels deep.
 
 ---
@@ -1068,7 +1068,7 @@ not surprised.
 - **`light_dir`, `camera_pos` and `camera_target` are not animatable;** a `VoxelGrid` and a
   `Billboard` have no `animate()`. Drive them from a `Timer`.
 - **A deep entity tree crashes:** `children` nest recursively, and a chain of about 100,000
-  levels overflows the stack (section 8, "Moving parts").
+  levels overflows the stack (section 8, "Moving parts"). Filed as #695.
 - **An entity always stands 0.5 above its cell's height**, the height of the cell's corner
   sample, not of its middle; on a slope it can float or sink, and a model whose origin is at
   its feet floats by 0.5 (set `world_y`; a grid move resets it).
