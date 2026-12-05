@@ -109,6 +109,8 @@ for pos, model, scale, color, name in entity_configs:
     e = mcrfpy.Entity3D(pos=pos, scale=scale, color=color)
     if model:
         e.model = model
+    else:
+        e.model = mcrfpy.Model3D.cube(1.0)
     viewport.entities.append(e)
     entities.append((e, name, model))
 

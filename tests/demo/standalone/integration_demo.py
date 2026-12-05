@@ -119,6 +119,7 @@ def find_walkable_pos():
 # =============================================================================
 player_start = find_walkable_pos()
 player = mcrfpy.Entity3D(pos=player_start, scale=0.8, color=mcrfpy.Color(50, 150, 255))
+player.model = mcrfpy.Model3D.cube(1.0)
 viewport.entities.append(player)
 print(f"Player at {player_start}")
 
@@ -134,6 +135,7 @@ while abs(npc_start[0] - player_start[0]) < 5 and abs(npc_start[1] - player_star
     npc_start = find_walkable_pos()
 
 npc = mcrfpy.Entity3D(pos=npc_start, scale=0.7, color=mcrfpy.Color(255, 100, 100))
+npc.model = mcrfpy.Model3D.cube(1.0)
 viewport.entities.append(npc)
 print(f"NPC at {npc_start}")
 
