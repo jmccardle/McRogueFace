@@ -14,6 +14,7 @@
 #include "VoxelPoint.h"
 #include "NavSource.h"
 #include <memory>
+#include <limits>
 #include <optional>
 #include <vector>
 #include <list>
@@ -292,7 +293,10 @@ public:
     /// Project a single voxel grid to the navigation grid
     /// @param grid The voxel grid to project
     /// @param headroom Required air voxels above floor for walkability
-    void projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom = 2);
+    /// @param reference World Y: each column's floor is its highest standing surface at or
+    ///        below it (#670, VoxelGrid::projectColumn); +infinity (default) = no limit
+    void projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom = 2,
+                           double reference = std::numeric_limits<double>::infinity());
 
     /// Project all voxel layers to the navigation grid
     /// @param headroom Required air voxels above floor for walkability

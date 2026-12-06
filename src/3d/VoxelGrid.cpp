@@ -386,22 +386,36 @@ void VoxelGrid::pasteRegion(const VoxelRegion& region, int x, int y, int z, bool
 // Navigation Projection - Milestone 12
 // =============================================================================
 
-int VoxelGrid::columnFloor(int x, int z) const {
-    // Scan from top to bottom, find first solid with air above (floor)
+int VoxelGrid::columnFloor(int x, int z, int headroom, int maxFloorY) const {
+    // #670: scan down, counting the run of air directly above each voxel. A floor is a
+    // solid voxel with at least `headroom` of it; the grid top counts as no air, so a slab
+    // on the top layer is a floor only for headroom 0. The highest one at or below
+    // maxFloorY wins: a roof or an upper storey above the reference is skipped, not taken.
+    int airAbove = 0;
     for (int y = height_ - 1; y >= 0; y--) {
-        uint8_t mat = get(x, y, z);
-        if (mat != 0) {
-            // Found solid - check if it's a floor (air above) or ceiling
-            bool hasAirAbove = (y == height_ - 1) || (get(x, y + 1, z) == 0);
-            if (hasAirAbove) {
-                return y;
-            }
+        const bool solid = get(x, y, z) != 0;
+        if (solid && y <= maxFloorY && airAbove >= headroom) {
+            return y;
+        }
+        airAbove = solid ? 0 : airAbove + 1;
+    }
+    return -1;
+}
+
+int VoxelGrid::floorLimit(double reference, float yOffset) const {
+    // The same float expression as the reported height (projectColumn's `height`, plus
+    // Viewport3D's world offset), compared in double: a reported height passed back as the
+    // reference selects exactly its own floor.
+    for (int y = height_ - 1; y >= 0; y--) {
+        const float surface = (y + 1) * cellSize_ + yOffset;
+        if (static_cast<double>(surface) <= reference) {
+            return y;
         }
     }
     return -1;
 }
 
-VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
+VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom, int maxFloorY) const {
     NavInfo info;
     info.height = 0.0f;
     info.walkable = false;
@@ -413,29 +427,19 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
         return info;
     }
 
-    const int floorY = columnFloor(x, z);
-
+    // The floor (#670): the highest standing voxel at or below maxFloorY. A column without
+    // one is not walkable; it reports the highest solid at or below maxFloorY (a wall's or
+    // a crawlspace ceiling's top), as a floor would be reported.
+    int floorY = columnFloor(x, z, headroom, maxFloorY);
+    info.walkable = floorY >= 0;
+    if (floorY < 0) {
+        for (int y = std::min(maxFloorY, height_ - 1); y >= 0; y--) {
+            if (get(x, y, z) != 0) { floorY = y; break; }
+        }
+    }
     if (floorY >= 0) {
-        // Found a floor
         info.height = (floorY + 1) * cellSize_;  // Top of floor voxel
-        info.walkable = true;
-
-        // Check headroom (need enough air voxels above floor)
-        int airCount = 0;
-        for (int y = floorY + 1; y < height_; y++) {
-            if (get(x, y, z) == 0) {
-                airCount++;
-            } else {
-                break;
-            }
-        }
-        if (airCount < headroom) {
-            info.walkable = false;  // Can't fit entity
-        }
-
-        // Get path cost from floor material
-        uint8_t floorMat = get(x, floorY, z);
-        info.pathCost = getMaterial(floorMat).pathCost;
+        info.pathCost = getMaterial(get(x, floorY, z)).pathCost;
     }
 
     // #637: the column blocks sight only if an opaque voxel sits at eye level -- the top of
@@ -445,7 +449,8 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
     // Which floor: a walkable column's OWN floor -- an entity stands there, so a raised
     // walkway or a plateau (rim included) is see-through to it. A column with no standing
     // room (a pillar or wall) is judged from the lowest floor among it and its 8
-    // neighbours, so it blocks sight from the ground beside it.
+    // neighbours, so it blocks sight from the ground beside it. Every floor here is taken
+    // under the same reference (maxFloorY), so sight is judged for that storey (#670).
     // With no floor around, eye level is counted from below the grid (y = headroom - 1).
     // Eye level above the grid is read at its top layer, as walkability counts the grid top
     // as having no headroom: a column solid to the top is a wall.
@@ -455,7 +460,7 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom) const {
         for (int dx = -1; dx <= 1; dx++) {
             const int nx = x + dx, nz = z + dz;
             if ((dx == 0 && dz == 0) || nx < 0 || nx >= width_ || nz < 0 || nz >= depth_) continue;
-            const int f = columnFloor(nx, nz);
+            const int f = columnFloor(nx, nz, headroom, maxFloorY);
             if (f >= 0 && (ref < 0 || f < ref)) ref = f;
         }
     }
