@@ -342,11 +342,17 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ## Additional Assets
 
-### Jetbrains Mono typeface
+### McRogueFace Mono typeface (`assets/McRogueFaceMono-Regular.ttf`)
 
-Redistributed under Apache License 2.0.
+The engine font (`mcrfpy.default_font`). It is a modified version of JuliaMono Regular
+v0.63.2 (https://github.com/cormullion/juliamono): a subset to the Unicode blocks the engine
+draws, with its OpenType layout features removed and its names changed. "JuliaMono" is a
+Reserved Font Name, so the modified font is named McRogueFace Mono. `tools/build_font.py`
+makes it from the pinned upstream release.
 
-link: https://www.fontspace.com/jetbrains-mono-font-f44398
+Copyright 2020 - 2026 The JuliaMono Project Authors (https://github.com/cormullion/juliamono),
+with Reserved Font Name JuliaMono. Licensed under the SIL Open Font License, Version 1.1;
+the licence text ships next to the font as `assets/McRogueFaceMono-OFL.txt`.
 
 ### Test fonts (`tests/assets/fonts/`)
 

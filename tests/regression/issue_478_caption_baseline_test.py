@@ -157,7 +157,7 @@ for zoom in (1, 2):
             check(tops[0] == Y + 2 * zoom and tops[1] == Y + 2 * zoom,
                   "zoom %d: each font's ink top is pos.y + (ascent - ink top): %s" % (zoom, tops))
 
-print("3. Real font (default JetBrains Mono): the modes differ by exactly the metrics")
+print("3. Real font (the engine font): the modes differ by exactly the metrics")
 scene = mcrfpy.Scene("real478")
 mcrfpy.current_scene = scene
 size = 32

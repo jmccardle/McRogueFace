@@ -301,7 +301,8 @@ static PyObject* mcrfpy_get_save_dir(PyObject* self, void* closure)
 // import: a process that never draws a sprite never needs a display for it.
 static PyObject* mcrfpy_get_default_font(PyObject* self, void* closure)
 {
-    return McRFPy_API::defaultFont()->pyObject();
+    auto font = McRFPy_API::defaultFontOrRaise();
+    return font ? font->pyObject() : nullptr;
 }
 
 static int mcrfpy_set_default_font(PyObject* self, PyObject* value, void* closure)
@@ -367,8 +368,9 @@ static PyGetSetDef mcrfpy_module_getset[] = {
      ), NULL},
     {"default_font", mcrfpy_get_default_font, mcrfpy_set_default_font,
      MCRF_PROPERTY(default_font,
-         "Font used by Caption when none is given (Font). Loaded from "
-         "assets/JetbrainsMono.ttf on first use; assign a Font to replace it."
+         "Font used by Caption and TerminalLayer when none is given (Font). By default the "
+         "engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf "
+         "next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it."
      ), NULL},
     {"default_texture", mcrfpy_get_default_texture, mcrfpy_set_default_texture,
      MCRF_PROPERTY(default_texture,
@@ -2081,10 +2083,31 @@ int McRFPy_API::runScriptSource(const std::string& source, const std::string& pa
     return 0;
 }
 
+std::filesystem::path McRFPy_API::engineFontPath()
+{
+    return executableDirectory() / ENGINE_FONT;
+}
+
 std::shared_ptr<PyFont> McRFPy_API::defaultFont()
 {
-    if (!default_font) default_font = std::make_shared<PyFont>("assets/JetbrainsMono.ttf");
+    if (!default_font) {
+        auto font = std::make_shared<PyFont>(engineFontPath().string());
+        if (!font->loaded()) return nullptr;  // not cached: a later use tries again (#648)
+        default_font = font;
+    }
     return default_font;
+}
+
+std::shared_ptr<PyFont> McRFPy_API::defaultFontOrRaise()
+{
+    auto font = defaultFont();
+    if (!font) {
+        PyErr_Format(PyExc_OSError,
+                     "the engine font %s could not be loaded; reinstall McRogueFace, "
+                     "or assign a Font to mcrfpy.default_font",
+                     engineFontPath().string().c_str());
+    }
+    return font;
 }
 
 std::shared_ptr<PyTexture> McRFPy_API::defaultTexture()

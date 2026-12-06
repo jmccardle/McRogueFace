@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- init ---
     rc, out = tool("init", "my-game", cwd=tmp)
     check(rc == 0, "init exits 0 with no display (%d)%s" % (rc, "" if rc == 0 else "\n" + out[-400:]))
-    for rel in ("scripts/game.py", "assets/JetbrainsMono.ttf", "assets/kenney_tinydungeon.png",
+    for rel in ("scripts/game.py", "assets/McRogueFaceMono-Regular.ttf", "assets/McRogueFaceMono-OFL.txt",
+                "assets/kenney_tinydungeon.png",
                 "Makefile", ".mcrf.mk", ".gitignore", "VERSION", "pyrightconfig.json",
                 "typings/mcrfpy.pyi"):
         check((game / rel).is_file(), "init creates %s" % rel)
@@ -117,7 +118,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 tar.extractall(extract)
             for rel in ("mcrogueface", "run.sh", "lib/libpython%s.so.1.0" % PY, "lib/libtcod.so.2",
                         "lib/Python/Lib/os.py", "lib/Python/Lib/mcrf_project/__main__.py",
-                        "scripts/game.py", "scripts/helper.py", "assets/kenney_tinydungeon.png"):
+                        "scripts/game.py", "scripts/helper.py", "assets/kenney_tinydungeon.png",
+                        "assets/McRogueFaceMono-Regular.ttf", "assets/McRogueFaceMono-OFL.txt"):
                 check(rel in names, "the Linux package has %s" % rel)
             check(any(n.startswith("lib/Python/lib.linux-") and n.endswith("-%s" % PY) for n in names),
                   "the Linux package has the %s extension modules" % PY)
@@ -153,7 +155,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 nodot = PY.replace(".", "")
                 for rel in ("mcrogueface.exe", "python%s.dll" % nodot, "lib/Python/Lib/os.py",
                             "lib/Python/Lib/mcrf_project/runtime.py", "scripts/game.py",
-                            "assets/JetbrainsMono.ttf"):
+                            "assets/McRogueFaceMono-Regular.ttf"):
                     check(rel in names, "the Windows package has %s" % rel)
                 check(any(n.startswith("lib/Python/DLLs/_socket") for n in names),
                       "the Windows package has the extension modules (lib/Python/DLLs)")
@@ -169,6 +171,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 1 and "engine's own directory" in out, "init refuses the engine's own directory")
     rc, out = tool("dist", "--platform", "windows", "--engine", str(ENGINE.parent), cwd=game)
     check(rc == 1 and "not windows" in out, "a Linux engine can't make a Windows package")
+    # A project from before the engine font changed (#600, #648) has no McRogueFaceMono: dist
+    # says so and how to fix it, instead of shipping a game whose captions raise OSError.
+    stale = tmp / "stale-game"
+    tool("init", "stale-game", cwd=tmp)
+    (stale / "assets" / "McRogueFaceMono-Regular.ttf").unlink()
+    rc, out = tool("dist", "--platform", "linux", cwd=stale)
+    check(rc == 1 and "McRogueFaceMono-Regular.ttf is missing" in out and "init" in out
+          and "Traceback" not in out, "dist without the engine font fails, naming it")
+    rc, out = tool("init", cwd=stale)
+    check(rc == 0 and (stale / "assets" / "McRogueFaceMono-Regular.ttf").is_file(),
+          "init copies the engine font into an existing project")
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))

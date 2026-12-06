@@ -693,10 +693,10 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
         Py_XSETREF(self->font, font);
     } else {
         // Use default font when None or not provided
-        if (auto default_font = McRFPy_API::defaultFont()) {
-            self->data->setFont(default_font);
-            Py_XSETREF(self->font, default_font->pyObject());
-        }
+        auto default_font = McRFPy_API::defaultFontOrRaise();
+        if (!default_font) return -1;  // #648: OSError naming the engine font's path
+        self->data->setFont(default_font);
+        Py_XSETREF(self->font, default_font->pyObject());
     }
 
     if (!checkGlyphSize("font_size", font_size)) return -1;  // #463

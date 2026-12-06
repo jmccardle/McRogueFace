@@ -3474,7 +3474,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"on_select", TL_get_on_select, TL_set_on_select,
      MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the motion or press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy to the system clipboard, hand the text to your own clipboard code; the engine does not write it. Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
-     MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px)."), NULL},
+     MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px); if the engine font cannot be loaded, that raises RuntimeError with the OSError naming the font path as its cause."), NULL},
     {"title", TL_get_title, NULL,
      MCRF_PROPERTY(title, "The window title the program set with OSC 0/2 (str, read-only). The emulator keeps at most 1024 bytes of it; an OSC sequence of about 4 KB or more, or a title that is not valid UTF-8, is ignored and the previous title stays."), NULL},
     {"cursor", TL_get_cursor, NULL,
@@ -3558,11 +3558,11 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "overline are quads at the font's metrics, blink\n"
         "follows blink_interval on the engine clock. The cursor is drawn over the cached chunks.\n"
         "Glyph coverage: code page 437 is the baseline, meaning the engine rasterises those characters\n"
-        "correctly when the font has them; glyphs beyond it are extras. The bundled font\n"
-        "(mcrfpy.default_font) does not have all of code page 437: 42 characters are missing, among them\n"
-        "the card suits, the smiley faces and the triangles; use a font that has them if you need them.\n"
-        "Test the ones your program uses (Texture.missing / clipped) and ship a prebuilt texture if a font\n"
-        "does not convert cleanly; a codepoint the atlas lacks draws the box tile.\n"
+        "correctly when the font has them; glyphs beyond it are extras. The engine font\n"
+        "(mcrfpy.default_font) has all of code page 437, none clipped: pass codepoints=Texture.cp437()\n"
+        "to from_font for an atlas of it. With another font, test the characters your program uses\n"
+        "(Texture.missing / clipped) and ship a prebuilt texture if it does not convert cleanly;\n"
+        "a codepoint the atlas lacks draws the box tile.\n"
         "Default-background cells are transparent unless background is set. Reverse video (DECSCNM) swaps\n"
         "the default colours only; cells with explicit colours keep them (as Ghostty draws it).\n\n"
         "Placed drawing (set, fill, fill_rect, apply_*, print(pos=), clear_line) saves and restores the\n"

@@ -43,7 +43,7 @@ def count(grid, layer):
 
 
 FONT = mcrfpy.Font(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "..", "..", "assets", "JetbrainsMono.ttf"))
+                                "..", "..", "assets", "McRogueFaceMono-Regular.ttf"))
 T16 = mcrfpy.Texture.from_font(FONT, 16)
 
 

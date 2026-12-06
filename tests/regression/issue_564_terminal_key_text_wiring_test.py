@@ -20,7 +20,7 @@ def check(name, ok, detail=""):
         print(f"  FAIL: {name} {detail}")
 
 
-tex = mcrfpy.Texture.from_font(mcrfpy.Font("assets/JetbrainsMono.ttf"), 16)
+tex = mcrfpy.Texture.from_font(mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf"), 16)
 out = []
 term = mcrfpy.TerminalLayer(texture=tex, grid_size=(20, 4), on_output=out.append)
 states = []

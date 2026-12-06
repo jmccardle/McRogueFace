@@ -30,7 +30,7 @@ def check(name, ok, detail=""):
         print(f"  FAIL: {name} {detail}")
 
 
-TEX = mcrfpy.Texture.from_font(mcrfpy.Font("assets/JetbrainsMono.ttf"), 16, codepoints=[(0x20, 0x7E)])
+TEX = mcrfpy.Texture.from_font(mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf"), 16, codepoints=[(0x20, 0x7E)])
 CW, CH = TEX.sprite_width, TEX.sprite_height
 UL, ULT = TEX.underline_position, TEX.underline_thickness
 

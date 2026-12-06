@@ -5,7 +5,7 @@ scene = mcrfpy.Scene("font_demo")
 mcrfpy.current_scene = scene
 
 # Load a font
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Use with Caption
 caption = mcrfpy.Caption(

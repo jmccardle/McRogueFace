@@ -19,7 +19,7 @@ def check(name, cond, msg=""):
         fails.append(name)
 
 
-TEX = mcrfpy.Texture.from_font(mcrfpy.Font("assets/JetbrainsMono.ttf"), 16)
+TEX = mcrfpy.Texture.from_font(mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf"), 16)
 AT = TEX.index("@")
 
 

@@ -6,7 +6,7 @@ import mcrfpy
 errors = []
 MSG = "on_output is None"
 K, S, B = mcrfpy.Key, mcrfpy.InputState, mcrfpy.MouseButton
-tex = mcrfpy.Texture.from_font(mcrfpy.Font("assets/JetbrainsMono.ttf"), 16)
+tex = mcrfpy.Texture.from_font(mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf"), 16)
 
 
 def check(name, ok, detail=""):

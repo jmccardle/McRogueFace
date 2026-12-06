@@ -34,7 +34,7 @@ def raises(name, exc, fn, needle=None):
     test(name, False, f"did not raise {exc.__name__}")
 
 
-FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "JetbrainsMono.ttf")
+FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "McRogueFaceMono-Regular.ttf")
 FONT = mcrfpy.Font(FONT_PATH)
 T16 = mcrfpy.Texture.from_font(FONT, 16)
 CW, CH = T16.sprite_width, T16.sprite_height

@@ -20,7 +20,7 @@ print("Creating test scene...", flush=True)
 scene = mcrfpy.Scene("test")
 ui = scene.children
 
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Title
 title = mcrfpy.Caption(text="API Test Scene", pos=(50, 20), font=font, fill_color=(255, 255, 0))

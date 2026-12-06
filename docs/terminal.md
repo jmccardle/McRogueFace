@@ -120,7 +120,7 @@ atlas = mcrfpy.Texture.from_font(
 cell = (atlas.sprite_width, atlas.sprite_height)
 
 # Check coverage before you ship. missing: requested codepoints the font does not
-# have (this font lacks U+00AD and U+2665). clipped: glyphs cut off by the cell.
+# have (this font lacks U+00AD, the soft hyphen). clipped: glyphs cut off by the cell.
 missing = [f"U+{cp:04X}" for cp in atlas.missing]
 clipped = [f"U+{cp:04X}" for cp in atlas.clipped]
 ```
@@ -139,7 +139,7 @@ term.print(f"cell {cell[0]}x{cell[1]} px", pos=(0, 4))
 term.print(f"missing {missing}", pos=(0, 5))
 term.print(f"clipped {clipped}", pos=(0, 6))
 # A codepoint the atlas does not hold draws the box tile:
-term.print("no tile for these: ♥ Ω", pos=(0, 7))
+term.print("no tile for these: Ω ∑", pos=(0, 7))
 ```
 <!-- /snippet -->
 
@@ -175,22 +175,21 @@ wide character (East Asian wide or fullwidth) takes two adjacent tiles.
 | `box_tile`, `white_tile` | 0 and 1 |
 
 **Coverage.** Code page 437 (the original PC character set) is the baseline: when a font has
-these characters, the engine rasterises them correctly into the cell. Whether the font has
-them is up to the font. Check the characters your program uses with `missing` and `clipped`,
-and ship a prebuilt texture if a font does not convert cleanly.
-
-The bundled font (`mcrfpy.default_font`, JetBrains Mono) does not have all of code page 437:
-42 characters are missing, among them the card suits, the smiley faces and the triangles, and
-one (U+2194, ↔) is clipped. The atlas above reports one of them, U+2665 (♥); its other missing
-character, U+00AD (soft hyphen), is not in code page 437. If you need them, use a font that has
-them, such as a PC-style bitmap font converted to TTF. To ask for the whole of code page 437
-and see what a font lacks:
+these characters, the engine rasterises them correctly into the cell. The engine font
+(`mcrfpy.default_font`, McRogueFace Mono) has all 256, none clipped, and `Texture.cp437()` is
+the preset that asks for them: the 256 characters in byte order, so `cp437()[b]` is the
+character for byte `b` (the PC's glyphs for 0x01-0x1F and 0x7F, such as ☺ ♥ ♪ ▲ ⌂; byte 0x00, a
+blank, is U+2007 FIGURE SPACE).
 
 ```python
-CP437 = bytes(range(0x80, 0x100)).decode("cp437") + "☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼⌂"
-atlas = mcrfpy.Texture.from_font(font, 16, codepoints=[(0x20, 0x7E), *CP437])
-print(atlas.missing, atlas.clipped)
+CP437 = mcrfpy.Texture.cp437()
+atlas = mcrfpy.Texture.from_font(mcrfpy.default_font, 16, codepoints=CP437)
+text = "".join(CP437[b] for b in data)   # bytes written for a PC, as characters
 ```
+
+With another font, whether it has them is up to the font: check the characters your program
+uses with `missing` and `clipped` (`from_font(font, 16, codepoints=CP437).missing`), and ship a
+prebuilt texture if the font does not convert cleanly.
 
 Bold-italic is not a face of its own: `index(c, bold=True, italic=True)` gives the bold tile.
 When the atlas has no bold or italic face, the layer fakes it: bold is drawn twice, 1 pixel
@@ -1003,8 +1002,6 @@ to time rendering.
 - **No colour glyphs and no images.** `from_font` rejects colour bitmap glyphs, so colour
   emoji fonts do not work. The Kitty graphics protocol is off and sixel is not offered. A
   character the atlas lacks draws the box tile.
-- **The bundled font lacks part of code page 437** (#600): 42 characters, among them the card
-  suits, the smiley faces and the triangles (section 3).
 - **Selection:** no autoscroll while dragging, no word or line selection.
 - **A selection drag released outside the Grid completes late** (#590, section 9): when the
   pointer comes back with the button up, or at the next click. There is no mouse capture yet.
@@ -1070,9 +1067,9 @@ The terminal system was built in these issues: #550 (TerminalLayer), #564 (keybo
 properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), #578
 (`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic),
 #595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
-takes a character), #598 (no unreachable key error).
+takes a character), #598 (no unreachable key error), #600 (the engine font has all of code
+page 437; `Texture.cp437()`).
 
 Open: #589 (text shaping), #590 (drag released outside the Grid), #591 (window-focus
 callback), #592 (clipboard), #593 (multi-character strs in `codepoints`), #594 (font change
-takes two assignments), #599 (scrollback below the number asked for), #600 (code page 437 in
-the bundled font).
+takes two assignments), #599 (scrollback below the number asked for).

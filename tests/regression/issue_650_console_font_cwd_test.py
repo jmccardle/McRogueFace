@@ -1,6 +1,6 @@
 """#650: the ImGui console's font is the engine's own: found next to the engine, from any cwd.
 
-It was loaded from ./assets/JetbrainsMono.ttf, relative to the working directory. A
+It was loaded from ./assets/McRogueFaceMono-Regular.ttf, relative to the working directory. A
 windowed engine started anywhere else handed ImGui a missing file: a debug or sanitizer
 build aborted (IM_ASSERT "Could not load font file!", rc -6) before the script ran, and a
 release build fell back to ImGui's built-in font without a word. The suite's windowed

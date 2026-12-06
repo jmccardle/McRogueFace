@@ -117,7 +117,7 @@ def flat(t):
     return [v for row in t for v in row]
 
 
-FONT = mcrfpy.Font("assets/JetbrainsMono.ttf")
+FONT = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 SIZE = 16
 
 # --- layout and defaults ------------------------------------------------------------------
@@ -129,7 +129,7 @@ test("white tile is 1", tex.white_tile == 1)
 n_default = (0x7E - 0x20 + 1) + (0x257F - 0x2500 + 1)
 test("tile 0, white tile, then the glyphs", tex.sprite_count >= n_default + 2,
      f"sprite_count {tex.sprite_count}")
-test("nothing missing from JetBrains Mono's defaults", tex.missing == [], f"{tex.missing}")
+test("nothing missing from the engine font's defaults", tex.missing == [], f"{tex.missing}")
 fm = FONT.metrics(SIZE)
 # #578: ascent + descent, not the line height (FreeType rounds that separately; it can be shorter)
 test("default cell height is ascent + descent", tex.sprite_height == -(-fm[0] // 1) + -(-fm[1] // 1),
@@ -203,7 +203,9 @@ for label, kw, sz in (("size 6", {}, 6), ("cell (10, 10) at size 16", {"cell": (
         test(f"{label}: {nm} {pos}+{th} inside a {ts.sprite_height} px cell",
              pos >= 0 and 1 <= th <= ts.sprite_height and pos + th <= ts.sprite_height)
 ts6 = mcrfpy.Texture.from_font(FONT, 6, codepoints="A")
-test("size 6 gives a small cell (ascent + descent tall, #578)", (ts6.sprite_width, ts6.sprite_height) == (4, 8), f"{ts6.sprite_width}x{ts6.sprite_height}")
+# The engine font (2000 units/em, ascent 2078, descent 628, advance 1200) at 6 px: ceil(6.23) +
+# ceil(1.88) = 9 tall, ceil(3.6) = 4 wide.
+test("size 6 gives a small cell (ascent + descent tall, #578)", (ts6.sprite_width, ts6.sprite_height) == (4, 9), f"{ts6.sprite_width}x{ts6.sprite_height}")
 test("ascent stays the font's even when the cell is shorter",
      mcrfpy.Texture.from_font(FONT, 16, codepoints="A", cell=(10, 3)).ascent > 3)
 
@@ -235,7 +237,7 @@ test("only-italic: bold falls back to regular, italic found",
 rb = render(tb, {(0, 0): tb.index("A"), (1, 0): tb.index("A", bold=True)})
 test("bold glyph pixels exist", any(v > 200 for v in flat(rb[(1, 0)])))
 test("bold glyph is not the regular glyph", flat(rb[(0, 0)]) != flat(rb[(1, 0)]))
-# A face that has a codepoint the other lacks, both ways round: JetBrains Mono has Latin and no CJK,
+# A face that has a codepoint the other lacks, both ways round: the engine font has Latin and no CJK,
 # the Droid subset has CJK and no Latin.
 tvm = mcrfpy.Texture.from_font(FONT, SIZE, codepoints=[0x41, 0x4E2D], bold=WIDE)
 test("regular lacks the CJK codepoint", tvm.missing == [0x4E2D], f"{tvm.missing}")
@@ -330,7 +332,7 @@ test("a codepoint only a variant face has is accepted",
 raises("size 0", ValueError, lambda: mcrfpy.Texture.from_font(FONT, 0), "size")
 raises("size negative", ValueError, lambda: mcrfpy.Texture.from_font(FONT, -4), "size")
 raises("size absurd", ValueError, lambda: mcrfpy.Texture.from_font(FONT, 100000), "size")
-raises("font not a Font", TypeError, lambda: mcrfpy.Texture.from_font("assets/JetbrainsMono.ttf", 16), "Font")
+raises("font not a Font", TypeError, lambda: mcrfpy.Texture.from_font("assets/McRogueFaceMono-Regular.ttf", 16), "Font")
 raises("bold not a Font", TypeError, lambda: mcrfpy.Texture.from_font(FONT, 16, bold="x"), "bold")
 raises("codepoints not iterable", TypeError, lambda: mcrfpy.Texture.from_font(FONT, 16, codepoints=5), "codepoints")
 raises("range backwards", ValueError, lambda: mcrfpy.Texture.from_font(FONT, 16, codepoints=[(0x7E, 0x20)]), "backwards")

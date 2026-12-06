@@ -2,7 +2,7 @@
 import mcrfpy
 
 # Load font
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Create a scene to hold the caption
 scene = mcrfpy.Scene("title_screen")

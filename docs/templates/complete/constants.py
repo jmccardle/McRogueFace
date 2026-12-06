@@ -209,4 +209,4 @@ LEVEL_DISPLAY_Y = 620
 # ASSET PATHS
 # =============================================================================
 TEXTURE_PATH = "assets/kenney_tinydungeon.png"
-FONT_PATH = "assets/JetbrainsMono.ttf"
+FONT_PATH = "assets/McRogueFaceMono-Regular.ttf"
