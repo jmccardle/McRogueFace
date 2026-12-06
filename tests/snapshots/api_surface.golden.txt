@@ -801,15 +801,20 @@ submodule automation
 [MeshLayer]
   prop mesh_count: int (ro)
   prop name: str (ro)
+  prop sprite_sheet_layout: tuple | None (rw)
+  prop texture: Texture | None (rw)
   prop vertex_count: int (ro)
   prop viewport: Viewport3D | None (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth _debug_quad_uvs :: _debug_quad_uvs() -> list[tuple[float, float, float, float]]
   meth add_mesh :: add_mesh(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
   meth apply_terrain_colors :: apply_terrain_colors(r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
+  meth apply_texture_ranges :: apply_texture_ranges(ranges: list[tuple[float, float, int]]) -> None
   meth build_terrain :: build_terrain(heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int
   meth clear_meshes :: clear_meshes() -> None
   meth mesh :: mesh(id: int, /) -> MeshInstance
+  meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
   prop grabbed: Any (rw)
   prop left: Any (ro)
