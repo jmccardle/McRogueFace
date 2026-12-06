@@ -7,6 +7,10 @@ Cause: the shared accessors resolved `self` through hand-copied type switches th
 UIVIEWPORT3D case. There is now ONE list (extractDrawableShared); this test sweeps every
 drawable type the module exports over every shared member so a new type cannot be missed,
 and drives real hover (automation.moveTo) over a Viewport3D at top level and inside a Frame.
+
+#668: global_bounds is bounds offset by the parent chain, for every type (Caption, Line,
+Circle and Arc used `pos` as the origin of one and their shape for the other), and a click
+inside the reported bounds, on the shape, hits it.
 """
 import sys
 import mcrfpy
@@ -23,6 +27,11 @@ def check(cond, msg):
 
 def vec(v):
     return (float(v[0]), float(v[1]))
+
+
+def close(a, b, eps=1e-3):
+    """Equal up to float32 rounding (bounds are float32; offsets are added in C++)."""
+    return all(abs(x - y) <= eps for x, y in zip(a, b))
 
 
 def make_all():
@@ -66,11 +75,9 @@ def case_every_drawable_type_has_every_shared_member():
         check(d.hovered is False, f"{tag}.hovered should be False; got {d.hovered!r}")
         pos, size = d.bounds
         check(len(vec(pos)) == 2 and len(vec(size)) == 2, f"{tag}.bounds shape: {d.bounds}")
-        # Known, separate inconsistency (not #633): for Caption/Line/Circle/Arc an unparented
-        # global_bounds origin differs from bounds origin. Pinned for the types where it holds.
-        if tname in ("Frame", "Sprite", "GridView", "Viewport3D"):
-            check(vec(d.global_bounds[0]) == vec(pos),
-                  f"{tag}.global_bounds origin {d.global_bounds[0]} != bounds origin {pos} (unparented)")
+        # #668: unparented, global_bounds IS bounds, for every type
+        check(vec(d.global_bounds[0]) == vec(pos) and vec(d.global_bounds[1]) == vec(size),
+              f"{tag}.global_bounds {d.global_bounds} != bounds {d.bounds} (unparented)")
         gp = d.global_position
 
         # the three hover callbacks: set, read back, clear
@@ -96,6 +103,11 @@ def case_every_drawable_type_has_every_shared_member():
             gp2 = d.global_position
             check(vec(gp2) == (vec(gp)[0] + 100, vec(gp)[1] + 200),
                   f"{tag}.global_position under a Frame at (100,200): {gp2} (was {gp})")
+            # #668: parented, global_bounds is bounds offset by the parent chain
+            gpos, gsize = d.global_bounds
+            check(close(vec(gpos), (vec(pos)[0] + 100, vec(pos)[1] + 200)) and vec(gsize) == vec(size),
+                  f"{tag}.global_bounds under a Frame at (100,200): {d.global_bounds} "
+                  f"(bounds {d.bounds})")
         except Exception as e:
             check(False, f"{tag} parent round-trip raised {type(e).__name__}: {e}")
 
@@ -111,6 +123,55 @@ def case_viewport_bounds_match_pos_size():
     gpos, gsize = vp.global_bounds
     check(vec(gpos) == (40.0, 60.0) and vec(gsize) == (80.0, 60.0),
           f"global_bounds {vp.global_bounds}")
+
+
+def inside(point, rect):
+    (x, y), ((rx, ry), (rw, rh)) = point, (vec(rect[0]), vec(rect[1]))
+    return rx <= x < rx + rw and ry <= y < ry + rh
+
+
+def click_case(name, nested):
+    """#668: a point on the shape lies inside its reported bounds, and a click at the same
+    point in screen space (found through global_bounds) hits the shape."""
+    scene = mcrfpy.Scene(name)
+    scene.activate()
+    if nested:
+        host = mcrfpy.Frame(pos=(100, 50), size=(500, 500))
+        scene.children.append(host)
+        container = host.children
+    else:
+        container = scene.children
+    # (drawable, a point ON it in its parent's coordinates)
+    shapes = {
+        "Caption": (mcrfpy.Caption(text="HIT", pos=(30, 40)), None),
+        "Circle": (mcrfpy.Circle(center=(200, 70), radius=30), (200, 70)),
+        # a quarter arc: its centre is NOT on it; the middle of its band is
+        "Arc": (mcrfpy.Arc(center=(300, 70), radius=30, thickness=6,
+                           start_angle=0, end_angle=90), (300 + 21.2, 70 + 21.2)),
+        "Line": (mcrfpy.Line(start=(30, 150), end=(110, 210), thickness=4), (70, 180)),
+        # axis-aligned: the bounds have height only because they include the thickness
+        "HLine": (mcrfpy.Line(start=(150, 150), end=(250, 150), thickness=6), (200, 151)),
+        "Frame": (mcrfpy.Frame(pos=(300, 150), size=(40, 30)), (320, 165)),
+    }
+    for tag, (d, _) in shapes.items():
+        container.append(d)
+    hits = []
+    for tag, (d, on) in shapes.items():
+        if on is None:  # Caption: the middle of its ink box
+            (bx, by), (bw, bh) = vec(d.bounds[0]), vec(d.bounds[1])
+            on = (bx + bw / 2, by + bh / 2)
+        tag = f"{name}/{tag}"
+        check(inside(on, d.bounds), f"{tag}: point {on} on the shape is outside bounds {d.bounds}")
+        (bx, by), (gx, gy) = vec(d.bounds[0]), vec(d.global_bounds[0])
+        screen = (on[0] - bx + gx, on[1] - by + gy)
+        check(inside(screen, d.global_bounds),
+              f"{tag}: screen point {screen} is outside global_bounds {d.global_bounds}")
+        got = []
+        d.on_click = lambda pos, button, action, got=got: got.append(action)
+        automation.click((int(round(screen[0])), int(round(screen[1]))))
+        check(len(got) > 0, f"{tag}: click at {screen} (inside global_bounds "
+                            f"{d.global_bounds}) did not hit it")
+        d.on_click = None
 
 
 def hover_case(name, nested):
@@ -154,6 +215,8 @@ def main():
     case_viewport_bounds_match_pos_size()
     hover_case("vp633_top", nested=False)
     hover_case("vp633_nested", nested=True)
+    click_case("click668_top", nested=False)
+    click_case("click668_nested", nested=True)
 
 
 if __name__ == "__main__":
