@@ -6,10 +6,11 @@ parts can be made to fail from a script. So this test has two halves:
 1. Inspection of the module's create function (mcrfpy_module_create in
    src/McRFPy_API.cpp): no error is cleared, and the result of every call that adds
    to the module or can fail (PyType_Ready, PyModule_Add*, create_enum_class,
-   PyDict_SetItemString, PyRun_SimpleString, the automation submodule) is tested in
-   the same statement. PyModule_AddObject (leaks its argument on failure) is not used.
-2. The module as built: the automation submodule, its sys.modules entry, every enum
-   class and every singleton are present.
+   PyDict_SetItemString, PyRun_SimpleString, the automation and clipboard
+   submodules) is tested in the same statement. PyModule_AddObject (leaks its
+   argument on failure) is not used.
+2. The module as built: the automation and clipboard submodules, their
+   sys.modules entries, every enum class and every singleton are present.
 """
 import os
 import re
@@ -53,6 +54,7 @@ if re.search(r"\bPyModule_AddObject\s*\(", body):
 checked_calls = [
     r"PyType_Ready", r"PyModule_Add\w*", r"\w+::create_enum_class",
     r"PyDict_SetItemString", r"PyRun_SimpleString", r"\w+::init_automation_module",
+    r"PyClipboard::init_module",
     r"PyLock::init", r"register_atexit_release",
 ]
 call_re = re.compile(r"\b(" + "|".join(checked_calls) + r")\s*\(")
@@ -92,6 +94,12 @@ if sys.modules.get("mcrfpy.automation") is not automation:
 from mcrfpy import automation as imported
 if imported is not automation:
     fail("'from mcrfpy import automation' gave a different object")
+
+clipboard = getattr(mcrfpy, "clipboard", None)
+if clipboard is None:
+    fail("mcrfpy.clipboard is missing")
+if sys.modules.get("mcrfpy.clipboard") is not clipboard:
+    fail("sys.modules['mcrfpy.clipboard'] is not mcrfpy.clipboard")
 
 import enum
 for name in ("FOV", "Transition", "Easing", "Traversal", "Key", "MouseButton",
