@@ -1086,6 +1086,11 @@ def on_click(pos, button, action):
     if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.PRESSED:
         print(f"Clicked at {pos.x}, {pos.y}")
 frame.on_click = on_click
+# Mouse capture (#590): a press a drawable's on_click takes captures the mouse for it. Until
+# every button it took is released, it gets every press/release (on_click) and every motion
+# (on_move) wherever they happen; mcrfpy.mouse.capture is that drawable or None. A release the
+# window never got is delivered on the next press of that button, or on focus loss. A handler
+# that acts on RELEASED and cares where it happened tests the position itself.
 
 # Hover callbacks (#230) receive only position:
 def on_enter(pos):

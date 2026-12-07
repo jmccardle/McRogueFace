@@ -649,6 +649,12 @@ them. `grid.on_click(pos, button, state)` delivers presses, releases and the whe
 `PRESSED`); `grid.on_move(pos)` delivers motion. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
 
+A press the Grid's `on_click` takes gives the Grid the **mouse capture** (`mcrfpy.mouse.capture`,
+#590): until that button is released, its release and every motion reach `grid.on_click` and
+`grid.on_move` wherever the pointer is, off the Grid included. Off the Grid the position converts
+to a cell outside the layer, which `mouse()` reports as the nearest edge cell, so a drag past the
+edge stops at the edge and the program always gets the release of a press it was sent.
+
 **The wheel.** Nothing is bound to it. What it should do depends on the program, and three
 read-only properties tell you which case you are in:
 
@@ -832,21 +838,15 @@ term.on_select = mcrfpy.clipboard.set
 `mcrfpy.clipboard` is the system clipboard on desktop, an in-process store when run with
 `--headless`, and page-local on the web (see [web-parity-matrix.md](web-parity-matrix.md)).
 
-**A drag released outside the Grid finishes late** (#590). The Grid only receives mouse events
-over itself, so a release outside it never reaches `mouse()`, and there is no scene-wide mouse
-callback to catch it from. Until the next event, the layer is still in the middle of the drag
-(`selected_text()` returns the selection so far, and `on_select` has not been called). The drag
-then ends at the last position the layer saw, as a release there would have, and `on_select`
-is called with that text:
+**A drag released outside the Grid** ends there (#590): the Grid holds the mouse capture from
+the press (section 7), so the release reaches `mouse()`, at the nearest edge cell, and
+`on_select` is called with the text as for any release.
 
-- when the pointer comes back over the Grid with the button up (the first `mouse()` motion
-  after the engine received a left release anywhere), or
-- at the next left press, before that press is handled. A press clears the selection, so
-  `selected_text()` is then None, but `on_select` has had the text.
-
-Plain motion alone does not end a drag: `grid.on_move` delivers every drag's motion without a
-button. If the window never receives the release (some platforms drop it when the pointer
-leaves the window), only the next press ends the drag. The full fix, mouse capture, is planned.
+If the window never receives the release (some platforms drop it when the pointer leaves the
+window), the engine delivers it to the Grid itself: at the next press of that button (before the
+press, at the last position it knew) or when the window loses focus. `mouse()` keeps one rule of
+its own, for a caller that drops releases: a left press during a drag ends the drag where the
+layer last saw it, as a release there would have, before the press is handled.
 
 ---
 
@@ -1025,8 +1025,6 @@ to time rendering.
   emoji fonts do not work. The Kitty graphics protocol is off and sixel is not offered. A
   character the atlas lacks draws the box tile.
 - **Selection:** no autoscroll while dragging, no word or line selection.
-- **A selection drag released outside the Grid completes late** (#590, section 9): when the
-  pointer comes back with the button up, or at the next click. There is no mouse capture yet.
 - **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
   another tab or app, and text copied outside the page is not seen by `get()`.
 - **The engine does not know which terminal has focus** (#591). The window's focus events reach
@@ -1099,8 +1097,9 @@ properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), 
 (`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic),
 #595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
 takes a character), #598 (no unreachable key error), #600 (the engine font has all of code
-page 437; `Texture.cp437()`).
+page 437; `Texture.cp437()`), #590 (mouse capture: a drag released outside the Grid
+completes), #651 (a layer in a grid is collected like any drawable: no leak through `on_output`).
 
-Open: #589 (text shaping), #590 (drag released outside the Grid), #593 (multi-character strs
+Open: #589 (text shaping), #593 (multi-character strs
 in `codepoints`), #594 (font change takes two assignments), #599 (scrollback below the number
 asked for).

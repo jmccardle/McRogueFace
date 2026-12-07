@@ -1,10 +1,15 @@
-"""#590 TerminalLayer: a selection drag whose left release never reaches mouse() (released outside
-the Grid) completes at the next event that proves the release happened:
-  - motion delivered after the engine saw a left release (the pointer came back): the drag
-    completes at the last position the layer saw, as a release there would have;
-  - a new left press: the old drag completes the same way, then the press starts afresh.
-Plain motion alone (button None) is NOT such proof: it is how every drag's motion arrives
-through grid.on_move, so a drag driven only through mouse() must go on as before."""
+"""#590 TerminalLayer: a selection drag released outside the Grid completes.
+
+Wired the natural way (grid.on_click / grid.on_move -> term.mouse()), the Grid holds the mouse
+capture from the press (mcrfpy.mouse.capture, tests/unit/mouse_capture_test.py), so the release
+reaches mouse() wherever it is made, and mouse() ends the drag at the nearest edge cell. A release
+the window never receives is delivered by the engine at the next press of that button (at the last
+known position) or when the window loses focus. mouse() keeps one rule of its own for callers that
+drop releases: a left press during a drag ends the drag where the layer last saw it.
+
+Updated for the capture (it replaced the 0.4.0 quick fix, which completed a drag whose release was
+lost on the next motion after the engine counted a left release anywhere): a release outside the
+Grid is no longer lost, so it completes the drag at once, at the edge, instead of at the next motion."""
 import os
 import sys
 
@@ -68,44 +73,53 @@ class Wired:
 
 OUTSIDE = (600, 500)
 
-# --- release lost, the pointer comes back: motion completes the drag ---------------------------
-print("=== lost release, then motion ===")
+# --- released outside the Grid: the capture delivers it; the drag ends at the edge ----------------
+print("=== released outside ===")
 w = Wired()
 automation.moveTo(w.px(0.1, 0.5))
 automation.mouseDown(w.px(0.1, 0.5))
+test("the Grid holds the capture", mcrfpy.mouse.capture is w.g)
 automation.moveTo(w.px(4.9, 0.5))
-automation.moveTo(OUTSIDE)            # off the Grid: the layer sees no motion here
-automation.mouseUp(OUTSIDE)           # the release the Grid never receives
-test("the lost release itself calls nothing", w.sel == [], repr(w.sel))
+automation.moveTo(OUTSIDE)            # off the Grid: the capture still delivers the motion
+automation.mouseUp(OUTSIDE)           # the release the Grid used to never receive
+test("the release outside completes the drag at the edge: on_select once",
+     w.sel == ["hello world\nsecond line"], repr(w.sel))
+test("the capture is over", mcrfpy.mouse.capture is None)
 automation.moveTo(w.px(10.5, 1.5))    # back over the Grid, button up
-test("motion after it completes the drag: on_select once, with the text at the last position",
-     w.sel == ["hello"], repr(w.sel))
-test("the selection stays", w.t.selected_text() == "hello", repr(w.t.selected_text()))
 automation.moveTo(w.px(15.5, 1.5))
-test("the layer is idle: more motion does not extend the selection",
-     w.t.selected_text() == "hello" and w.sel == ["hello"], f"{w.t.selected_text()!r} {w.sel!r}")
+test("the layer is idle: motion afterwards changes nothing",
+     w.t.selected_text() == "hello world\nsecond line" and len(w.sel) == 1, f"{w.t.selected_text()!r} {w.sel!r}")
 automation.mouseDown(w.px(2.5, 1.5))
 automation.mouseUp(w.px(2.5, 1.5))
-test("a click afterwards clears it and calls nothing", w.t.selected_text() is None and w.sel == ["hello"],
+test("a click afterwards clears it and calls nothing", w.t.selected_text() is None and len(w.sel) == 1,
      f"{w.t.selected_text()!r} {w.sel!r}")
 
-# --- release lost, a new press: the old drag completes, then the new one starts ----------------
+# --- the window never got the release: the next press delivers it first --------------------------
 print("=== lost release, then a press ===")
 w = Wired()
 automation.moveTo(w.px(0.1, 0.5))
 automation.mouseDown(w.px(0.1, 0.5))
 automation.moveTo(w.px(4.9, 0.5))
-automation.moveTo(OUTSIDE)
-automation.mouseUp(OUTSIDE)
+# (no mouseUp: the release never reached the window)
 automation.mouseDown(w.px(0.1, 1.5))  # straight to a press: no motion over the Grid first
-test("the press completes the old drag first", w.sel == ["hello"], repr(w.sel))
+test("the press first delivers the lost release where the pointer last was", w.sel == ["hello"], repr(w.sel))
 test("and then clears it, as any press does", w.t.selected_text() is None, repr(w.t.selected_text()))
 automation.moveTo(w.px(5.9, 1.5))
 automation.mouseUp(w.px(5.9, 1.5))
 test("the new drag starts cleanly from the new press", w.sel == ["hello", "second"], repr(w.sel))
 test("and selects its own text", w.t.selected_text() == "second", repr(w.t.selected_text()))
 
-# The same through mouse() alone (no engine events at all): the press is the only proof.
+# --- the window never got the release: losing focus delivers it ---------------------------------
+print("=== lost release, then focus loss ===")
+w = Wired()
+automation.moveTo(w.px(0.1, 0.5))
+automation.mouseDown(w.px(0.1, 0.5))
+automation.moveTo(w.px(4.9, 0.5))
+automation.loseFocus()
+test("losing focus delivers the release: on_select once", w.sel == ["hello"], repr(w.sel))
+automation.gainFocus()
+
+# mouse() alone (no engine events at all): a press during a drag is the only proof.
 sel = []
 t = mcrfpy.TerminalLayer(texture=TEX, grid_size=(20, 4), on_output=lambda b: None)
 t.on_select = sel.append
@@ -137,7 +151,7 @@ sel = []
 t = mcrfpy.TerminalLayer(texture=TEX, grid_size=(20, 4), on_output=lambda b: None)
 t.on_select = sel.append
 t.write(TEXT)
-automation.mouseUp(OUTSIDE)           # an unrelated release the engine saw, before the drag
+automation.mouseUp(OUTSIDE)           # an unrelated release the engine saw, before the drag (no capture)
 t.mouse((0.1, 0), B.LEFT, S.PRESSED, mods="")
 t.mouse((2.9, 0), mods="")
 t.mouse((4.9, 0), mods="")            # plain motion is how a drag's motion arrives: still dragging
@@ -146,7 +160,7 @@ test("plain motion during a drag goes on dragging", sel == [] and t.selected_tex
 t.mouse((4.9, 0), B.LEFT, S.RELEASED, mods="")
 test("mouse() drag and release: on_select once", sel == ["hello"], repr(sel))
 
-# --- the program reports the mouse: Shift+drag is the layer's, so it completes the same way -----
+# --- the program reports the mouse: Shift+drag is the layer's, and completes the same way --------
 print("=== reporting on ===")
 w = Wired(text=REPORT + TEXT)
 w.mods = "shift"
@@ -155,9 +169,24 @@ automation.mouseDown(w.px(0.1, 0.5))
 automation.moveTo(w.px(4.9, 0.5))
 automation.moveTo(OUTSIDE)
 automation.mouseUp(OUTSIDE)
-automation.moveTo(w.px(10.5, 1.5))
-test("a lost Shift+drag release completes on motion", w.sel == ["hello"], repr(w.sel))
+test("a Shift+drag released outside completes at the edge", w.sel == ["hello world\nsecond line"], repr(w.sel))
 test("and the program is sent nothing", w.sent() == b"")
+
+# A press reported to the program: its release, made outside the Grid or never received by the
+# window, reaches the program too (the comment of 2026-11-29: it used to stay held).
+w = Wired(text=REPORT)
+automation.moveTo(w.px(1.5, 0.5))
+automation.mouseDown(w.px(1.5, 0.5))
+test("a reported press", w.sent() == b"\x1b[<0;2;1M")
+automation.moveTo(OUTSIDE)
+automation.mouseUp(OUTSIDE)
+test("its release outside the Grid is reported, at the edge cell", w.sent() == b"\x1b[<0;20;4m")
+automation.moveTo(w.px(1.5, 0.5))
+automation.mouseDown(w.px(1.5, 0.5))
+w.sent()
+automation.loseFocus()
+test("a release the window never got is reported when it loses focus", w.sent() == b"\x1b[<0;2;1m")
+automation.gainFocus()
 
 # --- a drag abandoned by a screen switch: its lost release completes nothing --------------------
 print("=== abandoned drag ===")

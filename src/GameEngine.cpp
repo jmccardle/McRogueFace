@@ -1071,6 +1071,13 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         pointer_pos = injected ? p : windowToGameCoords(p);
     };
+    // #590: a press of a button the capture already holds proves its release was lost (made where
+    // the window never saw it). The holder gets that release first, where the pointer was last
+    // known, so every press it took is paired with a release; then this press goes as any does.
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
+        (mouse_capture.buttons & (1u << event.mouseButton.button))) {
+        if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
+    }
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         notePointer(event.mouseButton.x, event.mouseButton.y);
     else if (event.type == sf::Event::MouseWheelScrolled)
@@ -1109,6 +1116,11 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     // focus returns restores hover.
     else if (event.type == sf::Event::MouseLeft || event.type == sf::Event::LostFocus)
     {
+        // #590: an unfocused window may never receive the release of a held button, so the capture
+        // ends here with the release of each button it holds. (Leaving the window does not end
+        // it: the motion and the release made outside are what capture is for.)
+        if (event.type == sf::Event::LostFocus && mouse_capture.buttons &&
+            !releaseCapturedButtons(mouse_capture.buttons)) return;
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
             pyscene->do_mouse_leave();
         }
@@ -1154,6 +1166,30 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         // Try subclass on_key method if no property handler is set
         McRFPy_API::triggerKeyEvent(ActionCode::key_str(event.key.code), actionType);
     }
+}
+
+std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
+{
+    // A holder that no longer exists still owns its buttons' releases (they go to nobody), so
+    // the state is kept until they arrive; it just has no holder to report.
+    return mouse_capture.buttons ? mouse_capture.holder.lock() : nullptr;
+}
+
+bool GameEngine::releaseCapturedButtons(unsigned mask)
+{
+    static const char* const names[] = {"left", "right", "middle", "x1", "x2"};
+    for (unsigned b = 0; b < sizeof(names) / sizeof(names[0]); ++b) {
+        const unsigned bit = 1u << b;
+        if (!(mask & mouse_capture.buttons & bit)) continue;
+        auto holder = mouse_capture.holder.lock();
+        mouse_capture.buttons &= ~bit;
+        if (!mouse_capture.buttons) mouse_capture.holder.reset();
+        if (!holder) continue;   // it no longer exists: its release goes to nobody
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
+            pyscene->deliver_captured(holder.get(), names[b], "end");
+        if (McRFPy_API::exitPending()) return false;
+    }
+    return true;
 }
 
 bool GameEngine::filterDevInput(const sf::Event& event)
@@ -1220,7 +1256,6 @@ void GameEngine::sUserInput()
     {
         // #497: before any filtering below, so a key the console swallows still updates them
         noteKeyModifiers(event);
-        noteMouseRelease(event);   // #590: also a release the console or a dev hotkey takes
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
         // Process event through ImGui first (SFML builds only)
         if (imguiInitialized) {
