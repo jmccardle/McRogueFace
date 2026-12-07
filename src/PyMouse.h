@@ -27,6 +27,7 @@ public:
     static PyObject* get_visible(PyObject* self, void* closure);
     static int set_visible(PyObject* self, PyObject* value, void* closure);
     static PyObject* get_grabbed(PyObject* self, void* closure);
+    static PyObject* get_capture(PyObject* self, void* closure);   // #590
     static int set_grabbed(PyObject* self, PyObject* value, void* closure);
 
     static PyObject* repr(PyObject* obj);

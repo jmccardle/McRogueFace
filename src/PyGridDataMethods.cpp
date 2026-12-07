@@ -426,7 +426,7 @@ PyObject* PyGridData::py_add_layer(PyGridDataObject* self, PyObject* args) {
     // Both wrapper types share the same {data, grid} prefix layout, but read them
     // through their own types rather than punning.
     std::shared_ptr<GridLayer> layer;
-    std::shared_ptr<GridData>* wrapper_grid = nullptr;
+    std::weak_ptr<GridData>* wrapper_grid = nullptr;   // #651: not an owner
     if (PyObject_TypeCheck(layer_obj, &mcrfpydef::PyColorLayerType)) {
         auto* py_layer = (PyColorLayerObject*)layer_obj;
         layer = py_layer->data;

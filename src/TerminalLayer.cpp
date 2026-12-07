@@ -1063,7 +1063,6 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
         ck(ghostty_terminal_grid_ref(term_, pt, &ref), "ghostty_terminal_grid_ref");
     };
     const GhosttySurfacePosition pos{px, py};
-    const uint64_t releases = McRFPy_API::game ? McRFPy_API::game->leftReleaseCount() : 0;
     // Ends the drag as a left release at (x, y) does; on_select's text is read now, before a
     // press that follows can clear it.
     auto end_drag = [&](float x, float y) {
@@ -1093,13 +1092,11 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
             drag_abandoned_ = true;
             gesture_selected_ = false;
         }
-        // #590: the release was lost (made outside the Grid, so never delivered to mouse()), and
-        // this event proves it happened: plain motion after the engine saw a left release, or a
-        // new left press. The drag ends where the layer last saw it, as a release there would
-        // have; the event is then handled as it would be with no drag. (Plain motion alone
-        // proves nothing: it is how a drag's motion arrives from grid.on_move.)
-        const bool released_elsewhere = action == GHOSTTY_MOUSE_ACTION_MOTION && button <= 0 && releases != drag_releases_;
-        if (released_elsewhere || (left && action == GHOSTTY_MOUSE_ACTION_PRESS)) {
+        // A new left press proves the drag's release never reached mouse() (#590: the engine's
+        // mouse capture delivers it to a Grid wired to this layer, wherever it is made, so only a
+        // caller that drops releases gets here). The drag ends where the layer last saw it, as a
+        // release there would have; the press is then handled as it would be with no drag.
+        if (left && action == GHOSTTY_MOUSE_ACTION_PRESS) {
             end_drag(drag_px_, drag_py_);
         } else if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
             drag_px_ = px;
@@ -1160,7 +1157,6 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     drag_abandoned_ = false;
     drag_px_ = px;
     drag_py_ = py;
-    drag_releases_ = releases;
     return true;
 }
 
@@ -3167,6 +3163,7 @@ static int TL_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (on_output && on_output != Py_None) layer->on_output = Py_NewRef(on_output);
     // #430: a re-run __init__ replaces the layer; the old one must no longer resolve here.
     if (o->data && o->data->serial_number != 0) mcrf::unregister_wrapper(o->data->serial_number);
+    if (o->data) o->data->syncIdentityPin(false);   // #651: nor be pinned to it
     o->data = layer;
     o->grid.reset();
     if (mcrf::register_wrapper(o->data->serial_number, self) < 0) return -1;
@@ -3198,32 +3195,24 @@ static void TL_dealloc(PyObject* self) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
     if (o->weakreflist) PyObject_ClearWeakRefs(self);
     using LayerPtr = std::shared_ptr<TileLayer>;
-    using GridPtr = std::shared_ptr<GridData>;
+    using GridPtr = std::weak_ptr<GridData>;
     o->data.~LayerPtr();
     o->grid.~GridPtr();
     Py_TYPE(self)->tp_free(self);
 }
 
-// The other owner of the layer that is this wrapper's own: its grid, when this wrapper's
-// grid reference is the only owner of that grid and the grid holds the layer. Then every
-// owner of the layer is reached through this wrapper, so it owns the layer exclusively.
-// Without this, the guide's recipe (a program holding the layer, wired to on_output, the
-// layer in a grid) was a cycle the collector could never free: wrapper -> grid -> layer
-// -> on_output -> program -> wrapper (#651; the case of a view that shares the grid and
-// dies in the same collection is still open).
-static long TL_keepers(const PyTileLayerObject* o) {
-    if (!o->grid || !mcrf::owns_exclusively(o->grid.use_count(), 0)) return 0;
-    const GridLayer* mine = o->data.get();
-    for (const auto& layer : o->grid->layers)
-        if (layer.get() == mine) return 1;
-    return 0;
+// The layer owns on_output and on_select. They are reported only while every owner of the
+// layer keeps this wrapper alive (#441): the wrapper itself, and the grid that holds the layer,
+// which pins the wrapper (#651, GridLayer::identity_pin; GridData::traverseOwned reports the
+// pin). Anything else holding the layer (an edit() view, a transient copy) makes the wrapper
+// report nothing: a grid that keeps calling the callback after the wrapper dies must find it.
+static long TL_keepers(PyObject* self, const PyTileLayerObject* o) {
+    return o->data->identity_pin.holds(self) ? 1 : 0;
 }
 
-// The layer owns on_output and on_select. Reported only while this wrapper is the layer's sole owner
-// (#441): a grid that holds the layer keeps calling the callback after the wrapper dies.
 static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
-    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(o))) return 0;
+    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(self, o))) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
     if (L) {
         Py_VISIT(L->on_output);
@@ -3234,7 +3223,7 @@ static int TL_traverse(PyObject* self, visitproc visit, void* arg) {
 
 static int TL_clear_refs(PyObject* self) {
     auto* o = reinterpret_cast<PyTileLayerObject*>(self);
-    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(o))) return 0;
+    if (!o->data || !mcrf::owns_exclusively(o->data.use_count(), TL_keepers(self, o))) return 0;
     auto* L = dynamic_cast<TerminalLayer*>(o->data.get());
     if (L) {
         Py_CLEAR(L->on_output);
@@ -3247,7 +3236,7 @@ static PyObject* TL_new(PyTypeObject* type, PyObject*, PyObject*) {
     auto* self = reinterpret_cast<PyTileLayerObject*>(type->tp_alloc(type, 0));
     if (!self) return nullptr;
     new (&self->data) std::shared_ptr<TileLayer>();
-    new (&self->grid) std::shared_ptr<GridData>();
+    new (&self->grid) std::weak_ptr<GridData>();
     return reinterpret_cast<PyObject*>(self);
 }
 
@@ -3300,7 +3289,7 @@ static PyMethodDef TL_methods[] = {
          MCRF_ARG("mods", "As for key()")
          MCRF_RAISES("RuntimeError", "on_output is None (checked after the arguments, whatever the event)")
          MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite), state is REPEATED, or state is PRESSED or RELEASED with button None")
-         MCRF_NOTE("Motion is reported only in the modes that report it: 1002 while a button is held, 1003 always; 1000 and X10 (9) report presses and releases only. A release outside the layer is never seen if the caller does not deliver it. A selection drag whose release was lost (#590: released outside the Grid) ends at the drag's last position when plain motion arrives after the engine saw a left release, or at the next left press; any other button stays held for later motion.")
+         MCRF_NOTE("Motion is reported only in the modes that report it: 1002 while a button is held, 1003 always; 1000 and X10 (9) report presses and releases only. A release outside the layer is seen when the caller delivers it: wired to a Grid's on_click and on_move, the mouse capture (#590, mcrfpy.mouse.capture) delivers the release and the motion wherever they are made, and a position outside the layer reports the nearest edge cell. A selection drag whose release never reaches mouse() ends at the drag's last position at the next left press; any other button stays held.")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
      )},
     {"paste", (PyCFunction)TL_paste, METH_VARARGS | METH_KEYWORDS,
@@ -3474,7 +3463,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"on_output", TL_get_on_output, TL_set_on_output,
      MCRF_PROPERTY(on_output, "Where the terminal's bytes for the program go (Callable | None): called with one bytes argument for the replies to queries during write, and for the input encoded by key, text, mouse, paste and focus. With None, replies to write() are dropped (a write-only display is fine) and key, text, mouse, paste and focus raise RuntimeError."), NULL},
     {"on_select", TL_get_on_select, TL_set_on_select,
-     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the motion or press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy each selection to the clipboard, set on_select = mcrfpy.clipboard.set (#592). Selecting goes through mouse(), which raises while on_output is None."), NULL},
+     MCRF_PROPERTY(on_select, "What to call when a mouse selection completes (Callable | None): called with the selected text, a str (as selected_text() returns it), on the left-button release that ends a drag which selected something (or, when that release never reached mouse(), #590, on the left press that ends the drag in its place). Default None. A click without a drag selects nothing and calls nothing. It runs inside the mouse() call that delivered the release, and an exception from it propagates out of that call (the selection stays). To copy each selection to the clipboard, set on_select = mcrfpy.clipboard.set (#592). Selecting goes through mouse(), which raises while on_output is None."), NULL},
     {"texture", TL_get_texture, TL_set_texture,
      MCRF_PROPERTY(texture, "The font atlas the cells are drawn from (Texture). Must be built by Texture.from_font; a new one re-maps every cell. None assigns the shared default atlas (mcrfpy.default_font at 16 px); if the engine font cannot be loaded, that raises RuntimeError with the OSError naming the font path as its cause."), NULL},
     {"title", TL_get_title, NULL,
@@ -3584,9 +3573,9 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "a drag past the edge stops at the edge (no autoscroll); no double/triple-click word or line\n"
         "selection. Selected cells are drawn with foreground and background swapped. selected_text() reads\n"
         "it (None when there is none), on_select is called with it when the drag ends, clear_selection()\n"
-        "removes it. A drag released outside the Grid (the release never reaches mouse()) ends where the\n"
-        "layer last saw it, as a release there would have, once the pointer comes back with the button up\n"
-        "or at the next left press (#590; mouse capture is the full fix). It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
+        "removes it. A drag released outside the Grid ends there: the Grid holds the mouse capture from the\n"
+        "press (#590), so the release reaches on_click, and mouse() stops the drag at the edge. A release\n"
+        "that never reaches mouse() ends the drag where the layer last saw it at the next left press. It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
         "it (it moves into history with its rows and reflows with them; it is gone once its rows are\n"
         "pruned from the scrollback, though with scrollback=0 the emulator leaves it on whatever scrolls\n"
         "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"

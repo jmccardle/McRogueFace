@@ -3,17 +3,17 @@
 The guide's recipe (snippets 512/513, docs/terminal.md) wires a program object that
 holds the layer to the layer's on_output:
 
-    term -> (its grid) -> the layer -> on_output -> program -> term
+    term -> the layer -> on_output -> program -> term     (the layer in a grid)
 
-The layer has two owners, its wrapper and the grid it is in, so the wrapper's
-tp_traverse reported nothing (#441: only an exclusive owner may) and the cycle could
-never be collected: every discarded terminal leaked, and LeakSanitizer reported the
-leftover at exit. When the wrapper is the only owner of that grid, both owners of the
-layer are the wrapper's own, so it does own the layer exclusively and reports it.
-
-Not covered yet (#651 stays open): the grid's view being garbage in the same collection
-(module globals at interpreter exit), where the grid still has two owners when the
-collector runs; the snippets' exit-time LeakSanitizer report comes from that.
+A layer is owned on the same footing as a drawable or an entity (#436/#441/#443):
+  - while a grid holds the layer, the grid pins the layer's Python wrapper, and whoever
+    owns the grid reports that pin to the collector;
+  - the wrapper's own grid reference does not own the grid (as entity.grid, #437), so
+    the layer's owners are exactly its wrapper and the grid that pins that wrapper.
+So the wrapper reports its callbacks whenever every owner of the layer keeps the
+wrapper alive, and the grid's owner reaches the wrapper through the pin. That covers
+the cases a partial fix left open: the grid's view in the same garbage (a program that
+also holds the grid; module globals at exit) and two terminals on one grid.
 
 The negative half keeps #441's rule: while something else (a live view in a scene)
 still holds the grid, the collector must not clear the callback.
@@ -92,6 +92,63 @@ del layer
 scene.children.clear()
 gc.collect()
 check(ref() is None, "removed from the scene, the cycle is collected")
+
+# 4. The program holds the grid too (the view is in the cycle): all of it is collected.
+class Holder:
+    def __init__(self, n=1, cache_grid_data=False):
+        self.terms = [mcrfpy.TerminalLayer(grid_size=(8, 4)) for _ in range(n)]
+        self.grid = mcrfpy.Grid(grid_size=(8, 4), texture=self.terms[0].texture, layers=self.terms)
+        if cache_grid_data:
+            self.data = self.grid.grid_data      # the view's cached GridData wrapper (#348)
+        for t in self.terms:
+            t.on_output = self.feed
+
+    def feed(self, data):
+        pass
+
+
+for label, kw in (("one terminal", {}), ("two terminals on one grid", {"n": 2}),
+                  ("with the GridData wrapper held", {"cache_grid_data": True})):
+    h = Holder(**kw)
+    term_refs = [weakref.ref(t) for t in h.terms]
+    grid_ref = weakref.ref(h.grid)
+    del h
+    gc.collect()
+    check(all(r() is None for r in term_refs) and grid_ref() is None,
+          f"a program holding the grid and its terminals is collected ({label})")
+
+# 5. Two terminals on one grid, the grid dropped by its last name: both are collected.
+terms, grid, progs = build(n_layers=2)
+refs = [weakref.ref(t) for t in terms]
+del terms, grid, progs
+gc.collect()
+check(all(r() is None for r in refs), "two terminals on one discarded grid are collected")
+
+# 6. The pin: a layer's wrapper lives exactly as long as a grid holds the layer, so
+#    grid.layers hands back the same object the user made (#436/#443 for layers).
+made = mcrfpy.TileLayer(name="pinned", grid_size=(8, 4))
+made_ref = weakref.ref(made)
+grid = mcrfpy.Grid(grid_size=(8, 4), layers=[made])
+del made
+gc.collect()
+check(made_ref() is not None, "a layer's wrapper lives while a grid holds the layer")
+again = grid.layer("pinned")
+check(again is made_ref(), "and the grid hands back that same object")
+check(again.grid is grid.grid_data, "its grid is that grid")
+grid.remove_layer(again)
+check(again.grid is None, "removed, its grid is None")
+del again
+gc.collect()
+check(made_ref() is None, "removed and unnamed, the wrapper is freed")
+
+# 7. The wrapper's grid reference does not keep the grid alive (as entity.grid, #437).
+layer = mcrfpy.TileLayer(name="kept", grid_size=(8, 4))
+grid = mcrfpy.Grid(grid_size=(8, 4), layers=[layer])
+data_ref = weakref.ref(grid.grid_data)
+del grid
+gc.collect()
+check(data_ref() is None, "dropping the grid frees its GridData although a layer is held")
+check(layer.grid is None, "and the held layer's grid is None")
 
 if failures:
     print(f"FAIL: {len(failures)} check(s) failed")

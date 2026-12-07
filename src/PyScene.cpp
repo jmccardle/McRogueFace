@@ -213,6 +213,59 @@ void PyScene::update()
 {
 }
 
+// A click resolved to `target` (click_at): its on_click (property, else subclass method), then
+// its cells (#355). True when the target took it, which ends the search for a target.
+static bool deliver_click(UIDrawable* target, sf::Vector2f mousepos,
+                          const std::string& button, const std::string& type)
+{
+    // #184: Try property-assigned callable first (fast path)
+    if (target->click_callable && !target->click_callable->isNone()) {
+        target->click_callable->call(mousepos, button, type);
+        target->dispatchCellClick(button, type);     // #355 (no-op unless grid view)
+        return true;
+    }
+    // #184: Try Python subclass method
+    if (tryCallPythonMethod(target, "on_click", mousepos, button.c_str(), type.c_str())) {
+        target->dispatchCellClick(button, type);     // #355
+        return true;
+    }
+    // #355: cell click fires even without a whole-grid on_click handler
+    if (target->dispatchCellClick(button, type)) return true;
+    // Element claimed the click but had no handler - still stop propagation
+    // (This maintains consistent behavior for subclasses that don't define on_click)
+    return target->is_python_subclass;
+}
+
+// #590: the owning pointer of a drawable click_at() resolved (a raw pointer into the tree under
+// `top`): `top` itself, or its parent's child. Null for a target no collection owns (an entity's
+// sprite, which cannot take clicks from Python today): such a target captures nothing.
+static std::shared_ptr<UIDrawable> owning_handle(UIDrawable* target, const std::shared_ptr<UIDrawable>& top)
+{
+    if (target == top.get()) return top;
+    auto parent = target->getParent();
+    if (!parent) return nullptr;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> children;
+    if (parent->derived_type() == PyObjectsEnum::UIFRAME)
+        children = static_cast<UIFrame*>(parent.get())->children;
+    else if (parent->derived_type() == PyObjectsEnum::UIGRIDVIEW)
+        children = static_cast<UIGridView*>(parent.get())->children;
+    if (!children) return nullptr;
+    for (const auto& child : *children)
+        if (child.get() == target) return child;
+    return nullptr;
+}
+
+// #590: the mouse buttons a capture holds (sf::Mouse::Button order); the wheel is never captured.
+static int capture_button(const std::string& name)
+{
+    if (name == "left") return sf::Mouse::Left;
+    if (name == "right") return sf::Mouse::Right;
+    if (name == "middle") return sf::Mouse::Middle;
+    if (name == "x1") return sf::Mouse::XButton1;
+    if (name == "x2") return sf::Mouse::XButton2;
+    return -1;
+}
+
 void PyScene::do_mouse_input(std::string button, std::string type)
 {
     // #601: the position of the event being dispatched, in game coordinates (set by
@@ -227,6 +280,23 @@ void PyScene::do_mouse_input(std::string button, std::string type)
             [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
         ui_elements_need_sort = false;
     }
+
+    // #590: while a drawable holds the mouse capture, every button event is its own, wherever
+    // the pointer is. Its last captured button's release ends the capture.
+    const int b = capture_button(button);
+    auto& capture = game->mouse_capture;
+    if (b >= 0 && capture.buttons) {
+        auto holder = capture.holder.lock();
+        if (holder || type != "start") {
+            if (type == "start") capture.buttons |= 1u << b;
+            else capture.buttons &= ~(1u << b);
+            if (!capture.buttons) capture.holder.reset();
+            // A holder that no longer exists: the releases of its buttons go to nobody.
+            if (holder) deliver_captured(holder.get(), button, type);
+            return;
+        }
+        capture = GameEngine::MouseCapture{};   // a press, and the holder is gone: a fresh click
+    }
     
     // Check elements in reverse z-order (highest z_index first, top to bottom)
     // Use reverse iterators to go from end to beginning
@@ -235,30 +305,53 @@ void PyScene::do_mouse_input(std::string button, std::string type)
         if (!element->visible) continue;
 
         if (auto target = element->click_at(sf::Vector2f(mousepos))) {
-            // #184: Try property-assigned callable first (fast path)
-            if (target->click_callable && !target->click_callable->isNone()) {
-                target->click_callable->call(mousepos, button, type);
-                target->dispatchCellClick(button, type);     // #355 (no-op unless grid view)
+            // #590: a press the target takes captures the mouse for it. Set before its handler
+            // runs, so whatever that handler does (an injected release included) finds it.
+            // A target taking it through its cells alone is known only afterwards.
+            const bool takes = (target->click_callable && !target->click_callable->isNone()) ||
+                               target->is_python_subclass;
+            auto capture_for = [&] {
+                if (b < 0 || type != "start") return;
+                if (auto handle = owning_handle(target, element)) {
+                    capture.holder = handle;
+                    capture.buttons = 1u << b;
+                }
+            };
+            if (takes) capture_for();
+            if (deliver_click(target, mousepos, button, type)) {
+                if (!takes) capture_for();
                 return; // Stop after first handler
-            }
-
-            // #184: Try Python subclass method
-            if (tryCallPythonMethod(target, "on_click", mousepos, button.c_str(), type.c_str())) {
-                target->dispatchCellClick(button, type);     // #355
-                return; // Stop after first handler
-            }
-
-            // #355: cell click fires even without a whole-grid on_click handler
-            if (target->dispatchCellClick(button, type)) {
-                return; // Stop after handling cell click
-            }
-
-            // Element claimed the click but had no handler - still stop propagation
-            // (This maintains consistent behavior for subclasses that don't define on_click)
-            if (target->is_python_subclass) {
-                return;
             }
         }
+    }
+}
+
+void PyScene::deliver_captured(UIDrawable* holder, const std::string& button, const std::string& type)
+{
+    const sf::Vector2f mousepos = game->pointerPosition();
+    if (ui_elements_need_sort) {   // hit-test in the order do_mouse_input does
+        std::stable_sort(ui_elements->begin(), ui_elements->end(),
+            [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
+        ui_elements_need_sort = false;
+    }
+    // Over the holder: the click a press here would make, cells included.
+    for (auto it = ui_elements->rbegin(); it != ui_elements->rend(); ++it) {
+        const auto& element = *it;
+        if (!element->visible) continue;
+        if (auto target = element->click_at(mousepos)) {
+            if (target == holder) {
+                deliver_click(target, mousepos, button, type);
+                return;
+            }
+            if ((target->click_callable && !target->click_callable->isNone()) || target->is_python_subclass)
+                break;   // something else is on top here
+        }
+    }
+    // Elsewhere: on_click only (a cell callback reports cells, and there is none here).
+    if (holder->click_callable && !holder->click_callable->isNone()) {
+        holder->click_callable->call(mousepos, button, type);
+    } else {
+        tryCallPythonMethod(holder, "on_click", mousepos, button.c_str(), type.c_str());
     }
 }
 
@@ -280,7 +373,16 @@ void PyScene::do_mouse_hover(sf::Vector2f mousepos)
 {
     // Game coordinates: GameEngine::processEvent mapped a real event's window pixels (#601).
     last_mouse_pos = mousepos;
-    dispatch_hover(mousepos, true);
+    // #590: the capture's holder gets every motion, wherever the pointer is. Held for the walk,
+    // which then skips the holder's own on_move (it gets it once, here, after the walk).
+    auto holder = game->mouseCaptureHolder();
+    dispatch_hover(mousepos, true, holder.get());
+    if (!holder || McRFPy_API::exitPending()) return;
+    if (holder->on_move_callable && !holder->on_move_callable->isNone()) {
+        holder->on_move_callable->call(mousepos);
+    } else if (holder->is_python_subclass) {
+        tryCallPythonMethod(holder.get(), "on_move", mousepos);
+    }
 }
 
 // #363 - The cursor left the window. sf::Event::MouseLeft carries no coordinates,
@@ -298,7 +400,7 @@ void PyScene::do_mouse_leave()
     dispatch_hover(last_mouse_pos, false);
 }
 
-void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window)
+void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured)
 {
     // Helper function to process hover for a single drawable and its children.
     //
@@ -351,7 +453,7 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window)
         // #184: Try property-assigned callable first, then Python subclass method
         // #230: Hover callbacks now take only (pos)
         // Check is_python_subclass before function call to avoid overhead on hot path
-        if (is_inside) {
+        if (is_inside && drawable != captured) {   // #590: the capture's holder gets it after the walk
             if (drawable->on_move_callable && !drawable->on_move_callable->isNone()) {
                 drawable->on_move_callable->call(mousepos);
             } else if (drawable->is_python_subclass) {

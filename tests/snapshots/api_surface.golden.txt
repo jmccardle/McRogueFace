@@ -817,6 +817,7 @@ submodule clipboard
   meth mesh :: mesh(id: int, /) -> MeshInstance
   meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
+  prop capture: Drawable | None (ro)
   prop grabbed: Any (rw)
   prop left: Any (ro)
   prop middle: Any (ro)
