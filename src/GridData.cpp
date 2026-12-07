@@ -131,6 +131,14 @@ GridData::~GridData()
     if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
     if (entities_serial != 0) mcrf::unregister_wrapper(entities_serial);
 
+    // #270: Null out parent_grid in all layers so surviving shared_ptrs
+    // (held by Python wrappers) don't dangle after grid destruction. #651: first, in a pass
+    // that runs no Python: the pin releases below (entities' and layers') can free wrappers
+    // and so run Python (weakref callbacks), which must find no layer still in this grid.
+    for (auto& layer : layers) {
+        if (layer) layer->parent_grid = nullptr;
+    }
+
     // #437: entities that outlive their grid are detached, which also releases their
     // identity pins (#436). The vector still owns each entity during the loop, so a
     // released pin can't free an entity out from under us.
@@ -140,15 +148,11 @@ GridData::~GridData()
         }
     }
 
-    // #270: Null out parent_grid in all layers so surviving shared_ptrs
-    // (held by Python wrappers) don't dangle after grid destruction
-    // #651: and release their wrappers' pins. The vector still owns each layer here, so a
-    // released pin can't free a layer out from under us.
-    for (auto& layer : layers) {
-        if (layer) {
-            layer->parent_grid = nullptr;
-            layer->syncIdentityPin();
-        }
+    // #651: release the layers' pins. Over a copy, which owns each layer until the end: a
+    // released pin can free a wrapper and run Python.
+    const auto unlinked = layers;
+    for (const auto& layer : unlinked) {
+        if (layer) layer->syncIdentityPin();
     }
 
     // #332: cell storage is now plain uint8 planes (no per-cell back-pointers
@@ -372,14 +376,8 @@ int GridData::traverseOwned(visitproc visit, void* arg)
 
 void GridData::clearOwned()
 {
-    // #651: the layers' pins are released (the layers stay; a converter re-pins a wrapper it
-    // makes later, should this grid outlive the collection). Decide first, act second: a
-    // released pin can free a wrapper (the vector keeps the layer).
-    std::vector<std::shared_ptr<GridLayer>> unpin;
-    for (const auto& layer : layers) {
-        if (layer && layer->identity_pin.pinned()) unpin.push_back(layer);
-    }
-    for (auto& layer : unpin) layer->syncIdentityPin(false);
+    // #651: layer pins stay: a pinned wrapper clears its own callbacks (its tp_clear sees the
+    // pin as its keeper), the others hold no Python objects, and ~GridData releases them.
     if (!entities || entities.use_count() != 1) return;
     // Decide first, act second: detaching releases a pin, which can free a wrapper.
     std::vector<std::shared_ptr<UIEntity>> detach, descend;

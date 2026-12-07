@@ -61,8 +61,8 @@ public:
     mcrf::PyIdentityPin identity_pin;
     // The one place the pin changes: pinned while parent_grid is set. Called wherever
     // parent_grid changes (GridData::attachLayer/removeLayer/~GridData) and by the converter
-    // that makes a wrapper. `pin` false releases it whatever the grid: the wrapper was
-    // replaced (a re-run __init__), or the collector is clearing the grid (GridData::clearOwned).
+    // that makes a wrapper. `pin` false releases it whatever the grid: the wrapper registered
+    // for this layer was replaced (a re-run __init__).
     void syncIdentityPin(bool pin = true);
 
     GridLayer(GridLayerType type, int z_index, int grid_x, int grid_y, GridData* parent);
@@ -414,7 +414,7 @@ namespace mcrfpydef {
             PyColorLayerObject* self = (PyColorLayerObject*)type->tp_alloc(type, 0);
             if (!self) return NULL;
             new (&self->data) std::shared_ptr<ColorLayer>();
-            new (&self->grid) std::shared_ptr<GridData>();
+            new (&self->grid) std::weak_ptr<GridData>();
             return (PyObject*)self;
         }
     };
@@ -492,7 +492,7 @@ namespace mcrfpydef {
             PyTileLayerObject* self = (PyTileLayerObject*)type->tp_alloc(type, 0);
             if (!self) return NULL;
             new (&self->data) std::shared_ptr<TileLayer>();
-            new (&self->grid) std::shared_ptr<GridData>();
+            new (&self->grid) std::weak_ptr<GridData>();
             return (PyObject*)self;
         }
     };
