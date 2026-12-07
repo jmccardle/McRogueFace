@@ -56,6 +56,10 @@ public:
     // mcrfpy.default_texture and warn (TextureWarning). Returns false, with a Python
     // exception set, if the default can't be loaded or the warning was made an error.
     bool ensureTextureForDrawing();
+    // #454: while a view draws this data, the texture inheriting layers draw with there
+    // (its view_texture, else ptex). Set and cleared by UIGridView::render (one view draws
+    // at a time, on the main thread); null otherwise, when the data's own texture applies.
+    std::shared_ptr<PyTexture> drawing_texture;
 
     // #361 - PythonObjectCache identity. GridData used to inherit this from
     // UIDrawable; now that it is not a drawable it carries its own, so that

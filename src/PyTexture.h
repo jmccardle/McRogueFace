@@ -33,6 +33,7 @@ private:
                   display_width(-1), display_height(-1), display_offset_x(0), display_offset_y(0) {}
 
 public:
+    const std::string& getSource() const { return source; }  // #454: names a texture in warnings
     // #430: PythonObjectCache key for this texture's one Python wrapper (0 = none yet).
     // Unregistered in ~PyTexture.
     uint64_t serial_number = 0;
