@@ -25,6 +25,7 @@ PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
 #endif
     texture.setSmooth(false);  // Disable smoothing for pixel art
     auto size = texture.getSize();
+    if (!sprite_size_fits(sprite_width, sprite_height, size)) return;  // #690: init() raises
     sheet_width = (size.x / sprite_width);
     sheet_height = (size.y / sprite_height);
     if (size.x % sprite_width != 0 || size.y % sprite_height != 0)
@@ -32,6 +33,21 @@ PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
         std::cout << "Warning: Texture `" << source << "` is not an even number of sprite widths or heights across." << std::endl
             << "Sprite size given was " << sprite_w << "x" << sprite_h << "px but the file has a resolution of " << sheet_width << "x" << sheet_height << "px." << std::endl;
     }
+}
+
+bool PyTexture::sprite_size_fits(int sprite_w, int sprite_h, sf::Vector2u image_size)
+{
+    return sprite_w >= 1 && sprite_h >= 1
+        && (unsigned)sprite_w <= image_size.x && (unsigned)sprite_h <= image_size.y;
+}
+
+bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, sf::Vector2u image_size)
+{
+    if (sprite_size_fits(sprite_w, sprite_h, image_size)) return true;
+    PyErr_Format(PyExc_ValueError,
+        "sprite size %dx%d must be at least 1x1 and no larger than the %ux%u image",
+        sprite_w, sprite_h, image_size.x, image_size.y);
+    return false;
 }
 
 // #144: Factory method to create texture from rendered content (snapshot)
@@ -71,12 +87,7 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     auto ptex = std::make_shared<MakeSharedEnabler>();
 
     auto isz = img.getSize();
-    if (sprite_w < 1 || sprite_h < 1 || (unsigned)sprite_w > isz.x || (unsigned)sprite_h > isz.y) {
-        PyErr_Format(PyExc_ValueError,
-            "sprite size %dx%d must be at least 1x1 and no larger than the %ux%u image",
-            sprite_w, sprite_h, isz.x, isz.y);
-        return nullptr;
-    }
+    if (!check_sprite_size(sprite_w, sprite_h, isz)) return nullptr;
     if (!ptex->texture.loadFromImage(img)) {
         PyErr_Format(PyExc_ValueError,
             "%ux%u exceeds the maximum texture size %u on this device (or the texture could not be created)",
@@ -92,8 +103,8 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     ptex->sprite_height = sprite_h;
 
     auto size = ptex->texture.getSize();
-    ptex->sheet_width = (sprite_w > 0) ? (size.x / sprite_w) : 0;
-    ptex->sheet_height = (sprite_h > 0) ? (size.y / sprite_h) : 0;
+    ptex->sheet_width = size.x / sprite_w;    // #690: check_sprite_size passed above
+    ptex->sheet_height = size.y / sprite_h;
 
     return ptex;
 }
@@ -199,11 +210,14 @@ int PyTexture::init(PyTextureObject* self, PyObject* args, PyObject* kwds)
     // existing idiom here; dealloc destroys it.)
     self->data = std::make_shared<PyTexture>(filename, sprite_width, sprite_height);
 
-    // Check if the texture failed to load (sheet dimensions will be 0)
-    if (self->data->sheet_width == 0 || self->data->sheet_height == 0) {
+    // A texture that failed to load has no size; one that loaded but whose sprite size
+    // does not fit has no sheet (#690).
+    auto image_size = self->data->texture.getSize();
+    if (image_size.x == 0 || image_size.y == 0) {
         PyErr_Format(PyExc_IOError, "Failed to load texture from file: %s", filename);
         return -1;
     }
+    if (!PyTexture::check_sprite_size(sprite_width, sprite_height, image_size)) return -1;
 
     // #235: Parse optional display bounds
     if (display_size_obj && display_size_obj != Py_None) {
