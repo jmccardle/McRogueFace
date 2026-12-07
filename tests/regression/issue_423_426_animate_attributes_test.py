@@ -56,7 +56,8 @@ LAYOUT = {"margin", "horiz_margin", "vert_margin"}
 EXCLUDED = {
     # Caption.baseline (#478) is a discrete anchor (TextBaseline), not a quantity.
     "Frame": LAYOUT, "Caption": LAYOUT | {"baseline"}, "Sprite": LAYOUT, "Arc": LAYOUT, "Circle": LAYOUT,
-    "Line": LAYOUT, "Grid": LAYOUT, "Viewport3D": {"cell_size"},
+    # Grid.cell_size (#602) is the GridData's whole-pixel cell size, as Viewport3D's is.
+    "Line": LAYOUT, "Grid": LAYOUT | {"cell_size"}, "Viewport3D": {"cell_size"},
     # Logical state: the integer cell, turn order and behaviour configuration.
     "Entity": {"grid_pos", "grid_x", "grid_y", "cell_pos", "cell_x", "cell_y",
                "tile_size", "tile_width", "tile_height", "turn_order", "sight_radius",
