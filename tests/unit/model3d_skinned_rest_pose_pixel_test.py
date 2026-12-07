@@ -2,7 +2,8 @@
 
 Uses assets/models/RiggedSimple.glb (untracked asset pack; see EXTERNAL_INPUTS in run_tests.py).
 "No clip playing" covers every form: never set, set to "", and set to a name with no
-clip. (Setting "" or a missing name used to draw the bind pose instead.)
+clip. All three draw the same pose: the bind pose, which is the rest pose for a model
+with no clip playing (D1 resolved: #614 wins over the review's rest-pose wording).
 """
 import os
 import sys

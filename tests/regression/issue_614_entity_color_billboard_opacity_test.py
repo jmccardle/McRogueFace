@@ -56,8 +56,9 @@ skinned = mcrfpy.Model3D(path)
 check(skinned.has_skeleton, "test asset loads as a skinned model")
 vp, e = entity_scene("e614_skinned", skinned)
 e.anim_clip = "bind"  # no such clip in this asset: the colour check needs the skinned path,
-# which a missing name used to select (the bind pose). The rest-pose change routes a missing
-# name to the plain render instead, so this case stands or falls with the rest-pose rule (D1).
+# which a missing name selects (the bind pose). The rest-pose change routes a missing name
+# to the plain render, whose rest computation draws the bind pose now that skins without
+# inverse bind matrices get them from the bind pose (D1 resolved: #614 wins).
 c = px(shot(), *CENTRE)
 check(near(c, (255, 255, 255)), f"skinned entity, default colour white: unchanged {c}")
 e.color = (0, 255, 0)
