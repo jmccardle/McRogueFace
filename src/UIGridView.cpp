@@ -1529,6 +1529,31 @@ int UIGridView::set_texture(PyUIGridViewObject* self, PyObject* value, void* clo
     return PyGridData::assign_texture(self->data->grid_data, value);
 }
 
+// #602: cell_size is the GridData's, read and written through (R3, #454). It worked before only
+// through getattro delegation, so dir(), the docs, the stubs and the manifest did not list it.
+PyObject* UIGridView::get_cell_size(PyUIGridViewObject* self, void* closure)
+{
+    if (!self->data->grid_data) Py_RETURN_NONE;
+    mcrf::PyRef grid(get_grid(self, nullptr));
+    if (!grid) return nullptr;
+    return PyGridData::get_cell_size((PyGridDataObject*)grid.get(), nullptr);
+}
+
+int UIGridView::set_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure)
+{
+    if (!self->data->grid_data) {
+        if (!value) {
+            PyErr_SetString(PyExc_TypeError, "cannot delete cell_size; assign None to unset it");
+            return -1;
+        }
+        PyErr_SetString(PyExc_ValueError, "this view has no GridData to give a cell_size");
+        return -1;
+    }
+    mcrf::PyRef grid(get_grid(self, nullptr));
+    if (!grid) return -1;
+    return PyGridData::set_cell_size((PyGridDataObject*)grid.get(), value, nullptr);
+}
+
 // =========================================================================
 // #454 (R3): the view-level texture and cell size
 // =========================================================================
@@ -2098,6 +2123,12 @@ PyGetSetDef UIGridView::getsetters[] = {
                             "sets cell_size to its sprite size unless cell_size was assigned; a view left at "
                             "its default size follows the cells, grid_size does not change. A view's own "
                             "texture is view_texture."), NULL},
+    {"cell_size", (getter)UIGridView::get_cell_size, (setter)UIGridView::set_cell_size,
+     MCRF_PROPERTY(cell_size, "The GridData's cell size (Vector | None), read and written through: the "
+                              "size the data calculates in (entity x/y/pos). Assigning it sets the data's; "
+                              "None follows its texture again. A view at its default size follows it. The "
+                              "size this view draws at is render_cell_size (see view_cell_size). None "
+                              "when the view has no GridData."), NULL},
     {"view_texture", (getter)UIGridView::get_view_texture, (setter)UIGridView::set_view_texture,
      MCRF_PROPERTY(view_texture, "This view's own tile atlas (Texture | None). Layers and entities drawn "
                                  "here with no texture of their own use it instead of the GridData's "

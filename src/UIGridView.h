@@ -217,6 +217,9 @@ public:
     static PyObject* get_grid(PyUIGridViewObject* self, void* closure);
     static PyObject* get_texture(PyUIGridViewObject* self, void* closure);
     static int set_texture(PyUIGridViewObject* self, PyObject* value, void* closure);
+    // #602: the GridData's cell_size, as a real property (it used to work only by delegation)
+    static PyObject* get_cell_size(PyUIGridViewObject* self, void* closure);
+    static int set_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure);
     // #454 (R3): the view-level overrides
     static PyObject* get_view_texture(PyUIGridViewObject* self, void* closure);
     static int set_view_texture(PyUIGridViewObject* self, PyObject* value, void* closure);
