@@ -1,4 +1,4 @@
-# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.5.0 status=ok
 # Fog and the far clip plane - a row of pillars fading into the distance
 import mcrfpy
 

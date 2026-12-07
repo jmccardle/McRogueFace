@@ -1,4 +1,4 @@
-# mcrf: objects=[Entity3D,Model3D,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[Entity3D,Model3D,Scene,Viewport3D] verified=0.5.0 status=ok
 # glTF models - a static model on a mesh layer, an animated one on an entity
 import mcrfpy
 

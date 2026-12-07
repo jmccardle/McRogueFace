@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.5.0 status=ok
 """BSP Manual Split Demo
 
 Demonstrates: split_once for controlled layouts

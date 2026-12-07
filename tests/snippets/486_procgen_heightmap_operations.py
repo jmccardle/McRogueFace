@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.5.0 status=ok
 """HeightMap Combination Operations Demo
 
 Demonstrates: add, subtract, multiply, min, max, lerp, copy_from

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.5.0 status=ok
 """Advanced: Volcanic Crater Region
 
 Combines: Hills (mountains) + dig_hill (craters) + Voronoi (lava flows) + Erosion + Noise

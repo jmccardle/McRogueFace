@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene,Traversal] verified=0.4.0 status=ok
+# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene,Traversal] verified=0.5.0 status=ok
 """BSP Traversal Orders Demo
 
 Demonstrates: traverse() with different Traversal orders

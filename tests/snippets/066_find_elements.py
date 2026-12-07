@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.5.0 status=ok
 # Find Elements - Locate UI by name
 import mcrfpy
 

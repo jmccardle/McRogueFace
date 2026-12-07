@@ -1,4 +1,4 @@
-# mcrf: objects=[Frame,InputState,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Frame,InputState,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 def handle_input(key, state):

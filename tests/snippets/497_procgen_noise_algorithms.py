@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,NoiseSource,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,NoiseSource,Scene] verified=0.5.0 status=ok
 """NoiseSource Algorithms Demo
 
 Demonstrates: simplex, perlin, wavelet noise algorithms

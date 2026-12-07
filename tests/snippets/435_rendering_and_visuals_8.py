@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Sprite,Texture] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Sprite,Texture] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("perf_tips")

@@ -1,4 +1,4 @@
-# mcrf: objects=[Easing,Entity3D,InputState,Model3D,MouseButton,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[Easing,Entity3D,InputState,Model3D,MouseButton,Scene,Viewport3D] verified=0.5.0 status=ok
 # Entity3D - grid-stepped movement, paths, free positioning, colour and facing
 import mcrfpy
 

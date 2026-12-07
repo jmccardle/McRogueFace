@@ -1,4 +1,4 @@
-# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.5.0 status=ok
 # Hello, 3D - a Viewport3D in a scene, a camera, and one cube
 import mcrfpy
 

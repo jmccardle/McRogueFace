@@ -1,4 +1,4 @@
-# mcrf: objects=[Grid,InputState,MouseButton,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Grid,InputState,MouseButton,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("mousebutton_grid_demo")

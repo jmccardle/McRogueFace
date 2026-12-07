@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.4.0 status=ok
+# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.5.0 status=ok
 # Hello, terminal - a TerminalLayer on a Grid, with the default font atlas
 import mcrfpy
 

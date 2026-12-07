@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.5.0 status=ok
 # Easing: ELASTIC - Springy overshoot
 import mcrfpy
 

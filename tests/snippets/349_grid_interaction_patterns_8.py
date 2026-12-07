@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,ColorLayer,Easing,Entity,Grid,InputState,Key,Scene,TileLayer] verified=0.4.0 status=ok
+# mcrf: objects=[Color,ColorLayer,Easing,Entity,Grid,InputState,Key,Scene,TileLayer] verified=0.5.0 status=ok
 import mcrfpy
 
 # Scene setup

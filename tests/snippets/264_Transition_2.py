@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Scene,Transition] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Scene,Transition] verified=0.5.0 status=ok
 import mcrfpy
 
 

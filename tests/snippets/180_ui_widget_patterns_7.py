@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,MouseButton,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,MouseButton,Scene] verified=0.5.0 status=ok
 # Draggable Window pattern - a frame that can be dragged by its title bar.
 import mcrfpy
 
