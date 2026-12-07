@@ -318,11 +318,11 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window)
         if (!drawable || !drawable->visible) return;
         if (McRFPy_API::exitPending()) return;  // #557: a hover callback asked to exit
 
-        // Same rect get_global_bounds() builds (position + bounds SIZE), just
-        // expressed in parent-local space instead of accumulated global space.
-        sf::FloatRect b = drawable->get_bounds();
-        bool is_inside = hit_allowed &&
-            sf::FloatRect(drawable->position.x, drawable->position.y, b.width, b.height).contains(point);
+        // #689: hover tests get_bounds() itself -- the rect `bounds` reports, in the
+        // parent-local space `point` is in (global_bounds is the same rect moved by the
+        // parent chain, #668). Never re-anchor it at `position`: a Circle's or Arc's pos
+        // is its centre, a Line's its midpoint, and a Caption's ink starts past its pos.
+        bool is_inside = hit_allowed && drawable->get_bounds().contains(point);
         bool was_hovered = drawable->hovered;
 
         if (is_inside && !was_hovered) {
