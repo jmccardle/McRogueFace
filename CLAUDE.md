@@ -763,11 +763,13 @@ constructed: placement-new C++ members in the fill lambda and destroy them in `t
 alive exactly while a C++ container owns the object, via an `mcrf::PyIdentityPin` synced in ONE
 choke point per kind: `UIDrawable::updatePyIdentityPin()` (from `setParent()/setParentScene()`),
 `UIEntity::syncIdentityPin()` (from `setGrid()`), `Entity3D::syncIdentityPin()` (from
-`setViewport()`). The converters call the same function, so a wrapper made later for a contained
+`setViewport()`), `GridLayer::syncIdentityPin()` (from `GridData::attachLayer()/removeLayer()`,
+#651). The converters call the same function, so a wrapper made later for a contained
 object is pinned too. An object attached from C++ has no wrapper, and is not pinned, until
 Python first touches it.
 Never read the pin as "the wrapper" (it has no getter); use `to_python()`. An entity's grid
-back-reference is a `weak_ptr` (`getGrid()`), so dropping a grid frees it and its entities.
+back-reference is a `weak_ptr` (`getGrid()`), so dropping a grid frees it and its entities; a
+layer wrapper's `grid` is a `weak_ptr` too (#651), and `GridLayer::parent_grid` says where it is.
 
 **Membership (#442, #447, #438).** A drawable has one parent, an entity one grid, an
 `Entity3D` one viewport, each at most once. Every add *moves*: out of the old collection, or

@@ -180,6 +180,7 @@ NEW_REF_CALL = re.compile(
 
 # The identity pin (#436) may only be touched by its owners' choke points.
 PIN_OWNERS = {"UIEntity::syncIdentityPin", "Entity3D::syncIdentityPin",
+              "GridLayer::syncIdentityPin",   # #651
               "UIDrawable::updatePyIdentityPin", "UIDrawable::releasePyIdentity"}
 
 # ---------------------------------------------------------------------------
