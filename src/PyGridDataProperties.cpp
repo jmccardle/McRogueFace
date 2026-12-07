@@ -101,7 +101,9 @@ static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, 
     if (now == old) return true;
     for (auto& weak_view : grid->views) {
         if (auto view = weak_view.lock()) {
-            if (!view->checkCellSize(old, now)) return false;
+            // #454: in the view's render cell size, which may not follow the data's
+            const sf::Vector2i vo = view->renderCellSizeFor(old), vn = view->renderCellSizeFor(now);
+            if (vo != vn && !view->checkCellSize(vo, vn)) return false;
         }
     }
     return true;

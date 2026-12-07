@@ -101,7 +101,11 @@ void GridData::cellSizeChanged(sf::Vector2i old)
 {
     sf::Vector2i now = cellSize();
     for (auto& weak_view : views) {
-        if (auto view = weak_view.lock()) view->onCellSizeChanged(old, now);
+        if (auto view = weak_view.lock()) {
+            // #454: a view with its own cell size (or texture) does not change size with the data
+            const sf::Vector2i vo = view->renderCellSizeFor(old), vn = view->renderCellSizeFor(now);
+            if (vo != vn) view->onCellSizeChanged(vo, vn);
+        }
     }
     for (auto& layer : layers) {
         if (layer) layer->markDirty();   // chunks are rasterized at the cell size
@@ -112,6 +116,7 @@ void GridData::cellSizeChanged(sf::Vector2i old)
 bool GridData::ensureTextureForDrawing()
 {
     if (ptex) return true;
+    // #454: called only when nothing in the lookup order has a texture (UIGridView::render).
     auto texture = McRFPy_API::defaultTexture();
     if (!texture) return false;
     if (PyErr_WarnEx(McRFPy_API::texture_warning,

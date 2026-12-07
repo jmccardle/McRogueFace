@@ -75,8 +75,17 @@ public:
     ChildZ children_z;   // #552: highest z_index in children
     bool children_need_sort = true;
 
-    // Rendering state (independent per view). #453: the view has no texture or cell
-    // size of its own; both come from its GridData.
+    // Rendering state (independent per view).
+    // #454 (R3): the view's own texture and cell size, or none (inherit). `texture` and
+    // `cell_size` in Python are the GridData's; these are `view_texture` / `view_cell_size`.
+    //   - Anything drawn here with no texture of its own uses view_texture, else the data's.
+    //   - The view draws at its RENDER cell size (cellSize()): view_cell_size, else
+    //     view_texture's sprite size, else the data's cell size. The camera, the default
+    //     size and hit testing are in these pixels; the data keeps calculating in its own.
+    std::shared_ptr<PyTexture> view_texture;
+    std::optional<sf::Vector2i> view_cell_size;
+    // #454: the (view_texture, data texture) pair last warned about, so a conflict warns once.
+    std::weak_ptr<PyTexture> warned_view_tex, warned_data_tex;
     sf::RectangleShape box;
     float center_x = 0, center_y = 0, zoom = 1.0f;
     float camera_rotation = 0.0f;
@@ -170,11 +179,19 @@ public:
     // go through cellAtLocal(). A global-coords helper would be a second, wrong
     // coordinate path for grids nested inside frames/grids.
     sf::Vector2f getEffectiveCellSize() const;
-    // The data's cell size, in data pixels (1x1 with no data).
+    // The RENDER cell size (#454): view_cell_size, else view_texture's sprite size, else the
+    // data's cell size (1x1 with no data).
     sf::Vector2i cellSize() const;
-    // #453: the data's cell size moved from `old` to `now`. The camera keeps looking
+    // The render cell size this view would have if its data's cell size were `data_cell`.
+    sf::Vector2i renderCellSizeFor(sf::Vector2i data_cell) const;
+    // The texture inheriting layers and entities draw with here: view_texture, else the data's.
+    std::shared_ptr<PyTexture> inheritedTexture() const;
+    // #453/#454: the render cell size moved from `old` to `now`. The camera keeps looking
     // at the same cells, and a view still the size of the whole map stays that size.
     void onCellSizeChanged(sf::Vector2i old, sf::Vector2i now);
+    // #454: the conflict warning (view_texture vs the data's texture), once per pair. False
+    // with a Python error set if the warning was raised as an exception.
+    bool warnTextureConflict();
     // #453: set at construction when no size / center was given, cleared by any
     // assignment to them. While set, a cell-size change recomputes them (the whole
     // map at 1:1; cell (0, 0) at the top left) instead of keeping the old pixels.
@@ -200,6 +217,14 @@ public:
     static PyObject* get_grid(PyUIGridViewObject* self, void* closure);
     static PyObject* get_texture(PyUIGridViewObject* self, void* closure);
     static int set_texture(PyUIGridViewObject* self, PyObject* value, void* closure);
+    // #454 (R3): the view-level overrides
+    static PyObject* get_view_texture(PyUIGridViewObject* self, void* closure);
+    static int set_view_texture(PyUIGridViewObject* self, PyObject* value, void* closure);
+    static PyObject* get_view_cell_size(PyUIGridViewObject* self, void* closure);
+    static int set_view_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure);
+    static PyObject* get_render_cell_size(PyUIGridViewObject* self, void* closure);
+    // Apply a new view_texture / view_cell_size, checking the camera invariant first (#558).
+    int applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<sf::Vector2i> cell);
     static int set_grid(PyUIGridViewObject* self, PyObject* value, void* closure);
     static PyObject* get_center(PyUIGridViewObject* self, void* closure);
     static int set_center(PyUIGridViewObject* self, PyObject* value, void* closure);
@@ -309,7 +334,11 @@ namespace mcrfpydef {
             "    opacity (float): Opacity (0.0-1.0). Default: 1.0\n"
             "    z_index (int): Rendering order. Default: 0\n"
             "    name (str): Element name.\n"
-            "    layers (list): List of ColorLayer/TileLayer objects.\n"),
+            "    layers (list): List of ColorLayer/TileLayer objects.\n"
+            "    view_texture (Texture): This view's own texture: drawn by anything here with\n"
+            "        none of its own, instead of the GridData's. Default: None (inherit).\n"
+            "    view_cell_size (tuple): The cell size this view draws at. Default: None\n"
+            "        (view_texture's sprite size, else the GridData's cell_size).\n"),
         // #441: only what this wrapper exclusively owns (UIDrawable::traverseWrapper).
         .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
             return UIDrawable::traverseWrapper(self, ((PyUIGridViewObject*)self)->data, visit, arg);

@@ -47,6 +47,10 @@ public:
     // size is not retried (and not re-reported) until the required size changes.
     std::vector<std::pair<unsigned int, unsigned int>> chunk_texture_failed_size;
     int cached_cell_width, cached_cell_height;                  // Cell size used for cached textures
+    // #454: the cell size the cached chunks were last drawn at. Views of one GridData can draw
+    // at different cell sizes, so a different one redraws them (see syncDrawnCellSize).
+    sf::Vector2i drawn_cell_size{0, 0};
+    void syncDrawnCellSize(int cell_width, int cell_height);
 
     // #430: PythonObjectCache key for this layer's ColorLayer/TileLayer wrapper
     // (0 = no wrapper yet). Unregistered in ~GridLayer.

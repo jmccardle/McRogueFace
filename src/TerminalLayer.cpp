@@ -1618,6 +1618,7 @@ void TerminalLayer::render(sf::RenderTarget& target,
         return;
     }
     if (!visible || !texture || !texture->font_atlas) return;
+    syncDrawnCellSize(cell_width, cell_height);  // #454: views of one GridData may draw other cell sizes
     if (drawn_with.lock() != texture) {
         std::fill(chunk_dirty.begin(), chunk_dirty.end(), true);
         drawn_with = texture;
