@@ -141,6 +141,7 @@ public:
     sf::RenderTexture renderTexture;
     sf::Vector2u renderTextureSize{0, 0};
     void ensureRenderTextureSize();
+    void drawOutput(sf::RenderTarget& target);  // #563: the one composite, at opacity
     std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 

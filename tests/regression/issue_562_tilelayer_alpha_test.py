@@ -147,12 +147,12 @@ frame_row("plain solid frame, opacity 0.5", 160, SOLID, (127, 127, 255), opacity
 frame_row("cached solid frame, opacity 0.5", 190, SOLID, (127, 127, 255),
           cache_subtree=True, opacity=0.5)
 
-# --- Frame shader branch: the pre-#562 straight-alpha contract is unchanged ------------
-ALPHA_HALF = mcrfpy.Shader("""
+# --- Frame shader branch: the #563 contract (premultiplied in and out, gl_Color = (o,o,o,o)) ---
+FADE_HALF = mcrfpy.Shader("""
     uniform sampler2D texture;
     void main() {
         vec4 c = texture2D(texture, gl_TexCoord[0].xy);
-        c.a *= 0.5;
+        c *= 0.5;   // premultiplied: fade all four channels, not c.a alone
         gl_FragColor = c;
     }
 """)
@@ -177,13 +177,13 @@ def shader_row(label, y, sh, expected, **kw):
     shader_rows.append((label, y, expected))
 
 
-# Expected values are what 8288c73 (before #562) produced for these opaque frames, measured on
-# that build. The shader branch is intentionally unchanged by #562 (the shader contract is a
-# separate question), so these include its existing double application of Frame opacity: the
-# box is painted at opacity into the texture and the sprite is blitted at opacity again.
-shader_row("opaque frame + alpha-only shader", 10, ALPHA_HALF, (128, 128, 255))
-shader_row("opaque frame + shader ignoring gl_Color, opacity 0.5", 40, IGNORE_COLOR, (63, 63, 191), opacity=0.5)
-shader_row("opaque frame + tex*gl_Color shader, opacity 0.5", 70, TEX_TIMES_COLOR, (31, 31, 223), opacity=0.5)
+# #563 replaced the pre-#562 straight-alpha shader chain (which applied Frame opacity twice:
+# (63, 63, 191) and (31, 31, 223) for the last two rows). Opacity now reaches a shader only as
+# gl_Color, so a shader that ignores gl_Color draws at full opacity. The #563 regression test
+# covers the other drawables.
+shader_row("opaque frame + fading shader (c *= 0.5)", 10, FADE_HALF, (128, 128, 255))
+shader_row("opaque frame + shader ignoring gl_Color, opacity 0.5", 40, IGNORE_COLOR, (255, 255, 255), opacity=0.5)
+shader_row("opaque frame + tex*gl_Color shader, opacity 0.5", 70, TEX_TIMES_COLOR, (127, 127, 255), opacity=0.5)
 
 # --- GridView texture: translucent / transparent fill, cached frame, camera rotation ----
 # white@128 tile over a black@128 fill over blue: fill (0,0,127) then tile -> (128,128,191)
@@ -292,7 +292,7 @@ for label, y, want in frame_rows:
     got = px(img, FRAME_X + 30, y + 12)   # clear of clip_children's 4x4 child
     check(near(got, want), "%s = %s (want %s)" % (label, got, want))
 
-print("5. Frame shader branch keeps the straight-alpha contract")
+print("5. Frame shader branch follows the #563 contract")
 for label, y, want in shader_rows:
     got = px(img, SHADER_X + 24, y + 4)
     check(near(got, want), "%s = %s (want %s)" % (label, got, want))

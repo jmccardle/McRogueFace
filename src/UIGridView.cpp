@@ -305,14 +305,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
             output.setRotation(0);
             output.setPosition(box.getPosition() + offset);
         }
-        if (shader && shader->shader) {
-            sf::Vector2f resolution(box.getSize().x, box.getSize().y);
-            PyShader::applyEngineUniforms(*shader->shader, resolution);
-            if (uniforms) uniforms->applyTo(*shader->shader);
-            target.draw(output, shader->shader.get());
-        } else {
-            target.draw(output, kPremultipliedBlend);
-        }
+        drawOutput(target);
         return;
     }
 
@@ -334,13 +327,12 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
 
     sf::RenderTexture* activeTexture = &renderTexture;
 
-    // #562: with no shader the whole chain is premultiplied -- the textures are cleared with the
-    // premultiplied fill, layers/entities/overlays draw into them with plain alpha blending (which
-    // keeps a premultiplied destination premultiplied), and the result is composited with
-    // kPremultipliedBlend. A shader keeps the pre-#562 straight-alpha chain: straight fill, plain
-    // blends (so content that is not opaque is still alpha'd twice there, as for Sprite/Caption).
-    const bool shader_path = shader && shader->shader;
-    const sf::Color clear_fill = shader_path ? fill_color : sf::Color(
+    // #562/#563: the whole chain is premultiplied, with or without a shader -- the textures are
+    // cleared with the premultiplied fill, layers/entities/overlays draw into them with plain alpha
+    // blending (which keeps a premultiplied destination premultiplied), and the result is composited
+    // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
+    // premultiplied colour.
+    const sf::Color clear_fill = sf::Color(
         static_cast<sf::Uint8>(fill_color.r * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.g * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.b * fill_color.a / 255.0f + 0.5f),
@@ -513,9 +505,8 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
 
     // Camera rotation compositing
     if (has_camera_rotation) {
-        // #562: the fill is already in the rotated texture; do not lay it down a second time
-        // (shader path: unchanged, straight fill underneath).
-        renderTexture.clear(shader_path ? fill_color : sf::Color::Transparent);
+        // #562: the fill is already in the rotated texture; do not lay it down a second time.
+        renderTexture.clear(sf::Color::Transparent);
         sf::Sprite rotatedSprite(rotationTexture->getTexture());
         float tex_center_x = aabb_w / 2.0f;
         float tex_center_y = aabb_h / 2.0f;
@@ -523,8 +514,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         rotatedSprite.setRotation(camera_rotation);
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
         rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
-        if (shader_path) renderTexture.draw(rotatedSprite);
-        else renderTexture.draw(rotatedSprite, kPremultipliedBlend);
+        renderTexture.draw(rotatedSprite, kPremultipliedBlend);
         renderTexture.display();
         output.setPosition(box.getPosition() + offset);
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
@@ -556,11 +546,23 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
+    drawOutput(target);
+}
+
+// #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
+// which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
+// applied: the output sprite was always drawn at full opacity.)
+void UIGridView::drawOutput(sf::RenderTarget& target)
+{
+    const auto o = static_cast<sf::Uint8>(255 * opacity);
+    output.setColor(sf::Color(o, o, o, o));
     if (shader && shader->shader) {
         sf::Vector2f resolution(box.getSize().x, box.getSize().y);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
         if (uniforms) uniforms->applyTo(*shader->shader);
-        target.draw(output, shader->shader.get());
+        sf::RenderStates states(shader->shader.get());
+        states.blendMode = kPremultipliedBlend;
+        target.draw(output, states);
     } else {
         target.draw(output, kPremultipliedBlend);
     }

@@ -135,7 +135,10 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         intermediate.clear(sf::Color::Transparent);
 
         // Render text at origin in intermediate texture
+        // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
+        // applied once, as the shader's gl_Color = (o, o, o, o).
         sf::Text temp_text = text;
+        temp_text.setFillColor(sf::Color(color.r, color.g, color.b, original_alpha));
         temp_text.setPosition(0, 0);  // Render at origin of intermediate texture
         intermediate.draw(temp_text);
         intermediate.display();
@@ -143,6 +146,8 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
         result_sprite.setPosition(screen_pos);
+        const auto o = static_cast<sf::Uint8>(255 * opacity);
+        result_sprite.setColor(sf::Color(o, o, o, o));
 
         // Apply engine uniforms
         sf::Vector2f resolution(bounds.width, bounds.height);
@@ -153,8 +158,10 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
             uniforms->applyTo(*shader->shader);
         }
 
-        // Draw with shader
-        target.draw(result_sprite, shader->shader.get());
+        // Draw with shader: premultiplied out, composited once (#563)
+        sf::RenderStates states(shader->shader.get());
+        states.blendMode = kPremultipliedBlend;
+        target.draw(result_sprite, states);
     } else {
         // Standard rendering path (no shader)
         text.move(offset);
