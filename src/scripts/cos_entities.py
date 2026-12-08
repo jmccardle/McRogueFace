@@ -1,8 +1,37 @@
 import mcrfpy
 import random
 from cos_itemdata import itemdata
-#t = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 t = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
+
+# -- Rules ----------------------------------------------------------------
+BOULDER_DAMAGE = 4        # a boulder shoved or kicked into the player
+SPRITE_DEAD_OFFSET = 246  # corpse sprite = living sprite + this
+
+# name: stats. cooldown = turns rested between moves (attacks are never delayed).
+# crushable: a boulder pushed onto it kills it outright.
+ENEMIES = {
+    "rat":      dict(hp=2,  damage=1, defense=0, sprite=123, cooldown=1, crushable=True,  can_push=False),
+    "grey rat": dict(hp=4,  damage=2, defense=0, sprite=124, cooldown=1, crushable=True,  can_push=False),
+    "spider":   dict(hp=3,  damage=2, defense=1, sprite=122, cooldown=0, crushable=True,  can_push=False),
+    "cyclops":  dict(hp=10, damage=3, defense=2, sprite=109, cooldown=1, crushable=False, can_push=True),
+}
+
+
+def hit(attack, defense):
+    """Damage dealt by one blow. Armour never makes anyone untouchable:
+    when attack beats defense the difference gets through; otherwise the blow is
+    blocked with probability defense / (defense + attack), and does 1 if not.
+    """
+    if attack <= 0:
+        return 0
+    if attack > defense:
+        return attack - defense
+    return 0 if random.random() < defense / (defense + attack) else 1
+
+
+def cell(entity):
+    return (int(entity.draw_pos.x), int(entity.draw_pos.y))
+
 #def iterable_entities(grid):
 #    """Workaround for UIEntityCollection bug; see issue #72"""
 #    entities = []
@@ -71,6 +100,7 @@ class COSEntity():  #mcrfpy.Entity): # Fake mcrfpy.Entity integration; engine bu
         for e in self.game.entities:
             if e is self: continue
             if e.draw_pos.x == tx and e.draw_pos.y == ty: e.ev_enter(self)
+        self.game.refresh_exits()
 
     def act(self):
         pass
@@ -252,10 +282,20 @@ class PlayerEntity(COSEntity):
 
     def bump(self, other, dx, dy, test=False):
         if type(other) == BoulderEntity:
-            print("Boulder hit w/ knockback!")
-            return self.game.pull_boulder_move((-dx, -dy), other)
-        #print(f"oof, ouch, {other} bumped the player - {other.base_damage} damage from {other}")
-        self.hp = max(self.hp - max(other.base_damage - self.calc_defense(), 0), 0)
+            # A boulder shoved into the player (only a cyclops does that). It
+            # hurts; a dead player is squished under it, a live one is knocked
+            # back if there is room, and otherwise holds the boulder up.
+            if test:
+                return False
+            here = cell(self)
+            self.hp = max(self.hp - BOULDER_DAMAGE, 0)
+            self.game.hurt_by = "boulder"
+            if self.hp > 0 and not self.try_move(dx, dy):
+                return False
+            other.do_move(*here)
+            return True
+        self.hp = max(self.hp - hit(other.base_damage, self.calc_defense()), 0)
+        self.game.hurt_by = other.kind
 
     def receive(self, equip):
         print(equip)
@@ -281,23 +321,6 @@ class PlayerEntity(COSEntity):
             else:
                 print("Something something, 2h GUI")
 
-    def respawn(self, avoid=None):
-        # find spawn point
-        x_max, y_max = g.size
-        spawn_points = []
-        for x in range(x_max):
-            for y in range(y_max):
-                if g.at((x, y)).walkable:
-                    spawn_points.append((x, y))
-        random.shuffle(spawn_points)
-        ## TODO - find other entities to avoid spawning on top of
-        for spawn in spawn_points:
-            for e in avoid or []:
-                if e.draw_pos.x == spawn[0] and e.draw_pos.y == spawn[1]: break
-            else:
-                break
-        self.draw_pos = spawn
-
     def __repr__(self):
         return f"<PlayerEntity {self.draw_pos}, {self.grid}>"
 
@@ -308,120 +331,106 @@ class BoulderEntity(COSEntity):
         super().__init__(game.grid, x, y, 66, game=game)
 
     def bump(self, other, dx, dy, test=False):
+        """Something walks into the boulder: it moves if the pusher is able and the way is clear."""
         if type(other) == BoulderEntity:
-            #print("Boulders can't push boulders")
             return False
         elif type(other) == EnemyEntity:
             if not other.can_push: return False
-        #tx, ty = int(self.e.position[0] + dx), int(self.e.position[1] + dy)
-        tx, ty = int(self.draw_pos.x + dx), int(self.draw_pos.y + dy)
-        # Is the boulder blocked the same direction as the bumper? If not, let's both move
-        old_pos = int(self.draw_pos.x), int(self.draw_pos.y)
+        old_pos = cell(self)
         if self.try_move(dx, dy, test=test):
             if not test:
                 other.do_move(*old_pos)
-                #other.draw_pos = old_pos
             return True
+        return False
+
+    def kick(self, dx, dy):
+        """Slide until something stops it. Crushes what it rolls over; stops at the player."""
+        for _ in range(max(int(self.grid.grid_size.x), int(self.grid.grid_size.y))):
+            ahead = (int(self.draw_pos.x) + dx, int(self.draw_pos.y) + dy)
+            hits_player = cell(self.game.player) == ahead
+            if not self.try_move(dx, dy) or hits_player:
+                break
+
 
 class ButtonEntity(COSEntity):
-    def __init__(self, x, y, exit_entity, *, game):
+    """Pressed while anything at all rests on it: a boulder, the player, a rat, a corpse."""
+    def __init__(self, x, y, *, game):
         self.draw_order = 1
         super().__init__(game.grid, x, y, 250, game=game)
-        self.exit = exit_entity
-
-    def ev_enter(self, other):
-        print("Button makes a satisfying click!")
-        self.exit.unlock()
-
-    def ev_exit(self, other):
-        print("Button makes a disappointing click.")
-        self.exit.lock()
 
     def bump(self, other, dx, dy, test=False):
-        #if type(other) == BoulderEntity:
-        #    self.exit.unlock()
-        # TODO: unlock, and then lock again, when player steps on/off
         if not test:
-            pos = int(self.draw_pos.x), int(self.draw_pos.y)
-            other.do_move(*pos)
+            other.do_move(*cell(self))
         return True
 
+
 class ExitEntity(COSEntity):
-    def __init__(self, x, y, bx, by, *, game):
+    """Unlocked while every button on the level is pressed."""
+    def __init__(self, x, y, buttons, *, game):
         self.draw_order = 2
         super().__init__(game.grid, x, y, 45, game=game)
-        self.my_button = ButtonEntity(bx, by, self, game=game)
+        self.buttons = [ButtonEntity(bx, by, game=game) for bx, by in buttons]
         self.unlocked = False
-        #global cos_entities
-        #cos_entities.append(self.my_button)
 
-    def unlock(self):
-        self.sprite_index = 21
-        self.unlocked = True
-
-    def lock(self):
-        self.sprite_index = 45
-        self.unlocked = False
+    def refresh(self):
+        resting = {cell(e) for e in self.game.entities
+                   if type(e) not in (ButtonEntity, ExitEntity)}
+        self.unlocked = all(cell(b) in resting for b in self.buttons)
+        self.sprite_index = 21 if self.unlocked else 45
 
     def bump(self, other, dx, dy, test=False):
-        if type(other) == BoulderEntity:
+        if type(other) != PlayerEntity or not self.unlocked:
             return False
-        if self.unlocked:
-            if not test:
-                other._relative_move(dx, dy)
-            #TODO - player go down a level logic
-            if type(other) == PlayerEntity:
-                self.game.depth += 1
-                #print(f"welcome to level {self.game.depth}")
-                self.game.create_level(self.game.depth)
-                self.game.swap_level(self.game.level, self.game.spawn_point)
+        if not test:
+            self.game.descend()
+        return False
+
 
 class EnemyEntity(COSEntity):
-    def __init__(self, x, y, hp=2, base_damage=1, base_defense=0, sprite=123, can_push=False, crushable=True, sight=8, move_cooldown=1, *, game):
+    def __init__(self, x, y, kind="rat", sight=8, *, game):
+        stats = ENEMIES[kind]
         self.draw_order = 7
-        super().__init__(game.grid, x, y, sprite, game=game)
-        self.hp = hp
-        self.base_damage = base_damage
-        self.base_defense = base_defense
-        self.base_sprite = sprite
-        self.can_push = can_push
-        self.crushable = crushable
+        super().__init__(game.grid, x, y, stats["sprite"], game=game)
+        self.kind = kind
+        self.hp = self.max_hp = stats["hp"]
+        self.base_damage = stats["damage"]
+        self.base_defense = stats["defense"]
+        self.base_sprite = stats["sprite"]
+        self.can_push = stats["can_push"]
+        self.crushable = stats["crushable"]
+        self.move_cooldown = stats["cooldown"]
         self.sight = sight
-        self.move_cooldown = move_cooldown
         self.moved_last = 0
-        self.max_hp = hp
         self.state = "idle"
         self.turns_since_seen = 0
+
+    def kill(self, squished=False):
+        """Become a corpse: it stays where it fell, and can be walked over."""
+        self.hp = 0
+        self._entity.sprite_index = self.base_sprite + SPRITE_DEAD_OFFSET
+        self._entity.visible = True
+        self.draw_order = 1
+        self.game.on_kill(self, squished)
 
     def bump(self, other, dx, dy, test=False):
         if self.hp == 0:
             if not test:
-                old_pos = int(self.draw_pos.x), int(self.draw_pos.y)
-                other.do_move(*old_pos)
+                other.do_move(*cell(self))
             return True
         if type(other) == PlayerEntity:
-            # TODO - get damage from player, take damage, decide to die or not
-            d = other.calc_damage()
-            self.hp -= d
-            self.hp = max(self.hp, 0)
-            if self.hp == 0:
-                self._entity.sprite_index = self.base_sprite + 246
-                self.draw_order = 1
-            print(f"Player hit for {d}. HP = {self.hp}")
-            #self.hp = 0
+            if not test:
+                self.hp = max(self.hp - hit(other.calc_damage(), self.base_defense), 0)
+                if self.hp == 0:
+                    self.kill()
             return False
         elif type(other) == BoulderEntity:
-            if not self.crushable and self.hp > 0:
-                print("Uncrushable!")
+            if not self.crushable:
                 return False
-            if self.hp > 0:
-                print("Ouch, my entire body!!")
-            self._entity.sprite_index = self.base_sprite + 246
-            self.hp = 0
-            old_pos = int(self.draw_pos.x), int(self.draw_pos.y)
             if not test:
-                other.do_move(*old_pos)
+                self.kill(squished=True)
+                other.do_move(*cell(self))
             return True
+        return False
 
     def can_see_player(self):
         """Check if this enemy can see the player (symmetric FOV + range)."""
@@ -463,14 +472,22 @@ class EnemyEntity(COSEntity):
             return
         self.moved_last = self.move_cooldown
 
-        # Cyclops boulder-kick: charge in a line toward player
+        # Cyclops: kick a boulder down the line at the player, or go and stand
+        # where that becomes possible. Otherwise it hunts like anything else.
         if self.can_push:
-            if x == px:
-                self.try_move(0, 1 if y < py else -1)
-                return
-            elif y == py:
-                self.try_move(1 if x < px else -1, 0)
-                return
+            spots = self.kick_spots(px, py)
+            if (x, y) in spots:
+                dx, dy = spots[(x, y)]
+                for e in self.game.entities:
+                    if type(e) == BoulderEntity and cell(e) == (x + dx, y + dy):
+                        e.kick(dx, dy)
+                        return
+            for spot in sorted(spots, key=lambda s: abs(s[0] - x) + abs(s[1] - y)):
+                path = self.grid.find_path((x, y), spot, diagonal_cost=0.0)
+                steps = list(path) if path else []
+                if steps and len(steps) <= self.sight:
+                    self.try_move(int(steps[0].x) - x, int(steps[0].y) - y)
+                    return
 
         # A* pathfinding toward player
         try:
@@ -496,6 +513,25 @@ class EnemyEntity(COSEntity):
             self.try_move(*towards[0])
         else:
             self.wander()
+
+    def kick_spots(self, px, py):
+        """{cell to stand on: direction to kick} for every boulder with a clear line to the player."""
+        spots = {}
+        for e in self.game.entities:
+            if type(e) != BoulderEntity:
+                continue
+            bx, by = cell(e)
+            if (bx == px) == (by == py):
+                continue  # not in line (or on top of the player)
+            dx = (px > bx) - (px < bx)
+            dy = (py > by) - (py < by)
+            cx, cy = bx + dx, by + dy
+            while (cx, cy) != (px, py) and self.grid.at((cx, cy)).walkable:
+                cx, cy = cx + dx, cy + dy
+            stand = (bx - dx, by - dy)
+            if (cx, cy) == (px, py) and self.grid.at(stand).walkable:
+                spots[stand] = (dx, dy)
+        return spots
 
     def flee(self):
         """Move away from player using Dijkstra gradient."""
@@ -569,12 +605,9 @@ class EnemyEntity(COSEntity):
             self.flee()
 
     def get_zapped(self, d):
-        self.hp -= d
-        self.hp = max(self.hp, 0)
+        self.hp = max(self.hp - d, 0)
         if self.hp == 0:
-            self._entity.sprite_index = self.base_sprite + 246
-            self.draw_order = 1
-        print(f"Player zapped for {d}. HP = {self.hp}")
+            self.kill()
 
 
 class TreasureEntity(COSEntity):
@@ -628,9 +661,9 @@ class TreasureEntity(COSEntity):
         if self.popped:
             print("It's already open.")
             return True
-        print("Take me, I'm yours!")
         self._entity.sprite_index = 91
         self.popped = True
+        self.game.score["chests"] += 1
         #print(self.treasure_table)
         other.receive(self.generate())
         return False

@@ -6,15 +6,23 @@ gaps cut in those shared walls. Some rooms are left "open": they lose their own
 walls and merge with their neighbours, which is what makes the big irregular
 spaces a boulder puzzle needs.
 
+Rooms are then cluttered with pillars and short walls, because an empty room
+is no puzzle. The puzzle itself is built backwards (cos_puzzle.py): put a boulder
+on every button, then un-push them, so the starting position is solvable by
+construction and its difficulty, in pushes, is known.
+
 plan_layout() is pure (sets of coordinates in, sets out), so it can be tested
 without a grid or a texture. Level puts a layout on a Grid and places features.
 """
 import random
 import mcrfpy
 import cos_tiles as ct
+import cos_puzzle
 
-MIN_ROOM = 4          # smallest room interior, in cells, on each axis
-BSP_DEPTH = 3         # up to 2**depth rooms, fewer when they would get too small
+MIN_ROOM = 3          # smallest room interior, in cells, on each axis
+BSP_DEPTHS = (2, 2, 3)  # one is picked per level: up to 2**depth rooms
+BEAM = 60             # positions kept per push when building a 3-boulder puzzle
+CLUTTER = (0.10, 0.22)  # share of a room's floor turned into pillars and short walls
 OPEN_ROOM_CHANCE = 0.35
 EXTRA_DOOR_CHANCE = 0.35
 WIDE_DOOR_CHANCE = 0.3
@@ -81,28 +89,47 @@ class Layout:
         return seen
 
     def connected(self):
-        floor = self.width * self.height - len(self.walls)
-        return len(self.reachable(self.interior(0)[0])) == floor
+        floor = [(x, y) for x in range(self.width) for y in range(self.height)
+                 if (x, y) not in self.walls]
+        return len(self.reachable(floor[0])) == len(floor)
+
+    def floor(self):
+        return {(x, y) for x in range(self.width) for y in range(self.height)
+                if (x, y) not in self.walls}
+
+    def doorsteps(self):
+        """Doors and the cells in front of them: keep these clear."""
+        steps = set(self.doors)
+        for (x, y) in self.doors:
+            steps.update(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+        return steps
+
+    def has_block(self, near):
+        """Is any of the cells in `near` part of a 2x2 block of wall?"""
+        for (x, y) in near:
+            for ox in (-1, 0):
+                for oy in (-1, 0):
+                    if {(x + ox, y + oy), (x + ox + 1, y + oy),
+                        (x + ox, y + oy + 1), (x + ox + 1, y + oy + 1)} <= self.walls:
+                        return True
+        return False
 
 
-def plan_layout(width, height, n_rooms):
-    """Cut a width x height area into at least n_rooms rooms. Returns a Layout,
-    or None when this roll of the dice did not give enough rooms or left one
-    unreachable (the caller rolls again).
+def plan_layout(width, height):
+    """Cut a width x height area into rooms. Returns a Layout, or None when this
+    roll of the dice left a room unreachable (the caller rolls again).
     """
     lay = Layout(width, height)
 
     # 1. Rooms. The tree covers all but the last row and column: every leaf
     #    owns the wall on its top and left, and the map edge closes the rest.
     lay.bsp = mcrfpy.BSP(pos=(0, 0), size=(width - 1, height - 1))
-    lay.bsp.split_recursive(depth=max(BSP_DEPTH, (n_rooms - 1).bit_length()),
+    lay.bsp.split_recursive(depth=random.choice(BSP_DEPTHS),
                             min_size=(MIN_ROOM + 1, MIN_ROOM + 1), max_ratio=1.5,
                             seed=random.getrandbits(31))
     for leaf in lay.bsp.leaves():
         lay.rects.append((int(leaf.pos[0]), int(leaf.pos[1]),
                           int(leaf.size[0]), int(leaf.size[1])))
-    if len(lay.rects) < n_rooms:
-        return None
 
     # 2. Walls: each room's top row and left column, then the far map edges.
     for x, y, w, h in lay.rects:
@@ -140,7 +167,40 @@ def plan_layout(width, height, n_rooms):
         lay.walls.difference_update(door)
         lay.doors.update(door)
 
-    return lay if lay.connected() else None
+    if not lay.connected():
+        return None
+
+    # 5. Clutter: pillars and short walls inside the rooms.
+    for i in range(len(lay.rects)):
+        add_clutter(lay, i)
+    return lay
+
+
+def add_clutter(lay, room):
+    """Turn some of a room's floor into pillars and short walls.
+
+    A piece is kept only if walls stay one cell thick (no 2x2 block: there is no
+    tile for it), no doorway is blocked, and every floor cell is still reachable.
+    """
+    cells = set(lay.interior(room))
+    budget = int(len(cells) * random.uniform(*CLUTTER))
+    doorsteps = lay.doorsteps()
+    for _ in range(4 * budget):
+        if budget <= 0:
+            break
+        x, y = random.choice(sorted(cells))
+        dx, dy = random.choice(((1, 0), (0, 1)))
+        piece = {(x + dx * n, y + dy * n) for n in range(random.randint(1, min(3, budget)))}
+        if not piece <= cells or piece & lay.walls or piece & doorsteps:
+            continue
+        if len(piece) == 1 and not any((x + ox, y + oy) in lay.walls
+                                       for ox, oy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            continue  # a lone pillar is drawn as a crate, which reads as "push me"
+        lay.walls |= piece
+        if lay.has_block(piece) or not lay.connected():
+            lay.walls -= piece
+            continue
+        budget -= len(piece)
 
 
 class Level:
@@ -148,11 +208,13 @@ class Level:
         self.width = width
         self.height = height
         self.grid = mcrfpy.Grid(grid_size=(width, height), texture=tileset(),
-                                pos=(10, 5), size=(1014, 700))
+                                pos=(10, 5), size=(840, 700))
         self.layout = None
         self.bsp = None
         self.room_map = [[None] * height for _ in range(width)]  # floor cell -> room index
         self.room_cells = []                                     # room index -> cells to reveal
+        self.solution = []                                       # pushes (x, y, dx, dy)
+        self.pushes = 0
 
     def apply_layout(self, layout):
         """Copy a layout's walls onto the grid."""
@@ -170,164 +232,78 @@ class Level:
                 self.room_map[x][y] = i
             self.room_cells.append(layout.surround(i))
 
-    def place_feature(self, room, taken):
-        """A random free floor cell in a room, away from its doorways.
-
-        Returns None when the room is full.
-        """
-        doorsteps = {(x + dx, y + dy) for (x, y) in self.layout.doors
-                     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
-        free = [c for c in self.layout.interior(room)
-                if c not in taken and c not in doorsteps]
-        return random.choice(free) if free else None
-
-    def generate_boulder_by_pull(self, button_pos, min_pulls=3, max_pulls=20,
-                                  min_distance=3, obstacles=None):
-        """Generate a boulder position by reverse-solving from the button.
-
-        Places the boulder on the button, then simulates reverse pushes
-        (un-pushes) to move it away. The resulting puzzle is guaranteed
-        solvable by reversing the sequence.
-
-        A forward push in direction d means: player at B-d pushes boulder
-        from B to B+d. To reverse this, boulder goes from B+d back to B,
-        requiring B to be walkable and B-d (player's push position) to be
-        walkable.
+    def generate(self, buttons=1, pushes=4, chests=0, enemies=(), attempts=200):
+        """Generate a level: rooms, doors, clutter, and a boulder puzzle.
 
         Args:
-            button_pos: (x, y) of the button
-            min_pulls: minimum successful un-pushes for interesting puzzle
-            max_pulls: maximum un-pushes to attempt
-            min_distance: minimum manhattan distance from button to boulder
-            obstacles: set of positions that block boulder movement
+            buttons: how many buttons (and boulders) the exit needs.
+            pushes: how many boulder pushes the solution should take, at least.
+            chests: how many treasure chests.
+            enemies: names of the enemies to place.
 
         Returns:
-            (x, y) boulder position, or None if puzzle too trivial
-        """
-        w, h = self.width, self.height
-        if obstacles is None:
-            obstacles = set()
-
-        boulder = button_pos
-        pull_count = 0
-        visited = {boulder}
-
-        directions = [(0, 1), (0, -1), (1, 0), (-1, 0)]
-
-        for _ in range(max_pulls * 3):
-            random.shuffle(directions)
-
-            pulled = False
-            for dx, dy in directions:
-                # Reversing a push in direction (dx, dy):
-                # Boulder goes from current pos to current - d
-                # Player was at current - 2d (needed to push)
-                new_boulder = (boulder[0] - dx, boulder[1] - dy)
-                player_push_pos = (boulder[0] - 2*dx, boulder[1] - 2*dy)
-
-                nbx, nby = new_boulder
-                ppx, ppy = player_push_pos
-
-                # Bounds check
-                if not (0 <= nbx < w and 0 <= nby < h):
-                    continue
-                if not (0 <= ppx < w and 0 <= ppy < h):
-                    continue
-                # Walkability
-                if not self.grid.at(new_boulder).walkable:
-                    continue
-                if not self.grid.at(player_push_pos).walkable:
-                    continue
-                # Obstacles block boulder landing
-                if new_boulder in obstacles:
-                    continue
-                # Avoid loops
-                if new_boulder in visited:
-                    continue
-
-                boulder = new_boulder
-                visited.add(boulder)
-                pull_count += 1
-                pulled = True
-                break
-
-            if not pulled:
-                break
-            if pull_count >= max_pulls:
-                break
-
-        dist = abs(boulder[0] - button_pos[0]) + abs(boulder[1] - button_pos[1])
-        if pull_count < min_pulls or dist < min_distance:
-            return None
-
-        return boulder
-
-    def generate(self, level_plan, min_pulls=3, attempts=50):
-        """Generate a level: rooms, doors, features, and a solvable boulder puzzle.
-
-        The boulder is placed by reverse-pull from the button, which makes the
-        puzzle solvable by construction, so "boulder" entries in the plan are
-        ignored.
-
-        Args:
-            level_plan: list of tuples, the features of each planned room; or a
-                        set of such plans, to pick one at random.
-            min_pulls: minimum reverse-pull steps for the puzzle
-
-        Returns:
-            List of (feature_name, (x, y)) tuples for entity placement.
+            List of (feature_name, (x, y)) for entity placement: "spawn",
+            "button", "boulder", "exit", "treasure", and each enemy name.
+            self.solution is the list of pushes (x, y, dx, dy) that solves it.
 
         Raises:
             RuntimeError: no acceptable level in `attempts` tries.
         """
-        if type(level_plan) is set:
-            level_plan = list(random.choice(list(level_plan)))
-        level_plan = [(p,) if type(p) is str else p for p in level_plan]
-
         for _ in range(attempts):
-            feature_coords = self.try_generate(level_plan, min_pulls)
-            if feature_coords is not None:
+            features = self.try_generate(buttons, pushes, chests, enemies)
+            if features is not None:
                 ct.paint_tiles(self.grid)
-                return feature_coords
-        raise RuntimeError(f"no level for plan {level_plan} in {attempts} attempts")
+                return features
+        raise RuntimeError(f"no level with {buttons} buttons and {pushes} pushes "
+                           f"in {attempts} attempts")
 
-    def try_generate(self, level_plan, min_pulls):
+    def try_generate(self, buttons, pushes, chests, enemies):
         """One attempt at generate(). Returns the feature list, or None to roll again."""
-        n_rooms = len(level_plan)
-        layout = plan_layout(self.width, self.height, n_rooms)
+        layout = plan_layout(self.width, self.height)
         if layout is None:
             return None
+        floor = layout.floor()
+        quiet = sorted(floor - layout.doorsteps())
+        if len(quiet) < 1 + chests + buttons:
+            return None
 
-        # Spread the planned rooms over all the rooms there are, first to last.
-        last = len(layout.rects) - 1
-        rooms = [i * last // max(1, n_rooms - 1) for i in range(n_rooms)]
+        # Things that never move: the exit and the chests. They must not cut the map in two.
+        picks = random.sample(quiet, 1 + chests + buttons)
+        exit_cell, chest_cells, button_cells = picks[0], picks[1:1 + chests], picks[1 + chests:]
+        fixed = [exit_cell] + chest_cells
+        board = cos_puzzle.Board(self.width, self.height, floor, fixed)
+        if len(list(board.pockets(0))) != 1:
+            return None
+
+        # The puzzle, backwards from solved. Keep the positions where no boulder
+        # starts on a button, and take one that needs enough pushes.
+        found = cos_puzzle.search_back(board, button_cells, exit_cell, max_depth=pushes + 1,
+                                       beam=BEAM if buttons > 2 else None)
+        button_mask = board.mask(button_cells)
+        wanted = [state for state, (depth, _, _) in found.items()
+                  if pushes <= depth <= pushes + 1 and not state[0] & button_mask]
+        if not wanted:
+            return None
+        start = random.choice(wanted)
+        boulder_cells = board.cells(start[0])
+        pocket = set(board.cells(board.reach(start[1], start[0])))
+        spawn_cells = sorted(pocket - set(button_cells) - layout.doorsteps())
+        if not spawn_cells:
+            return None
+        spawn = random.choice(spawn_cells)
+
+        # Enemies: anywhere free, but not on top of the player.
+        taken = set(fixed) | set(button_cells) | set(boulder_cells) | {spawn}
+        far = [c for c in sorted(floor - taken)
+               if abs(c[0] - spawn[0]) + abs(c[1] - spawn[1]) >= 5]
+        if len(far) < len(enemies):
+            return None
+        enemy_cells = random.sample(far, len(enemies))
+
         self.apply_layout(layout)
-
-        feature_coords = []
-        taken = set()
-        for room, room_plan in zip(rooms, level_plan):
-            for feature in room_plan:
-                if feature == "boulder":
-                    continue
-                cell = self.place_feature(room, taken)
-                if cell is None:
-                    return None
-                taken.add(cell)
-                feature_coords.append((feature, cell))
-
-        for feature, button_pos in feature_coords:
-            if feature != "button":
-                continue
-            boulder_pos = self.generate_boulder_by_pull(
-                button_pos,
-                min_pulls=min_pulls,
-                max_pulls=max(min_pulls * 4, 20),
-                min_distance=min_pulls,
-                obstacles=taken,
-            )
-            if boulder_pos is None:
-                return None
-            feature_coords.append(("boulder", boulder_pos))
-            break
-
-        return feature_coords
+        self.solution = cos_puzzle.solution_from(found, start)
+        self.pushes = found[start][0]
+        return ([("spawn", spawn)] + [("button", c) for c in button_cells]
+                + [("boulder", c) for c in boulder_cells] + [("exit", exit_cell)]
+                + [("treasure", c) for c in chest_cells]
+                + list(zip(enemies, enemy_cells)))

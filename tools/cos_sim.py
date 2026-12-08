@@ -12,10 +12,11 @@ Each turn the bot does the first thing that applies:
   2.           zap if a wand is ready and an enemy is in range; drink potions
   3. looter:   walk to the nearest unopened chest and open it
   4.           if the exit is unlocked, walk to it
-  5.           otherwise follow a push-only Sokoban solution (breadth-first
-               search over player x boulder positions), re-planned whenever
-               the world is not where the plan expected
-  6.           no solution: press Stuck (a new level), as a player would
+  5.           otherwise follow the level's own solution (the generator builds
+               the puzzle backwards, so it has one), searching again whenever
+               something else has moved a boulder
+  6.           no solution: press Stuck (a new level), as a player would.
+               The bot never uses its two pulls.
 
 Environment:
   COS_SIM_RUNS    runs per policy set (default 40)
@@ -46,6 +47,7 @@ PRESSED = mcrfpy.InputState.PRESSED
 import game           # noqa: E402  (the game's own main script: builds the menu)
 import cos_entities as ce  # noqa: E402
 import cos_level as cl     # noqa: E402
+import cos_puzzle           # noqa: E402
 
 game.mainmenu.demo_timer.stop()
 for module in (game, ce, cl):          # the game narrates every bump
@@ -106,60 +108,50 @@ class World:
                     queue.append(nxt)
         return None
 
-    def solve(self):
-        """Push-only solution: moves that put a boulder on every button.
-
-        Returns (moves, pushes), ([], 0) when already solved, (None, reason) if not.
-        """
-        start = (self.player, frozenset(self.boulders))
-        if self.buttons <= self.boulders:
-            return [], 0
-        parent = {start: None}
-        queue = deque([start])
+    def path_to(self, cell):
+        """Moves that walk the player onto `cell` (around boulders, through enemies)."""
+        blocked = self.fixed | self.boulders
+        parent = {self.player: None}
+        queue = deque([self.player])
         while queue:
-            state = queue.popleft()
-            (px, py), boulders = state
-            if self.buttons <= boulders:
-                moves, pushes = [], 0
-                while parent[state] is not None:
-                    state, move, pushed = parent[state]
-                    moves.append(move)
-                    pushes += pushed
-                return moves[::-1], pushes
-            if len(parent) > MAX_STATES:
-                return None, "too big"
+            here = queue.popleft()
+            if here == cell:
+                path = []
+                while parent[here] is not None:
+                    here, move = parent[here]
+                    path.append(move)
+                return path[::-1]
             for dx, dy in MOVES:
-                nxt = (px + dx, py + dy)
-                if nxt not in self.floor or nxt in self.fixed:
-                    continue
-                pushed = nxt in boulders
-                if pushed:
-                    beyond = (nxt[0] + dx, nxt[1] + dy)
-                    if beyond not in self.floor or beyond in self.fixed or beyond in boulders:
-                        continue
-                    new = (nxt, boulders - {nxt} | {beyond})
-                else:
-                    new = (nxt, boulders)
-                if new not in parent:
-                    parent[new] = (state, (dx, dy), pushed)
-                    queue.append(new)
-        return None, "unsolvable"
+                nxt = (here[0] + dx, here[1] + dy)
+                if nxt in self.floor and nxt not in blocked and nxt not in parent:
+                    parent[nxt] = (here, (dx, dy))
+                    queue.append(nxt)
+        return None
+
+    def solve(self):
+        """Pushes (x, y, dx, dy) that cover every button; None if there are none
+        or the search is too big to tell."""
+        board = cos_puzzle.Board(self.w, self.h, self.floor, self.fixed)
+        try:
+            return cos_puzzle.solve(board, self.boulders, self.buttons, self.player,
+                                    next(iter(self.exits)), max_states=MAX_STATES)
+        except cos_puzzle.SearchTooBig:
+            return None
 
 
 class Bot:
     def __init__(self, crypt, stats):
         self.crypt = crypt
         self.stats = stats
-        self.plan = None          # remaining moves of the Sokoban solution
-        self.plan_for = None      # (player, boulders) the next move expects
-        self.first_plan = True
+        self.pushes = None        # remaining pushes of the Sokoban solution
+        self.expect = None        # the boulders that solution starts from
 
     def key(self, key):
         self.crypt.cos_keys(key, PRESSED)
 
     def new_level(self):
-        self.plan = None
-        self.first_plan = True
+        self.pushes = list(self.crypt.level.solution)
+        self.expect = None
 
     def turn(self, depth):
         """Take one action. Returns False when the bot gives up on this level."""
@@ -203,34 +195,45 @@ class Bot:
                 self.key(MOVE_KEYS[path[0]])
                 return True
 
-        here = (world.player, frozenset(world.boulders))
-        if not self.plan or self.plan_for != here:
-            moves, pushes = world.solve()
-            if self.first_plan:
-                self.first_plan = False
-                bucket = self.stats[depth]
-                if moves is None:
-                    bucket[pushes] += 1          # "unsolvable" or "too big"
-                else:
-                    bucket["solved"] += 1
-                    bucket["pushes"] += pushes
-                    bucket["solution_moves"] += len(moves)
-                    bucket["trivial"] += pushes <= 2
-            if not moves:
-                return False   # no push solution, or solved with the exit walled in
-            self.plan = moves
-        move = self.plan.pop(0)
+        # The level came with its solution. It holds until something else moves
+        # a boulder (a cyclops); then search again from where things are.
+        if self.expect is not None and self.expect != world.boulders:
+            self.stats[depth]["disrupted"] += 1
+            self.pushes = world.solve()
+            if self.pushes is None:
+                self.stats[depth]["unsolvable"] += 1
+        if not self.pushes:
+            return False
+        bx, by, dx, dy = self.pushes[0]
+        path = world.path_to((bx - dx, by - dy))
+        if path is None:
+            # Walked somewhere the solution did not expect (looting): re-plan.
+            self.pushes = world.solve()
+            self.expect = set(world.boulders)
+            return bool(self.pushes) or self.turn_wait()
+        move = path[0] if path else (dx, dy)
         self.key(MOVE_KEYS[move])
         after = World(self.crypt)
-        self.plan_for = (after.player, frozenset(after.boulders))
-        if after.player == world.player and after.boulders == world.boulders:
-            self.plan.insert(0, move)      # something was in the way (and got hit): try again
+        if not path and after.boulders != world.boulders:
+            self.pushes.pop(0)
+        self.expect = set(after.boulders) if not path else set(world.boulders)
         return True
+
+    def turn_wait(self):
+        return False
 
 
 def run(seed, stats):
+    crypt_box = []
+    depth = play(seed, stats, crypt_box)
+    SCORES.append(crypt_box[0].total_score())
+    return depth
+
+
+def play(seed, stats, crypt_box):
     random.seed(seed)
     crypt = game.Crypt()
+    crypt_box.append(crypt)
     player = crypt.player
     lost = [0]
     receive = player.receive
@@ -253,14 +256,16 @@ def run(seed, stats):
         bucket["enemies"] += len(world.enemies)
         bucket["chests"] += len(world.chests)
         bucket["rooms"] += len(crypt.level.layout.rects)
+        bucket["pushes"] += crypt.level.pushes
         hp_in, lost_in = player.hp, lost[0]
         enemies = list(world.enemies.values())
         bot.new_level()
         regens = 0
         turns = 0
         while crypt.depth == depth:
-            if player.hp <= 0:
+            if crypt.dead or player.hp <= 0:
                 bucket["died"] += 1
+                bucket["by " + str(crypt.hurt_by)] += 1
                 bucket["turns"] += turns
                 return depth
             if turns >= TURN_LIMIT:
@@ -284,32 +289,38 @@ def run(seed, stats):
     return MAX_DEPTH + 1
 
 
+SCORES = []
+
+
 def report(stats, reached, elapsed):
     print(f"\nCrypt of Sokoban sim: {RUNS} runs, policy {sorted(POLICY)}, "
           f"seeds {SEED}..{SEED + RUNS - 1}, {elapsed:.0f}s")
-    cols = ("depth", "enter", "clear", "died", "t/out", "stuck", "rooms", "enemy", "kills",
-            "chest", "hp in", "hp lost", "dmg", "def", "turns", "solved", "pushes", "trivial",
-            "lost")
+    cols = ("depth", "enter", "clear", "died", "t/out", "stuck", "pushes", "disrupt", "enemy",
+            "kills", "chest", "hp in", "hp lost", "dmg", "def", "turns", "lost")
     print(" ".join(f"{c:>7}" for c in cols))
+    causes = defaultdict(int)
     for depth in sorted(stats):
         b = stats[depth]
         n = b["entered"]
-        solved = b["solved"]
+        done = max(1, b["cleared"])
         row = (depth, n, b["cleared"], b["died"], b["timeout"], b["stuck"],
-               b["rooms"] / n, b["enemies"] / n, b["kills"] / max(1, b["cleared"]),
-               b["chests"] / n, b["hp_in"] / n, b["hp_lost"] / max(1, b["cleared"]),
-               b["damage"] / n, b["defense"] / n, b["turns"] / n,
-               f"{100 * solved / max(1, solved + b['unsolvable'] + b['too big']):.0f}%",
-               b["pushes"] / max(1, solved), f"{100 * b['trivial'] / max(1, solved):.0f}%",
-               b["items_lost"] / max(1, b["cleared"]))
+               b["pushes"] / n, b["disrupted"] / n, b["enemies"] / n, b["kills"] / done,
+               b["chests"] / n, b["hp_in"] / n, b["hp_lost"] / done,
+               b["damage"] / n, b["defense"] / n, b["turns"] / n, b["items_lost"] / done)
         print(" ".join(f"{v:>7.1f}" if isinstance(v, float) else f"{v:>7}" for v in row))
-    print("\nenter/clear/died/t-out: runs; stuck: Stuck presses; rooms..chest, hp, dmg, def,"
-          "\nturns: per-run averages; solved: first-generated levels with a push-only solution;"
-          "\npushes: boulder pushes in it; trivial: solutions of 2 pushes or fewer;"
-          "\nlost: items discarded per cleared level because the hands or bag were full.")
+        for key, value in b.items():
+            if key.startswith("by "):
+                causes[key[3:]] += value
+    print("\nenter/clear/died/t-out: runs; stuck: Stuck presses; pushes: boulder pushes in the"
+          "\nlevel's solution; disrupt: times something else moved a boulder; the rest are"
+          "\nper-run averages; lost: items discarded per cleared level (hands or bag full).")
     finished = sum(d > MAX_DEPTH for d in reached)
-    print(f"\nruns that cleared depth {MAX_DEPTH}: {finished}/{RUNS};"
-          f" median depth reached: {sorted(reached)[len(reached) // 2]}")
+    survive = lambda depth: sum(d > depth for d in reached)
+    print(f"\ncleared depth 5: {survive(5)}/{RUNS}   depth 10: {survive(10)}/{RUNS}"
+          f"   depth {MAX_DEPTH}: {finished}/{RUNS}"
+          f"   median depth reached: {sorted(reached)[len(reached) // 2]}")
+    print("deaths by cause:", dict(causes) or "none")
+    print(f"score: median {sorted(SCORES)[len(SCORES) // 2]}, best {max(SCORES)}")
 
 
 def main():

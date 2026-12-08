@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "..", "src", "scripts"))
 import cos_tiles as ct
 import cos_level as cl
+import cos_puzzle
 
 TILE_COUNT = 660  # kenney_TD_MR_IP.png: 12 columns x 55 rows
 
@@ -119,31 +120,102 @@ def test_solid_rock_is_not_outlined():
 
 
 def test_layouts():
-    for seed in range(300):
+    made = 0
+    for seed in range(100):
         random.seed(seed)
-        n_rooms = 2 + seed % 5
-        lay = cl.plan_layout(20, 20, n_rooms)
+        lay = cl.plan_layout(15, 15)
         if lay is None:
             continue
+        made += 1
         where = f"seed {seed}"
-        assert len(lay.rects) >= n_rooms, where
         assert lay.connected(), where
-        for x in range(20):
-            assert (x, 0) in lay.walls and (x, 19) in lay.walls, where
-            assert (0, x) in lay.walls and (19, x) in lay.walls, where
-        for (x, y) in lay.walls:  # walls are lines: never a 2x2 block
-            assert not {(x + 1, y), (x, y + 1), (x + 1, y + 1)} <= lay.walls, (where, x, y)
+        for x in range(15):
+            assert (x, 0) in lay.walls and (x, 14) in lay.walls, where
+            assert (0, x) in lay.walls and (14, x) in lay.walls, where
+        assert not lay.has_block(lay.walls), (where, "walls are lines: never a 2x2 block")
         for (x, y) in lay.doors:  # a door leads somewhere
             assert (lay.is_floor((x - 1, y)) and lay.is_floor((x + 1, y))) or \
                    (lay.is_floor((x, y - 1)) and lay.is_floor((x, y + 1))), (where, x, y)
         for i, (x, y, w, h) in enumerate(lay.rects):
             assert w - 1 >= cl.MIN_ROOM and h - 1 >= cl.MIN_ROOM, (where, i)
-            assert all(lay.is_floor(c) for c in lay.interior(i)), (where, i)
         # every generated shape has a tile
-        ct.pick_tiles(lay.walls, 20, 20)
-    random.seed(1)
-    assert sum(cl.plan_layout(20, 20, 4) is not None for _ in range(50)) >= 40, \
-        "most rolls should give a usable layout"
+        ct.pick_tiles(lay.walls, 15, 15)
+    assert made >= 80, f"most rolls should give a usable layout, got {made}/100"
+
+
+# -- The puzzle search ------------------------------------------------------
+def board_from(rows):
+    floor = {(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "#"}
+    find = lambda ch: [(x, y) for y, row in enumerate(rows) for x, c in enumerate(row) if c == ch]
+    exit_cell = find("E")[0]
+    board = cos_puzzle.Board(len(rows[0]), len(rows), floor, [exit_cell])
+    return board, find("o"), find("_"), find("@")[0], exit_cell
+
+
+def test_solve_known_puzzles():
+    board, boulders, buttons, player, exit_cell = board_from(["#######",
+                                                              "#@o._E#",
+                                                              "#######"])
+    assert cos_puzzle.solve(board, boulders, buttons, player, exit_cell) is None, \
+        "the boulder would end up between the player and the exit"
+    board, boulders, buttons, player, exit_cell = board_from(["#######",
+                                                              "#@o._.#",
+                                                              "#...E.#",
+                                                              "#######"])
+    assert cos_puzzle.solve(board, boulders, buttons, player, exit_cell) == \
+        [(2, 1, 1, 0), (3, 1, 1, 0)]
+    board, boulders, buttons, player, exit_cell = board_from(["######",
+                                                              "#o..E#",
+                                                              "#.@._#",
+                                                              "######"])
+    assert cos_puzzle.solve(board, boulders, buttons, player, exit_cell) is None, \
+        "a boulder in a corner can never be pushed out"
+
+
+def replay(board, boulders, pushes, player):
+    """Carry out pushes by the rules of the game, checking each one is legal."""
+    boulders = set(boulders)
+    for x, y, dx, dy in pushes:
+        stand, land = (x - dx, y - dy), (x + dx, y + dy)
+        pocket = board.cells(board.reach(board.bit(player), board.mask(boulders)))
+        assert (x, y) in boulders, "there is a boulder to push"
+        assert stand in pocket, "the player can walk to the pushing spot"
+        assert board.bit(land) & board.free and land not in boulders, "the boulder has room"
+        boulders.remove((x, y))
+        boulders.add(land)
+        player = (x, y)
+    return boulders, player
+
+
+def test_search_back_positions_are_solvable():
+    """Every start the generator can pick is solved by the pushes recorded for it."""
+    for seed in range(15):
+        random.seed(seed)
+        lay = cl.plan_layout(15, 15)
+        if lay is None:
+            continue
+        n_buttons = 1 + seed % 3
+        floor = lay.floor()
+        picks = random.sample(sorted(floor - lay.doorsteps()), 1 + n_buttons)
+        exit_cell, buttons = picks[0], picks[1:]
+        board = cos_puzzle.Board(15, 15, floor, [exit_cell])
+        found = cos_puzzle.search_back(board, buttons, exit_cell, max_depth=8,
+                                       beam=40 if n_buttons == 3 else None)
+        states = sorted(found, key=lambda s: found[s][0])[-25:]
+        for state in states:
+            depth = found[state][0]
+            pushes = cos_puzzle.solution_from(found, state)
+            assert len(pushes) == depth
+            start = board.cells(board.reach(state[1], state[0]))[0]
+            boulders, player = replay(board, board.cells(state[0]), pushes, start)
+            assert boulders == set(buttons), (seed, "every button is covered")
+            pocket = board.cells(board.reach(board.bit(player), board.mask(boulders)))
+            ex, ey = exit_cell
+            assert {(ex + 1, ey), (ex - 1, ey), (ex, ey + 1), (ex, ey - 1)} & set(pocket), \
+                (seed, "the player can reach the exit afterwards")
+            if n_buttons == 1:   # without a beam the depth is exact
+                best = cos_puzzle.solve(board, board.cells(state[0]), buttons, start, exit_cell)
+                assert len(best) == depth, (seed, len(best), depth)
 
 
 if __name__ == "__main__":
