@@ -171,20 +171,20 @@ class Crypt:
         for i, hs in enumerate(self.health_bar):
             full_hearts = self.player.hp - (i*2)
             empty_hearts = self.player.max_hp - (i*2)
-            hs.sprite_number = 659
+            hs.sprite_index = 659
             if empty_hearts >= 2:
-                hs.sprite_number = 208
+                hs.sprite_index = 208
             if full_hearts >= 2:
-                hs.sprite_number = 210
+                hs.sprite_index = 210
             elif full_hearts == 1:
-                hs.sprite_number = 209
+                hs.sprite_index = 209
         for i, arm_s in enumerate(self.armor_bar):
             full_hearts = self.player.calc_defense() - (i*2)
-            arm_s.sprite_number = 659
+            arm_s.sprite_index = 659
             if full_hearts >= 2:
-                arm_s.sprite_number = 211
+                arm_s.sprite_index = 211
             elif full_hearts == 1:
-                arm_s.sprite_number = 212
+                arm_s.sprite_index = 212
 
         #items = self.player.equipped[:] + self.player.inventory[:]
         for i in range(5):
@@ -199,13 +199,13 @@ class Crypt:
             elif i == 4:
                 item = self.player.inventory[2] if len(self.player.inventory) > 2 else None
             if item is None:
-                self.inv_sprites[i].sprite_number = 659
-                if i > 1: self.key_captions[i - 2].sprite_number = 659
+                self.inv_sprites[i].sprite_index = 659
+                if i > 1: self.key_captions[i - 2].sprite_index = 659
                 self.inv_captions[i].text = ""
                 continue
-            self.inv_sprites[i].sprite_number = item.sprite
+            self.inv_sprites[i].sprite_index = item.sprite
             if i > 1:
-                self.key_captions[i - 2].sprite_number = 384 + (i - 2)
+                self.key_captions[i - 2].sprite_index = 384 + (i - 2)
             if item.zap_cooldown_remaining:
                 self.inv_captions[i].text = f"[{item.zap_cooldown_remaining}] {item.text})"
             else:
@@ -335,39 +335,39 @@ class Crypt:
             #    self.spawn_test_rat()
 
     def stuck(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         self.create_level(self.depth)
         self.swap_level(self.level, self.spawn_point)
 
     def cos_keys(self, key, state):
         d = None
-        if state == "end": return
-        elif key == "Grave":
+        if state == mcrfpy.InputState.RELEASED: return
+        elif key == mcrfpy.Key.GRAVE:
             if code:  # Only available in native builds, not WASM
                 code.InteractiveConsole(locals=globals()).interact()
             return
-        elif key == "Z":
+        elif key == mcrfpy.Key.Z:
             self.player.do_zap()
             self.enemy_turn()
             return
-        elif key == "W": d = (0, -1)
-        elif key == "A": d = (-1, 0)
-        elif key == "S": d = (0, 1)
-        elif key == "D": d = (1, 0)
-        elif key == "Num1":
+        elif key in (mcrfpy.Key.W, mcrfpy.Key.UP): d = (0, -1)
+        elif key in (mcrfpy.Key.A, mcrfpy.Key.LEFT): d = (-1, 0)
+        elif key in (mcrfpy.Key.S, mcrfpy.Key.DOWN): d = (0, 1)
+        elif key in (mcrfpy.Key.D, mcrfpy.Key.RIGHT): d = (1, 0)
+        elif key == mcrfpy.Key.NUM_1:
             if len(self.player.inventory) > 0:
                 self.player.inventory[0].consume(self.player)
                 self.player.inventory[0] = None
                 self.enemy_turn()
             else:
                 print("No item")
-        elif key == "Num2":
+        elif key == mcrfpy.Key.NUM_2:
             if len(self.player.inventory) > 1:
                 self.player.inventory[1].consume(self.player)
                 self.player.inventory[1] = None
             else:
                 print("No item")
-        elif key == "Num3":
+        elif key == mcrfpy.Key.NUM_3:
             if len(self.player.inventory) > 2:
                 self.player.inventory[2].consume(self.player)
                 self.player.inventory[2] = None
@@ -390,13 +390,13 @@ class Crypt:
         #elif key == "P": ct.format_tiles(self.grid)
         #elif key == "P":
             #self.possibilities = ct.wfc_pass(self.grid, self.possibilities)
-        elif key == "P":
+        elif key == mcrfpy.Key.P:
             self.depth += 1
             print(f"Descending: lv {self.depth}")
-            self.stuck(None, [1,2,3,4])
-        elif key == "Period":
+            self.stuck(None, (0, 0, None, mcrfpy.InputState.PRESSED))
+        elif key == mcrfpy.Key.PERIOD:
             self.enemy_turn()
-        elif key == "X":
+        elif key == mcrfpy.Key.X:
             self.pull_boulder_search()
         else:
             print(key)
@@ -421,9 +421,12 @@ class Crypt:
             for y in range(self.level.height):
                 if self.grid.is_in_fov((x, y)):
                     self.discovered_cells.add((x, y))
+                    # Stepping into view of a room's floor reveals the whole room,
+                    # walls and doors included.
                     room_idx = self.level.room_map[x][y]
-                    if room_idx is not None:
+                    if room_idx is not None and room_idx not in self.discovered_rooms:
                         self.discovered_rooms.add(room_idx)
+                        self.discovered_cells |= self.level.room_cells[room_idx]
 
         # Pass 2: update fog overlay
         for x in range(self.level.width):
@@ -437,13 +440,7 @@ class Crypt:
 
     def cell_in_discovered(self, x, y):
         """Check if a cell has been discovered (room reveal or individually seen)."""
-        if (x, y) in self.discovered_cells:
-            return True
-        if hasattr(self.level, 'room_map'):
-            room_idx = self.level.room_map[x][y]
-            if room_idx is not None and room_idx in self.discovered_rooms:
-                return True
-        return False
+        return (x, y) in self.discovered_cells
 
     def enemy_turn(self):
         self.update_fov()
@@ -543,9 +540,9 @@ class SweetButton:
         self.main_button.x, self.main_button.y = (self.shadow_offset, self.shadow_offset)
 
     def do_click(self, pos, button, action):
-        if action == "start":
+        if action == mcrfpy.InputState.PRESSED:
             self.main_button.x, self.main_button.y = (0, 0)
-        elif action == "end":
+        elif action == mcrfpy.InputState.RELEASED:
             self.main_button.x, self.main_button.y = (self.shadow_offset, self.shadow_offset)
         result = self.click(self, (pos.x, pos.y, button, action))
         if result: # return True from event function to instantly un-pop
@@ -560,12 +557,12 @@ class SweetButton:
         self.caption.text = value
 
     @property
-    def sprite_number(self):
-        return self.icon.sprite_number
+    def sprite_index(self):
+        return self.icon.sprite_index
 
-    @sprite_number.setter
-    def sprite_number(self, value):
-        self.icon.sprite_number = value
+    @sprite_index.setter
+    def sprite_index(self, value):
+        self.icon.sprite_index = value
 
 class MainMenu:
     def __init__(self):
@@ -710,13 +707,13 @@ class MainMenu:
 
     def play(self, sweet_btn, args):
         #if args[3] == "start": return # DRAMATIC on release action!
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         self.demo_timer.stop()  # Clean up the demo timer
         self.crypt = Crypt()
         self.crypt.start()
 
     def scale(self, sweet_btn, args, window_scale=None):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         if not window_scale:
             self.scaled = not self.scaled
             window_scale = 1.3
@@ -732,30 +729,30 @@ class MainMenu:
             sweet_btn.text = "Scale up\nto 1080p"
 
     def music_toggle(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         resources.music_enabled = not resources.music_enabled
         print(f"music: {resources.music_enabled}")
         if resources.music_enabled:
             resources.set_music_volume(resources.music_volume)
             sweet_btn.text = "Music is ON"
-            sweet_btn.sprite_number = 12
+            sweet_btn.sprite_index = 12
         else:
             self.toast_say("Use your volume keys or\nlook in Settings for a volume meter.")
             resources.set_music_volume(0)
             sweet_btn.text = "Music is OFF"
-            sweet_btn.sprite_number = 17
+            sweet_btn.sprite_index = 17
 
     def sfx_toggle(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         resources.sfx_enabled = not resources.sfx_enabled
         if resources.sfx_enabled:
             resources.set_sfx_volume(resources.sfx_volume)
             sweet_btn.text = "SFX are ON"
-            sweet_btn.sprite_number = 0
+            sweet_btn.sprite_index = 0
         else:
             self.toast_say("Use your volume keys or\nlook in Settings for a volume meter.")
             resources.set_sfx_volume(0)
             sweet_btn.text = "SFX are OFF"
-            sweet_btn.sprite_number = 17
+            sweet_btn.sprite_index = 17
 
 mainmenu = MainMenu()

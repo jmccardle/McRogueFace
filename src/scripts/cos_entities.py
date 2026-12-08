@@ -31,12 +31,12 @@ class COSEntity():  #mcrfpy.Entity): # Fake mcrfpy.Entity integration; engine bu
         self._entity.draw_pos = value
 
     @property
-    def sprite_number(self):
-        return self._entity.sprite_number
+    def sprite_index(self):
+        return self._entity.sprite_index
 
-    @sprite_number.setter
-    def sprite_number(self, value):
-        self._entity.sprite_number = value
+    @sprite_index.setter
+    def sprite_index(self, value):
+        self._entity.sprite_index = value
 
     def __repr__(self):
         return f"<{self.__class__.__name__} ({self.draw_pos})>"
@@ -356,11 +356,11 @@ class ExitEntity(COSEntity):
         #cos_entities.append(self.my_button)
 
     def unlock(self):
-        self.sprite_number = 21
+        self.sprite_index = 21
         self.unlocked = True
 
     def lock(self):
-        self.sprite_number = 45
+        self.sprite_index = 45
         self.unlocked = False
 
     def bump(self, other, dx, dy, test=False):
@@ -405,7 +405,7 @@ class EnemyEntity(COSEntity):
             self.hp -= d
             self.hp = max(self.hp, 0)
             if self.hp == 0:
-                self._entity.sprite_number = self.base_sprite + 246
+                self._entity.sprite_index = self.base_sprite + 246
                 self.draw_order = 1
             print(f"Player hit for {d}. HP = {self.hp}")
             #self.hp = 0
@@ -416,7 +416,7 @@ class EnemyEntity(COSEntity):
                 return False
             if self.hp > 0:
                 print("Ouch, my entire body!!")
-            self._entity.sprite_number = self.base_sprite + 246
+            self._entity.sprite_index = self.base_sprite + 246
             self.hp = 0
             old_pos = int(self.draw_pos.x), int(self.draw_pos.y)
             if not test:
@@ -572,7 +572,7 @@ class EnemyEntity(COSEntity):
         self.hp -= d
         self.hp = max(self.hp, 0)
         if self.hp == 0:
-            self._entity.sprite_number = self.base_sprite + 246
+            self._entity.sprite_index = self.base_sprite + 246
             self.draw_order = 1
         print(f"Player zapped for {d}. HP = {self.hp}")
 
@@ -629,7 +629,7 @@ class TreasureEntity(COSEntity):
             print("It's already open.")
             return True
         print("Take me, I'm yours!")
-        self._entity.sprite_number = 91
+        self._entity.sprite_index = 91
         self.popped = True
         #print(self.treasure_table)
         other.receive(self.generate())
