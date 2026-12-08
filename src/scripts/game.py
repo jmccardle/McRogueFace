@@ -65,6 +65,7 @@ resources = Resources()
 # -- Balance --------------------------------------------------------------
 MAP_SIZE = 15
 PULLS_PER_LEVEL = 2
+HEAL_PER_LEVEL = 2       # hit points regained on the way down the stairs
 POINTS = {"kill": 10, "chest": 5, "level": 20, "pull": 5, "stuck": -20}
 STEPS_PER_POINT = 10     # every this many turns costs a point
 
@@ -78,7 +79,7 @@ def plan_for_depth(depth, luck=0):
     pushes = {1: min(3 + depth, 8), 2: min(4 + depth, 14), 3: min(6 + depth, 20)}[buttons]
     names = [n for n, (first, _) in ENEMY_TABLE.items() if depth >= first]
     weights = [ENEMY_TABLE[n][1] for n in names]
-    count = min(depth // 2 + (depth >= 2), 7)
+    count = min(1 + depth // 3, 6) if depth >= 2 else 0
     enemies = random.choices(names, weights=weights, k=count) if names else []
     # A chest on level 2 (the first gear), then about one level in three; luck helps.
     chests = 1 if depth == 2 or random.random() < 0.3 + 0.05 * luck else 0
@@ -252,6 +253,7 @@ class Crypt:
         self.score["levels"] += 1
         self.score["pulls"] += self.pulls
         self.depth += 1
+        self.player.hp = min(self.player.hp + HEAL_PER_LEVEL, self.player.max_hp)
         self.create_level(self.depth)
         self.swap_level(self.level, self.spawn_point)
 
