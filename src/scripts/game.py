@@ -62,6 +62,29 @@ class Resources:
 
 resources = Resources()
 
+# -- Balance --------------------------------------------------------------
+MAP_SIZE = 15
+PULLS_PER_LEVEL = 2
+HEAL_PER_LEVEL = 2       # hit points regained on the way down the stairs
+POINTS = {"kill": 10, "chest": 5, "level": 20, "pull": 5, "stuck": -20}
+STEPS_PER_POINT = 10     # every this many turns costs a point
+
+# enemy: (first depth it appears, weight)
+ENEMY_TABLE = {"rat": (2, 6), "grey rat": (4, 4), "spider": (6, 4), "cyclops": (8, 2)}
+
+
+def plan_for_depth(depth, luck=0):
+    """What a level of the dungeon contains: arguments for Level.generate()."""
+    buttons = 1 if depth < 5 else 2 if depth < 10 else 3
+    pushes = {1: min(3 + depth, 8), 2: min(4 + depth, 14), 3: min(6 + depth, 20)}[buttons]
+    names = [n for n, (first, _) in ENEMY_TABLE.items() if depth >= first]
+    weights = [ENEMY_TABLE[n][1] for n in names]
+    count = min(1 + depth // 3, 6) if depth >= 2 else 0
+    enemies = random.choices(names, weights=weights, k=count) if names else []
+    # A chest on level 2 (the first gear), then about one level in three; luck helps.
+    chests = 1 if depth == 2 or random.random() < 0.3 + 0.05 * luck else 0
+    return dict(buttons=buttons, pushes=pushes, chests=chests, enemies=tuple(enemies))
+
 class Crypt:
     def __init__(self):
         self.scene = mcrfpy.Scene("play")
@@ -75,21 +98,6 @@ class Crypt:
         self.entities = []
         self.depth=1
         self.stuck_btn = SweetButton(self.ui, (810, 700), "Stuck", icon=19, box_width=150, box_height = 60, click=self.stuck)
-
-        self.level_plan = {
-                # Boulder auto-generated via reverse-pull from button
-                1: [("spawn", "button"), ("exit",)],
-                2: [("spawn", "button", "rat"), ("treasure",), ("treasure", "rat"), ("treasure", "exit")],
-                3: [("spawn", "button"), ("rat",), ("exit",)],
-                4: [("spawn", "button", "rat"), ("treasure",), ("rat", "exit")],
-                5: [("spawn", "button", "rat"), ("rat",), ("treasure", "exit")],
-                6: {(("spawn", "button"), ("treasure", "exit")),
-                    (("spawn",), ("button", "treasure", "exit"))},
-                7: {(("spawn", "button"), ("treasure", "exit")),
-                    (("spawn",), ("button", "treasure", "exit"))},
-                8: {(("spawn", "button"), ("treasure",), ("treasure", "exit")),
-                    (("spawn",), ("treasure",), ("button", "treasure", "exit"))}
-                }
 
         # empty void for the player to initialize into
         self.headsup = mcrfpy.Frame(pos=(10, 684), size=(320, 64), fill_color=(0, 0, 0, 0))
@@ -134,6 +142,11 @@ class Crypt:
         self.discovered_rooms = set()
         self.discovered_cells = set()
         self.fog_layer = None
+        self.pulls = PULLS_PER_LEVEL
+        self.dead = False
+        self.hurt_by = None
+        self.score = {"kills": 0, "squished": 0, "chests": 0, "levels": 0,
+                      "pulls": 0, "stuck": 0, "steps": 0}
 
         # level creation moves player to the game level at the generated spawn point
         self.create_level(self.depth)
@@ -167,24 +180,25 @@ class Crypt:
     #    self.enemies.append(ce.EnemyEntity(x, y, game=self))
 
     def gui_update(self):
+        self.level_caption.text = f"Level: {self.depth}\nPulls: {self.pulls}"
         self.stat_captions.text = f"HP:{self.player.hp}\nDef:{self.player.calc_defense()}(+{self.player.calc_defense() - self.player.base_defense})"
         for i, hs in enumerate(self.health_bar):
             full_hearts = self.player.hp - (i*2)
             empty_hearts = self.player.max_hp - (i*2)
-            hs.sprite_number = 659
+            hs.sprite_index = 659
             if empty_hearts >= 2:
-                hs.sprite_number = 208
+                hs.sprite_index = 208
             if full_hearts >= 2:
-                hs.sprite_number = 210
+                hs.sprite_index = 210
             elif full_hearts == 1:
-                hs.sprite_number = 209
+                hs.sprite_index = 209
         for i, arm_s in enumerate(self.armor_bar):
             full_hearts = self.player.calc_defense() - (i*2)
-            arm_s.sprite_number = 659
+            arm_s.sprite_index = 659
             if full_hearts >= 2:
-                arm_s.sprite_number = 211
+                arm_s.sprite_index = 211
             elif full_hearts == 1:
-                arm_s.sprite_number = 212
+                arm_s.sprite_index = 212
 
         #items = self.player.equipped[:] + self.player.inventory[:]
         for i in range(5):
@@ -199,50 +213,78 @@ class Crypt:
             elif i == 4:
                 item = self.player.inventory[2] if len(self.player.inventory) > 2 else None
             if item is None:
-                self.inv_sprites[i].sprite_number = 659
-                if i > 1: self.key_captions[i - 2].sprite_number = 659
+                self.inv_sprites[i].sprite_index = 659
+                if i > 1: self.key_captions[i - 2].sprite_index = 659
                 self.inv_captions[i].text = ""
                 continue
-            self.inv_sprites[i].sprite_number = item.sprite
+            self.inv_sprites[i].sprite_index = item.sprite
             if i > 1:
-                self.key_captions[i - 2].sprite_number = 384 + (i - 2)
+                self.key_captions[i - 2].sprite_index = 384 + (i - 2)
             if item.zap_cooldown_remaining:
                 self.inv_captions[i].text = f"[{item.zap_cooldown_remaining}] {item.text})"
             else:
                 self.inv_captions[i].text = item.text
             self.inv_captions[i].fill_color = item.text_color
 
-    def lv_planner(self, target_level):
-        """Plan room sequence in levels > 9"""
-        monsters = (target_level - 6) // 2
-        target_rooms = min(int(target_level // 2), 6)
-        target_treasure = min(int(target_level // 3), target_rooms)
-        rooms = []
-        for i in range(target_rooms):
-            rooms.append([])
-        # Boulder auto-generated via reverse-pull from button
-        for o in ("spawn", "button", "exit"):
-            r = random.randint(0, target_rooms-1)
-            rooms[r].append(o)
-        monster_table = {
-            "rat": int(monsters * 0.8) + 2,
-            "big rat": max(int(monsters * 0.2) - 2, 0),
-            "cyclops": max(int(monsters * 0.1) - 3, 0)
-            }
-        monster_table = {k: v for k, v in monster_table.items() if v > 0}
-        monster_names = list(monster_table.keys())
-        monster_weights = [monster_table[k] for k in monster_names]
-        for m in range(monsters):
-            r = random.randint(0, target_rooms - 1)
-            rooms[r].append(random.choices(monster_names, weights = monster_weights)[0])
+    def points(self):
+        """The score so far, as [(label, count, points)]. Squishes count as kills."""
+        sc = self.score
+        return [("Enemies slain", sc["kills"], sc["kills"] * POINTS["kill"]),
+                ("  of which squished", sc["squished"], 0),
+                ("Chests opened", sc["chests"], sc["chests"] * POINTS["chest"]),
+                ("Levels cleared", sc["levels"], sc["levels"] * POINTS["level"]),
+                ("Pulls unspent", sc["pulls"], sc["pulls"] * POINTS["pull"]),
+                ("Stuck", sc["stuck"], sc["stuck"] * POINTS["stuck"]),
+                ("Steps", sc["steps"], -(sc["steps"] // STEPS_PER_POINT))]
 
-        # Treasures: at most one per room
-        available_rooms = list(range(target_rooms))
-        random.shuffle(available_rooms)
-        for t in range(target_treasure):
-            rooms[available_rooms[t]].append("treasure")
+    def total_score(self):
+        return sum(p for _, _, p in self.points())
 
-        return rooms
+    def on_kill(self, enemy, squished):
+        self.score["kills"] += 1
+        self.score["squished"] += squished
+
+    def refresh_exits(self):
+        for e in self.entities:
+            if type(e) == ce.ExitEntity:
+                e.refresh()
+
+    def descend(self):
+        self.score["levels"] += 1
+        self.score["pulls"] += self.pulls
+        self.depth += 1
+        self.player.hp = min(self.player.hp + HEAL_PER_LEVEL, self.player.max_hp)
+        self.create_level(self.depth)
+        self.swap_level(self.level, self.spawn_point)
+
+    def game_over(self):
+        """The player is dead: show the tally. Any key or click returns to the menu."""
+        self.dead = True
+        cause = {"boulder": "Squished by a boulder"}.get(self.hurt_by, f"Killed by a {self.hurt_by}")
+        scene = mcrfpy.Scene("gameover")
+        lines = [f"{label:<20}{count:>5}{pts:>+7}" if pts or not label.startswith(" ")
+                 else f"{label:<20}{count:>5}" for label, count, pts in self.points()]
+        text = "\n".join([f"{cause} on level {self.depth}", ""] + lines
+                         + ["", f"{'Score':<20}{'':>5}{self.total_score():>7}",
+                            "", "Press any key"])
+        title = mcrfpy.Caption(text="You Died", pos=(330, 90), font=font, fill_color=(255, 64, 64))
+        title.font_size = 64
+        title.outline = 3
+        title.outline_color = (0, 0, 0)
+        tally = mcrfpy.Caption(text=text, pos=(250, 230), font=font, fill_color=(255, 255, 255))
+        tally.font_size = 24
+        backdrop = mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=(16, 16, 24))
+        backdrop.on_click = lambda pos, button, action: self.to_menu(action)
+        for c in (backdrop, title, tally):
+            scene.children.append(c)
+        scene.on_key = lambda key, state: self.to_menu(state)
+        scene.activate()
+
+    def to_menu(self, state):
+        if state != mcrfpy.InputState.PRESSED:
+            return
+        mainmenu.scene.activate()
+        mainmenu.demo_timer.restart()
 
     def treasure_planner(self, treasure_level):
         """Plan treasure contents at all levels"""
@@ -283,94 +325,78 @@ class Crypt:
         for e in self.entities:
             self.grid.entities.append(e._entity)
 
-    def create_level(self, depth, _luck = 0):
-        #if depth < 3:
-        #    features = None
-        self.level = cl.Level(20, 20)
+    def create_level(self, depth):
+        self.level = cl.Level(MAP_SIZE, MAP_SIZE)
         self.grid = self.level.grid
-        if depth in self.level_plan:
-            plan = self.level_plan[depth]
-        else:
-            plan = self.lv_planner(depth)
-        min_pulls = min(max(2, depth), 8)
-        coords = self.level.generate(plan, min_pulls=min_pulls)
+        luck = self.player.luck if self.player else 0
+        coords = self.level.generate(**plan_for_depth(depth, luck))
         self.entities = []
-        if self.player:
-            luck = self.player.luck
-        else:
-            luck = 0
-        buttons = []
-        for k, v in sorted(coords, key=lambda i: i[0]): # "button" before "exit"; "button", "button", "door", "exit" -> alphabetical is correct sequence
+        self.pulls = PULLS_PER_LEVEL
+        buttons = [v for k, v in coords if k == "button"]
+        for k, v in coords:
             if k == "spawn":
                 if self.player:
                     self.add_entity(self.player)
-                    #self.player.draw_pos = v
                     self.spawn_point = v
             elif k == "boulder":
                 ce.BoulderEntity(v[0], v[1], game=self)
             elif k == "treasure":
                 ce.TreasureEntity(v[0], v[1], treasure_table = self.treasure_planner(depth + luck), game=self)
-            elif k == "button":
-                buttons.append(v)
             elif k == "exit":
-                btn = buttons.pop(0)
-                ce.ExitEntity(v[0], v[1], btn[0], btn[1], game=self)
-            elif k == "rat":
-                ce.EnemyEntity(*v, game=self)
-            elif k == "big rat":
-                ce.EnemyEntity(*v, game=self, base_damage=2, hp=4, sprite=130)
-            elif k == "cyclops":
-                ce.EnemyEntity(*v, game=self, base_damage=3, hp=8, sprite=109,
-                               base_defense=2, can_push=True)
+                ce.ExitEntity(v[0], v[1], buttons, game=self)
+            elif k in ce.ENEMIES:
+                ce.EnemyEntity(v[0], v[1], k, game=self)
 
         # Create fog layer for FOV
         self.fog_layer = mcrfpy.ColorLayer(name="fog", z_index=10)
         self.grid.add_layer(self.fog_layer)
         self.fog_layer.fill(mcrfpy.Color(0, 0, 0, 220))
         self.discovered_rooms = set()
-        self.discovered_cells = set()
-
-        #if self.depth > 2:
-            #for i in range(10):
-            #    self.spawn_test_rat()
+        # The outer wall is always known: it is the edge of the world.
+        last = MAP_SIZE - 1
+        self.discovered_cells = {(x, y) for x in range(MAP_SIZE) for y in range(MAP_SIZE)
+                                 if x in (0, last) or y in (0, last)}
 
     def stuck(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
+        self.score["stuck"] += 1
         self.create_level(self.depth)
         self.swap_level(self.level, self.spawn_point)
 
     def cos_keys(self, key, state):
         d = None
-        if state == "end": return
-        elif key == "Grave":
+        if state == mcrfpy.InputState.RELEASED or self.dead: return
+        elif key == mcrfpy.Key.GRAVE:
             if code:  # Only available in native builds, not WASM
                 code.InteractiveConsole(locals=globals()).interact()
             return
-        elif key == "Z":
+        elif key == mcrfpy.Key.Z:
             self.player.do_zap()
             self.enemy_turn()
             return
-        elif key == "W": d = (0, -1)
-        elif key == "A": d = (-1, 0)
-        elif key == "S": d = (0, 1)
-        elif key == "D": d = (1, 0)
-        elif key == "Num1":
-            if len(self.player.inventory) > 0:
+        elif key in (mcrfpy.Key.W, mcrfpy.Key.UP): d = (0, -1)
+        elif key in (mcrfpy.Key.A, mcrfpy.Key.LEFT): d = (-1, 0)
+        elif key in (mcrfpy.Key.S, mcrfpy.Key.DOWN): d = (0, 1)
+        elif key in (mcrfpy.Key.D, mcrfpy.Key.RIGHT): d = (1, 0)
+        elif key == mcrfpy.Key.NUM_1:
+            if len(self.player.inventory) > 0 and self.player.inventory[0] is not None:
                 self.player.inventory[0].consume(self.player)
                 self.player.inventory[0] = None
                 self.enemy_turn()
             else:
                 print("No item")
-        elif key == "Num2":
-            if len(self.player.inventory) > 1:
+        elif key == mcrfpy.Key.NUM_2:
+            if len(self.player.inventory) > 1 and self.player.inventory[1] is not None:
                 self.player.inventory[1].consume(self.player)
                 self.player.inventory[1] = None
+                self.enemy_turn()
             else:
                 print("No item")
-        elif key == "Num3":
-            if len(self.player.inventory) > 2:
+        elif key == mcrfpy.Key.NUM_3:
+            if len(self.player.inventory) > 2 and self.player.inventory[2] is not None:
                 self.player.inventory[2].consume(self.player)
                 self.player.inventory[2] = None
+                self.enemy_turn()
             else:
                 print("No item")
 
@@ -390,13 +416,14 @@ class Crypt:
         #elif key == "P": ct.format_tiles(self.grid)
         #elif key == "P":
             #self.possibilities = ct.wfc_pass(self.grid, self.possibilities)
-        elif key == "P":
+        elif key == mcrfpy.Key.P:
+            # Debug: skip to the next level.
             self.depth += 1
-            print(f"Descending: lv {self.depth}")
-            self.stuck(None, [1,2,3,4])
-        elif key == "Period":
+            self.create_level(self.depth)
+            self.swap_level(self.level, self.spawn_point)
+        elif key == mcrfpy.Key.PERIOD:
             self.enemy_turn()
-        elif key == "X":
+        elif key == mcrfpy.Key.X:
             self.pull_boulder_search()
         else:
             print(key)
@@ -421,9 +448,18 @@ class Crypt:
             for y in range(self.level.height):
                 if self.grid.is_in_fov((x, y)):
                     self.discovered_cells.add((x, y))
+                    # Stepping into view of a room's floor reveals the whole room,
+                    # walls and doors included.
                     room_idx = self.level.room_map[x][y]
-                    if room_idx is not None:
+                    if room_idx is not None and room_idx not in self.discovered_rooms:
                         self.discovered_rooms.add(room_idx)
+                        self.discovered_cells |= self.level.room_cells[room_idx]
+
+        # Living enemies are only drawn while in sight. Boulders, chests, doors
+        # and corpses stay drawn once the fog over them lifts.
+        for e in self.entities:
+            if type(e) == ce.EnemyEntity and e.hp > 0:
+                e._entity.visible = self.grid.is_in_fov(ce.cell(e))
 
         # Pass 2: update fog overlay
         for x in range(self.level.width):
@@ -437,48 +473,43 @@ class Crypt:
 
     def cell_in_discovered(self, x, y):
         """Check if a cell has been discovered (room reveal or individually seen)."""
-        if (x, y) in self.discovered_cells:
-            return True
-        if hasattr(self.level, 'room_map'):
-            room_idx = self.level.room_map[x][y]
-            if room_idx is not None and room_idx in self.discovered_rooms:
-                return True
-        return False
+        return (x, y) in self.discovered_cells
 
     def enemy_turn(self):
         self.update_fov()
         self.entities.sort(key = lambda e: e.draw_order, reverse=False)
+        self.score["steps"] += 1
         for e in self.entities:
             e.act()
         # end of enemy turn = player turn
         for i in self.player.equipped:
             i.tick()
+        self.refresh_exits()
+        self.update_fov()
         self.gui_update()
+        if self.player.hp <= 0 and not self.dead:
+            self.game_over()
 
 
 
     def pull_boulder_search(self):
-        for dx, dy in ( (0, -1), (-1, 0), (1, 0), (0, 1) ):
+        """Pull an adjacent boulder one step, walking backwards. A few per level:
+        the generator never needs them, they are for when a cyclops ruins the puzzle."""
+        if self.pulls <= 0:
+            return
+        px, py = ce.cell(self.player)
+        for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)):
             for e in self.entities:
-                if e.draw_pos.x != self.player.draw_pos.x + dx or e.draw_pos.y != self.player.draw_pos.y + dy: continue
-                if type(e) == ce.BoulderEntity:
-                    self.pull_boulder_move((dx, dy), e)
-                    return self.enemy_turn()
-        else:
-            print("No boulder found to pull.")
-
-    def pull_boulder_move(self, p, target_boulder):
-        print(p, target_boulder)
-        self.entities.sort(key = lambda e: e.draw_order, reverse=False)
-        if self.player.try_move(-p[0], -p[1], test=True):
-            old_pos = self.player.draw_pos
-            self.player.try_move(-p[0], -p[1])
-            target_boulder.do_move(old_pos.x, old_pos.y)
+                if type(e) == ce.BoulderEntity and ce.cell(e) == (px + dx, py + dy):
+                    if self.player.try_move(-dx, -dy, test=True) and self.player.try_move(-dx, -dy):
+                        e.do_move(px, py)
+                        self.pulls -= 1
+                        return self.enemy_turn()
 
     def swap_level(self, new_level, spawn_point):
         self.level = new_level
         self.grid = self.level.grid
-        self.grid.zoom = 2.0
+        self.grid.zoom = 2.75
         # Center the camera on the middle of the grid (pixel coordinates: cells * tile_size / 2)
         gw, gh = int(self.grid.grid_size.x), int(self.grid.grid_size.y)
         self.grid.center = (gw * 16 / 2, gh * 16 / 2)
@@ -498,7 +529,6 @@ class Crypt:
         self.ui.append(self.stuck_btn.base_frame)
         self.ui.append(self.headsup)
 
-        self.level_caption.text = f"Level: {self.depth}"
         self.ui.append(self.sidebar)
         self.gui_update()
         self.update_fov()
@@ -543,9 +573,9 @@ class SweetButton:
         self.main_button.x, self.main_button.y = (self.shadow_offset, self.shadow_offset)
 
     def do_click(self, pos, button, action):
-        if action == "start":
+        if action == mcrfpy.InputState.PRESSED:
             self.main_button.x, self.main_button.y = (0, 0)
-        elif action == "end":
+        elif action == mcrfpy.InputState.RELEASED:
             self.main_button.x, self.main_button.y = (self.shadow_offset, self.shadow_offset)
         result = self.click(self, (pos.x, pos.y, button, action))
         if result: # return True from event function to instantly un-pop
@@ -560,12 +590,12 @@ class SweetButton:
         self.caption.text = value
 
     @property
-    def sprite_number(self):
-        return self.icon.sprite_number
+    def sprite_index(self):
+        return self.icon.sprite_index
 
-    @sprite_number.setter
-    def sprite_number(self, value):
-        self.icon.sprite_number = value
+    @sprite_index.setter
+    def sprite_index(self, value):
+        self.icon.sprite_index = value
 
 class MainMenu:
     def __init__(self):
@@ -576,54 +606,36 @@ class MainMenu:
 
         components = []
         # demo grid
-        self.demo = cl.Level(20, 20)
+        self.demo = cl.Level(MAP_SIZE, MAP_SIZE)
         self.grid = self.demo.grid
-        self.grid.zoom = 1.75
+        self.grid.zoom = 2.3
         # Center the camera on the middle of the grid (pixel coordinates: cells * tile_size / 2)
-        gw, gh = int(self.grid.grid_size.x), int(self.grid.grid_size.y)
-        self.grid.center = (gw * 16 / 2, gh * 16 / 2)
-        coords = self.demo.generate(
-                [("rat", "cyclops"), ("spawn",), ("rat", "big rat"), ("button", "exit")]
-                )
+        self.grid.center = (MAP_SIZE * 16 / 2, MAP_SIZE * 16 / 2)
+        coords = self.demo.generate(buttons=1, pushes=4,
+                                    enemies=("rat", "grey rat", "spider", "cyclops"))
         self.entities = []
         self.add_entity = lambda e: self.entities.append(e)
-        #self.create_level = lambda *args: None
-        buttons = []
-        #self.depth = 20
-        for k, v in sorted(coords, key=lambda i: i[0]): # "button" before "exit"; "button", "button", "door", "exit" -> alphabetical is correct sequence
+        self.refresh_exits = lambda: None
+        self.on_kill = lambda enemy, squished: None
+        self.hurt_by = None
+        self.score = {"chests": 0}
+        buttons = [v for k, v in coords if k == "button"]
+        for k, v in coords:
             if k == "spawn":
                 self.player = ce.PlayerEntity(game=self)
                 self.player.draw_pos = v
-                #if self.player:
-                #    self.add_entity(self.player)
-                #    #self.player.draw_pos = v
-                #    self.spawn_point = v
             elif k == "boulder":
                 ce.BoulderEntity(v[0], v[1], game=self)
-            elif k == "treasure":
-                ce.TreasureEntity(v[0], v[1], treasure_table = {}, game=self)
-            elif k == "button":
-                buttons.append(v)
             elif k == "exit":
-                btn = buttons.pop(0)
-                ce.ExitEntity(v[0], v[1], btn[0], btn[1], game=self)
-            elif k == "rat":
-                ce.EnemyEntity(*v, game=self)
-            elif k == "big rat":
-                ce.EnemyEntity(*v, game=self, base_damage=2, hp=4, sprite=124)
-            elif k == "cyclops":
-                ce.EnemyEntity(*v, game=self, base_damage=3, hp=8, sprite=109, base_defense=2, can_push=True, move_cooldown=0)
-        #self.demo = cl.Level(20, 20)
-        #self.create_level(self.depth)
+                ce.ExitEntity(v[0], v[1], buttons, game=self)
+            elif k in ce.ENEMIES:
+                ce.EnemyEntity(v[0], v[1], k, game=self)
         for e in self.entities:
             self.grid.entities.append(e._entity)
         def just_wiggle(timer, runtime):
-            try:
-                self.player.try_move(*random.choice(((1, 0),(-1, 0),(0, 1),(0, -1))))
-                for e in self.entities:
-                    e.act()
-            except:
-                pass
+            self.player.try_move(*random.choice(((1, 0),(-1, 0),(0, 1),(0, -1))))
+            for e in self.entities:
+                e.act()
         self.demo_timer = mcrfpy.Timer("demo_motion", just_wiggle, 100)
         components.append(
                 self.demo.grid
@@ -710,13 +722,13 @@ class MainMenu:
 
     def play(self, sweet_btn, args):
         #if args[3] == "start": return # DRAMATIC on release action!
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         self.demo_timer.stop()  # Clean up the demo timer
         self.crypt = Crypt()
         self.crypt.start()
 
     def scale(self, sweet_btn, args, window_scale=None):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         if not window_scale:
             self.scaled = not self.scaled
             window_scale = 1.3
@@ -732,30 +744,30 @@ class MainMenu:
             sweet_btn.text = "Scale up\nto 1080p"
 
     def music_toggle(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         resources.music_enabled = not resources.music_enabled
         print(f"music: {resources.music_enabled}")
         if resources.music_enabled:
             resources.set_music_volume(resources.music_volume)
             sweet_btn.text = "Music is ON"
-            sweet_btn.sprite_number = 12
+            sweet_btn.sprite_index = 12
         else:
             self.toast_say("Use your volume keys or\nlook in Settings for a volume meter.")
             resources.set_music_volume(0)
             sweet_btn.text = "Music is OFF"
-            sweet_btn.sprite_number = 17
+            sweet_btn.sprite_index = 17
 
     def sfx_toggle(self, sweet_btn, args):
-        if args[3] == "end": return
+        if args[3] == mcrfpy.InputState.RELEASED: return
         resources.sfx_enabled = not resources.sfx_enabled
         if resources.sfx_enabled:
             resources.set_sfx_volume(resources.sfx_volume)
             sweet_btn.text = "SFX are ON"
-            sweet_btn.sprite_number = 0
+            sweet_btn.sprite_index = 0
         else:
             self.toast_say("Use your volume keys or\nlook in Settings for a volume meter.")
             resources.set_sfx_volume(0)
             sweet_btn.text = "SFX are OFF"
-            sweet_btn.sprite_number = 17
+            sweet_btn.sprite_index = 17
 
 mainmenu = MainMenu()
