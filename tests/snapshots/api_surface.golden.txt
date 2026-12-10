@@ -28,7 +28,7 @@ const window: Window
 === MODULE DYNAMIC ATTRIBUTES (11) ===
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
 attr current_scene (rw) :: The active scene (Scene). Assign a Scene object, or a scene name as a string, to switch scenes.
-attr default_font (rw) :: Font used by Caption when none is given (Font). Loaded from assets/JetbrainsMono.ttf on first use; assign a Font to replace it.
+attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
 attr default_fov (rw) :: FOV algorithm (FOV) a new Grid or GridData starts with. Built-in default FOV.BASIC. A grid copies it at construction, so changing it does not affect existing grids; set grid.fov to change one.
 attr default_text_baseline (rw) :: TextBaseline a Caption gets when created without baseline= (TextBaseline). Built-in default TOP. A Caption copies it at construction, so changing it does not move existing captions. Set TextBaseline.EM_TOP for the pre-0.3.3 placement.
 attr default_texture (rw) :: Texture used by Sprite, Entity and Grid when none is given (Texture). Loaded from assets/kenney_tinydungeon.png on first use; assign a Texture to replace it.
@@ -38,8 +38,9 @@ attr save_dir (ro) :: Directory used for persistent save data (str, read-only). 
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
 
-=== SUBMODULES (1) ===
+=== SUBMODULES (2) ===
 submodule automation
+submodule clipboard
 
 === ENUMS (FROZEN) (13) ===
 [Alignment]
@@ -588,6 +589,7 @@ submodule automation
   prop align: Any (rw)
   prop bounds: tuple (ro)
   prop camera_rotation: float (rw)
+  prop cell_size: Vector | None (rw)
   prop center: Vector (rw)
   prop center_x: float (rw)
   prop center_y: float (rw)
@@ -615,6 +617,7 @@ submodule automation
   prop perspective: Entity | None (rw)
   prop perspective_enabled: bool (rw)
   prop pos: Vector (rw)
+  prop render_cell_size: Vector (ro)
   prop rotate_with_camera: bool (rw)
   prop rotation: Any (rw)
   prop shader: Any (rw)
@@ -622,6 +625,8 @@ submodule automation
   prop texture: Texture | None (rw)
   prop uniforms: Any (ro)
   prop vert_margin: float (rw)
+  prop view_cell_size: Vector | None (rw)
+  prop view_texture: Texture | None (rw)
   prop visible: bool (rw)
   prop w: float (rw)
   prop x: float (rw)
@@ -664,6 +669,7 @@ submodule automation
   prop align: Any (rw)
   prop bounds: tuple (ro)
   prop camera_rotation: float (rw)
+  prop cell_size: Vector | None (rw)
   prop center: Vector (rw)
   prop center_x: float (rw)
   prop center_y: float (rw)
@@ -691,6 +697,7 @@ submodule automation
   prop perspective: Entity | None (rw)
   prop perspective_enabled: bool (rw)
   prop pos: Vector (rw)
+  prop render_cell_size: Vector (ro)
   prop rotate_with_camera: bool (rw)
   prop rotation: Any (rw)
   prop shader: Any (rw)
@@ -698,6 +705,8 @@ submodule automation
   prop texture: Texture | None (rw)
   prop uniforms: Any (ro)
   prop vert_margin: float (rw)
+  prop view_cell_size: Vector | None (rw)
+  prop view_texture: Texture | None (rw)
   prop visible: bool (rw)
   prop w: float (rw)
   prop x: float (rw)
@@ -801,16 +810,22 @@ submodule automation
 [MeshLayer]
   prop mesh_count: int (ro)
   prop name: str (ro)
+  prop sprite_sheet_layout: tuple | None (rw)
+  prop texture: Texture | None (rw)
   prop vertex_count: int (ro)
   prop viewport: Viewport3D | None (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth _debug_quad_uvs :: _debug_quad_uvs() -> list[tuple[float, float, float, float]]
   meth add_mesh :: add_mesh(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
   meth apply_terrain_colors :: apply_terrain_colors(r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
+  meth apply_texture_ranges :: apply_texture_ranges(ranges: list[tuple[float, float, int]]) -> None
   meth build_terrain :: build_terrain(heightmap: HeightMap, y_scale: float = 1.0, cell_size: float = 1.0) -> int
   meth clear_meshes :: clear_meshes() -> None
   meth mesh :: mesh(id: int, /) -> MeshInstance
+  meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
+  prop capture: Drawable | None (ro)
   prop grabbed: Any (rw)
   prop left: Any (ro)
   prop middle: Any (ro)
@@ -949,12 +964,16 @@ submodule automation
   prop variants: Any (ro)
   prop white_tile: int (ro)
   meth composite :: composite(layers: list[Texture], sprite_width: int, sprite_height: int, name: str = '<composite>') -> Texture
+  meth copy :: copy() -> Texture
+  meth cp437 :: cp437() -> str
   meth from_bytes :: from_bytes(data: bytes, width: int, height: int, sprite_width: int, sprite_height: int, name: str = '<generated>') -> Texture
   meth from_font :: from_font(font: Font, size: int, codepoints=[(0x20, 0x7E), (0x2500, 0x257F)], cell: tuple[int, int] = None, bold: Font = None, italic: Font = None) -> Texture
   meth glyph :: glyph(tile: int) -> tuple[int, bool, bool] | None
   meth hsl_shift :: hsl_shift(hue_shift: float, sat_shift: float = 0.0, lit_shift: float = 0.0) -> Texture
   meth index :: index(codepoint: str | int, bold: bool = False, italic: bool = False) -> int
   meth is_wide :: is_wide(codepoint: str | int) -> bool
+  meth pixels :: pixels() -> bytes
+  meth tinted :: tinted(color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str) -> Texture
 [TextureWarning]
   prop args: Any (rw)
   meth add_note :: Add a note to the exception
@@ -1002,9 +1021,12 @@ submodule automation
 [Window]
   prop console_key: Key (rw)
   prop explorer_key: Key (rw)
+  prop focused: bool (ro)
   prop framerate_limit: int (rw)
   prop fullscreen: bool (rw)
   prop game_resolution: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop profiler_key: Key (rw)
   prop resolution: Any (rw)
   prop scaling_mode: str (rw)
@@ -1272,7 +1294,7 @@ submodule automation
   meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None
   meth place_blocking :: place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None
   meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom: int = 2) -> None
-  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None
+  meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2, reference: float | None = None) -> None
   meth realign :: realign() -> None
   meth remove_billboard :: remove_billboard(billboard: Billboard, /) -> None
   meth remove_layer :: remove_layer(name_or_layer: str | MeshLayer) -> None
@@ -1320,7 +1342,7 @@ submodule automation
   meth get_material :: get_material(id: int, /) -> dict[str, str | Color | int | bool | float]
   meth load :: load(path: str, /) -> bool
   meth paste_region :: paste_region(region: VoxelRegion, position: tuple[int, int, int], skip_air: bool = True) -> None
-  meth project_column :: project_column(x: int, z: int, headroom: int = 2) -> dict[str, float | bool]
+  meth project_column :: project_column(x: int, z: int, headroom: int = 2, reference: float | None = None) -> dict[str, float | bool]
   meth rebuild_mesh :: rebuild_mesh() -> None
   meth save :: save(path: str, /) -> bool
   meth set :: set(x: int, y: int, z: int, material: int, /) -> None
@@ -1403,6 +1425,7 @@ func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, i
 func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None) -> None
 func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
 func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
+func gainFocus :: gainFocus() -> None
 func hotkey :: hotkey(*keys: str) -> None
 func keyDown :: keyDown(key: str) -> None
 func keyUp :: keyUp(key: str) -> None

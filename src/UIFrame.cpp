@@ -167,8 +167,8 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
         }
     }
 
-    // #562: the plain cached/clipped path keeps a premultiplied texture. The shader path keeps the
-    // pre-#562 straight-alpha contract (user shaders see and return straight alpha), unchanged.
+    // #562/#563: the cached/clipped/shader texture is premultiplied, on every path. A shader samples
+    // premultiplied colour, receives gl_Color = (o, o, o, o) and returns premultiplied colour.
     const bool shader_path = shader && shader->shader;
 
     if (use_texture) {
@@ -186,14 +186,12 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
             box.setPosition(0, 0);  // Render at origin in texture
             box.setOrigin(0, 0);    // No origin offset in texture
             box.setRotation(0);     // No rotation in texture
-            if (!shader_path) {
-                // #562: opacity is applied once, to the whole cached subtree, when the texture is
-                // blitted below -- not also to the box's own colours inside the texture.
-                fill_color.a = original_fill_alpha;
-                outline_color.a = original_outline_alpha;
-                box.setFillColor(fill_color);
-                box.setOutlineColor(outline_color);
-            }
+            // #562: opacity is applied once, to the whole cached subtree, when the texture is
+            // blitted below -- not also to the box's own colours inside the texture.
+            fill_color.a = original_fill_alpha;
+            outline_color.a = original_outline_alpha;
+            box.setFillColor(fill_color);
+            box.setOutlineColor(outline_color);
             render_texture->draw(box);
 
             // Sort children by z_index if needed
@@ -226,16 +224,10 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
             render_sprite.setOrigin(origin);
             render_sprite.setRotation(rotation);
 
-            // Apply opacity to render_sprite
-            auto sprite_color = render_sprite.getColor();
+            // #562: the texture is premultiplied, so opacity scales colour and alpha alike. On the
+            // shader path this is the shader's gl_Color (#563).
             const auto o = static_cast<sf::Uint8>(255 * opacity);
-            if (shader_path) {
-                sprite_color.a = o;  // straight alpha, as before #562
-            } else {
-                // #562: the texture is premultiplied, so opacity scales colour and alpha alike
-                sprite_color = sf::Color(o, o, o, o);
-            }
-            render_sprite.setColor(sprite_color);
+            render_sprite.setColor(sf::Color(o, o, o, o));
 
             // #106: Apply shader if set
             if (shader_path) {
@@ -249,13 +241,21 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
                     uniforms->applyTo(*shader->shader);
                 }
 
-                target.draw(render_sprite, shader->shader.get());
+                sf::RenderStates states(shader->shader.get());
+                states.blendMode = kPremultipliedBlend;  // #563: premultiplied out, composited once
+                target.draw(render_sprite, states);
             } else {
                 target.draw(render_sprite, kPremultipliedBlend);
             }
         }
+    } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, target, original_fill_alpha, original_outline_alpha)) {
+        // #563: drawn as a group, see renderOpacityGroup
     } else {
-        // Standard rendering without caching
+        // Standard rendering without caching. A group texture left from a fade is not kept (#563).
+        if (opacity_group && (opacity >= 1.0f || children->empty())) {
+            opacity_group.reset();
+            opacity_group_size = {0, 0};
+        }
         // Restore box position from `position` - may have been set to (0,0) by previous texture render
         box.setPosition(offset + position);
         box.setOrigin(origin);
@@ -285,6 +285,74 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
     outline_color.a = original_outline_alpha;
     box.setFillColor(fill_color);
     box.setOutlineColor(outline_color);
+}
+
+// #563: opacity is a property of the frame AND its subtree, as on the cached path. Without a
+// cache the children were drawn at full opacity, so a frame looked different with and without
+// cache_subtree. The frame and its subtree are painted, exactly as the plain path places them
+// (same target size and view: nothing is clipped, and children do not rotate with the frame),
+// into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
+// then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
+bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
+                                 sf::Uint8 fill_alpha, sf::Uint8 outline_alpha)
+{
+    const sf::Vector2u size = target.getSize();
+    if (size.x == 0 || size.y == 0) return false;
+    if (!opacity_group || opacity_group_size != size) {
+        auto texture = std::make_unique<sf::RenderTexture>();
+        if (!texture->create(size.x, size.y)) {
+            if (!opacity_group_warned) {   // once: render() retries every frame
+                opacity_group_warned = true;
+                std::cerr << "[McRogueFace] Warning: Failed to create the opacity texture ("
+                          << size.x << "x" << size.y << "); this frame's children are drawn at full opacity"
+                          << std::endl;
+            }
+            opacity_group.reset();
+            opacity_group_size = {0, 0};
+            return false;
+        }
+        texture->setSmooth(false);
+        opacity_group = std::move(texture);
+        opacity_group_size = size;
+    }
+    sf::RenderTexture& group = *opacity_group;
+    // clear() first: on SDL2 it binds the FBO and resets its view; setView() then applies to it.
+    group.clear(sf::Color::Transparent);
+    group.setView(target.getView());
+
+    // The box at its own colours (render() faded them; it restores them afterwards): opacity is
+    // applied once, below.
+    sf::Color fill_color = box.getFillColor(), outline_color = box.getOutlineColor();
+    fill_color.a = fill_alpha;
+    outline_color.a = outline_alpha;
+    box.setFillColor(fill_color);
+    box.setOutlineColor(outline_color);
+    box.setPosition(offset + position);
+    box.setOrigin(origin);
+    box.setRotation(rotation);
+    group.draw(box);
+    box.setPosition(position);
+
+    if (children_need_sort) {
+        std::stable_sort(children->begin(), children->end(),
+            [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
+                return a->z_index < b->z_index;
+            });
+        children_need_sort = false;
+    }
+    for (auto drawable : *children) {
+        drawable->render(offset + position, group);
+    }
+    group.display();
+
+    sf::Sprite composite(group.getTexture());
+    const auto o = static_cast<sf::Uint8>(255 * opacity);
+    composite.setColor(sf::Color(o, o, o, o));
+    const sf::View saved = target.getView();
+    target.setView(target.getDefaultView());
+    target.draw(composite, kPremultipliedBlend);
+    target.setView(saved);
+    return true;
 }
 
 PyObject* UIFrame::get_children(PyUIFrameObject* self, void* closure)

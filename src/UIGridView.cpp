@@ -142,7 +142,59 @@ sf::Vector2f UIGridView::getEffectiveCellSize() const
 
 sf::Vector2i UIGridView::cellSize() const
 {
-    return grid_data ? grid_data->cellSize() : sf::Vector2i(1, 1);
+    return renderCellSizeFor(grid_data ? grid_data->cellSize() : sf::Vector2i(1, 1));
+}
+
+// #454: the render cell size rule, in one place.
+static sf::Vector2i renderCellRule(const std::optional<sf::Vector2i>& own_cell,
+                                   const std::shared_ptr<PyTexture>& own_tex, sf::Vector2i data_cell)
+{
+    if (own_cell) return *own_cell;
+    if (own_tex) return sf::Vector2i(own_tex->sprite_width, own_tex->sprite_height);
+    return data_cell;
+}
+
+sf::Vector2i UIGridView::renderCellSizeFor(sf::Vector2i data_cell) const
+{
+    return renderCellRule(view_cell_size, view_texture, data_cell);
+}
+
+std::shared_ptr<PyTexture> UIGridView::inheritedTexture() const
+{
+    if (view_texture) return view_texture;
+    return grid_data ? grid_data->getTexture() : nullptr;
+}
+
+bool UIGridView::warnTextureConflict()
+{
+    auto data_tex = grid_data ? grid_data->getTexture() : nullptr;
+    if (!view_texture || !data_tex || view_texture == data_tex) return true;
+    if (warned_view_tex.lock() == view_texture && warned_data_tex.lock() == data_tex) return true;
+    warned_view_tex = view_texture;
+    warned_data_tex = data_tex;
+    const PyTexture& v = *view_texture;
+    const PyTexture& d = *data_tex;
+    const bool same_size = v.sprite_width == d.sprite_width && v.sprite_height == d.sprite_height;
+    // A generated texture's name ("<...>") is not a file: two of them are not "loaded twice".
+    const bool same_file = v.getSource() == d.getSource() && !v.getSource().empty() && v.getSource()[0] != '<';
+    std::ostringstream msg;
+    if (same_file && same_size) {
+        // case A
+        msg << "this GridView's view_texture and its GridData's texture are two Texture objects "
+               "loaded from the same file ('" << v.getSource() << "', " << v.sprite_width << "x"
+            << v.sprite_height << "): the texture is loaded twice. Share one Texture object "
+               "(view.view_texture = data.texture), or set view_texture = None to inherit it.";
+    } else {
+        // case B
+        msg << "this GridView's view_texture ('" << v.getSource() << "', " << v.sprite_width << "x"
+            << v.sprite_height << ") overrides its GridData's texture ('" << d.getSource() << "'";
+        if (!same_size) msg << ", " << d.sprite_width << "x" << d.sprite_height;
+        msg << ") for everything here with no texture of its own";
+        if (!same_size) msg << ", and the view draws " << v.sprite_width << "x" << v.sprite_height
+                            << " cells unless view_cell_size is set";
+        msg << ". If that is intended, filter mcrfpy.TextureWarning.";
+    }
+    return PyErr_WarnEx(McRFPy_API::texture_warning, msg.str().c_str(), 1) == 0;
 }
 
 void UIGridView::applyDefaultCamera()
@@ -151,6 +203,8 @@ void UIGridView::applyDefaultCamera()
     center_x = box.getSize().x / (2.0f * zoom);
     center_y = box.getSize().y / (2.0f * zoom);
 }
+
+static bool parse_view_cell_size(PyObject* value, std::optional<sf::Vector2i>& out);  // #454
 
 enum class CameraFree { Zoom, Width, Height, Size, Centre };
 static void capCamera(CameraFree free, float& zoom, float& w, float& h, float& cx, float& cy);
@@ -163,7 +217,7 @@ void UIGridView::onCellSizeChanged(sf::Vector2i old, sf::Vector2i now)
         ensureRenderTextureSize();
     }
     if (!camera_is_default) {
-        // The camera is in data pixels: keep the same cells centered.
+        // The camera is in the view's (render) pixels: keep the same cells centered.
         center_x = center_x / old.x * now.x;
         center_y = center_y / old.y * now.y;
     }
@@ -259,11 +313,16 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible || !grid_data) return;
 
-    // #453: drawn with no texture -- assign mcrfpy.default_texture (with a
-    // TextureWarning). This can change the cell size, so it comes before anything
-    // that reads it.
-    if (!grid_data->ensureTextureForDrawing()) {
+    // #453: drawn with no texture anywhere in the lookup order (#454: the view's, the data's)
+    // -- assign mcrfpy.default_texture to the DATA (with a TextureWarning). This can change the
+    // cell size, so it comes before anything that reads it.
+    if (!view_texture && !grid_data->ensureTextureForDrawing()) {
         mcrf::print_callback_exception();  // the TextureWarning goes through user warnings hooks
+        return;
+    }
+    // #454: a view_texture that differs from the data's warns, once per pair.
+    if (!warnTextureConflict()) {
+        mcrf::print_callback_exception();
         return;
     }
 
@@ -305,20 +364,25 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
             output.setRotation(0);
             output.setPosition(box.getPosition() + offset);
         }
-        if (shader && shader->shader) {
-            sf::Vector2f resolution(box.getSize().x, box.getSize().y);
-            PyShader::applyEngineUniforms(*shader->shader, resolution);
-            if (uniforms) uniforms->applyTo(*shader->shader);
-            target.draw(output, shader->shader.get());
-        } else {
-            target.draw(output, kPremultipliedBlend);
-        }
+        drawOutput(target);
         return;
     }
 
     const sf::Vector2i cell_px = cellSize();
     int cell_width = cell_px.x;
     int cell_height = cell_px.y;
+
+    // #454: inheriting layers draw with this view's inherited texture for the rest of the draw.
+    // The scope holds the GridData (user code -- a warnings hook -- can run during the draw and
+    // drop this view's reference) and restores the previous value (a nested view of the same data).
+    const std::shared_ptr<PyTexture> inherited = inheritedTexture();
+    struct DrawingTexture {
+        std::shared_ptr<GridData> d;
+        std::shared_ptr<PyTexture> previous;
+        DrawingTexture(std::shared_ptr<GridData> data, std::shared_ptr<PyTexture> t)
+            : d(std::move(data)), previous(d->drawing_texture) { d->drawing_texture = std::move(t); }
+        ~DrawingTexture() { d->drawing_texture = std::move(previous); }
+    } drawing_texture_scope(grid_data, inherited);
 
     bool has_camera_rotation = (camera_rotation != 0.0f);
     float grid_w_px = box.getSize().x;
@@ -334,13 +398,12 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
 
     sf::RenderTexture* activeTexture = &renderTexture;
 
-    // #562: with no shader the whole chain is premultiplied -- the textures are cleared with the
-    // premultiplied fill, layers/entities/overlays draw into them with plain alpha blending (which
-    // keeps a premultiplied destination premultiplied), and the result is composited with
-    // kPremultipliedBlend. A shader keeps the pre-#562 straight-alpha chain: straight fill, plain
-    // blends (so content that is not opaque is still alpha'd twice there, as for Sprite/Caption).
-    const bool shader_path = shader && shader->shader;
-    const sf::Color clear_fill = shader_path ? fill_color : sf::Color(
+    // #562/#563: the whole chain is premultiplied, with or without a shader -- the textures are
+    // cleared with the premultiplied fill, layers/entities/overlays draw into them with plain alpha
+    // blending (which keeps a premultiplied destination premultiplied), and the result is composited
+    // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
+    // premultiplied colour.
+    const sf::Color clear_fill = sf::Color(
         static_cast<sf::Uint8>(fill_color.r * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.g * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.b * fill_color.a / 255.0f + 0.5f),
@@ -406,9 +469,9 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         // #480: entities stretch by the grid texture's fit, even one with its own texture,
         // so sprites keep their size relative to the grid's (a 16x24 hero on 16x16 cells
         // stays 1.5 cells tall). No grid texture: nothing to stretch against, factor 1.
-        auto grid_tex = grid_data->getTexture();
-        const sf::Vector2f stretch = grid_tex ? grid_tex->cellFit(cell_width, cell_height)
-                                              : sf::Vector2f(1.0f, 1.0f);
+        // #454: the grid texture here is the view's inherited one (view_texture, else the data's).
+        const sf::Vector2f stretch = inherited ? inherited->cellFit(cell_width, cell_height)
+                                               : sf::Vector2f(1.0f, 1.0f);
         metrics.totalEntities += static_cast<int>(grid_data->entities->size());
         for (auto& e : *grid_data->entities) {
             if (e->position.x < left_edge - 2 || e->position.x >= left_edge + width_sq + 2 ||
@@ -421,8 +484,8 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
             auto pixel_pos = sf::Vector2f(
                 (e->position.x*cell_width - left_spritepixels + e->sprite_offset.x * stretch.x) * zoom,
                 (e->position.y*cell_height - top_spritepixels + e->sprite_offset.y * stretch.y) * zoom);
-            // #454: an entity with no texture of its own draws with the grid's.
-            drawent.render(pixel_pos, *activeTexture, grid_data->getTexture());
+            // #454: an entity with no texture of its own draws with the view's inherited one.
+            drawent.render(pixel_pos, *activeTexture, inherited);
             ++metrics.entitiesRendered;
         }
     }
@@ -513,9 +576,8 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
 
     // Camera rotation compositing
     if (has_camera_rotation) {
-        // #562: the fill is already in the rotated texture; do not lay it down a second time
-        // (shader path: unchanged, straight fill underneath).
-        renderTexture.clear(shader_path ? fill_color : sf::Color::Transparent);
+        // #562: the fill is already in the rotated texture; do not lay it down a second time.
+        renderTexture.clear(sf::Color::Transparent);
         sf::Sprite rotatedSprite(rotationTexture->getTexture());
         float tex_center_x = aabb_w / 2.0f;
         float tex_center_y = aabb_h / 2.0f;
@@ -523,8 +585,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         rotatedSprite.setRotation(camera_rotation);
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
         rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
-        if (shader_path) renderTexture.draw(rotatedSprite);
-        else renderTexture.draw(rotatedSprite, kPremultipliedBlend);
+        renderTexture.draw(rotatedSprite, kPremultipliedBlend);
         renderTexture.display();
         output.setPosition(box.getPosition() + offset);
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
@@ -556,11 +617,23 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
+    drawOutput(target);
+}
+
+// #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
+// which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
+// applied: the output sprite was always drawn at full opacity.)
+void UIGridView::drawOutput(sf::RenderTarget& target)
+{
+    const auto o = static_cast<sf::Uint8>(255 * opacity);
+    output.setColor(sf::Color(o, o, o, o));
     if (shader && shader->shader) {
         sf::Vector2f resolution(box.getSize().x, box.getSize().y);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
         if (uniforms) uniforms->applyTo(*shader->shader);
-        target.draw(output, shader->shader.get());
+        sf::RenderStates states(shader->shader.get());
+        states.blendMode = kPremultipliedBlend;
+        target.draw(output, states);
     } else {
         target.draw(output, kPremultipliedBlend);
     }
@@ -953,10 +1026,13 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
         "visible", "opacity", "z_index", "name", "x", "y", "w", "h",
         "grid_w", "grid_h", "layers", "parent",
         "align", "margin", "horiz_margin", "vert_margin",
+        "view_texture", "view_cell_size",   // #454
         nullptr
     };
+    PyObject* view_texture_obj = nullptr;
+    PyObject* view_cell_size_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOdddidizddddiiOOOddd",
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOdddidizddddiiOOOdddOO",
                                      const_cast<char**>(kwlist),
                                      &pos_obj, &size_obj, &grid_size_obj, &texture_obj,
                                      &grid_obj, &fill_color_obj, &click_handler,
@@ -964,9 +1040,22 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
                                      &visible, &opacity, &z_index, &name,
                                      &x, &y, &w, &h, &grid_w, &grid_h,
                                      &layers_obj, &parent_obj,
-                                     &align_obj, &margin, &horiz_margin, &vert_margin)) {
+                                     &align_obj, &margin, &horiz_margin, &vert_margin,
+                                     &view_texture_obj, &view_cell_size_obj)) {
         return -1;
     }
+    // #454: the view's own texture / cell size, parsed first (the default size uses them)
+    std::shared_ptr<PyTexture> view_texture;
+    if (view_texture_obj && view_texture_obj != Py_None) {
+        if (!PyObject_TypeCheck(view_texture_obj, &mcrfpydef::PyTextureType) ||
+            !((PyTextureObject*)view_texture_obj)->data) {
+            PyErr_SetString(PyExc_TypeError, "view_texture must be a mcrfpy.Texture or None");
+            return -1;
+        }
+        view_texture = ((PyTextureObject*)view_texture_obj)->data;
+    }
+    std::optional<sf::Vector2i> view_cell_size;
+    if (view_cell_size_obj && !parse_view_cell_size(view_cell_size_obj, view_cell_size)) return -1;
 
     const bool attaching = (grid_obj && grid_obj != Py_None);
 
@@ -1032,9 +1121,10 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
         w = s.x;
         h = s.y;
     } else if (w == 0.0f && h == 0.0f) {
-        // Default: show the whole map at 1:1, following the cell size (#453).
-        w = grid_data->grid_w * static_cast<float>(grid_data->cell_width());
-        h = grid_data->grid_h * static_cast<float>(grid_data->cell_height());
+        // Default: show the whole map at 1:1, following the (render, #454) cell size (#453).
+        const sf::Vector2i cell = renderCellRule(view_cell_size, view_texture, grid_data->cellSize());
+        w = grid_data->grid_w * static_cast<float>(cell.x);
+        h = grid_data->grid_h * static_cast<float>(cell.y);
         size_follows_map = true;
     }
 
@@ -1060,6 +1150,8 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     if (!cameraOk(static_cast<float>(zoom), static_cast<float>(w), static_cast<float>(h),
                   static_cast<float>(center_x), static_cast<float>(center_y))) return -1;
 
+    self->data->view_texture = view_texture;
+    self->data->view_cell_size = view_cell_size;
     self->data->size_follows_map = size_follows_map;
     self->data->zoom = static_cast<float>(zoom);
     self->data->position = sf::Vector2f(x, y);
@@ -1340,7 +1432,7 @@ PyObject* UIGridView::py_center_camera(PyUIGridViewObject* self, PyObject* args)
     float tile_x, tile_y;
     if (!PyPositionHelper::FromObject(pos_arg, &tile_x, &tile_y, "center_camera() position")) return nullptr;
     {
-        // the centre it would set is tile * cell size (data pixels): the camera invariant (#558)
+        // the centre it would set is tile * render cell size (view pixels): the camera invariant (#558)
         const sf::Vector2i cell_px = self->data->cellSize();
         const sf::Vector2f target(static_cast<float>(tile_x * (double)cell_px.x),
                                   static_cast<float>(tile_y * (double)cell_px.y));
@@ -1435,6 +1527,122 @@ int UIGridView::set_texture(PyUIGridViewObject* self, PyObject* value, void* clo
         return -1;
     }
     return PyGridData::assign_texture(self->data->grid_data, value);
+}
+
+// #602: cell_size is the GridData's, read and written through (R3, #454). It worked before only
+// through getattro delegation, so dir(), the docs, the stubs and the manifest did not list it.
+PyObject* UIGridView::get_cell_size(PyUIGridViewObject* self, void* closure)
+{
+    if (!self->data->grid_data) Py_RETURN_NONE;
+    mcrf::PyRef grid(get_grid(self, nullptr));
+    if (!grid) return nullptr;
+    return PyGridData::get_cell_size((PyGridDataObject*)grid.get(), nullptr);
+}
+
+int UIGridView::set_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure)
+{
+    if (!self->data->grid_data) {
+        if (!value) {
+            PyErr_SetString(PyExc_TypeError, "cannot delete cell_size; assign None to unset it");
+            return -1;
+        }
+        PyErr_SetString(PyExc_ValueError, "this view has no GridData to give a cell_size");
+        return -1;
+    }
+    mcrf::PyRef grid(get_grid(self, nullptr));
+    if (!grid) return -1;
+    return PyGridData::set_cell_size((PyGridDataObject*)grid.get(), value, nullptr);
+}
+
+// =========================================================================
+// #454 (R3): the view-level texture and cell size
+// =========================================================================
+int UIGridView::applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<sf::Vector2i> cell)
+{
+    const sf::Vector2i old = cellSize();
+    std::swap(view_texture, tex);
+    std::swap(view_cell_size, cell);
+    const sf::Vector2i now = cellSize();
+    if (old != now && !checkCellSize(old, now)) {   // the camera invariant (#558): nothing changes
+        std::swap(view_texture, tex);
+        std::swap(view_cell_size, cell);
+        return -1;
+    }
+    if (old != now) onCellSizeChanged(old, now);    // marks the view dirty
+    else markDirty();
+    return 0;
+}
+
+PyObject* UIGridView::get_view_texture(PyUIGridViewObject* self, void* closure)
+{
+    return PyTexture::pyobject_for(self->data->view_texture);   // None when inheriting
+}
+
+int UIGridView::set_view_texture(PyUIGridViewObject* self, PyObject* value, void* closure)
+{
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete view_texture; assign None to inherit");
+        return -1;
+    }
+    std::shared_ptr<PyTexture> tex;
+    if (value != Py_None) {
+        int is_texture = PyObject_TypeCheck(value, &mcrfpydef::PyTextureType);
+        if (!is_texture || !((PyTextureObject*)value)->data) {
+            PyErr_SetString(PyExc_TypeError, "view_texture must be a mcrfpy.Texture or None");
+            return -1;
+        }
+        tex = ((PyTextureObject*)value)->data;
+    }
+    return self->data->applyViewOverrides(tex, self->data->view_cell_size);
+}
+
+PyObject* UIGridView::get_view_cell_size(PyUIGridViewObject* self, void* closure)
+{
+    if (!self->data->view_cell_size) Py_RETURN_NONE;
+    const sf::Vector2i c = *self->data->view_cell_size;
+    return PyVector(sf::Vector2f((float)c.x, (float)c.y)).pyObject();
+}
+
+// A positive whole number of pixels, as GridData.cell_size takes.
+static bool view_cell_extent(double v, const char* what, int& out)
+{
+    if (!(v >= 1.0) || v != std::floor(v) || v > 65536.0) {
+        char got[32];
+        snprintf(got, sizeof got, "%g", v);
+        PyErr_Format(PyExc_ValueError, "%s must be a whole number of pixels from 1 to 65536 (got %s)",
+                     what, got);
+        return false;
+    }
+    out = (int)v;
+    return true;
+}
+
+static bool parse_view_cell_size(PyObject* value, std::optional<sf::Vector2i>& out)
+{
+    if (value == Py_None) { out = std::nullopt; return true; }
+    sf::Vector2f v;
+    if (!mcrf::to_vector2f(value, v, "view_cell_size")) return false;
+    int w = 0, h = 0;
+    if (!view_cell_extent(v.x, "view_cell_size.x", w) || !view_cell_extent(v.y, "view_cell_size.y", h)) return false;
+    out = sf::Vector2i(w, h);
+    return true;
+}
+
+int UIGridView::set_view_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure)
+{
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete view_cell_size; assign None to inherit");
+        return -1;
+    }
+    std::optional<sf::Vector2i> cell;
+    if (!parse_view_cell_size(value, cell)) return -1;
+    return self->data->applyViewOverrides(self->data->view_texture, cell);
+}
+
+PyObject* UIGridView::get_render_cell_size(PyUIGridViewObject* self, void* closure)
+{
+    const sf::Vector2i c = self->data->cellSize();
+    return PyVector(sf::Vector2f((float)c.x, (float)c.y)).pyObject();
 }
 
 // Float member getters/setters for GridView-specific float members (center_x, center_y, zoom, camera_rotation)
@@ -1913,7 +2121,29 @@ PyGetSetDef UIGridView::getsetters[] = {
      MCRF_PROPERTY(texture, "The GridData's tile atlas (Texture | None); setting it sets the data's. "
                             "Layers and entities with no texture of their own draw with it. Setting one "
                             "sets cell_size to its sprite size unless cell_size was assigned; a view left at "
-                            "its default size follows the cells, grid_size does not change."), NULL},
+                            "its default size follows the cells, grid_size does not change. A view's own "
+                            "texture is view_texture."), NULL},
+    {"cell_size", (getter)UIGridView::get_cell_size, (setter)UIGridView::set_cell_size,
+     MCRF_PROPERTY(cell_size, "The GridData's cell size (Vector | None), read and written through: the "
+                              "size the data calculates in (entity x/y/pos). Assigning it sets the data's; "
+                              "None follows its texture again. A view at its default size follows it. The "
+                              "size this view draws at is render_cell_size (see view_cell_size). None "
+                              "when the view has no GridData."), NULL},
+    {"view_texture", (getter)UIGridView::get_view_texture, (setter)UIGridView::set_view_texture,
+     MCRF_PROPERTY(view_texture, "This view's own tile atlas (Texture | None). Layers and entities drawn "
+                                 "here with no texture of their own use it instead of the GridData's "
+                                 "texture; None (the default) inherits the data's. Unless view_cell_size "
+                                 "is set, the view draws at its sprite size. A view_texture that differs "
+                                 "from the data's warns once (TextureWarning)."), NULL},
+    {"view_cell_size", (getter)UIGridView::get_view_cell_size, (setter)UIGridView::set_view_cell_size,
+     MCRF_PROPERTY(view_cell_size, "The cell size this view draws at (Vector | None), in whole pixels from 1 "
+                                   "to 65536. Sprites stretch to it; the camera (center), the default size "
+                                   "and hit testing use it. The GridData keeps calculating in its own "
+                                   "cell_size (entity x/y/pos). None (the default) inherits: view_texture's "
+                                   "sprite size, else the data's cell_size."), NULL},
+    {"render_cell_size", (getter)UIGridView::get_render_cell_size, NULL,
+     MCRF_PROPERTY(render_cell_size, "The cell size this view draws at (Vector, read-only): view_cell_size, "
+                                     "else view_texture's sprite size, else the GridData's cell_size."), NULL},
     // UIDrawable base properties - applied to GridView (the rendered object)
     {"pos", (getter)UIDrawable::get_pos, (setter)UIDrawable::set_pos,
      MCRF_PROPERTY(pos, "Position of the grid as Vector (Vector)."), (void*)PyObjectsEnum::UIGRIDVIEW},

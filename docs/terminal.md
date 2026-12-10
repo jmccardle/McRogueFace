@@ -12,7 +12,9 @@ change in a minor release.
 
 The examples come from the snippet library (`tests/snippets/510_terminal_hello.py` to
 `515_terminal_resize.py`), where each one runs as a test. In the examples, `term` is a
-`TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`.
+`TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`. The focus, copy and
+paste recipes (sections 6, 7 and 9) are gated by
+`tests/integration/terminal_focus_clipboard_recipe_test.py`.
 
 | I want to | Read |
 |---|---|
@@ -120,7 +122,7 @@ atlas = mcrfpy.Texture.from_font(
 cell = (atlas.sprite_width, atlas.sprite_height)
 
 # Check coverage before you ship. missing: requested codepoints the font does not
-# have (this font lacks U+00AD and U+2665). clipped: glyphs cut off by the cell.
+# have (this font lacks U+00AD, the soft hyphen). clipped: glyphs cut off by the cell.
 missing = [f"U+{cp:04X}" for cp in atlas.missing]
 clipped = [f"U+{cp:04X}" for cp in atlas.clipped]
 ```
@@ -139,7 +141,7 @@ term.print(f"cell {cell[0]}x{cell[1]} px", pos=(0, 4))
 term.print(f"missing {missing}", pos=(0, 5))
 term.print(f"clipped {clipped}", pos=(0, 6))
 # A codepoint the atlas does not hold draws the box tile:
-term.print("no tile for these: ♥ Ω", pos=(0, 7))
+term.print("no tile for these: Ω ∑", pos=(0, 7))
 ```
 <!-- /snippet -->
 
@@ -175,22 +177,21 @@ wide character (East Asian wide or fullwidth) takes two adjacent tiles.
 | `box_tile`, `white_tile` | 0 and 1 |
 
 **Coverage.** Code page 437 (the original PC character set) is the baseline: when a font has
-these characters, the engine rasterises them correctly into the cell. Whether the font has
-them is up to the font. Check the characters your program uses with `missing` and `clipped`,
-and ship a prebuilt texture if a font does not convert cleanly.
-
-The bundled font (`mcrfpy.default_font`, JetBrains Mono) does not have all of code page 437:
-42 characters are missing, among them the card suits, the smiley faces and the triangles, and
-one (U+2194, ↔) is clipped. The atlas above reports one of them, U+2665 (♥); its other missing
-character, U+00AD (soft hyphen), is not in code page 437. If you need them, use a font that has
-them, such as a PC-style bitmap font converted to TTF. To ask for the whole of code page 437
-and see what a font lacks:
+these characters, the engine rasterises them correctly into the cell. The engine font
+(`mcrfpy.default_font`, McRogueFace Mono) has all 256, none clipped, and `Texture.cp437()` is
+the preset that asks for them: the 256 characters in byte order, so `cp437()[b]` is the
+character for byte `b` (the PC's glyphs for 0x01-0x1F and 0x7F, such as ☺ ♥ ♪ ▲ ⌂; byte 0x00, a
+blank, is U+2007 FIGURE SPACE).
 
 ```python
-CP437 = bytes(range(0x80, 0x100)).decode("cp437") + "☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼⌂"
-atlas = mcrfpy.Texture.from_font(font, 16, codepoints=[(0x20, 0x7E), *CP437])
-print(atlas.missing, atlas.clipped)
+CP437 = mcrfpy.Texture.cp437()
+atlas = mcrfpy.Texture.from_font(mcrfpy.default_font, 16, codepoints=CP437)
+text = "".join(CP437[b] for b in data)   # bytes written for a PC, as characters
 ```
+
+With another font, whether it has them is up to the font: check the characters your program
+uses with `missing` and `clipped` (`from_font(font, 16, codepoints=CP437).missing`), and ship a
+prebuilt texture if the font does not convert cleanly.
 
 Bold-italic is not a face of its own: `index(c, bold=True, italic=True)` gives the bold tile.
 When the atlas has no bold or italic face, the layer fakes it: bold is drawn twice, 1 pixel
@@ -500,7 +501,8 @@ Notes on the listing:
 - **Output.** Read in 64 KiB chunks and loop until `BlockingIOError`, as `pump` does: a burst
   of output is then parsed in one tick and drawn once.
 - **Mouse and selection.** The mouse wiring is the one from section 7; `term.on_select = print`
-  prints each selection (the engine has no clipboard, section 9).
+  prints each selection. A game would copy with `term.on_select = mcrfpy.clipboard.set`
+  (section 9).
 
 **Developer hotkeys.** The engine's developer tools take their hotkeys before the scene sees
 them. By default the console takes `` ` `` (backtick), the explorer F4 and the profiler F3. A
@@ -603,8 +605,8 @@ The keys reach `key()` only if nothing takes them first: see "Developer hotkeys"
 scroll the history, a paste hotkey. Handle them in your own `on_key` and pass the rest to
 `term.key(key, state)`. Called from your handler, `key()` still uses the modifiers held during
 the event, and still leaves typed characters to `text()`, so nothing is sent twice.
-`mcrfpy.keyboard` tells you which modifiers are held. `my_clipboard_text()` stands for your own
-code (the engine has no clipboard):
+`mcrfpy.keyboard` tells you which modifiers are held. `mcrfpy.clipboard.get()` reads the
+clipboard (section 9):
 
 ```python
 def on_key(key, state):
@@ -615,7 +617,7 @@ def on_key(key, state):
         return
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
-            term.paste(my_clipboard_text())
+            term.paste(mcrfpy.clipboard.get())
         return
     term.key(key, state)          # everything else goes to the program
 
@@ -646,6 +648,12 @@ them. `grid.on_click(pos, button, state)` delivers presses, releases and the whe
 `MouseButton.SCROLL_UP` / `SCROLL_DOWN`, and `SCROLL_LEFT` / `SCROLL_RIGHT`, with state
 `PRESSED`); `grid.on_move(pos)` delivers motion. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
+
+A press the Grid's `on_click` takes gives the Grid the **mouse capture** (`mcrfpy.mouse.capture`,
+#590): until that button is released, its release and every motion reach `grid.on_click` and
+`grid.on_move` wherever the pointer is, off the Grid included. Off the Grid the position converts
+to a cell outside the layer, which `mouse()` reports as the nearest edge cell, so a drag past the
+edge stops at the edge and the program always gets the release of a press it was sent.
 
 **The wheel.** Nothing is bound to it. What it should do depends on the program, and three
 read-only properties tell you which case you are in:
@@ -701,9 +709,21 @@ tmux, vim, mc, htop) needs.
 ### Focus
 
 `term.focus(gained)` reports focus gained (`ESC [ I`) or lost (`ESC [ O`) to the program, and
-only if it turned focus reporting on (mode 1004). The engine has no callback for the window
-gaining or losing focus, so there is nothing to call `focus()` from unless your own code
-decides when the terminal has focus (for example, when the player clicks into it or away).
+only if it turned focus reporting on (mode 1004). The window's focus events reach the terminal
+this way:
+
+```python
+mcrfpy.window.on_focus = lambda: term.focus(True)
+mcrfpy.window.on_unfocus = lambda: term.focus(False)
+```
+
+`window.on_focus` and `window.on_unfocus` each take a callable with no arguments, or None, and
+fire once per change of focus. `window.focused` is a read-only bool. A program that turned
+mode 1004 on gets `ESC [ I` and `ESC [ O`.
+
+The engine has no notion of which terminal has focus. If a game has several terminals, or the
+terminal is focused only while the player has clicked into it, call `focus()` from your own
+code instead (or as well).
 
 ### Paste
 
@@ -721,8 +741,8 @@ Control characters other than tab and line breaks are sent as spaces, with or wi
 For example, `term.paste("git status")` is sent as typed, and `term.paste("make\nmake install")`
 raises `ValueError` unless the program has bracketed paste on.
 
-The engine has no clipboard API. `paste()` takes a string you supply; reading the system
-clipboard is your code.
+`paste()` takes a string. `mcrfpy.clipboard.get()` reads the clipboard (see the hotkey in
+section 6).
 
 ---
 
@@ -808,24 +828,25 @@ call. `term.clear_selection()` removes the selection.
 | output that rewrites selected cells (they stay selected, with the new text) | a full terminal reset (RIS) |
 | | a switch to or from the alternate screen |
 
-**Copying.** The engine never writes the system clipboard. Copy the text yourself in
-`on_select`.
+**Copying.** `on_select` receives the selected text as a `str`, so the clipboard's `set` can be
+the callback itself:
 
-**A drag released outside the Grid finishes late** (#590). The Grid only receives mouse events
-over itself, so a release outside it never reaches `mouse()`, and there is no scene-wide mouse
-callback to catch it from. Until the next event, the layer is still in the middle of the drag
-(`selected_text()` returns the selection so far, and `on_select` has not been called). The drag
-then ends at the last position the layer saw, as a release there would have, and `on_select`
-is called with that text:
+```python
+term.on_select = mcrfpy.clipboard.set
+```
 
-- when the pointer comes back over the Grid with the button up (the first `mouse()` motion
-  after the engine received a left release anywhere), or
-- at the next left press, before that press is handled. A press clears the selection, so
-  `selected_text()` is then None, but `on_select` has had the text.
+`mcrfpy.clipboard` is the system clipboard on desktop, an in-process store when run with
+`--headless`, and page-local on the web (see [web-parity-matrix.md](web-parity-matrix.md)).
 
-Plain motion alone does not end a drag: `grid.on_move` delivers every drag's motion without a
-button. If the window never receives the release (some platforms drop it when the pointer
-leaves the window), only the next press ends the drag. The full fix, mouse capture, is planned.
+**A drag released outside the Grid** ends there (#590): the Grid holds the mouse capture from
+the press (section 7), so the release reaches `mouse()`, at the nearest edge cell, and
+`on_select` is called with the text as for any release.
+
+If the window never receives the release (some platforms drop it when the pointer leaves the
+window), the engine delivers it to the Grid itself: at the next press of that button (before the
+press, at the last position it knew) or when the window loses focus. `mouse()` keeps one rule of
+its own, for a caller that drops releases: a left press during a drag ends the drag where the
+layer last saw it, as a release there would have, before the press is handled.
 
 ---
 
@@ -1003,15 +1024,11 @@ to time rendering.
 - **No colour glyphs and no images.** `from_font` rejects colour bitmap glyphs, so colour
   emoji fonts do not work. The Kitty graphics protocol is off and sixel is not offered. A
   character the atlas lacks draws the box tile.
-- **The bundled font lacks part of code page 437** (#600): 42 characters, among them the card
-  suits, the smiley faces and the triangles (section 3).
 - **Selection:** no autoscroll while dragging, no word or line selection.
-- **A selection drag released outside the Grid completes late** (#590, section 9): when the
-  pointer comes back with the button up, or at the next click. There is no mouse capture yet.
-- **No clipboard** (#592). The engine neither reads nor writes the system clipboard: `paste()` needs a
-  string from your code, and copying is your code in `on_select`.
-- **No window-focus callback** (#591). Nothing tells you when the window gains or loses focus, so
-  programs that ask for focus reports (mode 1004) get them only if your code calls `focus()`.
+- **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
+  another tab or app, and text copied outside the page is not seen by `get()`.
+- **The engine does not know which terminal has focus** (#591). The window's focus events reach
+  `focus()` only through the callbacks you wire (section 7).
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
   size, call your own resize code (section 4).
 - **Changing the font takes two assignments** (#594): `term.texture` and `grid.texture`
@@ -1032,6 +1049,11 @@ to time rendering.
 | `Texture.from_font` | yes, needs a display | yes, needs a display | the default atlas is tested; fonts must be preloaded assets |
 | Hosting an OS program on a PTY | yes (section 5.2) | not provided: Python has no `pty` module on Windows, so a console program needs ConPTY through your own code; there is no recipe and no test | no: no processes, no PTY |
 | Reading on a background thread | yes | yes | no: single-threaded |
+
+On the web, `mcrfpy.clipboard` keeps its text inside the page: text set there cannot be pasted
+into another tab or app, and text copied outside the page is not seen by `get()`. There is no
+permission prompt and nothing is asynchronous. `window.on_focus` and `window.on_unfocus` use
+the same events on the web (SDL2 translates them); that path is not yet tested there.
 
 On the web, the "program" is Python running in the page (the shape of section 5.1), or bytes
 from a WebSocket that your page supplies.
@@ -1055,6 +1077,10 @@ Full signatures and docstrings are in the generated [API reference](API_REFERENC
 | Appearance | `background`, `palette`, `show_cursor`, `blink_interval` |
 | Performance | `chunk_repaints` |
 
+Related engine APIs the guide uses: `mcrfpy.window.on_focus`, `mcrfpy.window.on_unfocus`,
+`mcrfpy.window.focused` (section 7); `mcrfpy.clipboard.get()`, `mcrfpy.clipboard.set(text)`
+(sections 6 and 9).
+
 | Topic | `Texture` members |
 |---|---|
 | Building | `from_font`, `sprite_width`, `sprite_height` |
@@ -1070,9 +1096,10 @@ The terminal system was built in these issues: #550 (TerminalLayer), #564 (keybo
 properties and the wheel), #575 and #576 (sizing and resize), #577 (selection), #578
 (`from_font` cell), #579 (`cell_size` follows `grid.texture`), #588 (attach is atomic),
 #595 (motion reports the held button), #596 (`mouse()` checks its arguments), #597 (`set()`
-takes a character), #598 (no unreachable key error).
+takes a character), #598 (no unreachable key error), #600 (the engine font has all of code
+page 437; `Texture.cp437()`), #590 (mouse capture: a drag released outside the Grid
+completes), #651 (a layer in a grid is collected like any drawable: no leak through `on_output`).
 
-Open: #589 (text shaping), #590 (drag released outside the Grid), #591 (window-focus
-callback), #592 (clipboard), #593 (multi-character strs in `codepoints`), #594 (font change
-takes two assignments), #599 (scrollback below the number asked for), #600 (code page 437 in
-the bundled font).
+Open: #589 (text shaping), #593 (multi-character strs
+in `codepoints`), #594 (font change takes two assignments), #599 (scrollback below the number
+asked for).

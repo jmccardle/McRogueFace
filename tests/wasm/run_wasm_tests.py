@@ -432,7 +432,7 @@ def _layer_alpha_pixels(page):
 # must show the blue underneath), a DSR reply through on_output and an encoded arrow key.
 TERMINAL_SCENE_SRC = (
     "import mcrfpy\n"
-    "f = mcrfpy.Font('assets/JetbrainsMono.ttf')\n"
+    "f = mcrfpy.Font('assets/McRogueFaceMono-Regular.ttf')\n"
     "tex = mcrfpy.Texture.from_font(f, 16, codepoints=[(0x20, 0x7E), 0x2588])\n"
     "cw, ch = tex.sprite_width, tex.sprite_height\n"
     "sc = mcrfpy.Scene('term550')\n"

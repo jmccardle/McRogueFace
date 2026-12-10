@@ -37,7 +37,7 @@ WARMUP = 4
 _TMP = tempfile.mkdtemp(prefix="mcrf_termbench_")
 atexit.register(shutil.rmtree, _TMP, True)
 SHOT = os.path.join(_TMP, "f.png")
-FONT = mcrfpy.Font("assets/JetbrainsMono.ttf")
+FONT = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 TEX = mcrfpy.Texture.from_font(FONT, 8, codepoints=[(0x20, 0x7E), (0x2500, 0x259F)])
 CW, CH = TEX.sprite_width, TEX.sprite_height
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.5.0 status=ok
 # Scene Switching - Multiple scenes
 import mcrfpy
 

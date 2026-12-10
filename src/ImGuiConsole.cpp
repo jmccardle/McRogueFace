@@ -29,12 +29,12 @@ void ImGuiConsole::reloadFont(float size) {
     // Clear existing fonts
     io.Fonts->Clear();
 
-    // Load JetBrains Mono at the new size. It is the engine's own font, so it is found
+    // Load the engine font at the new size. It is the engine's own font, so it is found
     // next to the engine, not in the working directory: a game run from another directory
     // used to hand ImGui a missing file, which aborts a debug build (IM_ASSERT) and gave a
     // release build ImGui's built-in font without a word. A missing file is a broken
     // install; say so and use the built-in font, which is what a release build always did.
-    const std::filesystem::path font = McRFPy_API::executableDirectory() / "assets" / "JetbrainsMono.ttf";
+    const std::filesystem::path font = McRFPy_API::engineFontPath();
     std::error_code ec;
     if (!std::filesystem::is_regular_file(font, ec)) {
         static bool warned = false;

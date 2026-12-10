@@ -22,7 +22,7 @@ def test_shader_creation():
     shader = mcrfpy.Shader('''
         uniform sampler2D texture;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''')
     assert shader is not None, "Shader should be created"
@@ -34,7 +34,7 @@ def test_shader_creation():
         uniform sampler2D texture;
         uniform float time;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''', dynamic=True)
     assert dynamic_shader.dynamic == True, "Shader should be dynamic when specified"
@@ -48,7 +48,7 @@ def test_shader_source():
 
     source = '''uniform sampler2D texture;
 void main() {
-    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
 }'''
     shader = mcrfpy.Shader(source)
     assert source in shader.source, "Shader source should be stored"
@@ -178,7 +178,7 @@ def test_shader_on_frame():
         void main() {
             vec4 color = texture2D(texture, gl_TexCoord[0].xy);
             color.rgb *= intensity;
-            gl_FragColor = color;
+            gl_FragColor = color * gl_Color;
         }
     ''')
 
@@ -205,7 +205,7 @@ def test_shader_on_sprite():
     shader = mcrfpy.Shader('''
         uniform sampler2D texture;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''')
 
@@ -228,7 +228,7 @@ def test_shader_on_caption():
     shader = mcrfpy.Shader('''
         uniform sampler2D texture;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''')
 
@@ -251,7 +251,7 @@ def test_shader_on_grid():
     shader = mcrfpy.Shader('''
         uniform sampler2D texture;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''')
 
@@ -274,7 +274,7 @@ def test_shader_on_entity():
     shader = mcrfpy.Shader('''
         uniform sampler2D texture;
         void main() {
-            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+            gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
         }
     ''')
 
@@ -300,7 +300,7 @@ def test_shared_shader():
         void main() {
             vec4 color = texture2D(texture, gl_TexCoord[0].xy);
             color.rgb *= intensity;
-            gl_FragColor = color;
+            gl_FragColor = color * gl_Color;
         }
     ''')
 

@@ -84,8 +84,8 @@ label3 = mcrfpy.Caption(text="Grid with viewport rotation=15 (rotates entire wid
 ui.append(label3)
 
 # Test center_camera computes correct pixel center
-# (GridView has no .cell_size accessor; the raw cell metrics aren't needed here --
-#  center_camera is verified by the relationships between the centers it produces.)
+# (the raw cell metrics aren't needed here -- center_camera is verified by the
+#  relationships between the centers it produces.)
 test_grid = mcrfpy.Grid(grid_size=(20, 15), pos=(0, 0), size=(320, 240))
 
 # center_camera((0, 0)) should put tile (0,0) at view center

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Sprite] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Sprite] verified=0.5.0 status=ok
 # Texture Properties - Texture information
 import mcrfpy
 

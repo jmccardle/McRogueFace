@@ -37,6 +37,7 @@ public:
     static PyObject* _mouseUp(PyObject* self, PyObject* args, PyObject* kwargs);
     static PyObject* _mouseLeave(PyObject* self, PyObject* args);  // #363
     static PyObject* _loseFocus(PyObject* self, PyObject* args);   // #367
+    static PyObject* _gainFocus(PyObject* self, PyObject* args);   // #591
     
     // Keyboard
     static PyObject* _typewrite(PyObject* self, PyObject* args, PyObject* kwargs);

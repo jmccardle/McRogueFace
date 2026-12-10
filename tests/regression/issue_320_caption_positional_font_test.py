@@ -25,7 +25,7 @@ def check(label, cond):
     print(("  ok  " if cond else " FAIL ") + label)
 
 
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # --- the bug: 3 positional args (pos, font, text) must work -----------------
 c = mcrfpy.Caption((50, 100), font, "Hello World")

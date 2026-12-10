@@ -407,6 +407,9 @@ public:
     std::shared_ptr<Timer> getTimer(const std::string& name);
     void setWindowScale(float);
     bool isHeadless() const { return headless; }
+    // #591: whether the window has keyboard focus, as the focus events last reported it
+    // (mcrfpy.window.focused). Headless starts focused.
+    bool isWindowFocused() const { return window_focused; }
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
     void setExitOnException(bool enabled) { config.exit_on_exception = enabled; }  // #501
@@ -454,15 +457,22 @@ public:
     };
     const Keystroke& keystroke() const { return keystroke_; }
 
-    // #590: how many left-button releases the engine has received (real or injected), wherever
-    // the pointer was. A TerminalLayer whose selection drag never got its release (released
-    // outside the Grid) compares this with its value at the press to see that it happened.
-    // Counted by noteMouseRelease(), before any filtering or dispatch (sUserInput, and
-    // automation's injected events), so a release that is then delivered finds itself counted.
-    uint64_t leftReleaseCount() const { return left_releases_; }
-    void noteMouseRelease(const sf::Event& event) {
-        if (event.type == sf::Event::MouseButtonReleased && event.mouseButton.button == sf::Mouse::Left) ++left_releases_;
-    }
+    // #590: mouse capture. The drawable whose on_click took a button press holds the capture
+    // until every button it took is released: it receives every button event and every motion,
+    // wherever the pointer is (PyScene dispatches; this is the state). One pointer, one capture,
+    // whatever scene is current. `buttons` has bit sf::Mouse::Button per button held for it.
+    struct MouseCapture {
+        std::weak_ptr<UIDrawable> holder;
+        unsigned buttons = 0;
+    };
+    MouseCapture mouse_capture;
+    // The holder, or null when there is no capture or its holder no longer exists.
+    std::shared_ptr<UIDrawable> mouseCaptureHolder();
+    // A release the window never received: deliver to the holder the release of each captured
+    // button in `mask`, at the last known pointer position, and end its share of the capture.
+    // Run on a new press of a captured button and on focus loss (processEvent). False when a
+    // callback asked to exit (#557), so the caller stops.
+    bool releaseCapturedButtons(unsigned mask);
 
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
@@ -485,6 +495,10 @@ public:
 private:
     KeyModifiers key_mods;
     std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
+    bool window_focused = true;   // #591: updated by noteFocus() from GainedFocus/LostFocus
+    // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
+    // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
+    void noteFocus(bool gained);
     std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
     bool console_had_keyboard = false;               // #613: edge detector, see noteGameKey
     bool devConsoleOwnsKeyboard() const;
@@ -492,7 +506,6 @@ private:
     sf::Vector2f pointer_pos{0.f, 0.f};              // #601: game coordinates
     bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
     Keystroke keystroke_;              // #564
-    uint64_t left_releases_ = 0;       // #590
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;

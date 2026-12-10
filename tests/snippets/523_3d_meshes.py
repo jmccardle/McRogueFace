@@ -1,4 +1,4 @@
-# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.5.0 status=ok
 # Mesh layers - placing Model3D primitives with colour, per-axis scale and rotation
 import mcrfpy
 

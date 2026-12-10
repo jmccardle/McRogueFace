@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,ColorLayer,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Color,ColorLayer,Grid,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("demo")

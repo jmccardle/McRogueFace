@@ -109,33 +109,63 @@ def color_at(x, y):
 WINDOW = (SW, SH, 0, 0)
 
 
-def expected(tiles, colors, px, py, cell_w, cell_h):
-    """Colour of world pixel (px, py). The tile quad is the display window scaled by
-    cell/sprite size, at the cell's top-left; outside it the colour layer (or the fill)
-    shows."""
-    x, y = px // cell_w, py // cell_h
-    t = tiles[(x, y)]
+def cell_row(t, c, ly, cell_w, cell_h, quads):
+    """RGB bytes of row ly of a cell holding tile t over colour c. The tile quad is the display
+    window scaled by cell/sprite size, at the cell's top-left; right of it (and below it) the
+    colour layer shows, or the grid's fill where the colour is transparent. The quad's texels
+    depend only on (t, ly), so they are built once per sprite row (`quads`)."""
     dw, dh, ox, oy = WINDOW
-    lx, ly = px % cell_w, py % cell_h
-    if 0 <= t < COLS * ROWS and lx < dw * cell_w // SW and ly < dh * cell_h // SH:
-        return sprite_texel(t, ox + lx * SW // cell_w, oy + ly * SH // cell_h)
-    c = colors[(x, y)]
-    return c[:3] if c[3] == 255 else FILL
+    quad = b""
+    if 0 <= t < COLS * ROWS and ly < dh * cell_h // SH:
+        key = (t, ly, cell_w, cell_h, WINDOW)
+        if key not in quads:
+            quads[key] = b"".join(bytes(sprite_texel(t, ox + lx * SW // cell_w, oy + ly * SH // cell_h))
+                                  for lx in range(dw * cell_w // SW))
+        quad = quads[key]
+    under = bytes(c[:3]) if c[3] == 255 else bytes(FILL)
+    return quad + under * (cell_w - len(quad) // 3)
+
+
+def expected_row(tiles, colors, wy, x0, x1, cell_w, cell_h, quads):
+    """RGB bytes of world row wy, world pixels x0..x1-1, one cell_row per cell. (A per-pixel
+    Python check of every screenshot took this test past its timeout in the debug build.)"""
+    cy, ly = wy // cell_h, wy % cell_h
+    row = b"".join(cell_row(tiles[(cx, cy)], colors[(cx, cy)], ly, cell_w, cell_h, quads)
+                   for cx in range(x0 // cell_w, (x1 - 1) // cell_w + 1))
+    start = (x0 % cell_w) * 3
+    return row[start:start + (x1 - x0) * 3]
 
 
 def compare(label, shot, tiles, colors, cell_w, cell_h, view_w, view_h, zoom=1, left=0, top=0):
     """Screen pixel (px, py) shows world pixel (left + px // zoom, top + py // zoom); `left` /
-    `top` are the integer "spritepixels" origin of the view."""
+    `top` are the integer "spritepixels" origin of the view. Every pixel is checked exactly:
+    rows are compared whole, and a row that differs is walked pixel by pixel for the report."""
     mcrfpy.step(0)  # the screenshot shows the last complete frame; draw this one (#529)
     automation.screenshot(shot)
     w, h, ch, px = read_png(shot)
+    vw, vh = min(view_w, w), min(view_h, h)
+    x0, x1 = left, left + (vw + zoom - 1) // zoom          # world pixels the view spans
+    quads, world_rows = {}, {}
     bad = 0
     first = None
-    for py in range(min(view_h, h)):
-        row = py * w * ch
-        for pxx in range(min(view_w, w)):
-            got = (px[row + pxx * ch], px[row + pxx * ch + 1], px[row + pxx * ch + 2])
-            want = expected(tiles, colors, left + pxx // zoom, top + py // zoom, cell_w, cell_h)
+    for py in range(vh):
+        wy = top + py // zoom
+        if wy not in world_rows:
+            wrow = expected_row(tiles, colors, wy, x0, x1, cell_w, cell_h, quads)
+            if zoom > 1:                                   # each world pixel covers zoom screen pixels
+                wrow = b"".join(wrow[i:i + 3] * zoom for i in range(0, len(wrow), 3))
+            world_rows[wy] = wrow[:vw * 3]
+        want_row = world_rows[wy]
+        start = py * w * ch
+        raw = px[start:start + vw * ch]
+        got_row = bytearray(vw * 3)                        # RGB of the shot's row (drop alpha)
+        for c in range(3):
+            got_row[c::3] = raw[c::ch]
+        if got_row == want_row:
+            continue
+        for pxx in range(vw):
+            got = tuple(got_row[pxx * 3:pxx * 3 + 3])
+            want = tuple(want_row[pxx * 3:pxx * 3 + 3])
             if got != want:
                 bad += 1
                 if first is None:

@@ -1058,12 +1058,17 @@ sf::Vector2f UIDrawable::get_global_position() const {
 }
 
 // #138 - Global bounds (bounds in screen coordinates)
+// #668: get_bounds() is in the PARENT's coordinates, and its origin is not always `position`
+// (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
+// So global bounds are bounds translated by the parent chain's offset, never re-anchored at
+// global_position: unparented, global_bounds == bounds for every type.
 sf::FloatRect UIDrawable::get_global_bounds() const {
-    sf::FloatRect local_bounds = get_bounds();
-    sf::Vector2f global_pos = get_global_position();
-
-    // Return bounds offset to global position
-    return sf::FloatRect(global_pos.x, global_pos.y, local_bounds.width, local_bounds.height);
+    sf::FloatRect bounds = get_bounds();
+    for (auto p = parent.lock(); p; p = p->parent.lock()) {  // the walk get_global_position does
+        bounds.left += p->position.x;
+        bounds.top += p->position.y;
+    }
+    return bounds;
 }
 
 // #138 - Hit testing

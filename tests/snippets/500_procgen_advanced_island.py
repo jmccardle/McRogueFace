@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.5.0 status=ok
 """Advanced: Island Terrain Generation
 
 Combines: Noise (base terrain) + Voronoi (biomes) + Hills + Erosion + Bezier (rivers)

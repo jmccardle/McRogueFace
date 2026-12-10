@@ -102,7 +102,9 @@ with tempfile.TemporaryDirectory() as tmp:
         f.write("import mcrfpy, sys\n"
                 "mcrfpy.Scene('x').activate()\n"
                 "mcrfpy.Timer('t', lambda t, rt: sys.exit(0), 10)\n")
-    for args in (["--headless", "--run-forever", "--exec", loop], ["--headless", loop]):
+    # (#677: a headless script that returns with a timer pending now exits at once, so the
+    # script form needs --run-forever to reach the frame loop too)
+    for args in (["--headless", "--run-forever", "--exec", loop], ["--headless", "--run-forever", loop]):
         out = run(*args)
         text = (out.stdout + out.stderr) if out else ""
         check(out is not None and out.returncode == 1 and "rendering needs a display" in text

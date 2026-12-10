@@ -9,6 +9,7 @@
 #include <string>
 #include <stdexcept>
 #include <cstdint>
+#include <limits>
 
 namespace mcrf {
 
@@ -126,16 +127,30 @@ public:
         float pathCost = 1.0f;
     };
 
-    /// Project a single column to get navigation info
+    /// Project a single column to get navigation info (#670).
+    /// The floor is the highest STANDING voxel at or below maxFloorY: a solid voxel with
+    /// `headroom` air voxels above it inside the grid (the grid top counts as no air).
+    /// With one, the column is walkable and `height` is its top. Without one it is not
+    /// walkable, and `height`/`pathCost` are those of the highest solid voxel at or below
+    /// maxFloorY (none: 0 and 1).
     /// @param x X coordinate in voxel grid
     /// @param z Z coordinate in voxel grid
     /// @param headroom Required air voxels above floor (default 2)
+    /// @param maxFloorY Highest voxel y that may be the floor (see floorLimit); default: any
     /// @return Navigation info for this column
-    NavInfo projectColumn(int x, int z, int headroom = 2) const;
+    NavInfo projectColumn(int x, int z, int headroom = 2,
+                          int maxFloorY = std::numeric_limits<int>::max()) const;
 
-    /// The y of a column's floor (its topmost solid with air or the grid top above it),
-    /// or -1 for an empty column. x, z must be in bounds.
-    int columnFloor(int x, int z) const;
+    /// The y of a column's floor under projectColumn's rule: the highest solid voxel
+    /// y <= maxFloorY with `headroom` air voxels above it inside the grid, or -1 if there
+    /// is none. x, z must be in bounds.
+    int columnFloor(int x, int z, int headroom, int maxFloorY) const;
+
+    /// The highest voxel y whose top surface, (y + 1) * cellSize + yOffset -- the height
+    /// projectColumn reports, plus yOffset -- is at or below `reference`; -1 if none.
+    /// Compared in double, so a reported height passed back selects its own floor.
+    /// `reference` must not be NaN; +infinity allows every layer.
+    int floorLimit(double reference, float yOffset = 0.0f) const;
 
     // Transform
     void setOffset(const vec3& offset) { offset_ = offset; }

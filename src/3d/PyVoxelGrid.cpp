@@ -3,6 +3,7 @@
 
 #include "PyVoxelGrid.h"
 #include <cmath>
+#include <limits>
 #include "PyWrap.h"
 #include "../McRFPy_API.h"
 #include "../PyColor.h"
@@ -1091,11 +1092,12 @@ PyObject* PyVoxelGrid::from_bytes(PyVoxelGridObject* self, PyObject* args) {
 // =============================================================================
 
 static PyObject* project_column(PyVoxelGridObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"x", "z", "headroom", nullptr};
+    static const char* kwlist[] = {"x", "z", "headroom", "reference", nullptr};
     int x = 0, z = 0, headroom = 2;
+    PyObject* reference_obj = Py_None;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "ii|i", const_cast<char**>(kwlist),
-                                      &x, &z, &headroom)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "ii|iO", const_cast<char**>(kwlist),
+                                      &x, &z, &headroom, &reference_obj)) {
         return nullptr;
     }
 
@@ -1109,7 +1111,23 @@ static PyObject* project_column(PyVoxelGridObject* self, PyObject* args, PyObjec
         return nullptr;
     }
 
-    mcrf::VoxelGrid::NavInfo nav = self->data->projectColumn(x, z, headroom);
+    // #670: the floor is the highest standing voxel whose top is at or below `reference`
+    // (grid-local, the units of the returned height); None = no limit.
+    double reference = std::numeric_limits<double>::infinity();
+    if (reference_obj != Py_None) {
+        reference = PyFloat_AsDouble(reference_obj);
+        if (reference == -1.0 && PyErr_Occurred()) {
+            return nullptr;
+        }
+        if (std::isnan(reference)) {
+            PyErr_SetString(PyExc_ValueError,
+                            "reference must be a height (a number, or None for no limit), not NaN");
+            return nullptr;
+        }
+    }
+
+    mcrf::VoxelGrid::NavInfo nav = self->data->projectColumn(
+        x, z, headroom, self->data->floorLimit(reference));
 
     // Return as dictionary with nav info
     return Py_BuildValue("{s:f,s:O,s:O,s:f}",
@@ -1269,24 +1287,35 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "count_material(material: int, /) -> int\n\n"
      "Count the number of voxels with the specified material ID."},
     {"project_column", (PyCFunction)project_column, METH_VARARGS | METH_KEYWORDS,
-     "project_column(x: int, z: int, headroom: int = 2) -> dict[str, float | bool]\n\n"
+     "project_column(x: int, z: int, headroom: int = 2, reference: float | None = None) -> dict[str, float | bool]\n\n"
      "Project a single column to navigation info.\n\n"
-     "Scans the column from top to bottom, finding the topmost floor\n"
-     "(solid voxel with air above) and checking for adequate headroom.\n\n"
+     "The column's floor is its highest standing voxel whose top is at or below\n"
+     "reference: a solid voxel with headroom air voxels above it, inside the grid\n"
+     "(the grid's top counts as no air). A roof, or an upper storey, above the\n"
+     "reference is skipped, so the reference picks the storey; None means no limit\n"
+     "(the highest standing surface). A column with no such voxel is not walkable.\n\n"
      "Args:\n"
      "    x: X coordinate in voxel grid\n"
      "    z: Z coordinate in voxel grid\n"
-     "    headroom: Required air voxels above floor (default 2)\n\n"
+     "    headroom: Required air voxels above floor (default 2)\n"
+     "    reference: Height in the units of the returned height (grid-local: the\n"
+     "        grid's offset is not applied). A floor qualifies when its top is\n"
+     "        <= reference, so a returned height passed back selects its own floor.\n"
+     "        None (default): no limit. NaN raises ValueError.\n\n"
      "Returns:\n"
      "    dict with keys:\n"
-     "        height (float): World Y of floor surface\n"
-     "        walkable (bool): True if floor found with adequate headroom\n"
+     "        height (float): Top of the floor voxel, grid-local. With no floor: the top\n"
+     "            of the highest solid voxel at or below reference (0 if none)\n"
+     "        walkable (bool): True if the column has a floor under the rule above\n"
      "        transparent (bool): False only if an opaque voxel sits at eye level:\n"
      "            headroom voxels above the column's own floor if it is walkable (a\n"
-     "            walkway or plateau is see-through), else above the lowest floor among\n"
-     "            it and its 8 neighbours (a pillar or wall blocks); or the grid's top\n"
-     "            layer if that is lower (a floor, a knee-high step or a ceiling does not block)\n"
-     "        path_cost (float): Floor material's path cost"},
+     "            walkway or plateau is see-through), else above the lowest of its own\n"
+     "            height and its 8 neighbours' floors (a pillar or wall blocks), every\n"
+     "            floor taken at the same reference, so sight is judged per storey; or\n"
+     "            the grid's top layer if that is lower (a floor, a\n"
+     "            knee-high step or a ceiling does not block)\n"
+     "        path_cost (float): Path cost of the floor's material (with no floor: of the\n"
+     "            voxel height is the top of)"},
     {"save", (PyCFunction)PyVoxelGrid::save, METH_VARARGS,
      "save(path: str, /) -> bool\n\n"
      "Save the voxel grid to a binary file.\n\n"

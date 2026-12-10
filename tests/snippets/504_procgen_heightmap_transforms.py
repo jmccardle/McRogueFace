@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.5.0 status=ok
 """HeightMap Transform Operations Demo
 
 Demonstrates: scale, clamp, normalize, smooth, sparse_kernel (sharpen, edge detect)

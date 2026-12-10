@@ -101,7 +101,11 @@ void GridData::cellSizeChanged(sf::Vector2i old)
 {
     sf::Vector2i now = cellSize();
     for (auto& weak_view : views) {
-        if (auto view = weak_view.lock()) view->onCellSizeChanged(old, now);
+        if (auto view = weak_view.lock()) {
+            // #454: a view with its own cell size (or texture) does not change size with the data
+            const sf::Vector2i vo = view->renderCellSizeFor(old), vn = view->renderCellSizeFor(now);
+            if (vo != vn) view->onCellSizeChanged(vo, vn);
+        }
     }
     for (auto& layer : layers) {
         if (layer) layer->markDirty();   // chunks are rasterized at the cell size
@@ -112,6 +116,7 @@ void GridData::cellSizeChanged(sf::Vector2i old)
 bool GridData::ensureTextureForDrawing()
 {
     if (ptex) return true;
+    // #454: called only when nothing in the lookup order has a texture (UIGridView::render).
     auto texture = McRFPy_API::defaultTexture();
     if (!texture) return false;
     if (PyErr_WarnEx(McRFPy_API::texture_warning,
@@ -131,6 +136,14 @@ GridData::~GridData()
     if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
     if (entities_serial != 0) mcrf::unregister_wrapper(entities_serial);
 
+    // #270: Null out parent_grid in all layers so surviving shared_ptrs
+    // (held by Python wrappers) don't dangle after grid destruction. #651: first, in a pass
+    // that runs no Python: the pin releases below (entities' and layers') can free wrappers
+    // and so run Python (weakref callbacks), which must find no layer still in this grid.
+    for (auto& layer : layers) {
+        if (layer) layer->parent_grid = nullptr;
+    }
+
     // #437: entities that outlive their grid are detached, which also releases their
     // identity pins (#436). The vector still owns each entity during the loop, so a
     // released pin can't free an entity out from under us.
@@ -140,10 +153,11 @@ GridData::~GridData()
         }
     }
 
-    // #270: Null out parent_grid in all layers so surviving shared_ptrs
-    // (held by Python wrappers) don't dangle after grid destruction
-    for (auto& layer : layers) {
-        if (layer) layer->parent_grid = nullptr;
+    // #651: release the layers' pins. Over a copy, which owns each layer until the end: a
+    // released pin can free a wrapper and run Python.
+    const auto unlinked = layers;
+    for (const auto& layer : unlinked) {
+        if (layer) layer->syncIdentityPin();
     }
 
     // #332: cell storage is now plain uint8 planes (no per-cell back-pointers
@@ -283,9 +297,10 @@ std::shared_ptr<TileLayer> GridData::addTileLayer(int z_index, std::shared_ptr<P
 void GridData::attachLayer(std::shared_ptr<GridLayer> layer)
 {
     layer->parent_grid = this;
-    layers.push_back(std::move(layer));
+    layers.push_back(layer);
     layers_need_sort = true;
     markDirty();  // #427 - layer set changed; reaches views and their parents
+    layer->syncIdentityPin();  // #651: the grid now keeps the layer's wrapper
 }
 
 void GridData::removeLayer(std::shared_ptr<GridLayer> layer)
@@ -295,6 +310,9 @@ void GridData::removeLayer(std::shared_ptr<GridLayer> layer)
     layers.erase(it);
     if (layer->parent_grid == this) layer->parent_grid = nullptr;
     markDirty();  // #427 - layer set changed; reaches views and their parents
+    // Last (#651): releasing the pin can free the wrapper, and with it the layer, when the
+    // caller holds no shared_ptr of its own (`layer` is the caller's, so it lives to here).
+    layer->syncIdentityPin();
 }
 
 void GridData::sortLayers()
@@ -342,6 +360,12 @@ long GridData::wrapperKeepers(const PyObject* wrapper) const
 
 int GridData::traverseOwned(visitproc visit, void* arg)
 {
+    // #651: the layers' pinned wrappers. A layer without one holds no Python objects (only a
+    // wrapper can give it callbacks, and a pinned wrapper outlives its stay in the grid).
+    for (const auto& layer : layers) {
+        if (layer && layer->parent_grid == this && layer->identity_pin.pinned())
+            MCRF_VISIT(layer->identity_pin.visit(visit, arg));
+    }
     // The entity collection wrapper shares the vector and can outlive this map.
     if (!entities || entities.use_count() != 1) return 0;
     for (const auto& e : *entities) {
@@ -357,6 +381,8 @@ int GridData::traverseOwned(visitproc visit, void* arg)
 
 void GridData::clearOwned()
 {
+    // #651: layer pins stay: a pinned wrapper clears its own callbacks (its tp_clear sees the
+    // pin as its keeper), the others hold no Python objects, and ~GridData releases them.
     if (!entities || entities.use_count() != 1) return;
     // Decide first, act second: detaching releases a pin, which can free a wrapper.
     std::vector<std::shared_ptr<UIEntity>> detach, descend;

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.5.0 status=ok
 # Timers List - View all active timers
 import mcrfpy
 

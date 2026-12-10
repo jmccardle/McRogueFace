@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Grid,Scene] verified=0.5.0 status=ok
 # Grid Walkable - Walkable vs blocked tiles
 import mcrfpy
 

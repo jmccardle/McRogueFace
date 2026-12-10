@@ -4,7 +4,7 @@ SFML's sf::String(std::string) widens each byte to one code point through the C+
 locale, so Caption(text="╔") drew the three glyphs "â•”" (or tofu) and .text came back
 mangled. Text now crosses into and out of SFML through mcrf::from_utf8 / to_utf8.
 
-The default font (JetBrains Mono) is monospace and covers box drawing and shades, so a
+The default font (the engine font, McRogueFace Mono) is monospace and covers box drawing and shades, so a
 one-character caption must be exactly one cell wide whatever the character.
 """
 import sys

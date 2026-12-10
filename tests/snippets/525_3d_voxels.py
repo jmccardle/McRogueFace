@@ -1,4 +1,4 @@
-# mcrf: objects=[Scene,Viewport3D,VoxelGrid] verified=0.4.1-dev status=ok
+# mcrf: objects=[Scene,Viewport3D,VoxelGrid] verified=0.5.0 status=ok
 # VoxelGrid - materials, bulk fills, a voxel layer, and walkability from voxels
 import mcrfpy
 

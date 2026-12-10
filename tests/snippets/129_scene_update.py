@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.5.0 status=ok
 # Scene Update - Per-frame update method
 import mcrfpy
 import math

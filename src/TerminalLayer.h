@@ -139,7 +139,7 @@ public:
     bool selectedText(std::string& out);
     void clearSelection();
     // Set by the event that completed a selection drag (its left release or, when that was lost,
-    // #590, the next press or the motion after it), with the text read at that moment; on_select
+    // #590, the next left press), with the text read at that moment; on_select
     // is called with it (by the binding) after the event has been handled. Taken by the caller.
     bool select_completed = false;
     std::string select_completed_text;
@@ -271,8 +271,7 @@ private:
     bool selecting_alt_ = false;      // the screen it started on (a switch abandons the drag)
     bool gesture_selected_ = false;   // the drag has produced a selection
     bool drag_abandoned_ = false;     // the screen switched mid-drag: the rest of it is ignored
-    float drag_px_ = 0, drag_py_ = 0; // #590: the drag's last position, where a lost release ends it
-    uint64_t drag_releases_ = 0;      // #590: GameEngine::leftReleaseCount() at the drag's press
+    float drag_px_ = 0, drag_py_ = 0; // #590: the drag's last position, where a press that follows a lost release ends it
     GhosttyTrackedGridRefImpl* selection_end_ = nullptr;   // follows the selection's last cell
 };
 

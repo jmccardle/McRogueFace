@@ -1,11 +1,11 @@
-# mcrf: objects=[Caption,Color,Font,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Font,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("caption_demo")
 mcrfpy.current_scene = scene
 
 # Create a caption
-title = mcrfpy.Caption(text="Hello, World!", pos=(100, 50), font=mcrfpy.Font("assets/JetbrainsMono.ttf"))
+title = mcrfpy.Caption(text="Hello, World!", pos=(100, 50), font=mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf"))
 
 # Style it
 title.font_size = 24

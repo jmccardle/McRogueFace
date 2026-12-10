@@ -1,4 +1,4 @@
-# mcrf: objects=[Easing,Entity,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Easing,Entity,Grid,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("entity-demo")

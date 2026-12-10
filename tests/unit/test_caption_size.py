@@ -5,7 +5,7 @@ import mcrfpy
 
 print("Testing Caption size/w/h properties...")
 
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 caption = mcrfpy.Caption(text="Test Caption", pos=(100, 100), font=font)
 print(f"Caption created: {caption}")
 

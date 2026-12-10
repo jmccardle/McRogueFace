@@ -4,6 +4,7 @@
 #include "GameEngine.h"
 #include "McRFPy_Doc.h"
 #include "PyVector.h"
+#include "PyWrap.h"      // #590: mcrf::to_python
 
 int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 {
@@ -139,6 +140,14 @@ int PyMouse::set_grabbed(PyObject* self, PyObject* value, void* closure)
     return 0;
 }
 
+// #590: the drawable holding the mouse capture (GameEngine::mouse_capture), or None.
+PyObject* PyMouse::get_capture(PyObject* self, void* closure)
+{
+    GameEngine* engine = McRFPy_API::game;
+    if (!engine) Py_RETURN_NONE;
+    return mcrf::to_python(engine->mouseCaptureHolder());
+}
+
 PyGetSetDef PyMouse::getsetters[] = {
     // Position (read-only)
     {"x", (getter)PyMouse::get_x, NULL,
@@ -161,6 +170,16 @@ PyGetSetDef PyMouse::getsetters[] = {
      MCRF_PROPERTY(visible, "Whether the mouse cursor is visible (default: True)."), NULL},
     {"grabbed", (getter)PyMouse::get_grabbed, (setter)PyMouse::set_grabbed,
      MCRF_PROPERTY(grabbed, "Whether the mouse cursor is confined to the window (default: False)."), NULL},
+
+    // #590: mouse capture
+    {"capture", (getter)PyMouse::get_capture, NULL,
+     MCRF_PROPERTY(capture, "The drawable holding the mouse capture, or None (Drawable | None, read-only). "
+         "A press that a drawable's on_click takes captures the mouse for it: until every button it took is released, "
+         "it receives every button press and release through on_click and every motion through on_move, wherever the pointer is "
+         "(other drawables still get their hover callbacks; the wheel is not captured). "
+         "A release made over it reaches its on_cell_click too, as any click does; one made elsewhere reaches on_click only. "
+         "A release the window never receives is delivered to it, at the last known position, on the next press of that button "
+         "or when the window loses focus. Not the same as grabbed, which confines the cursor to the window."), NULL},
 
     {NULL}
 };

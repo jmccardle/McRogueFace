@@ -36,7 +36,7 @@ def size(tex):
 
 
 FONT = mcrfpy.Font(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "..", "..", "assets", "JetbrainsMono.ttf"))
+                                "..", "..", "assets", "McRogueFaceMono-Regular.ttf"))
 T16 = mcrfpy.Texture.from_font(FONT, 16)
 T24 = mcrfpy.Texture.from_font(FONT, 24)
 DT = mcrfpy.default_texture

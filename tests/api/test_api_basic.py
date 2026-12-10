@@ -17,7 +17,7 @@ test_scene = mcrfpy.Scene("api_test")
 ui = test_scene.children
 
 # Add various interactive elements
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # A button-like frame with click handler
 button_frame = mcrfpy.Frame(pos=(50, 50), size=(200, 60), fill_color=(64, 64, 128))

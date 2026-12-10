@@ -2,6 +2,8 @@
 
 #include "Viewport3D.h"
 #include <limits>
+#include <sstream>
+#include <stdexcept>
 #include "PyWrap.h"
 #include "Shader3D.h"
 #include "MeshLayer.h"
@@ -471,13 +473,25 @@ void Viewport3D::syncTCODCell(int x, int z) {
     tcodMap_->setProperties(x, z, vp.transparent, vp.walkable);
 }
 
-void Viewport3D::applyHeightmap(TCOD_heightmap_t* hm, float yScale) {
-    if (!hm) return;
+// #638: a map that does not fit the grid is refused, never resized or skipped. The
+// message names both sizes and the fix (the #625 style).
+static void requireGridSize(const TCOD_heightmap_t* hm, int gridWidth, int gridDepth) {
+    if (hm->w == gridWidth && hm->h == gridDepth) return;
+    std::ostringstream ss;
+    ss << "heightmap is " << hm->w << "x" << hm->h << " but the grid is " << gridWidth << "x"
+       << gridDepth << "; set grid_size first, or copy it into a " << gridWidth << "x" << gridDepth
+       << " map with copy_from(..., pos=)";
+    throw std::invalid_argument(ss.str());
+}
 
-    // Ensure grid matches heightmap dimensions
-    if (gridWidth_ != hm->w || gridDepth_ != hm->h) {
+void Viewport3D::applyHeightmap(TCOD_heightmap_t* hm, float yScale) {
+    if (!hm) throw std::invalid_argument("heightmap has no data");
+
+    // A grid that was never sized (0x0) takes the map's size; any other grid must match.
+    if (gridWidth_ == 0 && gridDepth_ == 0) {
         setGridSize(hm->w, hm->h);
     }
+    requireGridSize(hm, gridWidth_, gridDepth_);
 
     // Apply heights
     for (int z = 0; z < gridDepth_; z++) {
@@ -489,12 +503,14 @@ void Viewport3D::applyHeightmap(TCOD_heightmap_t* hm, float yScale) {
 }
 
 void Viewport3D::applyThreshold(TCOD_heightmap_t* hm, float minHeight, float maxHeight, bool walkable) {
-    if (!hm) return;
+    if (!hm) throw std::invalid_argument("heightmap has no data");
 
-    // Grid must match heightmap dimensions
-    if (gridWidth_ != hm->w || gridDepth_ != hm->h) {
-        return;  // Dimension mismatch
+    // A grid that was never sized (0x0) takes the map's size; any other grid must match.
+    // Same rule as applyHeightmap: both ways of creating the initial grid are valid.
+    if (gridWidth_ == 0 && gridDepth_ == 0) {
+        setGridSize(hm->w, hm->h);
     }
+    requireGridSize(hm, gridWidth_, gridDepth_);
 
     for (int z = 0; z < gridDepth_; z++) {
         for (int x = 0; x < gridWidth_; x++) {
@@ -999,7 +1015,7 @@ void Viewport3D::clearVoxelNavRegion(std::shared_ptr<VoxelGrid> grid) {
     syncToTCOD();
 }
 
-void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom) {
+void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom, double reference) {
     if (!grid || navGrid_.empty()) return;
 
     // Get voxel grid offset in world space
@@ -1011,6 +1027,10 @@ void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom
     int navOffsetX = static_cast<int>(std::floor(offset.x / cellSize_));
     int navOffsetZ = static_cast<int>(std::floor(offset.z / cellSize_));
 
+    // The highest voxel layer that may be a floor (#670): its top, in world Y (the grid's
+    // offset included, as `cell.height` below), at or below the reference.
+    const int maxFloorY = grid->floorLimit(reference, offset.y);
+
     // Project each column of the voxel grid to the navigation grid
     for (int vz = 0; vz < grid->depth(); vz++) {
         for (int vx = 0; vx < grid->width(); vx++) {
@@ -1020,7 +1040,7 @@ void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom
             if (!isValidCell(navX, navZ)) continue;
 
             // Get projection info from voxel column
-            VoxelGrid::NavInfo navInfo = grid->projectColumn(vx, vz, headroom);
+            VoxelGrid::NavInfo navInfo = grid->projectColumn(vx, vz, headroom, maxFloorY);
 
             // Update nav cell
             VoxelPoint& cell = at(navX, navZ);
@@ -2123,7 +2143,12 @@ static PyObject* Viewport3D_apply_heightmap(PyViewport3DObject* self, PyObject* 
         return NULL;
     }
 
-    self->data->applyHeightmap(hm->heightmap, y_scale);
+    try {
+        self->data->applyHeightmap(hm->heightmap, y_scale);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    }
     Py_RETURN_NONE;
 }
 
@@ -2151,7 +2176,12 @@ static PyObject* Viewport3D_apply_threshold(PyViewport3DObject* self, PyObject* 
         return NULL;
     }
 
-    self->data->applyThreshold(hm->heightmap, min_height, max_height, walkable != 0);
+    try {
+        self->data->applyThreshold(hm->heightmap, min_height, max_height, walkable != 0);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    }
     Py_RETURN_NONE;
 }
 
@@ -2578,12 +2608,13 @@ static PyObject* Viewport3D_voxel_layer_count(PyViewport3DObject* self, PyObject
 // =============================================================================
 
 static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"voxel_grid", "headroom", NULL};
+    static const char* kwlist[] = {"voxel_grid", "headroom", "reference", NULL};
     PyObject* voxel_grid_obj = nullptr;
     int headroom = 2;
+    PyObject* reference_obj = Py_None;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|i", const_cast<char**>(kwlist),
-                                      &voxel_grid_obj, &headroom)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|iO", const_cast<char**>(kwlist),
+                                      &voxel_grid_obj, &headroom, &reference_obj)) {
         return NULL;
     }
 
@@ -2606,7 +2637,21 @@ static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObj
         return NULL;
     }
 
-    self->data->projectVoxelToNav(vg->data, headroom);
+    // #670: world Y; each column's floor is its highest standing surface at or below it.
+    double reference = std::numeric_limits<double>::infinity();
+    if (reference_obj != Py_None) {
+        reference = PyFloat_AsDouble(reference_obj);
+        if (reference == -1.0 && PyErr_Occurred()) {
+            return NULL;
+        }
+        if (std::isnan(reference)) {
+            PyErr_SetString(PyExc_ValueError,
+                            "reference must be a height (a number, or None for no limit), not NaN");
+            return NULL;
+        }
+    }
+
+    self->data->projectVoxelToNav(vg->data, headroom, reference);
     Py_RETURN_NONE;
 }
 
@@ -2741,19 +2786,33 @@ PyMethodDef Viewport3D_methods[] = {
      "Returns:\n"
      "    VoxelPoint object for the cell"},
     {"apply_heightmap", (PyCFunction)mcrf::Viewport3D_apply_heightmap, METH_VARARGS | METH_KEYWORDS,
-     "apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None\n\n"
-     "Set cell heights from HeightMap.\n\n"
-     "Args:\n"
-     "    heightmap: HeightMap object\n"
-     "    y_scale: Vertical scale factor"},
+     MCRF_METHOD(Viewport3D, apply_heightmap,
+         MCRF_SIG("(heightmap: HeightMap, y_scale: float = 1.0)", "None"),
+         MCRF_DESC("Set each navigation cell's height to the map's value at (x, z) times y_scale."),
+         MCRF_ARGS_START
+         MCRF_ARG("heightmap", "HeightMap the size of the grid")
+         MCRF_ARG("y_scale", "Vertical scale factor")
+         MCRF_RAISES("ValueError", "the map's size differs from grid_size on a grid that has already been sized")
+         MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
+                   "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
+                   "grid is not resized: set grid_size first (it resets every cell), or copy the map into "
+                   "one of the grid's size with HeightMap.copy_from(..., pos=).")
+     )},
     {"apply_threshold", (PyCFunction)mcrf::Viewport3D_apply_threshold, METH_VARARGS | METH_KEYWORDS,
-     "apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None\n\n"
-     "Set cell walkability based on height thresholds.\n\n"
-     "Args:\n"
-     "    heightmap: HeightMap object\n"
-     "    min_height: Minimum height (0-1)\n"
-     "    max_height: Maximum height (0-1)\n"
-     "    walkable: Walkability value for cells in range"},
+     MCRF_METHOD(Viewport3D, apply_threshold,
+         MCRF_SIG("(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True)", "None"),
+         MCRF_DESC("Set walkable on every cell whose map value is within [min_height, max_height]."),
+         MCRF_ARGS_START
+         MCRF_ARG("heightmap", "HeightMap the size of the grid")
+         MCRF_ARG("min_height", "Lowest map value in range")
+         MCRF_ARG("max_height", "Highest map value in range")
+         MCRF_ARG("walkable", "Walkability given to the cells in range")
+         MCRF_RAISES("ValueError", "the map's size differs from grid_size on a grid that has already been sized")
+         MCRF_NOTE("Never-sized rule: on a grid that was never sized (grid_size is (0, 0)), this call sets "
+                   "grid_size to the map's size. On a sized grid a size mismatch raises ValueError and the "
+                   "grid is not resized: set grid_size first (it resets every cell), or copy the map into "
+                   "one of the grid's size with HeightMap.copy_from(..., pos=).")
+     )},
     {"set_slope_cost", (PyCFunction)mcrf::Viewport3D_set_slope_cost, METH_VARARGS | METH_KEYWORDS,
      "set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None\n\n"
      "Calculate slope costs and mark steep cells unwalkable.\n\n"
@@ -2924,18 +2983,28 @@ PyMethodDef Viewport3D_methods[] = {
 
     // Voxel-to-Nav projection methods (Milestone 12)
     {"project_voxel_to_nav", (PyCFunction)mcrf::Viewport3D_project_voxel_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2) -> None\n\n"
+     "project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2, reference: float | None = None) -> None\n\n"
      "Project a VoxelGrid to the navigation grid.\n\n"
-     "Scans each column of the voxel grid and updates corresponding\n"
-     "navigation cells with walkability, transparency, height, and cost\n"
-     "(the floor material's path_cost; 0 is impassable). A cell is opaque only\n"
-     "if an opaque voxel sits at eye level: headroom voxels above its own floor\n"
-     "when walkable, else above the lowest floor among it and its 8 neighbours\n"
+     "Each column of the voxel grid sets its navigation cell. The column's floor is\n"
+     "its highest standing voxel whose top is at or below reference: a solid voxel\n"
+     "with headroom air voxels above it, inside the grid (the grid's top counts as no\n"
+     "air). A roof, or an upper storey, above the reference is skipped, so the\n"
+     "reference picks the storey to project; None means no limit (the highest standing\n"
+     "surface, which is the roof of a room with open sky above it). A column with a\n"
+     "floor is walkable, its height is the floor's top and its cost the floor\n"
+     "material's path_cost (0 is impassable); a column without one is not walkable.\n"
+     "A cell is opaque only if an opaque voxel sits at eye level: headroom voxels\n"
+     "above its own floor when walkable, else above the lowest floor among its 8\n"
+     "neighbours, all taken at the same reference, so sight is judged per storey\n"
      "(see VoxelGrid.project_column).\n\n"
      "Args:\n"
      "    voxel_grid: VoxelGrid to project\n"
      "    headroom: Required air voxels above floor for walkability, and the\n"
-     "        eye height for transparency (default: 2)"},
+     "        eye height for transparency (default: 2)\n"
+     "    reference: World Y (the grid's offset included, as cell heights are). A\n"
+     "        floor qualifies when its top is <= reference, so a cell's height, or an\n"
+     "        entity's foot height, passed back selects its storey. None (default):\n"
+     "        no limit. NaN raises ValueError."},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
      "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"

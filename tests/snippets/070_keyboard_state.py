@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Scene] verified=0.5.0 status=ok
 # Keyboard State - Track key presses
 import mcrfpy
 

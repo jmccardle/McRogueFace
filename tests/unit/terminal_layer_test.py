@@ -35,7 +35,7 @@ def raises(name, exc, fn, needle=None):
         test(name, False, "did not raise")
 
 
-FONT = mcrfpy.Font("assets/JetbrainsMono.ttf")
+FONT = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts")
 BOLD = mcrfpy.Font(os.path.join(FONTS, "DejaVuSansMono-Bold.ttf"))
 WIDE = mcrfpy.Font(os.path.join(FONTS, "DroidSansFallback-subset.ttf"))

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Scene] verified=0.5.0 status=ok
 # Caption Styling - Text colors and fonts
 import mcrfpy
 

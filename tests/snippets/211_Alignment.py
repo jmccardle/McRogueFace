@@ -1,4 +1,4 @@
-# mcrf: objects=[Alignment,Caption,Color,Frame,Scene,Sprite] verified=0.4.0 status=ok
+# mcrf: objects=[Alignment,Caption,Color,Frame,Scene,Sprite] verified=0.5.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("alignment_demo")

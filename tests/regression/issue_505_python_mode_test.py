@@ -7,9 +7,9 @@ runs the script headless and EXITS (before, it fell through to the game loop and
   python script.py arg            runs, exits 0, sys.argv == [script, arg]
   python raising.py               nonzero exit, traceback on stderr
   python --run-forever script.py  overrides the exit: stays up until killed
-  mcrogueface --headless script.py   (non-python name) is still game mode: it does NOT
-                                  exit by itself (a script that returns hands over to
-                                  the frame loop), so the runner has to kill it
+  mcrogueface --headless script.py   (non-python name) is game mode, but headless a script
+                                  that returns ends the run the same way (#677: exit 0
+                                  with nothing pending); --run-forever keeps it up
 
 Both a venv's ENV/bin/python and a bare symlink named `python` beside an engine are covered.
 Every layout is private to the test (copied binary + symlinks), never build/.
@@ -115,11 +115,15 @@ with tempfile.TemporaryDirectory() as tmp:
     os.symlink(ENGINE_NAME, os.path.join(env_dir, "bin", "python"))
     python_mode_checks("venv ENV/bin/python", os.path.join(env_dir, "bin", "python"), tmp)
 
-    # --- non-python basename: a script is still game mode -------------------------------------
+    # --- non-python basename: game mode. Headless, a returning script ends the run (#677) ---
     script = os.path.join(tmp, "ok505.py")
     rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", script], tmp, STAY_UP_TIMEOUT)
     check("MARK505" in out, "game mode: the script ran (%r)" % out[:120])
-    check(rc is None, "game mode: `mcrogueface script.py` does not exit by itself (rc=%r)" % rc)
+    check(rc == 0, "game mode: headless `mcrogueface script.py` with nothing pending exits 0 (#677) (rc=%r)" % rc)
+    rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", "--run-forever", script], tmp,
+                       STAY_UP_TIMEOUT)
+    check("MARK505" in out and rc is None,
+          "game mode: `mcrogueface --headless --run-forever script.py` stays up (rc=%r)" % rc)
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))

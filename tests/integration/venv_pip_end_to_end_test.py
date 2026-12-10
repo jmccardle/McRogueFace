@@ -94,8 +94,13 @@ def snapshot(e):
     return snap
 
 
+# Child deadlines scale with the runner's (x10 debug, x30 TSan, x50 Valgrind), so a slow
+# instrumented engine is not reported as a hang; the runner's own timeout still bounds the test.
+_SLOW = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
+
+
 def run(argv, timeout, cwd):
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout * _SLOW, env=env, cwd=cwd)
 
 
 def out_of(r):

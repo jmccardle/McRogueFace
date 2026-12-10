@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene,Timer] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene,Timer] verified=0.5.0 status=ok
 # Complete health bar example: two bars, a combat timer and test keys
 import mcrfpy
 

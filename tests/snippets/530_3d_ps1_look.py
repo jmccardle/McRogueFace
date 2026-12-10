@@ -1,4 +1,4 @@
-# mcrf: objects=[HeightMap,Scene,Viewport3D] verified=0.4.1-dev status=ok
+# mcrf: objects=[HeightMap,Scene,Viewport3D] verified=0.5.0 status=ok
 # The PS1 look - render resolution, vertex snapping and dithering
 import mcrfpy
 

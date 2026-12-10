@@ -139,6 +139,11 @@ GridLayer::~GridLayer() {
     if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
 }
 
+void GridLayer::syncIdentityPin(bool pin)
+{
+    identity_pin.sync(pin && parent_grid != nullptr, serial_number);
+}
+
 void GridLayer::initChunks() {
     // Calculate chunk dimensions
     chunks_x = (grid_x + CHUNK_SIZE - 1) / CHUNK_SIZE;
@@ -220,6 +225,14 @@ void GridLayer::getChunkBounds(int chunk_x, int chunk_y, int& start_x, int& star
 static std::vector<sf::Vertex>& chunkVertexScratch() {
     static std::vector<sf::Vertex> verts;
     return verts;
+}
+
+void GridLayer::syncDrawnCellSize(int cell_width, int cell_height) {
+    const sf::Vector2i now(cell_width, cell_height);
+    if (drawn_cell_size != now) {
+        std::fill(chunk_dirty.begin(), chunk_dirty.end(), true);
+        drawn_cell_size = now;
+    }
 }
 
 void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_height) {
@@ -484,6 +497,7 @@ void ColorLayer::render(sf::RenderTarget& target,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) {
     if (!visible) return;
+    syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
 
     // Calculate visible chunk range
     int chunk_left = std::max(0, left_edge / CHUNK_SIZE);
@@ -617,7 +631,9 @@ void TileLayer::resize(int new_grid_x, int new_grid_y) {
 
 std::shared_ptr<PyTexture> TileLayer::drawTexture() const {
     if (texture) return texture;
-    return parent_grid ? parent_grid->getTexture() : nullptr;
+    if (!parent_grid) return nullptr;
+    // #454: while a view draws, its view_texture (else the data's); otherwise the data's.
+    return parent_grid->drawing_texture ? parent_grid->drawing_texture : parent_grid->getTexture();
 }
 
 // Render a single chunk to its cached texture
@@ -700,6 +716,7 @@ void TileLayer::render(sf::RenderTarget& target,
                       float zoom, int cell_width, int cell_height) {
     auto texture = drawTexture();
     if (!visible || !texture) return;
+    syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
     // #454: the cached chunks show the texture they were drawn with. (Not markDirty():
     // nothing else needs repainting, and this is the middle of a paint.)
     if (drawn_with.lock() != texture) {
@@ -1033,13 +1050,14 @@ static PyObject* layer_wrapper(const std::shared_ptr<GridLayer>& layer,
 {
     PyObject* result = mcrf::cached_wrapper<Obj>(layer->serial_number, type, [&](Obj* o) {
         new (&o->data) std::shared_ptr<Layer>(std::static_pointer_cast<Layer>(layer));
-        new (&o->grid) std::shared_ptr<GridData>(grid);
+        new (&o->grid) std::weak_ptr<GridData>(grid);
     });
     if (!result) return nullptr;
     // A live wrapper is asked for by the grid that holds its layer: its grid
     // reference must name that grid.
     auto* o = (Obj*)result;
-    if (o->grid != grid) o->grid = grid;
+    if (o->grid.lock() != grid) o->grid = grid;
+    layer->syncIdentityPin();   // #651: pin a new wrapper for a layer in a grid
     return result;
 }
 
@@ -1109,6 +1127,7 @@ int PyGridLayerAPI::ColorLayer_init(PyColorLayerObject* self, PyObject* args, Py
     if (self->data && self->data->serial_number != 0) {
         mcrf::unregister_wrapper(self->data->serial_number);
     }
+    if (self->data) self->data->syncIdentityPin(false);   // #651: nor be pinned to it
     self->data = std::make_shared<ColorLayer>(z_index, grid_x, grid_y, nullptr);
     if (name_str) {
         self->data->name = name_str;
@@ -1348,17 +1367,18 @@ PyObject* PyGridLayerAPI::ColorLayer_draw_fov(PyColorLayerObject* self, PyObject
         return NULL;
     }
 
-    if (!self->grid) {
+    GridData* grid = self->data->parent_grid;   // #651: the layer says where it is
+    if (!grid) {
         PyErr_SetString(PyExc_RuntimeError, "Layer is not attached to a grid");
         return NULL;
     }
 
     // Get radius from grid if not specified
     if (radius < 0) {
-        radius = self->grid->fov_radius;
+        radius = grid->fov_radius;
     }
     if (was_none) {
-        algorithm = self->grid->fov_algorithm;
+        algorithm = grid->fov_algorithm;
     }
 
     self->data->drawFOV(source_x, source_y, radius, algorithm, visible_color, discovered_color, unknown_color);
@@ -1382,7 +1402,7 @@ PyObject* PyGridLayerAPI::ColorLayer_apply_perspective(PyColorLayerObject* self,
         return NULL;
     }
 
-    if (!self->grid) {
+    if (!self->data->parent_grid) {   // #651: the layer says where it is
         PyErr_SetString(PyExc_RuntimeError, "Layer is not attached to a grid");
         return NULL;
     }
@@ -1836,12 +1856,14 @@ PyObject* PyGridLayerAPI::ColorLayer_get_grid(PyColorLayerObject* self, void* cl
         Py_RETURN_NONE;
     }
 
-    if (!self->grid) {
+    // #651: the wrapper's reference does not own the grid; a grid that is gone is no grid.
+    auto grid = self->grid.lock();
+    if (!grid) {
         Py_RETURN_NONE;
     }
 
     // Returns the live cached wrapper if one exists (preserves identity: layer.grid is layer.grid)
-    return mcrf::to_python(self->grid);
+    return mcrf::to_python(grid);
 }
 
 // #588: `layer.grid = value` for every layer type (ColorLayer, TileLayer, TerminalLayer).
@@ -2069,6 +2091,7 @@ int PyGridLayerAPI::TileLayer_init(PyTileLayerObject* self, PyObject* args, PyOb
     if (self->data && self->data->serial_number != 0) {
         mcrf::unregister_wrapper(self->data->serial_number);
     }
+    if (self->data) self->data->syncIdentityPin(false);   // #651: nor be pinned to it
     self->data = std::make_shared<TileLayer>(z_index, grid_x, grid_y, nullptr, texture);
     if (name_str) {
         self->data->name = name_str;
@@ -2609,12 +2632,14 @@ PyObject* PyGridLayerAPI::TileLayer_get_grid(PyTileLayerObject* self, void* clos
         Py_RETURN_NONE;
     }
 
-    if (!self->grid) {
+    // #651: the wrapper's reference does not own the grid; a grid that is gone is no grid.
+    auto grid = self->grid.lock();
+    if (!grid) {
         Py_RETURN_NONE;
     }
 
-    // Returns the cached wrapper when alive (preserves identity: layer.grid is layer.grid)
-    return mcrf::to_python(self->grid);
+    // Returns the live cached wrapper if one exists (preserves identity: layer.grid is layer.grid)
+    return mcrf::to_python(grid);
 }
 
 int PyGridLayerAPI::TileLayer_set_grid(PyTileLayerObject* self, PyObject* value, void* closure) {

@@ -64,12 +64,14 @@ parent6 = mcrfpy.Frame(pos=(0, 0), size=(400, 300))
 line = mcrfpy.Line(start=(0, 0), end=(50, 0), align=mcrfpy.Alignment.TOP_LEFT, margin=25)
 parent6.children.append(line)
 # The line's bounding box lands at the margin; its pos is the midpoint (#426: aligning
-# used to move only pos and leave the drawn line at the origin)
-if (abs(line.start.x - 25) < 0.1 and abs(line.start.y - 25) < 0.1 and
-        abs(line.end.x - 75) < 0.1 and abs(line.pos.x - 50) < 0.1):
+# used to move only pos and leave the drawn line at the origin). The box includes the
+# thickness (#668), so a 1px horizontal line's centre is half a pixel below the margin.
+if (abs(line.start.x - 25) < 0.1 and abs(line.start.y - 25.5) < 0.1 and
+        abs(line.end.x - 75) < 0.1 and abs(line.pos.x - 50) < 0.1 and
+        abs(line.bounds[0].y - 25) < 0.1):
     print("  PASS: Line align constructor arg works")
 else:
-    print(f"  FAIL: Expected start (25, 25), end (75, 25), pos (50, 25); got "
+    print(f"  FAIL: Expected start (25, 25.5), end (75, 25.5), pos (50, 25.5); got "
           f"{line.start}, {line.end}, {line.pos}")
     sys.exit(1)
 

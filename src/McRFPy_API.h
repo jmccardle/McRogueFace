@@ -25,8 +25,16 @@ public:
     static PyObject* mcrf_module;
     static std::shared_ptr<PyFont> default_font;
     static std::shared_ptr<PyTexture> default_texture;
-    // The default font, loaded on first use (#451).
+    // The engine font, McRogueFace Mono (#600), relative to the engine's directory (#648).
+    static constexpr const char* ENGINE_FONT = "assets/McRogueFaceMono-Regular.ttf";
+    // Its full path: executableDirectory() / ENGINE_FONT, whatever the working directory.
+    static std::filesystem::path engineFontPath();
+    // mcrfpy.default_font: the engine font unless a script assigned another, loaded on first
+    // use (#451). nullptr if the engine font can't be loaded; the failure is not cached, so the
+    // next use tries again (#648). Sets no Python error: engine code calls it before Python runs.
     static std::shared_ptr<PyFont> defaultFont();
+    // defaultFont() for Python callers: nullptr with OSError set, naming the path (#648).
+    static std::shared_ptr<PyFont> defaultFontOrRaise();
     // The default texture, loaded on first use (#451). nullptr with RuntimeError set when
     // there is no display to create it on.
     static std::shared_ptr<PyTexture> defaultTexture();

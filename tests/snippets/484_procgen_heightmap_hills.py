@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,Scene] verified=0.5.0 status=ok
 """HeightMap Hills and Craters Demo
 
 Demonstrates: add_hill, dig_hill

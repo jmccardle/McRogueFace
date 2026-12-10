@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,Frame,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,Frame,Grid,Scene] verified=0.5.0 status=ok
 # Grid Display Size - Viewport dimensions
 import mcrfpy
 

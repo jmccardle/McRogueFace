@@ -1,4 +1,4 @@
-# mcrf: objects=[Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Grid,Scene] verified=0.5.0 status=ok
 # Hello Grid - Create a tile-based grid
 import mcrfpy
 

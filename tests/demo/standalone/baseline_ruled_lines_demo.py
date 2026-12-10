@@ -8,7 +8,7 @@ from the metrics properties (ascent, descent, line_height, advance); nothing is 
 per font. The bottom panel shows the same text at one pos.y under TOP, BASELINE and
 EM_TOP, with a line at that y.
 
-Fonts: the bundled JetBrains Mono at three sizes, plus any font files given on the
+Fonts: the engine font (McRogueFace Mono) at three sizes, plus any font files given on the
 command line or in MCRF_DEMO_FONTS (colon-separated). A path may end in "@SIZE" to pick
 its pixel size (default 32), e.g. Px437_IBM_EGA_8x14.ttf@32: the Px437 pixel fonts have a
 16 px em whatever their cell height, so multiples of 16 keep their pixels whole.
@@ -33,8 +33,8 @@ LINE = mcrfpy.Color(220, 80, 80)
 GUIDE = mcrfpy.Color(90, 90, 140)
 INK = mcrfpy.Color(240, 240, 240)
 LABEL = mcrfpy.Color(150, 150, 170)
-BUILTIN = [("assets/JetbrainsMono.ttf", 16), ("assets/JetbrainsMono.ttf", 24),
-           ("assets/JetbrainsMono.ttf", 40)]
+BUILTIN = [("assets/McRogueFaceMono-Regular.ttf", 16), ("assets/McRogueFaceMono-Regular.ttf", 24),
+           ("assets/McRogueFaceMono-Regular.ttf", 40)]
 
 
 def parse(spec):

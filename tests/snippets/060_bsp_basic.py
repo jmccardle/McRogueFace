@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.5.0 status=ok
 # BSP Basic - Binary space partition for dungeon generation
 import mcrfpy
 

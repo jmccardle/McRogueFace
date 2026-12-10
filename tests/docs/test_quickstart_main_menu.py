@@ -21,7 +21,7 @@ scene.activate()
 mcrfpy.step(0.01)
 
 # Load font
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Add background using modern Frame API (keyword args)
 bg = mcrfpy.Frame(

@@ -22,6 +22,7 @@
 #include "Audio.h"
 #include "Utf8.h"  // #477
 #include "PyKey.h"
+#include "PyWindow.h"  // #591: focus callbacks
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #endif
@@ -192,6 +193,9 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
 #endif
         window->setFramerateLimit(60);
         render_target = window.get();
+#ifndef MCRF_HEADLESS
+        window_focused = window->hasFocus();   // #591: the events report changes from here on
+#endif
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
         // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
@@ -207,7 +211,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
             imguiInitialized = true;
             // Register settings handler before .ini is loaded (happens on first frame)
             ImGuiConsole::registerSettingsHandler();
-            // Load JetBrains Mono for crisp console text (will be overridden by .ini if present)
+            // Load the engine font for crisp console text (will be overridden by .ini if present)
             ImGuiConsole::reloadFont(16.0f);
         }
 #endif
@@ -227,9 +231,8 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     McRFPy_API::game = this;
     mcrf::audio::configure(config.audio_enabled);  // #406: before any Python runs
 
-    // Initialize profiler overlay
-    // (Never shown headless, and it would load the font, #451.)
-    if (!headless) profilerOverlay = new ProfilerOverlay(getFont());
+    // The profiler overlay is made by the first press of its key (#648): that is where the
+    // engine font is used, so a font that can't be loaded is reported there.
     
     // Only load game.py if no custom script/command/module/exec is specified
     bool should_load_game = config.script_path.empty() && 
@@ -430,13 +433,19 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
 }
 void GameEngine::quit() { running = false; }
 void GameEngine::setPause(bool p) { paused = p; }
-sf::Font & GameEngine::getFont() {
-    // Loaded on first use, not at startup (#451): -c / -m runs from any directory.
+// Loads Resources::font, the engine font, found next to the engine whatever the working
+// directory (#648), on first use (#451). A failure is not cached: a later call tries again.
+static bool loadEngineFont()
+{
     static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
-        Resources::font.loadFromFile("./assets/JetbrainsMono.ttf");
-    }
+    if (!loaded) loaded = Resources::font.loadFromFile(McRFPy_API::engineFontPath().string());
+    return loaded;
+}
+
+sf::Font & GameEngine::getFont() {
+    // An engine font that can't be loaded leaves this font empty (text draws nothing); the
+    // profiler overlay, which needs it, reports the path (#648).
+    loadEngineFont();
     return Resources::font;
 }
 sf::RenderWindow & GameEngine::getWindow() { 
@@ -945,6 +954,17 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
     }
 }
 
+// #591: one dispatch point for both backends (SDL2 translates its focus window events into
+// these sf::Event types) and for automation's injected events. The state is recorded even
+// when an exit is pending; only the callback is skipped then (#557).
+void GameEngine::noteFocus(bool gained)
+{
+    if (gained == window_focused) return;
+    window_focused = gained;
+    if (McRFPy_API::exitPending()) return;
+    PyWindow::call_focus_callback(gained);
+}
+
 bool GameEngine::devConsoleOwnsKeyboard() const
 {
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
@@ -1051,6 +1071,13 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         pointer_pos = injected ? p : windowToGameCoords(p);
     };
+    // #590: a press of a button the capture already holds proves its release was lost (made where
+    // the window never saw it). The holder gets that release first, where the pointer was last
+    // known, so every press it took is paired with a release; then this press goes as any does.
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
+        (mouse_capture.buttons & (1u << event.mouseButton.button))) {
+        if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
+    }
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         notePointer(event.mouseButton.x, event.mouseButton.y);
     else if (event.type == sf::Event::MouseWheelScrolled)
@@ -1089,9 +1116,20 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     // focus returns restores hover.
     else if (event.type == sf::Event::MouseLeft || event.type == sf::Event::LostFocus)
     {
+        // #590: an unfocused window may never receive the release of a held button, so the capture
+        // ends here with the release of each button it holds. (Leaving the window does not end
+        // it: the motion and the release made outside are what capture is for.)
+        if (event.type == sf::Event::LostFocus && mouse_capture.buttons &&
+            !releaseCapturedButtons(mouse_capture.buttons)) return;
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
             pyscene->do_mouse_leave();
         }
+        if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
+        return;
+    }
+    else if (event.type == sf::Event::GainedFocus)
+    {
+        noteFocus(true);   // #591
         return;
     }
     // #495 - Typed text: what a key press produced after layout, dead-key and IME
@@ -1130,6 +1168,30 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     }
 }
 
+std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
+{
+    // A holder that no longer exists still owns its buttons' releases (they go to nobody), so
+    // the state is kept until they arrive; it just has no holder to report.
+    return mouse_capture.buttons ? mouse_capture.holder.lock() : nullptr;
+}
+
+bool GameEngine::releaseCapturedButtons(unsigned mask)
+{
+    static const char* const names[] = {"left", "right", "middle", "x1", "x2"};
+    for (unsigned b = 0; b < sizeof(names) / sizeof(names[0]); ++b) {
+        const unsigned bit = 1u << b;
+        if (!(mask & mouse_capture.buttons & bit)) continue;
+        auto holder = mouse_capture.holder.lock();
+        mouse_capture.buttons &= ~bit;
+        if (!mouse_capture.buttons) mouse_capture.holder.reset();
+        if (!holder) continue;   // it no longer exists: its release goes to nobody
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
+            pyscene->deliver_captured(holder.get(), names[b], "end");
+        if (McRFPy_API::exitPending()) return false;
+    }
+    return true;
+}
+
 bool GameEngine::filterDevInput(const sf::Event& event)
 {
     // #508: a keystroke is KeyPressed, the text it typed (TextEntered, possibly several code
@@ -1143,11 +1205,20 @@ bool GameEngine::filterDevInput(const sf::Event& event)
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
     // has none, so there F3 always reaches the game.
-    if (profilerOverlay && profiler_key != sf::Keyboard::Unknown &&
+    if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
         if (event.type == sf::Event::KeyPressed && !key_event_repeat) {  // #549: not on repeats
-            profilerOverlay->toggle();
+            if (!profilerOverlay) {
+                if (loadEngineFont()) {
+                    profilerOverlay = new ProfilerOverlay(Resources::font);
+                } else {
+                    // #648: no Python caller to raise to; say why the overlay can't open.
+                    fprintf(stderr, "Profiler overlay: the engine font %s could not be loaded\n",
+                            McRFPy_API::engineFontPath().string().c_str());
+                }
+            }
+            if (profilerOverlay) profilerOverlay->toggle();
             hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke
@@ -1185,7 +1256,6 @@ void GameEngine::sUserInput()
     {
         // #497: before any filtering below, so a key the console swallows still updates them
         noteKeyModifiers(event);
-        noteMouseRelease(event);   // #590: also a release the console or a dev hotkey takes
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
         // Process event through ImGui first (SFML builds only)
         if (imguiInitialized) {

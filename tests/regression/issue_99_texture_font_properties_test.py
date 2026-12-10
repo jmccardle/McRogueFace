@@ -111,7 +111,7 @@ def test_font_properties():
     tests_total = 0
 
     # Create a font
-    font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+    font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
     # Test 1: family property
     tests_total += 1
@@ -129,7 +129,7 @@ def test_font_properties():
     tests_total += 1
     try:
         source = font.source
-        if "JetbrainsMono.ttf" in source:
+        if "McRogueFaceMono-Regular.ttf" in source:
             print(f"PASS: source = '{source}'")
             tests_passed += 1
         else:
@@ -170,7 +170,7 @@ def test_property_introspection():
 
     # Test Font properties in dir()
     tests_total += 1
-    font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+    font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
     font_props = dir(font)
     expected_font_props = ['family', 'source']
 

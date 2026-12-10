@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,Scene,TileLayer] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,Scene,TileLayer] verified=0.5.0 status=ok
 # Grid Layers - Multiple tile layers
 import mcrfpy
 

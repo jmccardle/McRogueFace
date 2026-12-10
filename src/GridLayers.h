@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "Python.h"
 #include "structmember.h"
+#include "PyWrap.h"     // #651: mcrf::PyIdentityPin
 #include <libtcod.h>
 #include <memory>
 #include <vector>
@@ -47,10 +48,26 @@ public:
     // size is not retried (and not re-reported) until the required size changes.
     std::vector<std::pair<unsigned int, unsigned int>> chunk_texture_failed_size;
     int cached_cell_width, cached_cell_height;                  // Cell size used for cached textures
+    // #454: the cell size the cached chunks were last drawn at. Views of one GridData can draw
+    // at different cell sizes, so a different one redraws them (see syncDrawnCellSize).
+    sf::Vector2i drawn_cell_size{0, 0};
+    void syncDrawnCellSize(int cell_width, int cell_height);
 
     // #430: PythonObjectCache key for this layer's ColorLayer/TileLayer wrapper
     // (0 = no wrapper yet). Unregistered in ~GridLayer.
     uint64_t serial_number = 0;
+
+    // #651: the Python wrapper, held exactly while a grid holds this layer, as drawables and
+    // entities are (#436/#443). The grid's owner reports it to the collector (GridData::
+    // traverseOwned), so a layer's owners are its wrapper and a grid that keeps that wrapper
+    // alive: the wrapper may then report the layer's callbacks (TerminalLayer). Synced only by
+    // syncIdentityPin(); never read it as "the wrapper" (use PyGridLayerAPI::pyobject_for).
+    mcrf::PyIdentityPin identity_pin;
+    // The one place the pin changes: pinned while parent_grid is set. Called wherever
+    // parent_grid changes (GridData::attachLayer/removeLayer/~GridData) and by the converter
+    // that makes a wrapper. `pin` false releases it whatever the grid: the wrapper registered
+    // for this layer was replaced (a re-run __init__).
+    void syncIdentityPin(bool pin = true);
 
     GridLayer(GridLayerType type, int z_index, int grid_x, int grid_y, GridData* parent);
     virtual ~GridLayer();
@@ -207,20 +224,23 @@ public:
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<GridLayer> data;
-    std::shared_ptr<GridData> grid;  // Parent grid reference
+    std::weak_ptr<GridData> grid;    // Parent grid reference (#651: not an owner)
 } PyGridLayerObject;
 
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<ColorLayer> data;
-    std::shared_ptr<GridData> grid;
+    // #651: the grid that holds the layer, not an owner of it (as UIEntity's grid, #437): the
+    // grid owns the layer and pins this wrapper, so a strong reference back would be a cycle
+    // no owner could report. Expires with the grid; data->parent_grid is the truth.
+    std::weak_ptr<GridData> grid;
     PyObject* weakreflist;  // #430: needed for the wrapper cache
 } PyColorLayerObject;
 
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<TileLayer> data;
-    std::shared_ptr<GridData> grid;
+    std::weak_ptr<GridData> grid;   // #651: not an owner (see PyColorLayerObject)
     PyObject* weakreflist;  // #430: needed for the wrapper cache
 } PyTileLayerObject;
 
@@ -335,7 +355,7 @@ namespace mcrfpydef {
             if (obj->weakreflist) PyObject_ClearWeakRefs(self);
             // Members were placement-new'd in tp_new / pyobject_for.
             using LayerPtr = std::shared_ptr<ColorLayer>;
-            using GridPtr = std::shared_ptr<GridData>;
+            using GridPtr = std::weak_ptr<GridData>;
             obj->data.~LayerPtr();
             obj->grid.~GridPtr();
             Py_TYPE(self)->tp_free(self);
@@ -398,7 +418,7 @@ namespace mcrfpydef {
             PyColorLayerObject* self = (PyColorLayerObject*)type->tp_alloc(type, 0);
             if (!self) return NULL;
             new (&self->data) std::shared_ptr<ColorLayer>();
-            new (&self->grid) std::shared_ptr<GridData>();
+            new (&self->grid) std::weak_ptr<GridData>();
             return (PyObject*)self;
         }
     };
@@ -414,7 +434,7 @@ namespace mcrfpydef {
             if (obj->weakreflist) PyObject_ClearWeakRefs(self);
             // Members were placement-new'd in tp_new / pyobject_for.
             using LayerPtr = std::shared_ptr<TileLayer>;
-            using GridPtr = std::shared_ptr<GridData>;
+            using GridPtr = std::weak_ptr<GridData>;
             obj->data.~LayerPtr();
             obj->grid.~GridPtr();
             Py_TYPE(self)->tp_free(self);
@@ -476,7 +496,7 @@ namespace mcrfpydef {
             PyTileLayerObject* self = (PyTileLayerObject*)type->tp_alloc(type, 0);
             if (!self) return NULL;
             new (&self->data) std::shared_ptr<TileLayer>();
-            new (&self->grid) std::shared_ptr<GridData>();
+            new (&self->grid) std::weak_ptr<GridData>();
             return (PyObject*)self;
         }
     };

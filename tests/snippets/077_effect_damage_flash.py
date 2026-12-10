@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,InputState,Key,Scene,Sprite,Timer] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,InputState,Key,Scene,Sprite,Timer] verified=0.5.0 status=ok
 # Effect Damage Flash - Hit feedback on frame
 import mcrfpy
 

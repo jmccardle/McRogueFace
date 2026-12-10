@@ -1,4 +1,4 @@
-# mcrf: objects=[Key,Model3D,Scene,Timer,Viewport3D,VoxelGrid] verified=0.4.1-dev status=ok
+# mcrf: objects=[Key,Model3D,Scene,Timer,Viewport3D,VoxelGrid] verified=0.5.0 status=ok
 # A voxel vehicle - moving and turning a VoxelGrid with offset, rotation, pitch and roll
 import math
 

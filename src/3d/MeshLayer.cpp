@@ -2,11 +2,16 @@
 
 #include "MeshLayer.h"
 #include "Model3D.h"
+#include "PyTexture.h"
 #include "Viewport3D.h"
 #include "Shader3D.h"
 #include "../platform/GLContext.h"
 #include "PyWrap.h"
+#include <climits>
 #include <cmath>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 
 // GL headers based on backend
 #if defined(MCRF_SDL2)
@@ -55,8 +60,14 @@ bool MeshLayer::isAttachedTo(const Viewport3D* vp) const {
 // =============================================================================
 
 void MeshLayer::setSpriteSheetLayout(int tilesPerRow, int tilesPerCol) {
-    tilesPerRow_ = tilesPerRow > 0 ? tilesPerRow : 1;
-    tilesPerCol_ = tilesPerCol > 0 ? tilesPerCol : 1;
+    if (tilesPerRow <= 0 || tilesPerCol <= 0) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout needs positive counts, got (" << tilesPerRow << ", " << tilesPerCol << ")";
+        throw std::invalid_argument(ss.str());
+    }
+    tilesPerRow_ = tilesPerRow;
+    tilesPerCol_ = tilesPerCol;
+    layoutSet_ = true;
 }
 
 // =============================================================================
@@ -104,11 +115,12 @@ void MeshLayer::buildFromHeightmap(TCOD_heightmap_t* heightmap, float yScale, fl
             vec3 p01(x * cellSize, h01, (z + 1) * cellSize);
             vec3 p11((x + 1) * cellSize, h11, (z + 1) * cellSize);
 
-            // UVs (tiled across terrain, will be adjusted by applyTextureRanges)
-            vec2 uv00(static_cast<float>(x), static_cast<float>(z));
-            vec2 uv10(static_cast<float>(x + 1), static_cast<float>(z));
-            vec2 uv01(static_cast<float>(x), static_cast<float>(z + 1));
-            vec2 uv11(static_cast<float>(x + 1), static_cast<float>(z + 1));
+            // UVs: the whole texture on every cell, until applyTextureRanges picks sprites.
+            // (The draw clamps to 0..1, so cell-index UVs would smear one edge texel.)
+            vec2 uv00(0.0f, 0.0f);
+            vec2 uv10(1.0f, 0.0f);
+            vec2 uv01(0.0f, 1.0f);
+            vec2 uv11(1.0f, 1.0f);
 
             // Default color (white, will be modulated by texture)
             vec4 color(1.0f, 1.0f, 1.0f, 1.0f);
@@ -176,41 +188,104 @@ void MeshLayer::buildPlane(float width, float depth, float y) {
 // =============================================================================
 
 void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
-    if (ranges.empty() || heightData_.empty() || vertices_.empty()) {
-        return;
+    // #671: every refusal throws (the binding raises ValueError) before any UV changes.
+    if (!layoutSet_) {
+        throw std::invalid_argument("no sprite sheet layout is set: set sprite_sheet_layout first");
+    }
+    if (heightData_.empty() || vertices_.empty()) {
+        throw std::invalid_argument("layer has no terrain: call build_terrain() first");
+    }
+    if (ranges.empty()) {
+        throw std::invalid_argument("ranges is empty: give at least one (min_height, max_height, sprite_index)");
+    }
+    // The sprite count is computed in 64 bits: tilesPerRow_ * tilesPerCol_ overflows
+    // an int for very large layouts, which is undefined behaviour. A count no int
+    // sprite index can address is refused outright.
+    const long long sprites = static_cast<long long>(tilesPerRow_) * tilesPerCol_;
+    if (sprites > INT_MAX) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout (" << tilesPerRow_ << ", " << tilesPerCol_ << ") has " << sprites
+           << " sprites, more than the " << INT_MAX << " a sprite index can address";
+        throw std::invalid_argument(ss.str());
+    }
+    for (size_t i = 0; i < ranges.size(); i++) {
+        const auto& r = ranges[i];
+        std::ostringstream ss;
+        if (!std::isfinite(r.minHeight) || !std::isfinite(r.maxHeight)) {
+            ss << "ranges[" << i << "] has a non-finite height";
+            throw std::invalid_argument(ss.str());
+        }
+        if (r.minHeight > r.maxHeight) {
+            ss << "ranges[" << i << "] has min_height " << r.minHeight << " above max_height " << r.maxHeight;
+            throw std::invalid_argument(ss.str());
+        }
+        if (r.spriteIndex < 0 || r.spriteIndex >= sprites) {
+            ss << "ranges[" << i << "] sprite index " << r.spriteIndex << " is outside the " << tilesPerRow_
+               << "x" << tilesPerCol_ << " layout (0.." << sprites - 1 << ")";
+            throw std::invalid_argument(ss.str());
+        }
     }
 
-    // Calculate tile UV size
-    float tileU = 1.0f / tilesPerRow_;
-    float tileV = 1.0f / tilesPerCol_;
+    // The sprites are inset by half a texel of the sheet: the draw clamps to the whole sheet (the
+    // terrain mixes sprites), so a cell's UVs sitting on the cell edge could sample the
+    // neighbouring sprite's first texel. The texture's size is read now: set the final texture
+    // before applying ranges.
+    if (!texture_) {
+        throw std::invalid_argument("the layer has no texture: set texture before apply_texture_ranges");
+    }
+    const sf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
+    if (texSize.x == 0 || texSize.y == 0) {
+        throw std::invalid_argument("the layer's texture has no pixels");
+    }
+    // The layout must fit the texture: a tile narrower than one texel would be
+    // mirrored or collapsed (its UV interval inverts or vanishes once inset).
+    if (static_cast<unsigned>(tilesPerRow_) > texSize.x ||
+        static_cast<unsigned>(tilesPerCol_) > texSize.y) {
+        std::ostringstream ss;
+        ss << "sprite sheet layout (" << tilesPerRow_ << ", " << tilesPerCol_ << ") is finer than the "
+           << texSize.x << "x" << texSize.y << " texture: each tile would be less than one texel; "
+           << "use a layout no finer than the texture, or a larger texture";
+        throw std::invalid_argument(ss.str());
+    }
+    const float insetU = 0.5f / static_cast<float>(texSize.x);
+    const float insetV = 0.5f / static_cast<float>(texSize.y);
 
-    // For each vertex, find its height and apply the appropriate texture
-    // Vertices are stored as triangles, 6 per quad (2 triangles × 3 vertices)
-    int numQuadsX = heightmapWidth_ - 1;
-    int numQuadsZ = heightmapHeight_ - 1;
-
+    // Pick a sprite per cell first, so a cell no range covers refuses before anything changes.
+    const int numQuadsX = heightmapWidth_ - 1;
+    const int numQuadsZ = heightmapHeight_ - 1;
+    std::vector<int> picked(static_cast<size_t>(numQuadsX) * numQuadsZ);
     for (int z = 0; z < numQuadsZ; z++) {
         for (int x = 0; x < numQuadsX; x++) {
-            int quadIndex = z * numQuadsX + x;
-            int baseVertex = quadIndex * 6;
-
-            // Get heights at quad corners (normalized 0-1)
-            float h00 = heightData_[z * heightmapWidth_ + x];
-            float h10 = heightData_[z * heightmapWidth_ + (x + 1)];
-            float h01 = heightData_[(z + 1) * heightmapWidth_ + x];
-            float h11 = heightData_[(z + 1) * heightmapWidth_ + (x + 1)];
-
-            // Use average height to select texture
-            float avgHeight = (h00 + h10 + h01 + h11) * 0.25f;
-
-            // Find matching range
-            int spriteIndex = 0;
+            float avgHeight = (heightData_[z * heightmapWidth_ + x] + heightData_[z * heightmapWidth_ + x + 1] +
+                               heightData_[(z + 1) * heightmapWidth_ + x] +
+                               heightData_[(z + 1) * heightmapWidth_ + x + 1]) * 0.25f;
+            int spriteIndex = -1;
             for (const auto& range : ranges) {
                 if (avgHeight >= range.minHeight && avgHeight <= range.maxHeight) {
                     spriteIndex = range.spriteIndex;
                     break;
                 }
             }
+            if (spriteIndex < 0) {
+                std::ostringstream ss;
+                ss << "terrain cell (" << x << ", " << z << ") has mean height " << avgHeight
+                   << ", which no range covers; add a range for it";
+                throw std::invalid_argument(ss.str());
+            }
+            picked[static_cast<size_t>(z) * numQuadsX + x] = spriteIndex;
+        }
+    }
+
+    // Calculate tile UV size
+    float tileU = 1.0f / tilesPerRow_;
+    float tileV = 1.0f / tilesPerCol_;
+
+    // Vertices are stored as triangles, 6 per quad (2 triangles x 3 vertices)
+    for (int z = 0; z < numQuadsZ; z++) {
+        for (int x = 0; x < numQuadsX; x++) {
+            int quadIndex = z * numQuadsX + x;
+            int baseVertex = quadIndex * 6;
+            int spriteIndex = picked[quadIndex];
 
             // Calculate sprite UV offset in sprite sheet
             int tileX = spriteIndex % tilesPerRow_;
@@ -218,18 +293,18 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
             float uOffset = tileX * tileU;
             float vOffset = tileY * tileV;
 
-            // Update UVs for all 6 vertices of this quad
-            // Triangle 1: p00, p10, p01
+            // Update UVs for all 6 vertices of this quad, in the order buildFromHeightmap
+            // emits them: p00, p01, p10, then p10, p01, p11 (u grows with x, v with z)
             if (baseVertex + 5 < static_cast<int>(vertices_.size())) {
-                // Local UV within quad (0-1) scaled to tile size and offset
-                vertices_[baseVertex + 0].texcoord = vec2(uOffset, vOffset);
-                vertices_[baseVertex + 1].texcoord = vec2(uOffset + tileU, vOffset);
-                vertices_[baseVertex + 2].texcoord = vec2(uOffset, vOffset + tileV);
-
-                // Triangle 2: p10, p11, p01
-                vertices_[baseVertex + 3].texcoord = vec2(uOffset + tileU, vOffset);
-                vertices_[baseVertex + 4].texcoord = vec2(uOffset + tileU, vOffset + tileV);
-                vertices_[baseVertex + 5].texcoord = vec2(uOffset, vOffset + tileV);
+                const float u0 = uOffset + insetU, u1 = uOffset + tileU - insetU;
+                const float v0 = vOffset + insetV, v1 = vOffset + tileV - insetV;
+                const vec2 uv00(u0, v0), uv10(u1, v0), uv01(u0, v1), uv11(u1, v1);
+                vertices_[baseVertex + 0].texcoord = uv00;
+                vertices_[baseVertex + 1].texcoord = uv01;
+                vertices_[baseVertex + 2].texcoord = uv10;
+                vertices_[baseVertex + 3].texcoord = uv10;
+                vertices_[baseVertex + 4].texcoord = uv01;
+                vertices_[baseVertex + 5].texcoord = uv11;
             }
         }
     }
@@ -237,24 +312,50 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     dirty_ = true;
 }
 
+std::vector<std::array<float, 4>> MeshLayer::terrainQuadUVs() const {
+    std::vector<std::array<float, 4>> quads;
+    // Vertices are stored as triangles, 6 per quad, in buildFromHeightmap order.
+    const size_t nquads = vertices_.size() / 6;
+    quads.reserve(nquads);
+    for (size_t q = 0; q < nquads; q++) {
+        float u0 = vertices_[q * 6].texcoord.x, u1 = u0;
+        float v0 = vertices_[q * 6].texcoord.y, v1 = v0;
+        for (size_t k = 1; k < 6; k++) {
+            const vec2& uv = vertices_[q * 6 + k].texcoord;
+            u0 = std::min(u0, uv.x);
+            u1 = std::max(u1, uv.x);
+            v0 = std::min(v0, uv.y);
+            v1 = std::max(v1, uv.y);
+        }
+        quads.push_back({u0, v0, u1, v1});
+    }
+    return quads;
+}
+
 // =============================================================================
 // Color Map
 // =============================================================================
 
 void MeshLayer::applyColorMap(TCOD_heightmap_t* rMap, TCOD_heightmap_t* gMap, TCOD_heightmap_t* bMap) {
-    if (!rMap || !gMap || !bMap) {
-        return;
+    // #625: every refusal throws (the binding raises ValueError); nothing is skipped silently.
+    const std::pair<const char*, TCOD_heightmap_t*> maps[] = {{"r_map", rMap}, {"g_map", gMap}, {"b_map", bMap}};
+    for (const auto& [name, map] : maps) {
+        if (!map) throw std::invalid_argument(std::string(name) + " has no data");
     }
 
     if (vertices_.empty() || heightmapWidth_ < 2 || heightmapHeight_ < 2) {
-        return;
+        throw std::invalid_argument("layer has no terrain: call build_terrain() first");
     }
 
-    // Verify color maps match terrain dimensions
-    if (rMap->w != heightmapWidth_ || rMap->h != heightmapHeight_ ||
-        gMap->w != heightmapWidth_ || gMap->h != heightmapHeight_ ||
-        bMap->w != heightmapWidth_ || bMap->h != heightmapHeight_) {
-        return;  // Dimension mismatch
+    // The maps must match the terrain's heightmap; name the first that does not (#638's style)
+    for (const auto& [name, map] : maps) {
+        if (map->w == heightmapWidth_ && map->h == heightmapHeight_) continue;
+        std::ostringstream ss;
+        ss << name << " is " << map->w << "x" << map->h << " but the terrain is " << heightmapWidth_
+           << "x" << heightmapHeight_ << "; build the terrain from a " << map->w << "x" << map->h
+           << " heightmap, or copy " << name << " into a " << heightmapWidth_ << "x" << heightmapHeight_
+           << " map with copy_from(..., pos=)";
+        throw std::invalid_argument(ss.str());
     }
 
     int numQuadsX = heightmapWidth_ - 1;
@@ -383,8 +484,32 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
             glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
                                   stride, reinterpret_cast<void*>(offsetof(MeshVertex, color)));
 
+            // #671: a layer with a texture draws its terrain from it, bound as Model3D's
+            // SurfaceState binds a model's: UVs span the sheet (0..1) with whole-texture clamp.
+            // The pass defaults (u_has_texture off, nothing bound) are put back afterwards, so
+            // the mesh instances and the next layer start from them. No texture: untouched.
+            const unsigned int texHandle = texture_ ? texture_->getSFMLTexture()->getNativeHandle() : 0;
+            const int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
+            if (texHandle != 0) {
+                const int off = glGetUniformLocation(shader, "u_uv_offset");
+                const int scale = glGetUniformLocation(shader, "u_uv_scale");
+                const int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+                if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
+                if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
+                if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, texHandle);
+                if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 1);
+            }
+
             // Draw triangles
             glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(vertices_.size()));
+
+            if (texHandle != 0) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
+            }
 
             // Cleanup
             glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
@@ -512,31 +637,70 @@ void MeshLayer::placeBlocking(int gridX, int gridZ, int footprintW, int footprin
     }
 }
 
-void MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
-                                  float rotation, bool walkable, bool transparent) {
+MeshLayer::CellRect MeshLayer::placeBlockingAuto(std::shared_ptr<Model3D> model, const vec3& worldPos,
+                                                 float rotation, const vec3& scale,
+                                                 bool walkable, bool transparent) {
+    // #671: every refusal throws; nothing is clamped or skipped silently.
+    if (!model) throw std::invalid_argument("model is invalid");
     auto viewport = viewport_.lock();
-    if (!viewport || !model) return;
+    if (!viewport) throw std::logic_error("layer is not attached to a Viewport3D");
+    const int gridW = viewport->getGridWidth(), gridD = viewport->getGridDepth();
+    if (gridW <= 0 || gridD <= 0) {
+        throw std::logic_error("the viewport has no navigation grid: set grid_size first");
+    }
+    const double cellSize = viewport->getCellSize();  // the cell_size setter keeps it > 0
 
-    float cellSize = viewport->getCellSize();
-    if (cellSize <= 0) cellSize = 1.0f;
+    // The model's bounds placed as add_mesh draws it (T * Ry(rotation) * S, the yaw of
+    // mat4::rotateY; pitch and roll are not footprint changes a grid can express),
+    // projected onto the XZ plane. In double, with sin/cos snapped to exact 0 / +-1 at
+    // the quarter turns: float's cos(90 deg) = -4e-8 moved an edge lying on a cell
+    // boundary into the next cell.
+    auto snap = [](double v) {
+        for (double exact : {-1.0, 0.0, 1.0})
+            if (std::abs(v - exact) < 1e-12) return exact;
+        return v;
+    };
+    const double yaw = static_cast<double>(rotation) * (3.14159265358979323846 / 180.0);
+    const double c = snap(std::cos(yaw)), s = snap(std::sin(yaw));
+    auto [lo, hi] = model->getBounds();
+    double minX = INFINITY, maxX = -INFINITY, minZ = INFINITY, maxZ = -INFINITY;
+    for (double bx : {(double)lo.x, (double)hi.x}) {
+        for (double bz : {(double)lo.z, (double)hi.z}) {
+            const double x = bx * scale.x, z = bz * scale.z;
+            const double px = worldPos.x + c * x + s * z;
+            const double pz = worldPos.z - s * x + c * z;
+            minX = std::min(minX, px); maxX = std::max(maxX, px);
+            minZ = std::min(minZ, pz); maxZ = std::max(maxZ, pz);
+        }
+    }
 
-    // Get model bounds
-    auto [minBounds, maxBounds] = model->getBounds();
+    // Cell (cx, cz) covers world [cx, cx + 1) * cell_size on each axis. The footprint is
+    // every cell the projected bounds overlap; a bound on a cell edge (within EDGE of a
+    // cell's width, for float inputs such as 0.9 / 0.3) does not reach into the next cell,
+    // and a flat (zero-extent) axis still covers the cell it lies in. Computed in cell
+    // units as doubles and checked against the grid BEFORE any cast to int, so a huge
+    // position is "off the grid", not an int overflow.
+    constexpr double EDGE = 1e-6;
+    auto span = [&](double lo_, double hi_, double& first, double& last) {
+        first = std::floor(lo_ / cellSize + EDGE);
+        last = std::max(std::ceil(hi_ / cellSize - EDGE) - 1.0, first);
+    };
+    double x0, x1, z0, z1;
+    span(minX, maxX, x0, x1);
+    span(minZ, maxZ, z0, z1);
 
-    // Calculate world-space extents (ignoring rotation for simplicity)
-    float extentX = (maxBounds.x - minBounds.x);
-    float extentZ = (maxBounds.z - minBounds.z);
-
-    // Calculate footprint in cells (always at least 1x1)
-    int footprintW = std::max(1, static_cast<int>(std::ceil(extentX / cellSize)));
-    int footprintD = std::max(1, static_cast<int>(std::ceil(extentZ / cellSize)));
-
-    // Calculate grid position (center the footprint on the world position)
-    int gridX = static_cast<int>(std::floor(worldPos.x / cellSize - footprintW * 0.5f));
-    int gridZ = static_cast<int>(std::floor(worldPos.z / cellSize - footprintD * 0.5f));
-
-    // Place blocking cells
-    placeBlocking(gridX, gridZ, footprintW, footprintD, walkable, transparent);
+    // Mark the part on the grid; a footprint wholly off the grid is an error.
+    if (x1 < 0.0 || x0 > gridW - 1 || z1 < 0.0 || z0 > gridD - 1) {
+        std::ostringstream ss;
+        ss << "footprint (world x " << minX << ".." << maxX << ", z " << minZ << ".." << maxZ
+           << ") lies outside the " << gridW << "x" << gridD << " grid";
+        throw std::invalid_argument(ss.str());
+    }
+    const int cx0 = static_cast<int>(std::max(x0, 0.0)), cx1 = static_cast<int>(std::min(x1, gridW - 1.0));
+    const int cz0 = static_cast<int>(std::max(z0, 0.0)), cz1 = static_cast<int>(std::min(z1, gridD - 1.0));
+    CellRect r{cx0, cz0, cx1 - cx0 + 1, cz1 - cz0 + 1};
+    placeBlocking(r.x, r.z, r.w, r.d, walkable, transparent);
+    return r;
 }
 
 // =============================================================================

@@ -700,6 +700,13 @@ void RenderWindow::setTitle(const std::string& title) {
     }
 }
 
+// #591: the window system's answer, read once when the window is created; after that the
+// focus window events (translated to GainedFocus/LostFocus below) report the changes.
+bool RenderWindow::hasFocus() const {
+    return sdlWindow_ &&
+           (SDL_GetWindowFlags(static_cast<SDL_Window*>(sdlWindow_)) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
 void RenderWindow::setFramerateLimit(unsigned int limit) {
     // SDL2 doesn't have built-in framerate limiting
     // We'd need to implement this manually with timing

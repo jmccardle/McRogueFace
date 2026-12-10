@@ -133,6 +133,32 @@ def main():
         if fn["kind"] != "function":
             fail("function %s kind is not 'function'" % fname)
 
+    # #649: a module attribute holding an instance of an mcrfpy class (the keyboard,
+    # mouse, window and config singletons) is no newer than that class. They were
+    # stamped "since" the version in which the generator first listed them.
+    attrs = manifest.get("module_attributes")
+    if not isinstance(attrs, dict) or not attrs:
+        fail("module_attributes is empty or not a dict")
+    typed = 0
+    for aname, attr in attrs.items():
+        tname = attr.get("type")
+        if tname is None:
+            continue
+        if tname not in manifest["objects"]:
+            fail("module attribute %s has type %s, which is not in objects" % (aname, tname))
+        typed += 1
+        a_since = attr["lifecycle"]["since"]
+        t_since = manifest["objects"][tname]["lifecycle"]["since"]
+        if gen.version_key(a_since) > gen.version_key(t_since):
+            fail("module attribute %s is since %s, later than its type %s (since %s)"
+                 % (aname, a_since, tname, t_since))
+    for singleton in ("keyboard", "mouse", "window", "config"):
+        if attrs.get(singleton, {}).get("type") is None:
+            fail("module attribute %s is missing or has no type" % singleton)
+    if gen.version_key("0.4.1-dev") >= gen.version_key("0.4.1") or \
+       gen.version_key("0.2.8") >= gen.version_key("0.4.1-dev"):
+        fail("version_key orders versions wrongly")
+
     print("PASS: manifest deterministic, schema valid, %d objects / %d functions"
           % (len(manifest["objects"]), len(manifest["functions"])))
     sys.exit(0)

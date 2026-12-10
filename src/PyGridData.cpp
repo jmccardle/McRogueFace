@@ -79,9 +79,15 @@ void PyGridData::join_layer(const std::shared_ptr<GridData>& grid,
                             const std::shared_ptr<GridLayer>& layer)
 {
     if (layer->parent_grid == grid.get()) return;   // already one of this grid's layers
+    // #651: evicting a same-named layer releases its wrapper's pin, which can free the wrapper
+    // and run Python; it is kept alive until `layer` has joined, so no user code runs between.
+    mcrf::PyRef evicted;
     if (!layer->name.empty()) {
         auto existing = grid->getLayerByName(layer->name);
-        if (existing && existing != layer) grid->removeLayer(existing);
+        if (existing && existing != layer) {
+            evicted = mcrf::PyRef(mcrf::live_wrapper(existing->serial_number));
+            grid->removeLayer(existing);
+        }
     }
     if (layer->grid_x == 0 && layer->grid_y == 0) layer->resize(grid->grid_w, grid->grid_h);
     grid->attachLayer(layer);

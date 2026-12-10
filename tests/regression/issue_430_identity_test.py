@@ -91,7 +91,7 @@ def fonts():
     print("fonts")
     check(mcrfpy.Caption(text="x").font is mcrfpy.default_font,
           "a Caption's default font is mcrfpy.default_font")
-    f = mcrfpy.Font("assets/JetbrainsMono.ttf")
+    f = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
     c = mcrfpy.Caption(text="x", font=f)
     check(c.font is f, "Caption.font is the font passed in")
 

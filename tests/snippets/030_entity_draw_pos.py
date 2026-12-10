@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,Grid,Scene,Timer,Vector] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,Grid,Scene,Timer,Vector] verified=0.5.0 status=ok
 # Entity Draw Position - Smooth sub-tile positioning
 import mcrfpy
 

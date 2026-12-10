@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Scene,TerminalLayer,Texture] verified=0.4.0 status=ok
+# mcrf: objects=[Color,Grid,Scene,TerminalLayer,Texture] verified=0.5.0 status=ok
 # Font atlas - Texture.from_font builds the tiles a TerminalLayer draws
 import mcrfpy
 
@@ -16,7 +16,7 @@ atlas = mcrfpy.Texture.from_font(
 cell = (atlas.sprite_width, atlas.sprite_height)
 
 # Check coverage before you ship. missing: requested codepoints the font does not
-# have (this font lacks U+00AD and U+2665). clipped: glyphs cut off by the cell.
+# have (this font lacks U+00AD, the soft hyphen). clipped: glyphs cut off by the cell.
 missing = [f"U+{cp:04X}" for cp in atlas.missing]
 clipped = [f"U+{cp:04X}" for cp in atlas.clipped]
 # endregion
@@ -33,5 +33,5 @@ term.print(f"cell {cell[0]}x{cell[1]} px", pos=(0, 4))
 term.print(f"missing {missing}", pos=(0, 5))
 term.print(f"clipped {clipped}", pos=(0, 6))
 # A codepoint the atlas does not hold draws the box tile:
-term.print("no tile for these: ♥ Ω", pos=(0, 7))
+term.print("no tile for these: Ω ∑", pos=(0, 7))
 # endregion

@@ -34,8 +34,17 @@ public:
     bool children_need_sort = true;  // Dirty flag for z_index sorting optimization
     bool clip_children = false;  // Whether to clip children to frame bounds
     bool cache_subtree = false;  // #144: Whether to cache subtree rendering to texture
+    // #563: an uncached frame with opacity < 1 and children paints itself and its subtree here
+    // (the target's size and view, so nothing is clipped or moved), then composites once at its
+    // opacity -- the same group opacity the cached path applies. Created on first use.
+    std::unique_ptr<sf::RenderTexture> opacity_group;
+    sf::Vector2u opacity_group_size{0, 0};
+    bool opacity_group_warned = false;
 
     void render(sf::Vector2f, sf::RenderTarget&) override final;
+    // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
+    bool renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
+                            sf::Uint8 fill_alpha, sf::Uint8 outline_alpha);
     void move(sf::Vector2f);
     PyObjectsEnum derived_type() override final;
     virtual UIDrawable* click_at(sf::Vector2f point) override final;

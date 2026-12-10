@@ -1,8 +1,8 @@
-# mcrf: objects=[Caption,Color,Font,Scene] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Color,Font,Scene] verified=0.5.0 status=ok
 import mcrfpy
 
 # Load font
-font = mcrfpy.Font("assets/JetbrainsMono.ttf")
+font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
 # Create a scene to hold the caption
 scene = mcrfpy.Scene("title_screen")

@@ -8,12 +8,15 @@
 #include "PyWrap.h"
 #include "PyColor.h"
 #include "PyHeightMap.h"
+#include "PyTexture.h"
 #include "McRFPy_Doc.h"
+#include <climits>
 #include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <stdexcept>
 
 using mcrf::MeshLayer;
 using mcrf::MeshInstance;
@@ -172,20 +175,13 @@ PyObject* apply_colors_on(MeshLayer& layer, PyObject* r_obj, PyObject* g_obj, Py
     if (!g) return NULL;
     TCOD_heightmap_t* b = heightmap_arg(b_obj, "b_map");
     if (!b) return NULL;
-    const int w = layer.getTerrainWidth(), d = layer.getTerrainDepth();
-    if (w < 2 || d < 2) {
-        PyErr_SetString(PyExc_ValueError, "layer has no terrain: call build_terrain() first");
+    // #625: applyColorMap refuses a layer with no terrain and names a wrong-sized map
+    try {
+        layer.applyColorMap(r, g, b);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
         return NULL;
     }
-    for (TCOD_heightmap_t* m : {r, g, b}) {
-        if (m->w != w || m->h != d) {
-            PyErr_Format(PyExc_ValueError,
-                         "color maps must match the terrain's heightmap size (%d, %d), got (%d, %d)",
-                         w, d, m->w, m->h);
-            return NULL;
-        }
-    }
-    layer.applyColorMap(r, g, b);
     Py_RETURN_NONE;
 }
 
@@ -318,6 +314,36 @@ static PyObject* MeshLayer_clear_meshes(PyMeshLayerObject* self, PyObject* Py_UN
     Py_RETURN_NONE;
 }
 
+// #671: placeBlockingAuto, reachable. Arguments as add_mesh takes them, so a prop is
+// placed and blocked with the same values.
+static PyObject* MeshLayer_place_blocking_auto(PyMeshLayerObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"model", "pos", "rotation", "scale", "walkable", "transparent", NULL};
+    PyObject *modelObj = nullptr, *posObj = nullptr, *scaleObj = nullptr;
+    float rotation = 0.0f;
+    int walkable = 0, transparent = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|fOpp", const_cast<char**>(kwlist),
+                                     &modelObj, &posObj, &rotation, &scaleObj,
+                                     &walkable, &transparent)) return NULL;
+    MeshArgs a;
+    if (!parse_mesh_args(modelObj, posObj, rotation, scaleObj, nullptr, 0.0f, 0.0f, a)) return NULL;
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    MeshLayer::CellRect r;
+    try {
+        r = layer->placeBlockingAuto(a.model, a.pos, a.rotation, a.scale, walkable != 0, transparent != 0);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return NULL;
+    }
+    return Py_BuildValue("((ii)(ii))", r.x, r.z, r.w, r.d);
+}
+
+static PyObject* MeshLayer_apply_texture_ranges(PyMeshLayerObject* self, PyObject* args, PyObject* kwds);
+static PyObject* MeshLayer_debug_quad_uvs(PyMeshLayerObject* self, PyObject* unused);
+
 PyMethodDef PyMeshLayer::methods[] = {
     {"build_terrain", (PyCFunction)MeshLayer_build_terrain, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(MeshLayer, build_terrain,
@@ -340,6 +366,34 @@ PyMethodDef PyMeshLayer::methods[] = {
          MCRF_ARG("g_map", "Green channel")
          MCRF_ARG("b_map", "Blue channel")
          MCRF_RAISES("ValueError", "the layer has no terrain, or a map's size differs from the terrain's heightmap")
+     )},
+    {"apply_texture_ranges", (PyCFunction)MeshLayer_apply_texture_ranges, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(MeshLayer, apply_texture_ranges,
+         MCRF_SIG("(ranges: list[tuple[float, float, int]])", "None"),
+         MCRF_DESC("Pick each terrain cell's sprite from the layer's texture by height: a cell whose "
+                   "mean corner height (the HeightMap values, before y_scale) lies in a range's "
+                   "[min_height, max_height] shows that range's sprite_index; the first matching range wins."),
+         MCRF_ARGS_START
+         MCRF_ARG("ranges", "List of (min_height, max_height, sprite_index); the index counts row by row "
+                  "through the sprite_sheet_layout grid")
+         MCRF_RAISES("ValueError", "no sprite_sheet_layout set, no texture set, no terrain (build_terrain first), an empty list, "
+                     "a range with a non-finite height or min_height > max_height, a sprite_index outside the "
+                     "layout, a tuple not of length 3, a terrain cell that no range covers (nothing is changed), "
+                     "a layout finer than the texture, or a layout with more sprites than a sprite index can address")
+         MCRF_RAISES("TypeError", "ranges is not a sequence of tuples, or an entry has the wrong types")
+         MCRF_NOTE("Set texture and sprite_sheet_layout first: the sprites are inset by half a texel of "
+                   "the texture's size so a cell never samples its neighbour. The UVs are written now: "
+                   "changing the layout or the texture afterwards leaves them stale, so call "
+                   "apply_texture_ranges again after either changes.")
+     )},
+    {"_debug_quad_uvs", (PyCFunction)MeshLayer_debug_quad_uvs, METH_NOARGS,
+     MCRF_METHOD(MeshLayer, _debug_quad_uvs,
+         MCRF_SIG("()", "list[tuple[float, float, float, float]]"),
+         MCRF_DESC("Diagnostic: one (u0, v0, u1, v1) UV rectangle per terrain quad, in build order. "
+                   "Empty when the layer has no terrain. For tests: it is how the half-texel sprite "
+                   "inset is verified."),
+         MCRF_RETURNS("UV rectangles actually written (the whole texture per cell before any "
+                      "apply_texture_ranges call)")
      )},
     {"add_mesh", (PyCFunction)MeshLayer_add_mesh, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(MeshLayer, add_mesh,
@@ -372,6 +426,27 @@ PyMethodDef PyMeshLayer::methods[] = {
          MCRF_SIG("()", "None"),
          MCRF_DESC("Remove every mesh instance from this layer. Every MeshInstance handle and id "
                    "for them becomes invalid; the terrain is kept.")
+     )},
+    {"place_blocking_auto", (PyCFunction)MeshLayer_place_blocking_auto, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(MeshLayer, place_blocking_auto,
+         MCRF_SIG("(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False)", "tuple[tuple[int, int], tuple[int, int]]"),
+         MCRF_DESC("Mark the navigation cells under a model placed as add_mesh places it: the "
+                   "model's bounds, scaled, turned by rotation and moved to pos, seen from above. "
+                   "Every cell they overlap gets walkable and transparent."),
+         MCRF_ARGS_START
+         MCRF_ARG("model", "Model3D whose bounds give the footprint")
+         MCRF_ARG("pos", "World position as (x, y, z), as given to add_mesh")
+         MCRF_ARG("rotation", "Yaw in degrees, as given to add_mesh")
+         MCRF_ARG("scale", "Uniform scale (float) or per-axis (sx, sy, sz); every factor > 0")
+         MCRF_ARG("walkable", "Walkability given to the cells")
+         MCRF_ARG("transparent", "Transparency given to the cells")
+         MCRF_RETURNS("(grid_pos, footprint) of the cells marked, as Viewport3D.place_blocking "
+                      "takes them: place_blocking(*rect, walkable=True, transparent=True) reopens "
+                      "those cells (including any that were blocked before)")
+         MCRF_RAISES("ValueError", "the footprint lies wholly outside the grid")
+         MCRF_RAISES("RuntimeError", "the layer is not attached to a Viewport3D, or it has no grid_size")
+         MCRF_NOTE("Cell (x, z) covers world [x, x + 1) * cell_size on each axis. The part of a "
+                   "footprint past the grid's edge is left out of the result.")
      )},
     {NULL}
 };
@@ -441,6 +516,183 @@ static int MeshLayer_set_visible(PyMeshLayerObject* self, PyObject* value, void*
     return 0;
 }
 
+static PyObject* MeshLayer_get_texture(PyMeshLayerObject* self, void*) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    const auto& tex = layer->getTexture();
+    if (!tex) Py_RETURN_NONE;
+    return tex->pyObject();
+}
+
+static int MeshLayer_set_texture(PyMeshLayerObject* self, PyObject* value, void*) {
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete texture; set it to None");
+        return -1;
+    }
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return -1;
+    if (value == Py_None) {
+        layer->setTexture(nullptr);
+        return 0;
+    }
+    if (!PyObject_TypeCheck(value, &mcrfpydef::PyTextureType) || !((PyTextureObject*)value)->data) {
+        PyErr_Format(PyExc_TypeError, "texture must be a Texture or None, not %s", Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    layer->setTexture(((PyTextureObject*)value)->data);
+    return 0;
+}
+
+static PyObject* MeshLayer_get_sprite_sheet_layout(PyMeshLayerObject* self, void*) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    if (!layer->hasSpriteSheetLayout()) Py_RETURN_NONE;
+    return Py_BuildValue("(ii)", layer->getTilesPerRow(), layer->getTilesPerCol());
+}
+
+// One int of the layout: a real int (not bool, not float), else TypeError
+static bool layout_int(PyObject* o, int* out) {
+    if (!PyLong_Check(o) || PyBool_Check(o)) {
+        PyErr_Format(PyExc_TypeError, "sprite_sheet_layout counts must be ints, not %s", Py_TYPE(o)->tp_name);
+        return false;
+    }
+    long v = PyLong_AsLong(o);
+    if (v == -1 && PyErr_Occurred()) return false;
+    if (v < INT_MIN || v > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "sprite_sheet_layout counts must be positive ints that fit in 32 bits");
+        return false;
+    }
+    *out = (int)v;
+    return true;
+}
+
+static int MeshLayer_set_sprite_sheet_layout(PyMeshLayerObject* self, PyObject* value, void*) {
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete sprite_sheet_layout");
+        return -1;
+    }
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return -1;
+    if (!PyTuple_Check(value) && !PyList_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "sprite_sheet_layout must be a (tiles_per_row, tiles_per_col) pair, not %s",
+                     Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    if (PySequence_Size(value) != 2) {
+        PyErr_SetString(PyExc_ValueError, "sprite_sheet_layout must be a (tiles_per_row, tiles_per_col) pair");
+        return -1;
+    }
+    int cols = 0, rows = 0;
+    PyObject* a = PySequence_GetItem(value, 0);
+    PyObject* b = PySequence_GetItem(value, 1);
+    bool ok = a && b && layout_int(a, &cols) && layout_int(b, &rows);
+    Py_XDECREF(a);
+    Py_XDECREF(b);
+    if (!ok) return -1;
+    try {
+        layer->setSpriteSheetLayout(cols, rows);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return -1;
+    }
+    return 0;
+}
+
+// apply_texture_ranges(ranges): [(min_height, max_height, sprite_index), ...]
+static PyObject* MeshLayer_apply_texture_ranges(PyMeshLayerObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"ranges", NULL};
+    PyObject* ranges_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(kwlist), &ranges_obj)) return NULL;
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    if (PyUnicode_Check(ranges_obj) || PyBytes_Check(ranges_obj)) {
+        PyErr_SetString(PyExc_TypeError, "ranges must be a list of (min_height, max_height, sprite_index) tuples");
+        return NULL;
+    }
+    PyObject* seq = PySequence_Fast(ranges_obj, "ranges must be a list of (min_height, max_height, sprite_index) tuples");
+    if (!seq) return NULL;
+    std::vector<mcrf::TextureRange> ranges;
+    Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject* item = PySequence_Fast_GET_ITEM(seq, i);
+        if (!PyTuple_Check(item) && !PyList_Check(item)) {
+            PyErr_Format(PyExc_TypeError, "ranges[%zd] must be a (min_height, max_height, sprite_index) tuple, not %s",
+                         i, Py_TYPE(item)->tp_name);
+            Py_DECREF(seq);
+            return NULL;
+        }
+        if (PySequence_Size(item) != 3) {
+            PyErr_Format(PyExc_ValueError, "ranges[%zd] must have exactly 3 items (min_height, max_height, sprite_index)", i);
+            Py_DECREF(seq);
+            return NULL;
+        }
+        PyObject* lo = PySequence_GetItem(item, 0);
+        PyObject* hi = PySequence_GetItem(item, 1);
+        PyObject* idx = PySequence_GetItem(item, 2);
+        bool ok = lo && hi && idx;
+        double dlo = 0, dhi = 0;
+        long sprite = 0;
+        if (ok && (!PyNumber_Check(lo) || !PyNumber_Check(hi))) {
+            PyErr_Format(PyExc_TypeError, "ranges[%zd] heights must be numbers", i);
+            ok = false;
+        }
+        if (ok) {
+            dlo = PyFloat_AsDouble(lo);
+            if (dlo == -1.0 && PyErr_Occurred()) ok = false;
+        }
+        if (ok) {
+            dhi = PyFloat_AsDouble(hi);
+            if (dhi == -1.0 && PyErr_Occurred()) ok = false;
+        }
+        if (ok && (!PyLong_Check(idx) || PyBool_Check(idx))) {
+            PyErr_Format(PyExc_TypeError, "ranges[%zd] sprite_index must be an int, not %s", i, Py_TYPE(idx)->tp_name);
+            ok = false;
+        }
+        if (ok) {
+            sprite = PyLong_AsLong(idx);
+            if (sprite == -1 && PyErr_Occurred()) ok = false;
+            else if (sprite < INT_MIN || sprite > INT_MAX) {
+                PyErr_Format(PyExc_ValueError, "ranges[%zd] sprite_index is out of range", i);
+                ok = false;
+            }
+        }
+        Py_XDECREF(lo);
+        Py_XDECREF(hi);
+        Py_XDECREF(idx);
+        if (!ok) {
+            Py_DECREF(seq);
+            return NULL;
+        }
+        ranges.emplace_back((float)dlo, (float)dhi, (int)sprite);
+    }
+    Py_DECREF(seq);
+    try {
+        layer->applyTextureRanges(ranges);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+// Diagnostic for tests: the UV rectangles actually written per terrain quad.
+static PyObject* MeshLayer_debug_quad_uvs(PyMeshLayerObject* self, PyObject* /*unused*/) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    const auto quads = layer->terrainQuadUVs();
+    PyObject* list = PyList_New(quads.size());
+    if (!list) return NULL;
+    for (size_t i = 0; i < quads.size(); i++) {
+        PyObject* tup = Py_BuildValue("(ffff)", quads[i][0], quads[i][1], quads[i][2], quads[i][3]);
+        if (!tup) {
+            Py_DECREF(list);
+            return NULL;
+        }
+        PyList_SET_ITEM(list, i, tup);
+    }
+    return list;
+}
+
 static PyObject* MeshLayer_get_vertex_count(PyMeshLayerObject* self, void*) {
     MeshLayer* layer = layer_of(self);
     if (!layer) return NULL;
@@ -492,6 +744,19 @@ PyGetSetDef PyMeshLayer::getsetters[] = {
      MCRF_PROPERTY(z_index, "Draw order (int). Lower draws first."), NULL},
     {"visible", (getter)MeshLayer_get_visible, (setter)MeshLayer_set_visible,
      MCRF_PROPERTY(visible, "Whether the layer (terrain and every instance) is drawn (bool)."), NULL},
+    {"texture", (getter)MeshLayer_get_texture, (setter)MeshLayer_set_texture,
+     MCRF_PROPERTY(texture,
+         "Sprite sheet drawn on the terrain (Texture | None). None draws the terrain from its vertex "
+         "colours. With a texture each terrain cell shows the whole sheet until apply_texture_ranges "
+         "picks sprites; the texture multiplies the vertex colour. Mesh instances keep their own "
+         "textures. Anything but a Texture or None raises TypeError."), NULL},
+    {"sprite_sheet_layout", (getter)MeshLayer_get_sprite_sheet_layout, (setter)MeshLayer_set_sprite_sheet_layout,
+     MCRF_PROPERTY(sprite_sheet_layout,
+         "How the texture divides into sprites for apply_texture_ranges (tuple | None). None until set. "
+         "Changing it does not touch the UVs already written: call apply_texture_ranges again after a layout "
+         "change. Set a 2-sequence of positive ints; anything else raises (ValueError for non-positive counts "
+         "or the wrong length, TypeError for non-ints). The layout must fit the texture: more columns than "
+         "the texture is wide, or more rows than it is tall, raises ValueError when ranges are applied."), NULL},
     {"vertex_count", (getter)MeshLayer_get_vertex_count, NULL,
      MCRF_PROPERTY(vertex_count, "Vertices in the terrain mesh (int, read-only)."), NULL},
     {"mesh_count", (getter)MeshLayer_get_mesh_count, NULL,

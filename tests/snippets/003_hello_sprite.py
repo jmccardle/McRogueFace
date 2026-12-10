@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Scene,Sprite] verified=0.4.0 status=ok
+# mcrf: objects=[Caption,Scene,Sprite] verified=0.5.0 status=ok
 # Hello Sprite - Display a textured sprite
 import mcrfpy
 

@@ -102,7 +102,7 @@ frame.fill_color = (255, 0, 0)  # FAILS
 
 **All exist:**
 - `mcrfpy.default_texture` - Texture for kenney_tinydungeon.png
-- `mcrfpy.default_font` - Font for JetBrains Mono
+- `mcrfpy.default_font` - the engine font, McRogueFace Mono
 - `mcrfpy.default_fov` - (default FOV settings)
 
 ---
