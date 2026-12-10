@@ -104,6 +104,7 @@
 #include "UICollection.h"  // #430: UICollection::pyobject_for (Scene.children)
 #include "UILine.h"
 #include "UICircle.h"
+#include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
@@ -1022,6 +1023,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     PyTypeObject* ui_types_with_callbacks[] = {
         &PyUIFrameType, &PyUICaptionType, &PyUISpriteType, &PyGridDataType,
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
+        &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,
         nullptr
     };
@@ -1040,6 +1042,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*UI widgets*/
         &PyUICaptionType, &PyUISpriteType, &PyUIFrameType, &PyUIEntityType,
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
+        &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,  // #252/#361: the widget. "Grid" is an alias.
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
 
@@ -1219,6 +1222,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     PyUILineType.tp_weaklistoffset = offsetof(PyUILineObject, weakreflist);
     PyUICircleType.tp_weaklistoffset = offsetof(PyUICircleObject, weakreflist);
     PyUIArcType.tp_weaklistoffset = offsetof(PyUIArcObject, weakreflist);
+    PyUIParticleEmitterType.tp_weaklistoffset = offsetof(PyUIParticleEmitterObject, weakreflist);
     PyViewport3DType.tp_weaklistoffset = offsetof(PyViewport3DObject, weakreflist);
     mcrfpydef::PyEntity3DType.tp_weaklistoffset = offsetof(PyEntity3DObject, weakreflist);
     mcrfpydef::PyModel3DType.tp_weaklistoffset = offsetof(PyModel3DObject, weakreflist);
