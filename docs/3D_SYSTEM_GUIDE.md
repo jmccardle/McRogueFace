@@ -291,7 +291,15 @@ Mesh layers follow the 2D layer model (`Grid.add_layer` / `layer()` / `layers` /
 z_index=0)`, given terrain and props, and attached later with `vp.add_layer(layer)`; a named
 layer replaces any layer of the same name. `layer.viewport` says where it is (setting it moves
 the layer; `None` detaches it). A layer removed from its viewport keeps its terrain and
-instances and can be attached again. `vertex_count` and `mesh_count` are live. The name-taking
+instances and can be attached again. `vertex_count` and `mesh_count` are live.
+
+Terrain is drawn as a grid of chunks, and chunks outside the camera frustum are skipped (#618).
+`layer.chunk_size` is the chunk side in cells (default 16; 0 draws the terrain in one call with
+no culling), `layer.culling` turns the frustum test off while keeping the chunks, and
+`layer.chunk_count` reads how many chunks there are. None of them changes the picture.
+`vp.terrain_stats` reports the viewport's last render as `{'draws', 'chunks_total',
+'chunks_visible', 'chunks_culled'}`; `mcrfpy.get_metrics()` has the sum over all viewports as
+`mesh_terrain_draws` and `mesh_chunks_*`. Mesh instances are not culled. The name-taking
 viewport methods do what the layer's own methods do: `build_terrain(name, ...)` and
 `add_mesh(name, ...)` make the layer (z_index 0) on first use, while `clear_meshes(name)` and
 `apply_terrain_colors(name, ...)` raise `ValueError` for an unknown name, as `remove_layer(name)`
@@ -370,9 +378,10 @@ cell_size` in the grid's own space.
 - Files: `save(path)` / `load(path)` (`.mcvg`, run-length encoded) and `to_bytes()` /
   `from_bytes(data)`.
 
-`vp.add_voxel_layer(grid, z_index)` shows a grid. Its mesh is rebuilt on the next draw after
-any change; `greedy_meshing = True` merges flat runs of one material into large faces, which
-cuts the vertex count by a large factor on walls and floors.
+`vp.add_voxel_layer(grid, z_index)` shows a grid. Its mesh is rebuilt, and sent to the GPU
+once, on the next draw after any change; a grid whose voxels did not change costs no upload,
+however it is moved or rotated. `greedy_meshing = True` merges flat runs of one material into
+large faces, which cuts the vertex count by a large factor on walls and floors.
 
 <!-- snippet: 525_3d_voxels region=build -->
 ```python
@@ -827,9 +836,13 @@ xvfb-run -a mcrogueface --headless --exec tests/snippets/520_3d_hello.py --scree
   culled: all of their triangles are sent every frame, so a large terrain costs the same
   wherever the camera looks. Split big worlds into layers you can `remove_layer` or hide, or
   keep `far_clip` short (clipped triangles are still sent, but cost no fragment work).
-- **Voxels.** Use `greedy_meshing` for walls and floors; a change re-meshes the whole grid on
-  the next draw, so prefer several small grids to one big one that changes often.
-  `vertex_count` (after a draw or `rebuild_mesh()`) shows the result.
+- **Voxels.** Use `greedy_meshing` for walls and floors; a change re-meshes and re-uploads
+  the whole grid on the next draw (once, however many voxels changed), so prefer several
+  small grids to one big one that changes often. An unchanged grid is only drawn: moving it
+  with `offset` / `rotation` is free. `vertex_count` (after a draw or `rebuild_mesh()`) shows
+  the mesh size, `gpu_upload_count` how often the grid was uploaded, and
+  `mcrfpy.get_metrics()` has the totals: `voxel_uploads`, `voxel_upload_bytes`,
+  `voxel_buffer_reallocations`, `voxel_grids_drawn`.
 
 ---
 
@@ -889,11 +902,11 @@ not surprised.
 
 | Class | Main members |
 |---|---|
-| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
+| `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
 | `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
-| `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `rebuild_mesh()` |
-| `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
+| `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
+| `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
 | `MeshInstance` | `id`, `layer`, `model`, `pos`, `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`; `remove()` |
 | `Billboard` | `texture`, `sprite_index`, `pos`, `scale`, `facing`, `theta`, `phi`, `opacity`, `visible` |
 | `mcrfpy.keyboard` | `keyboard[key]`, `pressed` |

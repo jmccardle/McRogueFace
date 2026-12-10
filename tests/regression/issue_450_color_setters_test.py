@@ -72,6 +72,7 @@ MAKERS = {
     "Viewport3D": lambda **kw: mcrfpy.Viewport3D(**kw),
     "Entity3D": lambda **kw: mcrfpy.Entity3D(**kw),
     "Sprite": lambda **kw: mcrfpy.Sprite(pos=(0, 0), **kw),
+    "ParticleEmitter": lambda **kw: mcrfpy.ParticleEmitter(rate=0, **kw),   # #107
     "Entity": lambda **kw: mcrfpy.Entity(grid_pos=(0, 0), **kw),
     "ColorLayer": lambda **kw: mcrfpy.ColorLayer(name="c", **kw),
     # #550: background starts as None (unset); give it a Color so the attribute is discovered.

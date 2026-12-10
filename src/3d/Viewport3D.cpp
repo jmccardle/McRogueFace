@@ -21,6 +21,7 @@
 #include "McRFPy_Doc.h"
 #include "PythonObjectCache.h"
 #include "McRFPy_API.h"
+#include "GameEngine.h"
 #include "PyHeightMap.h"
 #include "UIGridPathfinding.h"
 #include "PyFOV.h"
@@ -95,13 +96,7 @@ Viewport3D::~Viewport3D() {
 
     cleanupFBO();
 
-    // Clean up voxel VBO (Milestone 10)
-#ifdef MCRF_HAS_GL
-    if (voxelVBO_ != 0) {
-        glDeleteBuffers(1, &voxelVBO_);
-        voxelVBO_ = 0;
-    }
-#endif
+    // Voxel vertex buffers belong to their VoxelGrid (#619): nothing to free here.
 
     if (tcodMap_) {
         delete tcodMap_;
@@ -914,6 +909,8 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
 }
 
 void Viewport3D::renderMeshLayers() {
+    // #618: this viewport's terrain stats describe this pass only, also when it draws nothing.
+    meshStats_.reset();
 #ifdef MCRF_HAS_GL
     if (meshLayers_.empty() || !shader_ || !shader_->isValid()) {
         return;
@@ -944,7 +941,14 @@ void Viewport3D::renderMeshLayers() {
         setModelUniforms(shader_->getProgram(), layer->getModelMatrix());
 
         // Render the layer's geometry (terrain + mesh instances)
-        layer->render(shaderProgram, layer->getModelMatrix(), view, projection);
+        layer->render(shaderProgram, layer->getModelMatrix(), view, projection, &meshStats_);
+    }
+    if (Resources::game) {
+        auto& m = Resources::game->metrics;
+        m.meshTerrainDraws += meshStats_.terrainDraws;
+        m.meshChunksTotal += meshStats_.chunksTotal;
+        m.meshChunksVisible += meshStats_.chunksVisible;
+        m.meshChunksCulled += meshStats_.chunksCulled;
     }
 
     shader_->unbind();
@@ -1095,11 +1099,6 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
     // No texture for voxels (use vertex colors)
     beginPass(*shader_, view, proj);
 
-    // Create VBO if needed
-    if (voxelVBO_ == 0) {
-        glGenBuffers(1, &voxelVBO_);
-    }
-
     // Render each voxel grid
     for (auto& pair : sortedLayers) {
         VoxelGrid* grid = pair.first;
@@ -1107,19 +1106,24 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         // Skip invisible grids
         if (!grid->isVisible()) continue;
 
-        // Get vertices (triggers rebuild if dirty)
-        const std::vector<MeshVertex>& vertices = grid->getVertices();
-        if (vertices.empty()) continue;
+        // #619: the grid owns its vertex buffer. syncGPU() re-meshes if dirty and uploads
+        // only when the mesh changed since the last upload; an unchanged grid costs a bind.
+        size_t vertexCount = 0;
+        try {
+            vertexCount = grid->syncGPU();
+        } catch (const std::runtime_error& e) {
+            // No buffer could be created: say so (once per viewport) instead of drawing
+            // whatever is bound. The remaining grids would fail the same way.
+            reportRenderFailure(e.what());
+            break;
+        }
+        if (vertexCount == 0) continue;
 
         // Set model matrix for this grid
         setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
-        // Upload vertices to VBO
-        glBindBuffer(GL_ARRAY_BUFFER, voxelVBO_);
-        glBufferData(GL_ARRAY_BUFFER,
-                     vertices.size() * sizeof(MeshVertex),
-                     vertices.data(),
-                     GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, grid->gpuBuffer());
+        VoxelUploadStats::gridsDrawn++;
 
         // Set up vertex attributes (same as MeshLayer)
         size_t stride = sizeof(MeshVertex);
@@ -1141,7 +1145,7 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, color));
 
         // Draw
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertexCount));
 
         // Cleanup
         glDisableVertexAttribArray(0);
@@ -1640,6 +1644,13 @@ static int Viewport3D_set_enable_dither(PyViewport3DObject* self, PyObject* valu
     return 0;
 }
 
+// #618: terrain chunk statistics of this viewport's last render.
+static PyObject* Viewport3D_get_terrain_stats(PyViewport3DObject* self, void* closure) {
+    const MeshLayerStats& st = self->data->getMeshStats();
+    return Py_BuildValue("{s:i,s:i,s:i,s:i}", "draws", st.terrainDraws, "chunks_total", st.chunksTotal,
+                         "chunks_visible", st.chunksVisible, "chunks_culled", st.chunksCulled);
+}
+
 static PyObject* Viewport3D_get_enable_fog(PyViewport3DObject* self, void* closure) {
     return PyBool_FromLong(self->data->isFogEnabled());
 }
@@ -1829,6 +1840,12 @@ PyGetSetDef Viewport3D::getsetters[] = {
                    "Default True."), NULL},
     {"enable_dither", (getter)Viewport3D_get_enable_dither, (setter)Viewport3D_set_enable_dither,
      MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering (bool)."), NULL},
+    {"terrain_stats", (getter)Viewport3D_get_terrain_stats, NULL,
+     MCRF_PROPERTY(terrain_stats,
+         "Terrain chunk statistics of this viewport's last render (dict, read-only): 'draws' (terrain "
+         "draw calls), 'chunks_total', 'chunks_visible', 'chunks_culled'. Counts heightmap terrain only "
+         "(build_terrain); a viewport that drew no terrain reports zeros. mcrfpy.get_metrics() has the "
+         "per-frame sum over all viewports as mesh_terrain_draws / mesh_chunks_*."), NULL},
     {"enable_fog", (getter)Viewport3D_get_enable_fog, (setter)Viewport3D_set_enable_fog,
      MCRF_PROPERTY(enable_fog, "Distance fog (bool). False: no fog at any distance, whatever fog_near/fog_far say. "
                    "Default True."), NULL},

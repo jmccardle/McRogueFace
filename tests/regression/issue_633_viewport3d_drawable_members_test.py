@@ -46,6 +46,7 @@ def make_all():
         "GridView": mcrfpy.Grid(grid_size=(5, 5), texture=mcrfpy.default_texture,
                                 pos=(30, 40), size=(80, 60)),
         "Viewport3D": mcrfpy.Viewport3D(pos=(30, 40), size=(80, 60)),
+        "ParticleEmitter": mcrfpy.ParticleEmitter(pos=(30, 40), rate=0),   # #107
     }
 
 

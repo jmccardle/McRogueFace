@@ -55,6 +55,8 @@ EXPERIMENTAL_TYPES = frozenset({
     "VisibilityMask",
     # Terminal emulation on libghostty-vt (#550): fast-tracked toward the freeze, not in it yet.
     "TerminalLayer",
+    # Particle system first slice (#107): 2D only, API still under design review.
+    "ParticleEmitter",
 })
 
 # Internal types not exported on the module but reachable through live instances.

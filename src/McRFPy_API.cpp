@@ -1,5 +1,6 @@
 #include "Display.h"
 #include "McRFPy_API.h"
+#include "3d/VoxelGrid.h"  // #619 VoxelUploadStats
 #include "PyPositionHelper.h"
 #include "PyWrap.h"
 #include "EngineRandom.h"
@@ -103,6 +104,7 @@
 #include "UICollection.h"  // #430: UICollection::pyobject_for (Scene.children)
 #include "UILine.h"
 #include "UICircle.h"
+#include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
@@ -587,7 +589,7 @@ static PyMethodDef mcrfpyMethods[] = {
      MCRF_METHOD(mcrfpy, get_metrics,
          MCRF_SIG("()", "dict"),
          MCRF_DESC("Get current performance metrics."),
-         MCRF_RETURNS("dict: Performance data with keys: frame_time (last frame duration in MILLISECONDS), avg_frame_time (rolling mean frame time over the last 60 frames, in milliseconds), fps (frames per second, derived from avg_frame_time -- a rolling average, not an instantaneous rate), draw_calls (number of draw calls), ui_elements (total UI element count), visible_elements (visible element count), current_frame (frame counter), runtime (WALL-CLOCK seconds since engine start), simulation_time_ms (SIMULATED milliseconds, the deterministic counter advanced only by step()/advance() and the clock headless timers run on), grid_render_time (grid rendering time in ms), entity_render_time (entity rendering time in ms), fov_overlay_time (FOV overlay rendering time in ms), python_time (Python script execution time in ms), animation_time (animation processing time in ms), grid_cells_rendered (grid cell draws this frame, counted per layer), grid_chunks_repainted (layer chunk textures repainted this frame, counted per layer), entities_rendered (number of entities drawn this frame), total_entities (total entity count across all rendered grids), audio_sources (Sound and Music objects alive), audio_playing (those the engine is keeping alive because they are playing), lock_waiting (threads blocked in mcrfpy.lock() right now), lock_windows (safe windows opened since start: one per frame that had a waiter), lock_admissions (mcrfpy.lock() holders admitted since start; nested acquires excluded). The lock_* values are live, and are counts, so contention can be checked without a clock")
+         MCRF_RETURNS("dict: Performance data with keys: frame_time (last frame duration in MILLISECONDS), avg_frame_time (rolling mean frame time over the last 60 frames, in milliseconds), fps (frames per second, derived from avg_frame_time -- a rolling average, not an instantaneous rate), draw_calls (number of draw calls), ui_elements (total UI element count), visible_elements (visible element count), current_frame (frame counter), runtime (WALL-CLOCK seconds since engine start), simulation_time_ms (SIMULATED milliseconds, the deterministic counter advanced only by step()/advance() and the clock headless timers run on), grid_render_time (grid rendering time in ms), entity_render_time (entity rendering time in ms), fov_overlay_time (FOV overlay rendering time in ms), python_time (Python script execution time in ms), animation_time (animation processing time in ms), grid_cells_rendered (grid cell draws this frame, counted per layer), grid_chunks_repainted (layer chunk textures repainted this frame, counted per layer), mesh_terrain_draws / mesh_chunks_total / mesh_chunks_visible / mesh_chunks_culled (3D heightmap terrain draw calls and chunks considered, drawn and frustum-culled this frame, summed over every Viewport3D; Viewport3D.terrain_stats has one viewport's), entities_rendered (number of entities drawn this frame), total_entities (total entity count across all rendered grids), audio_sources (Sound and Music objects alive), audio_playing (those the engine is keeping alive because they are playing), voxel_uploads (voxel layer vertex uploads to the GPU since start: one per VoxelGrid per mesh change, none for an unchanged grid), voxel_upload_bytes (vertex bytes those uploads carried), voxel_buffer_reallocations (those uploads that had to allocate larger buffer storage; the rest overwrote the existing buffer), voxel_grids_drawn (voxel grid draw calls since start), lock_waiting (threads blocked in mcrfpy.lock() right now), lock_windows (safe windows opened since start: one per frame that had a waiter), lock_admissions (mcrfpy.lock() holders admitted since start; nested acquires excluded). The lock_* values are live, and are counts, so contention can be checked without a clock")
          MCRF_NOTE("All per-frame counters and timing breakdowns describe the last COMPLETED frame. "
                    "Python callbacks run before the frame is rendered, so the in-progress frame's "
                    "values are not available yet; frame_time, fps, runtime, simulation_time_ms and "
@@ -1021,6 +1023,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     PyTypeObject* ui_types_with_callbacks[] = {
         &PyUIFrameType, &PyUICaptionType, &PyUISpriteType, &PyGridDataType,
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
+        &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,
         nullptr
     };
@@ -1039,6 +1042,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*UI widgets*/
         &PyUICaptionType, &PyUISpriteType, &PyUIFrameType, &PyUIEntityType,
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
+        &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,  // #252/#361: the widget. "Grid" is an alias.
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
 
@@ -1218,6 +1222,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     PyUILineType.tp_weaklistoffset = offsetof(PyUILineObject, weakreflist);
     PyUICircleType.tp_weaklistoffset = offsetof(PyUICircleObject, weakreflist);
     PyUIArcType.tp_weaklistoffset = offsetof(PyUIArcObject, weakreflist);
+    PyUIParticleEmitterType.tp_weaklistoffset = offsetof(PyUIParticleEmitterObject, weakreflist);
     PyViewport3DType.tp_weaklistoffset = offsetof(PyViewport3DObject, weakreflist);
     mcrfpydef::PyEntity3DType.tp_weaklistoffset = offsetof(PyEntity3DObject, weakreflist);
     mcrfpydef::PyModel3DType.tp_weaklistoffset = offsetof(PyModel3DObject, weakreflist);
@@ -2814,6 +2819,16 @@ PyObject* McRFPy_API::_getMetrics(PyObject* self, PyObject* args) {
     ok &= mcrf::dict_steal(dict, "grid_cells_rendered", PyLong_FromLong(pub.gridCellsRendered)) == 0;
     // #536: layer chunk textures repainted (dirty and in view), summed over layers.
     ok &= mcrf::dict_steal(dict, "grid_chunks_repainted", PyLong_FromLong(pub.gridChunksRepainted)) == 0;
+    // #618: heightmap terrain chunk/cull stats, summed over the Viewport3Ds of the last rendered frame
+    ok &= mcrf::dict_steal(dict, "mesh_terrain_draws", PyLong_FromLong(pub.meshTerrainDraws)) == 0;
+    ok &= mcrf::dict_steal(dict, "mesh_chunks_total", PyLong_FromLong(pub.meshChunksTotal)) == 0;
+    ok &= mcrf::dict_steal(dict, "mesh_chunks_visible", PyLong_FromLong(pub.meshChunksVisible)) == 0;
+    ok &= mcrf::dict_steal(dict, "mesh_chunks_culled", PyLong_FromLong(pub.meshChunksCulled)) == 0;
+    // #619: voxel layer GPU uploads, cumulative since process start (all viewports).
+    ok &= mcrf::dict_steal(dict, "voxel_uploads", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::uploads.load())) == 0;
+    ok &= mcrf::dict_steal(dict, "voxel_upload_bytes", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::bytes.load())) == 0;
+    ok &= mcrf::dict_steal(dict, "voxel_buffer_reallocations", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::reallocations.load())) == 0;
+    ok &= mcrf::dict_steal(dict, "voxel_grids_drawn", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::gridsDrawn.load())) == 0;
     ok &= mcrf::dict_steal(dict, "entities_rendered", PyLong_FromLong(pub.entitiesRendered)) == 0;
     ok &= mcrf::dict_steal(dict, "total_entities", PyLong_FromLong(pub.totalEntities)) == 0;
 

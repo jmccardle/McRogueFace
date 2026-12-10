@@ -33,6 +33,9 @@ namespace mcrf {
 class Viewport3D;
 class Shader3D;
 class MeshLayer;
+}
+#include "MeshLayer.h"
+namespace mcrf {
 class Billboard;
 class VoxelGrid;
 
@@ -130,6 +133,7 @@ public:
 
     /// Get all layers (read-only, insertion order; drawing sorts by z_index)
     const std::vector<std::shared_ptr<MeshLayer>>& getLayers() const { return meshLayers_; }
+    const MeshLayerStats& getMeshStats() const { return meshStats_; }
 
     // =========================================================================
     // Navigation Grid (VoxelPoint System)
@@ -425,7 +429,6 @@ private:
     // Voxel layer storage (Milestone 10)
     // Pairs of (VoxelGrid, z_index) for render ordering
     std::vector<std::pair<std::shared_ptr<VoxelGrid>, int>> voxelLayers_;
-    unsigned int voxelVBO_ = 0;  // Shared VBO for voxel rendering
 
     // Shader for PS1-style rendering
     std::unique_ptr<Shader3D> shader_;
@@ -446,6 +449,7 @@ private:
 
     // Render all mesh layers
     void renderMeshLayers();
+    MeshLayerStats meshStats_;  // terrain chunk stats of the last mesh-layer pass (#618)
 
     // Bind `shader` and set every uniform the PS1 shaders read (camera, PS1 effects, lighting,
     // fog) plus the untextured defaults (u_has_texture off, identity UV mapping). Every render

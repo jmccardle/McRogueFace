@@ -12,6 +12,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <cstdlib>
+#include <algorithm>
 
 // GL headers based on backend
 #if defined(MCRF_SDL2)
@@ -416,6 +418,35 @@ void MeshLayer::clear() {
 // GPU Upload
 // =============================================================================
 
+int MeshLayer::defaultChunkSize() {
+    static const int v = [] {
+        const char* e = std::getenv("MCRF_TERRAIN_CHUNK_SIZE");
+        return e ? std::max(0, std::atoi(e)) : kDefaultChunkSize;
+    }();
+    return v;
+}
+
+bool MeshLayer::defaultCulling() {
+    static const bool v = [] {
+        const char* e = std::getenv("MCRF_TERRAIN_CULL");
+        return e ? std::atoi(e) != 0 : true;
+    }();
+    return v;
+}
+
+bool MeshLayer::canChunk(int cs) const {
+    const int nqx = heightmapWidth_ - 1, nqz = heightmapHeight_ - 1;
+    return cs > 0 && nqx > 0 && nqz > 0 &&
+        vertices_.size() == static_cast<size_t>(nqx) * nqz * 6;
+}
+
+size_t MeshLayer::getChunkCount() const {
+    const int cs = getChunkSize();
+    if (!canChunk(cs)) return 0;
+    const size_t nx = (heightmapWidth_ - 1 + cs - 1) / cs, nz = (heightmapHeight_ - 1 + cs - 1) / cs;
+    return nx * nz;
+}
+
 void MeshLayer::uploadToGPU() {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) {
@@ -425,17 +456,56 @@ void MeshLayer::uploadToGPU() {
     // Create VBO if needed
     if (vbo_ == 0) {
         glGenBuffers(1, &vbo_);
+        vboBytes_ = 0;
     }
 
-    // Upload vertex data
+    chunks_.clear();
+    const int cs = getChunkSize();
+    const size_t bytes = vertices_.size() * sizeof(MeshVertex);
+
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    if (!vertices_.empty()) {
-        glBufferData(GL_ARRAY_BUFFER,
-                     vertices_.size() * sizeof(MeshVertex),
-                     vertices_.data(),
-                     GL_STATIC_DRAW);
+    if (!canChunk(cs)) {
+        // Plane, empty layer or chunking off: vertices_ goes up as it is, one draw.
+        glBufferData(GL_ARRAY_BUFFER, bytes, vertices_.empty() ? nullptr : vertices_.data(), GL_STATIC_DRAW);
+        vboBytes_ = bytes;
     } else {
-        glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STATIC_DRAW);
+        // Heightmap terrain: the VBO is chunk-major (each chunk one contiguous range), filled
+        // chunk by chunk from vertices_ (quad order) through a scratch buffer of one chunk.
+        // A same-sized re-upload (apply_terrain_colors, apply_texture_ranges) reuses the store.
+        if (vboBytes_ != bytes) {
+            glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STATIC_DRAW);
+            vboBytes_ = bytes;
+        }
+        const int nqx = heightmapWidth_ - 1, nqz = heightmapHeight_ - 1;
+        std::vector<MeshVertex> scratch;
+        scratch.reserve(static_cast<size_t>(std::min(cs, nqx)) * std::min(cs, nqz) * 6);
+        int first = 0;
+        for (int cz = 0; cz < nqz; cz += cs) {
+            for (int cx = 0; cx < nqx; cx += cs) {
+                TerrainChunk c;
+                c.firstVertex = first;
+                c.bmin = vec3(1e30f, 1e30f, 1e30f);
+                c.bmax = vec3(-1e30f, -1e30f, -1e30f);
+                const int zEnd = std::min(cz + cs, nqz), xEnd = std::min(cx + cs, nqx);
+                scratch.clear();
+                for (int z = cz; z < zEnd; z++) {
+                    const MeshVertex* row = &vertices_[(static_cast<size_t>(z) * nqx + cx) * 6];
+                    const size_t n = static_cast<size_t>(xEnd - cx) * 6;
+                    for (size_t i = 0; i < n; i++) {
+                        const vec3& p = row[i].position;
+                        c.bmin.x = std::min(c.bmin.x, p.x); c.bmax.x = std::max(c.bmax.x, p.x);
+                        c.bmin.y = std::min(c.bmin.y, p.y); c.bmax.y = std::max(c.bmax.y, p.y);
+                        c.bmin.z = std::min(c.bmin.z, p.z); c.bmax.z = std::max(c.bmax.z, p.z);
+                    }
+                    scratch.insert(scratch.end(), row, row + n);
+                }
+                c.vertexCount = static_cast<int>(scratch.size());
+                glBufferSubData(GL_ARRAY_BUFFER, static_cast<size_t>(first) * sizeof(MeshVertex),
+                                scratch.size() * sizeof(MeshVertex), scratch.data());
+                first += c.vertexCount;
+                chunks_.push_back(c);
+            }
+        }
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -447,7 +517,8 @@ void MeshLayer::uploadToGPU() {
 // Rendering
 // =============================================================================
 
-void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection) {
+void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
+                       MeshLayerStats* statsOut) {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) {
         return;
@@ -503,7 +574,49 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
             }
 
             // Draw triangles
-            glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(vertices_.size()));
+            MeshLayerStats stats;
+            if (chunks_.empty()) {
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(vertices_.size()));
+                // Only heightmap terrain is reported; a plane is not a terrain chunk.
+                if (heightmapWidth_ > 1 && heightmapHeight_ > 1) {
+                    stats.terrainDraws++; stats.chunksTotal++; stats.chunksVisible++;
+                }
+            } else {
+                Frustum frustum;
+                frustum.extractFromMatrix(projection * view * model);
+                const bool cull = getCulling();
+                // Merge consecutive visible chunks into one draw (they are adjacent in the VBO).
+                int runStart = -1, runCount = 0;
+                auto flush = [&]() {
+                    if (runCount > 0) {
+                        glDrawArrays(GL_TRIANGLES, runStart, runCount);
+                        stats.terrainDraws++;
+                    }
+                    runStart = -1; runCount = 0;
+                };
+                for (const auto& c : chunks_) {
+                    stats.chunksTotal++;
+                    if (cull && !frustum.containsAABB(c.bmin, c.bmax)) {
+                        stats.chunksCulled++;
+                        flush();
+                        continue;
+                    }
+                    stats.chunksVisible++;
+                    if (runCount > 0 && runStart + runCount == c.firstVertex) {
+                        runCount += c.vertexCount;
+                    } else {
+                        flush();
+                        runStart = c.firstVertex; runCount = c.vertexCount;
+                    }
+                }
+                flush();
+            }
+            if (statsOut) {
+                statsOut->terrainDraws += stats.terrainDraws;
+                statsOut->chunksTotal += stats.chunksTotal;
+                statsOut->chunksVisible += stats.chunksVisible;
+                statsOut->chunksCulled += stats.chunksCulled;
+            }
 
             if (texHandle != 0) {
                 glActiveTexture(GL_TEXTURE0);

@@ -85,6 +85,7 @@ public:
 
     // Mesh caching (Milestone 10)
     static PyObject* get_vertex_count(PyVoxelGridObject* self, void* closure);
+    static PyObject* get_gpu_upload_count(PyVoxelGridObject* self, void* closure);  // #619
     static PyObject* rebuild_mesh(PyVoxelGridObject* self, PyObject* Py_UNUSED(args));
 
     // Serialization (Milestone 14)

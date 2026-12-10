@@ -9,11 +9,31 @@
 #include <algorithm>
 #include <cstring>   // For memcpy, memcmp
 #include <fstream>   // For file I/O
+#include "../platform/GLContext.h"  // #619: gl::isGLReady
+
+// GL headers based on backend
+#if defined(MCRF_SDL2)
+    #ifdef __EMSCRIPTEN__
+        #include <GLES2/gl2.h>
+    #else
+        #include <GL/gl.h>
+        #include <GL/glext.h>
+    #endif
+    #define MCRF_HAS_GL 1
+#elif !defined(MCRF_HEADLESS)
+    #include <glad/glad.h>
+    #define MCRF_HAS_GL 1
+#endif
 
 namespace mcrf {
 
 // Static air material for out-of-bounds or ID=0 queries
 static VoxelMaterial airMaterial{"air", sf::Color::Transparent, -1, true, 0.0f};
+
+std::atomic<uint64_t> VoxelUploadStats::uploads{0};
+std::atomic<uint64_t> VoxelUploadStats::bytes{0};
+std::atomic<uint64_t> VoxelUploadStats::reallocations{0};
+std::atomic<uint64_t> VoxelUploadStats::gridsDrawn{0};
 
 // =============================================================================
 // Constructor
@@ -492,6 +512,63 @@ void VoxelGrid::rebuildMesh() const {
         VoxelMesher::generateMesh(*this, cachedVertices_);
     }
     meshDirty_ = false;
+    ++meshGeneration_;  // the GPU copy (syncGPU) is now stale, whoever asked for the rebuild
+}
+
+// =============================================================================
+// GPU buffer (#619)
+// =============================================================================
+
+size_t VoxelGrid::syncGPU() {
+#ifdef MCRF_HAS_GL
+    if (meshDirty_) {
+        rebuildMesh();
+    }
+    if (gpuGeneration_ == meshGeneration_) {
+        return gpuVertexCount_;  // the buffer already holds this mesh
+    }
+
+    const size_t bytes = cachedVertices_.size() * sizeof(MeshVertex);
+    if (bytes > 0) {
+        if (vbo_ == 0) {
+            glGenBuffers(1, &vbo_);
+            if (vbo_ == 0) {
+                throw std::runtime_error("VoxelGrid: glGenBuffers failed (no vertex buffer for the voxel mesh)");
+            }
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+        if (bytes <= vboCapacityBytes_) {
+            // Fits: overwrite the head of the existing storage. The tail keeps stale vertices
+            // that gpuVertexCount_ keeps out of the draw.
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(bytes), cachedVertices_.data());
+        } else {
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bytes), cachedVertices_.data(), GL_DYNAMIC_DRAW);
+            vboCapacityBytes_ = bytes;
+            VoxelUploadStats::reallocations++;
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        VoxelUploadStats::uploads++;
+        VoxelUploadStats::bytes += bytes;
+        ++gpuUploadCount_;
+    }
+    // An empty mesh uploads nothing: the count alone stops the draw. Storage is kept.
+    gpuVertexCount_ = cachedVertices_.size();
+    gpuGeneration_ = meshGeneration_;
+    return gpuVertexCount_;
+#else
+    return 0;
+#endif
+}
+
+VoxelGrid::~VoxelGrid() {
+#ifdef MCRF_HAS_GL
+    // Same rule as MeshLayer::cleanupGPU: without a ready GL there is no buffer to delete
+    // (the context went away and took its objects with it).
+    if (vbo_ != 0 && gl::isGLReady()) {
+        glDeleteBuffers(1, &vbo_);
+    }
+    vbo_ = 0;
+#endif
 }
 
 // =============================================================================
