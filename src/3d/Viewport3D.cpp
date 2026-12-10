@@ -95,13 +95,7 @@ Viewport3D::~Viewport3D() {
 
     cleanupFBO();
 
-    // Clean up voxel VBO (Milestone 10)
-#ifdef MCRF_HAS_GL
-    if (voxelVBO_ != 0) {
-        glDeleteBuffers(1, &voxelVBO_);
-        voxelVBO_ = 0;
-    }
-#endif
+    // Voxel vertex buffers belong to their VoxelGrid (#619): nothing to free here.
 
     if (tcodMap_) {
         delete tcodMap_;
@@ -1095,11 +1089,6 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
     // No texture for voxels (use vertex colors)
     beginPass(*shader_, view, proj);
 
-    // Create VBO if needed
-    if (voxelVBO_ == 0) {
-        glGenBuffers(1, &voxelVBO_);
-    }
-
     // Render each voxel grid
     for (auto& pair : sortedLayers) {
         VoxelGrid* grid = pair.first;
@@ -1107,19 +1096,24 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         // Skip invisible grids
         if (!grid->isVisible()) continue;
 
-        // Get vertices (triggers rebuild if dirty)
-        const std::vector<MeshVertex>& vertices = grid->getVertices();
-        if (vertices.empty()) continue;
+        // #619: the grid owns its vertex buffer. syncGPU() re-meshes if dirty and uploads
+        // only when the mesh changed since the last upload; an unchanged grid costs a bind.
+        size_t vertexCount = 0;
+        try {
+            vertexCount = grid->syncGPU();
+        } catch (const std::runtime_error& e) {
+            // No buffer could be created: say so (once per viewport) instead of drawing
+            // whatever is bound. The remaining grids would fail the same way.
+            reportRenderFailure(e.what());
+            break;
+        }
+        if (vertexCount == 0) continue;
 
         // Set model matrix for this grid
         setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
-        // Upload vertices to VBO
-        glBindBuffer(GL_ARRAY_BUFFER, voxelVBO_);
-        glBufferData(GL_ARRAY_BUFFER,
-                     vertices.size() * sizeof(MeshVertex),
-                     vertices.data(),
-                     GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, grid->gpuBuffer());
+        VoxelUploadStats::gridsDrawn++;
 
         // Set up vertex attributes (same as MeshLayer)
         size_t stride = sizeof(MeshVertex);
@@ -1141,7 +1135,7 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, color));
 
         // Draw
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertexCount));
 
         // Cleanup
         glDisableVertexAttribArray(0);
