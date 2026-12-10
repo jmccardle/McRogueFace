@@ -166,6 +166,7 @@ SLOW_TESTS = {
     "integration/guide_3d_recipes_test.py": 40,  # every 3D guide snippet with pixel checks: 7 s alone
     "regression/issue_606_windowed_3d_screenshot_test.py": 60,  # windowed child engines; 6 s alone, >10 s under a parallel suite
     "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
+    "unit/terrain_chunk_cull_parity_test.py": 90,  # ~250 3D screenshots: 25 s alone on software GL
     "unit/model3d_draw_state_leak_pixel_test.py": 40,  # ~70 3D screenshots: 6.5 s alone
     # Debug build (x3): 10-24 s in passing CI runs, so the 30 s budget timed both out
     # when other runs shared the cluster (CI runs 91, 95, 2026-12-04).
