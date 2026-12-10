@@ -89,8 +89,32 @@ struct MeshInstance {
 // MeshLayer - Container for static 3D geometry
 // =============================================================================
 
+// Terrain draw statistics for one mesh-layer pass (#618). Owned by the caller of
+// MeshLayer::render (each Viewport3D keeps its own); only heightmap terrain counts, a plane
+// or an instance-only layer adds nothing.
+struct MeshLayerStats {
+    int terrainDraws = 0;     // glDrawArrays calls for heightmap terrain
+    int chunksTotal = 0;      // terrain chunks considered (1 per unchunked terrain)
+    int chunksVisible = 0;    // chunks drawn
+    int chunksCulled = 0;     // chunks skipped by the frustum test
+    void reset() { *this = MeshLayerStats(); }
+};
+
 class MeshLayer {
 public:
+    // Terrain chunking (#618). chunk size is in quads per chunk side; 0 = one unchunked draw.
+    // A layer that was never told uses the process defaults, which the env vars
+    // MCRF_TERRAIN_CHUNK_SIZE / MCRF_TERRAIN_CULL can override (for A/B benchmarks).
+    static constexpr int kDefaultChunkSize = 16;
+    static int defaultChunkSize();
+    static bool defaultCulling();
+    void setChunkSize(int quads) { if (quads < 0) quads = 0; if (quads != getChunkSize()) dirty_ = true; chunkSize_ = quads; }
+    int getChunkSize() const { return chunkSize_ < 0 ? defaultChunkSize() : chunkSize_; }
+    void setCulling(bool c) { culling_ = c ? 1 : 0; }
+    bool getCulling() const { return culling_ < 0 ? defaultCulling() : culling_ != 0; }
+    /// Chunks the terrain splits into with the current chunk size (0 when unchunked or no terrain).
+    size_t getChunkCount() const;
+
     MeshLayer();
     MeshLayer(const std::string& name, int zIndex = 0);
     ~MeshLayer();
@@ -242,7 +266,8 @@ public:
     /// @param model Model transformation matrix
     /// @param view View matrix from camera
     /// @param projection Projection matrix from camera
-    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection);
+    void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
+                MeshLayerStats* stats = nullptr);
 
     /// Get model matrix (identity by default, override for positioned layers)
     mat4 getModelMatrix() const { return modelMatrix_; }
@@ -274,6 +299,20 @@ private:
     std::vector<float> heightData_;  // Original heights for texture range re-application
     int heightmapWidth_ = 0;
     int heightmapHeight_ = 0;
+
+    // Terrain chunks (#618): the VBO is laid out chunk-major so each chunk is one contiguous
+    // glDrawArrays range; CPU-side vertices_ keeps its quad order (other code indexes it).
+    // The upload writes chunk by chunk through a chunk-sized scratch buffer, never a full copy.
+    struct TerrainChunk {
+        int firstVertex = 0;
+        int vertexCount = 0;
+        vec3 bmin, bmax;   // layer-local AABB
+    };
+    std::vector<TerrainChunk> chunks_;
+    bool canChunk(int cs) const;
+    size_t vboBytes_ = 0;  // size of the VBO store, to reuse it across dirty uploads
+    int chunkSize_ = -1;   // -1 = use default
+    int culling_ = -1;     // -1 = use default
 
     // GPU resources
     unsigned int vbo_ = 0;

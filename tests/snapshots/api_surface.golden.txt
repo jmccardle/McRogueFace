@@ -808,6 +808,9 @@ submodule clipboard
   prop visible: bool (rw)
   meth remove :: remove() -> None
 [MeshLayer]
+  prop chunk_count: int (ro)
+  prop chunk_size: int (rw)
+  prop culling: bool (rw)
   prop mesh_count: int (ro)
   prop name: str (ro)
   prop sprite_sheet_layout: tuple | None (rw)
@@ -1263,6 +1266,7 @@ submodule clipboard
   prop pos: Vector (rw)
   prop render_resolution: Any (rw)
   prop size: Vector (rw)
+  prop terrain_stats: dict (ro)
   prop visible: bool (rw)
   prop w: float (rw)
   prop x: float (rw)

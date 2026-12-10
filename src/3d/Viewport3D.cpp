@@ -21,6 +21,7 @@
 #include "McRFPy_Doc.h"
 #include "PythonObjectCache.h"
 #include "McRFPy_API.h"
+#include "GameEngine.h"
 #include "PyHeightMap.h"
 #include "UIGridPathfinding.h"
 #include "PyFOV.h"
@@ -914,6 +915,8 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
 }
 
 void Viewport3D::renderMeshLayers() {
+    // #618: this viewport's terrain stats describe this pass only, also when it draws nothing.
+    meshStats_.reset();
 #ifdef MCRF_HAS_GL
     if (meshLayers_.empty() || !shader_ || !shader_->isValid()) {
         return;
@@ -944,7 +947,14 @@ void Viewport3D::renderMeshLayers() {
         setModelUniforms(shader_->getProgram(), layer->getModelMatrix());
 
         // Render the layer's geometry (terrain + mesh instances)
-        layer->render(shaderProgram, layer->getModelMatrix(), view, projection);
+        layer->render(shaderProgram, layer->getModelMatrix(), view, projection, &meshStats_);
+    }
+    if (Resources::game) {
+        auto& m = Resources::game->metrics;
+        m.meshTerrainDraws += meshStats_.terrainDraws;
+        m.meshChunksTotal += meshStats_.chunksTotal;
+        m.meshChunksVisible += meshStats_.chunksVisible;
+        m.meshChunksCulled += meshStats_.chunksCulled;
     }
 
     shader_->unbind();
@@ -1640,6 +1650,13 @@ static int Viewport3D_set_enable_dither(PyViewport3DObject* self, PyObject* valu
     return 0;
 }
 
+// #618: terrain chunk statistics of this viewport's last render.
+static PyObject* Viewport3D_get_terrain_stats(PyViewport3DObject* self, void* closure) {
+    const MeshLayerStats& st = self->data->getMeshStats();
+    return Py_BuildValue("{s:i,s:i,s:i,s:i}", "draws", st.terrainDraws, "chunks_total", st.chunksTotal,
+                         "chunks_visible", st.chunksVisible, "chunks_culled", st.chunksCulled);
+}
+
 static PyObject* Viewport3D_get_enable_fog(PyViewport3DObject* self, void* closure) {
     return PyBool_FromLong(self->data->isFogEnabled());
 }
@@ -1829,6 +1846,12 @@ PyGetSetDef Viewport3D::getsetters[] = {
                    "Default True."), NULL},
     {"enable_dither", (getter)Viewport3D_get_enable_dither, (setter)Viewport3D_set_enable_dither,
      MCRF_PROPERTY(enable_dither, "Enable PS1-style color dithering (bool)."), NULL},
+    {"terrain_stats", (getter)Viewport3D_get_terrain_stats, NULL,
+     MCRF_PROPERTY(terrain_stats,
+         "Terrain chunk statistics of this viewport's last render (dict, read-only): 'draws' (terrain "
+         "draw calls), 'chunks_total', 'chunks_visible', 'chunks_culled'. Counts heightmap terrain only "
+         "(build_terrain); a viewport that drew no terrain reports zeros. mcrfpy.get_metrics() has the "
+         "per-frame sum over all viewports as mesh_terrain_draws / mesh_chunks_*."), NULL},
     {"enable_fog", (getter)Viewport3D_get_enable_fog, (setter)Viewport3D_set_enable_fog,
      MCRF_PROPERTY(enable_fog, "Distance fog (bool). False: no fog at any distance, whatever fog_near/fog_far say. "
                    "Default True."), NULL},

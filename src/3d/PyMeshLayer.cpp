@@ -705,6 +705,59 @@ static PyObject* MeshLayer_get_mesh_count(PyMeshLayerObject* self, void*) {
     return PyLong_FromSize_t(layer->getMeshInstanceCount());
 }
 
+// #618: terrain chunking controls
+static PyObject* MeshLayer_get_chunk_size(PyMeshLayerObject* self, void*) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    return PyLong_FromLong(layer->getChunkSize());
+}
+
+static int MeshLayer_set_chunk_size(PyMeshLayerObject* self, PyObject* value, void*) {
+    if (!value) {
+        PyErr_SetString(PyExc_AttributeError, "cannot delete chunk_size");
+        return -1;
+    }
+    if (!PyLong_Check(value) || PyBool_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "chunk_size must be an int");
+        return -1;
+    }
+    long v = PyLong_AsLong(value);
+    if (v == -1 && PyErr_Occurred()) return -1;
+    if (v < 0 || v > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "chunk_size must be >= 0 (0 draws the terrain unchunked)");
+        return -1;
+    }
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return -1;
+    layer->setChunkSize(static_cast<int>(v));
+    return 0;
+}
+
+static PyObject* MeshLayer_get_culling(PyMeshLayerObject* self, void*) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    return PyBool_FromLong(layer->getCulling());
+}
+
+static int MeshLayer_set_culling(PyMeshLayerObject* self, PyObject* value, void*) {
+    if (!value) {
+        PyErr_SetString(PyExc_AttributeError, "cannot delete culling");
+        return -1;
+    }
+    int v = PyObject_IsTrue(value);
+    if (v < 0) return -1;
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return -1;
+    layer->setCulling(v != 0);
+    return 0;
+}
+
+static PyObject* MeshLayer_get_chunk_count(PyMeshLayerObject* self, void*) {
+    MeshLayer* layer = layer_of(self);
+    if (!layer) return NULL;
+    return PyLong_FromSize_t(layer->getChunkCount());
+}
+
 static PyObject* MeshLayer_get_viewport(PyMeshLayerObject* self, void*) {
     MeshLayer* layer = layer_of(self);
     if (!layer) return NULL;
@@ -759,6 +812,20 @@ PyGetSetDef PyMeshLayer::getsetters[] = {
          "the texture is wide, or more rows than it is tall, raises ValueError when ranges are applied."), NULL},
     {"vertex_count", (getter)MeshLayer_get_vertex_count, NULL,
      MCRF_PROPERTY(vertex_count, "Vertices in the terrain mesh (int, read-only)."), NULL},
+    {"chunk_size", (getter)MeshLayer_get_chunk_size, (setter)MeshLayer_set_chunk_size,
+     MCRF_PROPERTY(chunk_size,
+         "Terrain chunk size in cells per chunk side (int, default 16). build_terrain geometry is drawn "
+         "as a grid of chunks so chunks outside the camera frustum can be skipped. 0 draws the whole "
+         "terrain in one call (no chunks, no culling). Takes effect on the next render; the picture does "
+         "not change. Negative raises ValueError, a non-int TypeError."), NULL},
+    {"culling", (getter)MeshLayer_get_culling, (setter)MeshLayer_set_culling,
+     MCRF_PROPERTY(culling,
+         "Whether terrain chunks outside the camera frustum are skipped (bool, default True). False draws "
+         "every chunk. Does not affect mesh instances."), NULL},
+    {"chunk_count", (getter)MeshLayer_get_chunk_count, NULL,
+     MCRF_PROPERTY(chunk_count,
+         "Chunks the terrain splits into with the current chunk_size (int, read-only). 0 with no terrain, "
+         "a plane, or chunk_size 0."), NULL},
     {"mesh_count", (getter)MeshLayer_get_mesh_count, NULL,
      MCRF_PROPERTY(mesh_count, "Model3D instances on the layer (int, read-only)."), NULL},
     {"viewport", (getter)MeshLayer_get_viewport, (setter)MeshLayer_set_viewport,
