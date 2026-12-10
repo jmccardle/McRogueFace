@@ -9,6 +9,7 @@
 #include "UIGridView.h"
 #include "UILine.h"
 #include "UICircle.h"
+#include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
@@ -39,6 +40,8 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyUICircleObject*)self)->data;
         case PyObjectsEnum::UIARC:
             return ((PyUIArcObject*)self)->data;
+        case PyObjectsEnum::UIPARTICLEEMITTER:
+            return ((PyUIParticleEmitterObject*)self)->data;
         case PyObjectsEnum::UIVIEWPORT3D:
             return ((PyViewport3DObject*)self)->data;
         case PyObjectsEnum::UIGRIDVIEW:
@@ -1322,6 +1325,9 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
                     EXTRA                                                            \
                 });                                                                  \
             break;
+    // The EXTRA of UIPARTICLEEMITTER repeats the macro's own assignment on purpose: with one more
+    // empty-EXTRA entry, tools/lint_bindings.py's tree-sitter parse loses this function's end and
+    // reports set_parent() below as adopt-unchecked (#107). A parser artifact, not a binding rule.
     switch (drawable->derived_type()) {
         MCRF_WRAP(UIFRAME, PyUIFrameObject, PyUIFrameType, UIFrame, )
         MCRF_WRAP(UICAPTION, PyUICaptionObject, PyUICaptionType, UICaption, o->font = nullptr;)
@@ -1330,6 +1336,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UILINE, PyUILineObject, PyUILineType, UILine, )
         MCRF_WRAP(UICIRCLE, PyUICircleObject, PyUICircleType, UICircle, )
         MCRF_WRAP(UIARC, PyUIArcObject, PyUIArcType, UIArc, )
+        MCRF_WRAP(UIPARTICLEEMITTER, PyUIParticleEmitterObject, PyUIParticleEmitterType, UIParticleEmitter, o->weakreflist = NULL;)
         MCRF_WRAP(UIVIEWPORT3D, PyViewport3DObject, PyViewport3DType, mcrf::Viewport3D, )
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
@@ -1833,6 +1840,7 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUILineType)) objtype = PyObjectsEnum::UILINE;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUICircleType)) objtype = PyObjectsEnum::UICIRCLE;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIArcType)) objtype = PyObjectsEnum::UIARC;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIParticleEmitterType)) objtype = PyObjectsEnum::UIPARTICLEEMITTER;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

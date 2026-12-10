@@ -116,6 +116,7 @@ TYPE_CLASS = {
     "PyUISpriteType": "identity", "PyUIGridViewType": "identity",
     "PyUILineType": "identity", "PyUICircleType": "identity",
     "PyUIArcType": "identity", "PyViewport3DType": "identity",
+    "PyUIParticleEmitterType": "identity",  # #107
     # grid world
     "PyUIEntityType": "identity", "PyGridDataType": "identity",
     "PyColorLayerType": "identity", "PyTileLayerType": "identity",

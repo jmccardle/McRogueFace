@@ -299,6 +299,7 @@ const char* ImGuiSceneExplorer::getTypeName(UIDrawable* drawable) {
         case PyObjectsEnum::UILINE:       return "Line";
         case PyObjectsEnum::UICIRCLE:     return "Circle";
         case PyObjectsEnum::UIARC:        return "Arc";
+        case PyObjectsEnum::UIPARTICLEEMITTER: return "ParticleEmitter";
         case PyObjectsEnum::UIVIEWPORT3D: return "Viewport3D";
         default:                          return "Unknown";
     }

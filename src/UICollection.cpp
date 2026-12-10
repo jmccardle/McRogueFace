@@ -10,6 +10,7 @@
 #include "UIGridView.h"
 #include "UILine.h"
 #include "UICircle.h"
+#include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "3d/Viewport3D.h"
 #include "McRFPy_API.h"
@@ -93,6 +94,8 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
         return ((PyUICircleObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyUIArcType))
         return ((PyUIArcObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUIParticleEmitterType))
+        return ((PyUIParticleEmitterObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyViewport3DType))
         return ((PyViewport3DObject*)o)->data;
     return nullptr;

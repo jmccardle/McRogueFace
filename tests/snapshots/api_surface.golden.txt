@@ -1037,7 +1037,7 @@ submodule clipboard
   meth get :: get() -> Window
   meth screenshot :: screenshot(filename: str = None) -> bytes | None
 
-=== EXPERIMENTAL TYPES (NOT FROZEN) (18) ===
+=== EXPERIMENTAL TYPES (NOT FROZEN) (19) ===
 [AutoRuleSet]
   prop grid_size: int (ro)
   prop group_count: int (ro)
@@ -1142,6 +1142,48 @@ submodule clipboard
   meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh') -> Model3D
   meth plane :: plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth sphere :: sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
+[ParticleEmitter]
+  prop acceleration: Vector (rw)
+  prop blend: str (rw)
+  prop bounds: tuple (ro)
+  prop color_end: Color (rw)
+  prop color_start: Color (rw)
+  prop emitting: bool (ro)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop hovered: Any (ro)
+  prop lifetime: Any (rw)
+  prop max_particles: int (rw)
+  prop name: str (rw)
+  prop on_click: Any (rw)
+  prop on_enter: Any (rw)
+  prop on_exit: Any (rw)
+  prop on_move: Any (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop particle_count: int (ro)
+  prop pos: Vector (rw)
+  prop rate: float (rw)
+  prop seed: int (rw)
+  prop size_end: float (rw)
+  prop size_start: float (rw)
+  prop sprite_index: int (rw)
+  prop texture: Texture | None (rw)
+  prop velocity_max: Vector (rw)
+  prop velocity_min: Vector (rw)
+  prop visible: bool (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth burst :: burst(count: int) -> int
+  meth clear :: clear() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth particles :: particles() -> list[tuple[float, float, float, float, float, float]]
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth start :: start() -> None
+  meth stop :: stop() -> None
 [PropertyBinding]
   prop is_valid: bool (ro)
   prop property: str (ro)

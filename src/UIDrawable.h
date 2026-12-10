@@ -37,6 +37,7 @@ enum PyObjectsEnum : int
     UILINE,
     UICIRCLE,
     UIARC,
+    UIPARTICLEEMITTER,  // #107
     UIVIEWPORT3D,
     UIGRIDVIEW  // #252: rendering view for GridData
 };

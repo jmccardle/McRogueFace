@@ -9,6 +9,7 @@
 #include "UITestScene.h"
 #include "Resources.h"
 #include "Animation.h"
+#include "UIParticleEmitter.h"
 #include "Timer.h"
 #include "BenchmarkLogger.h"
 #include "platform/GLContext.h"
@@ -646,6 +647,7 @@ void GameEngine::doFrame()
         ScopedTimer animTimer(metrics.animationTime);
         AnimationManager::getInstance().update(frameTime);
     }
+    if (frameTime > 0.0f) UIParticleEmitter::tickAll(frameTime);  // #107: particles, on the same clock
     if (McRFPy_API::exitPending()) return;
     // #634: 3D entity walks and skeletal animation, on the same clock as the animations
     mcrf::Viewport3D::updateAll(frameTime);
@@ -1568,6 +1570,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
         ScopedTimer animTimer(metrics.animationTime);
         AnimationManager::getInstance().update(actual_dt);
     }
+    if (actual_dt > 0.0f) UIParticleEmitter::tickAll(actual_dt);  // #107: particles, deterministic under step()
     if (McRFPy_API::exitPending()) return actual_dt;
     // #634: 3D entity walks and skeletal animation, on the same clock as the animations
     mcrf::Viewport3D::updateAll(actual_dt);
