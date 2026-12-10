@@ -586,6 +586,14 @@ PyObject* PyVoxelGrid::get_vertex_count(PyVoxelGridObject* self, void* closure) 
     return PyLong_FromSize_t(self->data->vertexCount());
 }
 
+PyObject* PyVoxelGrid::get_gpu_upload_count(PyVoxelGridObject* self, void* closure) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
+        return nullptr;
+    }
+    return PyLong_FromUnsignedLongLong(self->data->gpuUploadCount());
+}
+
 PyObject* PyVoxelGrid::rebuild_mesh(PyVoxelGridObject* self, PyObject* Py_UNUSED(args)) {
     if (!self->data) {
         PyErr_SetString(PyExc_RuntimeError, "VoxelGrid not initialized");
@@ -1370,6 +1378,8 @@ PyGetSetDef PyVoxelGrid::getsetters[] = {
      "Number of materials in the palette (int, read-only).", nullptr},
     {"vertex_count", (getter)get_vertex_count, nullptr,
      "Number of vertices after mesh generation (int, read-only).", nullptr},
+    {"gpu_upload_count", (getter)get_gpu_upload_count, nullptr,
+     "Times this grid's mesh was uploaded to the GPU (int, read-only). A grid drawn as a voxel layer uploads once, then once per frame in which it is drawn after its voxels changed; moving, rotating or just drawing it uploads nothing.", nullptr},
     {"offset", (getter)get_offset, (setter)set_offset,
      "World-space position (tuple[float, float, float]) as (x, y, z) of the grid origin.", nullptr},
     {"rotation", (getter)get_rotation, (setter)set_rotation,

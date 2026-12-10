@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <cstdint>
 #include <limits>
+#include <atomic>
 
 namespace mcrf {
 
@@ -47,6 +48,21 @@ struct VoxelRegion {
 };
 
 // =============================================================================
+// VoxelUploadStats - GPU upload counters for voxel layers (#619)
+// =============================================================================
+// Cumulative since process start, over every viewport. Written by the render pass
+// (Viewport3D::renderVoxelLayers -> VoxelGrid::syncGPU), read by mcrfpy.get_metrics() as the
+// voxel_* keys. Atomics because get_metrics may be called off the render thread.
+// These are process globals rather than ProfilingMetrics fields; #624 owns moving the 3D
+// counters into the published frame.
+struct VoxelUploadStats {
+    static std::atomic<uint64_t> uploads;       // glBufferData + glBufferSubData calls carrying voxel vertices
+    static std::atomic<uint64_t> bytes;         // vertex bytes sent by those calls
+    static std::atomic<uint64_t> reallocations; // uploads that (re)allocated buffer storage (glBufferData)
+    static std::atomic<uint64_t> gridsDrawn;    // voxel grid draw calls (glDrawArrays)
+};
+
+// =============================================================================
 // VoxelGrid - Dense 3D array of material IDs
 // =============================================================================
 
@@ -66,8 +82,18 @@ private:
     // Mesh caching (Milestones 10, 13)
     mutable bool meshDirty_ = true;
     mutable std::vector<MeshVertex> cachedVertices_;
+    mutable uint64_t meshGeneration_ = 0;  // bumped by every rebuildMesh(); what the GPU copy is compared to
     bool greedyMeshing_ = false;  // Use greedy meshing algorithm
     bool visible_ = true;          // Visibility toggle for rendering
+
+    // GPU copy of cachedVertices_ (#619). One vertex buffer per grid, shared by every viewport
+    // the grid is a layer of (they all draw on the one render context). Uploaded by syncGPU()
+    // only when meshGeneration_ moved on; never per frame.
+    unsigned int vbo_ = 0;                // 0 = not created yet
+    size_t vboCapacityBytes_ = 0;         // storage allocated by the last glBufferData
+    size_t gpuVertexCount_ = 0;           // vertices of the mesh the buffer holds
+    uint64_t gpuGeneration_ = 0;          // meshGeneration_ the buffer holds; 0 = nothing uploaded
+    uint64_t gpuUploadCount_ = 0;         // uploads of this grid since it was created
 
     // Index calculation (row-major: X varies fastest, then Y, then Z)
     inline size_t index(int x, int y, int z) const {
@@ -79,6 +105,11 @@ private:
 public:
     // Constructor
     VoxelGrid(int w, int h, int d, float cellSize = 1.0f);
+    ~VoxelGrid();
+
+    // Owns a GL buffer (#619): not copyable.
+    VoxelGrid(const VoxelGrid&) = delete;
+    VoxelGrid& operator=(const VoxelGrid&) = delete;
 
     // Dimensions (read-only)
     int width() const { return width_; }
@@ -180,6 +211,22 @@ public:
 
     /// Force immediate mesh rebuild
     void rebuildMesh() const;
+
+    // GPU buffer (#619)
+    /// Bring the grid's vertex buffer up to date with its mesh: rebuilds the mesh if it is
+    /// dirty, then uploads it if the buffer holds an older mesh (or none). A mesh that fits
+    /// the buffer's storage is written with glBufferSubData; a larger one reallocates with
+    /// glBufferData. An unchanged mesh costs nothing. Must be called on the render thread
+    /// with the GL context current. Leaves GL_ARRAY_BUFFER unbound.
+    /// @throws std::runtime_error if GL will not create a buffer
+    /// @return number of vertices to draw from gpuBuffer() (0 = nothing to draw)
+    size_t syncGPU();
+
+    /// The grid's vertex buffer name (0 until the first non-empty syncGPU()).
+    unsigned int gpuBuffer() const { return vbo_; }
+
+    /// Uploads of this grid's mesh to the GPU since the grid was created.
+    uint64_t gpuUploadCount() const { return gpuUploadCount_; }
 
     /// Get vertex count after mesh generation
     size_t vertexCount() const { return cachedVertices_.size(); }

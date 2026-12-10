@@ -1318,6 +1318,7 @@ submodule clipboard
 [VoxelGrid]
   prop cell_size: float (ro)
   prop depth: int (ro)
+  prop gpu_upload_count: int (ro)
   prop greedy_meshing: bool (rw)
   prop height: int (ro)
   prop material_count: int (ro)

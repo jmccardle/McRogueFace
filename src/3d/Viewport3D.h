@@ -429,7 +429,6 @@ private:
     // Voxel layer storage (Milestone 10)
     // Pairs of (VoxelGrid, z_index) for render ordering
     std::vector<std::pair<std::shared_ptr<VoxelGrid>, int>> voxelLayers_;
-    unsigned int voxelVBO_ = 0;  // Shared VBO for voxel rendering
 
     // Shader for PS1-style rendering
     std::unique_ptr<Shader3D> shader_;
