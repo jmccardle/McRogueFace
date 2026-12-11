@@ -302,7 +302,17 @@ clean `debian:13-slim` and `ubuntu:24.04` containers (podman or docker; `--no-cl
 a developer opt-out that `tools/release.sh` never passes). It installs ONLY the packages
 README.md documents (`ENGINE_PACKAGES` + `STDLIB_PACKAGES` in that file), requires `ldd` to
 find every dependency of the binary and of every ELF under `lib/` (extension modules
-included), and only then installs Xvfb and runs the probe, directly, with no `run.sh`.
+included), and only then installs Xvfb and runs the package, directly, with no `run.sh`.
+
+**Default game boot (#704).** On every platform the gate first starts the unpacked package
+with no script argument, windowed, so it runs `scripts/game.py` as a player's launch does:
+desktop (host, the clean containers, Wine) as `--screenshot`, which must exit 0, write the
+image and print no traceback or `mcrogueface:` error (#581 makes a raising game.py exit 1);
+web as `run_wasm_tests.py`'s first check, `default_game_boot` (the main loop must reach
+frame 3 and the page print no Python error). Only then does it run the probe. It does not
+depend on what game.py contains; `tests/packaging/issue_704_default_game_boot_test.py`
+mutation-checks it on a real Linux package (raising, missing asset, syntax error, early
+exit, no game.py all fail; a trivial scene passes).
 `tests/packaging/issue_525_linux_closure_packaged_test.py` checks, without containers, that the
 FLAC is shipped, that everything needing a sibling library carries an `$ORIGIN` RUNPATH (none
 absolute), and that README.md lists every package the gate installs. `_tkinter` is not
