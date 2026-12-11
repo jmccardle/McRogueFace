@@ -73,15 +73,17 @@ with tempfile.TemporaryDirectory() as tmp:
         check("NOT SHADOWED" in text,
               "%s: an engine demo module name doesn't import the engine's copy" % label)
 
-# --exec isn't the main script: sys.path is unchanged.
+# --exec isn't the main script: its directory goes in front (#709), and the engine's
+# scripts/ stays (tests/regression/issue_709_exec_script_dir_test.py covers the rest).
 with tempfile.TemporaryDirectory() as tmp2:
+    tmp2 = os.path.realpath(tmp2)
     probe = os.path.join(tmp2, "probe_exec.py")
     with open(probe, "w") as f:
-        f.write("import sys\nprint('PATH0', sys.path[0])\nsys.exit(0)\n")
+        f.write("import sys\nprint('PATH01', sys.path[:2])\nsys.exit(0)\n")
     out = subprocess.run([engine, "--headless", "--exec", probe], capture_output=True, text=True,
                          timeout=30, env=env, cwd=tmp2)
-    check("PATH0 " + engine_scripts in out.stdout + out.stderr,
-          "--exec: sys.path[0] is still the engine's scripts (%r)" % (out.stdout + out.stderr))
+    check("PATH01 " + repr([tmp2, engine_scripts]) in out.stdout + out.stderr,
+          "--exec: its directory, then the engine's scripts (%r)" % (out.stdout + out.stderr))
 _engine_tmp.cleanup()
 if failures:
     print("FAIL: %d check(s)" % len(failures))

@@ -1035,6 +1035,10 @@ timer = mcrfpy.Timer("test", run_test, 100)
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing
+- **Script directory on `sys.path` (#452, #709)**: a main script's directory replaces `E/scripts`
+  at `sys.path[0]`; each `--exec` script's directory is inserted in front before it runs (earlier
+  ones and `E/scripts` stay), so a test imports its sibling helpers with no `sys.path` edits. One
+  choke point: `McRFPy_API::setScriptDir()`. `-c`/`-m` add nothing. Order: `docs/sys-path-order.md`.
 - **Check examples first**: Read `tests/demo/screens/*.py` for correct API usage
 
 ### API Quick Reference (from tests)

@@ -83,7 +83,9 @@ public:
     static sf::Vector2i cursor_position;
     
 
-    // main_script: this is the program (game.py), so its directory becomes sys.path[0] (#452).
+    // The script's directory is sys.path[0] while it runs (setScriptDir). main_script: this
+    // is the program (game.py), so its directory takes <exe dir>/scripts' place (#452);
+    // otherwise (an --exec script, #709) it is put in front of what is there.
     // False if the run must not go on: the script could not be loaded (loadScriptFile has
     // printed why), or it raised and that failed the run (#581: traceback printed, exit
     // status 1 latched by signalCallbackException()). A script that raised returns true
@@ -98,9 +100,13 @@ public:
     // the error to stderr in CPython's wording ("can't open file ...", "can't find
     // '__main__' module in ...") and returns false. Never throws.
     static bool loadScriptFile(std::string& path, std::string& source, bool& from_directory);
-    // Puts the main script's directory at sys.path[0], in place of <exe dir>/scripts, the
-    // way `python dir/script.py` does (#452). Returns -1 with an exception set on failure.
-    static int setMainScriptDir(const std::string& script_path);
+    // THE place a script's directory goes onto sys.path: sys.path[0] is the directory of
+    // the script about to run (for a directory, the directory itself), the way
+    // `python dir/script.py` does. main_script (#452): the directory replaces the
+    // <exe dir>/scripts entry. Otherwise (--exec, #709) it is inserted in front and nothing
+    // is removed: earlier --exec scripts' directories stay, for the callbacks they left
+    // behind, and so does the engine's scripts/. Returns -1 with an exception set on failure.
+    static int setScriptDir(const std::string& script_path, bool main_script);
     // Runs a script's source in __main__ with its real path as the code's filename (#422),
     // so tracebacks, linecache and profilers name the file. Same result and error handling
     // as PyRun_SimpleString: 0 on success, -1 after printing the error.

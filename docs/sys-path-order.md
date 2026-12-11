@@ -3,8 +3,9 @@
 The engine builds `sys.path` itself (isolated Python config, no `PYTHONPATH`; `site` runs only to add a launch venv's site-packages).
 `E` is the directory of the real binary (symlinks are resolved: `/proc/self/exe` is
 canonicalised). Asserted by `tests/regression/issue_502_sys_path_order_test.py`,
-`tests/regression/issue_505_virtual_env_ignored_test.py` and
-`tests/regression/issue_452_main_script_path_test.py`.
+`tests/regression/issue_505_virtual_env_ignored_test.py`,
+`tests/regression/issue_452_main_script_path_test.py` and
+`tests/regression/issue_709_exec_script_dir_test.py`.
 
 For setting up a project venv and running games and tools through it, see [python-environments.md](python-environments.md).
 
@@ -15,7 +16,7 @@ For setting up a project venv and running games and tools through it, see [pytho
 | # | Entry | When |
 |---|-------|------|
 | 1 | `E/venv/lib/python3.X/site-packages` (`E/venv/Lib/site-packages` on Windows) | only if that directory exists (a bare `E/venv/` is ignored), and the engine is not running in a PEP 405 venv whose `pyvenv.cfg` lacks `include-system-site-packages = true`; see *The sibling `venv/` rule* |
-| 2 | `E/scripts` | always; see *main script* below |
+| 2 | `E/scripts` | always; see *main script* and *`--exec` scripts* below |
 | 3 | `E/lib/Python/lib.<platform>-3.X` (extension modules) | always |
 | 4 | `E/lib/Python` | always |
 | 5 | `E/lib/Python/Lib` (stdlib) | always |
@@ -31,8 +32,27 @@ The main script's directory is `sys.path[0]` (#452), as with `python dir/script.
 unless the game is that directory). Game mode runs `scripts/game.py` from the working directory,
 so its directory is the main script directory. Entry 1 stays behind it.
 
-`--exec script.py` does not run a main script: `sys.path` is unchanged (`E/scripts` stays where
-it is, entry 1 ahead of it). `-m module` follows the same list.
+## `--exec` scripts (#709)
+
+`--exec script.py` does not run a main script, but each `--exec` script also runs with its
+directory at `sys.path[0]` (a directory argument: the directory itself), so it imports its
+siblings as under `python script.py`. The directory is **inserted** in front of the list just
+before that script runs; nothing is removed:
+
+- `E/scripts` stays where it is (entry 1 ahead of it), so engine scripts stay importable;
+- with several `--exec` scripts, each one's directory goes in front when its turn comes, and
+  the earlier ones stay behind it: the scripts share one `__main__`, and the callbacks an
+  earlier script left behind may import its siblings later. The running script's directory
+  is first, so its own modules win over an earlier script's of the same name (a module
+  already imported stays in `sys.modules`, as always). Two scripts from the same directory
+  in a row add it once.
+
+So `--exec a/x.py --exec b/y.py` runs `x.py` with `[a, <list above>]` and `y.py` (and the
+game loop after it) with `[b, a, <list above>]`. Asserted by
+`tests/regression/issue_709_exec_script_dir_test.py`.
+
+`-c` and `-m module` follow the list above unchanged (no working directory entry: the config
+sets `safe_path`).
 
 ## The sibling `venv/` rule
 
