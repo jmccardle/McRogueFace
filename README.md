@@ -16,7 +16,9 @@ A Python-powered 2D game engine for creating roguelike games, built with C++ and
 - **Windows**: `McRogueFace-*-Windows.zip`
 - **Linux**: `McRogueFace-*-Linux.tar.gz`
 
-Extract and run `mcrogueface` (or `mcrogueface.exe` on Windows) to see the demo game.
+Extract and run `mcrogueface` (or `mcrogueface.exe` on Windows) to see the welcome screen
+(the engine's default `scripts/game.py`). Crypt of Sokoban, the game McRogueFace grew up
+with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
 Python, libtcod, SFML and libFLAC; the rest comes from the system. To start the engine:
@@ -40,7 +42,31 @@ directly.
 
 ### Your First Game
 
-Create `scripts/game.py` (or edit the existing one):
+With no script on the command line, `mcrogueface` runs `scripts/game.py` from its working
+directory. Where your game goes depends on how you installed the engine:
+
+- **Release package**: edit `scripts/game.py` in the unpacked directory (it holds the welcome
+  screen), then run `./mcrogueface`.
+- **Source build**: don't edit `build/scripts/`. Every relink copies `src/scripts/` over it,
+  and your changes are lost. Keep your game in its own file and run it from the source root:
+  `./build/mcrogueface path/to/game.py`. The script's directory is the first entry of
+  `sys.path`, so `game.py` can import modules that sit next to it. Asset paths such as
+  `assets/kenney_tinydungeon.png` are relative to the working directory, which is why you
+  run it from a directory that has `assets/` (the source root, or `build/`).
+- **Either, for a game you'll keep**: make a project. It holds your `scripts/` and `assets/`
+  and packages them with the engine's runtime:
+
+  ```bash
+  mcrogueface -m mcrf_project init my-game   # scripts/game.py, assets/, mcrf.toml
+  cd my-game
+  mcrogueface -m mcrf_project run
+  mcrogueface -m mcrf_project dist           # a zip/tarball of the game + engine runtime
+  ```
+
+  (`mcrogueface` here is the engine binary: the release's `./mcrogueface` or a source build's
+  `build/mcrogueface`.)
+
+A first `game.py`:
 
 ```python
 import mcrfpy
@@ -75,7 +101,8 @@ def on_key(key, action):
 scene.on_key = on_key
 ```
 
-Run `mcrogueface` and you have a movable character!
+Run it (`./mcrogueface` in a release, `./build/mcrogueface path/to/game.py` from the source
+root) and you have a movable character!
 
 ### Visual Framework
 
@@ -208,7 +235,7 @@ McRogueFace/
 │   └── lib/       # Python stdlib and extension modules
 ├── docs/          # Generated HTML, markdown API docs
 ├── src/           # C++ engine source
-│   └── scripts/   # Python game scripts
+│   └── scripts/   # default scripts/game.py (the welcome screen)
 ├── stubs/         # .pyi type stubs for IDE integration
 ├── tests/         # Automated test suite
 └── tools/         # Documentation generation scripts
@@ -216,7 +243,9 @@ McRogueFace/
 
 If you are building McRogueFace to implement game logic or scene configuration in C++, you'll have to compile the project.
 
-If you are writing a game in Python using McRogueFace, you only need to rename and zip/distribute the `build` directory.
+If you are writing a game in Python using McRogueFace, you don't need to compile anything: an
+`mcrf_project` project packages your scripts and assets with the engine's runtime
+(`mcrogueface -m mcrf_project dist`; see Your First Game above).
 
 ## Philosophy
 

@@ -166,7 +166,7 @@ Rather than inverting the architecture to make McRogueFace a pip-installable pac
 - **Grid / FOV / rendering** (#493, #454, #455, #434, #444, #471, #352, #152, #124, #67, #107, #347, #390, #393) -- default FOV, texture resolution, cell shapes, FOV design, big Dijkstra maps, chunk cache
 - **Docs / tooling** (#380, #381, #349, #472, #513) -- template gating, snippet screenshots, scene serialization, Gauntlet resolution
 - **Epics** (#387 web parity, #459 evolved programs)
-- **Demos / tutorials** (#167, #248, #154, #156, #55, #54, #62) -- r/roguelikedev series, Crypt of Sokoban remaster, LLM agent simulations
+- **Demos / tutorials** (#167, #248, #154, #156, #55, #54, #62) -- r/roguelikedev series, Crypt of Sokoban remaster (its own game repository since #703), LLM agent simulations
 - **Deferred** (#220, #124) -- subinterpreters, grid point animation
 
 See the [Forgejo issue tracker](https://dev.ffwf.net/forgejo/john/McRogueFace/issues) for current status.
