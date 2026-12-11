@@ -201,6 +201,7 @@ SLOW_TESTS = {
     "integration/frame_lock_soak_test.py": 120,
     "packaging/venv_packaged_test.py": 240,
     "packaging/issue_525_linux_closure_packaged_test.py": 240,  # builds the package (170s cap)
+    "packaging/issue_703_stale_build_scripts_test.py": 60,  # cmake --build may reconfigure first
 }
 
 # Tests that do not fit one sanitizer variant (`--sanitizer=asan` for make asan-test,

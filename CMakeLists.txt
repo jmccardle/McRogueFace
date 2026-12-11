@@ -667,10 +667,16 @@ add_custom_command(TARGET mcrogueface POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:mcrogueface>/assets)
 
-# Copy Python scripts to build directory post-build
-add_custom_command(TARGET mcrogueface POST_BUILD
+# The game scripts (src/scripts) next to the executable. scripts/ is replaced, not merged:
+# copy_directory never deletes, so a module removed from src/scripts stayed in an existing
+# build and went into packages (the Crypt of Sokoban modules, after #703). A target of its
+# own, like mcrf_pylib, so an edit to src/scripts reaches the build on every build, not
+# only when the binary relinks. Web builds preload src/scripts itself (MCRF_SCRIPTS_DIR).
+add_custom_target(mcrf_scripts ALL
+    COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:mcrogueface>/scripts
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/src/scripts $<TARGET_FILE_DIR:mcrogueface>/scripts)
+        ${CMAKE_SOURCE_DIR}/src/scripts $<TARGET_FILE_DIR:mcrogueface>/scripts
+    COMMENT "Replacing scripts/ with src/scripts")
 
 # Copy runtime libs + Python stdlib next to the executable ($ORIGIN/lib).
 # A non-default CPython variant (__lib_ft / __lib_debug / __lib_tsan) is overlaid
