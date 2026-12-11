@@ -83,7 +83,8 @@ def setup_scene():
             point.transparent = False
 
     # Create a color layer for the walls (so we can see them)
-    wall_layer = grid.add_layer('color', z_index=-2)
+    wall_layer = mcrfpy.ColorLayer(name='walls', z_index=-2)
+    grid.add_layer(wall_layer)
     wall_layer.fill((40, 40, 50, 255))  # Match floor color
 
     # Draw walls on the wall layer
@@ -92,7 +93,8 @@ def setup_scene():
             wall_layer.set((x, y), mcrfpy.Color(100, 70, 50, 255))  # Brown walls
 
     # Create FOV layer (above walls, below entities)
-    fov_layer = grid.add_layer('color', z_index=-1)
+    fov_layer = mcrfpy.ColorLayer(name='fov', z_index=-1)
+    grid.add_layer(fov_layer)
     fov_layer.fill((0, 0, 0, 255))  # Start completely black (unknown)
 
     # Create patrolling entity

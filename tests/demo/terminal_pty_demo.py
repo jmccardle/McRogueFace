@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run a shell (or any program) in a TerminalLayer -- the Python-side PTY pattern (#550).
 
-LINUX ONLY. A demo, not a test. The engine has no PTY type, by design: a TerminalLayer only
+LINUX ONLY and WINDOWED ONLY: it sets the window resolution, which raises "Cannot change
+resolution in headless mode" under --headless (expected; the smoke test skips it). A demo, not a test. The engine has no PTY type, by design: a TerminalLayer only
 turns bytes into cells (write) and input into bytes (on_output). This script supplies the
 PTY with Python's standard library:
 
