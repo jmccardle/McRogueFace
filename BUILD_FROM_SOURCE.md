@@ -5,12 +5,20 @@ From a fresh clone on Debian/Ubuntu:
 ```bash
 git clone <repository-url> McRogueFace && cd McRogueFace
 sudo apt install build-essential cmake git rsync xvfb \
-    zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+    libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
     libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev \
-    libgl-dev libopenal-dev libzstd-dev uuid-dev curl xz-utils
+    libgl-dev libopenal-dev curl xz-utils \
+    zlib1g-dev libssl-dev libffi-dev liblzma-dev libbz2-dev libreadline-dev \
+    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev
 make deps        # SFML, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
 make             # McRogueFace -> build/mcrogueface
 ```
+
+The last two lines are CPython's optional-module dependencies. `build_python.sh` fails,
+naming the module and its package, if any is missing (the list is
+`tools/cpython_required_modules.tsv`). The WebAssembly deps build
+(`tools/build_deps_wasm.sh`) also needs the native build-python to have `ssl`: CPython's
+`Tools/wasm/emscripten` downloads libffi over https with it.
 
 No submodule commands are needed: `make deps` shallow-initialises the ones it
 uses. Submodule URLs are HTTPS, so no GitHub SSH key is required (to push over
