@@ -13,33 +13,23 @@ import mcrfpy
 import random
 
 # -- Assets ------------------------------------------------------------------
-texture = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
+# Only assets the engine tracks (#706): Kenney Tiny Dungeon and its Wang set.
+texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 font = mcrfpy.Font("assets/McRogueFaceMono-Regular.ttf")
 
-# Try to load Wang tileset for pretty autotiling
-try:
-    _tileset = mcrfpy.TileSetFile("assets/kenney_TD_MR_IP.tsx")
-    _wang_set = _tileset.wang_set("dungeon")
-    _Terrain = _wang_set.terrain_enum()
-    HAS_WANG = True
-except Exception:
-    HAS_WANG = False
+_tileset = mcrfpy.TileSetFile("assets/tinydungeon.tsx")
+_wang_set = _tileset.wang_set("tinydungeon")
+_Terrain = _wang_set.terrain_enum()
 
-# -- Sprite indices from kenney_TD_MR_IP (12 cols x 55 rows, 16x16) ----------
+# -- Sprite indices from kenney_tinydungeon (12 cols x 11 rows, 16x16) --------
 # Rows are 0-indexed; sprite_index = row * 12 + col
-FLOOR_TILE = 145       # open stone floor
-WALL_TILE = 251        # solid wall
-PLAYER_SPRITE = 84     # hero character
-RAT_SPRITE = 123       # small rat enemy
-CYCLOPS_SPRITE = 109   # big enemy
-SKELETON_SPRITE = 110  # skeleton enemy
-HEART_FULL = 210
-HEART_HALF = 209
-HEART_EMPTY = 208
+PLAYER_SPRITE = 84     # wizard
+RAT_SPRITE = 123       # rat
+CYCLOPS_SPRITE = 109   # cyclops
+SKELETON_SPRITE = 110  # crab (the sheet has no skeleton)
 POTION_SPRITE = 115    # red potion
-STAIRS_SPRITE = 91     # stairs down
-SKULL_SPRITE = 135     # death indicator
-TREASURE_SPRITE = 127  # treasure chest
+STAIRS_SPRITE = 91     # chest: the way down (the sheet has no stairs)
+TREASURE_SPRITE = 127  # treasure
 
 # -- Configuration ------------------------------------------------------------
 MAP_W, MAP_H = 40, 30
@@ -55,31 +45,21 @@ ENEMY_SIGHT = 8
 # Wang tile autotiling
 # =============================================================================
 def paint_tiles(grid, w, h):
-    """Apply Wang tile autotiling or fallback to simple tiles."""
-    if HAS_WANG:
-        dm = mcrfpy.DiscreteMap((w, h))
-        for y in range(h):
-            for x in range(w):
-                if grid.at((x, y)).walkable:
-                    dm.set(x, y, int(_Terrain.GROUND))
-                else:
-                    dm.set(x, y, int(_Terrain.WALL))
-        tiles = _wang_set.resolve(dm)
-        for y in range(h):
-            for x in range(w):
-                tid = tiles[y * w + x]
-                if tid >= 0:
-                    grid.at((x, y)).tilesprite = tid
-                else:
-                    grid.at((x, y)).tilesprite = (
-                        FLOOR_TILE if grid.at((x, y)).walkable else WALL_TILE
-                    )
-    else:
-        for y in range(h):
-            for x in range(w):
-                grid.at((x, y)).tilesprite = (
-                    FLOOR_TILE if grid.at((x, y)).walkable else WALL_TILE
-                )
+    """Autotile the map with the Wang set."""
+    dm = mcrfpy.DiscreteMap((w, h))
+    for y in range(h):
+        for x in range(w):
+            if grid.at((x, y)).walkable:
+                dm.set(x, y, int(_Terrain.WALKABLE))
+            else:
+                dm.set(x, y, int(_Terrain.SOLID))
+    tiles = _wang_set.resolve(dm)
+    for y in range(h):
+        for x in range(w):
+            tid = tiles[y * w + x]
+            if tid < 0:
+                raise RuntimeError("Wang set has no tile for the corners at (%d, %d)" % (x, y))
+            grid.at((x, y)).tilesprite = tid
 
 
 # =============================================================================
@@ -219,16 +199,6 @@ class Game:
         self.health_label.outline = 2
         self.health_label.outline_color = (0, 0, 0)
         self.hud.children.append(self.health_label)
-
-        # Heart sprites
-        self.hearts = []
-        for i in range(5):
-            h = mcrfpy.Sprite(
-                x=12 + i * 36, y=32,
-                texture=texture, sprite_index=HEART_FULL, scale=2.0
-            )
-            self.hearts.append(h)
-            self.hud.children.append(h)
 
         # Depth label
         self.depth_label = mcrfpy.Caption(
@@ -419,18 +389,6 @@ class Game:
     def _update_hud(self):
         self.health_label.text = f"HP: {self.player_hp}/{self.player_max_hp}"
         self.score_label.text = f"Score: {self.score}"
-        # Update heart sprites
-        for i, h in enumerate(self.hearts):
-            full = self.player_hp - i * 2
-            cap = self.player_max_hp - i * 2
-            if cap < 1:
-                h.sprite_index = 659  # invisible/blank
-            elif full >= 2:
-                h.sprite_index = HEART_FULL
-            elif full == 1:
-                h.sprite_index = HEART_HALF
-            else:
-                h.sprite_index = HEART_EMPTY
 
     def _show_message(self, line1, line2=""):
         self.msg_label.text = line1
