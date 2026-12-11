@@ -4,7 +4,9 @@ The release WASM zip was hand-zipped in the Makefile (mcrogueface.html at the ro
 index.html), while `mcrf_project dist --platform web` nested index.html in a folder. Both
 now come from mcrf_project.runtime.web_archive: a flat zip of index.html (the build's
 mcrogueface.html) plus mcrogueface.{js,wasm,data}. A flat zip is what itch.io, static
-hosts and a folder URL all serve.
+hosts and a folder URL all serve. Beside them, at the root, are the license notices the build
+copies next to its output (LICENSE.md, THIRD_PARTY_LICENSES.md), identical to this tree's; a
+build without them is refused.
 
 It refuses a build that isn't a game-shell web build: the dev/playground shell carries the
 REPL code panel (the 0.2.8 WASM zip shipped that by mistake), and a desktop build has no
@@ -26,8 +28,12 @@ def check(cond, msg):
 
 
 ENGINE = Path(sys.executable).resolve()
+ROOT = Path(__file__).resolve().parents[2]
 FILES = {"mcrogueface.html": b"<html>game shell</html>", "mcrogueface.js": b"js",
          "mcrogueface.wasm": b"\0asm", "mcrogueface.data": b"data"}
+# What the build's mcrf_notices target puts beside mcrogueface.html.
+NOTICES = {n: (ROOT / n).read_bytes() for n in ("LICENSE.md", "THIRD_PARTY_LICENSES.md")}
+FILES.update(NOTICES)
 
 
 def fake_build(root, name, game_shell=True, sdl2=True, skip=()):
@@ -61,16 +67,21 @@ with tempfile.TemporaryDirectory() as tmp:
     if z.is_file():
         with zipfile.ZipFile(z) as zf:
             names = sorted(zf.namelist())
-            check(names == ["index.html", "mcrogueface.data", "mcrogueface.js", "mcrogueface.wasm"],
-                  "exactly index.html + js/wasm/data at the root: %s" % names)
+            check(names == ["LICENSE.md", "THIRD_PARTY_LICENSES.md", "index.html",
+                            "mcrogueface.data", "mcrogueface.js", "mcrogueface.wasm"],
+                  "exactly index.html + js/wasm/data + the notices at the root: %s" % names)
             check(zf.read("index.html") == FILES["mcrogueface.html"],
                   "index.html is the build's mcrogueface.html")
+            check(all(zf.read(n) == data for n, data in NOTICES.items()),
+                  "the notices are identical to the tree's")
 
     print("2. it refuses builds that would ship the wrong thing")
     for label, build, needle in [
         ("dev/playground shell", fake_build(tmp, "dev", game_shell=False), "MCRF_GAME_SHELL"),
         ("desktop build", fake_build(tmp, "desktop", sdl2=False), "MCRF_SDL2"),
         ("missing .wasm", fake_build(tmp, "partial", skip=("mcrogueface.wasm",)), "mcrogueface.wasm"),
+        ("no license notices", fake_build(tmp, "nonotice", skip=("THIRD_PARTY_LICENSES.md",)),
+         "THIRD_PARTY_LICENSES.md"),
     ]:
         rc, log = package_web(build, tmp / ("out-" + build.name))
         check(rc != 0 and needle in log, "%s: refused, naming %s (rc=%d) %s"

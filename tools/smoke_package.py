@@ -38,6 +38,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import license_notices  # noqa: E402
 WASM_VENV_PY = ROOT / ".venv-wasmtest" / "bin" / "python"
 
 # The Linux floor (#525): Debian 13 / Ubuntu 24.04 and newer (glibc >= 2.38). Every image
@@ -206,8 +208,18 @@ def smoke_clean_distro(name, pkg, version):
         check_probe(label, out, r.returncode, version)
 
 
+def check_notices(pkg, platform, label):
+    """The package carries the license notices and THIRD_PARTY_LICENSES.md covers every
+    library it ships (tools/license_notices.py)."""
+    problems = license_notices.check_package(pkg, platform)
+    if problems:
+        fail("%s: license notices:\n  %s" % (label, "\n  ".join(problems)))
+    print("  ok: %s: license notices present and every shipped library listed" % label)
+
+
 def smoke_linux_dir(pkg, label, version, clean_distro=True):
     """The Linux checks on an unpacked package folder."""
+    check_notices(pkg, "linux", label)
     env = dict(os.environ, ALSOFT_DRIVERS="null")
     boot_default_desktop(label, ["./mcrogueface"], pkg, env, timeout=120)
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,
@@ -235,6 +247,7 @@ def smoke_windows(archive, version, work):
 
 def smoke_windows_dir(pkg, label, version):
     """The Windows checks on an unpacked package folder."""
+    check_notices(pkg, "windows", label)
     if list(pkg.glob("python3*.zip")):
         fail("%s: ships a python3NN.zip; the engine imports the stdlib from lib/Python/Lib, "
              "so it is dead weight" % label)
@@ -252,6 +265,7 @@ def smoke_wasm(archive, version, work):
             fail("%s: expected a flat zip with index.html at the root (#474), got %s"
                  % (archive.name, names))
         zf.extractall(work)
+    check_notices(work, "web", archive.name)
     if not WASM_VENV_PY.is_file():
         fail("%s: Playwright venv missing (%s); run 'make test-wasm-setup'"
              % (archive.name, WASM_VENV_PY))

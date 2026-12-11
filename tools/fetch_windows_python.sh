@@ -75,6 +75,8 @@ done
 unzip -q -o "$TMP/$ZIP" -d "$DEST"
 DLL="$DEST/python${PY_NODOT}.dll"
 [ -f "$DLL" ] || { echo "error: $ZIP did not contain python${PY_NODOT}.dll" >&2; exit 1; }
+# python.org's notice for this build; Windows packages ship it as PYTHON-LICENSE.txt.
+[ -f "$DEST/LICENSE.txt" ] || { echo "error: $ZIP did not contain LICENSE.txt" >&2; exit 1; }
 
 # Import library: export names from the PE export table -> .def -> dlltool.
 "$OBJDUMP" -p "$DLL" | awk '
