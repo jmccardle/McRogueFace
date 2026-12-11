@@ -5,6 +5,7 @@
 through ghostty_version(). The pin is modules/ghostty (vt-1.0.1 plus Emscripten commits), so
 a version that is not 1.0.1 means the wrong checkout was built.
 """
+import re
 import subprocess
 import sys
 
@@ -48,6 +49,20 @@ if sys.platform.startswith("linux"):
             bad += lines
     if bad:
         print("FAIL: the engine's libc string calls bind to a copy of its own (libghostty-vt's compiler_rt?):\n  " + "\n  ".join(bad))
+        sys.exit(1)
+    # Nor may the engine define a sanitizer runtime entry point (#716). The archive used to
+    # carry Zig's UBSan runtime, whose weak __ubsan_handle_* landed in every build (Release
+    # included) and, in a sanitizer build, answered the engine's own UBSan checks instead of
+    # libubsan. A sanitizer build imports them (U); no build defines one as code. (Data is
+    # not checked: an ASan build holds a copy relocation of libasan's
+    # __asan_option_detect_stack_use_after_return, which nm lists as 'B'.)
+    sanitizer = re.compile(r"__(ubsan|asan|tsan|msan|lsan|hwasan|dfsan|sanitizer)_")
+    own = [l.strip() for l in nm.stdout.splitlines()
+           if len(l.split()) == 3 and l.split()[1] in ("T", "t", "W", "w", "i")
+           and sanitizer.match(l.split()[2])]
+    if own:
+        print("FAIL: the engine defines %d sanitizer runtime entry points (libghostty-vt's bundled UBSan runtime?):\n  %s"
+              % (len(own), "\n  ".join(own[:10])))
         sys.exit(1)
 print("PASS: libghostty-vt %s" % version)
 sys.exit(0)

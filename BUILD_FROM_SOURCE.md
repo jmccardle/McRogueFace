@@ -80,13 +80,16 @@ staged archive needs neither Zig nor the network.
 - **Archive.** One static archive serves the Release, debug and sanitizer builds. Zig's
   `compiler_rt` member is not shipped as is in the Linux and Windows archives (its weak
   `memcpy` & co. would capture the engine's own calls); the target's runtime (libgcc, libc)
-  supplies the helpers it provided. Where that runtime lacks one (aarch64 libgcc has no
-  `__extendxftf2`), `compiler_rt` is kept reduced to exactly the missing helpers, every other
-  symbol made local. Weak C library functions Zig emits elsewhere (on aarch64, `memset` in
-  the main object) are made local too. A link gate then fails the build, listing the
-  symbols, if anything the archive leaves undefined is not defined by the target's runtime
-  libraries (found through its `gcc`), or if the archive exports a C library function. The
-  WebAssembly archive is not gated.
+  supplies the helpers it provided. Where that runtime lacks one, `compiler_rt` is kept
+  reduced to exactly the missing helpers, every other symbol made local; with the pinned
+  fork no target lacks one, so nothing is kept. Weak C library functions Zig emits elsewhere
+  (on aarch64, `memset` in the main object) are made local too. A link gate then fails the
+  build, listing the symbols, if anything the archive leaves undefined is not defined by the
+  target's runtime libraries (found through its `gcc`), if the archive exports a C library
+  function, or if it defines a sanitizer runtime entry point (`__ubsan_handle_*`,
+  `__asan_*`, ...), which would capture the engine's own sanitizer reports (#716). The
+  WebAssembly archive gets only the sanitizer check and a check that it does not reference
+  `__extendxftf2`, which emscripten's compiler-rt lacks (needs `emnm`, from an active emsdk).
 - **Cross-building** a Linux archive for the other architecture (for CI or checking):
   `tools/build_libghostty.sh linux-aarch64 --dest=DIR` (needs `aarch64-linux-gnu-gcc` and its
   binutils for the gate).
