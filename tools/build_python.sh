@@ -119,9 +119,34 @@ rm -f Modules/getbuildinfo.o
 GIT_WORK_TREE="$CPYTHON_DIR" make -j"$JOBS" > make.log 2>&1 || { tail -40 make.log; exit 1; }
 grep -A4 "necessary bits" make.log || true
 
+# Fail early: CPython builds without any optional module whose -dev package is missing
+# and only prints a notice. Everything the package promises must exist (#707).
+REQUIRED_TSV="$SCRIPT_DIR/cpython_required_modules.tsv"
+[ -f "$REQUIRED_TSV" ] || { echo "ERROR: $REQUIRED_TSV not found"; exit 1; }
+PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
+missing_report=""
+missing_pkgs=""
+while IFS=$'\t' read -r mod devpkg _runtime; do
+    case "$mod" in ''|'#'*) continue ;; esac
+    if ! compgen -G "$PYBUILDDIR/$mod.cpython-*.so" > /dev/null; then
+        missing_report+="  $mod  (needs $devpkg)"$'\n'
+        case " $missing_pkgs " in *" $devpkg "*) ;; *) missing_pkgs+="$devpkg " ;; esac
+    fi
+done < "$REQUIRED_TSV"
+if [ -n "$missing_report" ]; then
+    {
+        echo "ERROR: CPython was built without extension modules McRogueFace requires:"
+        printf '%s' "$missing_report"
+        echo "Install the -dev packages and rebuild with --clean:"
+        echo "  sudo apt install $missing_pkgs"
+        echo "(no root: tools/fetch_dev_headers.sh, then export MCRF_SYSROOT; see BUILD_FROM_SOURCE.md)"
+        echo "CPython's own report is in $BUILD_DIR/make.log"
+    } >&2
+    exit 1
+fi
+
 # --- Stage ---
 LIBNAME="libpython${PY_VER}${ABI_T}.so.1.0"
-PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
 DEST_EXT="$OUT_DIR/Python/lib.linux-x86_64-${PY_VER}"
 
 mkdir -p "$OUT_DIR" "$DEST_EXT"

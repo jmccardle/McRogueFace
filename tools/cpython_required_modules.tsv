@@ -1,0 +1,22 @@
+# CPython extension modules the McRogueFace package promises (README.md: ssl, hashlib,
+# ctypes, lzma, bz2, readline, curses, dbm.gnu, sqlite3, uuid, zstd, zlib; CLAUDE.md:
+# socket/ssl/asyncio for embedders). The single source of truth for:
+#   - tools/build_python.sh        fails the build when one of these .so files is missing
+#   - tools/fetch_dev_headers.sh   unpacks the dev package column
+#   - BUILD_FROM_SOURCE.md         its apt line (checked by tests/unit/cpython_required_modules_test.py)
+#   - tools/smoke_package.py       STDLIB_PACKAGES = the runtime package column
+# Columns (tab separated): module, Debian dev package (build), Debian runtime package.
+# '-' as runtime package: part of the base system / already shipped, not in README's list.
+_ssl	libssl-dev	libssl3t64
+_hashlib	libssl-dev	libssl3t64
+_ctypes	libffi-dev	libffi8
+_lzma	liblzma-dev	liblzma5
+_bz2	libbz2-dev	libbz2-1.0
+readline	libreadline-dev	libreadline8t64
+_curses	libncurses-dev	libncursesw6
+_curses_panel	libncurses-dev	libncursesw6
+_gdbm	libgdbm-dev	libgdbm6t64
+_sqlite3	libsqlite3-dev	libsqlite3-0
+_uuid	uuid-dev	libuuid1
+_zstd	libzstd-dev	libzstd1
+zlib	zlib1g-dev	-

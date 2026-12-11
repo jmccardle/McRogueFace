@@ -26,9 +26,12 @@ PACKAGES=(
     libfreetype-dev libpng-dev libbrotli-dev
     # SFML: audio
     libopenal-dev libflac-dev libogg-dev libvorbis-dev
-    # CPython optional modules (_zstd, _uuid)
-    libzstd-dev uuid-dev
 )
+# CPython optional modules: the dev-package column of the list build_python.sh enforces
+while IFS=$'\t' read -r mod devpkg _runtime; do
+    case "$mod" in ''|'#'*) continue ;; esac
+    case " ${PACKAGES[*]} " in *" $devpkg "*) ;; *) PACKAGES+=("$devpkg") ;; esac
+done < "$SCRIPT_DIR/cpython_required_modules.tsv"
 
 command -v apt-get >/dev/null || { echo "ERROR: apt-get not found (Debian/Ubuntu only)"; exit 1; }
 
