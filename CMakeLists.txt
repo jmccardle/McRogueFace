@@ -713,6 +713,26 @@ add_custom_target(mcrf_pylib ALL
     COMMENT "Copying engine Python modules (src/pylib)")
 add_dependencies(mcrf_pylib mcrogueface)
 
+# The license notices beside the executable, where packaging takes them from
+# (mcrf_project/runtime.py, PLATFORM_NOTICES): every package, engine release or game, web
+# included, ships them at its root. A target of its own so an edit reaches the build without
+# a relink.
+# Windows adds python.org's notice for its embeddable CPython (Microsoft runtime terms and
+# the libraries that build bundles), as PYTHON-LICENSE.txt.
+set(MCRF_NOTICE_COMMANDS
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/LICENSE.md ${CMAKE_SOURCE_DIR}/THIRD_PARTY_LICENSES.md
+        $<TARGET_FILE_DIR:mcrogueface>)
+if(MCRF_CROSS_WINDOWS)
+    list(APPEND MCRF_NOTICE_COMMANDS
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_SOURCE_DIR}/__lib_windows/LICENSE.txt
+            $<TARGET_FILE_DIR:mcrogueface>/PYTHON-LICENSE.txt)
+endif()
+add_custom_target(mcrf_notices ALL ${MCRF_NOTICE_COMMANDS}
+    COMMENT "Copying license notices beside the executable")
+add_dependencies(mcrf_notices mcrogueface)
+
 # On Windows, copy DLLs to executable directory
 if(MCRF_CROSS_WINDOWS)
     # Cross-compilation: copy DLLs from __lib_windows

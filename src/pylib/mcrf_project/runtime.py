@@ -52,6 +52,29 @@ exec "$SCRIPT_DIR/mcrogueface" "$@"
 
 PLATFORM_TITLES = {"linux": "Linux", "windows": "Windows"}
 
+# License notices: every package carries them at its root, engine release and game alike,
+# because a game ships the engine. They are taken from the engine directory, where the build
+# puts them beside the binary (CMakeLists.txt, mcrf_notices) and where an extracted package
+# has them, so `mcrf_project dist` from a release engine finds them too. Windows adds
+# python.org's own notice for its embeddable CPython build (the Microsoft runtime terms and
+# the libraries that build bundles).
+NOTICES = ("LICENSE.md", "THIRD_PARTY_LICENSES.md")
+PLATFORM_NOTICES = {"linux": NOTICES, "windows": NOTICES + ("PYTHON-LICENSE.txt",),
+                    "web": NOTICES}
+
+
+def copy_notices(src_dir, dest, platform):
+    """Copy the license notices for `platform` from `src_dir` to `dest`; a missing one is an
+    error, never a package without it."""
+    names = PLATFORM_NOTICES[platform]
+    missing = [n for n in names if not (Path(src_dir) / n).is_file()]
+    if missing:
+        raise ProjectError("%s has no %s: the build puts the license notices beside the engine; "
+                           "rebuild it (make, make windows or the web build) and package again"
+                           % (src_dir, ", ".join(missing)))
+    for name in names:
+        shutil.copy2(Path(src_dir) / name, Path(dest) / name)
+
 
 def elf_needed(path):
     """The DT_NEEDED names of a 64-bit little-endian ELF shared object, in order.
@@ -266,6 +289,7 @@ class Runtime:
                                % (self.dir, self.python_version, flags))
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
+        copy_notices(self.dir, dest, self.platform)
         if self.platform == "linux":
             self._stage_linux(dest)
         else:
@@ -454,8 +478,9 @@ def _cmake_cache(build):
 def web_archive(build, out):
     """THE definition of a web package (#474), for the engine's release zip and for games
     (``mcrf_project dist --platform web``) alike: a flat zip holding index.html (the
-    build's page) and its runtime files. Flat, with index.html at the root, is what
-    itch.io, static hosting and a folder URL all serve. Returns the zip's path.
+    build's page), its runtime files and the license notices. Flat, with index.html at the
+    root, is what itch.io, static hosting and a folder URL all serve; the notices beside it
+    are plain files those hosts serve or ignore. Returns the zip's path.
 
     Only a game-shell web build qualifies: the dev/playground shell carries the REPL
     code panel, which the 0.2.8 WASM zip shipped by mistake."""
@@ -467,14 +492,15 @@ def web_archive(build, out):
         raise ProjectError("%s uses the dev shell, with the REPL panel (MCRF_GAME_SHELL is off); "
                            "package a game-shell build such as build-wasm-game (make wasm-game)"
                            % build)
-    missing = [n for n in (WEB_PAGE,) + WEB_RUNTIME if not (build / n).is_file()]
+    missing = [n for n in (WEB_PAGE,) + WEB_RUNTIME + PLATFORM_NOTICES["web"]
+               if not (build / n).is_file()]
     if missing:
         raise ProjectError("%s is missing %s: build it first" % (build, ", ".join(missing)))
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".partial")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(build / WEB_PAGE, "index.html")
-        for name in WEB_RUNTIME:
+        for name in WEB_RUNTIME + PLATFORM_NOTICES["web"]:
             zf.write(build / name, name)
     tmp.replace(out)
     return out

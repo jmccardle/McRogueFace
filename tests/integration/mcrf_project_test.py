@@ -119,7 +119,8 @@ with tempfile.TemporaryDirectory() as tmp:
             for rel in ("mcrogueface", "run.sh", "lib/libpython%s.so.1.0" % PY, "lib/libtcod.so.2",
                         "lib/Python/Lib/os.py", "lib/Python/Lib/mcrf_project/__main__.py",
                         "scripts/game.py", "scripts/helper.py", "assets/kenney_tinydungeon.png",
-                        "assets/McRogueFaceMono-Regular.ttf", "assets/McRogueFaceMono-OFL.txt"):
+                        "assets/McRogueFaceMono-Regular.ttf", "assets/McRogueFaceMono-OFL.txt",
+                        "LICENSE.md", "THIRD_PARTY_LICENSES.md"):
                 check(rel in names, "the Linux package has %s" % rel)
             check(any(n.startswith("lib/Python/lib.linux-") and n.endswith("-%s" % PY) for n in names),
                   "the Linux package has the %s extension modules" % PY)
@@ -155,7 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 nodot = PY.replace(".", "")
                 for rel in ("mcrogueface.exe", "python%s.dll" % nodot, "lib/Python/Lib/os.py",
                             "lib/Python/Lib/mcrf_project/runtime.py", "scripts/game.py",
-                            "assets/McRogueFaceMono-Regular.ttf"):
+                            "assets/McRogueFaceMono-Regular.ttf", "LICENSE.md",
+                            "THIRD_PARTY_LICENSES.md", "PYTHON-LICENSE.txt"):
                     check(rel in names, "the Windows package has %s" % rel)
                 check(any(n.startswith("lib/Python/DLLs/_socket") for n in names),
                       "the Windows package has the extension modules (lib/Python/DLLs)")

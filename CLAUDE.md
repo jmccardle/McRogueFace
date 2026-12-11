@@ -286,6 +286,13 @@ Packaging tools:
   game-shell web build only. `make package-web` (engine release, `McRogueFace-<v>-WASM.zip`)
   and `mcrf_project dist --platform web` (games) both use it. Flat with `index.html` at
   the root is what itch.io, static hosts and folder URLs serve.
+- License notices: every package, engine or game, on every platform, carries `LICENSE.md` and
+  `THIRD_PARTY_LICENSES.md` at its root (Windows also `PYTHON-LICENSE.txt`, python.org's notice
+  for its embeddable build). The build copies them beside the binary (`mcrf_notices` target);
+  `runtime.copy_notices()` and `web_archive()` take them from there, and fail if absent
+  (`runtime.PLATFORM_NOTICES` is the list). A library a package newly ships needs a row in
+  THIRD_PARTY_LICENSES.md's shipped-libraries table, or `tests/packaging/license_notices_*_test.py`
+  and `tools/smoke_package.py` (via `tools/license_notices.py`) fail.
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 
