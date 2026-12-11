@@ -141,6 +141,7 @@ EXTERNAL_INPUTS = {
     "integration/mcrf_project_test.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
     "packaging/network_stdlib_packaged_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "packaging/issue_675_windows_dll_closure_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and llvm-readobj)"),
+    "packaging/license_notices_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
 }
