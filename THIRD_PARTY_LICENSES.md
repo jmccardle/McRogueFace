@@ -69,9 +69,15 @@ Permission is granted to anyone to use this software for any purpose, including 
  
 ### libghostty-vt (Ghostty) and the code compiled into it
 
-* libghostty-vt is MIT-licensed, built from the `modules/ghostty` submodule
-  (https://github.com/ghostty-org/ghostty, via the fork pinned in `.gitmodules`) and linked
-  statically into the engine.
+* libghostty-vt is Ghostty's terminal-emulation library, MIT-licensed. It is built from the
+  `modules/ghostty` submodule: the fork https://github.com/jmccardle/ghostty, branch
+  `emscripten-lib-vt-1.0.1`, which is upstream https://github.com/ghostty-org/ghostty at
+  `vt-1.0.1` plus the commits that make it build for Emscripten. The exact commit is the one the
+  submodule pins.
+* It is compiled with Zig 0.17.1 by `tools/build_libghostty.sh`, one static archive per target
+  (Linux x86_64, Linux aarch64, Windows x86_64, WebAssembly), and linked statically into the
+  engine, so it ships inside the `mcrogueface` executable (or the `.wasm` file) and adds no
+  library to a package.
 * The static archive also contains the following third-party code, taken from
   `modules/ghostty/deps/libghostty-vt-third-party.json` (entries marked "linked") and checked
   against the archive's members (`wuffs`, `simdutf`, `highway`, and the Zig object holding
@@ -82,7 +88,11 @@ Permission is granted to anyone to use this software for any purpose, including 
   - Highway 1.2.0: Apache-2.0 OR BSD-3-Clause; taken under BSD-3-Clause.
   - uucode 0.2.0: MIT; its Unicode data tables are under the Unicode License v3.
   - translate-c 2.0.0 (its C builtin helpers): MIT.
-  - The Zig standard library: MIT. (Zig's compiler runtime is not linked: it is removed from the archives.)
+  - The Zig standard library: MIT.
+  - Zig's compiler runtime (compiler-rt): MIT. It is not shipped whole, because its weak
+    `memcpy`/`memset`/... would replace the C library's. Only on targets whose own runtime lacks
+    a helper the archive needs is that helper kept, as the member `compiler_rt_helpers.o`: today
+    that is Linux aarch64, where libgcc has no `__extendxftf2` (#708).
   - Bjoern Hoehrmann's DFA UTF-8 decoder, on which Ghostty's and uucode's decoders are based: MIT.
 * A build-time-only tool (the aro C frontend, used by translate-c) ships nothing.
 
@@ -255,7 +265,7 @@ Permission is granted to anyone to use this software for any purpose, including 
     dealings in these Data Files or Software without prior written
     authorization of the copyright holder.
 
-#### translate-c and the Zig standard library
+#### translate-c, the Zig standard library and Zig's compiler runtime
 
     The MIT License (Expat)
 
