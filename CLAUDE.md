@@ -538,11 +538,13 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 - **Python Integration**: `McRFPy_API.h/cpp` exposes engine functionality to Python
 - **UI Components**: `UIFrame`, `UICaption`, `UISprite`, `UIGrid` for rendering
 
-### Game Logic (Python)
-- **Main Script**: `src/scripts/game.py` contains game initialization and scene setup
-- **Entity System**: `src/scripts/cos_entities.py` implements game entities (Player, Enemy, Boulder, etc.)
-- **Level Generation**: `src/scripts/cos_level.py` uses BSP for procedural dungeon generation
-- **Tile System**: `src/scripts/cos_tiles.py` implements Wave Function Collapse for tile placement
+### Default Script (Python)
+- **`src/scripts/game.py`** is the engine's default script: a short welcome scene that uses
+  only git-tracked assets (`assets/McRogueFaceMono-Regular.ttf`, `assets/kenney_tinydungeon.png`).
+  Desktop and web (`/scripts/game.py`, re-run by `reset_python_environment()` and the
+  `tests/wasm/run_wasm_tests.py` harness) both boot it, so it must never load an untracked file.
+- Games live outside the engine tree as `mcrf_project` projects. Crypt of Sokoban, the old
+  default game, is its own repository since #703 (built with `mcrogueface -m mcrf_project dist`).
 
 ### Key Python API (`mcrfpy` module)
 The C++ engine exposes these primary functions to Python:
@@ -561,11 +563,10 @@ After building, the executable expects:
 - `scripts/` directory with Python game files
 - Python 3.15 shared libraries in `./lib/`
 
-### Modifying Game Logic
-- Game scripts are in `src/scripts/`
-- Main game entry is `game.py`
-- Entity behavior in `cos_entities.py`
-- Level generation in `cos_level.py`
+### Writing Game Logic
+- Don't edit `build/scripts/`: the post-build step copies `src/scripts/` over it on every relink.
+- Run your own script, `./mcrogueface path/to/game.py` (its directory is `sys.path[0]`, #452),
+  or make an `mcrf_project` project (`mcrogueface -m mcrf_project init`).
 
 ### Adding New Features
 1. C++ API additions go in `src/McRFPy_API.cpp`
@@ -709,22 +710,12 @@ echo -e "run\nbt 5\nquit\ny" | gdb ./mcrogueface 2>&1
 
 ### Testing Different Python Scripts
 ```bash
-# The game automatically runs build/scripts/game.py on startup
-# To test different behavior:
-
-# Option 1: Replace game.py temporarily
+# With no script, the engine runs scripts/game.py (build/scripts/ is a copy of src/scripts/,
+# overwritten on every relink: never edit it). Run another script instead:
 cd build
-cp scripts/my_test_script.py scripts/game.py
-./mcrogueface
-
-# Option 2: Backup original and test
-mv scripts/game.py scripts/game.py.bak
-cp my_test.py scripts/game.py
-./mcrogueface
-mv scripts/game.py.bak scripts/game.py
-
-# Option 3: For quick tests, create minimal game.py
-echo 'import mcrfpy; print("Test"); scene = mcrfpy.Scene("test"); scene.activate()' > scripts/game.py
+./mcrogueface ../path/to/my_test_script.py          # windowed; its dir is sys.path[0]
+./mcrogueface --headless --exec ../tests/unit/my_test.py
+./mcrogueface --headless -c 'import mcrfpy; print("Test")'
 ```
 
 ### Understanding Key Macros and Patterns
@@ -965,7 +956,7 @@ build/
 - The project uses SFML for graphics/audio (or SDL2 when building for wasm) and libtcod for roguelike utilities
 - Python scripts are loaded at runtime from the `scripts/` directory
 - Asset loading expects specific paths relative to the executable
-- The game was created for 7DRL 2023
+- Crypt of Sokoban (7DRL 2024), the engine's default game until 0.6.0, is its own game repository now (#703)
 - Iterator implementations require careful handling of C++/Python boundaries
 
 ## Testing Guidelines
