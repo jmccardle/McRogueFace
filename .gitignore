@@ -113,4 +113,4 @@ docs/PROCEDURAL_GENERATION_SPEC.md
 *.token
 
 # Dev-machine tools, not part of the engine (#712)
-forgejo-mcp*
+/forgejo-mcp*
