@@ -2783,11 +2783,12 @@ They include the Khronos Group's `khrplatform.h` (`src/3d/KHR/khrplatform.h`):
   - Highway 1.2.0: Apache-2.0 OR BSD-3-Clause; taken under BSD-3-Clause.
   - uucode 0.2.0: MIT; its Unicode data tables are under the Unicode License v3.
   - translate-c 2.0.0 (its C builtin helpers): MIT.
-  - The Zig standard library: MIT.
-  - Zig's compiler runtime (compiler-rt): MIT. It is not shipped whole, because its weak
-    `memcpy`/`memset`/... would replace the C library's. Only on targets whose own runtime lacks
-    a helper the archive needs is that helper kept, as the member `compiler_rt_helpers.o`: today
-    that is Linux aarch64, where libgcc has no `__extendxftf2` (#708).
+  - The Zig standard library: MIT. Code the Zig compiler emits into the Zig object itself (on
+    Linux aarch64, a private `memset`) is under the same Zig license.
+  - Zig's compiler runtime (compiler-rt) and Zig's UBSan runtime are not shipped on any target.
+    The build removes the compiler-rt member, because its weak `memcpy`/`memset`/... would
+    replace the C library's, and no target needs any of its helpers (#708, #716); the fork
+    bundles the UBSan runtime only in Debug and ReleaseSafe builds, and ours are ReleaseFast.
   - Bjoern Hoehrmann's DFA UTF-8 decoder, on which Ghostty's and uucode's decoders are based: MIT.
 * A build-time-only tool (the aro C frontend, used by translate-c) ships nothing.
 
@@ -2960,7 +2961,7 @@ They include the Khronos Group's `khrplatform.h` (`src/3d/KHR/khrplatform.h`):
     dealings in these Data Files or Software without prior written
     authorization of the copyright holder.
 
-#### translate-c, the Zig standard library and Zig's compiler runtime
+#### translate-c and the Zig standard library
 
     The MIT License (Expat)
 

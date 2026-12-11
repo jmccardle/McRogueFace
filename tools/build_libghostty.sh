@@ -43,15 +43,20 @@
 # (fetched packages), ghostty-cache-<target>. CI caches build-deps/dl, zig-global-cache and
 # zig-pkg; a warm run does no network fetches.
 #
-# Runtime helpers and the link gate (#708): Zig's compiler_rt is not shipped, because its weak
-# memcpy/memset/strlen/... would capture the engine's own calls. The helpers it also carries
-# (128-bit integer, soft-float) must then come from the target's runtime (libgcc, libc, ...).
-# Where that runtime lacks one (aarch64 libgcc has no __extendxftf2: no x87 XF mode there),
-# compiler_rt is kept reduced to exactly those helpers, every other global made local. The
-# list is derived with nm from the target's own runtime libraries, never written down. After
-# the repack, a gate fails the build if any symbol the archive leaves undefined is not defined
-# by those libraries, or if the archive exports a C library function. (wasm is not gated: see
-# the wasm target below.)
+# Runtime helpers and the link gate (#708, #716): Zig's compiler_rt is not shipped, because its
+# weak memcpy/memset/strlen/... would capture the engine's own calls. The helpers it also
+# carries (128-bit integer, soft-float) must then come from the target's runtime (libgcc, libc,
+# ...). Where that runtime lacks one, compiler_rt is kept reduced to exactly those helpers,
+# every other global made local. The list is derived with nm from the target's own runtime
+# libraries, never written down. Since our fork stopped bundling Zig's UBSan runtime in
+# ReleaseFast (#716), that list is empty on every target: the f80/f128 helpers such as
+# __extendxftf2 (absent from aarch64 libgcc) were referenced only by that runtime's value
+# formatting. The step is kept because it is generic and does nothing when nothing is missing.
+# After the repack, a gate fails the build if any symbol the archive leaves undefined is not
+# defined by those libraries, if the archive exports a C library function, or if it defines
+# any sanitizer runtime entry point (__ubsan_handle_*, __asan_*, ...: weak definitions the
+# engine's own sanitizer calls would bind to instead of libubsan/libasan, #716). wasm gets only
+# the sanitizer check and an __extendxftf2 check (see the wasm target below).
 #
 # Rebuilt when the submodule commit, the target flags, Zig's version or this script change
 # (a stamp beside the output). Uncommitted edits inside modules/ghostty do not change the
@@ -85,7 +90,7 @@ for arg in "$@"; do
         --clean) CLEAN=1 ;;
         --zig-only) ZIG_ONLY=1 ;;
         --dest=?*) DEST_ARG="${arg#--dest=}" ;;
-        --help|-h) sed -n '2,57p' "$0"; exit 0 ;;
+        --help|-h) sed -n '2,/^$/p' "$0"; exit 0 ;;
         *) die "unknown argument: $arg" ;;
     esac
 done
@@ -181,10 +186,16 @@ case "$TARGET" in
         ZIG_ARGS=(-Dtarget=x86_64-windows-gnu -Dcpu=baseline -Dstrip=true -Doptimize=ReleaseFast) ;;
     wasm)
         DEST="$ROOT/__lib_wasm/ghostty-vt"
-        # Not gated: llvm-objcopy cannot localize wasm symbols, so compiler_rt cannot be
-        # reduced, and emscripten's compiler-rt lacks __extendxftf2, which the archive
-        # references only from code wasm-ld drops (the link works). See #708.
-        RT_CC=""; BINUTILS=""; RT_LIBS=(); RT_LIBC=()
+        # No runtime-resolution gate: the archive's undefined symbols are resolved by
+        # emscripten's sysroot libraries and its JS library at link time, not by a list of
+        # libraries we can read here, and llvm-objcopy cannot localize wasm symbols (so
+        # compiler_rt could not be reduced anyway). The archive must still define no
+        # sanitizer entry point, and must not reference __extendxftf2: emscripten's
+        # compiler-rt lacks it (no x87 on wasm). Before #716 it was referenced by Zig's
+        # bundled UBSan runtime, and the link worked only because wasm-ld's --gc-sections
+        # dropped those unused handlers (with --no-gc-sections it failed). Checked with
+        # emnm, emscripten's llvm-nm.
+        RT_CC=""; BINUTILS=""; RT_LIBS=(); RT_LIBC=(); NM=emnm
         ZIG_ARGS=(-Dtarget=wasm32-emscripten -Dcpu=generic -Dstrip=true -Doptimize=ReleaseFast) ;;
 esac
 [ -z "$DEST_ARG" ] || DEST="$(realpath -m "$DEST_ARG")"
@@ -217,6 +228,8 @@ if [ "${#RT_LIBS[@]}" -gt 0 ]; then
         RT_PATHS+=("$(realpath "$path")")
         case " ${RT_LIBC[*]} " in *" $lib "*) RT_LIBC_PATHS+=("$(realpath "$path")") ;; esac
     done
+else
+    command -v "$NM" >/dev/null || die "$NM not found (needed for $TARGET: source emsdk_env.sh)"
 fi
 
 provision_zig
@@ -254,7 +267,8 @@ done
 # memcpy, memset, strlen, __stack_chk_fail, ... that the linker would bind the ENGINE's own
 # calls to (bypassing libc, and the sanitizers' interceptors). The 128-bit integer and
 # soft-float helpers it also provides come from the target's runtime; any the runtime lacks
-# are kept from compiler_rt with every other global symbol localized (#708).
+# are kept from compiler_rt with every other global symbol localized (#708). Since #716 no
+# target lacks one, so nothing is kept; the step stays for a future Ghostty that needs one.
 export LC_ALL=C   # sort/comm
 STAGE="$DEPS_DIR/ghostty-repack-$TARGET"
 rm -rf "$STAGE"; mkdir -p "$STAGE/x" "$STAGE/rt"
@@ -321,10 +335,21 @@ if [ "${#RT_PATHS[@]}" -gt 0 ]; then
 fi
 (cd "$STAGE/x" && "$ZIG" ar crs "$STAGE/$ARCHIVE_NAME" *)
 
-# --- Link gate (#708) ---------------------------------------------------------
-# Everything the repacked archive leaves undefined must be defined by the target's runtime
-# libraries; the archive exports no C library function (no memcpy & co.); and the kept
-# helpers export nothing but themselves.
+# --- Link gate (#708, #716) ----------------------------------------------------
+# Every target: the archive defines no sanitizer runtime entry point. A weak
+# __ubsan_handle_* (Zig's bundled UBSan runtime) answers the engine's own -fsanitize checks
+# in place of libubsan's, so UBSAN_OPTIONS is ignored and reports end in a Zig panic.
+sanitizer_defs="$(sym_defined "$STAGE/$ARCHIVE_NAME" | grep -E '^__(ubsan|asan|tsan|msan|lsan|hwasan|dfsan|sanitizer)_' || true)"
+[ -z "$sanitizer_defs" ] || die "libghostty-vt ($TARGET) defines sanitizer runtime entry points the engine's sanitizer calls would bind to (#716): $(echo $sanitizer_defs)"
+if [ "$TARGET" = wasm ]; then
+    if sym_undefined "$STAGE/$ARCHIVE_NAME" | grep -qx '__extendxftf2'; then
+        die "libghostty-vt (wasm) references __extendxftf2, which emscripten's compiler-rt does not define (#716)"
+    fi
+    echo "link gate: no sanitizer entry points, no __extendxftf2 (wasm)"
+fi
+# Native and windows: everything the repacked archive leaves undefined must be defined by
+# the target's runtime libraries; the archive exports no C library function (no memcpy &
+# co.); and the kept helpers, if any, export nothing but themselves.
 if [ "${#RT_PATHS[@]}" -gt 0 ]; then
     libc_defs="$(sym_defined "$STAGE/$ARCHIVE_NAME" | comm -12 - "$STAGE/libc.syms")"
     [ -z "$libc_defs" ] || die "libghostty-vt ($TARGET) exports C library functions the engine's calls would bind to: $(echo $libc_defs)"
@@ -343,7 +368,7 @@ $(sed 's/^/    /' "$STAGE/unresolved.syms")"
         shadow="$("$NM" --quiet --defined-only "$STAGE/x/$HELPERS" | awk 'NF==3 {print $3}' | sort -u | comm -12 - "$STAGE/runtime.syms")"
         [ -z "$shadow" ] || die "$HELPERS defines runtime functions: $(echo $shadow)"
     fi
-    echo "link gate: every undefined symbol resolves against the $TARGET runtime"
+    echo "link gate: no sanitizer entry points; every undefined symbol resolves against the $TARGET runtime"
 fi
 
 mkdir -p "$DEST/lib" "$DEST/include"

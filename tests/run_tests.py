@@ -144,6 +144,7 @@ EXTERNAL_INPUTS = {
     "packaging/license_notices_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
+    "regression/issue_716_ubsan_handlers_from_libubsan_test.py": (["build-asan/mcrogueface"], "needs a `make asan` build"),
 }
 
 
