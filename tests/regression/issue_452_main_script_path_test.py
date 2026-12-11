@@ -38,17 +38,27 @@ for name in ("lib", "assets", "scripts"):
     os.symlink(os.path.join(real_dir, name), os.path.join(engine_dir, name))
 engine_scripts = os.path.join(engine_dir, "scripts")
 
+# A module the engine's scripts/ really holds, so "not shadowed" means something: a game
+# importing that name must not get the engine's copy.
+engine_modules = sorted(name[:-3] for name in os.listdir(engine_scripts)
+                        if name.endswith(".py") and name != "game.py")
+if not engine_modules:
+    print("FAIL: the engine's scripts/ (%s) has no module besides game.py to probe with"
+          % engine_scripts)
+    sys.exit(1)
+ENGINE_MODULE = engine_modules[0]
+
 PROBE = """import sys
 import helper
 print("HELPER", helper.VALUE)
 print("PATH0", sys.path[0])
 try:
-    import cos_level
-    print("SHADOWED", cos_level.__file__)
+    import %s as engine_module
+    print("SHADOWED", engine_module.__file__)
 except ImportError:
     print("NOT SHADOWED")
 sys.exit(0)
-"""
+""" % ENGINE_MODULE
 
 with tempfile.TemporaryDirectory() as tmp:
     project = os.path.join(tmp, "proj")
