@@ -8,10 +8,12 @@
 
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
 
 # -- Asset Paths -------------------------------------------------------
-LDTK_PATH = "../tests/demo/ldtk/Typical_TopDown_example.ldtk"
+LDTK_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "ldtk", "Typical_TopDown_example.ldtk")
 
 # -- Load Project ------------------------------------------------------
 print("Loading LDtk TopDown example...")

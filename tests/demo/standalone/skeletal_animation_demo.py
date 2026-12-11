@@ -5,6 +5,8 @@ import mcrfpy
 import sys
 import os
 
+_MODELS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "assets", "models")
+
 DEMO_NAME = "3D Skeletal Animation"
 DEMO_DESCRIPTION = """Entity3D Animation API with real skeletal models"""
 
@@ -65,7 +67,7 @@ model_info = "No animated model"
 
 # Try to load CesiumMan (humanoid with walk animation)
 try:
-    model = mcrfpy.Model3D("../assets/models/CesiumMan.glb")
+    model = mcrfpy.Model3D(os.path.join(_MODELS_DIR, "CesiumMan.glb"))
     if model.has_skeleton:
         animated_entity = mcrfpy.Entity3D(pos=(8, 8), scale=1.0, color=mcrfpy.Color(200, 180, 150))
         animated_entity.model = model
@@ -86,7 +88,7 @@ except Exception as e:
 
 # Also try RiggedSimple as a second model
 try:
-    model2 = mcrfpy.Model3D("../assets/models/RiggedSimple.glb")
+    model2 = mcrfpy.Model3D(os.path.join(_MODELS_DIR, "RiggedSimple.glb"))
     if model2.has_skeleton:
         entity2 = mcrfpy.Entity3D(pos=(10, 8), scale=0.5, color=mcrfpy.Color(100, 200, 255))
         entity2.model = model2
