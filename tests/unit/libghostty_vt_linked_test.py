@@ -24,20 +24,30 @@ if not version.startswith("1.0.1"):
 
 # The archive must not carry Zig's compiler_rt: its weak memcpy/memset/memmove/strlen would
 # capture the ENGINE's own calls (and bypass the sanitizers' interceptors). In the engine
-# binary they must be imported from libc, never defined locally. (ELF only; needs binutils
-# and an unstripped binary, as every build directory has.)
+# binary each of them must be imported from libc. A definition there is allowed only as a
+# private copy beside the import: on aarch64 Zig emits its own memset, which
+# build_libghostty.sh makes local (#708). A captured call shows as a definition with NO
+# import (the linker hides Zig's symbol, so it reads 't', not 'W'). (ELF only; needs
+# binutils and an unstripped binary, as every build directory has.)
 if sys.platform.startswith("linux"):
     nm = subprocess.run(["nm", sys.executable], capture_output=True, text=True, timeout=60)
     if nm.returncode != 0 or not nm.stdout.strip():
         print("FAIL: nm could not read symbols of %s: %s" % (sys.executable, nm.stderr))
         sys.exit(1)
-    local = []
+    names = ("memcpy", "memset", "memmove", "memcmp", "strlen")
+    defined, imported = {}, set()
     for line in nm.stdout.splitlines():
         parts = line.split()
-        if len(parts) == 3 and parts[1] in "tTwW" and parts[2] in ("memcpy", "memset", "memmove", "memcmp", "strlen"):
-            local.append(line.strip())
-    if local:
-        print("FAIL: the engine defines libc string functions itself (libghostty-vt's compiler_rt?):\n  " + "\n  ".join(local))
+        if len(parts) == 2 and parts[0] == "U" and parts[1].split("@")[0] in names:
+            imported.add(parts[1].split("@")[0])
+        elif len(parts) == 3 and parts[2] in names:
+            defined.setdefault(parts[2], []).append(line.strip())
+    bad = []
+    for name, lines in sorted(defined.items()):
+        if name not in imported or any(l.split()[1] in "TW" for l in lines):
+            bad += lines
+    if bad:
+        print("FAIL: the engine's libc string calls bind to a copy of its own (libghostty-vt's compiler_rt?):\n  " + "\n  ".join(bad))
         sys.exit(1)
 print("PASS: libghostty-vt %s" % version)
 sys.exit(0)

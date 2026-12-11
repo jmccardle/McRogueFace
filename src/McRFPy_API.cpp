@@ -31,7 +31,17 @@
 #ifdef _WIN32
 #define MCRF_PY_EXT_DIR_W L"/lib/Python/DLLs"
 #else
-#define MCRF_PY_EXT_DIR_W L"/lib/Python/lib.linux-x86_64-" MCRF_PY_VER_W
+// lib.linux-<machine>-3.X: CPython's sysconfig platform, as tools/build_python.sh stages it.
+#if defined(__x86_64__)
+#define MCRF_PY_MACHINE_W L"x86_64"
+#elif defined(__aarch64__)
+#define MCRF_PY_MACHINE_W L"aarch64"
+#elif !defined(__EMSCRIPTEN__)
+#error "unsupported Linux architecture: add its CPython machine name (uname -m) here"
+#endif
+#ifdef MCRF_PY_MACHINE_W
+#define MCRF_PY_EXT_DIR_W L"/lib/Python/lib.linux-" MCRF_PY_MACHINE_W L"-" MCRF_PY_VER_W
+#endif
 #endif
 
 #include "UIDrawable.h"

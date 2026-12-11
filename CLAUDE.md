@@ -236,7 +236,7 @@ The build expects pre-built libraries in:
 - `__lib/` - Linux shared libraries (libpython3.15.so, libsfml-*.so, libtcod.so)
 - `__lib_static/ghostty-vt/` - libghostty-vt static archive + headers (link input only; built with Zig 0.17.1 by `tools/build_libghostty.sh`, not shipped)
 - `__lib/Python/Lib/` - Python standard library source
-- `__lib/Python/lib.linux-x86_64-3.15/` - Python extension modules (.so)
+- `__lib/Python/lib.linux-<machine>-3.15/` - Python extension modules (.so; `x86_64` or `aarch64`)
 - `__lib_windows/` - Windows DLLs and libraries
 
 ### Manual CMake Build

@@ -193,6 +193,8 @@ In the repository root:
 - CMake 3.14+
 - Python 3.15 (embedded; built by `make deps`)
 - SFML 2.6
+- Zig 0.17.1, for libghostty-vt: downloaded by `make deps` on x86_64 and aarch64 Linux;
+  elsewhere install it and set `ZIG=/path/to/zig`
 - Linux or Windows (macOS untested)
 
 See [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for detailed compilation instructions.
