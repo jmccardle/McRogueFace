@@ -16,10 +16,13 @@
 # Each component is skipped if it is already staged in __lib/ (use --clean to
 # force a rebuild). Output layout:
 #   __lib/libsfml-*.so*, __lib/libtcod.so*, __lib/libpython3.X.so*,
-#   __lib/Python/{Lib,lib.linux-x86_64-3.X}/, __lib/include/pyconfig.h
+#   __lib/Python/{Lib,lib.linux-<machine>-3.X}/, __lib/include/pyconfig.h
 #   __lib_static/ghostty-vt/{include,lib}  (libghostty-vt static archive: a link input, so it
 #                                           stays out of __lib/, which is shipped whole)
 #   deps/{cpython,Python,libtcod,SFML} -> modules/...
+#
+# Zig 0.17.1 (for libghostty-vt) is downloaded automatically on x86_64 and aarch64 Linux;
+# on any other host install it and set ZIG=/path/to/zig (see build_libghostty.sh).
 
 set -euo pipefail
 
@@ -65,7 +68,8 @@ verify_stdlib() {
 SYSROOT_CMAKE=()
 if [ -n "${MCRF_SYSROOT:-}" ]; then
     S="$MCRF_SYSROOT/usr"
-    MULTIARCH="$(gcc -print-multiarch 2>/dev/null || echo x86_64-linux-gnu)"
+    MULTIARCH="$(gcc -print-multiarch)"
+    [ -n "$MULTIARCH" ] || { echo "ERROR: gcc -print-multiarch is empty; the -dev sysroot needs a Debian-style multiarch gcc" >&2; exit 1; }
     SYSROOT_CMAKE=(
         "-DCMAKE_PREFIX_PATH=$S"
         "-DCMAKE_INCLUDE_PATH=$S/include"

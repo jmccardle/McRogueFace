@@ -5,10 +5,14 @@
 # build_deps.sh, build_deps_windows.sh and build_deps_wasm.sh; also usable alone.
 #
 # Usage:
-#   tools/build_libghostty.sh native    # -> __lib_static/ghostty-vt/{include,lib}
+#   tools/build_libghostty.sh native    # -> __lib_static/ghostty-vt/{include,lib}  (host arch, glibc)
 #   tools/build_libghostty.sh windows   # -> __lib_windows/ghostty-vt/{include,lib}  (x86_64-windows-gnu)
 #   tools/build_libghostty.sh wasm      # -> __lib_wasm/ghostty-vt/{include,lib}     (wasm32-emscripten)
-#   add --clean to rebuild from scratch; --zig-only to just provision Zig and print its path
+#   tools/build_libghostty.sh linux-aarch64 --dest=DIR   # cross-build (also linux-x86_64): needs
+#                                       # that arch's gcc (aarch64-linux-gnu-gcc) for the link gate;
+#                                       # --dest is required unless the arch is the host's (= native)
+#   add --clean to rebuild from scratch; --dest=DIR to stage somewhere else; --zig-only to just
+#   provision Zig and print its path
 #
 # Why not in __lib/: the build copies all of __lib/ next to the executable and packages it.
 # libghostty-vt is linked statically, so its archive is a build input, not a runtime file.
@@ -23,8 +27,9 @@
 #   1. $ZIG (a path, or a bare name looked up on PATH): must be exactly ZIG_VERSION, else error.
 #   2. a `zig` on PATH that is exactly ZIG_VERSION.
 #   3. otherwise (including a PATH zig of another version, which is ignored with a message)
-#      the official x86_64-Linux tarball is downloaded into build-deps/ (gitignored),
-#      checked against a pinned sha256 (from ziglang.org/download/index.json) and unpacked.
+#      the official tarball for this host (x86_64 or aarch64 Linux, by `uname -m`) is
+#      downloaded into build-deps/ (gitignored), checked against a pinned sha256 (from
+#      ziglang.org/download/index.json) and unpacked. Any other host: set ZIG=.
 # Nothing falls back to a different Zig version. Zig is only needed when a build is due: an
 # up-to-date staged archive (stamp) is accepted without touching Zig or the network.
 #
@@ -38,6 +43,16 @@
 # (fetched packages), ghostty-cache-<target>. CI caches build-deps/dl, zig-global-cache and
 # zig-pkg; a warm run does no network fetches.
 #
+# Runtime helpers and the link gate (#708): Zig's compiler_rt is not shipped, because its weak
+# memcpy/memset/strlen/... would capture the engine's own calls. The helpers it also carries
+# (128-bit integer, soft-float) must then come from the target's runtime (libgcc, libc, ...).
+# Where that runtime lacks one (aarch64 libgcc has no __extendxftf2: no x87 XF mode there),
+# compiler_rt is kept reduced to exactly those helpers, every other global made local. The
+# list is derived with nm from the target's own runtime libraries, never written down. After
+# the repack, a gate fails the build if any symbol the archive leaves undefined is not defined
+# by those libraries, or if the archive exports a C library function. (wasm is not gated: see
+# the wasm target below.)
+#
 # Rebuilt when the submodule commit, the target flags, Zig's version or this script change
 # (a stamp beside the output). Uncommitted edits inside modules/ghostty do not change the
 # stamp: use --clean after making them.
@@ -49,9 +64,12 @@ SCRIPT="$SCRIPT_DIR/build_libghostty.sh"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 ZIG_VERSION=0.17.1
-ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  # x86_64-linux, ziglang.org/download/index.json
-ZIG_ARCHIVE="zig-x86_64-linux-$ZIG_VERSION.tar.xz"
-ZIG_URL="https://ziglang.org/download/$ZIG_VERSION/$ZIG_ARCHIVE"
+# Official tarballs, one per Linux host arch; sha256 from https://ziglang.org/download/index.json
+# ("0.17.1" -> "<arch>-linux" -> "shasum").
+declare -A ZIG_SHA256S=(
+    [x86_64]=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+    [aarch64]=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+)
 
 DEPS_DIR="$ROOT/build-deps"
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$DEPS_DIR/zig-global-cache}"
@@ -60,13 +78,14 @@ FETCH_TRIES=3
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "=== $* ==="; }
 
-TARGET=""; CLEAN=0; ZIG_ONLY=0
+TARGET=""; CLEAN=0; ZIG_ONLY=0; DEST_ARG=""
 for arg in "$@"; do
     case "$arg" in
-        native|windows|wasm) TARGET="$arg" ;;
+        native|windows|wasm|linux-x86_64|linux-aarch64) TARGET="$arg" ;;
         --clean) CLEAN=1 ;;
         --zig-only) ZIG_ONLY=1 ;;
-        --help|-h) sed -n '2,43p' "$0"; exit 0 ;;
+        --dest=?*) DEST_ARG="${arg#--dest=}" ;;
+        --help|-h) sed -n '2,57p' "$0"; exit 0 ;;
         *) die "unknown argument: $arg" ;;
     esac
 done
@@ -91,9 +110,13 @@ provision_zig() {
         fi
         echo "note: ignoring $found (Zig '$(zig_version_of "$found")'); libghostty-vt needs exactly $ZIG_VERSION, using the pinned download"
     fi
+    local host_arch; host_arch="$(uname -m)"
+    [ "$(uname -s)" = "Linux" ] && [ -n "${ZIG_SHA256S[$host_arch]:-}" ] \
+        || die "no Zig $ZIG_VERSION on PATH, and a download is pinned only for x86_64 and aarch64 Linux (this host: $(uname -s)-$host_arch); install Zig $ZIG_VERSION and set ZIG="
+    local ZIG_SHA256="${ZIG_SHA256S[$host_arch]}"
+    local ZIG_ARCHIVE="zig-$host_arch-linux-$ZIG_VERSION.tar.xz"
+    local ZIG_URL="https://ziglang.org/download/$ZIG_VERSION/$ZIG_ARCHIVE"
     local home="$DEPS_DIR/zig-$ZIG_VERSION" archive="$DEPS_DIR/dl/$ZIG_ARCHIVE"
-    [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] \
-        || die "no Zig $ZIG_VERSION on PATH, and the pinned download is x86_64 Linux only (this host: $(uname -s)-$(uname -m)); install Zig $ZIG_VERSION and set ZIG="
     if [ ! -x "$home/zig" ]; then
         command -v curl >/dev/null || die "curl not found"
         command -v sha256sum >/dev/null || die "sha256sum not found"
@@ -119,26 +142,52 @@ provision_zig() {
 }
 
 if [ "$ZIG_ONLY" -eq 1 ]; then provision_zig; echo "$ZIG"; exit 0; fi
-[ -n "$TARGET" ] || die "usage: build_libghostty.sh native|windows|wasm [--clean]"
+[ -n "$TARGET" ] || die "usage: build_libghostty.sh native|windows|wasm|linux-x86_64|linux-aarch64 [--dest=DIR] [--clean]"
 
 # --- Target -----------------------------------------------------------------
+# RT_CC: the C compiler that links this archive into the engine; RT_LIBS: the runtime
+# libraries it links by default (plus what CMakeLists.txt adds), looked up through RT_CC.
+# Their symbols are what the archive may leave undefined (see the gate below). RT_LIBC:
+# those of them that are the C library, whose functions the archive must never define.
+HOST_ARCH="$(uname -m)"
+case "$TARGET" in linux-*) [ "${TARGET#linux-}" = "$HOST_ARCH" ] && TARGET=native ;; esac
 ARCHIVE_NAME="libghostty-vt.a"
 case "$TARGET" in
-    native)
-        case "$(uname -m)" in
-            x86_64|aarch64) ARCH="$(uname -m)" ;;
-            *) die "unsupported host architecture $(uname -m) (x86_64 and aarch64 only)" ;;
-        esac
-        DEST="$ROOT/__lib_static/ghostty-vt"
+    native|linux-*)
+        if [ "$TARGET" = native ]; then
+            case "$HOST_ARCH" in
+                x86_64|aarch64) ARCH="$HOST_ARCH" ;;
+                *) die "unsupported host architecture $HOST_ARCH (x86_64 and aarch64 only)" ;;
+            esac
+            DEST="$ROOT/__lib_static/ghostty-vt"
+            RT_CC="${CC:-cc}"; BINUTILS=""
+        else
+            ARCH="${TARGET#linux-}"
+            [ -n "$DEST_ARG" ] || die "$TARGET is a cross-build on this $HOST_ARCH host: give --dest=DIR (__lib_static/ holds the host build's archive)"
+            DEST=""
+            RT_CC="$ARCH-linux-gnu-gcc"; BINUTILS="$ARCH-linux-gnu-"
+        fi
+        RT_LIBC=(libc.so.6 libm.so.6)
+        RT_LIBS=("${RT_LIBC[@]}" libgcc.a libgcc_s.so.1 libstdc++.so.6)
         ZIG_ARGS=("-Dtarget=$ARCH-linux-gnu" -Dcpu=baseline -Dstrip=true -Doptimize=ReleaseFast) ;;
     windows)
         DEST="$ROOT/__lib_windows/ghostty-vt"
         ARCHIVE_NAME="ghostty-vt-static.lib"
+        # The toolchain of cmake/toolchains/mingw-w64-x86_64.cmake; its default libraries
+        # (`-dumpspecs`: mingw32, gcc, gcc_eh, mingwex, msvcrt, kernel32) and ntdll.
+        RT_CC=x86_64-w64-mingw32-gcc-posix; BINUTILS=x86_64-w64-mingw32-
+        RT_LIBC=(libmingwex.a libmsvcrt.a)
+        RT_LIBS=("${RT_LIBC[@]}" libmingw32.a libgcc.a libgcc_eh.a libkernel32.a libntdll.a)
         ZIG_ARGS=(-Dtarget=x86_64-windows-gnu -Dcpu=baseline -Dstrip=true -Doptimize=ReleaseFast) ;;
     wasm)
         DEST="$ROOT/__lib_wasm/ghostty-vt"
+        # Not gated: llvm-objcopy cannot localize wasm symbols, so compiler_rt cannot be
+        # reduced, and emscripten's compiler-rt lacks __extendxftf2, which the archive
+        # references only from code wasm-ld drops (the link works). See #708.
+        RT_CC=""; BINUTILS=""; RT_LIBS=(); RT_LIBC=()
         ZIG_ARGS=(-Dtarget=wasm32-emscripten -Dcpu=generic -Dstrip=true -Doptimize=ReleaseFast) ;;
 esac
+[ -z "$DEST_ARG" ] || DEST="$(realpath -m "$DEST_ARG")"
 
 cd "$ROOT"
 log "Submodule modules/ghostty"
@@ -153,6 +202,21 @@ if [ "$CLEAN" -eq 0 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE")" = "$ST
         && [ -f "$DEST/lib/$ARCHIVE_NAME" ] && [ -f "$DEST/include/ghostty/vt.h" ]; then
     log "libghostty-vt ($TARGET) already staged (skip)"
     exit 0
+fi
+
+# The runtime libraries and binutils, found before the (long) build rather than after it.
+RT_PATHS=(); RT_LIBC_PATHS=()
+if [ "${#RT_LIBS[@]}" -gt 0 ]; then
+    NM="${BINUTILS}nm"; OBJCOPY="${BINUTILS}objcopy"; LD="${BINUTILS}ld"
+    for tool in "$RT_CC" "$NM" "$OBJCOPY" "$LD"; do
+        command -v "$tool" >/dev/null || die "$tool not found (needed for $TARGET: binutils/gcc for that target)"
+    done
+    for lib in "${RT_LIBS[@]}"; do
+        path="$("$RT_CC" -print-file-name="$lib")"
+        [ "$path" != "$lib" ] && [ -f "$path" ] || die "$RT_CC cannot find $lib (the $TARGET runtime the archive is checked against)"
+        RT_PATHS+=("$(realpath "$path")")
+        case " ${RT_LIBC[*]} " in *" $lib "*) RT_LIBC_PATHS+=("$(realpath "$path")") ;; esac
+    done
 fi
 
 provision_zig
@@ -186,30 +250,101 @@ done
 
 # --- Post-process the archive -------------------------------------------------
 # Members are named by their absolute path in the build cache; repack them under their
-# base names. Zig's compiler_rt member is dropped: it holds weak
-# definitions of memcpy, memset, strlen, __stack_chk_fail, ... that the linker would bind
-# the ENGINE's own calls to (bypassing libc, and the sanitizers' interceptors). What it
-# also provides (128-bit integer and soft-float helpers) comes from libgcc / the toolchain.
+# base names. Zig's compiler_rt member is not shipped as is: it holds weak definitions of
+# memcpy, memset, strlen, __stack_chk_fail, ... that the linker would bind the ENGINE's own
+# calls to (bypassing libc, and the sanitizers' interceptors). The 128-bit integer and
+# soft-float helpers it also provides come from the target's runtime; any the runtime lacks
+# are kept from compiler_rt with every other global symbol localized (#708).
+export LC_ALL=C   # sort/comm
 STAGE="$DEPS_DIR/ghostty-repack-$TARGET"
-rm -rf "$STAGE"; mkdir -p "$STAGE/x"
+rm -rf "$STAGE"; mkdir -p "$STAGE/x" "$STAGE/rt"
 members="$("$ZIG" ar t "$PREFIX/lib/$ARCHIVE_NAME")"
 dups="$(echo "$members" | sed 's#.*/##' | sort | uniq -d)"
 [ -z "$dups" ] || die "archive has members with the same base name: $dups"
 (cd "$STAGE/x" && "$ZIG" ar x "$PREFIX/lib/$ARCHIVE_NAME")
-rm -f "$STAGE"/x/compiler_rt.*
+shopt -s nullglob
+rt_objs=("$STAGE"/x/compiler_rt.*)
+shopt -u nullglob
+[ "${#rt_objs[@]}" -le 1 ] || die "more than one compiler_rt member: ${rt_objs[*]}"
+RT_OBJ=""
+if [ "${#rt_objs[@]}" -eq 1 ]; then RT_OBJ="$STAGE/rt/$(basename "${rt_objs[0]}")"; mv "${rt_objs[0]}" "$RT_OBJ"; fi
 [ -z "$(ls "$STAGE/x" | grep -i 'compiler_rt' || true)" ] || die "compiler_rt member not removed"
+
+# Global symbols defined / left undefined (weak undefined ones need no definition).
+sym_defined() {
+    "$NM" --quiet --defined-only "$@" | awk 'NF==3 && ($2 ~ /^[A-Z]$/ || $2=="i") {sub(/@.*/,"",$3); print $3}' | sort -u
+}
+sym_undefined() {
+    "$NM" --quiet "$@" | awk 'NF==2 && $1=="U" {sub(/@.*/,"",$2); print $2}' | sort -u
+}
+lib_syms() {
+    for lib in "$@"; do
+        case "$lib" in
+            *.so|*.so.*) "$NM" -D --defined-only "$lib" | awk 'NF==3 {sub(/@.*/,"",$3); print $3}' ;;
+            *) sym_defined "$lib" ;;
+        esac
+    done | sort -u
+}
+HELPERS="compiler_rt_helpers.o"
+if [ "${#RT_PATHS[@]}" -gt 0 ]; then
+    lib_syms "${RT_PATHS[@]}" > "$STAGE/runtime.syms"
+    lib_syms "${RT_LIBC_PATHS[@]}" > "$STAGE/libc.syms"
+    [ -s "$STAGE/runtime.syms" ] && [ -s "$STAGE/libc.syms" ] || die "no symbols read from ${RT_PATHS[*]}"
+    # Zig also emits weak libc functions outside compiler_rt (aarch64: memset in the main
+    # object). Made local, they serve only the object's own calls.
+    for o in "$STAGE"/x/*; do
+        "$NM" --quiet --defined-only "$o" | awk 'NF==3 && ($2=="W" || $2=="V") {print $3}' | sort -u \
+            | comm -12 - "$STAGE/libc.syms" > "$STAGE/weak-libc.syms"
+        if [ -s "$STAGE/weak-libc.syms" ]; then
+            echo "$(basename "$o"): weak $(tr '\n' ' ' < "$STAGE/weak-libc.syms")-- made local"
+            "$OBJCOPY" $(sed 's/^/--localize-symbol=/' "$STAGE/weak-libc.syms") "$o"
+        fi
+    done
+    sym_defined "$STAGE"/x/* | sort -u - "$STAGE/runtime.syms" > "$STAGE/provided.syms"
+    sym_undefined "$STAGE"/x/* | comm -23 - "$STAGE/provided.syms" > "$STAGE/missing.syms"
+    if [ -s "$STAGE/missing.syms" ] && [ -n "$RT_OBJ" ]; then
+        sym_defined "$RT_OBJ" | comm -12 "$STAGE/missing.syms" - > "$STAGE/keep.syms"
+        if [ -s "$STAGE/keep.syms" ]; then
+            echo "runtime lacks $(tr '\n' ' ' < "$STAGE/keep.syms")-- kept from compiler_rt as $HELPERS"
+            # Only the sections those helpers reach (a relocatable link rooted at them), then
+            # every global but them made local.
+            "$LD" -r --gc-sections $(sed 's/^/-u /' "$STAGE/keep.syms") "$RT_OBJ" -o "$STAGE/rt/helpers.o"
+            "$OBJCOPY" $(sed 's/^/--keep-global-symbol=/' "$STAGE/keep.syms") "$STAGE/rt/helpers.o" "$STAGE/x/$HELPERS"
+        fi
+    fi
+fi
+
 # The C++ members carry the build host's absolute paths (symbol tables); dropping local
 # symbols leaves everything the linker needs. (wasm objects: no tool here, none needed.)
-case "$TARGET" in
-    native)  OBJCOPY=objcopy ;;
-    windows) OBJCOPY=x86_64-w64-mingw32-objcopy ;;
-    *)       OBJCOPY="" ;;
-esac
-if [ -n "$OBJCOPY" ]; then
-    command -v "$OBJCOPY" >/dev/null || die "$OBJCOPY not found (apt install binutils / binutils-mingw-w64-x86-64)"
+if [ "${#RT_PATHS[@]}" -gt 0 ]; then
     for o in "$STAGE"/x/*; do "$OBJCOPY" --strip-unneeded "$o"; done
 fi
 (cd "$STAGE/x" && "$ZIG" ar crs "$STAGE/$ARCHIVE_NAME" *)
+
+# --- Link gate (#708) ---------------------------------------------------------
+# Everything the repacked archive leaves undefined must be defined by the target's runtime
+# libraries; the archive exports no C library function (no memcpy & co.); and the kept
+# helpers export nothing but themselves.
+if [ "${#RT_PATHS[@]}" -gt 0 ]; then
+    libc_defs="$(sym_defined "$STAGE/$ARCHIVE_NAME" | comm -12 - "$STAGE/libc.syms")"
+    [ -z "$libc_defs" ] || die "libghostty-vt ($TARGET) exports C library functions the engine's calls would bind to: $(echo $libc_defs)"
+    sym_defined "$STAGE/$ARCHIVE_NAME" | sort -u - "$STAGE/runtime.syms" > "$STAGE/provided.syms"
+    sym_undefined "$STAGE/$ARCHIVE_NAME" | comm -23 - "$STAGE/provided.syms" > "$STAGE/unresolved.syms"
+    if [ -s "$STAGE/unresolved.syms" ]; then
+        die "libghostty-vt ($TARGET) would not link: these symbols are undefined in the archive and not defined by the runtime ($(printf '%s ' "${RT_PATHS[@]}")):
+$(sed 's/^/    /' "$STAGE/unresolved.syms")"
+    fi
+    if [ -f "$STAGE/x/$HELPERS" ]; then
+        exported="$(sym_defined "$STAGE/x/$HELPERS")"
+        [ "$exported" = "$(cat "$STAGE/keep.syms")" ] \
+            || die "$HELPERS exports more than the missing helpers: $(echo $exported)"
+        # Not even a local copy of anything the runtime defines (memcpy & co.; what
+        # tests/unit/libghostty_vt_linked_test.py checks in the engine binary).
+        shadow="$("$NM" --quiet --defined-only "$STAGE/x/$HELPERS" | awk 'NF==3 {print $3}' | sort -u | comm -12 - "$STAGE/runtime.syms")"
+        [ -z "$shadow" ] || die "$HELPERS defines runtime functions: $(echo $shadow)"
+    fi
+    echo "link gate: every undefined symbol resolves against the $TARGET runtime"
+fi
 
 mkdir -p "$DEST/lib" "$DEST/include"
 cp "$STAGE/$ARCHIVE_NAME" "$DEST/lib/"
