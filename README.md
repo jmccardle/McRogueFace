@@ -273,7 +273,9 @@ See [ROADMAP.md](ROADMAP.md) for the organized view of current work.
 
 ## License
 
-This project is licensed under the MIT License - see LICENSE file for details.
+This project is licensed under the MIT License; see [LICENSE.md](LICENSE.md). The licenses of
+the third-party software it is built from and ships with are in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Acknowledgments
 
