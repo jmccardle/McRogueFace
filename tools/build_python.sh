@@ -9,6 +9,10 @@
 #   tools/build_python.sh --tsan             # free-threaded pydebug + ThreadSanitizer
 #                                            #   (3.Xtd) -> __lib_tsan/        (make tsan)
 #   tools/build_python.sh --clean ...        # wipe the out-of-tree build dir first
+#   tools/build_python.sh --check-modules DIR
+#                                            # only check that DIR (a pybuilddir, or a
+#                                            #   staged lib.linux-<machine>-3.X) holds every
+#                                            #   module in cpython_required_modules.tsv
 #
 # Environment:
 #   MCRF_SYSROOT   Optional prefix holding extra -dev headers/libs (e.g. extracted
@@ -38,23 +42,67 @@ CPYTHON_DIR="$PROJECT_ROOT/modules/cpython"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 
 VARIANT=default
+VARIANT_FLAG=""
 CLEAN=0
-for arg in "$@"; do
-    case "$arg" in
-        --free-threaded) VARIANT=ft ;;
-        --debug) VARIANT=debug ;;
-        --tsan) VARIANT=tsan ;;
+CHECK_DIR=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --free-threaded) VARIANT=ft; VARIANT_FLAG=" --free-threaded" ;;
+        --debug) VARIANT=debug; VARIANT_FLAG=" --debug" ;;
+        --tsan) VARIANT=tsan; VARIANT_FLAG=" --tsan" ;;
         --clean) CLEAN=1 ;;
+        --check-modules)
+            [ $# -ge 2 ] || { echo "ERROR: --check-modules needs a directory" >&2; exit 1; }
+            CHECK_DIR="$2"; shift ;;
         --help|-h)
-            sed -n '2,29p' "$0"
+            sed -n '2,33p' "$0"
             exit 0
             ;;
         *)
-            echo "Unknown argument: $arg"
+            echo "Unknown argument: $1"
             exit 1
             ;;
     esac
+    shift
 done
+
+# Fail early: CPython builds without any optional module whose -dev package is missing
+# and only prints a notice. Everything the package promises must exist (#707).
+# check_required_modules EXT_DIR [MAKE_LOG]: exit 1 naming each missing module.
+check_required_modules() {
+    local ext_dir="$1" make_log="${2:-}"
+    local required_tsv="$SCRIPT_DIR/cpython_required_modules.tsv"
+    [ -f "$required_tsv" ] || { echo "ERROR: $required_tsv not found" >&2; exit 1; }
+    [ -d "$ext_dir" ] || { echo "ERROR: $ext_dir is not a directory" >&2; exit 1; }
+    local mod devpkg _runtime missing_report="" missing_pkgs=""
+    while IFS=$'\t' read -r mod devpkg _runtime; do
+        case "$mod" in ''|'#'*) continue ;; esac
+        if ! compgen -G "$ext_dir/$mod.cpython-*.so" > /dev/null; then
+            missing_report+="  $mod  (needs $devpkg)"$'\n'
+            case " $missing_pkgs " in *" $devpkg "*) ;; *) missing_pkgs+="$devpkg " ;; esac
+        fi
+    done < "$required_tsv"
+    if [ -n "$missing_report" ]; then
+        {
+            echo "ERROR: CPython was built without extension modules McRogueFace requires:"
+            printf '%s' "$missing_report"
+            echo "Install the -dev packages:"
+            echo "  sudo apt install $missing_pkgs"
+            echo "then rebuild CPython from scratch:"
+            echo "  tools/build_python.sh --clean$VARIANT_FLAG"
+            echo "The no-root path (tools/fetch_dev_headers.sh + MCRF_SYSROOT) currently supports"
+            echo "only some of these modules; see the open issue about it in the tracker."
+            if [ -n "$make_log" ]; then echo "CPython's own report is in $make_log"; fi
+        } >&2
+        exit 1
+    fi
+}
+
+if [ -n "$CHECK_DIR" ]; then
+    check_required_modules "$CHECK_DIR"
+    echo "All required CPython extension modules present in $CHECK_DIR"
+    exit 0
+fi
 
 if [ ! -f "$CPYTHON_DIR/configure" ]; then
     echo "ERROR: $CPYTHON_DIR/configure not found - initialize the cpython submodule"
@@ -122,31 +170,7 @@ rm -f Modules/getbuildinfo.o
 GIT_WORK_TREE="$CPYTHON_DIR" make -j"$JOBS" > make.log 2>&1 || { tail -40 make.log; exit 1; }
 grep -A4 "necessary bits" make.log || true
 
-# Fail early: CPython builds without any optional module whose -dev package is missing
-# and only prints a notice. Everything the package promises must exist (#707).
-REQUIRED_TSV="$SCRIPT_DIR/cpython_required_modules.tsv"
-[ -f "$REQUIRED_TSV" ] || { echo "ERROR: $REQUIRED_TSV not found"; exit 1; }
-PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
-missing_report=""
-missing_pkgs=""
-while IFS=$'\t' read -r mod devpkg _runtime; do
-    case "$mod" in ''|'#'*) continue ;; esac
-    if ! compgen -G "$PYBUILDDIR/$mod.cpython-*.so" > /dev/null; then
-        missing_report+="  $mod  (needs $devpkg)"$'\n'
-        case " $missing_pkgs " in *" $devpkg "*) ;; *) missing_pkgs+="$devpkg " ;; esac
-    fi
-done < "$REQUIRED_TSV"
-if [ -n "$missing_report" ]; then
-    {
-        echo "ERROR: CPython was built without extension modules McRogueFace requires:"
-        printf '%s' "$missing_report"
-        echo "Install the -dev packages and rebuild with --clean:"
-        echo "  sudo apt install $missing_pkgs"
-        echo "(no root: tools/fetch_dev_headers.sh, then export MCRF_SYSROOT; see BUILD_FROM_SOURCE.md)"
-        echo "CPython's own report is in $BUILD_DIR/make.log"
-    } >&2
-    exit 1
-fi
+check_required_modules "$BUILD_DIR/$(cat pybuilddir.txt)" "$BUILD_DIR/make.log"
 
 # --- Stage ---
 LIBNAME="libpython${PY_VER}${ABI_T}.so.1.0"
