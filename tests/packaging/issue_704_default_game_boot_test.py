@@ -4,9 +4,10 @@
 them: it only ever ran a probe with -c. It now starts the unpacked package with no script
 argument, windowed, as `--screenshot` (#584), which exits 1 when game.py raised (#581).
 
-This mutation-checks that gate on a real Linux package (no containers; the clean-distro
-run uses the same check_default_boot): with a trivial game.py it passes, and with each
-broken one it fails with its "did not boot" message. Needs an X display, as the suite has.
+This boots a real Linux package's unmodified scripts/game.py (it must pass), then
+mutation-checks the gate on the same package (no containers; the clean-distro run uses
+the same check_default_boot): with a trivial game.py it passes, and with each broken one
+it fails with its "did not boot" message. Needs an X display, as the suite has.
 """
 import importlib.util
 import os
@@ -72,6 +73,18 @@ with tempfile.TemporaryDirectory() as tmp:
     with tarfile.open(out / "McRogueFace-0.0.0-test-Linux.tar.gz") as tf:
         tf.extractall(out, filter="data")
     pkg = out / "McRogueFace-0.0.0-test-Linux"
+
+    # First the package as built: its own scripts/game.py, the engine's default game.
+    shipped = pkg / "scripts" / "game.py"
+    if not shipped.is_file():
+        fail("the package has no scripts/game.py")
+    if shipped.read_bytes() != (ROOT / "src" / "scripts" / "game.py").read_bytes():
+        fail("the package's scripts/game.py is not src/scripts/game.py")
+    try:
+        smoke.boot_default_desktop("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=120)
+    except SystemExit as e:
+        fail("the package's unmodified default game.py does not boot:\n%s" % e)
+    print("ok: the package's own default game.py boots")
 
     msg = boot(pkg, GOOD)
     if msg is not None:

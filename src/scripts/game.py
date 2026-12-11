@@ -7,6 +7,8 @@ hello and where to go next. Replace it with your own game, or run yours directly
 
 It uses only the assets that ship with the engine (the default font and texture).
 """
+import sys
+
 import mcrfpy
 
 WIDTH, HEIGHT = 1024, 768
@@ -47,7 +49,7 @@ lines = (
     ("mcrogueface path/to/game.py", TEXT),
     ("", TEXT),
     ("Start a game project (scripts, assets, packaging):", ACCENT),
-    ("mcrogueface -m mcrf_project init", TEXT),
+    ("mcrogueface -m mcrf_project init my-game", TEXT),
     ("", TEXT),
     ("Tutorials and API reference:", ACCENT),
     ("https://mcrogueface.github.io/", TEXT),
@@ -56,13 +58,14 @@ for i, (line, color) in enumerate(lines):
     if line:
         text(line, 370 + i * 30, 20, color)
 
-text("Press Esc to quit", HEIGHT - 60, 16, DIM)
+# A web page has no window to close: the hint and the key are for desktop builds.
+if sys.platform != "emscripten":
+    text("Press Esc to quit", HEIGHT - 60, 16, DIM)
 
+    def on_key(key, state):
+        if key == mcrfpy.Key.ESCAPE and state == mcrfpy.InputState.PRESSED:
+            mcrfpy.exit()
 
-def on_key(key, state):
-    if key == mcrfpy.Key.ESCAPE and state == mcrfpy.InputState.PRESSED:
-        mcrfpy.exit()
+    scene.on_key = on_key
 
-
-scene.on_key = on_key
 mcrfpy.current_scene = scene

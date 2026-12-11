@@ -31,7 +31,35 @@ for p in sorted(dev):
 
 if "cpython_required_modules.tsv" not in (ROOT / "tools/fetch_dev_headers.sh").read_text():
     fail("fetch_dev_headers.sh does not read cpython_required_modules.tsv")
-if "cpython_required_modules.tsv" not in (ROOT / "tools/build_python.sh").read_text():
-    fail("build_python.sh does not read cpython_required_modules.tsv")
+# build_python.sh enforces the list: its check, run on a fake pybuilddir, passes with every
+# module present and fails, naming the module, with one missing.
+import re, subprocess, tempfile  # noqa: E402
+build_python = ROOT / "tools/build_python.sh"
+src = build_python.read_text()
+if not re.search(r'^check_required_modules "\$BUILD_DIR/', src, re.M):
+    fail("build_python.sh's build path does not call check_required_modules on its pybuilddir")
+
+
+def check(ext_dir):
+    return subprocess.run(["bash", str(build_python), "--check-modules", str(ext_dir)],
+                          capture_output=True, text=True, timeout=30)
+
+
+with tempfile.TemporaryDirectory() as d:
+    ext = pathlib.Path(d)
+    for r in rows:
+        (ext / ("%s.cpython-315-x86_64-linux-gnu.so" % r[0])).touch()
+    res = check(ext)
+    if res.returncode != 0:
+        fail("--check-modules rejected a complete dir: %s" % res.stderr)
+    victim = rows[0][0]
+    (ext / ("%s.cpython-315-x86_64-linux-gnu.so" % victim)).unlink()
+    res = check(ext)
+    if res.returncode == 0:
+        fail("--check-modules accepted a dir without %s" % victim)
+    if victim not in res.stderr or rows[0][1] not in res.stderr:
+        fail("--check-modules did not name %s / %s: %s" % (victim, rows[0][1], res.stderr))
+    if "tools/build_python.sh --clean" not in res.stderr:
+        fail("--check-modules does not say how to rebuild CPython: %s" % res.stderr)
 print("PASS")
 sys.exit(0)
