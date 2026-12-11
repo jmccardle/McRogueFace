@@ -5,12 +5,20 @@ From a fresh clone on Debian/Ubuntu:
 ```bash
 git clone <repository-url> McRogueFace && cd McRogueFace
 sudo apt install build-essential cmake git rsync xvfb \
-    zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+    libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
     libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev \
-    libgl-dev libopenal-dev libzstd-dev uuid-dev curl xz-utils
+    libgl-dev libopenal-dev curl xz-utils \
+    zlib1g-dev libssl-dev libffi-dev liblzma-dev libbz2-dev libreadline-dev \
+    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev
 make deps        # SFML, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
 make             # McRogueFace -> build/mcrogueface
 ```
+
+The last two lines are CPython's optional-module dependencies. `build_python.sh` fails,
+naming the module and its package, if any is missing (the list is
+`tools/cpython_required_modules.tsv`). The WebAssembly deps build
+(`tools/build_deps_wasm.sh`) also needs the native build-python to have `ssl`: CPython's
+`Tools/wasm/emscripten` downloads libffi over https with it.
 
 No submodule commands are needed: `make deps` shallow-initialises the ones it
 uses. Submodule URLs are HTTPS, so no GitHub SSH key is required (to push over
@@ -53,9 +61,11 @@ You still need `xvfb` for the tests (or use the `MCRF_HEADLESS` build below).
 libghostty-vt (the terminal emulator core of [Ghostty](https://ghostty.org), MIT) is built
 with Zig, which must be **exactly 0.17.1**. `tools/build_libghostty.sh` picks Zig in this
 order: `$ZIG` (a path or a command name; a wrong version is an error), a `zig` on `PATH`
-that is 0.17.1, else it downloads the official x86_64-Linux tarball into `build-deps/`
-(gitignored), checked against a sha256 pinned in the script. A PATH `zig` of another version
-is ignored with a message. An up-to-date staged archive needs neither Zig nor the network.
+that is 0.17.1, else it downloads the official tarball for the host into `build-deps/`
+(gitignored), checked against a sha256 pinned in the script. **Zig is provisioned
+automatically on x86_64 and aarch64 Linux only**; on any other host install Zig 0.17.1 and set
+`ZIG=/path/to/zig`. A PATH `zig` of another version is ignored with a message. An up-to-date
+staged archive needs neither Zig nor the network.
 
 - **CPU.** The Linux archive is built for the baseline CPU of the host architecture
   (x86_64 or aarch64, glibc; needs glibc 2.36+ at link time for `arc4random_buf`), not for the
@@ -68,9 +78,18 @@ is ignored with a message. An up-to-date staged archive needs neither Zig nor th
   with a warm cache. `--clean` rebuilds. Uncommitted edits inside `modules/ghostty` are not
   noticed by the up-to-date check: use `--clean` after making them.
 - **Archive.** One static archive serves the Release, debug and sanitizer builds. Zig's
-  `compiler_rt` member is removed from the Linux and Windows archives (its weak `memcpy` &
-  co. would capture the engine's own calls); libgcc supplies the helpers it provided. The
-  WebAssembly archive contains none.
+  `compiler_rt` member is not shipped as is in the Linux and Windows archives (its weak
+  `memcpy` & co. would capture the engine's own calls); the target's runtime (libgcc, libc)
+  supplies the helpers it provided. Where that runtime lacks one (aarch64 libgcc has no
+  `__extendxftf2`), `compiler_rt` is kept reduced to exactly the missing helpers, every other
+  symbol made local. Weak C library functions Zig emits elsewhere (on aarch64, `memset` in
+  the main object) are made local too. A link gate then fails the build, listing the
+  symbols, if anything the archive leaves undefined is not defined by the target's runtime
+  libraries (found through its `gcc`), or if the archive exports a C library function. The
+  WebAssembly archive is not gated.
+- **Cross-building** a Linux archive for the other architecture (for CI or checking):
+  `tools/build_libghostty.sh linux-aarch64 --dest=DIR` (needs `aarch64-linux-gnu-gcc` and its
+  binutils for the gate).
   `curl` and `xz` are needed only to download Zig.
 - **Windows and WebAssembly** variants are built by `build_deps_windows.sh` and
   `build_deps_wasm.sh` (into `__lib_windows/ghostty-vt/` and `__lib_wasm/ghostty-vt/`).
@@ -80,7 +99,7 @@ is ignored with a message. An up-to-date staged archive needs neither Zig nor th
 
 `tools/build_python.sh` configures out-of-tree in `build-cpython315*/` with
 `--enable-shared --without-system-libmpdec`, then stages the library, the
-extension modules (`<dir>/Python/lib.linux-x86_64-3.15/`), the stdlib
+extension modules (`<dir>/Python/lib.linux-<machine>-3.15/`, `<machine>` as `uname -m`), the stdlib
 (`<dir>/Python/Lib/`) and that build's own `pyconfig.h` (`<dir>/include/`).
 
 | Variant | Library | Dir | Build | Used by |

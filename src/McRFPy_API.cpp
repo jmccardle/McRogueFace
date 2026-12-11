@@ -31,7 +31,17 @@
 #ifdef _WIN32
 #define MCRF_PY_EXT_DIR_W L"/lib/Python/DLLs"
 #else
-#define MCRF_PY_EXT_DIR_W L"/lib/Python/lib.linux-x86_64-" MCRF_PY_VER_W
+// lib.linux-<machine>-3.X: CPython's sysconfig platform, as tools/build_python.sh stages it.
+#if defined(__x86_64__)
+#define MCRF_PY_MACHINE_W L"x86_64"
+#elif defined(__aarch64__)
+#define MCRF_PY_MACHINE_W L"aarch64"
+#elif !defined(__EMSCRIPTEN__)
+#error "unsupported Linux architecture: add its CPython machine name (uname -m) here"
+#endif
+#ifdef MCRF_PY_MACHINE_W
+#define MCRF_PY_EXT_DIR_W L"/lib/Python/lib.linux-" MCRF_PY_MACHINE_W L"-" MCRF_PY_VER_W
+#endif
 #endif
 
 #include "UIDrawable.h"
@@ -1979,10 +1989,10 @@ bool McRFPy_API::executeScript(std::string filename, bool main_script)
     bool from_directory = false;
     if (!loadScriptFile(script_path_str, script_content, from_directory)) return false;
 
-    // A directory runs as `python3 <dir>` runs it: the directory is sys.path[0], so its
-    // __main__.py imports its siblings (#580).
+    // Like `python3 <path>`, the script's directory (a directory: the directory itself,
+    // #580) is sys.path[0] while it runs, so it imports its siblings (#452, #709).
     int status = 0;
-    if ((main_script || from_directory) && setMainScriptDir(script_path_str) < 0) {
+    if (setScriptDir(script_path_str, main_script) < 0) {
         PyErr_Print();
         status = -1;
     } else {
@@ -2034,11 +2044,12 @@ bool McRFPy_API::loadScriptFile(std::string& path, std::string& source, bool& fr
     return true;
 }
 
-int McRFPy_API::setMainScriptDir(const std::string& script_path)
+int McRFPy_API::setScriptDir(const std::string& script_path, bool main_script)
 {
 #ifdef __EMSCRIPTEN__
     // The virtual filesystem has one scripts directory, /scripts, already on sys.path.
     (void)script_path;
+    (void)main_script;
     return 0;
 #else
     // executable_path() is the canonical binary location (through any symlink), so this
@@ -2055,6 +2066,18 @@ int McRFPy_API::setMainScriptDir(const std::string& script_path)
     mcrf::PyRef dir_str(PyUnicode_DecodeFSDefault(dir.string().c_str()));
     mcrf::PyRef exe_scripts_str(PyUnicode_DecodeFSDefault(exe_scripts.string().c_str()));
     if (!dir_str || !exe_scripts_str) return -1;
+
+    if (!main_script) {
+        // #709: --exec. In front, removing nothing; not twice in a row for two scripts
+        // from one directory.
+        if (PyList_GET_SIZE(sys_path) > 0) {
+            const int same = PyObject_RichCompareBool(PyList_GET_ITEM(sys_path, 0),
+                                                      dir_str.get(), Py_EQ);
+            if (same < 0) return -1;
+            if (same) return 0;
+        }
+        return PyList_Insert(sys_path, 0, dir_str.get());
+    }
 
     const Py_ssize_t at = PySequence_Index(sys_path, exe_scripts_str.get());
     if (at < 0) {

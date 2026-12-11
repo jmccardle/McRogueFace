@@ -1,3 +1,5 @@
+# Not standalone: uses a relative import (from .base), so it runs only through
+# tests/demo/demo_main.py (cd build && ./mcrogueface --headless --exec ../tests/demo/demo_main.py).
 """Caption widget demonstration."""
 import mcrfpy
 from .base import DemoScreen

@@ -38,17 +38,27 @@ for name in ("lib", "assets", "scripts"):
     os.symlink(os.path.join(real_dir, name), os.path.join(engine_dir, name))
 engine_scripts = os.path.join(engine_dir, "scripts")
 
+# A module the engine's scripts/ really holds, so "not shadowed" means something: a game
+# importing that name must not get the engine's copy.
+engine_modules = sorted(name[:-3] for name in os.listdir(engine_scripts)
+                        if name.endswith(".py") and name != "game.py")
+if not engine_modules:
+    print("FAIL: the engine's scripts/ (%s) has no module besides game.py to probe with"
+          % engine_scripts)
+    sys.exit(1)
+ENGINE_MODULE = engine_modules[0]
+
 PROBE = """import sys
 import helper
 print("HELPER", helper.VALUE)
 print("PATH0", sys.path[0])
 try:
-    import cos_level
-    print("SHADOWED", cos_level.__file__)
+    import %s as engine_module
+    print("SHADOWED", engine_module.__file__)
 except ImportError:
     print("NOT SHADOWED")
 sys.exit(0)
-"""
+""" % ENGINE_MODULE
 
 with tempfile.TemporaryDirectory() as tmp:
     project = os.path.join(tmp, "proj")
@@ -73,15 +83,17 @@ with tempfile.TemporaryDirectory() as tmp:
         check("NOT SHADOWED" in text,
               "%s: an engine demo module name doesn't import the engine's copy" % label)
 
-# --exec isn't the main script: sys.path is unchanged.
+# --exec isn't the main script: its directory goes in front (#709), and the engine's
+# scripts/ stays (tests/regression/issue_709_exec_script_dir_test.py covers the rest).
 with tempfile.TemporaryDirectory() as tmp2:
+    tmp2 = os.path.realpath(tmp2)
     probe = os.path.join(tmp2, "probe_exec.py")
     with open(probe, "w") as f:
-        f.write("import sys\nprint('PATH0', sys.path[0])\nsys.exit(0)\n")
+        f.write("import sys\nprint('PATH01', sys.path[:2])\nsys.exit(0)\n")
     out = subprocess.run([engine, "--headless", "--exec", probe], capture_output=True, text=True,
                          timeout=30, env=env, cwd=tmp2)
-    check("PATH0 " + engine_scripts in out.stdout + out.stderr,
-          "--exec: sys.path[0] is still the engine's scripts (%r)" % (out.stdout + out.stderr))
+    check("PATH01 " + repr([tmp2, engine_scripts]) in out.stdout + out.stderr,
+          "--exec: its directory, then the engine's scripts (%r)" % (out.stdout + out.stderr))
 _engine_tmp.cleanup()
 if failures:
     print("FAIL: %d check(s)" % len(failures))

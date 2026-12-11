@@ -16,7 +16,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SYSROOT="$(realpath -m "${1:-$PROJECT_ROOT/build-sysroot}")"
-MULTIARCH="$(gcc -print-multiarch 2>/dev/null || echo x86_64-linux-gnu)"
+MULTIARCH="$(gcc -print-multiarch)"
+[ -n "$MULTIARCH" ] || { echo "ERROR: gcc -print-multiarch is empty; the -dev sysroot needs a Debian-style multiarch gcc" >&2; exit 1; }
 
 PACKAGES=(
     # SFML: window/graphics
@@ -26,9 +27,12 @@ PACKAGES=(
     libfreetype-dev libpng-dev libbrotli-dev
     # SFML: audio
     libopenal-dev libflac-dev libogg-dev libvorbis-dev
-    # CPython optional modules (_zstd, _uuid)
-    libzstd-dev uuid-dev
 )
+# CPython optional modules: the dev-package column of the list build_python.sh enforces
+while IFS=$'\t' read -r mod devpkg _runtime; do
+    case "$mod" in ''|'#'*) continue ;; esac
+    case " ${PACKAGES[*]} " in *" $devpkg "*) ;; *) PACKAGES+=("$devpkg") ;; esac
+done < "$SCRIPT_DIR/cpython_required_modules.tsv"
 
 command -v apt-get >/dev/null || { echo "ERROR: apt-get not found (Debian/Ubuntu only)"; exit 1; }
 

@@ -332,7 +332,7 @@ int run_python_interpreter(const McRogueFaceConfig& config)
         }
 
         // #452: the script's directory (for a directory, the directory itself) is sys.path[0].
-        int result = McRFPy_API::setMainScriptDir(script_path);
+        int result = McRFPy_API::setScriptDir(script_path, /*main_script=*/true);
         if (result < 0) PyErr_Print();
         else result = McRFPy_API::runScriptSource(script_content, script_path);
 

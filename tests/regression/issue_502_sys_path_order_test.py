@@ -2,12 +2,13 @@
 
 The order (docs/sys-path-order.md), for an engine directory E:
 
-  --exec        [E/venv site-packages]  E/scripts  <extension dir>  E/lib/Python  E/lib/Python/Lib
-  game / script [script dir]            [E/venv site-packages]  <extension dir>  E/lib/Python  E/lib/Python/Lib
+  --exec        [script dir]  [E/venv site-packages]  E/scripts  <extension dir>  E/lib/Python  E/lib/Python/Lib
+  game / script [script dir]  [E/venv site-packages]  <extension dir>  E/lib/Python  E/lib/Python/Lib
 
 The sibling `E/venv/lib/python3.X/site-packages` is honoured only if that directory exists
 (a bare E/venv is ignored). In game/script mode the main script's directory replaces
-E/scripts (#452). Every layout here is private to the test: it never depends on what
+E/scripts (#452); an --exec script's directory is inserted in front of the list (#709),
+which is what the --exec checks below look behind. Every layout here is private to the test: it never depends on what
 happens to sit next to the binary under test.
 """
 import json
@@ -63,6 +64,15 @@ def sys_path(exe, args, cwd):
     return None
 
 
+def exec_sys_path(exe, cwd):
+    """sys.path under --exec, behind the probe's own directory (#709: always first)."""
+    p = sys_path(exe, ["--exec", probe], cwd)
+    if p is None:
+        return None
+    check(p[0] == script_dir, "--exec: the script's directory first (%r)" % p[:2])
+    return p[1:]
+
+
 def index_of(path, entry):
     return path.index(entry) if entry in path else -1
 
@@ -76,7 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- no venv at all -------------------------------------------------------------
     e, exe, sp = make_engine(os.path.join(tmp, "plain"))
-    p = sys_path(exe, ["--exec", probe], tmp)
+    p = exec_sys_path(exe, tmp)
     check(p is not None, "plain: --exec prints sys.path")
     if p:
         order = [index_of(p, e + "/scripts"), index_of(p, e + "/lib/Python"), index_of(p, e + "/lib/Python/Lib")]
@@ -91,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- sibling venv with site-packages -----------------------------------------------
     e, exe, sp = make_engine(os.path.join(tmp, "withvenv"), venv_site_packages=True)
-    p = sys_path(exe, ["--exec", probe], tmp)
+    p = exec_sys_path(exe, tmp)
     check(p is not None and p[:2] == [sp, e + "/scripts"],
           "venv --exec: sibling site-packages, then E/scripts (%r)" % (p and p[:2]))
     p = sys_path(exe, [probe], tmp)
@@ -100,7 +110,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- a bare venv/ (no site-packages) is ignored --------------------------------------
     e, exe, sp = make_engine(os.path.join(tmp, "barevenv"), bare_venv=True)
-    p = sys_path(exe, ["--exec", probe], tmp)
+    p = exec_sys_path(exe, tmp)
     check(p is not None and p[0] == e + "/scripts" and not any(x.startswith(e + "/venv") for x in p),
           "bare venv/ without site-packages is ignored (%r)" % (p and p[:2]))
 
@@ -117,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
     e, exe, sp = make_engine(os.path.join(root, "bin"), venv_site_packages=True)
     parent_sp = os.path.join(os.path.realpath(root), "lib", STDLIB_DIRNAME, "site-packages")
     os.makedirs(parent_sp)
-    p = sys_path(exe, ["--exec", probe], tmp)
+    p = exec_sys_path(exe, tmp)
     check(p is not None and p[:2] == [sp, e + "/scripts"],
           "pyvenv.cfg above binary: sibling sp, E/scripts first (%r)" % (p and p[:2]))
     check(p is not None and p.count(parent_sp) == 1 and
@@ -125,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "pyvenv.cfg above binary: venv sp once, after the stdlib (%r)" % (p and p[-3:]))
     with open(os.path.join(root, "pyvenv.cfg"), "w") as f:
         f.write("home = /usr/bin\n")
-    p = sys_path(exe, ["--exec", probe], tmp)
+    p = exec_sys_path(exe, tmp)
     check(p is not None and sp not in p,
           "pyvenv.cfg without include-system-site-packages: sibling sp is not on sys.path (#505)")
 

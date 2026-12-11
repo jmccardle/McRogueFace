@@ -17,7 +17,9 @@ suite test the shipped game build (build-wasm-game, src/shell_game.html), which
 is what the release WASM zip contains (#473).
 
 This is a HOST-side tool (system Python + Playwright), separate from mcrfpy's
-embedded interpreter. It validates that the web build boots, that Python runs,
+embedded interpreter. Its first check (#704) is that the page's own /scripts/game.py
+boots: the main loop runs frames and the page prints no Python error. It validates
+that the web build boots, that Python runs,
 and that the interpreter recovers from errors -- the substrate the #388
 cross-backend screenshot-diff harness will build on.
 
@@ -36,6 +38,7 @@ import argparse
 import functools
 import math
 import http.server
+import re
 import socket
 import socketserver
 import sys
@@ -557,6 +560,48 @@ TESTS = [
 ]
 
 
+# #704: the page runs the build's /scripts/game.py at load, as a player's browser does. It
+# must run to its first frames with no error: a game.py that raised has failed the run
+# (#581), so the main loop runs no frame and its traceback went to console.error (printErr).
+# A Python error's lines: the traceback header, or an exception's last line (a SyntaxError
+# has no "Traceback" line).
+PY_ERROR_LINE = re.compile(r"^(Traceback \(most recent call last\):"
+                           r"|([A-Za-z_][\w.]*\.)?[A-Za-z_]\w*(Error|Exception)(: |$))", re.M)
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")   # the web build colours its tracebacks
+BOOT_FRAMES = 3          # frames the main loop must have completed
+BOOT_TIMEOUT_MS = 15000
+
+
+def t_default_game_boot(console_errors):
+    def t(page):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+        try:
+            page.wait_for_function(
+                "(n) => Number(Module.ccall('run_python_string_with_output', 'string', ['string'],"
+                " ['import mcrfpy; print(mcrfpy.get_metrics()[\"current_frame\"])']).trim()) >= n",
+                arg=BOOT_FRAMES, timeout=BOOT_TIMEOUT_MS, polling=100)
+            frames_ok = True
+        except PlaywrightTimeout:
+            frames_ok = False
+        frames = rp(page, "import mcrfpy; print(mcrfpy.get_metrics()['current_frame'])").strip()
+        # the live list (later tests add to it), without colour
+        boot_console = [ANSI_ESCAPE.sub("", c) for c in console_errors]
+        errors = [line for text in boot_console for line in text.splitlines()
+                  if PY_ERROR_LINE.match(line)]
+        if frames_ok and not errors:
+            return True, f"/scripts/game.py booted; main loop at frame {frames}"
+        why = []
+        if not frames_ok:
+            why.append(f"the main loop is at frame {frames} after {BOOT_TIMEOUT_MS} ms "
+                       f"(expected >= {BOOT_FRAMES})")
+        if errors:
+            why.append(f"the page printed {errors[-1].strip()!r}")
+        return False, ("the default game did not boot: " + "; ".join(why)
+                       + "\n    console errors at boot:\n      "
+                       + "\n      ".join(c[:300] for c in boot_console[-20:]))
+    return t
+
+
 def t_version(expected):
     def t(page):
         # The release pipeline (#475) checks a package reports the version it is named for.
@@ -645,7 +690,10 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
 
         print("[wasm-test] runtime ready; running tests\n")
         passed = failed = 0
-        tests = TESTS + ([("version", t_version(expect_version))] if expect_version else [])
+        # First, before any test runs Python of its own: until it ends, what the page
+        # prints is the default game's output and nothing else.
+        tests = ([("default_game_boot", t_default_game_boot(console_errors))] + TESTS
+                 + ([("version", t_version(expect_version))] if expect_version else []))
         for name, fn in tests:
             t0 = time.time()
             try:

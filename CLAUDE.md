@@ -236,7 +236,7 @@ The build expects pre-built libraries in:
 - `__lib/` - Linux shared libraries (libpython3.15.so, libsfml-*.so, libtcod.so)
 - `__lib_static/ghostty-vt/` - libghostty-vt static archive + headers (link input only; built with Zig 0.17.1 by `tools/build_libghostty.sh`, not shipped)
 - `__lib/Python/Lib/` - Python standard library source
-- `__lib/Python/lib.linux-x86_64-3.15/` - Python extension modules (.so)
+- `__lib/Python/lib.linux-<machine>-3.15/` - Python extension modules (.so; `x86_64` or `aarch64`)
 - `__lib_windows/` - Windows DLLs and libraries
 
 ### Manual CMake Build
@@ -302,7 +302,17 @@ clean `debian:13-slim` and `ubuntu:24.04` containers (podman or docker; `--no-cl
 a developer opt-out that `tools/release.sh` never passes). It installs ONLY the packages
 README.md documents (`ENGINE_PACKAGES` + `STDLIB_PACKAGES` in that file), requires `ldd` to
 find every dependency of the binary and of every ELF under `lib/` (extension modules
-included), and only then installs Xvfb and runs the probe, directly, with no `run.sh`.
+included), and only then installs Xvfb and runs the package, directly, with no `run.sh`.
+
+**Default game boot (#704).** On every platform the gate first starts the unpacked package
+with no script argument, windowed, so it runs `scripts/game.py` as a player's launch does:
+desktop (host, the clean containers, Wine) as `--screenshot`, which must exit 0, write the
+image and print no traceback or `mcrogueface:` error (#581 makes a raising game.py exit 1);
+web as `run_wasm_tests.py`'s first check, `default_game_boot` (the main loop must reach
+frame 3 and the page print no Python error). Only then does it run the probe. It does not
+depend on what game.py contains; `tests/packaging/issue_704_default_game_boot_test.py`
+mutation-checks it on a real Linux package (raising, missing asset, syntax error, early
+exit, no game.py all fail; a trivial scene passes).
 `tests/packaging/issue_525_linux_closure_packaged_test.py` checks, without containers, that the
 FLAC is shipped, that everything needing a sibling library carries an `$ORIGIN` RUNPATH (none
 absolute), and that README.md lists every package the gate installs. `_tkinter` is not
@@ -528,11 +538,13 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 - **Python Integration**: `McRFPy_API.h/cpp` exposes engine functionality to Python
 - **UI Components**: `UIFrame`, `UICaption`, `UISprite`, `UIGrid` for rendering
 
-### Game Logic (Python)
-- **Main Script**: `src/scripts/game.py` contains game initialization and scene setup
-- **Entity System**: `src/scripts/cos_entities.py` implements game entities (Player, Enemy, Boulder, etc.)
-- **Level Generation**: `src/scripts/cos_level.py` uses BSP for procedural dungeon generation
-- **Tile System**: `src/scripts/cos_tiles.py` implements Wave Function Collapse for tile placement
+### Default Script (Python)
+- **`src/scripts/game.py`** is the engine's default script: a short welcome scene that uses
+  only git-tracked assets (`assets/McRogueFaceMono-Regular.ttf`, `assets/kenney_tinydungeon.png`).
+  Desktop and web (`/scripts/game.py`, re-run by `reset_python_environment()` and the
+  `tests/wasm/run_wasm_tests.py` harness) both boot it, so it must never load an untracked file.
+- Games live outside the engine tree as `mcrf_project` projects. Crypt of Sokoban, the old
+  default game, is its own repository since #703 (built with `mcrogueface -m mcrf_project dist`).
 
 ### Key Python API (`mcrfpy` module)
 The C++ engine exposes these primary functions to Python:
@@ -551,11 +563,10 @@ After building, the executable expects:
 - `scripts/` directory with Python game files
 - Python 3.15 shared libraries in `./lib/`
 
-### Modifying Game Logic
-- Game scripts are in `src/scripts/`
-- Main game entry is `game.py`
-- Entity behavior in `cos_entities.py`
-- Level generation in `cos_level.py`
+### Writing Game Logic
+- Don't edit `build/scripts/`: the post-build step copies `src/scripts/` over it on every relink.
+- Run your own script, `./mcrogueface path/to/game.py` (its directory is `sys.path[0]`, #452),
+  or make an `mcrf_project` project (`mcrogueface -m mcrf_project init`).
 
 ### Adding New Features
 1. C++ API additions go in `src/McRFPy_API.cpp`
@@ -699,22 +710,12 @@ echo -e "run\nbt 5\nquit\ny" | gdb ./mcrogueface 2>&1
 
 ### Testing Different Python Scripts
 ```bash
-# The game automatically runs build/scripts/game.py on startup
-# To test different behavior:
-
-# Option 1: Replace game.py temporarily
+# With no script, the engine runs scripts/game.py (build/scripts/ is a copy of src/scripts/,
+# overwritten on every relink: never edit it). Run another script instead:
 cd build
-cp scripts/my_test_script.py scripts/game.py
-./mcrogueface
-
-# Option 2: Backup original and test
-mv scripts/game.py scripts/game.py.bak
-cp my_test.py scripts/game.py
-./mcrogueface
-mv scripts/game.py.bak scripts/game.py
-
-# Option 3: For quick tests, create minimal game.py
-echo 'import mcrfpy; print("Test"); scene = mcrfpy.Scene("test"); scene.activate()' > scripts/game.py
+./mcrogueface ../path/to/my_test_script.py          # windowed; its dir is sys.path[0]
+./mcrogueface --headless --exec ../tests/unit/my_test.py
+./mcrogueface --headless -c 'import mcrfpy; print("Test")'
 ```
 
 ### Understanding Key Macros and Patterns
@@ -955,7 +956,7 @@ build/
 - The project uses SFML for graphics/audio (or SDL2 when building for wasm) and libtcod for roguelike utilities
 - Python scripts are loaded at runtime from the `scripts/` directory
 - Asset loading expects specific paths relative to the executable
-- The game was created for 7DRL 2023
+- Crypt of Sokoban (7DRL 2024), the engine's default game until 0.6.0, is its own game repository now (#703)
 - Iterator implementations require careful handling of C++/Python boundaries
 
 ## Testing Guidelines
@@ -1025,6 +1026,10 @@ timer = mcrfpy.Timer("test", run_test, 100)
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing
+- **Script directory on `sys.path` (#452, #709)**: a main script's directory replaces `E/scripts`
+  at `sys.path[0]`; each `--exec` script's directory is inserted in front before it runs (earlier
+  ones and `E/scripts` stay), so a test imports its sibling helpers with no `sys.path` edits. One
+  choke point: `McRFPy_API::setScriptDir()`. `-c`/`-m` add nothing. Order: `docs/sys-path-order.md`.
 - **Check examples first**: Read `tests/demo/screens/*.py` for correct API usage
 
 ### API Quick Reference (from tests)

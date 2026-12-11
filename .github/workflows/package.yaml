@@ -87,8 +87,9 @@ jobs:
         run: make package-linux
 
       - name: Smoke-test the package
-        # The SFML build needs an X display to create a Grid, even with --headless.
-        # smoke_package.py also runs the package in clean debian:13 and
+        # It boots the package's default game windowed (#704), and the SFML build
+        # needs an X display to create a Grid even with --headless. smoke_package.py
+        # also runs the package in clean debian:13 and
         # ubuntu:24.04 containers (#525), which needs podman or docker on the runner.
         run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/McRogueFace-*-Linux.tar.gz
 
@@ -309,8 +310,8 @@ jobs:
 
       - name: Smoke-test the package (Wine)
         # As tools/release.sh runs it: smoke_package.py starts the unpacked
-        # mcrogueface.exe under wine and checks the version and the stdlib. Wine needs
-        # an X display to create a window, even with --headless (release.sh has one).
+        # mcrogueface.exe under wine, boots its default game windowed (#704), and checks
+        # the version and the stdlib. Wine needs an X display (release.sh has one).
         run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/McRogueFace-*-Windows.zip
 
       - name: Upload package

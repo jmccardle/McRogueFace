@@ -111,3 +111,6 @@ docs/PROCEDURAL_GENERATION_SPEC.md
 # API tokens dropped into the checkout (keep them in ~/.config/mcrogueface-ci/ instead)
 .*-token
 *.token
+
+# Dev-machine tools, not part of the engine (#712)
+/forgejo-mcp*

@@ -67,7 +67,7 @@ sphere_model = mcrfpy.Model3D.sphere(0.5, 12, 8)
 
 # Try to load glTF models
 loaded_models = {}
-models_dir = "../assets/models"
+models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "assets", "models")
 if os.path.exists(models_dir):
     for filename in ["Duck.glb", "Box.glb", "Lantern.glb", "WaterBottle.glb"]:
         path = os.path.join(models_dir, filename)

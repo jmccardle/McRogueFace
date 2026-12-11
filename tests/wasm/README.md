@@ -9,6 +9,11 @@ either HTML shell, so the same suite covers the playground (`build-playground`)
 and the shipped game build (`build-wasm-game`, which the release WASM zip
 contains). `make test-wasm` runs both.
 
+The first check, `default_game_boot` (#704), requires the build's own
+`/scripts/game.py` to boot as the page loads it: the main loop reaches frame 3 and
+the page prints no Python error (a game.py that raised runs no frame, #581). A
+failing boot usually fails the later pixel tests too (no GL context); read it first.
+
 This validates that the web build boots, that Python runs, that UI objects
 construct, and that the interpreter reports **and recovers from** errors — the
 substrate the #388 cross-backend screenshot-diff harness builds on.

@@ -577,8 +577,7 @@ test-wasm-diff:
 	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py $(SNIPPETS)
 
 # WASM_GAME_SCRIPTS=dir preloads that directory as /scripts instead of src/scripts (first
-# configure only). CI sets it: the full game needs the untracked asset pack (assets/ is
-# gitignored but for two files), so on a fresh clone game.py dies at its first texture.
+# configure only). The default, src/scripts, is the engine's welcome scene (#703).
 wasm-game:
 	@if ! command -v emcmake >/dev/null 2>&1; then \
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \

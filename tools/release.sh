@@ -10,7 +10,8 @@
 #   2. bump    header -> VERSION, build
 #   3. test    full suite (run_tests.py -j TEST_JOBS, default nproc-2) + check-snippets
 #   4. docs    docs + manifest, stamp snippets (verified=VERSION), snippet shots
-#   5. package Linux, Windows, WASM -- each unpacked and run (tools/smoke_package.py)
+#   5. package Linux, Windows, WASM -- each unpacked, its default game booted, then probed
+#              (tools/smoke_package.py, #704)
 #   6. commit  "Release VERSION": header, manifest, snippet stamps
 #   7. tag     VERSION
 #   8. site    reference + library pinned to the tag (left uncommitted for review)

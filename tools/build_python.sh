@@ -9,6 +9,10 @@
 #   tools/build_python.sh --tsan             # free-threaded pydebug + ThreadSanitizer
 #                                            #   (3.Xtd) -> __lib_tsan/        (make tsan)
 #   tools/build_python.sh --clean ...        # wipe the out-of-tree build dir first
+#   tools/build_python.sh --check-modules DIR
+#                                            # only check that DIR (a pybuilddir, or a
+#                                            #   staged lib.linux-<machine>-3.X) holds every
+#                                            #   module in cpython_required_modules.tsv
 #
 # Environment:
 #   MCRF_SYSROOT   Optional prefix holding extra -dev headers/libs (e.g. extracted
@@ -18,12 +22,13 @@
 # Output layout (what CMakeLists.txt and McRFPy_API.cpp expect):
 #   <out>/libpython3.X[t].so{,.1.0}
 #   <out>/Python/Lib/                         pure-Python stdlib
-#   <out>/Python/lib.linux-x86_64-3.X/        extension modules + _sysconfigdata
+#   <out>/Python/lib.linux-<machine>-3.X/     extension modules + _sysconfigdata
+#                                             (<machine>: uname -m, as CPython names it)
 #
 # The variant builds stage to their own dir and are overlaid on top of __lib/
 # by CMake (MCRF_FREE_THREADED_PYTHON / MCRF_DEBUG_PYTHON). Extension module
 # filenames carry the ABI tag (cpython-315, -315t, -315d, -315td), so they can
-# share one lib.linux-x86_64-3.X dir with the default build's modules.
+# share one lib.linux-<machine>-3.X dir with the default build's modules.
 #
 # Note (3.15+): configure no longer falls back to the bundled libmpdec, and
 # without it `decimal` silently degrades to _pydecimal. We pass
@@ -37,23 +42,67 @@ CPYTHON_DIR="$PROJECT_ROOT/modules/cpython"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 
 VARIANT=default
+VARIANT_FLAG=""
 CLEAN=0
-for arg in "$@"; do
-    case "$arg" in
-        --free-threaded) VARIANT=ft ;;
-        --debug) VARIANT=debug ;;
-        --tsan) VARIANT=tsan ;;
+CHECK_DIR=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --free-threaded) VARIANT=ft; VARIANT_FLAG=" --free-threaded" ;;
+        --debug) VARIANT=debug; VARIANT_FLAG=" --debug" ;;
+        --tsan) VARIANT=tsan; VARIANT_FLAG=" --tsan" ;;
         --clean) CLEAN=1 ;;
+        --check-modules)
+            [ $# -ge 2 ] || { echo "ERROR: --check-modules needs a directory" >&2; exit 1; }
+            CHECK_DIR="$2"; shift ;;
         --help|-h)
-            sed -n '2,29p' "$0"
+            sed -n '2,33p' "$0"
             exit 0
             ;;
         *)
-            echo "Unknown argument: $arg"
+            echo "Unknown argument: $1"
             exit 1
             ;;
     esac
+    shift
 done
+
+# Fail early: CPython builds without any optional module whose -dev package is missing
+# and only prints a notice. Everything the package promises must exist (#707).
+# check_required_modules EXT_DIR [MAKE_LOG]: exit 1 naming each missing module.
+check_required_modules() {
+    local ext_dir="$1" make_log="${2:-}"
+    local required_tsv="$SCRIPT_DIR/cpython_required_modules.tsv"
+    [ -f "$required_tsv" ] || { echo "ERROR: $required_tsv not found" >&2; exit 1; }
+    [ -d "$ext_dir" ] || { echo "ERROR: $ext_dir is not a directory" >&2; exit 1; }
+    local mod devpkg _runtime missing_report="" missing_pkgs=""
+    while IFS=$'\t' read -r mod devpkg _runtime; do
+        case "$mod" in ''|'#'*) continue ;; esac
+        if ! compgen -G "$ext_dir/$mod.cpython-*.so" > /dev/null; then
+            missing_report+="  $mod  (needs $devpkg)"$'\n'
+            case " $missing_pkgs " in *" $devpkg "*) ;; *) missing_pkgs+="$devpkg " ;; esac
+        fi
+    done < "$required_tsv"
+    if [ -n "$missing_report" ]; then
+        {
+            echo "ERROR: CPython was built without extension modules McRogueFace requires:"
+            printf '%s' "$missing_report"
+            echo "Install the -dev packages:"
+            echo "  sudo apt install $missing_pkgs"
+            echo "then rebuild CPython from scratch:"
+            echo "  tools/build_python.sh --clean$VARIANT_FLAG"
+            echo "The no-root path (tools/fetch_dev_headers.sh + MCRF_SYSROOT) currently supports"
+            echo "only some of these modules; see the open issue about it in the tracker."
+            if [ -n "$make_log" ]; then echo "CPython's own report is in $make_log"; fi
+        } >&2
+        exit 1
+    fi
+}
+
+if [ -n "$CHECK_DIR" ]; then
+    check_required_modules "$CHECK_DIR"
+    echo "All required CPython extension modules present in $CHECK_DIR"
+    exit 0
+fi
 
 if [ ! -f "$CPYTHON_DIR/configure" ]; then
     echo "ERROR: $CPYTHON_DIR/configure not found - initialize the cpython submodule"
@@ -95,7 +144,9 @@ mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 if [ -n "${MCRF_SYSROOT:-}" ]; then
-    SYSLIB="$MCRF_SYSROOT/usr/lib/x86_64-linux-gnu"
+    MULTIARCH="$(gcc -print-multiarch)"
+    [ -n "$MULTIARCH" ] || { echo "ERROR: gcc -print-multiarch is empty; MCRF_SYSROOT needs a Debian-style multiarch gcc" >&2; exit 1; }
+    SYSLIB="$MCRF_SYSROOT/usr/lib/$MULTIARCH"
     export LIBZSTD_CFLAGS="-I$MCRF_SYSROOT/usr/include"
     export LIBZSTD_LIBS="-L$SYSLIB -lzstd"
     export LIBUUID_CFLAGS="-I$MCRF_SYSROOT/usr/include/uuid"
@@ -119,16 +170,23 @@ rm -f Modules/getbuildinfo.o
 GIT_WORK_TREE="$CPYTHON_DIR" make -j"$JOBS" > make.log 2>&1 || { tail -40 make.log; exit 1; }
 grep -A4 "necessary bits" make.log || true
 
+check_required_modules "$BUILD_DIR/$(cat pybuilddir.txt)" "$BUILD_DIR/make.log"
+
 # --- Stage ---
 LIBNAME="libpython${PY_VER}${ABI_T}.so.1.0"
-PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
-DEST_EXT="$OUT_DIR/Python/lib.linux-x86_64-${PY_VER}"
+# CPython's own name for it (lib.linux-<machine>-3.X, every variant), not written down here.
+EXT_DIRNAME="$(basename "$(cat pybuilddir.txt)")"
+case "$EXT_DIRNAME" in
+    lib.linux-*-"$PY_VER") ;;
+    *) echo "ERROR: unexpected pybuilddir '$EXT_DIRNAME' (expected lib.linux-<machine>-$PY_VER)" >&2; exit 1 ;;
+esac
+DEST_EXT="$OUT_DIR/Python/$EXT_DIRNAME"
 
 mkdir -p "$OUT_DIR" "$DEST_EXT"
 # One interpreter per staging dir: the stdlib below is replaced wholesale, so
 # a libpython / extension dir left over from a previous pin would be loadable
 # against the wrong stdlib (and package.sh would pick it up by name).
-for stale in "$OUT_DIR"/libpython3.*"${ABI_T}".so* "$OUT_DIR"/Python/lib.linux-x86_64-3.*; do
+for stale in "$OUT_DIR"/libpython3.*"${ABI_T}".so* "$OUT_DIR"/Python/lib.linux-*-3.*; do
     case "$stale" in
         "$OUT_DIR/libpython${PY_VER}${ABI_T}.so"*|"$DEST_EXT") ;;
         *) [ -e "$stale" ] && { echo "Removing stale $(basename "$stale")"; rm -rf "$stale"; } ;;
