@@ -127,33 +127,60 @@ with tempfile.TemporaryDirectory() as tmp:
     check(any("cannot be listed" in p for p in ln.asset_problems(web, "web", doc)),
           "a loader with no manifest is a failure, not a vacuous pass")
 
-    # package-engine itself refuses a build whose assets/ is not the list (a stand-in build:
-    # check_engine_assets reads only .dir and .source_root).
-    class Build:
-        dir = Path(tmp) / "tree" / "build"
-        source_root = Path(tmp) / "tree"
-    (Build.source_root / "cmake").mkdir(parents=True)
-    shutil.copy(ROOT / runtime.ENGINE_ASSETS_LIST, Build.source_root / runtime.ENGINE_ASSETS_LIST)
-    for name in runtime.engine_assets(ROOT):
-        (Build.dir / "assets" / name).parent.mkdir(parents=True, exist_ok=True)
-        (Build.dir / "assets" / name).write_bytes(b"x")
-    try:
-        runtime.check_engine_assets(Build)
-        check(True, "a build holding exactly the list is accepted")
-    except ProjectError as exc:
-        check(False, "a build holding exactly the list is accepted: %s" % exc)
-    for label, change, needle in [
-        ("a stray file", lambda: (Build.dir / "assets" / "kenney_ice.png").write_bytes(b"x"),
-         "not in cmake/engine_assets.txt: assets/kenney_ice.png"),
-        ("a missing file", lambda: (Build.dir / "assets" / "sfx" / "splat1.ogg").unlink(),
-         "not built: assets/sfx/splat1.ogg"),
-    ]:
-        change()
+    # package-engine itself refuses a build whose assets/ is not the list. Stand-in builds:
+    # check_engine_assets reads only .dir and .source_root. The build writes the list it
+    # copied beside the binary (engine_assets.txt), so the comparison runs with or without a
+    # source tree around the build directory, and a directory without it is refused.
+    check((ENGINE.parent / runtime.BUILD_ASSETS_MANIFEST).is_file()
+          and runtime.parse_asset_list(ENGINE.parent / runtime.BUILD_ASSETS_MANIFEST)
+          == runtime.engine_assets(ROOT),
+          "the real build wrote %s, equal to the source list" % runtime.BUILD_ASSETS_MANIFEST)
+
+    def refused(build):
         try:
-            runtime.check_engine_assets(Build)
-            check(False, "%s in the build's assets/ is refused" % label)
+            runtime.check_engine_assets(build)
+            return None
         except ProjectError as exc:
-            check(needle in str(exc), "%s in the build's assets/ is refused, naming it" % label)
+            return str(exc)
+
+    def stand_in(name, with_source):
+        class Build:
+            source_root = (Path(tmp) / name) if with_source else None
+            dir = Path(tmp) / name / ("build" if with_source else "elsewhere/deep/build")
+        if with_source:
+            (Build.source_root / "cmake").mkdir(parents=True)
+            shutil.copy(ROOT / runtime.ENGINE_ASSETS_LIST, Build.source_root / runtime.ENGINE_ASSETS_LIST)
+        for asset in runtime.engine_assets(ROOT):
+            (Build.dir / "assets" / asset).parent.mkdir(parents=True, exist_ok=True)
+            (Build.dir / "assets" / asset).write_bytes(b"x")
+        shutil.copy(ENGINE.parent / runtime.BUILD_ASSETS_MANIFEST, Build.dir / runtime.BUILD_ASSETS_MANIFEST)
+        return Build
+
+    for with_source in (True, False):
+        kind = "in a source tree" if with_source else "with no source tree around it"
+        Build = stand_in("tree" if with_source else "lone", with_source)
+        check(refused(Build) is None, "a build %s holding exactly the list is accepted" % kind)
+        (Build.dir / "assets" / "kenney_ice.png").write_bytes(b"x")
+        msg = refused(Build)
+        check(msg is not None and "not in cmake/engine_assets.txt: assets/kenney_ice.png" in msg,
+              "a build %s: a stray file is refused, naming it" % kind)
+        (Build.dir / "assets" / "kenney_ice.png").unlink()
+        (Build.dir / "assets" / "sfx" / "splat1.ogg").unlink()
+        msg = refused(Build)
+        check(msg is not None and "not built: assets/sfx/splat1.ogg" in msg,
+              "a build %s: a missing file is refused, naming it" % kind)
+        (Build.dir / "assets" / "sfx" / "splat1.ogg").write_bytes(b"x")
+        (Build.dir / runtime.BUILD_ASSETS_MANIFEST).unlink()
+        msg = refused(Build)
+        check(msg is not None and runtime.BUILD_ASSETS_MANIFEST in msg and "rebuild" in msg,
+              "a build %s without %s is refused, not passed unchecked" % (kind, runtime.BUILD_ASSETS_MANIFEST))
+    # a build older than an edit to the source list
+    Build = stand_in("stale", True)
+    with open(Build.source_root / runtime.ENGINE_ASSETS_LIST, "a") as f:
+        f.write("models/new.glb\n")
+    msg = refused(Build)
+    check(msg is not None and "different list" in msg and "models/new.glb" in msg,
+          "a build made before the source list changed is refused")
 
 print("5. versions follow the engine")
 version = ln.summary_entries(doc).get("cpython", "")
