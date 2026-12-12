@@ -27,8 +27,9 @@ def capture_sprites(timer, runtime):
 # Create scene
 sprites = mcrfpy.Scene("sprites")
 
-# Load texture
-texture = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
+# The engine's default texture (Kenney's Tiny Dungeon: 12 x 11 sprites of 16px, 0..131)
+texture = mcrfpy.default_texture
+check("every sprite index used below exists in the default texture", texture.sprite_count == 132)
 
 # Title (Caption.font is read-only: pass it to the constructor)
 title = mcrfpy.Caption(pos=(400, 30), font=mcrfpy.default_font, text="Sprite Examples")
@@ -44,17 +45,17 @@ frame.outline = 2
 player_label = mcrfpy.Caption(pos=(100, 120), font=mcrfpy.default_font, text="Player")
 player_label.fill_color = mcrfpy.Color(255, 255, 255)
 
-player = mcrfpy.Sprite(pos=(120, 150), texture=texture, sprite_index=84)  # Player sprite
+player = mcrfpy.Sprite(pos=(120, 150), texture=texture, sprite_index=84)  # Wizard
 player.scale = 3.0
 
 # Enemy sprites
 enemy_label = mcrfpy.Caption(pos=(250, 120), font=mcrfpy.default_font, text="Enemies")
 enemy_label.fill_color = mcrfpy.Color(255, 255, 255)
 
-rat = mcrfpy.Sprite(pos=(250, 150), texture=texture, sprite_index=123)  # Rat
+rat = mcrfpy.Sprite(pos=(250, 150), texture=texture, sprite_index=120)  # Bat
 rat.scale = 3.0
 
-big_rat = mcrfpy.Sprite(pos=(320, 150), texture=texture, sprite_index=130)  # Big rat
+big_rat = mcrfpy.Sprite(pos=(320, 150), texture=texture, sprite_index=122)  # Spider
 big_rat.scale = 3.0
 
 cyclops = mcrfpy.Sprite(pos=(390, 150), texture=texture, sprite_index=109)  # Cyclops
@@ -65,7 +66,7 @@ items_label = mcrfpy.Caption(pos=(100, 250), font=mcrfpy.default_font, text="Ite
 items_label.fill_color = mcrfpy.Color(255, 255, 255)
 
 # Boulder
-boulder = mcrfpy.Sprite(pos=(100, 280), texture=texture, sprite_index=66)  # Boulder
+boulder = mcrfpy.Sprite(pos=(100, 280), texture=texture, sprite_index=82)  # Barrel
 boulder.scale = 3.0
 
 # Chest
@@ -73,29 +74,29 @@ chest = mcrfpy.Sprite(pos=(170, 280), texture=texture, sprite_index=89)  # Close
 chest.scale = 3.0
 
 # Key
-key = mcrfpy.Sprite(pos=(240, 280), texture=texture, sprite_index=384)  # Key
+key = mcrfpy.Sprite(pos=(240, 280), texture=texture, sprite_index=103)  # Dagger
 key.scale = 3.0
 
 # Button
-button = mcrfpy.Sprite(pos=(310, 280), texture=texture, sprite_index=250)  # Button
+button = mcrfpy.Sprite(pos=(310, 280), texture=texture, sprite_index=102)  # Shield
 button.scale = 3.0
 
 # UI elements row
-ui_label = mcrfpy.Caption(pos=(100, 380), font=mcrfpy.default_font, text="UI Elements")
+ui_label = mcrfpy.Caption(pos=(100, 380), font=mcrfpy.default_font, text="Potions")
 ui_label.fill_color = mcrfpy.Color(255, 255, 255)
 
-# Hearts
-heart_full = mcrfpy.Sprite(pos=(100, 410), texture=texture, sprite_index=210)  # Full heart
+# Potions
+heart_full = mcrfpy.Sprite(pos=(100, 410), texture=texture, sprite_index=115)  # Red potion
 heart_full.scale = 3.0
 
-heart_half = mcrfpy.Sprite(pos=(170, 410), texture=texture, sprite_index=209)  # Half heart
+heart_half = mcrfpy.Sprite(pos=(170, 410), texture=texture, sprite_index=114)  # Green potion
 heart_half.scale = 3.0
 
-heart_empty = mcrfpy.Sprite(pos=(240, 410), texture=texture, sprite_index=208)  # Empty heart
+heart_empty = mcrfpy.Sprite(pos=(240, 410), texture=texture, sprite_index=116)  # Blue potion
 heart_empty.scale = 3.0
 
 # Armor
-armor = mcrfpy.Sprite(pos=(340, 410), texture=texture, sprite_index=211)  # Armor
+armor = mcrfpy.Sprite(pos=(340, 410), texture=texture, sprite_index=96)  # Knight
 armor.scale = 3.0
 
 # Scale demonstration

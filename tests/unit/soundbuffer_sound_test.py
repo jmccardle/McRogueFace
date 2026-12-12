@@ -33,16 +33,16 @@ print(f"PASS: Sound from SoundBuffer has duration {sound.duration:.3f}s")
 assert sound.source == "<SoundBuffer>"
 print("PASS: Sound.source is '<SoundBuffer>' for buffer-created sounds")
 
-# Test 7: Backward compatibility - Sound still accepts string
-# File may not exist, so we test that a string is accepted (not TypeError)
-# and that RuntimeError is raised for missing files
-sound2 = None
+# Test 7: Sound(str) loads a file (the engine's tracked OGG), and a missing one raises
+sound2 = mcrfpy.Sound("assets/sfx/splat1.ogg")
+assert sound2.source == "assets/sfx/splat1.ogg", sound2.source
+assert 0.05 < sound2.duration < 5.0, sound2.duration
+print(f"PASS: Sound(str) loads assets/sfx/splat1.ogg ({sound2.duration:.3f}s)")
 try:
-    sound2 = mcrfpy.Sound("test.ogg")
-    print("PASS: Sound(str) backward compatible (file loaded)")
+    mcrfpy.Sound("no_such_file.ogg")
+    assert False, "Sound() of a missing file should raise RuntimeError"
 except RuntimeError:
-    # File doesn't exist - that's fine, the important thing is it accepted a string
-    print("PASS: Sound(str) backward compatible (raises RuntimeError for missing file)")
+    print("PASS: Sound(str) raises RuntimeError for a missing file")
 
 # Test 8: Sound from SoundBuffer - standard playback controls
 sound.volume = 75.0
@@ -75,11 +75,8 @@ except TypeError:
 print("PASS: Sound(int) raises TypeError")
 
 # Test 12: Sound.buffer is None for file-loaded sounds
-if sound2 is not None:
-    assert sound2.buffer is None
-    print("PASS: Sound.buffer is None for file-loaded sounds")
-else:
-    print("PASS: Sound.buffer test skipped (file not available)")
+assert sound2.buffer is None
+print("PASS: Sound.buffer is None for file-loaded sounds")
 
 print("\nAll soundbuffer_sound tests passed!")
 sys.exit(0)

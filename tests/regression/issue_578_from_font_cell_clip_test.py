@@ -118,15 +118,15 @@ for px in range(12, 21):
     test(f"{px} px: cell is ascent + descent tall", t.sprite_height == int(-(-asc // 1)) + int(-(-desc // 1)),
          f"{t.sprite_height} vs {asc}+{desc}")
 
-LIBERATION = "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
-if os.path.exists(LIBERATION):  # a system font: checked when present (#578 asks for it "if present")
-    print("=== Liberation Mono 12-20 px, ASCII: nothing clipped ===")
-    lib = mcrfpy.Font(LIBERATION)
+# A second face with other outlines and metrics. This used to be the host's Liberation Mono,
+# checked only where installed; a tracked font cannot be missing (#717). Bold, not Oblique:
+# a slanted face's A, W and X do overhang the advance at some sizes, and `clipped` says so.
+for face in ("DejaVuSansMono-Bold",):
+    print(f"=== {face} 12-20 px, ASCII: nothing clipped ===")
+    other = mcrfpy.Font(f"../tests/assets/fonts/{face}.ttf")
     for px in range(12, 21):
-        t = mcrfpy.Texture.from_font(lib, px, codepoints=ASCII)
-        test(f"Liberation {px} px: clipped is empty", t.clipped == [], f"clipped {show(t.clipped)!r}")
-else:
-    print(f"  (Liberation Mono not installed at {LIBERATION}; its check is not run)")
+        t = mcrfpy.Texture.from_font(other, px, codepoints=ASCII)
+        test(f"{face} {px} px: clipped is empty", t.clipped == [], f"clipped {show(t.clipped)!r}")
 
 # --- the pixels: each glyph in the default cell has all the ink it has in a roomy cell -----
 print("=== glyphs keep their ink ===")
