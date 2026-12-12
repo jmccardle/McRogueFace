@@ -415,6 +415,43 @@ class Runtime:
 
 # --- content and archives -------------------------------------------------------------
 
+# The engine's own assets (#717): one list in the source tree, read by the build
+# (cmake/EngineAssets.cmake) and here. Paths are relative to assets/.
+ENGINE_ASSETS_LIST = "cmake/engine_assets.txt"
+
+
+def engine_assets(source_root):
+    """The asset paths cmake/engine_assets.txt lists, in its order."""
+    path = Path(source_root) / ENGINE_ASSETS_LIST
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ProjectError("cannot read the engine asset list %s: %s" % (path, exc))
+    listed = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    if not listed:
+        raise ProjectError("%s lists no assets" % path)
+    return listed
+
+
+def check_engine_assets(engine):
+    """An engine build's assets/ must hold exactly the listed files before it is packaged:
+    the build replaces the directory on every build, so a difference means the build is
+    older than the list (or was edited by hand). A release package has no source tree and
+    its assets/ already is the list: nothing to compare."""
+    root = engine.source_root
+    if root is None:
+        return
+    listed = set(engine_assets(root))
+    have = {p.relative_to(engine.dir / "assets").as_posix()
+            for p in (engine.dir / "assets").rglob("*") if p.is_file()}
+    problems = (["not built: assets/%s" % n for n in sorted(listed - have)]
+                + ["not in %s: assets/%s" % (ENGINE_ASSETS_LIST, n) for n in sorted(have - listed)])
+    if problems:
+        raise ProjectError("%s/assets is not the engine's asset list (%s); rebuild the engine "
+                           "(make) and package again:\n  %s"
+                           % (engine.dir, root / ENGINE_ASSETS_LIST, "\n  ".join(problems)))
+
+
 def copy_content(dest, assets, scripts):
     """Copy a game's assets/ and scripts/ into a staged package."""
     dest = Path(dest)

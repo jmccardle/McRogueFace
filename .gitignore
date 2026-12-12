@@ -50,9 +50,8 @@ _oldscripts/
 
 # Audit tooling virtualenv (tools/audit_pymethoddef.py)
 .venv-audit/
-# Root-anchored: unanchored `assets/` and `scripts/` also swallowed the test
-# fixtures in tests/assets/ and new engine scripts in src/scripts/.
-/assets/
+# assets/ is NOT ignored (#717): the engine's assets are tracked and listed in
+# cmake/engine_assets.txt, and a stray file there should show in `git status`.
 cellular_automata_fire/
 # deps/ holds links created by `make deps`; deps/platform/ is real source
 /deps/*
@@ -60,6 +59,7 @@ cellular_automata_fire/
 fetch_issues_txt.py
 forest_fire_CA.py
 mcrogueface.github.io
+# Root-anchored: an unanchored `scripts/` also swallowed new engine scripts in src/scripts/.
 /scripts/
 tcod_reference
 .archive
