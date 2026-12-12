@@ -62,19 +62,44 @@ mcrfpy.window.screenshot()        # a draw: the other place the null Scene was r
 if keys != [mcrfpy.Key.SPACE, mcrfpy.Key.SPACE]:
     fail("the current scene did not get the key events: %r" % keys)
 
-# Unregistering the outgoing scene ends it too; a registered scene is current afterwards.
+# Unregistering the outgoing scene ends it too: the transition's TARGET becomes current
+# (not the first scene in name order) and gets on_enter.
+entered = []
+class Target(mcrfpy.Scene):
+    def on_enter(self):
+        entered.append(self.name)
+target = Target("zz_target")                   # sorts after every other scene's name
+target.children.append(mcrfpy.Frame(pos=(10, 10), size=(50, 50)))
+a.activate()
+run(0.1)
+target.activate(mcrfpy.Transition.SLIDE_LEFT, 1.0)
+run(0.3)
+entered.clear()
+a.unregister()
+run(1.5)
+if mcrfpy.current_scene is not target:
+    fail("after the outgoing scene was unregistered the current scene is %r, expected the "
+         "transition's target zz_target" % mcrfpy.current_scene)
+if entered != ["zz_target"]:
+    fail("the target's on_enter ran for %r, expected once for zz_target" % entered)
+automation.keyDown("space")
+automation.keyUp("space")
+mcrfpy.window.screenshot()
+
+# Again, from a scene that is not first in name order: the target, not "a" or "c".
 d = scene("d")
 d.activate(mcrfpy.Transition.SLIDE_LEFT, 1.0)
 run(0.3)
 c.unregister()
 run(1.5)
 current = mcrfpy.current_scene
-if current is None or not current.registered:
-    fail("after the outgoing scene was unregistered the current scene is %r" % current)
+if current is not d:
+    fail("after the outgoing scene was unregistered the current scene is %r, expected d" % current)
 automation.keyDown("space")
 automation.keyUp("space")
 
 # A same-named Scene replaces (unregisters) the target of a transition.
+a = scene("a")
 a.activate()
 d.activate(mcrfpy.Transition.FADE, 1.0)
 run(0.3)

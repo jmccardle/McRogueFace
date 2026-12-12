@@ -483,22 +483,36 @@ void GameEngine::unregisterScene(const std::string& name) {
     if (it != scenes.end()) {
         // A transition to or from this scene cannot complete: its end would make an
         // unregistered name the current scene (a null Scene at the next event or draw).
+        // If the OUTGOING scene is the one going, the transition's target is where the
+        // engine was headed: it becomes current (and gets on_enter, below).
+        std::string entered;
         if (transition.type != TransitionType::None &&
             (transition.toScene == name || transition.fromScene == name)) {
+            if (transition.fromScene == name && transition.toScene != name &&
+                scenes.find(transition.toScene) != scenes.end()) {
+                entered = transition.toScene;
+            }
             transition.type = TransitionType::None;
         }
         // If this was the active scene, we need to handle that
         if (scene == name) {
-            // Find another scene to switch to, or leave empty
             scene.clear();
-            for (const auto& [sceneName, scenePtr] : scenes) {
-                if (sceneName != name) {
-                    scene = sceneName;
-                    break;
+            if (!entered.empty()) {
+                scene = entered;
+            } else {
+                // No transition target: the first other scene in name order, or none.
+                for (const auto& [sceneName, scenePtr] : scenes) {
+                    if (sceneName != name) {
+                        scene = sceneName;
+                        break;
+                    }
                 }
             }
         }
         scenes.erase(it);
+        if (!entered.empty() && scene == entered) {
+            McRFPy_API::triggerSceneChange("", entered);
+        }
     }
 }
 
