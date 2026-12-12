@@ -7,6 +7,8 @@ Runtime.stage() (what `package-engine` and `dist --platform windows` both do) an
      PYTHON-LICENSE.txt, identical to python.org's LICENSE.txt in __lib_windows/
   2. every DLL and .pyd in the staged package is covered by a shipped-libraries row
   3. with the openal32.dll row removed, the check names openal32.dll
+  4. build-windows/assets is exactly cmake/engine_assets.txt, every file in it has a
+     shipped-assets row, and a stray asset is named (#717)
 
 Needs a `make windows` build; the runner reports SKIP without one (EXTERNAL_INPUTS).
 """
@@ -18,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WIN = ROOT / "build-windows"
 sys.path.insert(0, str(ROOT / "tools"))
 import license_notices as ln  # noqa: E402
+from mcrf_project import runtime  # noqa: E402
+from mcrf_project.errors import ProjectError  # noqa: E402
 from mcrf_project.runtime import Runtime  # noqa: E402
 
 failures = []
@@ -55,6 +59,21 @@ with tempfile.TemporaryDirectory() as tmp:
     missed = ln.unlisted(without_row, libs, "windows")
     check(len(missed) == 1 and "openal32.dll" in missed[0],
           "without the openal32.dll row exactly it is reported: %s" % missed)
+
+    print("4. every shipped asset is listed and licensed (#717)")
+    engine = Runtime(WIN)
+    try:
+        runtime.check_engine_assets(engine)
+        check(True, "build-windows/assets is exactly cmake/engine_assets.txt")
+    except ProjectError as exc:
+        check(False, "build-windows/assets is exactly cmake/engine_assets.txt: %s" % exc)
+    runtime.copy_content(pkg, WIN / "assets", None)
+    problems = ln.asset_problems(pkg, "windows", doc)
+    check(not problems, "every shipped asset has a row%s" % "".join("\n    " + p for p in problems))
+    (pkg / "assets" / "Stray.png").write_bytes(b"x")
+    missed = ln.asset_problems(pkg, "windows", doc)
+    check(len(missed) == 1 and "assets/Stray.png" in missed[0],
+          "a stray asset in the package is reported: %s" % missed)
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

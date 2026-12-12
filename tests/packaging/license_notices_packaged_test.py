@@ -11,12 +11,17 @@ and nothing for Dear ImGui, the bundled libFLAC, the Windows DLLs or the web bui
      library in it (lib/, extension modules included) is covered by a shipped-libraries row
   3. the gate has teeth: with the libFLAC row removed the check names lib/libFLAC.so.*, and
      with the `flac` summary entry removed it names that entry
-  4. the summary's CPython version is the engine's, and CPython's own LICENSE (when the
-     modules/cpython submodule is checked out) is reproduced unchanged
+  4. assets (#717): the package's assets/ is exactly cmake/engine_assets.txt, every file in it
+     has a row in the shipped-assets table, and the gate has teeth: a stray file added to the
+     unpacked package is named, a removed row is named, a web loader's preload manifest is
+     read the same way, and package-engine refuses a build whose assets/ is not the list
 
 The Windows package is checked by license_notices_windows_test.py, the web zip by
 web_package_test.py; tools/smoke_package.py runs the same check on every release artifact.
+  5. the summary's CPython version is the engine's, and CPython's own LICENSE (when the
+     modules/cpython submodule is checked out) is reproduced unchanged
 """
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENGINE = ROOT / "build" / "mcrogueface"
 sys.path.insert(0, str(ROOT / "tools"))
 import license_notices as ln  # noqa: E402
+from mcrf_project.errors import ProjectError  # noqa: E402
 
 failures = []
 
@@ -80,7 +86,76 @@ with tempfile.TemporaryDirectory() as tmp:
     check(any("`flac`" in p and "libFLAC" in p for p in missed),
           "without the `flac` summary entry its row is reported: %s" % missed)
 
-print("4. versions follow the engine")
+    print("4. every shipped asset is listed and licensed")
+    from mcrf_project import runtime
+    listed = sorted("assets/" + n for n in runtime.engine_assets(ROOT))
+    assets = ln.shipped_assets(pkg, "linux")
+    check(assets == listed, "the package's assets/ is exactly cmake/engine_assets.txt: %s" % assets)
+    problems = ln.asset_problems(pkg, "linux", doc)
+    check(not problems, "every shipped asset has a row%s" % "".join("\n    " + p for p in problems))
+    check(ln.check_package(pkg, "linux") == [], "check_package passes the real package")
+    (pkg / "assets" / "models" / "Stray.glb").write_bytes(b"glTF")
+    missed = ln.check_package(pkg, "linux")
+    check(len(missed) == 1 and "assets/models/Stray.glb" in missed[0],
+          "a stray asset in the package is reported, and only it: %s" % missed)
+    (pkg / "assets" / "models" / "Stray.glb").unlink()
+    without_row = "\n".join(l for l in doc.splitlines() if "| `assets/sfx/splat1.ogg` |" not in l)
+    missed = ln.asset_problems(pkg, "linux", without_row)
+    check(len(missed) == 1 and "assets/sfx/splat1.ogg" in missed[0],
+          "without the splat1.ogg row exactly it is reported: %s" % missed)
+    without_entry = "\n".join(l for l in doc.splitlines() if not l.startswith("| `splat-sound` |"))
+    check(any("`splat-sound`" in p and "splat1.ogg" in p for p in ln.doc_problems(without_entry)),
+          "without the `splat-sound` summary entry its row is reported")
+    shutil.rmtree(pkg / "assets")
+    check(any("no assets" in p for p in ln.asset_problems(pkg, "linux", doc)),
+          "a package with no assets at all is a failure, not a vacuous pass")
+
+    # The web package's assets are inside mcrogueface.data; its loader names them.
+    web = Path(tmp) / "web"
+    web.mkdir()
+    manifest = ",".join('{filename:"/%s",start:0,end:1}' % n
+                        for n in listed + ["lib/python3.15/os.py", "scripts/game.py"])
+    (web / "mcrogueface.js").write_text("x;loadPackage({files:[%s],remote_package_size:9});y" % manifest)
+    check(ln.shipped_assets(web, "web") == listed and not ln.asset_problems(web, "web", doc),
+          "a web loader's preload manifest lists the assets, and they pass")
+    (web / "mcrogueface.js").write_text(
+        'loadPackage({"files": [{"filename": "/assets/models/Duck.glb", "start": 0, "end": 1}]})')
+    missed = ln.asset_problems(web, "web", doc)
+    check(len(missed) == 1 and "assets/models/Duck.glb" in missed[0],
+          "an unlisted preloaded asset is reported: %s" % missed)
+    (web / "mcrogueface.js").write_text("js")
+    check(any("cannot be listed" in p for p in ln.asset_problems(web, "web", doc)),
+          "a loader with no manifest is a failure, not a vacuous pass")
+
+    # package-engine itself refuses a build whose assets/ is not the list (a stand-in build:
+    # check_engine_assets reads only .dir and .source_root).
+    class Build:
+        dir = Path(tmp) / "tree" / "build"
+        source_root = Path(tmp) / "tree"
+    (Build.source_root / "cmake").mkdir(parents=True)
+    shutil.copy(ROOT / runtime.ENGINE_ASSETS_LIST, Build.source_root / runtime.ENGINE_ASSETS_LIST)
+    for name in runtime.engine_assets(ROOT):
+        (Build.dir / "assets" / name).parent.mkdir(parents=True, exist_ok=True)
+        (Build.dir / "assets" / name).write_bytes(b"x")
+    try:
+        runtime.check_engine_assets(Build)
+        check(True, "a build holding exactly the list is accepted")
+    except ProjectError as exc:
+        check(False, "a build holding exactly the list is accepted: %s" % exc)
+    for label, change, needle in [
+        ("a stray file", lambda: (Build.dir / "assets" / "kenney_ice.png").write_bytes(b"x"),
+         "not in cmake/engine_assets.txt: assets/kenney_ice.png"),
+        ("a missing file", lambda: (Build.dir / "assets" / "sfx" / "splat1.ogg").unlink(),
+         "not built: assets/sfx/splat1.ogg"),
+    ]:
+        change()
+        try:
+            runtime.check_engine_assets(Build)
+            check(False, "%s in the build's assets/ is refused" % label)
+        except ProjectError as exc:
+            check(needle in str(exc), "%s in the build's assets/ is refused, naming it" % label)
+
+print("5. versions follow the engine")
 version = ln.summary_entries(doc).get("cpython", "")
 engine_py = "%d.%d" % sys.version_info[:2]
 check(version.startswith(engine_py + "."), "the summary's CPython %s is this engine's Python %s"

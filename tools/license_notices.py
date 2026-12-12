@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Check a package's license notices against THIRD_PARTY_LICENSES.md.
 
-THIRD_PARTY_LICENSES.md has two machine-readable tables: the summary (one row per entry,
-its first column the entry's stable id in backticks) and "Shipped libraries" (package,
-file glob, entry). A package passes when:
+THIRD_PARTY_LICENSES.md has three machine-readable tables: the summary (one row per entry,
+its first column the entry's stable id in backticks), "Shipped libraries" (package,
+file glob, entry) and "Shipped assets" (file, entry). A package passes when:
 
   * it carries the notices runtime.PLATFORM_NOTICES names at its root, LICENSE.md and
     THIRD_PARTY_LICENSES.md byte-identical to this tree's (and on Windows
     PYTHON-LICENSE.txt identical to __lib_windows/LICENSE.txt, when that is here);
   * every shared library it ships (Linux: every real *.so* file under lib/; Windows: every
     *.dll and *.pyd) matches a row of the shipped-libraries table for its platform;
+  * every asset it ships (every file under assets/; in the web package, every /assets/ file
+    the preload manifest in mcrogueface.js names) has a row in the "Shipped assets" table
+    (#717), which names files exactly, with no globs;
   * every entry a row names is in the summary and has its section (<a id="entry">).
 
 Usage:  tools/license_notices.py PACKAGE_DIR {linux,windows,web}
@@ -66,6 +69,12 @@ def shipped_rows(doc):
     return [(r[0], _code(r[1]), _code(r[2])) for r in _table_rows(_section(doc, "Shipped libraries"))]
 
 
+def asset_rows(doc):
+    """[(file, entry id)] from the shipped-assets table."""
+    return [(_code(r[0]), _code(r[1])) for r in _table_rows(_section(doc, "Shipped assets"))
+            if len(r) >= 2]
+
+
 def anchors(doc):
     return set(re.findall(r'<a id="([^"]+)"></a>', doc))
 
@@ -87,7 +96,56 @@ def doc_problems(doc):
         elif entry not in entries:
             problems.append("shipped-libraries row %s `%s` names `%s`, which is not in the summary"
                             % (platform, glob, entry))
+    assets = asset_rows(doc)
+    if not assets:
+        problems.append("no shipped-assets table (## Shipped assets)")
+    for name, entry in assets:
+        if not name or not entry or not name.startswith("assets/"):
+            problems.append("malformed shipped-assets row: %s | %s" % (name, entry))
+        elif entry not in entries:
+            problems.append("shipped-assets row `%s` names `%s`, which is not in the summary"
+                            % (name, entry))
     return problems
+
+
+WEB_MANIFEST = "mcrogueface.js"
+
+
+def shipped_assets(pkg, platform):
+    """Every asset file in the unpacked package `pkg`, as paths from its root
+    ("assets/..."). Raises ValueError when they cannot be listed."""
+    pkg = Path(pkg)
+    if platform == "web":
+        # Emscripten's file packager writes the preloaded files' names into the loader:
+        # loadPackage({files:[{filename:"/assets/x",start:..,end:..}, ...]}).
+        js = pkg / WEB_MANIFEST
+        if not js.is_file():
+            raise ValueError("no %s to read the preloaded file list from" % WEB_MANIFEST)
+        names = re.findall(r"""["']?filename["']?\s*:\s*["'](/[^"']+)["']""",
+                           js.read_text(encoding="utf-8", errors="replace"))
+        if not names:
+            raise ValueError("%s names no preloaded files (no loadPackage manifest)" % WEB_MANIFEST)
+        return sorted(n.lstrip("/") for n in names if n.startswith("/assets/"))
+    return sorted(p.relative_to(pkg).as_posix() for p in (pkg / "assets").rglob("*")
+                  if p.is_file() or p.is_symlink())
+
+
+def unlisted_assets(doc, files, platform):
+    """The asset files no shipped-assets row names, each with a message."""
+    listed = {name for name, entry in asset_rows(doc)}
+    return ["%s ships %s, which has no row in THIRD_PARTY_LICENSES.md's shipped-assets table"
+            % (PLATFORM_TITLES[platform], f) for f in files if f not in listed]
+
+
+def asset_problems(pkg, platform, doc):
+    try:
+        files = shipped_assets(pkg, platform)
+    except ValueError as exc:
+        return ["the %s package's assets cannot be listed: %s" % (PLATFORM_TITLES[platform], exc)]
+    if not files:
+        return ["the %s package ships no assets at all (not even the engine font)"
+                % PLATFORM_TITLES[platform]]
+    return unlisted_assets(doc, files, platform)
 
 
 def shipped_libraries(pkg, platform):
@@ -129,7 +187,8 @@ def check_package(pkg, platform, doc=None):
     """Every problem with the unpacked package `pkg`; [] when it passes."""
     doc = DOC.read_text(encoding="utf-8") if doc is None else doc
     return (doc_problems(doc) + notice_problems(pkg, platform)
-            + unlisted(doc, shipped_libraries(pkg, platform), platform))
+            + unlisted(doc, shipped_libraries(pkg, platform), platform)
+            + asset_problems(pkg, platform, doc))
 
 
 def main(argv):

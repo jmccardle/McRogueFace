@@ -210,11 +210,11 @@ def smoke_clean_distro(name, pkg, version):
 
 def check_notices(pkg, platform, label):
     """The package carries the license notices and THIRD_PARTY_LICENSES.md covers every
-    library it ships (tools/license_notices.py)."""
+    library and every asset it ships (tools/license_notices.py)."""
     problems = license_notices.check_package(pkg, platform)
     if problems:
         fail("%s: license notices:\n  %s" % (label, "\n  ".join(problems)))
-    print("  ok: %s: license notices present and every shipped library listed" % label)
+    print("  ok: %s: license notices present, every shipped library and asset listed" % label)
 
 
 def smoke_linux_dir(pkg, label, version, clean_distro=True):
