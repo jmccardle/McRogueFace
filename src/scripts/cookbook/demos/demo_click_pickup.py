@@ -5,7 +5,7 @@ Interactive controls:
     Left click on item: Pick up item (cursor changes)
     Left click on empty cell: Place item
     Right click on the grid: Cancel pickup
-    ESC: Cancel pickup, or exit the demo
+    ESC: Cancel pickup, or exit the demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 This demonstrates:
     - Click-to-toggle pickup mode (not hold-to-drag)

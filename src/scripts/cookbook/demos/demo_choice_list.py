@@ -8,12 +8,12 @@ Interactive controls:
     Click: Select item
     A: Add a new choice
     R: Remove selected choice
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.choice_list import ChoiceList, create_menu
+from cookbook_widgets.choice_list import ChoiceList, create_menu
 
 
 class ChoiceListDemo:

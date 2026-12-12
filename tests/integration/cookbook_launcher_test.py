@@ -79,7 +79,7 @@ def blank(body):
 def engine_state():
     state = cookbook.EngineState()
     return (state.window, state.module, state.mouse, state.exit_on_exception,
-            state.excepthook, state.path, state.cwd)
+            state.excepthook, state.path, state.cwd, state.seed)
 
 
 def clean(what):
@@ -94,7 +94,8 @@ def clean(what):
                 "%s: %d animation(s) left" % (what, len(mcrfpy.animations)))
     scenes = sorted(s.name for s in mcrfpy.scenes)
     ok &= check(scenes == [cookbook.MENU_SCENE], "%s: scenes left registered: %s" % (what, scenes))
-    ok &= check(mcrfpy.get_metrics()["audio_playing"] == 0, "%s: audio is still playing" % what)
+    # (audio is checked by cookbook_audio_test.py: this suite runs with audio off, where
+    # nothing ever plays.)
     now = engine_state()
     ok &= check(sys.exit is cookbook.SYS_EXIT and mcrfpy.exit is cookbook.ENGINE_EXIT,
                 "%s: sys.exit / mcrfpy.exit are still the launcher's" % what)
@@ -253,7 +254,7 @@ BAD = {
         "KeyError: 'bad720 in on_key'"),
     "shows no scene": (
         "import mcrfpy\n"
-        "scene = mcrfpy.Scene('bad720')\n",
+        "frame = mcrfpy.Frame(pos=(0, 0), size=(50, 50))\n",
         "did not make a scene current"),
     "exits at start": (
         "import sys\n"
@@ -369,6 +370,103 @@ with tempfile.TemporaryDirectory() as tmp:
     clean("after Esc during the entry's scene transition")
     steps(200)                      # past the end of that fade: it must not come back
     clean("after the cancelled transition would have ended")
+
+# ---- leaving: the entry's scene on_exit, and what it starts -----------------------------
+ON_EXIT = (
+    "import sys\nimport mcrfpy\n"
+    "class Scene720(mcrfpy.Scene):\n"
+    "    def on_exit(self, *args):\n"
+    "        %s\n"
+    "scene = Scene720('exit720')\n"
+    "scene.children.append(mcrfpy.Frame(pos=(0, 0), size=(50, 50)))\n"
+    "mcrfpy.current_scene = scene\n")
+with tempfile.TemporaryDirectory() as tmp:
+    for action, expect in (("raise RuntimeError('exit720 in on_exit')", "RuntimeError: exit720 in on_exit"),
+                           ("sys.exit(0)", None),
+                           ("self.t = mcrfpy.Timer('exit720', lambda t, r: None, 10)", None),
+                           ("self.t = mcrfpy.Timer('exit720', lambda t, r: None, 10); mcrfpy.default_fov = 2", None),
+                           ("mcrfpy.window.on_focus = lambda *a: 1 / 0; mcrfpy.set_random_seed(7)", None)):
+        what = "an entry whose scene's on_exit does %s" % action
+        path = os.path.join(tmp, "exit720.py")
+        with open(path, "w") as f:
+            f.write(ON_EXIT % action)
+        captured = io.StringIO()
+        stderr, sys.stderr = sys.stderr, captured
+        try:
+            check(app.launch(cookbook.Entry("recipe", "Bad", "Exit720", "exit720", path=path)),
+                  what + " did not start")
+            steps(3)
+            key("escape")                   # the scene's on_exit runs inside this
+            steps(40)                       # a leaked timer / on_focus would show by now
+            mcrfpy.window.on_focus
+        finally:
+            sys.stderr = stderr
+        clean(what)
+        if expect:
+            check(expect in captured.getvalue(), "%s: stderr has %r" % (what, captured.getvalue()[-200:]))
+            check(app.last_error is not None and expect in app.last_error,
+                  "%s: reported as %r" % (what, app.last_error))
+        else:
+            check(app.last_error is None, "%s: reported as %r" % (what, app.last_error))
+        check(app.watchdog.active, "%s: the launcher's own timer stopped" % what)
+    run_entry(entries[0], "after the on_exit entries")
+
+    # An entry's transition longer than any default: the launcher waits for it.
+    path = os.path.join(tmp, "slow720.py")
+    with open(path, "w") as f:
+        f.write("import mcrfpy\n"
+                "menu = mcrfpy.current_scene\n"
+                "scene = mcrfpy.Scene('slow720')\n"
+                "scene.children.append(mcrfpy.Frame(pos=(0, 0), size=(50, 50)))\n"
+                "scene.activate(mcrfpy.Transition.FADE, 3.0)\n")
+    check(app.launch(cookbook.Entry("recipe", "Bad", "Slow720", "slow720", path=path)),
+          "the slow-transition entry did not start")
+    steps(130)                          # 2.1 s: past the grace, inside the 3 s fade
+    check(app.running is not None and app.last_error is None,
+          "a 3 s transition was reported as broken: %r" % app.last_error)
+    check("Starting Slow720" in app.info_lines[0].text or mcrfpy.current_scene is not app.menu,
+          "nothing says the entry is starting: %r" % app.info_lines[0].text)
+    steps(100)
+    check(app.running is not None and app.last_error is None and mcrfpy.current_scene is not app.menu,
+          "the 3 s transition did not end in the entry's scene: %r" % app.last_error)
+    key("escape")
+    steps(2)
+    clean("after the slow transition")
+
+    # A scene that is registered but never made current looks like a transition under way
+    # (the engine does not say): the launcher shows "Starting" and Esc cancels it.
+    path = os.path.join(tmp, "never720.py")
+    with open(path, "w") as f:
+        f.write("import mcrfpy\nscene = mcrfpy.Scene('never720')\n")
+    check(app.launch(cookbook.Entry("recipe", "Bad", "Never720", "never720", path=path)), "never720 did not start")
+    steps(130)
+    check(app.running is not None and "Starting Never720" in app.info_lines[0].text,
+          "an entry that never activates its scene: %r %r" % (app.running, app.info_lines[0].text))
+    key("escape")
+    steps(2)
+    clean("after cancelling a start that never ends")
+
+# ---- every engine setting is tracked or explicitly not --------------------------------------
+def writable(owner):
+    for name, descriptor in sorted(vars(type(owner)).items()):
+        if not name.startswith("_") and hasattr(descriptor, "__set__") \
+                and "read-only" not in (descriptor.__doc__ or ""):
+            yield name
+
+tracked = {("window", n) for n in cookbook.EngineState.WINDOW}
+tracked |= {("mcrfpy", n) for n in cookbook.EngineState.MODULE}
+tracked |= {("mouse", n) for n in cookbook.EngineState.MOUSE}
+untracked = set(cookbook.EngineState.UNTRACKED)
+for label, owner in (("window", mcrfpy.window), ("mcrfpy", mcrfpy), ("mouse", mcrfpy.mouse)):
+    for name in writable(owner):
+        check((label, name) in tracked or ("mcrfpy" if label == "mcrfpy" else label, name) in untracked,
+              "mcrfpy.%s is writable but neither tracked by EngineState nor in "
+              "EngineState.UNTRACKED with a reason: decide" % (name if label == "mcrfpy" else label + "." + name))
+for pair in tracked | untracked:
+    owner = {"window": mcrfpy.window, "mcrfpy": mcrfpy, "mouse": mcrfpy.mouse}[pair[0]]
+    check(pair[1] in set(writable(owner)), "EngineState lists %s.%s, which is not writable" % pair)
+for name in cookbook.EngineState.MUTATORS:
+    check(callable(getattr(mcrfpy, name, None)), "EngineState.MUTATORS lists mcrfpy.%s: not a function" % name)
 
 # launch() refuses a second entry while one runs.
 app.launch(entries[0])

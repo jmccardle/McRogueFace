@@ -6,12 +6,12 @@ Interactive controls:
     Shift+1-4: Increase stat bars
     F: Flash the health bar
     R: Reset all bars
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.stat_bar import StatBar, create_stat_bar_group
+from cookbook_widgets.stat_bar import StatBar, create_stat_bar_group
 
 
 class StatBarDemo:

@@ -3,7 +3,7 @@
 Auto-dismissing notification popups.
 
 Example:
-    from cookbook.lib.toast import ToastManager
+    from cookbook_widgets.toast import ToastManager
 
     # Create manager (once per scene)
     toasts = ToastManager(scene)

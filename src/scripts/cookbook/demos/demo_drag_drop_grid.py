@@ -4,7 +4,7 @@
 Interactive controls:
     Left click + drag: Move entity to new cell
     Right click, or release outside the grid: Cancel the drag
-    ESC: Cancel the drag, or exit the demo
+    ESC: Cancel the drag, or exit the demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 This demonstrates:
     - Grid entity dragging with on_click and on_cell_enter

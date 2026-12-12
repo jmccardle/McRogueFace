@@ -3,7 +3,7 @@
 Word-wrapped text display with typewriter effect.
 
 Example:
-    from cookbook.lib.text_box import TextBox
+    from cookbook_widgets.text_box import TextBox
 
     text_box = TextBox(
         pos=(100, 100),

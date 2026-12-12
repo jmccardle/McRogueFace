@@ -3,7 +3,7 @@
 Utilities for complex animation orchestration.
 
 Example:
-    from cookbook.lib.anim_utils import AnimationChain, AnimationGroup, delay
+    from cookbook_widgets.anim_utils import AnimationChain, AnimationGroup, delay
 
     # Sequential animations
     chain = AnimationChain(

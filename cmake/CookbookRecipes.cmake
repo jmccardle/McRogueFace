@@ -12,7 +12,8 @@
 #   MCRF_COOKBOOK_PRELOADS                   the same files as --preload-file options, for a
 #                                            web build that preloads src/scripts as /scripts
 #
-# A listed file that is missing, a recipe whose snippet is not `status=ok`, or a line the
+# A listed file that is missing, a recipe whose snippet is not `status=ok`, more than 15
+# categories or 15 entries in one (the menu does not scroll), or a line the
 # launcher would reject (cookbook/launcher.py parse_manifest has the same grammar) is a
 # configure error.
 
@@ -24,6 +25,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MCRF_COOKBOOK_
 file(STRINGS "${MCRF_COOKBOOK_MANIFEST}" _mcrf_cookbook_lines)
 set(MCRF_COOKBOOK_RECIPES "")
 set(_mcrf_cookbook_demos "")
+set(_mcrf_cookbook_categories "")
+foreach(_i RANGE 0 14)
+    set(_mcrf_cat_${_i} 0)
+endforeach()
 foreach(_line IN LISTS _mcrf_cookbook_lines)
     string(STRIP "${_line}" _line)
     if(_line STREQUAL "" OR _line MATCHES "^#")
@@ -31,12 +36,31 @@ foreach(_line IN LISTS _mcrf_cookbook_lines)
     endif()
     # kind | category | title | name. A `;`, `[` or `]` never gets here whole (they are CMake
     # list syntax, so file(STRINGS) splits or joins the line) and fails this match.
-    if(NOT _line MATCHES "^(recipe|demo) *\\| *[^|\\\\\"]+\\| *[^|\\\\\"]+\\| *([A-Za-z0-9_]+)$")
+    if(NOT _line MATCHES "^(recipe|demo) *\\| *([^|\\\\\"]+)\\| *[^|\\\\\"]+\\| *([A-Za-z0-9_]+)$")
         message(FATAL_ERROR "src/scripts/cookbook/manifest.txt: '${_line}' is not "
                             "`recipe|demo | category | title | name`")
     endif()
     set(_kind "${CMAKE_MATCH_1}")
-    set(_name "${CMAKE_MATCH_2}")
+    string(STRIP "${CMAKE_MATCH_2}" _category)
+    set(_name "${CMAKE_MATCH_3}")
+    # The menu does not scroll: at most 15 categories, 15 entries in each (the launcher
+    # checks the same, parse_manifest; a title that does not fit beside its file name is
+    # caught when the menu is built, which needs a font).
+    list(FIND _mcrf_cookbook_categories "${_category}" _cat_index)
+    if(_cat_index EQUAL -1)
+        list(APPEND _mcrf_cookbook_categories "${_category}")
+        list(LENGTH _mcrf_cookbook_categories _cat_count)
+        if(_cat_count GREATER 15)
+            message(FATAL_ERROR "src/scripts/cookbook/manifest.txt: more than 15 categories "
+                                "(the menu does not scroll); '${_category}' is the 16th")
+        endif()
+        math(EXPR _cat_index "${_cat_count} - 1")
+    endif()
+    math(EXPR _mcrf_cat_${_cat_index} "${_mcrf_cat_${_cat_index}} + 1")
+    if(_mcrf_cat_${_cat_index} GREATER 15)
+        message(FATAL_ERROR "src/scripts/cookbook/manifest.txt: more than 15 entries in "
+                            "'${_category}' (the menu does not scroll); '${_name}' is the 16th")
+    endif()
     if(_kind STREQUAL "recipe")
         set(_file "${MCRF_SNIPPETS_DIR}/${_name}.py")
         if(NOT EXISTS "${_file}" OR IS_DIRECTORY "${_file}")

@@ -3,7 +3,7 @@
 Vertical list of selectable text options with keyboard/mouse navigation.
 
 Example:
-    from cookbook.lib.choice_list import ChoiceList
+    from cookbook_widgets.choice_list import ChoiceList
 
     def on_select(index, value):
         print(f"Selected {value} at index {index}")

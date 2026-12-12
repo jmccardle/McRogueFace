@@ -8,7 +8,7 @@ Interactive controls:
     O: Cycle origin point of element 4
     R: Reset all rotations
     A: Toggle auto-rotation
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 Rotation properties:
     - rotation: Angle in degrees, clockwise

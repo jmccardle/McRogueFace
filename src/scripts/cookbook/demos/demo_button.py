@@ -5,12 +5,12 @@ Interactive controls:
     Click: Interact with buttons
     1-4: Trigger button actions via keyboard
     D: Enable/disable the "Disabled" button
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.button import Button, create_button_row, create_button_column
+from cookbook_widgets.button import Button, create_button_row, create_button_column
 
 
 class ButtonDemo:

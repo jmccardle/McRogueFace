@@ -6,7 +6,7 @@ Interactive controls:
     Enter: Confirm selection
     Space: Advance dialogue (skip typewriter)
     R: Restart conversation
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 This demonstrates:
     - Portrait + text + choices pattern
@@ -17,8 +17,8 @@ This demonstrates:
 import mcrfpy
 import sys
 
-from cookbook.lib.text_box import DialogueBox
-from cookbook.lib.choice_list import ChoiceList
+from cookbook_widgets.text_box import DialogueBox
+from cookbook_widgets.choice_list import ChoiceList
 
 
 class NPC:

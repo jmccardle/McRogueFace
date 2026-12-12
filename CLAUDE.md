@@ -590,23 +590,44 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   `scripts/cookbook/recipes/` (`cmake/CookbookRecipes.cmake`; web: one `--preload-file` each),
   so the launcher, the docs site and the snippet suite run one text. Never copy a snippet into
   `src/scripts/` and never edit one to suit the launcher. A `demo` is
-  `src/scripts/cookbook/demos/<name>.py`, an interactive script built on `cookbook/lib/`.
+  `src/scripts/cookbook/demos/<name>.py`, an interactive script built on `cookbook_widgets/` (in the same directory, so a demo also runs
+  on its own: `mcrogueface scripts/cookbook/demos/demo_button.py`; Esc then quits it, under the
+  launcher Esc is the launcher's).
   A listed file that is missing, a snippet not stamped `status=ok`, a malformed line or a
   `src/scripts/cookbook/recipes/` directory is a configure error; the manifest is a configure
   dependency, so editing it and running `make` is enough.
 - **Running an entry** (`launcher.py`): the file is `exec`'d as `__main__`; a 16 ms watchdog
   timer puts the launcher's bar and its key handler (Esc: back, F1: hide the bar; the entry's
-  own `on_key` runs behind it) on whatever scene the entry makes current. `back()` stops every
-  timer and animation the entry started, stops the `Sound`/`Music` objects reachable from its
-  globals, restores the window/module settings in `EngineState`, and unregisters its scenes.
+  own `on_key` runs behind it) on whatever scene the entry makes current. `back()` first makes
+  the menu current (the entry's scenes' `on_exit` runs then, still under the entry's exception
+  and exit hooks, so a raise or `sys.exit()` there is reported in the menu, not fatal), then
+  stops every timer and animation that is left (including ones `on_exit` started), stops the
+  `Sound`/`Music` objects reachable from the entry's globals, its timers' callbacks and its
+  scenes (closures, defaults, bound methods and attributes of its own objects included),
+  restores `EngineState` and unregisters the entry's scenes. The directory of the entry is put
+  first on `sys.path`, as for a main script (#452), and the modules it imported from there are
+  dropped when it ends.
+  **Engine gaps (candidate issues):** a playing `Sound`/`Music` nothing refers to any more is
+  kept alive by the engine alone and cannot be listed or stopped from Python; the launcher
+  can only report it on stderr (`left N audio source(s) playing that the launcher cannot
+  reach`), and `cookbook_audio_test.py` pins that. The engine does not expose a scene
+  transition in progress (target, duration), so an entry that has registered a scene but not
+  made one current is shown as "Starting ... (Esc cancels)" for as long as it takes; only an
+  entry with no scene of its own after 1.5 s is reported as broken.
   While an entry runs, `mcrfpy.config.exit_on_exception` is off and `sys.excepthook` is the
   launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
   stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns
-  to the menu. An entry that changes engine state `EngineState` does not track leaks it into
-  the next entry: add the setting there.
+  to the menu. Esc and F1 are always the launcher's: an entry cannot consume them (a demo's own
+  Esc handling only works when it runs on its own). `EngineState` restores the writable
+  attributes of `mcrfpy.window`, `mcrfpy` and `mcrfpy.mouse` (and the random seed); every
+  one is either tracked or in `EngineState.UNTRACKED` with its reason, which the launcher
+  test enforces, so a new engine setting forces a decision. Threads an entry started cannot be
+  stopped and are not tracked.
 - **Gates**: `tests/integration/cookbook_launcher_test.py` runs EVERY entry through the menu
   (Enter, 30 frames, a frame that is not blank and not the menu's, Esc, nothing left behind),
-  plus misbehaving entries; `cookbook_demos_test.py` asserts a real interaction per demo;
+  plus misbehaving entries (raising, `sys.exit`, raising `on_exit`, a 3 s transition);
+  `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio;
+  `cookbook_demos_standalone_test.py` runs every demo as a main script with `--screenshot`; `cookbook_demos_test.py` asserts a real interaction per demo;
   `cookbook_manifest_test.py` holds the build's `recipes/` to the manifest byte for byte;
   `mcrf_project_test.py` checks `init` and `dist` give a game none of this.
   `MCRF_COOKBOOK_SHOTS=<dir>` makes the launcher test save every entry as a PNG: look at them

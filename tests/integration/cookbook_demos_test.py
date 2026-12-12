@@ -1,7 +1,7 @@
 """#720: every interactive demo of the cookbook launcher responds to input.
 
 cookbook_launcher_test.py proves that every entry of the menu starts and stops. This one
-proves the demos (manifest kind `demo`, scripts/cookbook/demos/, built on cookbook.lib)
+proves the demos (manifest kind `demo`, scripts/cookbook/demos/, built on cookbook_widgets)
 do what their on-screen text says: each is started through the launcher, driven with
 injected keys and mouse events (mcrfpy.automation), and the state those reach is checked:
 a caption's text, a bar's value, an entity's cell, a counter.

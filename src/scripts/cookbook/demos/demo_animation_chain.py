@@ -9,12 +9,12 @@ Interactive controls:
     5: Run combined demo
     6: Run helpers demo (shake, pulse, fade, slide)
     R: Reset all animations
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.anim_utils import (
+from cookbook_widgets.anim_utils import (
     AnimationChain, AnimationGroup, delay, callback,
     fade_in, fade_out, slide_in_from_left, shake, pulse
 )

@@ -9,12 +9,12 @@ Interactive controls:
     5: Show info toast (blue)
     S: Spam multiple toasts
     C: Clear all toasts
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.toast import ToastManager
+from cookbook_widgets.toast import ToastManager
 
 
 class ToastDemo:

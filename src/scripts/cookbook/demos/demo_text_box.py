@@ -7,12 +7,12 @@ Interactive controls:
     3: Skip animation
     4: Clear text
     D: Next line of dialogue
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 """
 import mcrfpy
 import sys
 
-from cookbook.lib.text_box import TextBox, DialogueBox
+from cookbook_widgets.text_box import TextBox, DialogueBox
 
 
 class TextBoxDemo:

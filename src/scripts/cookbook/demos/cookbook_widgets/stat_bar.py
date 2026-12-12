@@ -3,7 +3,7 @@
 Horizontal bar showing current/max value with animation support.
 
 Example:
-    from cookbook.lib.stat_bar import StatBar
+    from cookbook_widgets.stat_bar import StatBar
 
     hp_bar = StatBar(
         pos=(100, 50),

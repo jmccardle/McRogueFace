@@ -18,7 +18,7 @@ This demonstrates:
 import mcrfpy
 import sys
 
-from cookbook.lib.button import Button
+from cookbook_widgets.button import Button
 
 
 class Calculator:

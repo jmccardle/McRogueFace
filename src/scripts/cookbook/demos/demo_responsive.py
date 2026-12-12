@@ -7,7 +7,7 @@ Interactive controls:
     3: Ultrawide 21:9  (1260x540)
     4: Portrait 9:16   (720x1280)
     S: Cycle scaling modes (Fit / Stretch / Center)
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 This demo shows three approaches to resolution-independent layout:
 

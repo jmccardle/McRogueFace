@@ -3,7 +3,7 @@
 
 Interactive controls:
     Mouse drag: Move frames
-    ESC: Exit demo
+    ESC: Exit demo (run by the cookbook launcher, Esc is its own: back to the menu)
 
 This demonstrates:
     - Frame drag and drop using on_click + on_move (Pythonic method override pattern)

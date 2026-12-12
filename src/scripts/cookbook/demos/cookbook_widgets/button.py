@@ -3,7 +3,7 @@
 Clickable button with hover/press states and visual feedback.
 
 Example:
-    from cookbook.lib.button import Button
+    from cookbook_widgets.button import Button
 
     def on_click():
         print("Button clicked!")
