@@ -8,31 +8,11 @@ from typing import Dict, Any, List, Optional, Tuple
 
 import mcrfpy
 
+from .introspection import get_element_type, get_bounds
+
 
 # Global affordance ID counter (reset per extraction)
 _affordance_id = 0
-
-
-def get_element_type(element) -> str:
-    """Get the type name of a UI element."""
-    return type(element).__name__
-
-
-def get_bounds(element) -> Dict[str, float]:
-    """Extract bounding box from an element."""
-    try:
-        if hasattr(element, 'get_bounds'):
-            x, y, w, h = element.get_bounds()
-            return {"x": x, "y": y, "w": w, "h": h}
-        elif hasattr(element, 'x') and hasattr(element, 'y'):
-            x = float(element.x) if element.x is not None else 0
-            y = float(element.y) if element.y is not None else 0
-            w = float(getattr(element, 'w', 0) or 0)
-            h = float(getattr(element, 'h', 0) or 0)
-            return {"x": x, "y": y, "w": w, "h": h}
-    except Exception:
-        pass
-    return {"x": 0, "y": 0, "w": 0, "h": 0}
 
 
 def find_label_in_children(element) -> Optional[str]:

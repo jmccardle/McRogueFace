@@ -12,29 +12,34 @@ from typing import Dict, Any, List, Optional, Tuple
 import mcrfpy
 
 
+# Engine types by the name the API reports, most specific first. isinstance, not the
+# type's __name__: a game's subclass (class Button(mcrfpy.Frame)) is still a Frame, and
+# mcrfpy.Grid's own __name__ is "GridView".
+_ELEMENT_TYPES = tuple(
+    (name, getattr(mcrfpy, name))
+    for name in ("Grid", "Caption", "Sprite", "Frame", "Line", "Circle", "Arc")
+)
+
+
 def get_element_type(element) -> str:
-    """Get the type name of a UI element."""
-    type_name = type(element).__name__
-    # Handle potential wrapper types
-    if hasattr(element, '__class__'):
-        return element.__class__.__name__
-    return type_name
+    """The API's name for a UI element: "Grid", "Caption", "Sprite", "Frame", "Line",
+    "Circle", "Arc", or the class name of anything else."""
+    for name, cls in _ELEMENT_TYPES:
+        if isinstance(element, cls):
+            return name
+    return type(element).__name__
+
+
+def get_global_bounds(element) -> Dict[str, float]:
+    """An element's box in screen coordinates (where a click lands on it)."""
+    pos, size = element.global_bounds
+    return {"x": float(pos.x), "y": float(pos.y), "w": float(size.x), "h": float(size.y)}
 
 
 def get_bounds(element) -> Dict[str, float]:
-    """Extract bounding box from an element."""
-    try:
-        if hasattr(element, 'get_bounds'):
-            x, y, w, h = element.get_bounds()
-            return {"x": x, "y": y, "w": w, "h": h}
-        elif hasattr(element, 'x') and hasattr(element, 'y'):
-            x = float(element.x) if element.x is not None else 0
-            y = float(element.y) if element.y is not None else 0
-            w = float(getattr(element, 'w', 0) or 0)
-            h = float(getattr(element, 'h', 0) or 0)
-            return {"x": x, "y": y, "w": w, "h": h}
-    except Exception:
-        pass
+    """Extract an element's bounding box, in screen coordinates."""
+    if hasattr(element, 'global_bounds'):
+        return get_global_bounds(element)
     return {"x": 0, "y": 0, "w": 0, "h": 0}
 
 
@@ -71,6 +76,9 @@ def serialize_vector(vec) -> Optional[Dict[str, float]]:
         return {"x": float(vec.x), "y": float(vec.y)}
     except Exception:
         return None
+
+
+_VISIBLE = 2   # perspective_map value of a cell the entity sees now
 
 
 def serialize_entity(entity) -> Dict[str, Any]:
@@ -115,30 +123,23 @@ def serialize_grid(grid, respect_perspective: bool = True) -> Dict[str, Any]:
     center = getattr(grid, 'center', None)
     zoom = float(getattr(grid, 'zoom', 1.0))
 
-    # Check for perspective (player POV)
+    # Perspective (player POV): the view draws fog of war from this entity's
+    # perspective_map (0 unknown, 1 discovered, 2 visible now).
     perspective_entity = getattr(grid, 'perspective', None)
     perspective_enabled = bool(getattr(grid, 'perspective_enabled', False))
     has_perspective = perspective_entity is not None and perspective_enabled
+    visibility = perspective_entity.perspective_map if has_perspective else None
+    filtering = has_perspective and respect_perspective and visibility is not None
 
-    # Serialize entities, optionally filtering by FOV
+    # Serialize entities, leaving out those the perspective entity cannot see now
     entities = []
     hidden_count = 0
-    try:
-        for entity in grid.entities:
-            # Check if entity is visible from perspective
-            if has_perspective and respect_perspective:
-                try:
-                    entity_pos = (int(entity.grid_x), int(entity.grid_y))
-                    in_fov = grid.is_in_fov(entity_pos)
-                    if not in_fov:
-                        hidden_count += 1
-                        continue  # Skip entities not in FOV
-                except Exception:
-                    pass  # If FOV check fails, include the entity
-
-            entities.append(serialize_entity(entity))
-    except Exception:
-        pass
+    for entity in grid.entities:
+        if filtering and entity is not perspective_entity:
+            if visibility.get((int(entity.cell_x), int(entity.cell_y))) != _VISIBLE:
+                hidden_count += 1
+                continue
+        entities.append(serialize_entity(entity))
 
     data = {
         "type": "Grid",
@@ -166,7 +167,8 @@ def serialize_grid(grid, respect_perspective: bool = True) -> Dict[str, Any]:
             },
             "fov_radius": int(getattr(grid, 'fov_radius', 0)),
             "hidden_entities": hidden_count,
-            "note": "Entities filtered by FOV - only showing what perspective entity can see"
+            "note": ("Entities filtered by FOV - only showing what perspective entity can see"
+                     if filtering else "Omniscient view - showing all entities")
         }
     else:
         data["perspective"] = {

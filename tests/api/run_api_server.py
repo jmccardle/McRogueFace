@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""Simple script to start the McRogueFace Game API server.
+"""Simple script to start the McRogueFace Game API server (manual testing).
 
 Run with: cd build && ./mcrogueface --exec ../tests/api/run_api_server.py
 
-Then test with:
-    curl http://localhost:8765/health
-    curl http://localhost:8765/scene
-    curl http://localhost:8765/affordances
+It prints the access token and ready-to-paste curl commands. Every request needs
+the token (see src/scripts/api/README.md); the automated checks are in
+tests/regression/issue_724_api_server_access_test.py.
 """
-
-import sys
-sys.path.insert(0, '../src/scripts')
 
 import mcrfpy
 
@@ -44,7 +40,7 @@ button2.children.append(button2_text)
 ui.append(button2)
 
 # Status text
-status = mcrfpy.Caption(text="API Server running on http://localhost:8765", pos=(50, 230), font=font, fill_color=(128, 255, 128))
+status = mcrfpy.Caption(text="API Server running on http://127.0.0.1:8765 (token on the console)", pos=(50, 230), font=font, fill_color=(128, 255, 128))
 ui.append(status)
 
 status2 = mcrfpy.Caption(text="Press ESC to exit", pos=(50, 260), font=font, fill_color=(200, 200, 200))
@@ -58,20 +54,20 @@ print("Starting API server...", flush=True)
 from api import start_server
 server = start_server(8765)
 
+auth = f'-H "Authorization: Bearer {server.token}"'
 print("", flush=True)
 print("=" * 50, flush=True)
 print("API Server is ready!", flush=True)
 print("", flush=True)
 print("Test endpoints:", flush=True)
-print("  curl http://localhost:8765/health", flush=True)
-print("  curl http://localhost:8765/scene", flush=True)
-print("  curl http://localhost:8765/affordances", flush=True)
-print("  curl http://localhost:8765/metadata", flush=True)
-print("  curl http://localhost:8765/screenshot?format=base64 | jq -r .image", flush=True)
+for path in ("/health", "/scene", "/affordances", "/metadata"):
+    print(f"  curl {auth} {server.url}{path}", flush=True)
+print(f"  curl {auth} '{server.url}/screenshot?format=base64' | jq -r .image", flush=True)
 print("", flush=True)
 print("Input examples:", flush=True)
-print('  curl -X POST -H "Content-Type: application/json" -d \'{"action":"key","key":"W"}\' http://localhost:8765/input', flush=True)
-print('  curl -X POST -H "Content-Type: application/json" -d \'{"action":"click","x":150,"y":100}\' http://localhost:8765/input', flush=True)
+for payload in ('{"action":"key","key":"W"}', '{"action":"click","x":150,"y":100}'):
+    print(f"  curl {auth} -H 'Content-Type: application/json' -d '{payload}' {server.url}/input",
+          flush=True)
 print("=" * 50, flush=True)
 print("", flush=True)
 
