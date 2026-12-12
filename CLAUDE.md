@@ -296,6 +296,27 @@ Packaging tools:
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 
+#### Engine assets: one list (#717)
+
+`assets/` is tracked (not gitignored) and holds only what the engine ships:
+`McRogueFaceMono-Regular.ttf` + `McRogueFaceMono-OFL.txt`, `kenney_tinydungeon.png` +
+`tinydungeon.tsx`, `sfx/splat1.ogg` (Freesound 394872, CC0), and `models/crystal.glb` (static)
+and `models/sprout.glb` (skinned; 3 joints; clips `idle`, `walk`), both written by
+`tools/build_sample_models.py` (deterministic; `tests/unit/sample_models_test.py` regenerates
+and compares). **`cmake/engine_assets.txt` is THE list**: `cmake/EngineAssets.cmake` reads it
+(a listed file that is missing is a configure error), the `mcrf_assets` target replaces
+`<build>/assets` with exactly those files on every build (as does the fuzz harness), an
+engine web build preloads them file by file, and `package-engine` refuses a build whose
+`assets/` differs (`runtime.check_engine_assets`). Never `copy_directory` assets. To add an
+asset: track the file, add it to the list, and add a row to the "Shipped assets" table of
+`THIRD_PARTY_LICENSES.md` (with a summary entry and section for its licence);
+`tools/license_notices.py` fails any package, web included, that ships an asset with no row,
+and `tests/unit/engine_assets_list_test.py` holds list, `git ls-files assets`, build and table
+together. Game projects are untouched: `mcrf_project` packages the game's own `assets/`.
+Test-only files go in `tests/assets/` or `tests/fixtures/`, never `assets/`. No test may
+skip for a missing engine asset; `EXTERNAL_INPUTS` in `tests/run_tests.py` is for generated
+docs, other builds and the one paid pack (`shade_sprite`).
+
 #### Linux package: bundled FLAC and the clean-distro gate (#525)
 
 `libsfml-audio` records the libFLAC soname of its build host (`.8`, `.12`, `.14`), so the
@@ -458,7 +479,7 @@ When developing features that must work in WebGL:
 
 | Feature | Desktop (SFML) | Web (SDL2) | Test coverage |
 |---------|----------------|------------|---------------|
-| Audio | ✅ Full | ✅ Full | manual only |
+| Audio | ✅ Full | ✅ Full | desktop loading: `tests/unit/audio_formats_test.py`; web manual only |
 | Input (Key/MouseButton/mods) | ✅ Full | ✅ Full | ✅ `tests/unit/input_parity_test.py` (#389) |
 | Web boot / Python / UI / errors | n/a | ✅ Works | ✅ `tests/wasm/run_wasm_tests.py` (#239) |
 | Dynamic assets | ✅ Filesystem | ⚠️ Preloaded | unverified (build-time invariant) |
@@ -514,7 +535,8 @@ When adding rendering features:
 
 Emscripten uses a virtual filesystem with preloaded assets:
 - Use absolute paths: `/assets/sprite.png`, `/scripts/game.py`
-- Assets defined in CMakeLists.txt `--preload-file` flags
+- Engine builds preload the files `cmake/engine_assets.txt` lists, one `--preload-file` each;
+  a game project's build preloads its own `assets/` whole (`-DMCRF_ASSETS_DIR=`)
 - No runtime file loading from disk
 
 ### Playground Mode
@@ -547,7 +569,7 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 
 ### Default Script (Python)
 - **`src/scripts/game.py`** is the engine's default script: a short welcome scene that uses
-  only git-tracked assets (`assets/McRogueFaceMono-Regular.ttf`, `assets/kenney_tinydungeon.png`).
+  only engine assets (`assets/McRogueFaceMono-Regular.ttf`, `assets/kenney_tinydungeon.png`).
   Desktop and web (`/scripts/game.py`, re-run by `reset_python_environment()` and the
   `tests/wasm/run_wasm_tests.py` harness) both boot it, so it must never load an untracked file.
 - Games live outside the engine tree as `mcrf_project` projects. Crypt of Sokoban, the old

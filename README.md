@@ -230,9 +230,9 @@ See [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for detailed compilation instru
 
 ```
 McRogueFace/
-├── assets/        # Sprites, fonts, audio
+├── assets/        # The engine's assets: font, default texture, a sound, two sample models
 ├── build/         # Build output: this is what you distribute
-│   ├── assets/    # (copied from assets/)
+│   ├── assets/    # (exactly the files cmake/engine_assets.txt lists)
 │   ├── scripts/   # (copied from src/scripts/)
 │   └── lib/       # Python stdlib and extension modules
 ├── docs/          # Generated HTML, markdown API docs
