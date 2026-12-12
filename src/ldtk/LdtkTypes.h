@@ -25,9 +25,10 @@ struct IntGridValue {
 
 // Single auto-tile rule
 struct AutoRule {
-    int uid;
-    int size;                     // Pattern dimension: 1, 3, 5, or 7
-    std::vector<int> pattern;     // size*size flat array
+    int uid = 0;
+    int size = 0;                 // Pattern dimension: positive and odd (LDtk: 1, 3, 5, 7, 9)
+    std::vector<int> pattern;     // size*size flat array: the loader refuses any other length,
+                                  // and resolveAutoRules() throws on one (#721)
                                   //   0 = wildcard (any value)
                                   //   +N = must match IntGrid value N
                                   //   -N = must NOT be IntGrid value N
@@ -73,9 +74,9 @@ struct AutoRuleSet {
 
 // Pre-computed tile from LDtk editor
 struct PrecomputedTile {
-    int tile_id;
-    int grid_x, grid_y;    // Cell coordinates
-    int flip;               // 0=none, 1=flipX, 2=flipY, 3=both
+    int tile_id = 0;
+    int grid_x = 0, grid_y = 0;    // Cell coordinates
+    int flip = 0;           // 0=none, 1=flipX, 2=flipY, 3=both
     float alpha = 1.0f;
 };
 

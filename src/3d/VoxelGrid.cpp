@@ -39,19 +39,30 @@ std::atomic<uint64_t> VoxelUploadStats::gridsDrawn{0};
 // Constructor
 // =============================================================================
 
+size_t VoxelGrid::checkDimensions(long long w, long long h, long long d) {
+    // Each dimension first, so the product below cannot overflow (at most 2^42).
+    const bool each = w >= 1 && w <= MAX_DIMENSION && h >= 1 && h <= MAX_DIMENSION &&
+                      d >= 1 && d <= MAX_DIMENSION;
+    if (!each || static_cast<unsigned long long>(w) * h * d > MAX_VOXELS) {
+        throw std::invalid_argument(
+            "VoxelGrid dimensions " + std::to_string(w) + " x " + std::to_string(h) + " x " +
+            std::to_string(d) + " are not allowed: each dimension must be 1.." +
+            std::to_string(MAX_DIMENSION) + " and width * height * depth at most " +
+            std::to_string(MAX_VOXELS));
+    }
+    return static_cast<size_t>(w) * static_cast<size_t>(h) * static_cast<size_t>(d);
+}
+
 VoxelGrid::VoxelGrid(int w, int h, int d, float cellSize)
     : width_(w), height_(h), depth_(d), cellSize_(cellSize),
       offset_(0, 0, 0), rotation_(0.0f)
 {
-    if (w <= 0 || h <= 0 || d <= 0) {
-        throw std::invalid_argument("VoxelGrid dimensions must be positive");
-    }
-    if (cellSize <= 0.0f) {
-        throw std::invalid_argument("VoxelGrid cell size must be positive");
+    const size_t totalSize = checkDimensions(w, h, d);
+    if (!std::isfinite(cellSize) || cellSize <= 0.0f) {
+        throw std::invalid_argument("VoxelGrid cell size must be a positive finite number");
     }
 
     // Allocate dense array, initialized to air (0)
-    size_t totalSize = static_cast<size_t>(w) * h * d;
     data_.resize(totalSize, 0);
 }
 
@@ -190,34 +201,57 @@ void VoxelGrid::fillBoxHollow(int x0, int y0, int z0, int x1, int y1, int z1,
     // Fill entire box with material
     fillBox(x0, y0, z0, x1, y1, z1, material);
 
-    // Carve out interior (inset by thickness on all sides)
-    int ix0 = x0 + thickness;
-    int iy0 = y0 + thickness;
-    int iz0 = z0 + thickness;
-    int ix1 = x1 - thickness;
-    int iy1 = y1 - thickness;
-    int iz1 = z1 - thickness;
+    // Carve out interior (inset by thickness on all sides). In 64 bits: the corners may be
+    // anywhere in int's range (#722). When there is an interior, x0 <= ix0 <= ix1 <= x1,
+    // so its corners fit an int again.
+    const long long t = thickness;
+    const long long ix0 = x0 + t, iy0 = y0 + t, iz0 = z0 + t;
+    const long long ix1 = x1 - t, iy1 = y1 - t, iz1 = z1 - t;
 
     // Only carve if there's interior space
-    if (ix0 <= ix1 && iy0 <= iy1 && iz0 <= iz1) {
-        fillBox(ix0, iy0, iz0, ix1, iy1, iz1, 0);  // Air
+    if (t >= 0 && ix0 <= ix1 && iy0 <= iy1 && iz0 <= iz1) {
+        fillBox(static_cast<int>(ix0), static_cast<int>(iy0), static_cast<int>(iz0),
+                static_cast<int>(ix1), static_cast<int>(iy1), static_cast<int>(iz1), 0);  // Air
     }
     // meshDirty_ already set by fillBox calls
 }
 
-void VoxelGrid::fillSphere(int cx, int cy, int cz, int radius, uint8_t material) {
-    int r2 = radius * radius;
+// The part of [lo, hi] (64-bit, any values) inside [0, size - 1]; empty when first > last.
+namespace {
+    struct Span { int first, last; };
+    inline Span clipSpan(long long lo, long long hi, int size) {
+        const long long first = std::max<long long>(lo, 0);
+        const long long last = std::min<long long>(hi, static_cast<long long>(size) - 1);
+        if (first > last) return {0, -1};
+        return {static_cast<int>(first), static_cast<int>(last)};
+    }
+}
 
-    for (int z = cz - radius; z <= cz + radius; z++) {
-        for (int y = cy - radius; y <= cy + radius; y++) {
-            for (int x = cx - radius; x <= cx + radius; x++) {
-                int dx = x - cx;
-                int dy = y - cy;
-                int dz = z - cz;
-                if (dx * dx + dy * dy + dz * dz <= r2) {
-                    if (isValid(x, y, z)) {
-                        data_[index(x, y, z)] = material;
-                    }
+// fillSphere / fillCylinder take a centre and extents anywhere in int's range (#722). The
+// loops run over the part of the shape's bounding box inside the grid, and distances are
+// computed in 64 bits: nothing overflows, and a huge radius costs no more than the grid.
+// Inside the clipped box every |d| is at most the radius (< 2^31), so a square is below
+// 2^62 and the sum of three below 2^64: unsigned 64-bit arithmetic is exact.
+namespace {
+    inline unsigned long long sq(long long d) {
+        const unsigned long long a = static_cast<unsigned long long>(d < 0 ? -d : d);
+        return a * a;
+    }
+}
+void VoxelGrid::fillSphere(int cx, int cy, int cz, int radius, uint8_t material) {
+    if (radius < 0) return;
+    const long long r = radius;
+    const unsigned long long r2 = sq(r);
+    const Span xs = clipSpan(cx - r, cx + r, width_);
+    const Span ys = clipSpan(cy - r, cy + r, height_);
+    const Span zs = clipSpan(cz - r, cz + r, depth_);
+
+    for (int z = zs.first; z <= zs.last; z++) {
+        for (int y = ys.first; y <= ys.last; y++) {
+            for (int x = xs.first; x <= xs.last; x++) {
+                if (sq(static_cast<long long>(x) - cx) + sq(static_cast<long long>(y) - cy) +
+                        sq(static_cast<long long>(z) - cz) <= r2) {
+                    data_[index(x, y, z)] = material;
                 }
             }
         }
@@ -226,17 +260,18 @@ void VoxelGrid::fillSphere(int cx, int cy, int cz, int radius, uint8_t material)
 }
 
 void VoxelGrid::fillCylinder(int cx, int cy, int cz, int radius, int height, uint8_t material) {
-    int r2 = radius * radius;
+    if (radius < 0 || height < 1) return;
+    const long long r = radius;
+    const unsigned long long r2 = sq(r);
+    const Span xs = clipSpan(cx - r, cx + r, width_);
+    const Span ys = clipSpan(cy, static_cast<long long>(cy) + height - 1, height_);
+    const Span zs = clipSpan(cz - r, cz + r, depth_);
 
-    for (int y = cy; y < cy + height; y++) {
-        for (int z = cz - radius; z <= cz + radius; z++) {
-            for (int x = cx - radius; x <= cx + radius; x++) {
-                int dx = x - cx;
-                int dz = z - cz;
-                if (dx * dx + dz * dz <= r2) {
-                    if (isValid(x, y, z)) {
-                        data_[index(x, y, z)] = material;
-                    }
+    for (int y = ys.first; y <= ys.last; y++) {
+        for (int z = zs.first; z <= zs.last; z++) {
+            for (int x = xs.first; x <= xs.last; x++) {
+                if (sq(static_cast<long long>(x) - cx) + sq(static_cast<long long>(z) - cz) <= r2) {
+                    data_[index(x, y, z)] = material;
                 }
             }
         }
@@ -311,6 +346,14 @@ namespace {
 
 void VoxelGrid::fillNoise(int x0, int y0, int z0, int x1, int y1, int z1,
                            uint8_t material, float threshold, float scale, unsigned int seed) {
+    // noise3D() converts coordinate * scale to an int: bound it (#722). A coordinate is
+    // below MAX_DIMENSION, so the product stays below 2^30.
+    if (!std::isfinite(scale) || std::fabs(scale) > MAX_NOISE_SCALE) {
+        throw std::invalid_argument("fill_noise scale must be a finite number of magnitude at most 65536");
+    }
+    if (std::isnan(threshold)) {
+        throw std::invalid_argument("fill_noise threshold must not be NaN");
+    }
     // Ensure proper ordering
     if (x0 > x1) std::swap(x0, x1);
     if (y0 > y1) std::swap(y0, y1);
@@ -367,8 +410,7 @@ VoxelRegion VoxelGrid::copyRegion(int x0, int y0, int z0, int x1, int y1, int z1
                 int sx = x0 + rx;
                 int sy = y0 + ry;
                 int sz = z0 + rz;
-                size_t ri = static_cast<size_t>(rz) * (rw * rh) +
-                            static_cast<size_t>(ry) * rw + rx;
+                size_t ri = (static_cast<size_t>(rz) * rh + ry) * rw + rx;
                 region.data[ri] = get(sx, sy, sz);
             }
         }
@@ -379,23 +421,25 @@ VoxelRegion VoxelGrid::copyRegion(int x0, int y0, int z0, int x1, int y1, int z1
 
 void VoxelGrid::pasteRegion(const VoxelRegion& region, int x, int y, int z, bool skipAir) {
     if (!region.isValid()) return;
+    if (region.data.size() != region.totalVoxels()) {
+        throw std::invalid_argument("VoxelRegion data does not match its size");
+    }
 
-    for (int rz = 0; rz < region.depth; rz++) {
-        for (int ry = 0; ry < region.height; ry++) {
-            for (int rx = 0; rx < region.width; rx++) {
-                size_t ri = static_cast<size_t>(rz) * (region.width * region.height) +
-                            static_cast<size_t>(ry) * region.width + rx;
+    // The part of the region that lands inside the grid, as region coordinates. In 64 bits:
+    // the position may be anywhere in int's range (#722).
+    const Span xs = clipSpan(-static_cast<long long>(x), static_cast<long long>(width_) - 1 - x, region.width);
+    const Span ys = clipSpan(-static_cast<long long>(y), static_cast<long long>(height_) - 1 - y, region.height);
+    const Span zs = clipSpan(-static_cast<long long>(z), static_cast<long long>(depth_) - 1 - z, region.depth);
+
+    for (int rz = zs.first; rz <= zs.last; rz++) {
+        for (int ry = ys.first; ry <= ys.last; ry++) {
+            for (int rx = xs.first; rx <= xs.last; rx++) {
+                size_t ri = (static_cast<size_t>(rz) * region.height + ry) * region.width + rx;
                 uint8_t mat = region.data[ri];
 
                 if (skipAir && mat == 0) continue;
 
-                int dx = x + rx;
-                int dy = y + ry;
-                int dz = z + rz;
-
-                if (isValid(dx, dy, dz)) {
-                    data_[index(dx, dy, dz)] = mat;
-                }
+                data_[index(x + rx, y + ry, z + rz)] = mat;
             }
         }
     }
@@ -484,7 +528,8 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom, int maxF
             if (f >= 0 && (ref < 0 || f < ref)) ref = f;
         }
     }
-    const int eyeY = std::min(ref + std::max(headroom, 1), height_ - 1);
+    // 64-bit: headroom is any non-negative int (a huge one just finds no floor), and ref + headroom must not wrap
+    const int eyeY = static_cast<int>(std::min<long long>(static_cast<long long>(ref) + std::max(headroom, 1), height_ - 1));
     if (eyeY >= 0) {
         const uint8_t mat = get(x, eyeY, z);
         info.transparent = (mat == 0) || getMaterial(mat).transparent;
@@ -506,10 +551,23 @@ const std::vector<MeshVertex>& VoxelGrid::getVertices() const {
 
 void VoxelGrid::rebuildMesh() const {
     cachedVertices_.clear();
-    if (greedyMeshing_) {
-        VoxelMesher::generateGreedyMesh(*this, cachedVertices_);
-    } else {
-        VoxelMesher::generateMesh(*this, cachedVertices_);
+    try {
+        if (greedyMeshing_) {
+            VoxelMesher::generateGreedyMesh(*this, cachedVertices_);
+        } else {
+            VoxelMesher::generateMesh(*this, cachedVertices_);
+        }
+    } catch (const std::bad_alloc&) {
+        // A large grid with many exposed faces can need more vertex memory than there is
+        // (the size limit bounds the voxels, not the faces). Release the partial mesh and
+        // report the grid as having an (empty) up-to-date one, so that a draw loop does not
+        // retry the same allocation every frame; the next edit marks it dirty again. The
+        // caller reports the failure (the Python rebuild_mesh() raises MemoryError, the
+        // viewport's draw path reports a render failure).
+        std::vector<MeshVertex>().swap(cachedVertices_);
+        meshDirty_ = false;
+        ++meshGeneration_;
+        throw;
     }
     meshDirty_ = false;
     ++meshGeneration_;  // the GPU copy (syncGPU) is now stale, whoever asked for the rebuild
@@ -728,31 +786,43 @@ namespace {
         }
     }
 
-    // RLE decode voxel data
-    bool rleDecode(Reader& reader, std::vector<uint8_t>& data, size_t expectedSize) {
-        data.clear();
-        data.reserve(expectedSize);
+    [[noreturn]] void bad(const std::string& problem) {
+        throw VoxelFormatError("invalid voxel data: " + problem);
+    }
 
-        while (data.size() < expectedSize) {
-            uint8_t runLen8;
-            if (!reader.readU8(runLen8)) return false;
+    // RLE decode voxel data: exactly expectedSize voxels from exactly the rest of the
+    // buffer (#722). A run that would pass the end of the grid, a zero-length run (the
+    // encoder never writes one), data that ends early and bytes left over are all errors;
+    // nothing is truncated or padded.
+    void rleDecode(Reader& reader, std::vector<uint8_t>& data, size_t expectedSize) {
+        data.clear();
+        // No reserve(expectedSize): the size is the file's claim until the runs bear it out.
+
+        while (reader.hasBytes(1)) {
+            uint8_t runLen8 = 0;
+            reader.readU8(runLen8);
 
             size_t runLen = runLen8;
             if (runLen8 == 255) {
                 uint16_t extLen;
-                if (!reader.readU16(extLen)) return false;
-                runLen = 255 + extLen;
+                if (!reader.readU16(extLen)) bad("truncated in a run length");
+                runLen = 255 + static_cast<size_t>(extLen);
             }
 
             uint8_t mat;
-            if (!reader.readU8(mat)) return false;
-
-            for (size_t j = 0; j < runLen && data.size() < expectedSize; j++) {
-                data.push_back(mat);
+            if (!reader.readU8(mat)) bad("truncated in a run");
+            if (runLen == 0) bad("zero-length run");
+            if (runLen > expectedSize - data.size()) {
+                bad("a run of " + std::to_string(runLen) + " voxels passes the end of the grid (" +
+                    std::to_string(data.size()) + " of " + std::to_string(expectedSize) + " voxels read)");
             }
+            data.insert(data.end(), runLen, mat);
         }
 
-        return data.size() == expectedSize;
+        if (data.size() != expectedSize) {
+            bad("the voxel data ends after " + std::to_string(data.size()) + " of " +
+                std::to_string(expectedSize) + " voxels");
+        }
     }
 }
 
@@ -798,66 +868,82 @@ bool VoxelGrid::saveToBuffer(std::vector<uint8_t>& buffer) const {
     return true;
 }
 
-bool VoxelGrid::loadFromBuffer(const uint8_t* data, size_t size) {
+void VoxelGrid::loadFromBuffer(const uint8_t* data, size_t size) {
     Reader reader(data, size);
+    const char* truncated = "truncated (the data ends inside the header or the material table)";
 
     // Check magic
     uint8_t magic[4];
-    if (!reader.readBytes(magic, 4)) return false;
-    if (std::memcmp(magic, MAGIC, 4) != 0) return false;
+    if (!reader.readBytes(magic, 4)) bad(truncated);
+    if (std::memcmp(magic, MAGIC, 4) != 0) bad("it does not start with the MCVG signature");
 
     // Check version
     uint8_t version;
-    if (!reader.readU8(version)) return false;
-    if (version != FORMAT_VERSION) return false;
+    if (!reader.readU8(version)) bad(truncated);
+    if (version != FORMAT_VERSION) {
+        bad("unsupported format version " + std::to_string(version) + " (this build reads version " +
+            std::to_string(FORMAT_VERSION) + ")");
+    }
 
-    // Read dimensions
+    // Read dimensions. The same limits as the constructor (#722): the product is checked,
+    // not just each sign, so the buffer below always has width * height * depth voxels.
     int32_t w, h, d;
-    if (!reader.readI32(w) || !reader.readI32(h) || !reader.readI32(d)) return false;
-    if (w <= 0 || h <= 0 || d <= 0) return false;
+    if (!reader.readI32(w) || !reader.readI32(h) || !reader.readI32(d)) bad(truncated);
+    size_t expectedVoxels = 0;
+    try {
+        expectedVoxels = checkDimensions(w, h, d);
+    } catch (const std::invalid_argument& e) {
+        bad(e.what());
+    }
 
     // Read cell size
     float cs;
-    if (!reader.readF32(cs)) return false;
-    if (cs <= 0.0f) return false;
+    if (!reader.readF32(cs)) bad(truncated);
+    if (!std::isfinite(cs) || cs <= 0.0f) bad("the cell size is not a positive finite number");
 
     // Read materials
     uint8_t matCount;
-    if (!reader.readU8(matCount)) return false;
+    if (!reader.readU8(matCount)) bad(truncated);
 
     std::vector<VoxelMaterial> newMaterials;
     newMaterials.reserve(matCount);
     for (uint8_t i = 0; i < matCount; i++) {
         VoxelMaterial mat;
-        if (!reader.readString(mat.name)) return false;
+        if (!reader.readString(mat.name)) bad(truncated);
 
         uint8_t r, g, b, a;
         if (!reader.readU8(r) || !reader.readU8(g) || !reader.readU8(b) || !reader.readU8(a))
-            return false;
+            bad(truncated);
         mat.color = sf::Color(r, g, b, a);
 
         int32_t sprite;
-        if (!reader.readI32(sprite)) return false;
+        if (!reader.readI32(sprite)) bad(truncated);
         mat.spriteIndex = sprite;
 
         uint8_t transp;
-        if (!reader.readU8(transp)) return false;
+        if (!reader.readU8(transp)) bad(truncated);
         mat.transparent = (transp != 0);
 
-        if (!reader.readF32(mat.pathCost)) return false;
-        if (!navCostInRange(mat.pathCost)) return false;  // #670: as add_material
+        if (!reader.readF32(mat.pathCost)) bad(truncated);
+        if (!navCostInRange(mat.pathCost)) {  // #670: as add_material
+            bad("material " + std::to_string(i + 1) + " has a path cost outside 0 or [0.01, 1e6]");
+        }
 
         newMaterials.push_back(mat);
     }
 
-    // Read RLE data length
+    // Read RLE data length: it must be exactly what is left of the buffer.
     uint32_t rleLen;
-    if (!reader.readU32(rleLen)) return false;
+    if (!reader.readU32(rleLen)) bad(truncated);
+    const size_t remaining = size - reader.position();
+    if (rleLen != remaining) {
+        bad("the voxel data length field says " + std::to_string(rleLen) + " bytes but " +
+            std::to_string(remaining) + " follow it");
+    }
 
     // Decode voxel data
-    size_t expectedVoxels = static_cast<size_t>(w) * h * d;
     std::vector<uint8_t> newData;
-    if (!rleDecode(reader, newData, expectedVoxels)) return false;
+    rleDecode(reader, newData, expectedVoxels);
 
     // Success - update the grid
     width_ = w;
@@ -867,8 +953,6 @@ bool VoxelGrid::loadFromBuffer(const uint8_t* data, size_t size) {
     materials_ = std::move(newMaterials);
     data_ = std::move(newData);
     meshDirty_ = true;
-
-    return true;
 }
 
 bool VoxelGrid::save(const std::string& path) const {
@@ -882,19 +966,21 @@ bool VoxelGrid::save(const std::string& path) const {
     return file.good();
 }
 
-bool VoxelGrid::load(const std::string& path) {
+void VoxelGrid::load(const std::string& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) return false;
+    if (!file) throw std::runtime_error("cannot open file");
 
     std::streamsize size = file.tellg();
-    if (size <= 0) return false;
+    if (size < 0) throw std::runtime_error("cannot read file");
 
     file.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> buffer(static_cast<size_t>(size));
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) return false;
+    if (size > 0 && !file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+        throw std::runtime_error("cannot read file");
+    }
 
-    return loadFromBuffer(buffer.data(), buffer.size());
+    loadFromBuffer(buffer.data(), buffer.size());
 }
 
 } // namespace mcrf

@@ -1,4 +1,5 @@
 #include "LdtkParse.h"
+#include "ImportChecks.h"
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -19,17 +20,11 @@ static std::string jsonStr(const nlohmann::json& j, const char* key, const std::
     return it->get<std::string>();
 }
 
-static int jsonInt(const nlohmann::json& j, const char* key, int def = 0) {
-    auto it = j.find(key);
-    if (it == j.end() || it->is_null()) return def;
-    return it->get<int>();
-}
+// Every int read from the file goes through import::jsonInt: a value that is not a number
+// or does not fit an int is an error naming the key, never a wrapped value (#721).
+using import::jsonInt;
 
-static float jsonFloat(const nlohmann::json& j, const char* key, float def = 0.0f) {
-    auto it = j.find(key);
-    if (it == j.end() || it->is_null()) return def;
-    return it->get<float>();
-}
+using import::jsonFloat;
 
 static bool jsonBool(const nlohmann::json& j, const char* key, bool def = false) {
     auto it = j.find(key);
@@ -40,7 +35,7 @@ static bool jsonBool(const nlohmann::json& j, const char* key, bool def = false)
 static std::string readFile(const std::string& path) {
     std::ifstream f(path);
     if (!f.is_open()) {
-        throw std::runtime_error("Cannot open file: " + path);
+        throw std::runtime_error("cannot open file");
     }
     std::stringstream ss;
     ss << f.rdbuf();
@@ -79,11 +74,21 @@ static std::shared_ptr<tiled::TileSetData> parseTilesetDef(
     ts->tile_height = grid_size;
     ts->columns = jsonInt(def, "__cWid");
     int rows = jsonInt(def, "__cHei");
-    ts->tile_count = ts->columns * rows;
     ts->margin = jsonInt(def, "padding");
     ts->spacing = jsonInt(def, "spacing");
     ts->image_width = jsonInt(def, "pxWid");
     ts->image_height = jsonInt(def, "pxHei");
+    const std::string what = "tileset '" + ts->name + "'";
+    if (grid_size < 0 || ts->columns < 0 || rows < 0 || ts->margin < 0 || ts->spacing < 0 ||
+        ts->image_width < 0 || ts->image_height < 0) {
+        import::fail(what, "has a negative tileGridSize, __cWid, __cHei, padding, spacing, pxWid or pxHei");
+    }
+    const long long tile_count = static_cast<long long>(ts->columns) * rows;
+    if (tile_count > std::numeric_limits<int>::max()) {
+        import::fail(what, "has too many tiles: __cWid " + std::to_string(ts->columns) +
+                     " x __cHei " + std::to_string(rows));
+    }
+    ts->tile_count = static_cast<int>(tile_count);
 
     // Per-tile custom data
     if (def.contains("customData") && def["customData"].is_array()) {
@@ -105,7 +110,7 @@ static std::shared_ptr<tiled::TileSetData> parseTilesetDef(
             std::string enum_id = jsonStr(et, "enumValueId");
             if (et.contains("tileIds") && et["tileIds"].is_array()) {
                 for (const auto& tid_json : et["tileIds"]) {
-                    int tile_id = tid_json.get<int>();
+                    int tile_id = import::jsonToInt(tid_json, "tileset '" + ts->name + "' enumTags tileIds value");
                     auto& ti = ts->tile_info[tile_id];
                     ti.id = tile_id;
                     ti.properties["enum_tag"] = tiled::PropertyValue(enum_id);
@@ -122,14 +127,25 @@ static std::shared_ptr<tiled::TileSetData> parseTilesetDef(
 // LDtk stores tile references as [x, y] pixel rectangles
 // ============================================================
 
-static int rectToTileId(const nlohmann::json& rect, int tile_size, int columns) {
+// A tile's index in its tileset from the [x, y] pixel position of its rectangle. Computed
+// in 64 bits; a result outside 0..INT_MAX is an error (#721).
+static int pixelToTileId(int px_x, int px_y, int tile_size, int columns, const std::string& what) {
+    long long col = px_x / tile_size;
+    long long row = px_y / tile_size;
+    long long id = row * columns + col;
+    if (px_x < 0 || px_y < 0 || id > std::numeric_limits<int>::max()) {
+        import::fail(what, "is not a tile of its tileset: pixel position [" +
+                     std::to_string(px_x) + ", " + std::to_string(px_y) + "]");
+    }
+    return static_cast<int>(id);
+}
+
+static int rectToTileId(const nlohmann::json& rect, int tile_size, int columns, const std::string& what) {
     if (!rect.is_array() || rect.size() < 2) return -1;
-    int px_x = rect[0].get<int>();
-    int px_y = rect[1].get<int>();
+    int px_x = import::jsonToInt(rect[0], what + " x");
+    int px_y = import::jsonToInt(rect[1], what + " y");
     if (tile_size <= 0 || columns <= 0) return -1;
-    int col = px_x / tile_size;
-    int row = px_y / tile_size;
-    return row * columns + col;
+    return pixelToTileId(px_x, px_y, tile_size, columns, what);
 }
 
 // ============================================================
@@ -137,11 +153,17 @@ static int rectToTileId(const nlohmann::json& rect, int tile_size, int columns) 
 // ============================================================
 
 static AutoRule parseAutoRule(const nlohmann::json& rule_json,
-                              int tileset_grid_size, int tileset_columns)
+                              int tileset_grid_size, int tileset_columns,
+                              const std::string& layer_name)
 {
     AutoRule rule;
     rule.uid = jsonInt(rule_json, "uid");
-    rule.size = jsonInt(rule_json, "size", 3);
+    const std::string what = "auto-rule uid " + std::to_string(rule.uid) + " of layer '" + layer_name + "'";
+    try {
+        rule.size = jsonInt(rule_json, "size", 3);
+    } catch (const std::runtime_error& e) {
+        import::fail(what + ":", e.what());
+    }
     rule.active = jsonBool(rule_json, "active", true);
     rule.chance = jsonFloat(rule_json, "chance", 1.0f);
     rule.breakOnMatch = jsonBool(rule_json, "breakOnMatch", true);
@@ -153,11 +175,25 @@ static AutoRule parseAutoRule(const nlohmann::json& rule_json,
     rule.pivotX = jsonFloat(rule_json, "pivotX") >= 0.5f ? 1 : 0;
     rule.pivotY = jsonFloat(rule_json, "pivotY") >= 0.5f ? 1 : 0;
 
-    // Pattern: flat array of size*size integers
-    if (rule_json.contains("pattern") && rule_json["pattern"].is_array()) {
-        for (const auto& val : rule_json["pattern"]) {
-            rule.pattern.push_back(val.get<int>());
-        }
+    // Pattern: flat array of size*size integers. The resolver indexes pattern[y * size + x]
+    // for every x, y < size, so a rule whose size and pattern disagree is refused here
+    // (#721: it was a heap overflow in resolve()/apply()).
+    if (rule.size < 1 || rule.size % 2 == 0) {
+        import::fail(what, "has size " + std::to_string(rule.size) +
+                     "; a rule's size must be a positive odd number");
+    }
+    auto pattern_it = rule_json.find("pattern");
+    if (pattern_it == rule_json.end() || !pattern_it->is_array()) {
+        import::fail(what, "has no pattern array");
+    }
+    const unsigned long long cells = static_cast<unsigned long long>(rule.size) * rule.size;
+    if (pattern_it->size() != cells) {
+        import::fail(what, "has size " + std::to_string(rule.size) + ", which needs a pattern of " +
+                     std::to_string(cells) + " values; its pattern has " + std::to_string(pattern_it->size()));
+    }
+    rule.pattern.reserve(pattern_it->size());
+    for (const auto& val : *pattern_it) {
+        rule.pattern.push_back(import::jsonToInt(val, what + " pattern value"));
     }
 
     // Tile IDs from tileRectsIds
@@ -173,10 +209,10 @@ static AutoRule parseAutoRule(const nlohmann::json& rule_json,
             if (first.is_number_integer()) {
                 // Flat tile ID format: [tile_id] or [tile_id, ...]
                 // Take first element as the tile ID for this alternative
-                rule.tile_ids.push_back(first.get<int>());
+                rule.tile_ids.push_back(import::jsonToInt(first, what + " tile id"));
             } else if (first.is_array()) {
                 // Pixel rect format: [[px_x, px_y], ...]
-                int tid = rectToTileId(first, tileset_grid_size, tileset_columns);
+                int tid = rectToTileId(first, tileset_grid_size, tileset_columns, what + " tile rect");
                 if (tid >= 0) {
                     rule.tile_ids.push_back(tid);
                 }
@@ -187,8 +223,11 @@ static AutoRule parseAutoRule(const nlohmann::json& rule_json,
     // Fallback: legacy tileIds field
     if (rule.tile_ids.empty() && rule_json.contains("tileIds") && rule_json["tileIds"].is_array()) {
         for (const auto& tid : rule_json["tileIds"]) {
-            rule.tile_ids.push_back(tid.get<int>());
+            rule.tile_ids.push_back(import::jsonToInt(tid, what + " tile id"));
         }
+    }
+    for (int tid : rule.tile_ids) {
+        if (tid < 0) import::fail(what, "has a negative tile id: " + std::to_string(tid));
     }
 
     return rule;
@@ -230,7 +269,7 @@ static AutoRuleSet parseAutoRuleSet(const nlohmann::json& layer_def,
 
             if (group_json.contains("rules") && group_json["rules"].is_array()) {
                 for (const auto& rule_json : group_json["rules"]) {
-                    group.rules.push_back(parseAutoRule(rule_json, ts_grid, ts_columns));
+                    group.rules.push_back(parseAutoRule(rule_json, ts_grid, ts_columns, rs.name));
                 }
             }
 
@@ -246,39 +285,46 @@ static AutoRuleSet parseAutoRuleSet(const nlohmann::json& layer_def,
 // ============================================================
 
 static std::vector<PrecomputedTile> parseAutoLayerTiles(
-    const nlohmann::json& tiles_json, int tile_size, int columns, int grid_size)
+    const nlohmann::json& tiles_json, int tile_size, int columns, int grid_size,
+    const std::string& layer_name)
 {
     std::vector<PrecomputedTile> result;
     if (!tiles_json.is_array()) return result;
+    const std::string what = "tile of layer '" + layer_name + "'";
+
+    // A tile's cell is its pixel position divided by the layer's cell size.
+    if (!tiles_json.empty() && grid_size <= 0) {
+        import::fail("layer '" + layer_name + "'", "has tiles but its __gridSize is " +
+                     std::to_string(grid_size) + " (must be positive)");
+    }
 
     for (const auto& t : tiles_json) {
         PrecomputedTile pt;
+        if (!t.is_object()) import::fail(what, "is not an object");
 
-        // Tile ID from src rect [x, y]
-        if (t.contains("src") && t["src"].is_array() && t["src"].size() >= 2) {
-            int px_x = t["src"][0].get<int>();
-            int px_y = t["src"][1].get<int>();
-            if (tile_size > 0 && columns > 0) {
-                int col = px_x / tile_size;
-                int row = px_y / tile_size;
-                pt.tile_id = row * columns + col;
-            } else {
-                pt.tile_id = 0;
-            }
-        } else {
+        // Tile ID: "t" is the tile's index in its tileset, written by every LDtk version
+        // this loader reads. Only without it is the index derived from the "src" pixel
+        // rectangle, which needs the tileset's geometry; a tile with neither has no id
+        // (it used to become tile 0, #721).
+        if (t.contains("t") && !t["t"].is_null()) {
             pt.tile_id = jsonInt(t, "t");
+        } else if (t.contains("src") && t["src"].is_array() && t["src"].size() >= 2 &&
+                   tile_size > 0 && columns > 0) {
+            int px_x = import::jsonToInt(t["src"][0], what + " src x");
+            int px_y = import::jsonToInt(t["src"][1], what + " src y");
+            pt.tile_id = pixelToTileId(px_x, px_y, tile_size, columns, what + " src");
+        } else {
+            import::fail(what, "has no tile id: no 't', and no 'src' with a known tileset");
         }
+        if (pt.tile_id < 0) import::fail(what, "has a negative tile id: " + std::to_string(pt.tile_id));
 
-        // Grid position from px array [x, y]
-        if (t.contains("px") && t["px"].is_array() && t["px"].size() >= 2) {
-            int px_x = t["px"][0].get<int>();
-            int px_y = t["px"][1].get<int>();
-            // Convert pixel position to grid cell
-            if (grid_size > 0) {
-                pt.grid_x = px_x / grid_size;
-                pt.grid_y = px_y / grid_size;
-            }
+        // Grid position from px array [x, y]. Required: without it the tile has no cell
+        // (grid_x / grid_y used to be returned uninitialised, #721).
+        if (!(t.contains("px") && t["px"].is_array() && t["px"].size() >= 2)) {
+            import::fail(what, "has no 'px' [x, y] position");
         }
+        pt.grid_x = import::jsonToInt(t["px"][0], what + " px x") / grid_size;
+        pt.grid_y = import::jsonToInt(t["px"][1], what + " px y") / grid_size;
 
         // Flip flags: f field (0=none, 1=flipX, 2=flipY, 3=both)
         pt.flip = jsonInt(t, "f");
@@ -295,10 +341,11 @@ static std::vector<PrecomputedTile> parseAutoLayerTiles(
 // ============================================================
 
 static std::vector<PrecomputedTile> parseGridTiles(
-    const nlohmann::json& tiles_json, int tile_size, int columns, int grid_size)
+    const nlohmann::json& tiles_json, int tile_size, int columns, int grid_size,
+    const std::string& layer_name)
 {
     // Same format as auto-layer tiles
-    return parseAutoLayerTiles(tiles_json, tile_size, columns, grid_size);
+    return parseAutoLayerTiles(tiles_json, tile_size, columns, grid_size, layer_name);
 }
 
 // ============================================================
@@ -326,23 +373,34 @@ static LevelLayerData parseLayerInstance(
         ts_columns = ts_it->second->columns;
     }
 
-    // IntGrid values (CSV format)
+    const std::string what = "layer '" + layer.name + "'";
+    const std::uint64_t cells = import::cellCount(layer.width, layer.height, what);
+
+    // IntGrid values (CSV format): one per cell, row by row. A layer with a different count
+    // is refused: a consumer indexing intgrid[y * width + x] would read outside it.
     if (layer_json.contains("intGridCsv") && layer_json["intGridCsv"].is_array()) {
-        for (const auto& val : layer_json["intGridCsv"]) {
-            layer.intgrid.push_back(val.get<int>());
+        const auto& csv = layer_json["intGridCsv"];
+        if (!csv.empty() && csv.size() != cells) {
+            import::fail(what, "has " + std::to_string(csv.size()) + " intGridCsv values, expected " +
+                         std::to_string(cells) + " (" + std::to_string(layer.width) + "x" +
+                         std::to_string(layer.height) + ")");
+        }
+        layer.intgrid.reserve(csv.size());
+        for (const auto& val : csv) {
+            layer.intgrid.push_back(import::jsonToInt(val, what + " intGridCsv value"));
         }
     }
 
     // Auto-layer tiles
     if (layer_json.contains("autoLayerTiles") && layer_json["autoLayerTiles"].is_array()) {
         layer.auto_tiles = parseAutoLayerTiles(
-            layer_json["autoLayerTiles"], ts_grid, ts_columns, layer.gridSize);
+            layer_json["autoLayerTiles"], ts_grid, ts_columns, layer.gridSize, layer.name);
     }
 
     // Grid tiles (manual placement)
     if (layer_json.contains("gridTiles") && layer_json["gridTiles"].is_array()) {
         layer.grid_tiles = parseGridTiles(
-            layer_json["gridTiles"], ts_grid, ts_columns, layer.gridSize);
+            layer_json["gridTiles"], ts_grid, ts_columns, layer.gridSize, layer.name);
     }
 
     // Entity instances
@@ -382,10 +440,28 @@ static LevelData parseLevel(
 // Public API: load LDtk project
 // ============================================================
 
+static std::shared_ptr<LdtkProjectData> parseLdtkProject(const std::string& abs_path);
+
 std::shared_ptr<LdtkProjectData> loadLdtkProject(const std::string& path) {
     std::string abs_path = std::filesystem::absolute(path).string();
+    try {
+        return parseLdtkProject(abs_path);
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        // Every failure names the file (#721).
+        throw std::runtime_error(abs_path + ": " + e.what());
+    }
+}
+
+static std::shared_ptr<LdtkProjectData> parseLdtkProject(const std::string& abs_path) {
     std::string text = readFile(abs_path);
-    nlohmann::json j = nlohmann::json::parse(text);
+    // Depth-limited: the enum and entity JSON kept below is copied and converted to Python
+    // recursively (#721: a deeply nested file overflowed the stack).
+    nlohmann::json j = import::parseJson(text);
+    if (!j.is_object()) {
+        throw std::runtime_error("not an LDtk project: the top-level JSON value is not an object");
+    }
 
     auto proj = std::make_shared<LdtkProjectData>();
     proj->source_path = abs_path;

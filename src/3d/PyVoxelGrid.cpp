@@ -75,34 +75,39 @@ int PyVoxelGrid::init(PyVoxelGridObject* self, PyObject* args, PyObject* kwds) {
     PyObject* d_obj = sz_items[2];
 
     bool valid = true;
-    if (PyLong_Check(w_obj)) width = (int)PyLong_AsLong(w_obj); else valid = false;
-    if (PyLong_Check(h_obj)) height = (int)PyLong_AsLong(h_obj); else valid = false;
-    if (PyLong_Check(d_obj)) depth = (int)PyLong_AsLong(d_obj); else valid = false;
+    if (PyLong_Check(w_obj)) width = PyLong_AsInt(w_obj); else valid = false;
+    if (PyLong_Check(h_obj)) height = PyLong_AsInt(h_obj); else valid = false;
+    if (PyLong_Check(d_obj)) depth = PyLong_AsInt(d_obj); else valid = false;
 
     Py_DECREF(w_obj);
     Py_DECREF(h_obj);
     Py_DECREF(d_obj);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return -1;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "size elements must be integers");
         return -1;
     }
 
-    if (width <= 0 || height <= 0 || depth <= 0) {
-        PyErr_SetString(PyExc_ValueError, "size dimensions must be positive");
+    if (!std::isfinite(cell_size) || cell_size <= 0.0f) {
+        PyErr_SetString(PyExc_ValueError, "cell_size must be a positive finite number");
         return -1;
     }
 
-    if (cell_size <= 0.0f) {
-        PyErr_SetString(PyExc_ValueError, "cell_size must be positive");
-        return -1;
-    }
-
-    // Create the VoxelGrid
+    // Create the VoxelGrid. The size limits live in VoxelGrid::checkDimensions (#722), the
+    // one place that also checks load() / from_bytes().
     try {
+        mcrf::VoxelGrid::checkDimensions(width, height, depth);
         self->data = std::make_shared<mcrf::VoxelGrid>(width, height, depth, cell_size);
         self->data->setPitch(pitch);
         self->data->setRoll(roll);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return -1;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return -1;
@@ -556,15 +561,17 @@ PyObject* PyVoxelGrid::fill_box(PyVoxelGridObject* self, PyObject* args) {
     }
 
     bool valid = true;
-    if (PyLong_Check(items[0])) x0 = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) y0 = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) z0 = (int)PyLong_AsLong(items[2]); else valid = false;
-    if (PyLong_Check(items[3])) x1 = (int)PyLong_AsLong(items[3]); else valid = false;
-    if (PyLong_Check(items[4])) y1 = (int)PyLong_AsLong(items[4]); else valid = false;
-    if (PyLong_Check(items[5])) z1 = (int)PyLong_AsLong(items[5]); else valid = false;
+    if (PyLong_Check(items[0])) x0 = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) y0 = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) z0 = PyLong_AsInt(items[2]); else valid = false;
+    if (PyLong_Check(items[3])) x1 = PyLong_AsInt(items[3]); else valid = false;
+    if (PyLong_Check(items[4])) y1 = PyLong_AsInt(items[4]); else valid = false;
+    if (PyLong_Check(items[5])) z1 = PyLong_AsInt(items[5]); else valid = false;
 
     for (int i = 0; i < 6; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "coordinate elements must be integers");
         return nullptr;
@@ -600,7 +607,13 @@ PyObject* PyVoxelGrid::rebuild_mesh(PyVoxelGridObject* self, PyObject* Py_UNUSED
         return nullptr;
     }
 
-    self->data->rebuildMesh();
+    try {
+        self->data->rebuildMesh();
+    } catch (const std::bad_alloc&) {
+        // A large grid with many exposed faces can need more vertex memory than there is.
+        self->data->markDirty();
+        return PyErr_NoMemory();
+    }
     Py_RETURN_NONE;
 }
 
@@ -692,15 +705,17 @@ PyObject* PyVoxelGrid::fill_box_hollow(PyVoxelGridObject* self, PyObject* args, 
     }
 
     bool valid = true;
-    if (PyLong_Check(items[0])) x0 = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) y0 = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) z0 = (int)PyLong_AsLong(items[2]); else valid = false;
-    if (PyLong_Check(items[3])) x1 = (int)PyLong_AsLong(items[3]); else valid = false;
-    if (PyLong_Check(items[4])) y1 = (int)PyLong_AsLong(items[4]); else valid = false;
-    if (PyLong_Check(items[5])) z1 = (int)PyLong_AsLong(items[5]); else valid = false;
+    if (PyLong_Check(items[0])) x0 = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) y0 = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) z0 = PyLong_AsInt(items[2]); else valid = false;
+    if (PyLong_Check(items[3])) x1 = PyLong_AsInt(items[3]); else valid = false;
+    if (PyLong_Check(items[4])) y1 = PyLong_AsInt(items[4]); else valid = false;
+    if (PyLong_Check(items[5])) z1 = PyLong_AsInt(items[5]); else valid = false;
 
     for (int i = 0; i < 6; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "coordinate elements must be integers");
         return nullptr;
@@ -748,12 +763,14 @@ PyObject* PyVoxelGrid::fill_sphere(PyVoxelGridObject* self, PyObject* args) {
     if (!fetch_items(center_obj, 3, items)) return nullptr;
 
     bool valid = true;
-    if (PyLong_Check(items[0])) cx = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) cy = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) cz = (int)PyLong_AsLong(items[2]); else valid = false;
+    if (PyLong_Check(items[0])) cx = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) cy = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) cz = PyLong_AsInt(items[2]); else valid = false;
 
     for (int i = 0; i < 3; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "center elements must be integers");
         return nullptr;
@@ -807,12 +824,14 @@ PyObject* PyVoxelGrid::fill_cylinder(PyVoxelGridObject* self, PyObject* args) {
     if (!fetch_items(base_obj, 3, items)) return nullptr;
 
     bool valid = true;
-    if (PyLong_Check(items[0])) cx = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) cy = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) cz = (int)PyLong_AsLong(items[2]); else valid = false;
+    if (PyLong_Check(items[0])) cx = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) cy = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) cz = PyLong_AsInt(items[2]); else valid = false;
 
     for (int i = 0; i < 3; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "base_pos elements must be integers");
         return nullptr;
@@ -871,21 +890,28 @@ PyObject* PyVoxelGrid::fill_noise(PyVoxelGridObject* self, PyObject* args, PyObj
     }
 
     bool valid = true;
-    if (PyLong_Check(items[0])) x0 = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) y0 = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) z0 = (int)PyLong_AsLong(items[2]); else valid = false;
-    if (PyLong_Check(items[3])) x1 = (int)PyLong_AsLong(items[3]); else valid = false;
-    if (PyLong_Check(items[4])) y1 = (int)PyLong_AsLong(items[4]); else valid = false;
-    if (PyLong_Check(items[5])) z1 = (int)PyLong_AsLong(items[5]); else valid = false;
+    if (PyLong_Check(items[0])) x0 = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) y0 = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) z0 = PyLong_AsInt(items[2]); else valid = false;
+    if (PyLong_Check(items[3])) x1 = PyLong_AsInt(items[3]); else valid = false;
+    if (PyLong_Check(items[4])) y1 = PyLong_AsInt(items[4]); else valid = false;
+    if (PyLong_Check(items[5])) z1 = PyLong_AsInt(items[5]); else valid = false;
 
     for (int i = 0; i < 6; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "coordinate elements must be integers");
         return nullptr;
     }
 
-    self->data->fillNoise(x0, y0, z0, x1, y1, z1, static_cast<uint8_t>(material), threshold, scale, seed);
+    try {
+        self->data->fillNoise(x0, y0, z0, x1, y1, z1, static_cast<uint8_t>(material), threshold, scale, seed);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -930,15 +956,17 @@ PyObject* PyVoxelGrid::copy_region(PyVoxelGridObject* self, PyObject* args) {
     }
 
     bool valid = true;
-    if (PyLong_Check(items[0])) x0 = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) y0 = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) z0 = (int)PyLong_AsLong(items[2]); else valid = false;
-    if (PyLong_Check(items[3])) x1 = (int)PyLong_AsLong(items[3]); else valid = false;
-    if (PyLong_Check(items[4])) y1 = (int)PyLong_AsLong(items[4]); else valid = false;
-    if (PyLong_Check(items[5])) z1 = (int)PyLong_AsLong(items[5]); else valid = false;
+    if (PyLong_Check(items[0])) x0 = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) y0 = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) z0 = PyLong_AsInt(items[2]); else valid = false;
+    if (PyLong_Check(items[3])) x1 = PyLong_AsInt(items[3]); else valid = false;
+    if (PyLong_Check(items[4])) y1 = PyLong_AsInt(items[4]); else valid = false;
+    if (PyLong_Check(items[5])) z1 = PyLong_AsInt(items[5]); else valid = false;
 
     for (int i = 0; i < 6; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "coordinate elements must be integers");
         return nullptr;
@@ -1002,18 +1030,25 @@ PyObject* PyVoxelGrid::paste_region(PyVoxelGridObject* self, PyObject* args, PyO
     if (!fetch_items(pos_obj, 3, items)) return nullptr;
 
     bool valid = true;
-    if (PyLong_Check(items[0])) x = (int)PyLong_AsLong(items[0]); else valid = false;
-    if (PyLong_Check(items[1])) y = (int)PyLong_AsLong(items[1]); else valid = false;
-    if (PyLong_Check(items[2])) z = (int)PyLong_AsLong(items[2]); else valid = false;
+    if (PyLong_Check(items[0])) x = PyLong_AsInt(items[0]); else valid = false;
+    if (PyLong_Check(items[1])) y = PyLong_AsInt(items[1]); else valid = false;
+    if (PyLong_Check(items[2])) z = PyLong_AsInt(items[2]); else valid = false;
 
     for (int i = 0; i < 3; i++) Py_DECREF(items[i]);
 
+    // PyLong_AsInt: a Python int outside C int raises OverflowError (#722: it was truncated)
+    if (PyErr_Occurred()) return nullptr;
     if (!valid) {
         PyErr_SetString(PyExc_TypeError, "position elements must be integers");
         return nullptr;
     }
 
-    self->data->pasteRegion(*py_region->data, x, y, z, skip_air != 0);
+    try {
+        self->data->pasteRegion(*py_region->data, x, y, z, skip_air != 0);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -1050,11 +1085,20 @@ PyObject* PyVoxelGrid::load(PyVoxelGridObject* self, PyObject* args) {
         return nullptr;
     }
 
-    if (self->data->load(path)) {
-        Py_RETURN_TRUE;
-    } else {
-        Py_RETURN_FALSE;
+    // #722: a file that cannot be read or is not a valid grid raises, naming the file; it
+    // used to return False (and a file with overflowing dimensions returned True).
+    try {
+        self->data->load(path);
+    } catch (const mcrf::VoxelFormatError& e) {
+        PyErr_Format(PyExc_ValueError, "VoxelGrid.load: '%s': %s", path, e.what());
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_OSError, "VoxelGrid.load: '%s': %s", path, e.what());
+        return nullptr;
     }
+    Py_RETURN_TRUE;
 }
 
 PyObject* PyVoxelGrid::to_bytes(PyVoxelGridObject* self, PyObject* Py_UNUSED(args)) {
@@ -1083,16 +1127,19 @@ PyObject* PyVoxelGrid::from_bytes(PyVoxelGridObject* self, PyObject* args) {
         return nullptr;
     }
 
-    bool success = self->data->loadFromBuffer(
-        static_cast<const uint8_t*>(buffer.buf), buffer.len);
-
-    PyBuffer_Release(&buffer);
-
-    if (success) {
-        Py_RETURN_TRUE;
-    } else {
-        Py_RETURN_FALSE;
+    // #722: invalid data raises (it used to return False)
+    try {
+        self->data->loadFromBuffer(static_cast<const uint8_t*>(buffer.buf), buffer.len);
+    } catch (const std::bad_alloc&) {
+        PyBuffer_Release(&buffer);
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyBuffer_Release(&buffer);
+        PyErr_Format(PyExc_ValueError, "VoxelGrid.from_bytes: %s", e.what());
+        return nullptr;
     }
+    PyBuffer_Release(&buffer);
+    Py_RETURN_TRUE;
 }
 
 // =============================================================================
@@ -1266,7 +1313,9 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "    material: material ID for solid areas\n"
      "    threshold: noise threshold (0-1, higher = more solid)\n"
      "    scale: noise scale (smaller = larger features)\n"
-     "    seed: random seed (0 for default)"},
+     "    seed: random seed (0 for default)\n\n"
+     "Raises:\n"
+     "    ValueError: scale is not finite or above 65536 in magnitude, or threshold is NaN."},
     {"copy_region", (PyCFunction)copy_region, METH_VARARGS,
      "copy_region(min_coord: tuple[int, int, int], max_coord: tuple[int, int, int], /) -> VoxelRegion\n\n"
      "Copy a rectangular region to a VoxelRegion prefab.\n\n"
@@ -1339,9 +1388,14 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "Args:\n"
      "    path: File path to load from\n\n"
      "Returns:\n"
-     "    True on success, False on failure.\n\n"
+     "    True. Failure raises; it never returns False.\n\n"
+     "Raises:\n"
+     "    OSError: the file cannot be read.\n"
+     "    ValueError: the file is not a valid voxel grid (bad signature or version,\n"
+     "        dimensions outside the limits of VoxelGrid(), truncated, or voxel data\n"
+     "        that does not fill the grid exactly). The message names the file.\n\n"
      "Note: This replaces the current grid data entirely, including\n"
-     "dimensions and material palette."},
+     "dimensions and material palette. A failed load leaves the grid unchanged."},
     {"to_bytes", (PyCFunction)PyVoxelGrid::to_bytes, METH_NOARGS,
      "to_bytes() -> bytes\n\n"
      "Serialize the voxel grid to a bytes object.\n\n"
@@ -1354,8 +1408,11 @@ PyMethodDef PyVoxelGrid::methods[] = {
      "Args:\n"
      "    data: bytes object containing serialized grid data\n\n"
      "Returns:\n"
-     "    True on success, False on failure.\n\n"
-     "Note: This replaces the current grid data entirely."},
+     "    True. Failure raises; it never returns False.\n\n"
+     "Raises:\n"
+     "    ValueError: the data is not a valid voxel grid (see load()).\n\n"
+     "Note: This replaces the current grid data entirely. A failed load leaves the\n"
+     "grid unchanged."},
     {nullptr}  // Sentinel
 };
 

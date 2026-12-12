@@ -1,4 +1,5 @@
 #include "PyTileMapFile.h"
+#include "ImportChecks.h"
 #include "TerminalLayer.h"  // #550: refused as a target
 #include "PyTileSetFile.h"
 #include "TiledParse.h"
@@ -28,7 +29,11 @@ int PyTileMapFile::init(PyTileMapFileObject* self, PyObject* args, PyObject* kwd
 
     try {
         self->data = loadTileMap(path);
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
     } catch (const std::exception& e) {
+        // e.what() starts with the file's path (#723)
         PyErr_Format(PyExc_IOError, "Failed to load tilemap: %s", e.what());
         return -1;
     }
@@ -58,34 +63,42 @@ PyObject* PyTileMapFile::repr(PyObject* obj) {
 // ============================================================
 
 PyObject* PyTileMapFile::get_width(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->width);
 }
 
 PyObject* PyTileMapFile::get_height(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->height);
 }
 
 PyObject* PyTileMapFile::get_tile_width(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tile_width);
 }
 
 PyObject* PyTileMapFile::get_tile_height(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tile_height);
 }
 
 PyObject* PyTileMapFile::get_orientation(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyUnicode_FromString(self->data->orientation.c_str());
 }
 
 PyObject* PyTileMapFile::get_properties(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return propertiesToPython(self->data->properties);
 }
 
 PyObject* PyTileMapFile::get_tileset_count(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tilesets.size());
 }
 
 PyObject* PyTileMapFile::get_tile_layer_names(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     PyObject* list = PyList_New(self->data->tile_layers.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->tile_layers.size(); i++) {
@@ -97,6 +110,7 @@ PyObject* PyTileMapFile::get_tile_layer_names(PyTileMapFileObject* self, void*) 
 }
 
 PyObject* PyTileMapFile::get_object_layer_names(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     PyObject* list = PyList_New(self->data->object_layers.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->object_layers.size(); i++) {
@@ -112,6 +126,7 @@ PyObject* PyTileMapFile::get_object_layer_names(PyTileMapFileObject* self, void*
 // ============================================================
 
 PyObject* PyTileMapFile::tileset(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     int index;
     if (!PyArg_ParseTuple(args, "i", &index))
         return NULL;
@@ -133,6 +148,7 @@ PyObject* PyTileMapFile::tileset(PyTileMapFileObject* self, PyObject* args) {
 }
 
 PyObject* PyTileMapFile::tile_layer_data(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     const char* name;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -153,6 +169,7 @@ PyObject* PyTileMapFile::tile_layer_data(PyTileMapFileObject* self, PyObject* ar
 }
 
 PyObject* PyTileMapFile::resolve_gid(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     unsigned int gid;
     if (!PyArg_ParseTuple(args, "I", &gid))
         return NULL;
@@ -183,6 +200,7 @@ PyObject* PyTileMapFile::resolve_gid(PyTileMapFileObject* self, PyObject* args) 
 }
 
 PyObject* PyTileMapFile::object_layer(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     const char* name;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -198,6 +216,7 @@ PyObject* PyTileMapFile::object_layer(PyTileMapFileObject* self, PyObject* args)
 }
 
 PyObject* PyTileMapFile::apply_to_tile_layer(PyTileMapFileObject* self, PyObject* args, PyObject* kwds) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     static const char* keywords[] = {"tile_layer", "layer_name", "tileset_index", nullptr};
     PyObject* tlayer_obj;
     const char* layer_name;
@@ -240,9 +259,16 @@ PyObject* PyTileMapFile::apply_to_tile_layer(PyTileMapFileObject* self, PyObject
 
     int w = tld->width;
     int h = tld->height;
+    // The loader guarantees one gid per cell; this holds for a TileLayerData built any other
+    // way (#723: a short layer was read past its end, into the target's cells).
+    if (w < 0 || h < 0 || static_cast<size_t>(w) * static_cast<size_t>(h) != tld->global_gids.size()) {
+        PyErr_Format(PyExc_ValueError, "Tile layer '%s' has %zu tiles for a size of %dx%d",
+            layer_name, tld->global_gids.size(), w, h);
+        return NULL;
+    }
     for (int y = 0; y < h && y < tlayer->data->grid_y; y++) {
         for (int x = 0; x < w && x < tlayer->data->grid_x; x++) {
-            uint32_t gid = tld->global_gids[y * w + x];
+            uint32_t gid = tld->global_gids[static_cast<size_t>(y) * w + x];
             if (gid == 0) {
                 tlayer->data->at(x, y) = -1; // empty
                 continue;

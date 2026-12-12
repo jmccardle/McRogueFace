@@ -1,4 +1,5 @@
 #include "TiledParse.h"
+#include "ImportChecks.h"
 #include "RapidXML/rapidxml.hpp"
 #include <fstream>
 #include <sstream>
@@ -16,7 +17,7 @@ namespace tiled {
 static std::string readFile(const std::string& path) {
     std::ifstream f(path);
     if (!f.is_open()) {
-        throw std::runtime_error("Cannot open file: " + path);
+        throw std::runtime_error("cannot open file");
     }
     std::stringstream ss;
     ss << f.rdbuf();
@@ -44,16 +45,64 @@ static std::string xmlAttr(rapidxml::xml_node<>* node, const char* name) {
     return attr ? std::string(attr->value(), attr->value_size()) : "";
 }
 
+// "<node> attribute 'name'", for error messages
+static std::string xmlWhat(rapidxml::xml_node<>* node, const char* name) {
+    return "<" + std::string(node->name(), node->name_size()) + "> attribute '" + name + "'";
+}
+
+// Text -> float: the whole text must be a finite number.
+static float parseFloat(const std::string& text, const std::string& what) {
+    std::string t = import::trimmed(text);
+    size_t used = 0;
+    float v = 0.0f;
+    try {
+        v = std::stof(t, &used);
+    } catch (const std::exception&) {
+        import::fail(what, "is not a number: '" + text.substr(0, 40) + "'");
+    }
+    if (used != t.size() || !(v >= -std::numeric_limits<float>::max() && v <= std::numeric_limits<float>::max()))
+        import::fail(what, "is not a finite number: '" + text.substr(0, 40) + "'");
+    return v;
+}
+
+// Every number read from a file is checked (#723): not a number, trailing junk or out of
+// range is an error naming the attribute.
 static int xmlAttrInt(rapidxml::xml_node<>* node, const char* name, int def = 0) {
     auto* attr = node->first_attribute(name);
     if (!attr) return def;
-    return std::stoi(std::string(attr->value(), attr->value_size()));
+    return import::parseNumber<int>(std::string(attr->value(), attr->value_size()), xmlWhat(node, name));
 }
 
 static float xmlAttrFloat(rapidxml::xml_node<>* node, const char* name, float def = 0.0f) {
     auto* attr = node->first_attribute(name);
     if (!attr) return def;
-    return std::stof(std::string(attr->value(), attr->value_size()));
+    return parseFloat(std::string(attr->value(), attr->value_size()), xmlWhat(node, name));
+}
+
+// JSON members, checked the same way. A key that is absent or null gives `def`.
+using import::jsonInt;
+using import::jsonFloat;
+
+static std::string jsonStr(const nlohmann::json& j, const char* key, const std::string& def = "") {
+    if (!j.is_object()) return def;
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (!it->is_string()) import::fail(std::string("'") + key + "'", "must be a string, not " + it->dump().substr(0, 40));
+    return it->get<std::string>();
+}
+
+static bool jsonBool(const nlohmann::json& j, const char* key, bool def) {
+    if (!j.is_object()) return def;
+    auto it = j.find(key);
+    if (it == j.end() || it->is_null()) return def;
+    if (!it->is_boolean()) import::fail(std::string("'") + key + "'", "must be true or false, not " + it->dump().substr(0, 40));
+    return it->get<bool>();
+}
+
+// Parse XML in place (RapidXML modifies `text`), after the nesting-depth check.
+static void parseXml(rapidxml::xml_document<>& doc, std::string& text) {
+    import::checkXmlDepth(text);
+    doc.parse<0>(text.data());
 }
 
 // ============================================================
@@ -64,9 +113,9 @@ static PropertyValue convertProperty(const RawProperty& raw) {
     if (raw.type == "bool") {
         return PropertyValue(raw.value == "true");
     } else if (raw.type == "int") {
-        return PropertyValue(std::stoi(raw.value));
+        return PropertyValue(import::parseNumber<int>(raw.value, "int property '" + raw.name + "'"));
     } else if (raw.type == "float") {
-        return PropertyValue(std::stof(raw.value));
+        return PropertyValue(parseFloat(raw.value, "float property '" + raw.name + "'"));
     } else {
         // Default: string (includes empty type)
         return PropertyValue(raw.value);
@@ -123,11 +172,11 @@ static void parseXmlProperties(rapidxml::xml_node<>* parent, std::vector<RawProp
 static RawTileSet parseTSX(const std::string& path) {
     std::string text = readFile(path);
     rapidxml::xml_document<> doc;
-    doc.parse<0>(text.data());
+    parseXml(doc, text);
 
     auto* tileset_node = doc.first_node("tileset");
     if (!tileset_node) {
-        throw std::runtime_error("No <tileset> element in: " + path);
+        throw std::runtime_error("no <tileset> element");
     }
 
     RawTileSet raw;
@@ -197,9 +246,11 @@ static RawTileSet parseTSX(const std::string& path) {
                 std::istringstream iss(wid_str);
                 std::string token;
                 int idx = 0;
-                while (std::getline(iss, token, ',') && idx < 8) {
-                    wid[idx++] = std::stoi(token);
+                while (std::getline(iss, token, ',')) {
+                    if (idx >= 8) import::fail("wangid", "has more than 8 values: '" + wid_str.substr(0, 60) + "'");
+                    wid[idx++] = import::parseNumber<int>(token, "wangid value");
                 }
+                if (idx != 8) import::fail("wangid", "must be 8 comma-separated values: '" + wid_str.substr(0, 60) + "'");
                 rwt.wang_id = wid;
                 rws.tiles.push_back(std::move(rwt));
             }
@@ -219,8 +270,9 @@ static void parseJsonProperties(const nlohmann::json& j, std::vector<RawProperty
     if (!j.contains("properties") || !j["properties"].is_array()) return;
     for (const auto& prop : j["properties"]) {
         RawProperty rp;
-        rp.name = prop.value("name", "");
-        rp.type = prop.value("type", "");
+        rp.name = jsonStr(prop, "name");
+        rp.type = jsonStr(prop, "type");
+        if (!prop.is_object()) import::fail("property", "is not an object");
         // Value can be different JSON types
         if (prop.contains("value")) {
             const auto& val = prop["value"];
@@ -229,10 +281,10 @@ static void parseJsonProperties(const nlohmann::json& j, std::vector<RawProperty
                 rp.value = val.get<bool>() ? "true" : "false";
             } else if (val.is_number_integer()) {
                 rp.type = "int";
-                rp.value = std::to_string(val.get<int>());
+                rp.value = std::to_string(import::jsonToInt(val, "int property '" + rp.name + "'"));
             } else if (val.is_number_float()) {
                 rp.type = "float";
-                rp.value = std::to_string(val.get<float>());
+                rp.value = std::to_string(import::jsonToFloat(val, "float property '" + rp.name + "'"));
             } else if (val.is_string()) {
                 rp.value = val.get<std::string>();
             }
@@ -243,19 +295,20 @@ static void parseJsonProperties(const nlohmann::json& j, std::vector<RawProperty
 
 static RawTileSet parseTSJ(const std::string& path) {
     std::string text = readFile(path);
-    nlohmann::json j = nlohmann::json::parse(text);
+    nlohmann::json j = import::parseJson(text);
+    if (!j.is_object()) throw std::runtime_error("not a Tiled tileset: the top-level JSON value is not an object");
 
     RawTileSet raw;
-    raw.name = j.value("name", "");
-    raw.tile_width = j.value("tilewidth", 0);
-    raw.tile_height = j.value("tileheight", 0);
-    raw.tile_count = j.value("tilecount", 0);
-    raw.columns = j.value("columns", 0);
-    raw.margin = j.value("margin", 0);
-    raw.spacing = j.value("spacing", 0);
-    raw.image_source = j.value("image", "");
-    raw.image_width = j.value("imagewidth", 0);
-    raw.image_height = j.value("imageheight", 0);
+    raw.name = jsonStr(j, "name");
+    raw.tile_width = jsonInt(j, "tilewidth");
+    raw.tile_height = jsonInt(j, "tileheight");
+    raw.tile_count = jsonInt(j, "tilecount");
+    raw.columns = jsonInt(j, "columns");
+    raw.margin = jsonInt(j, "margin");
+    raw.spacing = jsonInt(j, "spacing");
+    raw.image_source = jsonStr(j, "image");
+    raw.image_width = jsonInt(j, "imagewidth");
+    raw.image_height = jsonInt(j, "imageheight");
 
     parseJsonProperties(j, raw.properties);
 
@@ -263,12 +316,12 @@ static RawTileSet parseTSJ(const std::string& path) {
     if (j.contains("tiles") && j["tiles"].is_array()) {
         for (const auto& tile : j["tiles"]) {
             RawTile rt;
-            rt.id = tile.value("id", 0);
+            rt.id = jsonInt(tile, "id");
             parseJsonProperties(tile, rt.properties);
             if (tile.contains("animation") && tile["animation"].is_array()) {
                 for (const auto& frame : tile["animation"]) {
-                    int tid = frame.value("tileid", 0);
-                    int dur = frame.value("duration", 0);
+                    int tid = jsonInt(frame, "tileid");
+                    int dur = jsonInt(frame, "duration");
                     rt.animation_frames.emplace_back(tid, dur);
                 }
             }
@@ -280,17 +333,17 @@ static RawTileSet parseTSJ(const std::string& path) {
     if (j.contains("wangsets") && j["wangsets"].is_array()) {
         for (const auto& ws : j["wangsets"]) {
             RawWangSet rws;
-            rws.name = ws.value("name", "");
-            rws.type = ws.value("type", "");
+            rws.name = jsonStr(ws, "name");
+            rws.type = jsonStr(ws, "type");
 
             if (ws.contains("colors") && ws["colors"].is_array()) {
                 int ci = 1; // Tiled wang colors are 1-indexed
                 for (const auto& wc : ws["colors"]) {
                     RawWangColor rwc;
-                    rwc.name = wc.value("name", "");
+                    rwc.name = jsonStr(wc, "name");
                     rwc.color_index = ci++;
-                    rwc.tile_id = wc.value("tile", -1);
-                    rwc.probability = wc.value("probability", 1.0f);
+                    rwc.tile_id = jsonInt(wc, "tile", -1);
+                    rwc.probability = jsonFloat(wc, "probability", 1.0f);
                     rws.colors.push_back(std::move(rwc));
                 }
             }
@@ -298,12 +351,14 @@ static RawTileSet parseTSJ(const std::string& path) {
             if (ws.contains("wangtiles") && ws["wangtiles"].is_array()) {
                 for (const auto& wt : ws["wangtiles"]) {
                     RawWangTile rwt;
-                    rwt.tile_id = wt.value("tileid", 0);
+                    rwt.tile_id = jsonInt(wt, "tileid");
                     std::array<int, 8> wid = {};
-                    if (wt.contains("wangid") && wt["wangid"].is_array()) {
-                        for (int i = 0; i < 8 && i < (int)wt["wangid"].size(); i++) {
-                            wid[i] = wt["wangid"][i].get<int>();
-                        }
+                    if (!wt.is_object() || !wt.contains("wangid") || !wt["wangid"].is_array() ||
+                        wt["wangid"].size() != 8) {
+                        import::fail("wangid", "must be an array of 8 values");
+                    }
+                    for (int i = 0; i < 8; i++) {
+                        wid[i] = import::jsonToInt(wt["wangid"][i], "wangid value");
                     }
                     rwt.wang_id = wid;
                     rws.tiles.push_back(std::move(rwt));
@@ -322,6 +377,30 @@ static RawTileSet parseTSJ(const std::string& path) {
 // ============================================================
 
 static std::shared_ptr<TileSetData> buildTileSet(const RawTileSet& raw, const std::string& source_path) {
+    // Geometry is never negative (#723). Zero is allowed: an image-collection tileset has
+    // columns 0, and Texture refuses a zero tile size when one is made from the tileset.
+    const std::pair<const char*, int> geometry[] = {
+        {"tilewidth", raw.tile_width}, {"tileheight", raw.tile_height}, {"tilecount", raw.tile_count},
+        {"columns", raw.columns}, {"margin", raw.margin}, {"spacing", raw.spacing},
+        {"image width", raw.image_width}, {"image height", raw.image_height}};
+    for (const auto& [name, value] : geometry) {
+        if (value < 0) import::fail(std::string("tileset ") + name, "is negative: " + std::to_string(value));
+    }
+    // A Wang id component is a colour index, 0 (none) to 255: packWangId() keeps 8 bits of
+    // each, so a larger one would silently match another colour.
+    for (const auto& rws : raw.wang_sets) {
+        for (const auto& rwt : rws.tiles) {
+            if (rwt.tile_id < 0) {
+                import::fail("wang set '" + rws.name + "'", "has a wangtile with a negative tileid: " + std::to_string(rwt.tile_id));
+            }
+            for (int v : rwt.wang_id) {
+                if (v < 0 || v > 255) {
+                    import::fail("wang set '" + rws.name + "'", "has a wangid value outside 0..255: " + std::to_string(v));
+                }
+            }
+        }
+    }
+
     auto ts = std::make_shared<TileSetData>();
     ts->source_path = source_path;
     ts->name = raw.name;
@@ -388,14 +467,15 @@ static std::shared_ptr<TileSetData> buildTileSet(const RawTileSet& raw, const st
 static RawTileMap parseTMX(const std::string& path) {
     std::string text = readFile(path);
     rapidxml::xml_document<> doc;
-    doc.parse<0>(text.data());
+    parseXml(doc, text);
 
     auto* map_node = doc.first_node("map");
     if (!map_node) {
-        throw std::runtime_error("No <map> element in: " + path);
+        throw std::runtime_error("no <map> element");
     }
 
     RawTileMap raw;
+    raw.infinite = xmlAttrInt(map_node, "infinite") != 0;
     raw.width = xmlAttrInt(map_node, "width");
     raw.height = xmlAttrInt(map_node, "height");
     raw.tile_width = xmlAttrInt(map_node, "tilewidth");
@@ -409,6 +489,7 @@ static RawTileMap parseTMX(const std::string& path) {
         RawTileSetRef ref;
         ref.firstgid = xmlAttrInt(ts, "firstgid");
         ref.source = xmlAttr(ts, "source");
+        ref.has_firstgid = ts->first_attribute("firstgid") != nullptr;
         raw.tileset_refs.push_back(std::move(ref));
     }
 
@@ -427,26 +508,31 @@ static RawTileMap parseTMX(const std::string& path) {
             layer.opacity = xmlAttrFloat(child, "opacity", 1.0f);
             parseXmlProperties(child, layer.properties);
 
-            // Parse CSV tile data
+            // Parse CSV tile data. CSV is the only encoding read; anything else is an error,
+            // not an empty layer (#723).
+            const std::string what = "tile layer '" + layer.name + "'";
             auto* data_node = child->first_node("data");
             if (data_node) {
+                layer.has_data = true;
                 std::string encoding = xmlAttr(data_node, "encoding");
-                if (!encoding.empty() && encoding != "csv") {
-                    throw std::runtime_error("Unsupported tile data encoding: " + encoding +
-                        " (only CSV supported). File: " + path);
+                if (encoding != "csv") {
+                    import::fail(what, "has unsupported tile data encoding '" + encoding +
+                        "' (only encoding=\"csv\" is supported; set Tile Layer Format to CSV in Tiled)");
+                }
+                if (data_node->first_node("chunk")) {
+                    import::fail(what, "is chunked (an infinite map); infinite maps are not supported");
                 }
                 std::string csv(data_node->value(), data_node->value_size());
                 std::istringstream iss(csv);
                 std::string token;
+                bool blank_seen = false;
                 while (std::getline(iss, token, ',')) {
-                    // Trim whitespace
-                    auto start = token.find_first_not_of(" \t\r\n");
-                    if (start == std::string::npos) continue;
-                    auto end = token.find_last_not_of(" \t\r\n");
-                    token = token.substr(start, end - start + 1);
-                    if (!token.empty()) {
-                        layer.tile_data.push_back(static_cast<uint32_t>(std::stoul(token)));
-                    }
+                    token = import::trimmed(token);
+                    // One trailing blank (a final comma or newline) is all that may be empty.
+                    if (blank_seen) import::fail(what, "has an empty tile value in its CSV data");
+                    if (token.empty()) { blank_seen = true; continue; }
+                    layer.tile_data.push_back(import::parseNumber<uint32_t>(
+                        token, what + " tile #" + std::to_string(layer.tile_data.size())));
                 }
             }
 
@@ -466,21 +552,21 @@ static RawTileMap parseTMX(const std::string& path) {
             for (auto* obj = child->first_node("object"); obj; obj = obj->next_sibling("object")) {
                 nlohmann::json obj_json;
                 std::string id_str = xmlAttr(obj, "id");
-                if (!id_str.empty()) obj_json["id"] = std::stoi(id_str);
+                if (!id_str.empty()) obj_json["id"] = import::parseNumber<int>(id_str, "object id");
                 std::string name = xmlAttr(obj, "name");
                 if (!name.empty()) obj_json["name"] = name;
                 std::string type = xmlAttr(obj, "type");
                 if (!type.empty()) obj_json["type"] = type;
                 std::string x_str = xmlAttr(obj, "x");
-                if (!x_str.empty()) obj_json["x"] = std::stof(x_str);
+                if (!x_str.empty()) obj_json["x"] = parseFloat(x_str, "object x");
                 std::string y_str = xmlAttr(obj, "y");
-                if (!y_str.empty()) obj_json["y"] = std::stof(y_str);
+                if (!y_str.empty()) obj_json["y"] = parseFloat(y_str, "object y");
                 std::string w_str = xmlAttr(obj, "width");
-                if (!w_str.empty()) obj_json["width"] = std::stof(w_str);
+                if (!w_str.empty()) obj_json["width"] = parseFloat(w_str, "object width");
                 std::string h_str = xmlAttr(obj, "height");
-                if (!h_str.empty()) obj_json["height"] = std::stof(h_str);
+                if (!h_str.empty()) obj_json["height"] = parseFloat(h_str, "object height");
                 std::string rot_str = xmlAttr(obj, "rotation");
-                if (!rot_str.empty()) obj_json["rotation"] = std::stof(rot_str);
+                if (!rot_str.empty()) obj_json["rotation"] = parseFloat(rot_str, "object rotation");
                 std::string visible_str = xmlAttr(obj, "visible");
                 if (!visible_str.empty()) obj_json["visible"] = (visible_str != "0");
 
@@ -491,8 +577,8 @@ static RawTileMap parseTMX(const std::string& path) {
                     nlohmann::json props_json;
                     for (const auto& rp : obj_props) {
                         if (rp.type == "bool") props_json[rp.name] = (rp.value == "true");
-                        else if (rp.type == "int") props_json[rp.name] = std::stoi(rp.value);
-                        else if (rp.type == "float") props_json[rp.name] = std::stof(rp.value);
+                        else if (rp.type == "int") props_json[rp.name] = import::parseNumber<int>(rp.value, "int property '" + rp.name + "'");
+                        else if (rp.type == "float") props_json[rp.name] = parseFloat(rp.value, "float property '" + rp.name + "'");
                         else props_json[rp.name] = rp.value;
                     }
                     obj_json["properties"] = props_json;
@@ -515,8 +601,8 @@ static RawTileMap parseTMX(const std::string& path) {
                         auto comma = pt.find(',');
                         if (comma != std::string::npos) {
                             nlohmann::json point;
-                            point["x"] = std::stof(pt.substr(0, comma));
-                            point["y"] = std::stof(pt.substr(comma + 1));
+                            point["x"] = parseFloat(pt.substr(0, comma), "polygon point x");
+                            point["y"] = parseFloat(pt.substr(comma + 1), "polygon point y");
                             points_arr.push_back(point);
                         }
                     }
@@ -540,14 +626,18 @@ static RawTileMap parseTMX(const std::string& path) {
 
 static RawTileMap parseTMJ(const std::string& path) {
     std::string text = readFile(path);
-    nlohmann::json j = nlohmann::json::parse(text);
+    // Depth-limited: object layers are kept as JSON, which is copied and converted to
+    // Python recursively (#723: a deeply nested file overflowed the stack).
+    nlohmann::json j = import::parseJson(text);
+    if (!j.is_object()) throw std::runtime_error("not a Tiled map: the top-level JSON value is not an object");
 
     RawTileMap raw;
-    raw.width = j.value("width", 0);
-    raw.height = j.value("height", 0);
-    raw.tile_width = j.value("tilewidth", 0);
-    raw.tile_height = j.value("tileheight", 0);
-    raw.orientation = j.value("orientation", "orthogonal");
+    raw.width = jsonInt(j, "width");
+    raw.height = jsonInt(j, "height");
+    raw.tile_width = jsonInt(j, "tilewidth");
+    raw.tile_height = jsonInt(j, "tileheight");
+    raw.orientation = jsonStr(j, "orientation", "orthogonal");
+    raw.infinite = jsonBool(j, "infinite", false);
 
     parseJsonProperties(j, raw.properties);
 
@@ -555,8 +645,9 @@ static RawTileMap parseTMJ(const std::string& path) {
     if (j.contains("tilesets") && j["tilesets"].is_array()) {
         for (const auto& ts : j["tilesets"]) {
             RawTileSetRef ref;
-            ref.firstgid = ts.value("firstgid", 0);
-            ref.source = ts.value("source", "");
+            ref.firstgid = jsonInt(ts, "firstgid");
+            ref.source = jsonStr(ts, "source");
+            ref.has_firstgid = ts.is_object() && ts.contains("firstgid");
             raw.tileset_refs.push_back(std::move(ref));
         }
     }
@@ -565,19 +656,33 @@ static RawTileMap parseTMJ(const std::string& path) {
     if (j.contains("layers") && j["layers"].is_array()) {
         for (const auto& layer_json : j["layers"]) {
             RawLayer layer;
-            layer.name = layer_json.value("name", "");
-            layer.type = layer_json.value("type", "");
-            layer.width = layer_json.value("width", 0);
-            layer.height = layer_json.value("height", 0);
-            layer.visible = layer_json.value("visible", true);
-            layer.opacity = layer_json.value("opacity", 1.0f);
+            layer.name = jsonStr(layer_json, "name");
+            layer.type = jsonStr(layer_json, "type");
+            layer.width = jsonInt(layer_json, "width");
+            layer.height = jsonInt(layer_json, "height");
+            layer.visible = jsonBool(layer_json, "visible", true);
+            layer.opacity = jsonFloat(layer_json, "opacity", 1.0f);
 
             parseJsonProperties(layer_json, layer.properties);
 
             if (layer.type == "tilelayer") {
-                if (layer_json.contains("data") && layer_json["data"].is_array()) {
-                    for (const auto& val : layer_json["data"]) {
-                        layer.tile_data.push_back(val.get<uint32_t>());
+                // An array of global tile ids is the only form read; a base64 string or
+                // chunks are an error, not an empty layer (#723).
+                const std::string what = "tile layer '" + layer.name + "'";
+                if (layer_json.contains("chunks")) {
+                    import::fail(what, "is chunked (an infinite map); infinite maps are not supported");
+                }
+                if (layer_json.contains("data")) {
+                    layer.has_data = true;
+                    const auto& data = layer_json["data"];
+                    if (!data.is_array()) {
+                        import::fail(what, "has unsupported tile data encoding '" + jsonStr(layer_json, "encoding") +
+                            "' (only a JSON array is supported; set Tile Layer Format to CSV in Tiled)");
+                    }
+                    layer.tile_data.reserve(data.size());
+                    for (const auto& val : data) {
+                        layer.tile_data.push_back(import::jsonToU32(
+                            val, what + " tile #" + std::to_string(layer.tile_data.size())));
                     }
                 }
             }
@@ -608,9 +713,32 @@ static std::shared_ptr<TileMapData> buildTileMap(const RawTileMap& raw, const st
     tm->orientation = raw.orientation;
     tm->properties = convertProperties(raw.properties);
 
-    // Load referenced tilesets
+    if (raw.infinite) {
+        throw std::runtime_error("the map is infinite; infinite maps are not supported "
+                                 "(turn off Infinite in Tiled's Map Properties)");
+    }
+    if (raw.width < 0 || raw.height < 0 || raw.tile_width < 0 || raw.tile_height < 0) {
+        throw std::runtime_error("the map has a negative size or tile size (width, height, tilewidth, tileheight)");
+    }
+
+    // Load referenced tilesets. A global tile id belongs to the last tileset whose firstgid
+    // is not above it, so firstgid is at least 1 and ascending, as Tiled writes it.
     std::string base_dir = parentDir(source_path);
+    int previous_firstgid = 0;
     for (const auto& ref : raw.tileset_refs) {
+        if (!ref.has_firstgid || ref.firstgid < 1) {
+            throw std::runtime_error("tileset reference '" + ref.source + "' has no firstgid of at least 1" +
+                (ref.has_firstgid ? " (firstgid " + std::to_string(ref.firstgid) + ")" : std::string()));
+        }
+        if (ref.firstgid <= previous_firstgid) {
+            throw std::runtime_error("tileset references are not in ascending firstgid order (firstgid " +
+                std::to_string(ref.firstgid) + " after " + std::to_string(previous_firstgid) + ")");
+        }
+        previous_firstgid = ref.firstgid;
+        if (ref.source.empty()) {
+            throw std::runtime_error("the map has an embedded tileset (firstgid " + std::to_string(ref.firstgid) +
+                "); only external tilesets (.tsx / .tsj files) are supported");
+        }
         TileMapData::TileSetRef ts_ref;
         ts_ref.firstgid = ref.firstgid;
         std::string ts_path = resolvePath(base_dir, ref.source);
@@ -621,6 +749,17 @@ static std::shared_ptr<TileMapData> buildTileMap(const RawTileMap& raw, const st
     // Separate tile layers from object layers
     for (const auto& rl : raw.layers) {
         if (rl.type == "tilelayer") {
+            // One tile per cell (#723): apply_to_tile_layer() and any consumer of
+            // tile_layer_data() index global_gids[y * width + x].
+            const std::string what = "tile layer '" + rl.name + "'";
+            const std::uint64_t cells = import::cellCount(rl.width, rl.height, what);
+            if (!rl.has_data) {
+                import::fail(what, "has no tile data");
+            }
+            if (rl.tile_data.size() != cells) {
+                import::fail(what, "has " + std::to_string(rl.tile_data.size()) + " tiles, expected " +
+                    std::to_string(cells) + " (" + std::to_string(rl.width) + "x" + std::to_string(rl.height) + ")");
+            }
             TileLayerData tld;
             tld.name = rl.name;
             tld.width = rl.width;
@@ -648,30 +787,44 @@ static std::shared_ptr<TileMapData> buildTileMap(const RawTileMap& raw, const st
 // Public API: auto-detect and load
 // ============================================================
 
+// Every failure names the file it is about (#723). A map that fails on one of its tilesets
+// names both: "<map>: <tileset>: <problem>".
 std::shared_ptr<TileSetData> loadTileSet(const std::string& path) {
     std::string abs_path = std::filesystem::absolute(path).string();
-    RawTileSet raw;
-    if (endsWith(abs_path, ".tsx")) {
-        raw = parseTSX(abs_path);
-    } else if (endsWith(abs_path, ".tsj") || endsWith(abs_path, ".json")) {
-        raw = parseTSJ(abs_path);
-    } else {
-        throw std::runtime_error("Unknown tileset format (expected .tsx or .tsj): " + path);
+    try {
+        RawTileSet raw;
+        if (endsWith(abs_path, ".tsx")) {
+            raw = parseTSX(abs_path);
+        } else if (endsWith(abs_path, ".tsj") || endsWith(abs_path, ".json")) {
+            raw = parseTSJ(abs_path);
+        } else {
+            throw std::runtime_error("unknown tileset format (expected .tsx or .tsj)");
+        }
+        return buildTileSet(raw, abs_path);
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw std::runtime_error(abs_path + ": " + e.what());
     }
-    return buildTileSet(raw, abs_path);
 }
 
 std::shared_ptr<TileMapData> loadTileMap(const std::string& path) {
     std::string abs_path = std::filesystem::absolute(path).string();
-    RawTileMap raw;
-    if (endsWith(abs_path, ".tmx")) {
-        raw = parseTMX(abs_path);
-    } else if (endsWith(abs_path, ".tmj") || endsWith(abs_path, ".json")) {
-        raw = parseTMJ(abs_path);
-    } else {
-        throw std::runtime_error("Unknown tilemap format (expected .tmx or .tmj): " + path);
+    try {
+        RawTileMap raw;
+        if (endsWith(abs_path, ".tmx")) {
+            raw = parseTMX(abs_path);
+        } else if (endsWith(abs_path, ".tmj") || endsWith(abs_path, ".json")) {
+            raw = parseTMJ(abs_path);
+        } else {
+            throw std::runtime_error("unknown tilemap format (expected .tmx or .tmj)");
+        }
+        return buildTileMap(raw, abs_path);
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw std::runtime_error(abs_path + ": " + e.what());
     }
-    return buildTileMap(raw, abs_path);
 }
 
 // ============================================================
@@ -684,6 +837,9 @@ PyObject* jsonToPython(const nlohmann::json& j) {
     }
     if (j.is_boolean()) {
         return PyBool_FromLong(j.get<bool>());
+    }
+    if (j.is_number_unsigned()) {
+        return PyLong_FromUnsignedLongLong(j.get<unsigned long long>());
     }
     if (j.is_number_integer()) {
         return PyLong_FromLongLong(j.get<long long>());
