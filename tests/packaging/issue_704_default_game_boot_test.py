@@ -8,6 +8,12 @@ This boots a real Linux package's unmodified scripts/game.py (it must pass), the
 mutation-checks the gate on the same package (no containers; the clean-distro run uses
 the same check_default_boot): with a trivial game.py it passes, and with each broken one
 it fails with its "did not boot" message. Needs an X display, as the suite has.
+
+The default game is the cookbook launcher (#720). The package must carry it complete (its
+manifest, and exactly the recipes the manifest names, each byte for byte the snippet in
+tests/snippets), and the gate's second check, check_cookbook, must start every entry of the
+menu from the package. That check is mutation-checked too: a recipe missing from the
+package, a stray file among the recipes and an entry that raises each fail it.
 """
 import importlib.util
 import os
@@ -71,6 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if r.returncode != 0:
         fail("package-engine failed:\n" + r.stdout + r.stderr)
     with tarfile.open(out / "McRogueFace-0.0.0-test-Linux.tar.gz") as tf:
+        archived = tf.getnames()
         tf.extractall(out, filter="data")
     pkg = out / "McRogueFace-0.0.0-test-Linux"
 
@@ -85,6 +92,74 @@ with tempfile.TemporaryDirectory() as tmp:
     except SystemExit as e:
         fail("the package's unmodified default game.py does not boot:\n%s" % e)
     print("ok: the package's own default game.py boots")
+
+    # ---- #720: the default game is the cookbook launcher, complete in the package ----
+    cookbook = pkg / "scripts" / "cookbook"
+    source = ROOT / "src" / "scripts" / "cookbook"
+    if "cookbook" not in shipped.read_text():
+        fail("scripts/game.py does not start the cookbook launcher")
+    manifest = cookbook / "manifest.txt"
+    if not manifest.is_file() or manifest.read_bytes() != (source / "manifest.txt").read_bytes():
+        fail("the package's scripts/cookbook/manifest.txt is not src/scripts/cookbook/manifest.txt")
+    listed = {"recipe": [], "demo": []}
+    for line in manifest.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            kind, _, _, name = (field.strip() for field in line.split("|"))
+            listed[kind].append(name + ".py")
+    in_pkg = sorted(p.name for p in (cookbook / "recipes").glob("*.py"))
+    if in_pkg != sorted(listed["recipe"]):
+        fail("the package's scripts/cookbook/recipes is not the manifest's recipes: %s"
+             % sorted(set(in_pkg) ^ set(listed["recipe"])))
+    for name in listed["recipe"]:
+        if (cookbook / "recipes" / name).read_bytes() != (ROOT / "tests" / "snippets" / name).read_bytes():
+            fail("the package's recipe %s is not tests/snippets/%s" % (name, name))
+    in_pkg = sorted(p.name for p in (cookbook / "demos").glob("*.py"))
+    if in_pkg != sorted(listed["demo"]):
+        fail("the package's scripts/cookbook/demos is not the manifest's demos: %s"
+             % sorted(set(in_pkg) ^ set(listed["demo"])))
+    caches = [n for n in archived if "__pycache__" in n]   # (running it has made some since)
+    if caches:
+        fail("the package ships bytecode caches: %s" % caches[:3])
+    print("ok: the package carries the launcher, its manifest and exactly its %d recipes and %d demos"
+          % (len(listed["recipe"]), len(listed["demo"])))
+
+    def cookbook_gate():
+        """The gate's cookbook check on this package; the failure message, or None."""
+        try:
+            smoke.check_cookbook("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=160)
+        except SystemExit as e:
+            return str(e)
+        return None
+
+    def expect_cookbook_failure(what, expect):
+        msg = cookbook_gate()
+        if msg is None:
+            fail("a package with %s passed the cookbook check" % what)
+        if "smoke_package: FAIL: boot704:" not in msg or expect not in msg:
+            fail("a package with %s: expected a FAIL mentioning %r, got:\n%s" % (what, expect, msg))
+        print("ok: a package with %s fails the cookbook check (%s)" % (what, expect))
+
+    msg = cookbook_gate()
+    if msg is not None:
+        fail("the package's cookbook launcher does not run its own menu:\n%s" % msg)
+    print("ok: the package's launcher starts every entry of its menu")
+
+    victim = cookbook / "recipes" / listed["recipe"][0]
+    original = victim.read_bytes()
+    victim.unlink()
+    expect_cookbook_failure("a recipe missing", "is missing")
+    victim.write_bytes(original)
+    stray = cookbook / "recipes" / "999_stray.py"
+    stray.write_text("import mcrfpy\n")
+    expect_cookbook_failure("a file among the recipes the manifest does not list", "999_stray.py")
+    stray.unlink()
+    last = cookbook / "recipes" / listed["recipe"][-1]
+    original = last.read_bytes()
+    last.write_text("raise RuntimeError('boot704 recipe broken')\n")
+    expect_cookbook_failure("a recipe that raises", "boot704 recipe broken")
+    last.write_bytes(original)
+    if cookbook_gate() is not None:
+        fail("the restored package no longer passes the cookbook check")
 
     msg = boot(pkg, GOOD)
     if msg is not None:

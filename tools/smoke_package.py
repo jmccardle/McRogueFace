@@ -20,6 +20,13 @@ so it must exit 0, write the image and print no error. (It draws the scene game.
 but runs no frame; the web check does run frames.) Desktop runs need an X display
 (xvfb-run; CI and tools/release.sh provide one).
 
+The default game is the cookbook launcher (#720), so a desktop package must then start
+every entry of its own menu, from its own files: the launcher is started headless, as
+game.py starts it, and each entry of the package's scripts/cookbook/manifest.txt is
+launched, run for a few frames and left again. The package's scripts/cookbook/recipes
+must hold exactly the manifest's recipes. (The suite drives the same launcher from the
+build tree, with input and screenshots: tests/integration/cookbook_launcher_test.py.)
+
 Then desktop packages must report the expected mcrfpy.__version__, run Python 3.15, import
 the networking/async stdlib the package promises (ssl, socket, asyncio, selectors,
 sqlite3), venv and ensurepip (#505) and compute FOV with the shipped libtcod. Exit 0 only if every package passes.
@@ -130,6 +137,56 @@ BOOT_ERROR = re.compile(r"^(Traceback \(most recent call last\):"
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")   # a coloured traceback (PYTHON_COLORS, FORCE_COLOR)
 
 
+# The cookbook launcher, from the package (#720): every entry of the package's own menu
+# starts, runs frames and is left again. Printed last: "COOKBOOK <entries> <recipes>".
+COOKBOOK_FRAMES = 5
+COOKBOOK_PROBE = (
+    "import os, sys, mcrfpy\n"
+    "from cookbook import launcher as cookbook\n"
+    "def fail(message):\n"
+    "    print('COOKBOOK-FAIL ' + message)\n"
+    "    sys.exit(1)\n"
+    "app = cookbook.main()\n"
+    "mcrfpy.step(0.016)\n"
+    "recipes = sorted(e.name + '.py' for e in app.entries if e.kind == 'recipe')\n"
+    "shipped = sorted(n for n in os.listdir(os.path.join(cookbook.HERE, 'recipes')) if n.endswith('.py'))\n"
+    "if shipped != recipes:\n"
+    "    fail('scripts/cookbook/recipes is not the manifest: %s' % sorted(set(shipped) ^ set(recipes)))\n"
+    "for entry in app.entries:\n"
+    "    if not app.launch(entry):\n"
+    "        fail('%s %s did not start: %s' % (entry.kind, entry.name, app.last_error))\n"
+    "    for _ in range(" + str(COOKBOOK_FRAMES) + "):\n"
+    "        mcrfpy.step(0.016)\n"
+    "    if app.running is not entry:\n"
+    "        fail('%s %s stopped: %s' % (entry.kind, entry.name, app.last_error))\n"
+    "    app.back()\n"
+    "    mcrfpy.step(0.016)\n"
+    "    if mcrfpy.current_scene is not app.menu:\n"
+    "        fail('%s %s: the menu did not come back' % (entry.kind, entry.name))\n"
+    "print('COOKBOOK', len(app.entries), len(recipes))\n"
+    "sys.exit(0)\n"
+)
+
+
+def check_cookbook(label, cmd, pkg, env, timeout):
+    """Fail unless the package's cookbook launcher starts every entry of its own menu."""
+    try:
+        r = subprocess.run(cmd + ["--headless", "-c", COOKBOOK_PROBE], cwd=pkg, env=env,
+                           capture_output=True, text=True, timeout=timeout)
+        out, rc = r.stdout + r.stderr, r.returncode
+    except subprocess.TimeoutExpired as e:
+        out = "".join(s.decode(errors="replace") if isinstance(s, bytes) else (s or "")
+                      for s in (e.stdout, e.stderr))
+        out, rc = out + "\n(killed after %ds)" % timeout, 124
+    line = next((l for l in reversed(out.splitlines()) if l.startswith("COOKBOOK ")), None)
+    if rc != 0 or line is None:
+        fail("%s: the cookbook launcher (the default game) does not run its own menu from "
+             "the package (exit %d):\n%s" % (label, rc, out[-2000:]))
+    entries, recipes = line.split()[1:3]
+    print("  ok: %s: the cookbook launcher starts all %s entries of its menu (%s recipes from "
+          "tests/snippets)" % (label, entries, recipes))
+
+
 def check_default_boot(label, out, rc, shot_written):
     """Fail unless the default scripts/game.py set its scene up and it drew, with no error.
     (--screenshot runs no frame, #584: a Timer that raises on the first frame is not seen.)"""
@@ -222,6 +279,7 @@ def smoke_linux_dir(pkg, label, version, clean_distro=True):
     check_notices(pkg, "linux", label)
     env = dict(os.environ, ALSOFT_DRIVERS="null")
     boot_default_desktop(label, ["./mcrogueface"], pkg, env, timeout=120)
+    check_cookbook(label, ["./mcrogueface"], pkg, env, timeout=300)
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=120)
     check_probe(label, r.stdout + r.stderr, r.returncode, version)
@@ -253,6 +311,7 @@ def smoke_windows_dir(pkg, label, version):
              "so it is dead weight" % label)
     env = dict(os.environ, WINEDEBUG="-all")
     boot_default_desktop(label, ["wine", "mcrogueface.exe"], pkg, env, timeout=300)
+    check_cookbook(label, ["wine", "mcrogueface.exe"], pkg, env, timeout=900)
     r = subprocess.run(["wine", "mcrogueface.exe", "--headless", "-c", PROBE], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=300)
     check_probe(label, r.stdout + r.stderr, r.returncode, version)

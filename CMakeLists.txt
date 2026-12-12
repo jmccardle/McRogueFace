@@ -474,6 +474,7 @@ endif()
 
 # The engine's assets: one list (cmake/engine_assets.txt), used by every copy below (#717).
 include(${CMAKE_SOURCE_DIR}/cmake/EngineAssets.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/CookbookRecipes.cmake)
 
 if(MCRF_FUZZER)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -571,6 +572,16 @@ endif()
 set(MCRF_SCRIPTS_DIR "${CMAKE_SOURCE_DIR}/src/scripts" CACHE PATH "Scripts directory for WASM preloading")
 set(MCRF_SCRIPTS_PLAYGROUND_DIR "${CMAKE_SOURCE_DIR}/src/scripts_playground" CACHE PATH "Playground scripts for WASM")
 set(MCRF_SCRIPTS_DEMO_DIR "${CMAKE_SOURCE_DIR}/src/scripts_demo" CACHE PATH "Demo scripts for WASM showcase")
+# The default game's recipes (#720) are not in src/scripts: they are preloaded from
+# tests/snippets, file by file, when the page's /scripts is the engine's own src/scripts (not
+# the playground's or the demo's scripts, and not a game project's MCRF_SCRIPTS_DIR).
+get_filename_component(_mcrf_scripts_dir_real "${MCRF_SCRIPTS_DIR}" REALPATH)
+get_filename_component(_mcrf_engine_scripts_real "${CMAKE_SOURCE_DIR}/src/scripts" REALPATH)
+if(MCRF_PLAYGROUND OR MCRF_DEMO OR NOT _mcrf_scripts_dir_real STREQUAL _mcrf_engine_scripts_real)
+    set(MCRF_SCRIPT_EXTRA_PRELOADS "")
+else()
+    set(MCRF_SCRIPT_EXTRA_PRELOADS ${MCRF_COOKBOOK_PRELOADS})
+endif()
 
 # Emscripten-specific link options (use ports for zlib, bzip2, sqlite3)
 if(EMSCRIPTEN)
@@ -598,6 +609,8 @@ if(EMSCRIPTEN)
         --preload-file=${CMAKE_SOURCE_DIR}/wasm_stdlib/lib@/lib
         # Preload game scripts into /scripts (playground, demo, or full game)
         --preload-file=$<IF:$<BOOL:${MCRF_PLAYGROUND}>,${MCRF_SCRIPTS_PLAYGROUND_DIR},$<IF:$<BOOL:${MCRF_DEMO}>,${MCRF_SCRIPTS_DEMO_DIR},${MCRF_SCRIPTS_DIR}>>@/scripts
+        # ...and, for the engine's default game, its cookbook recipes from tests/snippets
+        ${MCRF_SCRIPT_EXTRA_PRELOADS}
         # Preload assets (the engine's list, or a game project's directory)
         ${MCRF_ASSET_PRELOADS}
         # Use custom HTML shell - game shell (fullscreen) or playground shell (REPL)
@@ -694,11 +707,15 @@ add_custom_target(mcrf_assets ALL ${MCRF_ASSET_COMMANDS}
 # build and went into packages (the Crypt of Sokoban modules, after #703). A target of its
 # own, like mcrf_pylib, so an edit to src/scripts reaches the build on every build, not
 # only when the binary relinks. Web builds preload src/scripts itself (MCRF_SCRIPTS_DIR).
+# The cookbook launcher's recipes (#720) are then copied in from tests/snippets, the files
+# src/scripts/cookbook/manifest.txt lists and no others (cmake/CookbookRecipes.cmake).
+mcrf_cookbook_recipe_commands(MCRF_RECIPE_COMMANDS $<TARGET_FILE_DIR:mcrogueface>/scripts)
 add_custom_target(mcrf_scripts ALL
     COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:mcrogueface>/scripts
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/src/scripts $<TARGET_FILE_DIR:mcrogueface>/scripts
-    COMMENT "Replacing scripts/ with src/scripts")
+    ${MCRF_RECIPE_COMMANDS}
+    COMMENT "Replacing scripts/ with src/scripts and the cookbook recipes from tests/snippets")
 
 # Copy runtime libs + Python stdlib next to the executable ($ORIGIN/lib).
 # A non-default CPython variant (__lib_ft / __lib_debug / __lib_tsan) is overlaid

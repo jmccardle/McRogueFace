@@ -182,6 +182,11 @@ SLOW_TESTS = {
     "regression/issue_601_real_pointer_mapping_test.py": 70,
     "regression/issue_601_shader_mouse_uniform_test.py": 30,   # 4.4 s alone; times out at 10 s under -j
     "integration/mcrf_project_test.py": 40,
+    # Every entry of the default game's menu, launched, drawn and left (#720): 13 s alone.
+    "integration/cookbook_launcher_test.py": 120,
+    "integration/cookbook_demos_test.py": 60,
+    "integration/cookbook_audio_test.py": 120,           # a child engine with audio on
+    "integration/cookbook_demos_standalone_test.py": 120, # 13 child engines that render
     "integration/demo_scripts_smoke_test.py": 240,  # ~30 child engines that render, each with a 45 s hang detector
     # Near the 10 s limit with the machine to themselves (procgen_interactive 11 s,
     # uicaption_visual 8.5 s on arecibo), so any contention timed them out (CI 1997/1998).

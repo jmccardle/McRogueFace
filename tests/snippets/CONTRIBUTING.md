@@ -54,6 +54,37 @@ tool that judges your whole batch from `git`, not from your report. Read "Must n
   the markers are exact (`# region: NAME`, `# endregion`). The injector removes marker lines
   and dedents the region. Regions may sit side by side.
 
+## A snippet in the cookbook launcher
+
+The engine's default game is a menu of these snippets (`src/scripts/cookbook/`, #720). A
+snippet gets into it by one line in `src/scripts/cookbook/manifest.txt`:
+
+```
+recipe | Category | Title in the menu | NNN_name
+```
+
+and nothing else: the build copies `tests/snippets/NNN_name.py` into the shipped scripts
+(`cmake/CookbookRecipes.cmake`), and `make` re-reads the manifest. Never copy the file by
+hand, and never change a snippet so that it suits the launcher; pick a different snippet.
+
+A snippet is worth listing when it
+
+* stands alone and **shows something** at 1024x768 within its first half second (most page
+  fragments draw one small widget on black: leave those to the page);
+* loads nothing but the engine's assets (`cmake/engine_assets.txt`);
+* is stamped `status=ok` (the configure step refuses anything else);
+* leaves the launcher working: `tests/integration/cookbook_launcher_test.py` runs every
+  listed entry through the menu and fails if it raises, shows no scene, draws a blank frame,
+  or leaves a timer, an animation, a scene, playing audio or a changed engine setting behind
+  after Esc (audio only if the entry keeps a reference to what it plays: a
+  `Sound`/`Music` nothing refers to cannot be stopped from Python, and the launcher says so
+  on stderr; keep the object in a variable). Esc and F1 belong to the launcher while an
+  entry runs; an entry's own `sys.exit()` / `mcrfpy.exit()` returns to the menu.
+
+The menu does not scroll: at most 15 categories and 15 entries in a category. After a
+change, run the three `tests/integration/cookbook_*_test.py` and look at the pictures
+(`MCRF_COOKBOOK_SHOTS=<dir>` saves the menu and every entry).
+
 ## What the gate can and cannot see (read this)
 
 `_harness.py` advances the simulation **one frame** and checks the scene is not empty. So:

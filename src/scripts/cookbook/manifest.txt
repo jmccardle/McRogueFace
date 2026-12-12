@@ -1,0 +1,105 @@
+# The cookbook launcher's menu (#720): THE list. One entry per line, in menu order:
+#
+#     kind | category | title | name
+#
+# kind `recipe`: tests/snippets/<name>.py, the file the docs site shows and the suite tests.
+#     The build copies it, unchanged, to scripts/cookbook/recipes/<name>.py
+#     (cmake/CookbookRecipes.cmake); there is no other copy. It must be stamped status=ok.
+# kind `demo`: src/scripts/cookbook/demos/<name>.py, an interactive demo built on cookbook.lib.
+#
+# Categories appear in the order they are first named; at most 15 categories and 15 entries
+# in a category (the menu does not scroll). A listed file that is missing is a configure
+# error. tests/integration/cookbook_launcher_test.py runs every entry through the launcher:
+# an entry must put a scene on screen, survive Esc and leave nothing running.
+# How to add one: tests/snippets/CONTRIBUTING.md, "A snippet in the cookbook launcher".
+
+recipe | User Interface | Buttons | 072_ui_button
+recipe | User Interface | Health bar | 073_ui_health_bar
+recipe | User Interface | Tooltips | 074_ui_tooltip
+recipe | User Interface | Message log | 075_ui_message_log
+recipe | User Interface | Inventory grid | 081_game_inventory
+recipe | User Interface | Modal dialog | 118_ui_modal
+recipe | User Interface | Main menu | 194_ui_menu_3
+recipe | User Interface | Alignment and margins | 111_alignment_margins
+
+recipe | Animation and Effects | Easing functions compared | 039_animation_easing_comparison
+recipe | Animation and Effects | Animation chain | 045_animation_chain
+recipe | Animation and Effects | Colour channels | 128_color_animation_channels
+recipe | Animation and Effects | Screen shake | 076_effect_screen_shake
+recipe | Animation and Effects | Damage flash | 077_effect_damage_flash
+recipe | Animation and Effects | Floating damage text | 078_effect_floating_text
+recipe | Animation and Effects | Pulse | 079_effect_pulse
+recipe | Animation and Effects | Path animation | 344_effects_path_animation_3
+
+recipe | Grid | Sprite atlas | 020_sprite_atlas
+recipe | Grid | Layers | 083_grid_layers
+recipe | Grid | Camera follow | 089_camera_follow
+recipe | Grid | Camera rotation | 101_grid_camera_rotation
+recipe | Grid | Minimap | 082_game_minimap
+recipe | Grid | Range highlighting | 351_grid_cell_highlighting_4
+recipe | Grid | Line highlighting | 353_grid_cell_highlighting_6
+recipe | Grid | Many entities, many layers | 167_grid_multi_layer_2
+recipe | Grid | Light layer | 406_grid_multi_layer_5
+
+recipe | FOV and Pathfinding | Field of view | 057_fov_basic
+recipe | FOV and Pathfinding | FOV algorithms | 058_fov_algorithms
+recipe | FOV and Pathfinding | Fog of war | 165_grid_fog_of_war_2
+recipe | FOV and Pathfinding | A* path | 054_pathfinding_astar
+recipe | FOV and Pathfinding | Entity pathfinding | 055_pathfinding_entity
+recipe | FOV and Pathfinding | Dijkstra distance map | 159_grid_dijkstra_1
+recipe | FOV and Pathfinding | Dijkstra: chase and flee | 372_grid_dijkstra_3
+
+recipe | Procedural Generation | BSP rooms | 060_bsp_basic
+recipe | Procedural Generation | BSP dungeon | 492_procgen_bsp_dungeon
+recipe | Procedural Generation | BSP adjacency | 494_procgen_bsp_adjacency
+recipe | Procedural Generation | Cellular caves | 423_procgen_cellular_caves_3
+recipe | Procedural Generation | Noise algorithms | 497_procgen_noise_algorithms
+recipe | Procedural Generation | Heightmap hills | 484_procgen_heightmap_hills
+recipe | Procedural Generation | Voronoi biomes | 489_procgen_heightmap_voronoi
+recipe | Procedural Generation | Rivers with Bezier curves | 490_procgen_heightmap_bezier
+recipe | Procedural Generation | Cave dungeon | 499_procgen_advanced_cave_dungeon
+recipe | Procedural Generation | Island | 500_procgen_advanced_island
+recipe | Procedural Generation | City | 501_procgen_advanced_city
+recipe | Procedural Generation | Volcano | 503_procgen_advanced_volcanic
+
+recipe | Combat and Turns | Turn-based movement | 080_game_turn_based
+recipe | Combat and Turns | Collision | 119_game_collision
+recipe | Combat and Turns | Animated movement | 285_combat_animated_movement_1
+recipe | Combat and Turns | Enemy AI | 286_combat_enemy_ai_1
+recipe | Combat and Turns | A complete small game | 100_complete_game
+
+recipe | 3D | Fog and clipping | 521_3d_fog_and_clip
+recipe | 3D | Terrain | 522_3d_terrain
+recipe | 3D | Meshes | 523_3d_meshes
+recipe | 3D | glTF models | 524_3d_gltf
+recipe | 3D | Voxels | 525_3d_voxels
+recipe | 3D | Vehicle | 526_3d_vehicle
+recipe | 3D | Entities | 527_3d_entities
+recipe | 3D | Billboards | 528_3d_billboards
+recipe | 3D | Lighting | 529_3d_lighting
+recipe | 3D | PS1 look | 530_3d_ps1_look
+
+recipe | Terminal and Audio | Terminal: hello | 510_terminal_hello
+recipe | Terminal and Audio | Terminal: a program | 512_terminal_program
+recipe | Terminal and Audio | Terminal: mouse | 513_terminal_mouse
+recipe | Terminal and Audio | Terminal: HUD | 514_terminal_hud
+recipe | Terminal and Audio | Music | 253_Music
+
+recipe | Roguelike Tutorial | Part 1: grid movement | 270_part_01_grid_movement
+recipe | Roguelike Tutorial | Part 3: dungeon generation | 273_part_03_dungeon_generation
+recipe | Roguelike Tutorial | Part 6: combat | 276_part_06_combat
+
+demo | Widget Library | Buttons | demo_button
+demo | Widget Library | Stat bars | demo_stat_bar
+demo | Widget Library | Choice lists | demo_choice_list
+demo | Widget Library | Text boxes | demo_text_box
+demo | Widget Library | Toasts | demo_toast
+demo | Widget Library | Drag and drop: frames | demo_drag_drop_frame
+demo | Widget Library | Drag and drop: grid | demo_drag_drop_grid
+demo | Widget Library | Click to pick up | demo_click_pickup
+demo | Widget Library | Animation chains | demo_animation_chain
+demo | Widget Library | Rotation and origin | demo_rotation
+demo | Widget Library | Responsive layout | demo_responsive
+
+demo | Small Apps | Calculator | demo_calculator
+demo | Small Apps | Dialogue | demo_dialogue

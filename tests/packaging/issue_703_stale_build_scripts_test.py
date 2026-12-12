@@ -27,8 +27,12 @@ def fail(msg):
 
 
 def tree(root):
+    # cookbook/recipes/ is generated into the build from tests/snippets (#720); it has no
+    # counterpart in src/scripts and tests/integration/cookbook_manifest_test.py holds it
+    # to the manifest.
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
-                  if "__pycache__" not in p.parts)
+                  if "__pycache__" not in p.parts
+                  and p.relative_to(root).parts[:2] != ("cookbook", "recipes"))
 
 
 if not (BUILD / "CMakeCache.txt").is_file():
