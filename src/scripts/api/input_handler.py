@@ -10,6 +10,24 @@ import mcrfpy
 
 from .affordances import find_affordance_by_id, find_affordance_by_label
 
+# The automation calls below sleep for their interval/duration, and the API server runs
+# them inside mcrfpy.lock(), where the game is paused: a client may not ask for more
+# than this in one action.
+MAX_ACTION_SECONDS = 2.0
+MAX_CLICKS = 10
+
+
+def _delay(data: Dict[str, Any], field: str, repeats: int = 1) -> float:
+    """A client-supplied interval/duration in seconds, bounded by MAX_ACTION_SECONDS."""
+    value = data.get(field, 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"'{field}' must be a number of seconds")
+    value = float(value)
+    if not 0 <= value * max(repeats, 1) <= MAX_ACTION_SECONDS:   # False for NaN too
+        raise ValueError(f"'{field}' would make this action take longer than "
+                         f"{MAX_ACTION_SECONDS:g} seconds (or is negative)")
+    return value
+
 
 def execute_action(action_data: Dict[str, Any]) -> Dict[str, Any]:
     """Execute an input action.
@@ -64,6 +82,8 @@ def execute_click(data: Dict[str, Any]) -> Dict[str, Any]:
 
     button = data.get("button", "left")
     clicks = data.get("clicks", 1)
+    if isinstance(clicks, bool) or not isinstance(clicks, int) or not 1 <= clicks <= MAX_CLICKS:
+        raise ValueError(f"'clicks' must be an integer from 1 to {MAX_CLICKS}")
 
     # Validate button
     if button not in ("left", "right", "middle"):
@@ -138,7 +158,7 @@ def execute_type(data: Dict[str, Any]) -> Dict[str, Any]:
     if text is None:
         raise ValueError("type requires 'text' field")
 
-    interval = float(data.get("interval", 0))
+    interval = _delay(data, "interval", repeats=len(str(text)))
 
     mcrfpy.automation.typewrite(str(text), interval=interval)
 
@@ -320,7 +340,7 @@ def execute_move(data: Dict[str, Any]) -> Dict[str, Any]:
     if x is None or y is None:
         raise ValueError("move requires 'x' and 'y' coordinates")
 
-    duration = float(data.get("duration", 0))
+    duration = _delay(data, "duration")
 
     mcrfpy.automation.moveTo(int(x), int(y), duration=duration)
 
@@ -355,7 +375,7 @@ def execute_drag(data: Dict[str, Any]) -> Dict[str, Any]:
     start_x = data.get("start_x")
     start_y = data.get("start_y")
     button = data.get("button", "left")
-    duration = float(data.get("duration", 0))
+    duration = _delay(data, "duration")
 
     # Move to start if specified
     if start_x is not None and start_y is not None:
