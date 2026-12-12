@@ -128,7 +128,8 @@ inline nlohmann::json parseJson(const std::string& text) {
 }
 
 // Element nesting depth of an XML text, checked BEFORE RapidXML (a recursive-descent
-// parser) sees it. Comments, CDATA, processing instructions and declarations do not nest;
+// parser) sees it. Comments, CDATA, processing instructions and declarations do not nest and
+// are skipped with RapidXML's own terminators ("-->", "]]>", "?>", ">");
 // quoted attribute values may contain '<' and '>'. Malformed XML is left for RapidXML to
 // report: this only has to be right for text RapidXML would accept.
 inline void checkXmlDepth(const std::string& text) {
@@ -144,6 +145,19 @@ inline void checkXmlDepth(const std::string& text) {
         if (text.compare(i, 4, "<!--") == 0) { i += 4; skip_past("-->"); continue; }
         if (text.compare(i, 9, "<![CDATA[") == 0) { i += 9; skip_past("]]>"); continue; }
         if (text.compare(i, 2, "<?") == 0) { i += 2; skip_past("?>"); continue; }
+        // A DOCTYPE is refused outright (Tiled never writes one). RapidXML skips its whole
+        // [ ... ] internal subset, ignoring '>' inside it, and accepts one inside element
+        // content, so markup placed in the subset would be counted here and never seen by
+        // RapidXML (the depth check could be walked around). The match is case-insensitive:
+        // anything this refuses that RapidXML would not call a DOCTYPE is not valid Tiled anyway.
+        if (i + 9 <= n && text[i + 1] == '!') {
+            static const char kDoctype[] = "DOCTYPE";
+            bool is_doctype = true;
+            for (size_t k = 0; k < 7 && is_doctype; k++)
+                is_doctype = (text[i + 2 + k] | 0x20) == (kDoctype[k] | 0x20);
+            if (is_doctype)
+                throw std::runtime_error("XML contains a DOCTYPE, which Tiled files do not have");
+        }
         if (text.compare(i, 2, "<!") == 0) { i += 2; skip_past(">"); continue; }
         bool closing = (i + 1 < n && text[i + 1] == '/');
         // Find the tag's '>' outside quotes.

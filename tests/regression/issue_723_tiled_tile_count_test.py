@@ -246,6 +246,21 @@ expect_rejected("TMJ objects nested 200000 deep", "tmj",
                 tmj(extra_layers=[{"name": "Objs", "type": "objectgroup", "objects": "@@"}]).replace(
                     '"@@"', "[" * DEPTH + "]" * DEPTH),
                 "nested", after_load=read_objects)
+# A DOCTYPE hid nesting from the depth check: RapidXML skips a DOCTYPE's whole [ ... ] internal
+# subset (ignoring '>' inside it) and accepts one inside element content, so closing tags placed
+# in the subset lowered the checker's count but never reached the parser (stack overflow in
+# parse_node_contents, ~1.7 MB of input). Tiled never writes a DOCTYPE: any is refused.
+BYPASS = ("<a>" * 120 + "<!DOCTYPE x [>" + "</a>" * 120 + "]>") * 2000
+expect_rejected("TMX depth hidden by DOCTYPE subsets", "tmx", tmx(extra=BYPASS), "DOCTYPE", after_load=None)
+expect_rejected("TSX depth hidden by DOCTYPE subsets", "tsx", TSX % ("", BYPASS), "DOCTYPE",
+                after_load=None, loader=TS)
+expect_rejected("TMX with an ordinary DOCTYPE", "tmx", tmx(extra="<!DOCTYPE map>"), "DOCTYPE", after_load=None)
+expect_rejected("TMX with a lowercase doctype", "tmx", tmx(extra="<!doctype map>"), "DOCTYPE", after_load=None)
+expect_rejected("TMX with a DOCTYPE before the root", "tmx",
+                "<!DOCTYPE map [<!ENTITY a 'b'>]>\n" + tmx(), "DOCTYPE", after_load=None)
+doc_in_comment = mcrfpy.TileMapFile(write("doctype_comment.tmx", tmx(extra="<!-- <!DOCTYPE x [ --><![CDATA[<!DOCTYPE y>]]>")))
+check(doc_in_comment.tile_layer_data("Ground") == [1, 2, 3, 4], "control: DOCTYPE text inside a comment or CDATA is not a DOCTYPE")
+
 # Depth is counted on elements only: comments, CDATA and quoted '<' do not nest.
 quiet = mcrfpy.TileMapFile(write("quiet.tmx", tmx(
     extra="<!-- " + "<a>" * 500 + " -->" + '<properties><property name="p" value="' + "&lt;a>" * 500 + '"/></properties>')))
