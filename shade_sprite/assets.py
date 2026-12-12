@@ -34,16 +34,11 @@ _LAYER_DIRS = {
     "addons":    "Layer 7 - Add-ons",
 }
 
-# Known search paths for the paid pack's Individual Spritesheets directory
-_PAID_PACK_SEARCH_PATHS = [
-    os.path.expanduser(
-        "~/Development/7DRL2026_Liber_Noster_jmccardle/"
-        "assets_sources/PUNY_CHARACTERS_v2.1/"
-        "PUNY CHARACTERS/Individual Spritesheets"
-    ),
-    "assets/PUNY_CHARACTERS/Individual Spritesheets",
-    "../assets/PUNY_CHARACTERS/Individual Spritesheets",
-]
+# The paid pack is not part of this repository and has no default location: name its
+# "Individual Spritesheets" directory in this environment variable (or pass base_path).
+# This is the one place the variable is read; tests/run_tests.py skips the pack test, by
+# name, when it is unset.
+PACK_DIR_ENV = "MCRF_PUNY_CHARACTERS_DIR"
 
 
 @dataclass
@@ -69,7 +64,8 @@ class AssetLibrary:
 
     Args:
         base_path: Path to the "Individual Spritesheets" directory.
-                   If None, searches known locations automatically.
+                   If None, the directory the MCRF_PUNY_CHARACTERS_DIR environment
+                   variable names; unset means no pack (available is False).
     """
 
     def __init__(self, base_path=None):
@@ -83,10 +79,15 @@ class AssetLibrary:
 
     @staticmethod
     def _find_base_path():
-        for p in _PAID_PACK_SEARCH_PATHS:
-            if os.path.isdir(p):
-                return p
-        return None
+        """The directory PACK_DIR_ENV names, or None when it is unset. A value that is not
+        a directory is an error, not an absent pack."""
+        path = os.environ.get(PACK_DIR_ENV)
+        if not path:
+            return None
+        if not os.path.isdir(path):
+            raise FileNotFoundError("%s=%r is not a directory (expected the pack's "
+                                    "'Individual Spritesheets' folder)" % (PACK_DIR_ENV, path))
+        return path
 
     @property
     def available(self):

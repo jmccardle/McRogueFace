@@ -11,6 +11,8 @@ the claim is visual:
   instances;
 - section 3: fog vs far_clip (snippet 521's settings);
 - section 4: the ground-height query equals the navigation grid's heights (522);
+- section 6: the glTF models draw, in their own vertex colours, and a clip poses the skinned
+  one by its anim_time (524);
 - section 7: the voxel room's navigation and greedy meshing (525); the vehicle turns about its
   middle and drives with the keyboard (526);
 - section 8: grid walking, free positioning, click-to-walk (527);
@@ -161,6 +163,60 @@ check(tvp.grid_size == (33, 33), f"apply_heightmap sized the grid to the map, go
 for x, z in ((0, 0), (5, 9), (20, 31), (32, 32)):
     check(abs(ground_height(float(x), float(z)) - tvp.at(x, z).height) < 1e-4,
           f"ground_height({x}, {z}) equals the grid's height at that sample")
+
+# --- section 6: glTF models and animation -----------------------------------------------------
+
+s524 = snippet("524_3d_gltf")
+gvp, crystal, sprout, still = s524["vp"], s524["crystal"], s524["sprout"], s524["still"]
+check(not crystal.has_skeleton and crystal.bounds[0][1] == 0.0 and s524["height"] == 1.25,
+      "524: the crystal is static, stands on y = 0 and is 1.25 tall, as the snippet says")
+check(s524["sprout_model"].bone_count == 3 and s524["sprout_model"].animation_clips == ["idle", "walk"],
+      "524: the sprout has 3 bones and the clips idle and walk, as the snippet prints")
+VIEW = (32, 32, 672, 512)                       # the snippet's viewport, in window pixels
+
+
+def tally(shot):
+    """The viewport's pixels by family: the crystal's blues, the stalks' greens, the buds'
+    warm colours. The ground is a grey-green and the sky a grey-blue: neither is any of them."""
+    blue, green, warm = set(), set(), set()
+    for y in range(VIEW[1], VIEW[3], 2):
+        for x in range(VIEW[0], VIEW[2], 2):
+            r, g, b = shot.pixel(x, y)
+            if b > 150 and b > r + 40:
+                blue.add((x, y))
+            elif g > r + 45 and g > b + 45:
+                green.add((x, y))
+            elif r > 150 and r > b + 60:
+                warm.add((x, y))
+    return blue, green, warm
+
+
+blue, green, warm = tally(Shot())
+check(len(blue) > 150, f"524: the crystals draw in their blues ({len(blue)} sampled pixels)")
+check(len(green) > 300 and len(warm) > 40,
+      f"524: both sprouts draw, green stalks and warm buds ({len(green)}, {len(warm)})")
+gvp.clear_meshes("props")
+blue_gone, green_same, _ = tally(Shot())
+check(len(blue_gone) == 0 and green_same == green,
+      f"524: the blue was the crystal mesh instances (cleared: {len(blue_gone)} left), and "
+      "nothing else moved")
+check(still.anim_paused and abs(still.anim_time - 0.2) < 1e-6 and sprout.anim_time == 0.0,
+      "524: the paused entity holds anim_time 0.2; the playing one starts at 0")
+still.anim_time = 0.0                           # the bind pose: upright
+_, green_up, warm_up = tally(Shot())
+check(len(green_up ^ green) > 150 and len(warm_up ^ warm) > 20,
+      f"524: anim_time poses the paused sprout (bent at 0.2, upright at 0: "
+      f"{len(green_up ^ green)} stalk and {len(warm_up ^ warm)} bud pixels differ)")
+mcrfpy.step(0.2)
+check(abs(sprout.anim_time - 0.2) < 1e-4 and still.anim_time == 0.0,
+      f"524: the clock advances the playing clip ({sprout.anim_time:.3f}) and not the paused one")
+_, green_walk, _ = tally(Shot())
+check(len(green_walk ^ green_up) > 150,
+      f"524: the playing sprout has moved after 0.2 s ({len(green_walk ^ green_up)} pixels differ)")
+mcrfpy.step(0.6)                                # the 0.8 s clip is back at its start
+_, green_loop, _ = tally(Shot())
+check(len(green_loop ^ green_up) < 12,
+      f"524: one whole loop later it is upright again ({len(green_loop ^ green_up)} pixels differ)")
 
 # --- section 7: voxels ----------------------------------------------------------------------
 print("section 7: voxels")

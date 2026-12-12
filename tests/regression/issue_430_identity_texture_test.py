@@ -94,8 +94,8 @@ def shared_texture_across_owners():
 def default_texture():
     print("mcrfpy.default_texture")
     dt = mcrfpy.default_texture
+    check(dt is not None, "mcrfpy.default_texture exists (assets/kenney_tinydungeon.png is tracked)")
     if dt is None:
-        print("  (no default_texture in this build; skipped)")
         return
     g = mcrfpy.Grid(grid_size=(4, 4))
     gt = g.texture

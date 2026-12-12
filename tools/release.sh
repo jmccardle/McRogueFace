@@ -75,6 +75,11 @@ CURRENT="$(tools/version.sh)"
 [ "$CURRENT" = "$VERSION-dev" ] || echo "note: releasing $VERSION from $CURRENT"
 [ "$(git rev-parse --abbrev-ref HEAD)" = master ] || die "not on master"
 [ -z "$(tracked_changes)" ] || { tracked_changes >&2; die "tracked files have uncommitted changes"; }
+# assets/ is the engine's shipped asset set (#717): tracked, and listed in
+# cmake/engine_assets.txt. An untracked file there ships nowhere, but it is a sign of a tree
+# that is not the one being released.
+[ -z "$(git status --porcelain -- assets)" ] \
+    || { git status --porcelain -- assets >&2; die "assets/ has untracked or changed files: track and list them (cmake/engine_assets.txt), or remove them"; }
 ! git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null || die "tag $VERSION already exists"
 BASE_REF="$(git describe --tags --abbrev=0 2>/dev/null)" || die "no previous release tag to measure the API delta from"
 command -v emcmake >/dev/null || die "emcmake not found: source ~/emsdk/emsdk_env.sh"

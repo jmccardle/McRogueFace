@@ -7,7 +7,7 @@ from .errors import ProjectError
 from . import deps
 from .locate import locate
 from .project import Project
-from .runtime import Runtime, archive, copy_content, copy_release_docs, fresh_dir, web_archive
+from .runtime import Runtime, archive, check_engine_assets, copy_content, copy_release_docs, fresh_dir, web_archive
 
 
 ENGINE_HELP = ("engine directory to use. Default: $MCROGUEFACE, then engine in mcrf.toml, "
@@ -80,6 +80,7 @@ def cmd_info(args):
 def cmd_package_engine(args):
     """The engine's own release package: its runtime, demo content and API docs."""
     engine = Runtime(args.engine) if args.engine else Runtime.running()
+    check_engine_assets(engine)   # exactly cmake/engine_assets.txt, or no package (#717)
     name = "McRogueFace-%s-%s" % (args.version, engine.title)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

@@ -13,7 +13,9 @@ Modern equivalent below.
 """
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
+import tempfile
 
 # Create scene using modern API
 scene = mcrfpy.Scene("game")
@@ -64,7 +66,7 @@ grid.center = (10, 7)
 
 # Render and screenshot
 mcrfpy.step(0.1)
-automation.screenshot("/opt/goblincorps/repos/McRogueFace/tests/docs/screenshots/quickstart_entities.png")
+automation.screenshot(os.path.join(tempfile.mkdtemp(prefix="mcrf_docs_"), "quickstart_entities.png"))
 
 print("PASS - quickstart entities")
 sys.exit(0)

@@ -1,0 +1,19 @@
+# The engine's assets (#717): THE list. One path per line, relative to assets/.
+#
+# The build's assets/ directory (cmake/EngineAssets.cmake: desktop, Windows, fuzz), an engine
+# web build's preloaded /assets, and so every engine package, hold exactly these files and
+# nothing else. A file in assets/ that is not listed here does not ship; a listed file that
+# is missing is a configure error. Every file here needs a row in the "Shipped assets" table
+# of THIRD_PARTY_LICENSES.md (tools/license_notices.py fails a package otherwise), and
+# tests/unit/engine_assets_list_test.py compares this list with `git ls-files assets`.
+#
+# A game project's assets are its own directory, whole (mcrf_project, MCRF_ASSETS_DIR); this
+# list is not involved.
+
+McRogueFaceMono-Regular.ttf
+McRogueFaceMono-OFL.txt
+kenney_tinydungeon.png
+tinydungeon.tsx
+sfx/splat1.ogg
+models/crystal.glb
+models/sprout.glb

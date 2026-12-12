@@ -13,6 +13,7 @@ never written down here.
 import fnmatch
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -414,6 +415,85 @@ class Runtime:
 
 
 # --- content and archives -------------------------------------------------------------
+
+# The engine's own assets (#717): one list in the source tree, read by the build
+# (cmake/EngineAssets.cmake) and here. Paths are relative to assets/.
+ENGINE_ASSETS_LIST = "cmake/engine_assets.txt"
+
+
+# The copy of that list the build leaves beside the binary (cmake/EngineAssets.cmake writes it
+# with the files it copied), so a build can be checked wherever its directory is.
+BUILD_ASSETS_MANIFEST = "engine_assets.txt"
+
+
+def parse_asset_list(path):
+    """The asset paths a list file names, in its order. One path per line, relative to
+    assets/; blank lines and lines starting with # are skipped. The rules are those of
+    cmake/EngineAssets.cmake, and as strict: forward slashes only, no absolute path, no
+    empty, `.` or `..` component (so no `./x`, `a//b` or trailing slash), nothing twice."""
+    path = Path(path)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ProjectError("cannot read the engine asset list %s: %s" % (path, exc))
+    listed = []
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        where = "%s:%d: '%s'" % (path, number, line)
+        if "\\" in line:
+            raise ProjectError("%s has a backslash: asset paths use forward slashes" % where)
+        if line.startswith("/") or re.match(r"[A-Za-z]:", line):
+            raise ProjectError("%s is absolute: asset paths are relative to assets/" % where)
+        if any(part in ("", ".", "..") for part in line.split("/")):
+            raise ProjectError("%s has an empty, '.' or '..' component: write the plain path "
+                               "from assets/ to the file" % where)
+        if line in listed:
+            raise ProjectError("%s is listed twice" % where)
+        listed.append(line)
+    if not listed:
+        raise ProjectError("%s lists no assets" % path)
+    return listed
+
+
+def engine_assets(source_root):
+    """The asset paths cmake/engine_assets.txt lists, in its order."""
+    return parse_asset_list(Path(source_root) / ENGINE_ASSETS_LIST)
+
+
+def check_engine_assets(engine):
+    """An engine build's assets/ must hold exactly the engine's asset list before it is
+    packaged. The build writes the list it copied beside the binary (BUILD_ASSETS_MANIFEST)
+    and replaces assets/ with those files on every build, so the comparison needs no source
+    tree and is never skipped: a difference means assets/ was changed by hand; no manifest
+    means the directory is not an engine build made since the list existed. Where the source
+    tree is known, the manifest must also equal its list (a build older than an edit)."""
+    manifest = engine.dir / BUILD_ASSETS_MANIFEST
+    if not manifest.is_file():
+        raise ProjectError("%s has no %s: package-engine packages an engine build, and the build "
+                           "writes that file with the assets it copied; rebuild the engine "
+                           "(make) and package again" % (engine.dir, BUILD_ASSETS_MANIFEST))
+    listed = parse_asset_list(manifest)
+    problems = []
+    root = engine.source_root
+    if root is not None:
+        source = engine_assets(root)
+        if sorted(source) != sorted(listed):
+            problems += ["the build copied a different list than %s (only built: %s; only "
+                         "listed: %s)" % (root / ENGINE_ASSETS_LIST,
+                                          sorted(set(listed) - set(source)),
+                                          sorted(set(source) - set(listed)))]
+    assets = engine.dir / "assets"
+    have = {p.relative_to(assets).as_posix() for p in assets.rglob("*")
+            if p.is_file() or p.is_symlink()}
+    problems += ["not built: assets/%s" % n for n in sorted(set(listed) - have)]
+    problems += ["not in %s: assets/%s" % (ENGINE_ASSETS_LIST, n) for n in sorted(have - set(listed))]
+    if problems:
+        raise ProjectError("%s/assets is not the engine's asset list (%s); rebuild the engine "
+                           "(make) and package again:\n  %s"
+                           % (engine.dir, manifest, "\n  ".join(problems)))
+
 
 def copy_content(dest, assets, scripts):
     """Copy a game's assets/ and scripts/ into a staged package."""

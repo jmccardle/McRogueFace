@@ -123,7 +123,7 @@ mcrfpy.step(0.1)
 check(close(e.world_x, 1.5), f"after the shots the walk resumes from where it was, got {e.world_x}")
 
 # --- skeletal animation runs under step() ------------------------------------------------
-model = mcrfpy.Model3D("../assets/models/RiggedSimple.glb")
+model = mcrfpy.Model3D("../assets/models/sprout.glb")   # the tracked skinned sample (#717)
 man = mcrfpy.Entity3D(pos=(8, 2))
 vp.entities.append(man)
 man.model = model

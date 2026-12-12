@@ -472,6 +472,9 @@ if(MCRF_FRAME_POINTERS AND NOT EMSCRIPTEN AND NOT MSVC)
         -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer)
 endif()
 
+# The engine's assets: one list (cmake/engine_assets.txt), used by every copy below (#717).
+include(${CMAKE_SOURCE_DIR}/cmake/EngineAssets.cmake)
+
 if(MCRF_FUZZER)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         message(FATAL_ERROR "MCRF_FUZZER=ON requires Clang. Invoke with CC=clang-18 CXX=clang++-18.")
@@ -510,11 +513,11 @@ if(MCRF_FUZZER)
 
     # Copy Python runtime + assets next to mcrfpy_fuzz so the embedded
     # interpreter finds the stdlib and default_font/default_texture load.
+    mcrf_engine_assets_commands(MCRF_FUZZ_ASSET_COMMANDS $<TARGET_FILE_DIR:mcrfpy_fuzz>)
     add_custom_command(TARGET mcrfpy_fuzz POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/__lib $<TARGET_FILE_DIR:mcrfpy_fuzz>/lib
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:mcrfpy_fuzz>/assets)
+        ${MCRF_FUZZ_ASSET_COMMANDS})
     if(NOT MCRF_PYTHON_LIB_DIR STREQUAL "${CMAKE_SOURCE_DIR}/__lib")
         add_custom_command(TARGET mcrfpy_fuzz POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -549,6 +552,22 @@ endif()
 
 # Asset/script directories for WASM preloading (game projects override these)
 set(MCRF_ASSETS_DIR "${CMAKE_SOURCE_DIR}/assets" CACHE PATH "Assets directory for WASM preloading")
+# The engine's own web builds preload the listed assets, file by file (#717); a game project's
+# MCRF_ASSETS_DIR is preloaded whole: the directory is the game's, and so is what is in it.
+# Compared as resolved paths: a trailing slash, a relative path or a symlink to the engine's
+# own assets/ must not take the game branch and preload the whole directory.
+get_filename_component(_mcrf_assets_dir_real "${MCRF_ASSETS_DIR}" REALPATH BASE_DIR "${CMAKE_BINARY_DIR}")
+get_filename_component(_mcrf_engine_assets_real "${CMAKE_SOURCE_DIR}/assets" REALPATH)
+if(_mcrf_assets_dir_real STREQUAL _mcrf_engine_assets_real)
+    set(MCRF_ASSET_PRELOADS "")
+    foreach(_asset IN LISTS MCRF_ENGINE_ASSETS)
+        list(APPEND MCRF_ASSET_PRELOADS
+             "--preload-file=${CMAKE_SOURCE_DIR}/assets/${_asset}@/assets/${_asset}")
+    endforeach()
+else()
+    set(MCRF_ASSET_PRELOADS "--preload-file=${MCRF_ASSETS_DIR}@/assets")
+    message(STATUS "Web preload: a game's assets directory, whole (${MCRF_ASSETS_DIR})")
+endif()
 set(MCRF_SCRIPTS_DIR "${CMAKE_SOURCE_DIR}/src/scripts" CACHE PATH "Scripts directory for WASM preloading")
 set(MCRF_SCRIPTS_PLAYGROUND_DIR "${CMAKE_SOURCE_DIR}/src/scripts_playground" CACHE PATH "Playground scripts for WASM")
 set(MCRF_SCRIPTS_DEMO_DIR "${CMAKE_SOURCE_DIR}/src/scripts_demo" CACHE PATH "Demo scripts for WASM showcase")
@@ -579,8 +598,8 @@ if(EMSCRIPTEN)
         --preload-file=${CMAKE_SOURCE_DIR}/wasm_stdlib/lib@/lib
         # Preload game scripts into /scripts (playground, demo, or full game)
         --preload-file=$<IF:$<BOOL:${MCRF_PLAYGROUND}>,${MCRF_SCRIPTS_PLAYGROUND_DIR},$<IF:$<BOOL:${MCRF_DEMO}>,${MCRF_SCRIPTS_DEMO_DIR},${MCRF_SCRIPTS_DIR}>>@/scripts
-        # Preload assets
-        --preload-file=${MCRF_ASSETS_DIR}@/assets
+        # Preload assets (the engine's list, or a game project's directory)
+        ${MCRF_ASSET_PRELOADS}
         # Use custom HTML shell - game shell (fullscreen) or playground shell (REPL)
         --shell-file=${CMAKE_SOURCE_DIR}/src/$<IF:$<BOOL:${MCRF_GAME_SHELL}>,shell_game.html,shell.html>
         # Pre-JS to fix browser zoom causing undefined values in events
@@ -662,10 +681,13 @@ endif()
 # Now the linker will find the libraries in the specified directory
 target_link_libraries(mcrogueface ${LINK_LIBS})
 
-# Copy assets to build directory post-build
-add_custom_command(TARGET mcrogueface POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:mcrogueface>/assets)
+# The engine's assets next to the executable: exactly the files cmake/engine_assets.txt lists
+# (#717). assets/ is replaced, not merged, on every build (a target of its own, like
+# mcrf_scripts below), so a build directory never keeps a file an earlier build copied, and
+# packaging (which takes <build>/assets) cannot ship one.
+mcrf_engine_assets_commands(MCRF_ASSET_COMMANDS $<TARGET_FILE_DIR:mcrogueface>)
+add_custom_target(mcrf_assets ALL ${MCRF_ASSET_COMMANDS}
+    COMMENT "Replacing assets/ with the files in cmake/engine_assets.txt (and writing engine_assets.txt)")
 
 # The game scripts (src/scripts) next to the executable. scripts/ is replaced, not merged:
 # copy_directory never deletes, so a module removed from src/scripts stayed in an existing

@@ -140,27 +140,24 @@ check(len(parent.children) == initial_count, "collection slice delete")
 # ============================================================
 print("Testing #291: UISprite property setters...")
 
-# Need a texture for sprite tests - use a test texture if available
-try:
-    tex = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
-    sprite = mcrfpy.Sprite(pos=(200, 200), texture=tex, sprite_index=0)
-    parent.children.append(sprite)
+# The engine's tracked default texture: a failure to load it fails the test (#717)
+tex = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
+sprite = mcrfpy.Sprite(pos=(200, 200), texture=tex, sprite_index=0)
+parent.children.append(sprite)
 
-    sprite.scale = 2.0
-    check(sprite.scale == 2.0, "sprite.scale setter")
+sprite.scale = 2.0
+check(sprite.scale == 2.0, "sprite.scale setter")
 
-    sprite.sprite_index = 1
-    check(sprite.sprite_index == 1, "sprite.sprite_index setter")
+sprite.sprite_index = 1
+check(sprite.sprite_index == 1, "sprite.sprite_index setter")
 
-    # Texture setter
-    sprite.texture = tex
-    check(True, "sprite.texture setter (no crash)")
+# Texture setter
+sprite.texture = tex
+check(True, "sprite.texture setter (no crash)")
 
-    # Pos setter
-    sprite.pos = (210, 210)
-    check(True, "sprite.pos setter (no crash)")
-except Exception as e:
-    print(f"  (Sprite tests skipped - no test texture: {e})")
+# Pos setter
+sprite.pos = (210, 210)
+check(True, "sprite.pos setter (no crash)")
 
 # ============================================================
 # Test #291: UICircle property setters

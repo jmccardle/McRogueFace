@@ -16,7 +16,8 @@ REPAIR NOTE (API drift):
   * add_layer() no longer takes kwargs and no longer constructs the layer for you.
     Construct a TileLayer/ColorLayer and attach it: grid.add_layer(layer).
   * layer.set() takes a position TUPLE: layer.set((x, y), value) -- not set(x, y, value).
-  * assets/kenney_ice.png does not exist; using kenney_tinydungeon.png.
+  * The texture is the engine's tracked assets/kenney_tinydungeon.png; the second texture
+    for the texture-swap check is the test tileset in tests/assets/tiled/ (#717).
   * step() is the clock and NEVER renders (#350); rendering is forced with
     automation.screenshot(), which costs zero simulation time.
 
@@ -130,10 +131,13 @@ check("TileLayer.set(-1) clears a tile",
 print("\n--- Test 4: Texture change on TileLayer ---")
 # Note: the .texture getter returns a fresh wrapper each call and Texture has no
 # __eq__, so identity/equality can't be asserted -- compare the source path instead.
-texture2 = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
+# The 16-sprite test tileset: every index this layer holds (5, 10, 11) exists in it too.
+TEXTURE2 = "../tests/assets/tiled/test_tileset.png"
+texture2 = mcrfpy.Texture(TEXTURE2, 16, 16)
+check("the second texture holds the layer's indices", texture2.sprite_count == 16)
 tile_layer.texture = texture2
 check("TileLayer.texture accepts a new texture",
-      tile_layer.texture.source == "assets/kenney_TD_MR_IP.png",
+      tile_layer.texture.source == TEXTURE2,
       f"got {tile_layer.texture.source}")
 
 tile_layer.texture = texture

@@ -317,10 +317,11 @@ units) to choose a scale.
 ```python
 # Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing or bad file raises
 # RuntimeError. bounds is the model's box in its own units: check it to pick a scale.
-duck = mcrfpy.Model3D("assets/models/Duck.glb")
-(lo, hi) = duck.bounds
-size = max(h - l for l, h in zip(lo, hi))       # about 165 units across
-vp.add_mesh("props", duck, pos=(1.5, 0.0, 3.0), scale=1.0 / size, rotation=135.0)
+crystal = mcrfpy.Model3D("assets/models/crystal.glb")
+(lo, hi) = crystal.bounds
+height = hi[1] - lo[1]                          # 1.25 units, standing on y = 0
+vp.add_mesh("props", crystal, pos=(1.6, 0.0, 3.6), scale=1.0 / height, rotation=20.0)
+vp.add_mesh("props", crystal, pos=(2.6, 0.0, 3.4), scale=0.5 / height, rotation=75.0)
 ```
 <!-- /snippet -->
 
@@ -333,18 +334,27 @@ not loop ends.
 <!-- snippet: 524_3d_gltf region=animated -->
 ```python
 # A skinned model plays its clips on an Entity3D.
-walker = mcrfpy.Model3D("assets/models/CesiumMan.glb")
-man = mcrfpy.Entity3D(pos=(3, 2))
-vp.entities.append(man)
-man.model = walker
-man.anim_clip = walker.animation_clips[0]   # this file has one clip, "animation_0"
-man.anim_loop = True
-# The file stands the figure up with a rotation on its scene node, which the loader does
-# not apply (it reads the meshes and skin only): its +Z is up. Tilt it nose-up by 90
-# degrees, and put its feet (its origin) on the ground: an entity stands 0.5 above its
-# cell, where the centre of the 1-unit placeholder cube goes.
-man.pitch = 90.0
-man.world_y = 0.0
+sprout_model = mcrfpy.Model3D("assets/models/sprout.glb")
+print(sprout_model.bone_count, sprout_model.animation_clips)    # 3 ['idle', 'walk']
+sprout = mcrfpy.Entity3D(pos=(3, 2))
+vp.entities.append(sprout)
+sprout.model = sprout_model
+sprout.anim_clip = "walk"           # a clip name from animation_clips
+sprout.anim_loop = True
+# The model's origin is at its foot. An entity stands 0.5 above its cell, where the centre
+# of the 1-unit placeholder cube goes: put the foot on the ground.
+sprout.world_y = 0.0
+
+# anim_time is the position in the clip, in seconds; the clock advances it unless
+# anim_paused is set. A paused entity holds the pose of its anim_time.
+still = mcrfpy.Entity3D(pos=(4, 1))
+vp.entities.append(still)
+still.model = sprout_model
+still.anim_clip = "walk"
+still.anim_paused = True
+still.anim_time = 0.2               # the far end of the nod
+still.rotation = 90.0
+still.world_y = 0.0
 ```
 <!-- /snippet -->
 
@@ -352,11 +362,13 @@ man.world_y = 0.0
 the animation clips. It does **not** apply the transforms of the file's scene nodes (other
 than skin joints), and it ignores materials and textures: a model draws in its vertex
 colours, white when it has none (tint it with `color`). A model authored Z-up, or rotated by
-its scene node, needs a `pitch` or `rotation` to stand up, as above.
+its scene node, needs a `pitch` or `rotation` to stand up.
 
-The models in this example come from the Khronos glTF sample models and are not in the
-repository (`assets/` holds the asset pack); the snippet's test is skipped when they are
-missing.
+The two models in this example ship with the engine, in `assets/models/`: `crystal.glb`, a
+static faceted mesh with UVs and vertex colours, and `sprout.glb`, a skinned stalk with three
+joints (`root`, `mid`, `tip`) and the clips `idle` (2 s, a gentle sway) and `walk` (0.8 s, a
+strong nod). Both stand on y = 0 with +Y up. They are the project's own work, written by
+`tools/build_sample_models.py`; read it for a small, complete example of a skinned glTF file.
 
 ---
 

@@ -5,7 +5,9 @@ Tests both modern and procedural APIs from the docs.
 """
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
+import tempfile
 
 # Test 1: Modern Scene API (lines 28-42)
 print("Test 1: Modern Scene API")
@@ -78,7 +80,7 @@ except Exception as e:
 
 # Take screenshot
 mcrfpy.step(0.1)
-automation.screenshot("/opt/goblincorps/repos/McRogueFace/tests/docs/screenshots/features_scenes.png")
+automation.screenshot(os.path.join(tempfile.mkdtemp(prefix="mcrf_docs_"), "features_scenes.png"))
 
 print("\nAll scene tests complete")
 sys.exit(0)

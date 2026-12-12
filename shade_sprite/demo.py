@@ -23,21 +23,14 @@ import random
 # ---------------------------------------------------------------------------
 # Asset discovery
 # ---------------------------------------------------------------------------
-_SEARCH_PATHS = [
-    "assets/Puny-Characters",
-    "../assets/Puny-Characters",
-    os.path.expanduser(
-        "~/Development/7DRL2026_Liber_Noster_jmccardle/"
-        "assets_sources/Puny-Characters"
-    ),
-]
+# The free Puny Characters sheets are not part of this repository and have no default
+# location: name their directory in this environment variable.
+FREE_PACK_DIR_ENV = "MCRF_PUNY_CHARACTERS_FREE_DIR"
 
 
 def _find_asset_dir():
-    for p in _SEARCH_PATHS:
-        if os.path.isdir(p):
-            return p
-    return None
+    path = os.environ.get(FREE_PACK_DIR_ENV)
+    return path if path and os.path.isdir(path) else None
 
 
 ASSET_DIR = _find_asset_dir()
@@ -1588,7 +1581,8 @@ def _build_scene_entity_anim():
 def main():
     if not ASSET_DIR:
         print("WARNING: No Puny-Characters asset directory found.")
-        print("Searched:", _SEARCH_PATHS)
+        print("Set %s to the directory holding the sheets (got %r)."
+              % (FREE_PACK_DIR_ENV, os.environ.get(FREE_PACK_DIR_ENV)))
         print("The demo will show placeholder messages.")
         print()
 

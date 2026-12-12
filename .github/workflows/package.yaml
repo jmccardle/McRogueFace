@@ -5,9 +5,10 @@ name: Package
 # and publishing. Each package is unpacked and run by tools/smoke_package.py,
 # then attached to the run as an artifact.
 #
-# A clean checkout is the point: a dev-machine package ships whatever sits in
-# that machine's gitignored assets/ (#527) and links its distro's codec
-# library versions (#525). These packages contain only what git tracks.
+# A clean checkout is the point: a dev-machine package links its distro's codec
+# library versions (#525). Its assets are the same either way: the files
+# cmake/engine_assets.txt lists, all tracked (#717; assets/ used to be gitignored and
+# copied whole, #527).
 #
 # The Windows package is cross-compiled with MinGW-w64 and run under Wine, as
 # tools/release.sh does it (#538). Its libraries in __lib_windows/ come from

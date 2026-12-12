@@ -41,7 +41,12 @@ check(texture2.source == mcrfpy.default_texture.source,
 
 # Test setting texture (Issue #19 asked for a texture setter; it now EXISTS,
 # so the old "texture must be read-only" expectation is inverted here.)
-other_texture = mcrfpy.Texture("assets/kenney_TD_MR_IP.png", 16, 16)
+# A second texture with a different sprite size (the 64x64 test tileset cut into 32x32), so
+# the size check below cannot pass by the texture having stayed the default 16x16 one.
+other_texture = mcrfpy.Texture("../tests/assets/tiled/test_tileset.png", 32, 32)
+check(other_texture.sprite_count == 4 and other_texture.sprite_width == 32
+      and other_texture.sprite_width != mcrfpy.default_texture.sprite_width,
+      "the second texture has 4 sprites of 32px, unlike the default texture's")
 sprite1.sprite_index = 0
 sprite1.texture = other_texture
 check(sprite1.texture.source == other_texture.source,

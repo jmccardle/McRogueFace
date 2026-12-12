@@ -22,7 +22,7 @@ def benchmark_grid_size(grid_x, grid_y):
     _scene = mcrfpy.Scene(scene_name)
     ui = _scene.children  # TODO: Replace _scene with correct Scene object
 
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 
     # Time grid creation
     t0 = time.perf_counter()

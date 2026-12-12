@@ -12,7 +12,9 @@ Modern equivalent below.
 """
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
+import tempfile
 
 # Create scene using modern API
 scene = mcrfpy.Scene("test")
@@ -42,7 +44,7 @@ scene.on_key = move_around
 
 # Render and screenshot
 mcrfpy.step(0.1)
-automation.screenshot("/opt/goblincorps/repos/McRogueFace/tests/docs/screenshots/quickstart_simple_scene.png")
+automation.screenshot(os.path.join(tempfile.mkdtemp(prefix="mcrf_docs_"), "quickstart_simple_scene.png"))
 
 print("PASS - quickstart simple scene")
 sys.exit(0)

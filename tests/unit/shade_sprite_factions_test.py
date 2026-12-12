@@ -1,7 +1,20 @@
-"""Unit tests for shade_sprite.factions and shade_sprite.assets modules."""
+"""Unit tests for shade_sprite.factions and shade_sprite.assets modules.
+
+shade_sprite composes characters from a paid sprite pack (Puny Characters) that is not, and
+cannot be, in this repository. This file runs in two modes, so that neither is silent (#717):
+
+  * as itself: WITHOUT the pack, on every machine (the library is pointed at an empty
+    directory, even where the pack is installed), covering the unavailable-library paths and
+    everything that needs no files;
+  * from shade_sprite_factions_pack_test.py: WITH the pack, which must then be found (its
+    directory is named by the MCRF_PUNY_CHARACTERS_DIR environment variable). That
+    test is in the runner's EXTERNAL_INPUTS table: where the pack is absent it is a reported
+    SKIP (a FAIL under --no-skip), not a quiet pass.
+"""
 import mcrfpy
 import sys
 import os
+import tempfile
 
 # Add project root to path
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -34,8 +47,11 @@ def test(name, condition, msg=""):
 # ===================================================================
 print("=== AssetLibrary ===")
 
-lib = AssetLibrary()
+REQUIRE_PACK = bool(globals().get("REQUIRE_PACK", False))   # set by the _pack_ test
+lib = AssetLibrary() if REQUIRE_PACK else AssetLibrary(base_path=tempfile.mkdtemp(prefix="mcrf_no_pack_"))
 has_assets = lib.available
+test("the paid pack is found exactly when this run requires it", has_assets == REQUIRE_PACK,
+     f"available={has_assets}, required={REQUIRE_PACK}, base_path={lib.base_path}")
 
 test("AssetLibrary instantiates", lib is not None)
 test("AssetLibrary repr", "AssetLibrary" in repr(lib))

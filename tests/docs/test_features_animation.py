@@ -5,7 +5,9 @@ Tests the modern API equivalents of animation examples.
 """
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
+import tempfile
 
 # Setup scene using modern API
 scene = mcrfpy.Scene("animation_demo")
@@ -80,7 +82,7 @@ else:
 print("Test 4: SKIPPED - opacity animation not supported on Frame (docs bug)")
 
 # Take screenshot showing animation results
-automation.screenshot("/opt/goblincorps/repos/McRogueFace/tests/docs/screenshots/features_animation.png")
+automation.screenshot(os.path.join(tempfile.mkdtemp(prefix="mcrf_docs_"), "features_animation.png"))
 
 print("\nAll animation tests PASS")
 sys.exit(0)
