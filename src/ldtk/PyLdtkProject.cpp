@@ -1,4 +1,5 @@
 #include "PyLdtkProject.h"
+#include "ImportChecks.h"
 #include "LdtkParse.h"
 #include "PyAutoRuleSet.h"
 #include "PyTileSetFile.h"  // For PyTileSetFile::pyobject_for
@@ -63,10 +64,12 @@ PyObject* PyLdtkProject::repr(PyObject* obj) {
 // ============================================================
 
 PyObject* PyLdtkProject::get_version(PyLdtkProjectObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     return PyUnicode_FromString(self->data->json_version.c_str());
 }
 
 PyObject* PyLdtkProject::get_tileset_names(PyLdtkProjectObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     PyObject* list = PyList_New(self->data->tilesets.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->tilesets.size(); i++) {
@@ -76,6 +79,7 @@ PyObject* PyLdtkProject::get_tileset_names(PyLdtkProjectObject* self, void*) {
 }
 
 PyObject* PyLdtkProject::get_ruleset_names(PyLdtkProjectObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     PyObject* list = PyList_New(self->data->rulesets.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->rulesets.size(); i++) {
@@ -85,6 +89,7 @@ PyObject* PyLdtkProject::get_ruleset_names(PyLdtkProjectObject* self, void*) {
 }
 
 PyObject* PyLdtkProject::get_level_names(PyLdtkProjectObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     PyObject* list = PyList_New(self->data->levels.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->levels.size(); i++) {
@@ -94,6 +99,7 @@ PyObject* PyLdtkProject::get_level_names(PyLdtkProjectObject* self, void*) {
 }
 
 PyObject* PyLdtkProject::get_enums(PyLdtkProjectObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     return mcrf::tiled::jsonToPython(self->data->enums);
 }
 
@@ -102,6 +108,7 @@ PyObject* PyLdtkProject::get_enums(PyLdtkProjectObject* self, void*) {
 // ============================================================
 
 PyObject* PyLdtkProject::tileset(PyLdtkProjectObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     const char* name = nullptr;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -118,6 +125,7 @@ PyObject* PyLdtkProject::tileset(PyLdtkProjectObject* self, PyObject* args) {
 }
 
 PyObject* PyLdtkProject::ruleset(PyLdtkProjectObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     const char* name = nullptr;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -133,6 +141,7 @@ PyObject* PyLdtkProject::ruleset(PyLdtkProjectObject* self, PyObject* args) {
 }
 
 PyObject* PyLdtkProject::level(PyLdtkProjectObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "LdtkProject");
     const char* name = nullptr;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;

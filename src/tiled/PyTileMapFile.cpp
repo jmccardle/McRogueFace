@@ -1,4 +1,5 @@
 #include "PyTileMapFile.h"
+#include "ImportChecks.h"
 #include "TerminalLayer.h"  // #550: refused as a target
 #include "PyTileSetFile.h"
 #include "TiledParse.h"
@@ -62,34 +63,42 @@ PyObject* PyTileMapFile::repr(PyObject* obj) {
 // ============================================================
 
 PyObject* PyTileMapFile::get_width(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->width);
 }
 
 PyObject* PyTileMapFile::get_height(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->height);
 }
 
 PyObject* PyTileMapFile::get_tile_width(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tile_width);
 }
 
 PyObject* PyTileMapFile::get_tile_height(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tile_height);
 }
 
 PyObject* PyTileMapFile::get_orientation(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyUnicode_FromString(self->data->orientation.c_str());
 }
 
 PyObject* PyTileMapFile::get_properties(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return propertiesToPython(self->data->properties);
 }
 
 PyObject* PyTileMapFile::get_tileset_count(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     return PyLong_FromLong(self->data->tilesets.size());
 }
 
 PyObject* PyTileMapFile::get_tile_layer_names(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     PyObject* list = PyList_New(self->data->tile_layers.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->tile_layers.size(); i++) {
@@ -101,6 +110,7 @@ PyObject* PyTileMapFile::get_tile_layer_names(PyTileMapFileObject* self, void*) 
 }
 
 PyObject* PyTileMapFile::get_object_layer_names(PyTileMapFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     PyObject* list = PyList_New(self->data->object_layers.size());
     if (!list) return NULL;
     for (size_t i = 0; i < self->data->object_layers.size(); i++) {
@@ -116,6 +126,7 @@ PyObject* PyTileMapFile::get_object_layer_names(PyTileMapFileObject* self, void*
 // ============================================================
 
 PyObject* PyTileMapFile::tileset(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     int index;
     if (!PyArg_ParseTuple(args, "i", &index))
         return NULL;
@@ -137,6 +148,7 @@ PyObject* PyTileMapFile::tileset(PyTileMapFileObject* self, PyObject* args) {
 }
 
 PyObject* PyTileMapFile::tile_layer_data(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     const char* name;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -157,6 +169,7 @@ PyObject* PyTileMapFile::tile_layer_data(PyTileMapFileObject* self, PyObject* ar
 }
 
 PyObject* PyTileMapFile::resolve_gid(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     unsigned int gid;
     if (!PyArg_ParseTuple(args, "I", &gid))
         return NULL;
@@ -187,6 +200,7 @@ PyObject* PyTileMapFile::resolve_gid(PyTileMapFileObject* self, PyObject* args) 
 }
 
 PyObject* PyTileMapFile::object_layer(PyTileMapFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     const char* name;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;
@@ -202,6 +216,7 @@ PyObject* PyTileMapFile::object_layer(PyTileMapFileObject* self, PyObject* args)
 }
 
 PyObject* PyTileMapFile::apply_to_tile_layer(PyTileMapFileObject* self, PyObject* args, PyObject* kwds) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileMapFile");
     static const char* keywords[] = {"tile_layer", "layer_name", "tileset_index", nullptr};
     PyObject* tlayer_obj;
     const char* layer_name;

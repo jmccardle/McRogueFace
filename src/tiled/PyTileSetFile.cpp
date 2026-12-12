@@ -1,4 +1,5 @@
 #include "PyTileSetFile.h"
+#include "ImportChecks.h"
 #include "TiledParse.h"
 #include "PyWangSet.h"
 #include "PyTexture.h"
@@ -88,42 +89,52 @@ PyObject* PyTileSetFile::repr(PyObject* obj) {
 // ============================================================
 
 PyObject* PyTileSetFile::get_name(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyUnicode_FromString(self->data->name.c_str());
 }
 
 PyObject* PyTileSetFile::get_tile_width(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->tile_width);
 }
 
 PyObject* PyTileSetFile::get_tile_height(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->tile_height);
 }
 
 PyObject* PyTileSetFile::get_tile_count(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->tile_count);
 }
 
 PyObject* PyTileSetFile::get_columns(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->columns);
 }
 
 PyObject* PyTileSetFile::get_margin(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->margin);
 }
 
 PyObject* PyTileSetFile::get_spacing(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyLong_FromLong(self->data->spacing);
 }
 
 PyObject* PyTileSetFile::get_image_source(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return PyUnicode_FromString(self->data->image_source.c_str());
 }
 
 PyObject* PyTileSetFile::get_properties(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     return propertiesToPython(self->data->properties);
 }
 
 PyObject* PyTileSetFile::get_wang_sets(PyTileSetFileObject* self, void*) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     PyObject* list = PyList_New(self->data->wang_sets.size());
     if (!list) return NULL;
 
@@ -143,6 +154,7 @@ PyObject* PyTileSetFile::get_wang_sets(PyTileSetFileObject* self, void*) {
 // ============================================================
 
 PyObject* PyTileSetFile::to_texture(PyTileSetFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     // Create a PyTexture using the image source and tile dimensions
     PyObject* tex_args = Py_BuildValue("(sii)",
         self->data->image_source.c_str(),
@@ -156,6 +168,7 @@ PyObject* PyTileSetFile::to_texture(PyTileSetFileObject* self, PyObject* args) {
 }
 
 PyObject* PyTileSetFile::tile_info(PyTileSetFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     int tile_id;
     if (!PyArg_ParseTuple(args, "i", &tile_id))
         return NULL;
@@ -190,6 +203,7 @@ PyObject* PyTileSetFile::tile_info(PyTileSetFileObject* self, PyObject* args) {
 }
 
 PyObject* PyTileSetFile::wang_set(PyTileSetFileObject* self, PyObject* args) {
+    MCRF_REQUIRE_INITIALIZED(self, "TileSetFile");
     const char* name;
     if (!PyArg_ParseTuple(args, "s", &name))
         return NULL;

@@ -12,6 +12,19 @@
 #include <stdexcept>
 #include <string>
 
+// First line of every method and getter of an import type whose `data` is set by __init__
+// (TileMapFile, TileSetFile, LdtkProject). `Type.__new__(Type)` makes an object whose
+// __init__ never ran; using it is a RuntimeError, not a null dereference. (WangSet and
+// AutoRuleSet cannot be constructed from Python: they have no tp_new.)
+#define MCRF_REQUIRE_INITIALIZED(self, type_name)                                        \
+    do {                                                                                  \
+        if (!(self)->data) {                                                              \
+            PyErr_SetString(PyExc_RuntimeError,                                           \
+                type_name " is not initialized (its __init__ never ran)");                \
+            return NULL;                                                                  \
+        }                                                                                 \
+    } while (0)
+
 namespace mcrf {
 namespace import {
 
