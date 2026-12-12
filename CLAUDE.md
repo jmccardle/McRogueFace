@@ -345,6 +345,14 @@ frame 3 and the page print no Python error). Only then does it run the probe. It
 depend on what game.py contains; `tests/packaging/issue_704_default_game_boot_test.py`
 mutation-checks it on a real Linux package (raising, missing asset, syntax error, early
 exit, no game.py all fail; a trivial scene passes).
+Since the default game is the cookbook launcher (#720), the desktop gate then runs
+`check_cookbook`: the packaged binary starts the launcher headless and launches every entry
+of the package's own manifest for a few frames (a missing recipe, a stray file in
+`scripts/cookbook/recipes/` or an entry that raises fails it; mutation-checked in the same
+test, which also holds the package's recipes to `tests/snippets/` byte for byte). The web
+equivalent is `run_wasm_tests.py::cookbook_launcher` (real Enter/Escape key events, then
+every entry), which passes vacuously on a build without the launcher (the playground, a
+game's own web build).
 `tests/packaging/issue_525_linux_closure_packaged_test.py` checks, without containers, that the
 FLAC is shipped, that everything needing a sibling library carries an `$ORIGIN` RUNPATH (none
 absolute), and that README.md lists every package the gate installs. `_tkinter` is not
@@ -572,10 +580,37 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 - **UI Components**: `UIFrame`, `UICaption`, `UISprite`, `UIGrid` for rendering
 
 ### Default Script (Python)
-- **`src/scripts/game.py`** is the engine's default script: a short welcome scene that uses
-  only engine assets (`assets/McRogueFaceMono-Regular.ttf`, `assets/kenney_tinydungeon.png`).
-  Desktop and web (`/scripts/game.py`, re-run by `reset_python_environment()` and the
-  `tests/wasm/run_wasm_tests.py` harness) both boot it, so it must never load an untracked file.
+- **`src/scripts/game.py`** is the engine's default script: two lines that start the
+  **cookbook launcher** (`src/scripts/cookbook/`, #720), on desktop and web alike
+  (`/scripts/game.py`, re-run by `reset_python_environment()` and the
+  `tests/wasm/run_wasm_tests.py` harness). Everything it runs uses only engine assets
+  (`cmake/engine_assets.txt`), so nothing under `src/scripts/cookbook/` may load another file.
+- **One list, `src/scripts/cookbook/manifest.txt`** (`kind | category | title | name`), is the
+  menu. A `recipe` is `tests/snippets/<name>.py`: the build copies it, unchanged, to
+  `scripts/cookbook/recipes/` (`cmake/CookbookRecipes.cmake`; web: one `--preload-file` each),
+  so the launcher, the docs site and the snippet suite run one text. Never copy a snippet into
+  `src/scripts/` and never edit one to suit the launcher. A `demo` is
+  `src/scripts/cookbook/demos/<name>.py`, an interactive script built on `cookbook/lib/`.
+  A listed file that is missing, a snippet not stamped `status=ok`, a malformed line or a
+  `src/scripts/cookbook/recipes/` directory is a configure error; the manifest is a configure
+  dependency, so editing it and running `make` is enough.
+- **Running an entry** (`launcher.py`): the file is `exec`'d as `__main__`; a 16 ms watchdog
+  timer puts the launcher's bar and its key handler (Esc: back, F1: hide the bar; the entry's
+  own `on_key` runs behind it) on whatever scene the entry makes current. `back()` stops every
+  timer and animation the entry started, stops the `Sound`/`Music` objects reachable from its
+  globals, restores the window/module settings in `EngineState`, and unregisters its scenes.
+  While an entry runs, `mcrfpy.config.exit_on_exception` is off and `sys.excepthook` is the
+  launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
+  stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns
+  to the menu. An entry that changes engine state `EngineState` does not track leaks it into
+  the next entry: add the setting there.
+- **Gates**: `tests/integration/cookbook_launcher_test.py` runs EVERY entry through the menu
+  (Enter, 30 frames, a frame that is not blank and not the menu's, Esc, nothing left behind),
+  plus misbehaving entries; `cookbook_demos_test.py` asserts a real interaction per demo;
+  `cookbook_manifest_test.py` holds the build's `recipes/` to the manifest byte for byte;
+  `mcrf_project_test.py` checks `init` and `dist` give a game none of this.
+  `MCRF_COOKBOOK_SHOTS=<dir>` makes the launcher test save every entry as a PNG: look at them
+  after changing the menu or the manifest.
 - Games live outside the engine tree as `mcrf_project` projects. Crypt of Sokoban, the old
   default game, is its own repository since #703 (built with `mcrogueface -m mcrf_project dist`).
 

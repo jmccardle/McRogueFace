@@ -16,8 +16,10 @@ A Python-powered 2D game engine for creating roguelike games, built with C++ and
 - **Windows**: `McRogueFace-*-Windows.zip`
 - **Linux**: `McRogueFace-*-Linux.tar.gz`
 
-Extract and run `mcrogueface` (or `mcrogueface.exe` on Windows) to see the welcome screen
-(the engine's default `scripts/game.py`). Crypt of Sokoban, the game McRogueFace grew up
+Extract and run `mcrogueface` (or `mcrogueface.exe` on Windows) to get the **cookbook
+launcher** (the engine's default `scripts/game.py`): a menu of recipes from the documentation
+and interactive demos. Enter runs one, Esc comes back, and the bar under a running entry
+names its file, which you can open, copy and change. Crypt of Sokoban, the game McRogueFace grew up
 with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
@@ -45,8 +47,10 @@ directly.
 With no script on the command line, `mcrogueface` runs `scripts/game.py` from its working
 directory. Where your game goes depends on how you installed the engine:
 
-- **Release package**: edit `scripts/game.py` in the unpacked directory (it holds the welcome
-  screen), then run `./mcrogueface`.
+- **Release package**: replace `scripts/game.py` in the unpacked directory (it is two lines
+  that start the cookbook launcher, which lives in `scripts/cookbook/`), then run
+  `./mcrogueface`. Any recipe is a complete script: `./mcrogueface
+  scripts/cookbook/recipes/057_fov_basic.py` runs it on its own.
 - **Source build**: don't edit `build/scripts/`. Every relink copies `src/scripts/` over it,
   and your changes are lost. Keep your game in its own file and run it from the source root:
   `./build/mcrogueface path/to/game.py`. The script's directory is the first entry of
@@ -237,7 +241,7 @@ McRogueFace/
 │   └── lib/       # Python stdlib and extension modules
 ├── docs/          # Generated HTML, markdown API docs
 ├── src/           # C++ engine source
-│   └── scripts/   # default scripts/game.py (the welcome screen)
+│   └── scripts/   # default scripts/game.py, which starts the cookbook launcher (scripts/cookbook/)
 ├── stubs/         # .pyi type stubs for IDE integration
 ├── tests/         # Automated test suite
 └── tools/         # Documentation generation scripts
