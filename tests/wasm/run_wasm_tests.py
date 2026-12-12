@@ -602,6 +602,86 @@ def t_default_game_boot(console_errors):
     return t
 
 
+# #720: the game build's default game is the cookbook launcher. In the browser: the menu is
+# up, Enter (a real key event) runs the selected entry, Escape returns, and every entry of
+# the menu starts from the files preloaded into the page, runs frames and is left again.
+COOKBOOK_FRAMES = 3
+COOKBOOK_PRELUDE = (
+    "import os, sys, mcrfpy\n"
+    "from cookbook import launcher as _cb\n"
+    "_app = _cb.launcher\n")
+
+
+def _frame(page):
+    return int(rp(page, "import mcrfpy; print(mcrfpy.get_metrics()['current_frame'])").strip())
+
+
+def _wait_frames(page, n):
+    page.wait_for_function(
+        "(n) => Number(Module.ccall('run_python_string_with_output', 'string', ['string'],"
+        " ['import mcrfpy; print(mcrfpy.get_metrics()[\"current_frame\"])']).trim()) >= n",
+        arg=_frame(page) + n, timeout=BOOT_TIMEOUT_MS, polling=20)
+
+
+def t_cookbook_launcher(page):
+    shipped = rp(page, "import os; print(os.path.isfile('/scripts/cookbook/manifest.txt'))").strip()
+    if shipped != "True":
+        # The playground, or a game's own web build: its scripts are not the engine's.
+        return True, "this build's scripts have no cookbook launcher (not the engine's game build)"
+    out = rp(page, COOKBOOK_PRELUDE + (
+        "print(mcrfpy.current_scene is _app.menu, _app.running, len(_app.entries),\n"
+        "      'Esc: quit' in _app.footer.text,\n"
+        "      [e.name for e in _app.entries if not os.path.isfile(e.path)],\n"
+        "      sorted(set(os.listdir('/scripts/cookbook/recipes'))\n"
+        "             ^ set(e.name + '.py' for e in _app.entries if e.kind == 'recipe')))\n")).strip()
+    parts = out.split(" ", 3)
+    if parts[:2] != ["True", "None"] or not parts[2].isdigit() or parts[3] != "False [] []":
+        return False, ("menu current, nothing running, entries, Esc-to-quit hint, missing files, "
+                       f"recipes not in the manifest -> {out!r}")
+    count = int(parts[2])
+
+    # Real key events, as a player's: Enter runs the selected entry, Escape comes back.
+    page.keyboard.press("Enter")
+    _wait_frames(page, COOKBOOK_FRAMES)
+    out = rp(page, COOKBOOK_PRELUDE +
+             "print(_app.running is _app.selected, mcrfpy.current_scene is not _app.menu, _app.last_error)\n").strip()
+    if out != "True True None":
+        return False, f"after Enter: running the selection, its scene current, error -> {out!r}"
+    page.keyboard.press("Escape")
+    _wait_frames(page, 2)
+    out = rp(page, COOKBOOK_PRELUDE +
+             "print(_app.running, mcrfpy.current_scene is _app.menu, [t.name for t in mcrfpy.timers])\n").strip()
+    if out != f"None True ['{'cookbook.watchdog'}']":
+        return False, f"after Escape: running, menu current, timers -> {out!r}"
+
+    # Every entry of the menu.
+    for index in range(count):
+        out = rp(page, COOKBOOK_PRELUDE +
+                 f"_e = _app.entries[{index}]\nprint(_e.kind, _e.name, _app.launch(_e))\n").strip()
+        if not out.endswith(" True"):
+            err = rp(page, COOKBOOK_PRELUDE + "print(_app.last_error)\n")
+            return False, f"entry {index} did not start: {out!r}\n{err[-1500:]}"
+        # Its scene is current at once, or when its own scene transition ends.
+        page.wait_for_function(
+            "() => Module.ccall('run_python_string_with_output', 'string', ['string'],"
+            " ['from cookbook import launcher as c; import mcrfpy;"
+            " print(c.launcher.running is None or mcrfpy.current_scene is not c.launcher.menu)'])"
+            ".trim() === 'True'", timeout=BOOT_TIMEOUT_MS, polling=20)
+        _wait_frames(page, COOKBOOK_FRAMES)
+        state = rp(page, COOKBOOK_PRELUDE + (
+            f"print(_app.running is _app.entries[{index}], mcrfpy.current_scene is not _app.menu)\n"
+            "_app.back()\n"
+            "print(mcrfpy.current_scene is _app.menu)\n")).split()
+        if state != ["True", "True", "True"]:
+            err = rp(page, COOKBOOK_PRELUDE + "print(_app.last_error)\n")
+            return False, (f"{out}: still running, scene up, menu back after back() -> {state}"
+                           f"\n{err[-1500:]}")
+        _wait_frames(page, 1)
+    out = rp(page, COOKBOOK_PRELUDE + "print(_app.last_error, [s.name for s in mcrfpy.scenes])\n").strip()
+    return _expect(out == "None ['cookbook_menu']",
+                   f"all {count} entries launched; last error, scenes left -> {out!r}")
+
+
 def t_version(expected):
     def t(page):
         # The release pipeline (#475) checks a package reports the version it is named for.
@@ -692,7 +772,8 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         passed = failed = 0
         # First, before any test runs Python of its own: until it ends, what the page
         # prints is the default game's output and nothing else.
-        tests = ([("default_game_boot", t_default_game_boot(console_errors))] + TESTS
+        tests = ([("default_game_boot", t_default_game_boot(console_errors)),
+                  ("cookbook_launcher", t_cookbook_launcher)] + TESTS
                  + ([("version", t_version(expect_version))] if expect_version else []))
         for name, fn in tests:
             t0 = time.time()
