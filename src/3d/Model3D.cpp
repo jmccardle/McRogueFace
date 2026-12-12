@@ -1327,20 +1327,6 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     skeleton_.bones.resize(skin->joints_count);
     default_bone_transforms_.resize(skin->joints_count);
 
-    // Load inverse bind matrices
-    if (skin->inverse_bind_matrices) {
-        cgltf_accessor* ibm = skin->inverse_bind_matrices;
-        for (size_t i = 0; i < skin->joints_count && i < ibm->count; i++) {
-            float mat_data[16];
-            cgltf_accessor_read_float(ibm, i, mat_data, 16);
-
-            // cgltf gives us column-major matrices (same as our mat4)
-            for (int j = 0; j < 16; j++) {
-                skeleton_.bones[i].inverse_bind_matrix.m[j] = mat_data[j];
-            }
-        }
-    }
-
     // Load bone hierarchy
     for (size_t i = 0; i < skin->joints_count; i++) {
         cgltf_node* joint = skin->joints[i];
@@ -1383,6 +1369,31 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
         }
 
         default_bone_transforms_[i] = bone.local_transform;
+    }
+
+    // Inverse bind matrices. A skin with no accessor for them (or a short one) would
+    // leave the rest at mat4()'s all-zeros, and global * zero collapses every skinned
+    // vertex to the origin. Default each joint to the inverse of its bind-pose global
+    // transform, so the bind pose reproduces the authored vertex positions; the
+    // accessor, where present, then overwrites with the authored values (#614).
+    {
+        std::vector<mat4> bind_global;
+        skeleton_.computeGlobalTransforms(default_bone_transforms_, bind_global);
+        for (size_t i = 0; i < skin->joints_count; i++) {
+            skeleton_.bones[i].inverse_bind_matrix = bind_global[i].inverse();
+        }
+    }
+    if (skin->inverse_bind_matrices) {
+        cgltf_accessor* ibm = skin->inverse_bind_matrices;
+        for (size_t i = 0; i < skin->joints_count && i < ibm->count; i++) {
+            float mat_data[16];
+            cgltf_accessor_read_float(ibm, i, mat_data, 16);
+
+            // cgltf gives us column-major matrices (same as our mat4)
+            for (int j = 0; j < 16; j++) {
+                skeleton_.bones[i].inverse_bind_matrix.m[j] = mat_data[j];
+            }
+        }
     }
 
     has_skeleton_ = true;
