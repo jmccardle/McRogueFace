@@ -3,8 +3,9 @@ shade_sprite_factions_test.py (#717).
 
 Runs that file with REQUIRE_PACK set: the library must find the pack (a failure otherwise),
 and the species, layer and role-assignment checks that need its files run. The pack is a
-purchased asset outside the repository, so this test is listed in tests/run_tests.py's
-EXTERNAL_INPUTS: without the pack the runner reports it as SKIP, by name.
+purchased asset outside the repository: set MCRF_PUNY_CHARACTERS_DIR to its
+"Individual Spritesheets" directory. The test is listed in tests/run_tests.py's
+EXTERNAL_INPUTS on that variable: unset, the runner reports it as SKIP, by name.
 """
 import os
 import runpy

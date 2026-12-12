@@ -307,7 +307,10 @@ and compares). **`cmake/engine_assets.txt` is THE list**: `cmake/EngineAssets.cm
 (a listed file that is missing is a configure error), the `mcrf_assets` target replaces
 `<build>/assets` with exactly those files on every build (as does the fuzz harness), an
 engine web build preloads them file by file, and `package-engine` refuses a build whose
-`assets/` differs (`runtime.check_engine_assets`). Never `copy_directory` assets. To add an
+`assets/` differs (`runtime.check_engine_assets`, against `<build>/engine_assets.txt`, the list the build
+copied, so it runs wherever the build directory is). The list's rules are the same, and as
+strict, in CMake and in `runtime.parse_asset_list`: plain forward-slash paths from `assets/`,
+nothing twice. Never `copy_directory` assets. To add an
 asset: track the file, add it to the list, and add a row to the "Shipped assets" table of
 `THIRD_PARTY_LICENSES.md` (with a summary entry and section for its licence);
 `tools/license_notices.py` fails any package, web included, that ships an asset with no row,
@@ -315,7 +318,8 @@ and `tests/unit/engine_assets_list_test.py` holds list, `git ls-files assets`, b
 together. Game projects are untouched: `mcrf_project` packages the game's own `assets/`.
 Test-only files go in `tests/assets/` or `tests/fixtures/`, never `assets/`. No test may
 skip for a missing engine asset; `EXTERNAL_INPUTS` in `tests/run_tests.py` is for generated
-docs, other builds and the one paid pack (`shade_sprite`).
+docs, other builds and the one paid pack (`shade_sprite`, found only through the
+`MCRF_PUNY_CHARACTERS_DIR` environment variable; never put it in `assets/`).
 
 #### Linux package: bundled FLAC and the clean-distro gate (#525)
 

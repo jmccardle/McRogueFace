@@ -14,8 +14,11 @@ skipped everywhere else. Now:
      web preload is per listed file
   5. a new game project's default assets are all in the list
   6. the runner's skip table (EXTERNAL_INPUTS) has no engine-asset entry: a test that needs
-     an engine asset fails without it, in CI as anywhere
+     an engine asset fails without it, in CI as anywhere; the paid shade_sprite pack is found
+     through one environment variable, never in assets/ or a home directory
+  7. the list's parsing rules are strict, and the same in mcrf_project.runtime as in CMake
 """
+import os
 import re
 import subprocess
 import sys
@@ -89,15 +92,63 @@ check(set(project.DEFAULT_ASSETS) <= set(listed),
 
 print("6. no test may skip for a missing engine asset")
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT))
 import run_tests  # noqa: E402
+from shade_sprite import assets as shade_assets  # noqa: E402
 PAID_PACK = "unit/shade_sprite_factions_pack_test.py"
 asset_skips = sorted(key for key, (paths, reason) in run_tests.EXTERNAL_INPUTS.items()
-                     if key != PAID_PACK
-                     and any(str(q).startswith("assets/") for p in paths
-                             for q in (p if isinstance(p, tuple) else (p,))))
-check(not asset_skips, "tests/run_tests.py EXTERNAL_INPUTS names nothing under assets/ (apart "
-      "from the paid pack of %s): %s" % (PAID_PACK, asset_skips))
-check(PAID_PACK in run_tests.EXTERNAL_INPUTS, "the paid pack's test is an explicit entry")
+                     if any(p.startswith("assets/") or p.startswith("~") or os.path.isabs(p)
+                            for p in paths))
+check(not asset_skips, "tests/run_tests.py EXTERNAL_INPUTS names nothing under assets/, in a "
+      "home directory or by absolute path: %s" % asset_skips)
+check(run_tests.EXTERNAL_INPUTS[PAID_PACK][0] == ["$" + shade_assets.PACK_DIR_ENV],
+      "the paid pack's test is skipped on the variable shade_sprite reads (%s)"
+      % shade_assets.PACK_DIR_ENV)
+for label, text in (("shade_sprite/assets.py", (ROOT / "shade_sprite" / "assets.py").read_text()),
+                    ("shade_sprite/demo.py", (ROOT / "shade_sprite" / "demo.py").read_text()),
+                    ("tests/run_tests.py", (ROOT / "tests" / "run_tests.py").read_text())):
+    check("expanduser" not in text and "~/" not in text and '"assets/P' not in text,
+          "%s has no home-directory path and looks for no pack inside assets/" % label)
+
+print("7. the list's rules: strict, and the same in Python as in CMake")
+import tempfile  # noqa: E402
+from mcrf_project.errors import ProjectError  # noqa: E402
+tmp = Path(tempfile.mkdtemp(prefix="mcrf_asset_list_"))
+
+
+def parse(text):
+    (tmp / "list.txt").write_text(text, encoding="utf-8")
+    try:
+        return runtime.parse_asset_list(tmp / "list.txt")
+    except ProjectError as exc:
+        return "ERROR: %s" % exc
+
+
+check(parse("# c\n\n  a.png  \nsub/b.ogg\n") == ["a.png", "sub/b.ogg"],
+      "comments, blank lines and surrounding spaces are skipped; order is kept")
+for label, text, needle in [
+    ("a ./ prefix", "./a.png\n", "'.'"),
+    ("a .. component", "sub/../a.png\n", "'..'"),
+    ("a leading ..", "../a.png\n", "'..'"),
+    ("an absolute path", "/etc/passwd\n", "absolute"),
+    ("a drive path", "C:/a.png\n", "absolute"),
+    ("a backslash", "sub\\a.png\n", "backslash"),
+    ("a doubled slash", "sub//a.png\n", "empty"),
+    ("a trailing slash", "sub/\n", "empty"),
+    ("a duplicate", "a.png\nb.png\na.png\n", "twice"),
+    ("an empty list", "# nothing\n", "no assets"),
+]:
+    got = parse(text)
+    check(isinstance(got, str) and got.startswith("ERROR") and needle in got and "list.txt" in got,
+          "%s is refused, naming the file and the rule: %s" % (label, got if isinstance(got, str) else got))
+rules = (ROOT / "cmake" / "EngineAssets.cmake").read_text(encoding="utf-8")
+check(all(n in rules for n in ("has a backslash", "is absolute", "has an empty, '.' or '..' component",
+                               "twice", "lists no assets")),
+      "cmake/EngineAssets.cmake refuses the same five things")
+check("engine_assets.txt" in rules and "MCRF_ENGINE_ASSETS_MANIFEST" in rules,
+      "the build writes the list it copied beside the binary")
+check("REALPATH" in cmake and '(MCRF_ASSETS_DIR STREQUAL "${CMAKE_SOURCE_DIR}/assets")' not in cmake,
+      "engine-or-game is decided on resolved paths, not on the spelling of MCRF_ASSETS_DIR")
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

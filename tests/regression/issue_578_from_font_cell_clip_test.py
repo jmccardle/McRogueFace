@@ -121,12 +121,11 @@ for px in range(12, 21):
 # A second face with other outlines and metrics. This used to be the host's Liberation Mono,
 # checked only where installed; a tracked font cannot be missing (#717). Bold, not Oblique:
 # a slanted face's A, W and X do overhang the advance at some sizes, and `clipped` says so.
-for face in ("DejaVuSansMono-Bold",):
-    print(f"=== {face} 12-20 px, ASCII: nothing clipped ===")
-    other = mcrfpy.Font(f"../tests/assets/fonts/{face}.ttf")
-    for px in range(12, 21):
-        t = mcrfpy.Texture.from_font(other, px, codepoints=ASCII)
-        test(f"{face} {px} px: clipped is empty", t.clipped == [], f"clipped {show(t.clipped)!r}")
+print("=== DejaVuSansMono-Bold 12-20 px, ASCII: nothing clipped ===")
+bold = mcrfpy.Font("../tests/assets/fonts/DejaVuSansMono-Bold.ttf")
+for px in range(12, 21):
+    t = mcrfpy.Texture.from_font(bold, px, codepoints=ASCII)
+    test(f"Bold {px} px: clipped is empty", t.clipped == [], f"clipped {show(t.clipped)!r}")
 
 # --- the pixels: each glyph in the default cell has all the ink it has in a roomy cell -----
 print("=== glyphs keep their ink ===")

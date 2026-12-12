@@ -124,15 +124,15 @@ PACKAGING_TIMEOUT = 180  # seconds
 #
 # No engine asset belongs here (#717): assets/ is tracked and listed in
 # cmake/engine_assets.txt, so a test that needs one of them can never lack it. The one
-# asset entry is a paid sprite pack that is not ours to track.
+# asset entry is a paid sprite pack that is not ours to track; it lives wherever its
+# environment variable says, never inside assets/.
 _GENERATED_DOCS = "generated docs: run tools/generate_all_docs.sh"
 EXTERNAL_INPUTS = {
-    # shade_sprite/assets.py's search path (_PAID_PACK_SEARCH_PATHS): either place will do
-    "unit/shade_sprite_factions_pack_test.py": ([(
-        "~/Development/7DRL2026_Liber_Noster_jmccardle/assets_sources/PUNY_CHARACTERS_v2.1/"
-        "PUNY CHARACTERS/Individual Spritesheets",
-        "assets/PUNY_CHARACTERS/Individual Spritesheets")],
-        "paid sprite pack (Puny Characters), not in the repository"),
+    # The pack's directory is named by an environment variable (shade_sprite/assets.py,
+    # PACK_DIR_ENV, the one place it is read); unset, or not a directory, is a SKIP here.
+    "unit/shade_sprite_factions_pack_test.py": (["$MCRF_PUNY_CHARACTERS_DIR"],
+        "paid sprite pack (Puny Characters): set MCRF_PUNY_CHARACTERS_DIR to its "
+        "'Individual Spritesheets' directory"),
     "unit/test_api_docs.py": (["docs/API_REFERENCE_DYNAMIC.md"], _GENERATED_DOCS),
     "unit/test_stubs.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
     # `mcrf_project init` copies the stubs into typings/ (#513: its only fresh-clone failure)
@@ -268,11 +268,12 @@ def engine_abiflags():
 def missing_external_inputs(test_dir, test_name):
     """(missing paths, reason) for a test in EXTERNAL_INPUTS, else ([], None)."""
     paths, reason = EXTERNAL_INPUTS.get(f"{test_dir}/{test_name}", ([], None))
-    def present(p):   # relative to the project root; ~ and absolute paths are themselves
-        return (TESTS_DIR.parent / Path(p).expanduser()).exists()
-    # A tuple is a set of alternatives: one of them existing is enough.
-    missing = [" or ".join(p) if isinstance(p, tuple) else p for p in paths
-               if not (any(present(q) for q in p) if isinstance(p, tuple) else present(p))]
+    def present(p):
+        if p.startswith("$"):   # an environment variable naming a directory
+            value = os.environ.get(p[1:])
+            return bool(value) and Path(value).is_dir()
+        return (TESTS_DIR.parent / p).exists()   # relative to the project root
+    missing = [p for p in paths if not present(p)]
     return missing, (reason if missing else None)
 
 # ANSI colors

@@ -6,7 +6,8 @@ cannot be, in this repository. This file runs in two modes, so that neither is s
   * as itself: WITHOUT the pack, on every machine (the library is pointed at an empty
     directory, even where the pack is installed), covering the unavailable-library paths and
     everything that needs no files;
-  * from shade_sprite_factions_pack_test.py: WITH the pack, which must then be found. That
+  * from shade_sprite_factions_pack_test.py: WITH the pack, which must then be found (its
+    directory is named by the MCRF_PUNY_CHARACTERS_DIR environment variable). That
     test is in the runner's EXTERNAL_INPUTS table: where the pack is absent it is a reported
     SKIP (a FAIL under --no-skip), not a quiet pass.
 """
