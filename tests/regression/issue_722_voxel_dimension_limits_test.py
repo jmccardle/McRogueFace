@@ -208,6 +208,18 @@ g.clear()
 g.fill_noise((0, 0, 0), (3, 3, 3), 1, threshold=-1.0, scale=0.1, seed=3)
 check(g.count_non_air() == 64, "control: fill_noise below every noise value fills the box")
 
+print("navigation projection with a huge headroom (signed overflow in ref + headroom)")
+nav = mcrfpy.VoxelGrid((3, 4, 3))
+nav.fill_box((0, 0, 0), (2, 1, 2), 1)
+for headroom in (0, 1, 2, 3, BIG - 1, BIG):
+    for xz in ((0, 0), (1, 1), (2, 2)):
+        info = nav.project_column(xz[0], xz[1], headroom=headroom)
+        check(isinstance(info, dict), f"project_column{xz} headroom {headroom} returns a dict")
+check(nav.project_column(1, 1, headroom=2)["walkable"] is True, "control: headroom 2 over a 2-high slab is walkable")
+check(nav.project_column(1, 1, headroom=BIG)["walkable"] is False, "headroom INT_MAX finds no floor (not walkable)")
+expect("headroom 2**31", lambda: nav.project_column(1, 1, headroom=2 ** 31), OverflowError)
+expect("headroom -1", lambda: nav.project_column(1, 1, headroom=-1), ValueError, "headroom")
+
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
     print(f"FAIL: {len(failures)} check(s)")

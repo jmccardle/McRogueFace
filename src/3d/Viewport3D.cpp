@@ -1116,6 +1116,12 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
             // whatever is bound. The remaining grids would fail the same way.
             reportRenderFailure(e.what());
             break;
+        } catch (const std::bad_alloc&) {
+            // The grid's mesh needs more memory than there is (VoxelGrid::rebuildMesh left it
+            // empty and will not retry until the grid is edited). Say so; the other grids draw.
+            reportRenderFailure("VoxelGrid mesh needs more memory than is available; the grid is not drawn "
+                                "(fewer exposed faces, or a smaller grid, would fit)");
+            continue;
         }
         if (vertexCount == 0) continue;
 

@@ -528,7 +528,8 @@ VoxelGrid::NavInfo VoxelGrid::projectColumn(int x, int z, int headroom, int maxF
             if (f >= 0 && (ref < 0 || f < ref)) ref = f;
         }
     }
-    const int eyeY = std::min(ref + std::max(headroom, 1), height_ - 1);
+    // 64-bit: headroom is any non-negative int (a huge one just finds no floor), and ref + headroom must not wrap
+    const int eyeY = static_cast<int>(std::min<long long>(static_cast<long long>(ref) + std::max(headroom, 1), height_ - 1));
     if (eyeY >= 0) {
         const uint8_t mat = get(x, eyeY, z);
         info.transparent = (mat == 0) || getMaterial(mat).transparent;
@@ -550,10 +551,23 @@ const std::vector<MeshVertex>& VoxelGrid::getVertices() const {
 
 void VoxelGrid::rebuildMesh() const {
     cachedVertices_.clear();
-    if (greedyMeshing_) {
-        VoxelMesher::generateGreedyMesh(*this, cachedVertices_);
-    } else {
-        VoxelMesher::generateMesh(*this, cachedVertices_);
+    try {
+        if (greedyMeshing_) {
+            VoxelMesher::generateGreedyMesh(*this, cachedVertices_);
+        } else {
+            VoxelMesher::generateMesh(*this, cachedVertices_);
+        }
+    } catch (const std::bad_alloc&) {
+        // A large grid with many exposed faces can need more vertex memory than there is
+        // (the size limit bounds the voxels, not the faces). Release the partial mesh and
+        // report the grid as having an (empty) up-to-date one, so that a draw loop does not
+        // retry the same allocation every frame; the next edit marks it dirty again. The
+        // caller reports the failure (the Python rebuild_mesh() raises MemoryError, the
+        // viewport's draw path reports a render failure).
+        std::vector<MeshVertex>().swap(cachedVertices_);
+        meshDirty_ = false;
+        ++meshGeneration_;
+        throw;
     }
     meshDirty_ = false;
     ++meshGeneration_;  // the GPU copy (syncGPU) is now stale, whoever asked for the rebuild
