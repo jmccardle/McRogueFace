@@ -388,7 +388,16 @@ cell_size` in the grid's own space.
 - Prefabs: `copy_region(min, max)` returns a `VoxelRegion`; `paste_region(region, pos,
   skip_air=True)` stamps it, into this grid or another.
 - Files: `save(path)` / `load(path)` (`.mcvg`, run-length encoded) and `to_bytes()` /
-  `from_bytes(data)`.
+  `from_bytes(data)`. `load` and `from_bytes` replace the grid's size, cell size, materials
+  and voxels, and raise instead of returning `False`: `ValueError` for data that is not a
+  valid grid (the message names the file), `OSError` for a file that cannot be read. A failed
+  load leaves the grid as it was.
+- Size limits: each dimension is 1 to 16384 and `width * height * depth` is at most
+  268,435,456 (2**28; one byte per voxel, so 256 MiB). `VoxelGrid(size=...)`, `load` and
+  `from_bytes` all refuse anything else with `ValueError`. Bulk-fill and paste coordinates may
+  be any integers that fit a C `int` (outside the grid they write nothing; a larger Python
+  int is `OverflowError`); `fill_noise`'s `scale` must be finite and at most 65536 in
+  magnitude.
 
 `vp.add_voxel_layer(grid, z_index)` shows a grid. Its mesh is rebuilt, and sent to the GPU
 once, on the next draw after any change; a grid whose voxels did not change costs no upload,

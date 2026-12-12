@@ -226,21 +226,35 @@ print("\n=== Testing error handling ===")
 
 vg_err = mcrfpy.VoxelGrid((2, 2, 2))
 
+def raises(exc, fn):
+    try:
+        fn()
+    except exc:
+        return True
+    except Exception:
+        return False
+    return False
+
+# #722: a failed load raises (it used to return False), and leaves the grid as it was.
+vg_err.set(1, 1, 1, 7)
+before = vg_err.to_bytes()
+
 # Test load from non-existent file
-load_fail = vg_err.load("/nonexistent/path/file.mcvg")
-test("load() returns False for non-existent file", load_fail == False)
+test("load() raises OSError for non-existent file",
+     raises(OSError, lambda: vg_err.load("/nonexistent/path/file.mcvg")))
 
 # Test from_bytes with invalid data
 invalid_data = b"not valid mcvg data"
-from_fail = vg_err.from_bytes(invalid_data)
-test("from_bytes() returns False for invalid data", from_fail == False)
+test("from_bytes() raises ValueError for invalid data",
+     raises(ValueError, lambda: vg_err.from_bytes(invalid_data)))
 
 # Test from_bytes with truncated data
 vg_good = mcrfpy.VoxelGrid((2, 2, 2))
 good_data = vg_good.to_bytes()
 truncated = good_data[:10]  # Take only first 10 bytes
-from_truncated = vg_err.from_bytes(truncated)
-test("from_bytes() returns False for truncated data", from_truncated == False)
+test("from_bytes() raises ValueError for truncated data",
+     raises(ValueError, lambda: vg_err.from_bytes(truncated)))
+test("failed loads leave the grid unchanged", vg_err.to_bytes() == before)
 
 # =============================================================================
 # Test large grid

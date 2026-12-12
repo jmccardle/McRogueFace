@@ -63,10 +63,33 @@ struct VoxelUploadStats {
 };
 
 // =============================================================================
+// VoxelFormatError - serialized voxel data (.mcvg) that is not a valid grid (#722)
+// =============================================================================
+// Thrown by VoxelGrid::load / loadFromBuffer for malformed content; a file that cannot be
+// read at all is a plain std::runtime_error. what() says what is wrong.
+struct VoxelFormatError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// =============================================================================
 // VoxelGrid - Dense 3D array of material IDs
 // =============================================================================
 
 class VoxelGrid {
+public:
+    // Size limits (#722), enforced by checkDimensions() for EVERY way a grid gets its size:
+    // the constructor and load()/loadFromBuffer(). Each dimension is 1..MAX_DIMENSION and
+    // width * height * depth is at most MAX_VOXELS (one byte per voxel: 256 MiB). Under these
+    // limits every coordinate, and every product of two or three dimensions, fits an int.
+    static constexpr int MAX_DIMENSION = 16384;
+    static constexpr size_t MAX_VOXELS = size_t(1) << 28;
+    /// Largest |scale| fillNoise accepts.
+    static constexpr float MAX_NOISE_SCALE = 65536.0f;
+
+    /// Throws std::invalid_argument (naming the dimensions and the limits) unless
+    /// (w, h, d) is an allowed grid size. Returns w * h * d.
+    static size_t checkDimensions(long long w, long long h, long long d);
+
 private:
     int width_, height_, depth_;
     float cellSize_;
@@ -96,9 +119,11 @@ private:
     uint64_t gpuUploadCount_ = 0;         // uploads of this grid since it was created
 
     // Index calculation (row-major: X varies fastest, then Y, then Z)
+    // All in size_t (#722: width_ * height_ used to be an int product). Callers pass
+    // coordinates that passed isValid(); the result is then < data_.size().
     inline size_t index(int x, int y, int z) const {
-        return static_cast<size_t>(z) * (width_ * height_) +
-               static_cast<size_t>(y) * width_ +
+        return (static_cast<size_t>(z) * static_cast<size_t>(height_) + static_cast<size_t>(y)) *
+                   static_cast<size_t>(width_) +
                static_cast<size_t>(x);
     }
 
@@ -251,21 +276,25 @@ public:
     /// @return true on success
     bool save(const std::string& path) const;
 
-    /// Load voxel grid from binary file
+    /// Load voxel grid from binary file, replacing size, cell size, materials and voxels.
+    /// On any failure the grid is unchanged.
     /// @param path File path to load from
-    /// @return true on success
-    bool load(const std::string& path);
+    /// @throws VoxelFormatError if the content is not a valid grid (see loadFromBuffer)
+    /// @throws std::runtime_error if the file cannot be read
+    void load(const std::string& path);
 
     /// Save to memory buffer
     /// @param buffer Output buffer (resized as needed)
     /// @return true on success
     bool saveToBuffer(std::vector<uint8_t>& buffer) const;
 
-    /// Load from memory buffer
+    /// Load from memory buffer. On any failure the grid is unchanged.
+    /// The data must be exactly one grid: dimensions within the limits above, a finite
+    /// positive cell size, and RLE voxel data that fills the grid exactly and ends the buffer.
     /// @param data Buffer to load from
     /// @param size Buffer size
-    /// @return true on success
-    bool loadFromBuffer(const uint8_t* data, size_t size);
+    /// @throws VoxelFormatError saying what is wrong
+    void loadFromBuffer(const uint8_t* data, size_t size);
 };
 
 } // namespace mcrf
