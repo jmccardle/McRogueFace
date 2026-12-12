@@ -395,7 +395,9 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
 
     if (transitionType == TransitionType::None || duration <= 0.0f || !have_outgoing_scene)
     {
-        // Immediate scene change
+        // Immediate scene change. It ends a transition in progress: that transition's
+        // completion would otherwise replace this scene with its own target.
+        transition.type = TransitionType::None;
         std::string old_scene = scene;
         scene = sceneName;
 
@@ -479,6 +481,12 @@ void GameEngine::registerScene(const std::string& name, std::shared_ptr<Scene> s
 void GameEngine::unregisterScene(const std::string& name) {
     auto it = scenes.find(name);
     if (it != scenes.end()) {
+        // A transition to or from this scene cannot complete: its end would make an
+        // unregistered name the current scene (a null Scene at the next event or draw).
+        if (transition.type != TransitionType::None &&
+            (transition.toScene == name || transition.fromScene == name)) {
+            transition.type = TransitionType::None;
+        }
         // If this was the active scene, we need to handle that
         if (scene == name) {
             // Find another scene to switch to, or leave empty
