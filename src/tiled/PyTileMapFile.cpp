@@ -28,7 +28,11 @@ int PyTileMapFile::init(PyTileMapFileObject* self, PyObject* args, PyObject* kwd
 
     try {
         self->data = loadTileMap(path);
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
     } catch (const std::exception& e) {
+        // e.what() starts with the file's path (#723)
         PyErr_Format(PyExc_IOError, "Failed to load tilemap: %s", e.what());
         return -1;
     }
@@ -240,9 +244,16 @@ PyObject* PyTileMapFile::apply_to_tile_layer(PyTileMapFileObject* self, PyObject
 
     int w = tld->width;
     int h = tld->height;
+    // The loader guarantees one gid per cell; this holds for a TileLayerData built any other
+    // way (#723: a short layer was read past its end, into the target's cells).
+    if (w < 0 || h < 0 || static_cast<size_t>(w) * static_cast<size_t>(h) != tld->global_gids.size()) {
+        PyErr_Format(PyExc_ValueError, "Tile layer '%s' has %zu tiles for a size of %dx%d",
+            layer_name, tld->global_gids.size(), w, h);
+        return NULL;
+    }
     for (int y = 0; y < h && y < tlayer->data->grid_y; y++) {
         for (int x = 0; x < w && x < tlayer->data->grid_x; x++) {
-            uint32_t gid = tld->global_gids[y * w + x];
+            uint32_t gid = tld->global_gids[static_cast<size_t>(y) * w + x];
             if (gid == 0) {
                 tlayer->data->at(x, y) = -1; // empty
                 continue;

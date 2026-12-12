@@ -43,7 +43,11 @@ int PyTileSetFile::init(PyTileSetFileObject* self, PyObject* args, PyObject* kwd
     std::shared_ptr<TileSetData> loaded;
     try {
         loaded = loadTileSet(path);
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
     } catch (const std::exception& e) {
+        // e.what() starts with the file's path (#723)
         PyErr_Format(PyExc_IOError, "Failed to load tileset: %s", e.what());
         return -1;
     }

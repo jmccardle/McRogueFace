@@ -63,8 +63,9 @@ struct RawTileSet {
 };
 
 struct RawTileSetRef {
-    int firstgid;
-    std::string source;
+    int firstgid = 0;
+    bool has_firstgid = false;
+    std::string source;   // empty: an embedded tileset (not supported)
 };
 
 struct RawLayer {
@@ -75,6 +76,7 @@ struct RawLayer {
     bool visible = true;
     float opacity = 1.0f;
     std::vector<RawProperty> properties;
+    bool has_data = false;                // a tile layer with a data element / member
     std::vector<uint32_t> tile_data;
     nlohmann::json objects_json;
 };
@@ -85,6 +87,7 @@ struct RawTileMap {
     int tile_width = 0;
     int tile_height = 0;
     std::string orientation;  // "orthogonal", etc.
+    bool infinite = false;    // refused by buildTileMap
     std::vector<RawProperty> properties;
     std::vector<RawTileSetRef> tileset_refs;
     std::vector<RawLayer> layers;
@@ -164,7 +167,7 @@ struct TileLayerData {
     int height = 0;
     bool visible = true;
     float opacity = 1.0f;
-    std::vector<uint32_t> global_gids;
+    std::vector<uint32_t> global_gids;   // exactly width * height, row by row (checked by the loader, #723)
 };
 
 struct ObjectLayerData {
