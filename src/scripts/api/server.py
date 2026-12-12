@@ -71,13 +71,19 @@ MAX_BODY_BYTES = 64 * 1024
 # connection is closed.
 _DRAIN_LIMIT_BYTES = 1024 * 1024
 
-# Seconds a client may go without sending a byte, and (REQUEST_DEADLINE_SECONDS) seconds
-# it has IN TOTAL to deliver the request line, headers and body. The first alone would let
-# a client that sends a byte every few seconds hold a connection for ever.
+# Seconds a client may go without sending a byte; seconds it has IN TOTAL to deliver the
+# request line and headers (REQUEST_HEADER_DEADLINE_SECONDS: short, because a legitimate
+# client sends them in one packet and an idle connection holds a slot), and then to
+# deliver the body (REQUEST_DEADLINE_SECONDS, counted from the end of the headers). A
+# per-read timeout alone would let a client that sends a byte every few seconds hold a
+# connection for ever.
 REQUEST_TIMEOUT_SECONDS = 5.0
+REQUEST_HEADER_DEADLINE_SECONDS = 1.0
 REQUEST_DEADLINE_SECONDS = 5.0
 
-# Connections served at once; the next is closed at once. Each has its own thread.
+# Connections served at once, each on its own thread. When they are all in use the
+# OLDEST one that has not yet sent its headers is dropped to make room for the new one;
+# if every one has, the new one is closed at once.
 MAX_CONNECTIONS = 16
 
 # Longest long-poll /wait will hold its connection.
@@ -104,6 +110,10 @@ ROUTES = {
     ("POST", "/input"): "handle_input",
     ("POST", "/metadata"): "handle_set_metadata",
 }
+
+
+class ScreenshotUnavailable(Exception):
+    """The engine could not render a screenshot (no display, or a frame is being drawn)."""
 
 
 class EngineUnavailable(Exception):
@@ -229,6 +239,8 @@ class _ScreenCapture:
                         box["pixels"] = window.screenshot()
                 else:
                     box["error"] = EngineUnavailable("the API server is stopping")
+            except RuntimeError as exc:
+                box["error"] = ScreenshotUnavailable(str(exc).splitlines()[0] if str(exc) else "render failed")
             except BaseException as exc:  # noqa: BLE001 - handed to the requesting thread
                 box["error"] = exc
             finally:
@@ -268,7 +280,7 @@ class _NoSigpipeWriter:
 
     def __init__(self, sock: socket.socket):
         self._sock = sock
-        if not self._FLAGS and hasattr(socket, "SO_NOSIGPIPE"):     # macOS
+        if hasattr(socket, "SO_NOSIGPIPE"):     # macOS/BSD: no MSG_NOSIGNAL there
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
 
     def write(self, data) -> int:
@@ -303,7 +315,9 @@ class _LoopbackHTTPServer(ThreadingMixIn, HTTPServer):
     allow_reuse_port = False
 
     def __init__(self, *args, **kwargs):
-        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        # request socket -> {"headers": bool, "evicted": bool}, oldest first
+        self._connections: dict = {}
+        self._connections_lock = threading.Lock()
         super().__init__(*args, **kwargs)
 
     def server_bind(self):
@@ -312,20 +326,52 @@ class _LoopbackHTTPServer(ThreadingMixIn, HTTPServer):
         super().server_bind()
 
     def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
+        with self._connections_lock:
+            if len(self._connections) >= MAX_CONNECTIONS:
+                victim = next((sock for sock, state in self._connections.items()
+                               if not state["headers"]), None)
+                if victim is None:
+                    refuse = True
+                else:
+                    refuse = False
+                    self._connections.pop(victim)["evicted"] = True
+                    try:
+                        victim.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+            else:
+                refuse = False
+            if not refuse:
+                self._connections[request] = {"headers": False, "evicted": False}
+        if refuse:
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._slots.release()
+            self._forget(request)
             raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._slots.release()
+            self._forget(request)
+
+    def _forget(self, request) -> None:
+        with self._connections_lock:
+            self._connections.pop(request, None)
+
+    def headers_received(self, request) -> None:
+        with self._connections_lock:
+            state = self._connections.get(request)
+            if state is not None:
+                state["headers"] = True
+
+    def was_evicted(self, request) -> bool:
+        with self._connections_lock:
+            state = self._connections.get(request)
+            return state is None   # popped by an eviction (or already finished)
 
 
 class GameAPIHandler(BaseHTTPRequestHandler):
@@ -352,7 +398,13 @@ class GameAPIHandler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-        self._deadline = threading.Timer(REQUEST_DEADLINE_SECONDS, expire)
+        self._expire = expire
+        self._arm(REQUEST_HEADER_DEADLINE_SECONDS)
+
+    def _arm(self, seconds: float) -> None:
+        if self._deadline is not None:
+            self._deadline.cancel()
+        self._deadline = threading.Timer(seconds, self._expire)
         self._deadline.daemon = True
         self._deadline.start()
 
@@ -369,6 +421,10 @@ class GameAPIHandler(BaseHTTPRequestHandler):
     def parse_request(self):
         if not super().parse_request():
             return False
+        # The headers are in: the connection no longer counts as idle, and the body (if
+        # any) has the longer deadline, counted from here.
+        self.server.headers_received(self.request)
+        self._arm(REQUEST_DEADLINE_SECONDS)
         if self.request_version == "HTTP/0.9" or not hasattr(self, "headers"):
             self.close_connection = True
             self.send_error_json("HTTP/1.x requests only", 400)
@@ -528,13 +584,16 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self._body_consumed = False
         self._host_ok = False
-        if self._expired:       # the deadline passed while the request was being read
-            return
+        if self._expired or self.server.was_evicted(self.request):
+            return          # the deadline passed (or the slot was taken) while it was read
         try:
             try:
                 self._check_host()
                 self._host_ok = True
                 self._check_origin()
+                if self.headers.get("Transfer-Encoding") is not None:
+                    raise _Rejected(501, "Transfer-Encoding is not supported: "
+                                         "send a Content-Length")
                 if method == "OPTIONS":
                     self._preflight()
                     return
@@ -650,7 +709,12 @@ class GameAPIHandler(BaseHTTPRequestHandler):
     def handle_screenshot(self, query: Dict, body) -> None:
         """Return a PNG screenshot."""
         # Only the capture (one render) is inside the lock; the PNG is encoded outside it.
-        width, height, pixels = capture_screen(self.api)
+        try:
+            width, height, pixels = capture_screen(self.api)
+        except ScreenshotUnavailable as exc:
+            print(f"[API] screenshot unavailable: {_printable(str(exc))}", flush=True)
+            self.send_error_json("Screenshot unavailable: the engine cannot render now", 503)
+            return
         data = encode_png(pixels, width, height)
 
         if query.get('format', ['binary'])[0] == 'base64':

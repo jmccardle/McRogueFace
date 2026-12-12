@@ -97,10 +97,14 @@ key callback. It closes the listening socket at once and never waits for a reque
 a request that was waiting for the frame lock cannot hang the game; it is answered 503
 (or dropped) when it gets the lock.
 
-**Slow clients.** Each connection has its own thread (at most 16; more are closed
-unanswered) and `REQUEST_DEADLINE_SECONDS` (5) in total to send its request line,
-headers and body, so a client that trickles bytes is disconnected and delays nobody.
-The body of a refused request is not waited for.
+**Slow clients.** Each connection has its own thread (at most 16). A client has
+`REQUEST_HEADER_DEADLINE_SECONDS` (1) to send its request line and headers and then
+`REQUEST_DEADLINE_SECONDS` (5) for the body, so a client that trickles bytes is
+disconnected and delays nobody. When all 16 slots are in use, the oldest connection that
+has not yet sent its headers is dropped to make room; if every one has, the new
+connection is closed unanswered. The body of a refused request is not waited for.
+A request with `Transfer-Encoding` is refused (501): send a `Content-Length`.
+`/screenshot` answers 503 when the engine cannot render (no display).
 
 ## API Endpoints
 

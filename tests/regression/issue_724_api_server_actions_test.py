@@ -90,6 +90,7 @@ scene.children.append(grid)
 mcrfpy.current_scene = scene
 
 frames = [0]          # frames the main thread has completed
+paused = threading.Event()   # the main thread stops stepping while this is set
 
 
 # --- raw HTTP client ---------------------------------------------------------------
@@ -437,7 +438,7 @@ def check_stop_from_callback(port, state):
 def check_slow_clients(server):
     port = server.port
     saved = api_server.REQUEST_DEADLINE_SECONDS
-    # 1.5 s, not the default 5: the server reads the module value as each connection opens.
+    # 1.5 s, not the default 5: the server reads the module value as each body starts.
     api_server.REQUEST_DEADLINE_SECONDS = 1.5
     try:
         for kind in ("headers", "body"):
@@ -449,15 +450,20 @@ def check_slow_clients(server):
                 try:
                     if kind == "headers":
                         sock.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Pad: " % port,
-                                 socket.MSG_NOSIGNAL)
-                    else:
-                        sock.sendall(b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
-                                     b"Content-Type: application/json\r\nContent-Length: 60000\r\n\r\n" % port,
                                      socket.MSG_NOSIGNAL)
-                    # One byte every 0.4s: inside any per-read timeout, never finishing.
+                    else:
+                        # AUTHENTICATED: when the deadline cuts it off, the server's 400 is
+                        # written to a socket it has shut down. Without MSG_NOSIGNAL that
+                        # write is a SIGPIPE, which ends the game (exit 141); the engine
+                        # leaves SIGPIPE at its default.
+                        sock.sendall(b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                                     b"Authorization: Bearer %s\r\n"
+                                     b"Content-Type: application/json\r\nContent-Length: 60000\r\n\r\n"
+                                     % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
+                    # One byte every 0.2s: inside any per-read timeout, never finishing.
                     while time.monotonic() - start < 10:
                         sock.sendall(b"a", socket.MSG_NOSIGNAL)
-                        time.sleep(0.4)
+                        time.sleep(0.2)
                 except OSError:
                     pass
                 closed["after"] = time.monotonic() - start
@@ -474,18 +480,215 @@ def check_slow_clients(server):
             t.join(15)
             check(closed.get("after", 99) < 5.0,
                   f"the trickling client ({kind}) was still connected after {closed.get('after')}s")
+        time.sleep(0.5)
+        expect(request(port, "GET", "/health"), 200, "/health after the trickled authenticated body")
+    finally:
+        api_server.REQUEST_DEADLINE_SECONDS = saved
 
-        # The connection cap: MAX_CONNECTIONS idle connections, then one more is turned away.
-        idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(api_server.MAX_CONNECTIONS)]
+
+def check_idle_connections(server):
+    """Idle connections cannot hold the slots: the oldest one that has not sent its
+    headers is dropped for a new one, and a connection past its headers is not."""
+    port = server.port
+    cap = api_server.MAX_CONNECTIONS
+    # 16 silent sockets (a request line and no headers), over and over.
+    for round_number in range(3):
+        idle = []
+        for _ in range(cap):
+            sock = socket.create_connection(("127.0.0.1", port))
+            sock.sendall(b"GET /health HTTP/1.1\r\n", socket.MSG_NOSIGNAL)
+            idle.append(sock)
+        time.sleep(0.2)
+        began = time.monotonic()
+        r = request(port, "GET", "/health", timeout=10)
+        took = time.monotonic() - began
+        expect(r, 200, f"/health with {cap} idle connections (round {round_number})")
+        check(took < 1.0, f"/health took {took:.2f}s with {cap} idle connections (round {round_number})")
+        for sock in idle:
+            sock.close()
+
+    # A flood of idle connects from two threads while an authenticated client works.
+    stop_flood = threading.Event()
+
+    def flood():
+        socks = []
+        while not stop_flood.is_set():
+            try:
+                sock = socket.create_connection(("127.0.0.1", port), timeout=2)
+                sock.sendall(b"GET /health HTTP/1.1\r\n", socket.MSG_NOSIGNAL)
+                socks.append(sock)
+                if len(socks) > 40:
+                    socks.pop(0).close()
+            except OSError:
+                pass
+            time.sleep(0.002)
+        for sock in socks:
+            sock.close()
+
+    flooders = [threading.Thread(target=flood, daemon=True) for _ in range(2)]
+    for t in flooders:
+        t.start()
+    time.sleep(0.3)
+    good = 0
+    for _ in range(20):
+        try:
+            if request(port, "GET", "/health", timeout=5).status == 200:
+                good += 1
+        except OSError:
+            pass
+        time.sleep(0.05)
+    stop_flood.set()
+    for t in flooders:
+        t.join(5)
+    check(good == 20, f"only {good}/20 authenticated requests got through an idle-connect flood")
+
+    # Connections that HAVE sent their headers (a POST waiting for its body) are not
+    # evicted, so with all slots in use the next connection is turned away...
+    saved = api_server.REQUEST_DEADLINE_SECONDS
+    api_server.REQUEST_DEADLINE_SECONDS = 1.5
+    try:
+        waiting = []
+        for _ in range(cap):
+            sock = socket.create_connection(("127.0.0.1", port))
+            sock.sendall(b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"
+                         b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n"
+                         % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
+            waiting.append(sock)
         time.sleep(0.3)
         extra = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port, timeout=3)
         check(extra == b"", f"a connection over the cap was served: {extra[:60]!r}")
-        for sock in idle:
+        # ...and the body deadline frees them.
+        time.sleep(2.0)
+        expect(request(port, "GET", "/health"), 200, "/health after the waiting bodies timed out")
+        for sock in waiting:
             sock.close()
-        time.sleep(0.3)
-        expect(request(port, "GET", "/health"), 200, "/health after the idle connections left")
     finally:
         api_server.REQUEST_DEADLINE_SECONDS = saved
+
+
+def check_expired_request_not_served(server):
+    """A request cut off by the deadline mid-headers is dropped, not answered from the
+    headers that had arrived (they could be a truncated, different request)."""
+    port = server.port
+    served = []
+    real_log = api_server.GameAPIHandler.log_message
+    api_server.GameAPIHandler.log_message = lambda self, fmt, *args: served.append(fmt % args)
+    try:
+        sock = socket.create_connection(("127.0.0.1", port))
+        sock.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\nX-Pad: "
+                     % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
+        time.sleep(api_server.REQUEST_HEADER_DEADLINE_SECONDS + 1.0)
+        sock.close()
+    finally:
+        api_server.GameAPIHandler.log_message = real_log
+    check(served == [], f"a request cut off mid-headers was served: {served}")
+
+
+def check_gate_and_transfer_encoding(server):
+    """Concurrent actions do not interleave; Transfer-Encoding is refused."""
+    port = server.port
+    real_down, real_up = mcrfpy.automation.keyDown, mcrfpy.automation.keyUp
+    held = [0]
+    peak = [0]
+    guard = threading.Lock()
+
+    def down(name):
+        with guard:
+            held[0] += 1
+            peak[0] = max(peak[0], held[0])
+        return real_down(name)
+
+    def up(name):
+        with guard:
+            held[0] -= 1
+        return real_up(name)
+
+    combos = [["ctrl", "shift", "a"], ["alt", "shift", "b"], ["ctrl", "alt", "c"],
+              ["shift", "d"], ["ctrl", "e"], ["alt", "f"], ["ctrl", "shift", "alt"], ["g", "h", "i"]]
+    codes = []
+    mcrfpy.automation.keyDown, mcrfpy.automation.keyUp = down, up
+    try:
+        threads = [threading.Thread(
+            target=lambda c=c: codes.append(act(port, {"action": "hotkey", "keys": c}).status),
+            daemon=True) for c in combos]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+    finally:
+        mcrfpy.automation.keyDown, mcrfpy.automation.keyUp = real_down, real_up
+    check(codes == [200] * len(combos), f"concurrent hotkeys: {codes}")
+    largest = max(len(c) for c in combos)
+    check(peak[0] <= largest,
+          f"{peak[0]} keys were held at once by concurrent actions (largest combo: {largest}): "
+          "two clients' actions interleaved")
+    check(held[0] == 0, f"{held[0]} keys left held after concurrent actions")
+
+    # (the helper sends Content-Length; add Transfer-Encoding as well)
+    answer = raw(port, (b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"
+                        b"Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        b"1a\r\n{\"action\":\"key\",\"key\":\"M\"}\r\n0\r\n\r\n")
+                 % (port, TOKEN.encode()))
+    check(status_of(answer) in (400, 501), f"Transfer-Encoding request: {answer[:60]!r}")
+    del events[:]
+    answer = raw(port, (b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"
+                        b"Content-Type: application/json\r\nContent-Length: 26\r\n"
+                        b"Transfer-Encoding: chunked\r\n\r\n{\"action\":\"key\",\"key\":\"M\"}")
+                 % (port, TOKEN.encode()))
+    check(status_of(answer) in (400, 501), f"Transfer-Encoding + Content-Length request: {answer[:60]!r}")
+    check(events == [], f"a Transfer-Encoding request injected keys: {events}")
+
+
+def check_screenshot_unavailable(port):
+    """No display (or a frame being drawn): 503 and one console line, not a traceback."""
+    class Ns:
+        pass
+    shim = Ns()
+    shim.__dict__.update({k: getattr(mcrfpy, k) for k in ("lock",)})
+
+    def refuse():
+        raise RuntimeError("Window.screenshot() needs a display, and none is available\nsecond line")
+    window = Ns()
+    window.resolution = (1, 1)
+    window.screenshot = refuse
+    shim.Window = Ns()
+    shim.Window.get = staticmethod(lambda: window)
+    real, saved_stderr, saved_stdout = api_server.mcrfpy, sys.stderr, sys.stdout
+    err, out = io.StringIO(), io.StringIO()
+    api_server.mcrfpy, sys.stderr, sys.stdout = shim, err, out
+    try:
+        r = request(port, "GET", "/screenshot")
+    finally:
+        api_server.mcrfpy, sys.stderr, sys.stdout = real, saved_stderr, saved_stdout
+    expect(r, 503, "/screenshot with no display")
+    check("Traceback" not in err.getvalue() + out.getvalue(),
+          f"/screenshot without a display printed a traceback: {err.getvalue()[-200:]}")
+    check("needs a display" in out.getvalue(), f"no one-line console message: {out.getvalue()!r}")
+    expect(request(port, "GET", "/screenshot"), 200, "/screenshot afterwards")
+
+
+def check_stop_with_waiting_request(server):
+    """A request waiting for the frame lock when the server stops does not run."""
+    port = server.port
+    paused.set()
+    time.sleep(0.3)                     # the main thread is no longer stepping
+    result = {}
+
+    def waiter():
+        try:
+            result["status"] = request(port, "GET", "/scene", timeout=20).status
+        except OSError as exc:
+            result["status"] = repr(exc)
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    time.sleep(0.5)                     # it is inside mcrfpy.lock(), waiting for a frame
+    api.stop_server()
+    paused.clear()
+    thread.join(15)
+    check(result.get("status") == 503,
+          f"a request waiting for the lock when the server stopped answered {result.get('status')}, "
+          "not 503: it ran after the stop")
 
 
 def check_bad_requests(port):
@@ -553,6 +756,13 @@ def worker():
         check_lock_discipline(port)
         check_bad_requests(port)
         check_slow_clients(server)
+        check_idle_connections(server)
+        check_expired_request_not_served(server)
+        check_gate_and_transfer_encoding(server)
+        check_screenshot_unavailable(port)
+        check_stop_with_waiting_request(server)
+        server = api.start_server(0, token=TOKEN)
+        port = server.port
         check_stop_from_callback(port, state)
         # A server started after another was stopped still takes screenshots.
         server2 = api.start_server(0, token=TOKEN)
@@ -581,6 +791,9 @@ thread.start()
 
 deadline = time.monotonic() + DEADLINE_SECONDS
 while not done.is_set() and time.monotonic() < deadline:
+    if paused.is_set():
+        time.sleep(0.01)
+        continue
     mcrfpy.step(STEP_SECONDS)
     frames[0] += 1
     time.sleep(0.0005)
