@@ -206,7 +206,13 @@ PyObject* PyAutoRuleSet::resolve(PyAutoRuleSetObject* self, PyObject* args, PyOb
         intgrid[i] = static_cast<int>(dmap->values[i]);
     }
 
-    std::vector<AutoTileResult> results = resolveAutoRules(intgrid.data(), w, h, rs, seed);
+    std::vector<AutoTileResult> results;
+    try {
+        results = resolveAutoRules(intgrid.data(), w, h, rs, seed);
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    }
 
     // Convert to Python list of tile IDs (last-wins for stacked, simple mode)
     PyObject* list = PyList_New(results.size());
@@ -254,7 +260,13 @@ PyObject* PyAutoRuleSet::apply(PyAutoRuleSetObject* self, PyObject* args, PyObje
         intgrid[i] = static_cast<int>(dmap->values[i]);
     }
 
-    std::vector<AutoTileResult> results = resolveAutoRules(intgrid.data(), w, h, rs, seed);
+    std::vector<AutoTileResult> results;
+    try {
+        results = resolveAutoRules(intgrid.data(), w, h, rs, seed);
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    }
 
     // Write into TileLayer, applying flip mapping if available
     for (int y = 0; y < h && y < tlayer->data->grid_y; y++) {

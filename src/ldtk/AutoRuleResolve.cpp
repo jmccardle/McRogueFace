@@ -1,5 +1,7 @@
 #include "AutoRuleResolve.h"
 #include <functional>
+#include <stdexcept>
+#include <string>
 
 namespace mcrf {
 namespace ldtk {
@@ -27,7 +29,7 @@ static inline int getIntGrid(const int* data, int w, int h, int x, int y, int oo
     if (x < 0 || x >= w || y < 0 || y >= h) {
         return (oob_value == -1) ? 0 : oob_value;
     }
-    return data[y * w + x];
+    return data[static_cast<size_t>(y) * w + x];
 }
 
 // ============================================================
@@ -104,7 +106,25 @@ std::vector<AutoTileResult> resolveAutoRules(
     const int* intgrid_data, int width, int height,
     const AutoRuleSet& ruleset, uint32_t seed)
 {
-    int total = width * height;
+    if (width < 0 || height < 0) {
+        throw std::invalid_argument("resolveAutoRules: negative map size");
+    }
+    // Every rule is checked before any is used (#721): matchPattern and the flips index
+    // pattern[y * size + x] for x, y < size. The LDtk loader refuses such rules; this holds
+    // for a rule set built any other way.
+    for (const auto& group : ruleset.groups) {
+        for (const auto& rule : group.rules) {
+            const unsigned long long cells = static_cast<unsigned long long>(rule.size > 0 ? rule.size : 0) *
+                                             static_cast<unsigned long long>(rule.size > 0 ? rule.size : 0);
+            if (rule.size < 1 || rule.pattern.size() != cells) {
+                throw std::invalid_argument("auto-rule uid " + std::to_string(rule.uid) + " of rule set '" +
+                    ruleset.name + "' has size " + std::to_string(rule.size) + " but a pattern of " +
+                    std::to_string(rule.pattern.size()) + " values");
+            }
+        }
+    }
+
+    const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height);
     std::vector<AutoTileResult> result(total, {-1, 0});
 
     for (const auto& group : ruleset.groups) {
@@ -117,7 +137,6 @@ std::vector<AutoTileResult> resolveAutoRules(
         for (const auto& rule : group.rules) {
             if (!rule.active) continue;
             if (rule.tile_ids.empty()) continue;
-            if (rule.pattern.empty()) continue;
 
             // Build flip variants: (pattern, flip_bits)
             struct Variant {
@@ -143,7 +162,7 @@ std::vector<AutoTileResult> resolveAutoRules(
 
             for (int y = 0; y < height; y++) {
                 for (int x = 0; x < width; x++) {
-                    int idx = y * width + x;
+                    const size_t idx = static_cast<size_t>(y) * width + x;
                     if (break_mask[idx]) continue;
 
                     // Probability check (deterministic)
@@ -162,7 +181,8 @@ std::vector<AutoTileResult> resolveAutoRules(
                             // Pick tile (deterministic from seed)
                             int tile_idx = 0;
                             if (rule.tile_ids.size() > 1) {
-                                uint32_t h = hashCell(seed, x, y, rule.uid + 1);
+                                // uid + 1 in unsigned arithmetic: a uid of INT_MAX must not overflow
+                                uint32_t h = hashCell(seed, x, y, static_cast<int>(static_cast<uint32_t>(rule.uid) + 1u));
                                 tile_idx = h % rule.tile_ids.size();
                             }
 

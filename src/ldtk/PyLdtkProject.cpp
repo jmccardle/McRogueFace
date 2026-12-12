@@ -29,7 +29,11 @@ int PyLdtkProject::init(PyLdtkProjectObject* self, PyObject* args, PyObject* kwd
 
     try {
         self->data = loadLdtkProject(path);
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
     } catch (const std::exception& e) {
+        // e.what() starts with the file's path (#721)
         PyErr_Format(PyExc_IOError, "Failed to load LDtk project: %s", e.what());
         return -1;
     }
