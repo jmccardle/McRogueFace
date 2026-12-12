@@ -50,6 +50,14 @@ with tempfile.TemporaryDirectory() as tmp:
         check((game / rel).is_file(), "init creates %s" % rel)
     check(not (game / "save").exists() and not (tmp / "save").exists(),
           "init doesn't leave a save/ directory behind")
+    # The engine's default game, the cookbook launcher, is the engine's (#720): a new project
+    # gets a starter game.py and nothing else of the engine's scripts.
+    check((ENGINE.parent / "scripts" / "cookbook" / "launcher.py").is_file(),
+          "this engine has the cookbook launcher in its scripts/ (the next checks mean something)")
+    check(sorted(p.name for p in (game / "scripts").iterdir()) == ["game.py"],
+          "init gives the project one script, game.py: %s" % sorted(p.name for p in (game / "scripts").iterdir()))
+    check("cookbook" not in (game / "scripts" / "game.py").read_text(),
+          "the starter game.py does not start the engine's cookbook")
     makefile = (game / "Makefile").read_text()
     check("3.1" not in makefile and str(ENGINE) not in makefile,
           "the Makefile names no Python version and no engine path")
@@ -131,6 +139,9 @@ with tempfile.TemporaryDirectory() as tmp:
                           for n in names), "no caches, tests or idlelib ship")
             check(not any(n.startswith(("Makefile", "VERSION", "typings", ".mcrf")) for n in names),
                   "only the game's assets/ and scripts/ ship from the project")
+            shipped = sorted(n for n in names if n.startswith("scripts/"))
+            check(shipped == ["scripts/game.py", "scripts/helper.py"],
+                  "the game's package has the game's scripts and none of the engine's (#720): %s" % shipped)
 
             # The package runs on its own: its libraries, its stdlib, the game's scripts.
             pkg = extract / "my-game-1.2.3-Linux"
