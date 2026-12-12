@@ -76,10 +76,11 @@ class Reply:
 
 replies = []      # (description, Reply) of every answer the DEFAULT server gave
 recording = True
+default_reply_count = 0
 
 
 def request(port, method, path, *, token=None, host="", origin=None, body=None,
-            content_type=None, headers=None, content_length="auto", auth=None):
+            content_type=None, headers=None, content_length="auto", auth=None, extra=()):
     """One request, every header explicit. host="" means 127.0.0.1:<port>; None sends none."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
     try:
@@ -103,6 +104,8 @@ def request(port, method, path, *, token=None, host="", origin=None, body=None,
         if content_length is not None:
             conn.putheader("Content-Length", content_length)
         for name, value in (headers or {}).items():
+            conn.putheader(name, value)
+        for name, value in extra:     # a header sent again, as often as listed
             conn.putheader(name, value)
         conn.endheaders(body)
         response = conn.getresponse()
@@ -247,6 +250,32 @@ def check_default_server():
     expect(request(port, "GET", "/health", token=token, headers={"Host": "evil.example"}), 400,
            "two Host headers")
 
+    # 4b. A header that decides access, sent twice, is refused whichever value is good.
+    expect(request(port, "GET", "/health", token=token, extra=[("Authorization", f"Bearer {token}")]),
+           400, "two Authorization headers (both good)")
+    expect(request(port, "GET", "/health", token=token, extra=[("Authorization", "Bearer x" * 4)]),
+           400, "two Authorization headers (second bad)")
+    expect(request(port, "GET", "/health", token=token, origin=ATTACKER_ORIGIN,
+                   extra=[("Origin", ATTACKER_ORIGIN)]), 400, "two Origin headers")
+    expect(request(port, "GET", "/health", token=token, origin="null",
+                   extra=[("Origin", "null")]), 400, "two Origin headers (null)")
+    expect(request(port, "POST", "/input", token=token, body='{"action":"key","key":"M"}',
+                   content_type="application/json",
+                   extra=[("Content-Type", "text/plain")]), 400,
+           "two Content-Type headers (json first)")
+    expect(request(port, "POST", "/input", token=token, body='{"action":"key","key":"M"}',
+                   content_type="text/plain", extra=[("Content-Type", "application/json")]),
+           400, "two Content-Type headers (json second)")
+    expect(request(port, "POST", "/input", token=token, body='{"action":"key","key":"M"}',
+                   content_type="application/json", content_length="26",
+                   extra=[("Content-Length", "26")]), 400, "two Content-Length headers")
+    check(keys_seen == [], f"a request with a repeated header sent keys: {keys_seen}")
+    # A preflight is subject to the Host check too, and to the single-Origin rule.
+    pre = request(port, "OPTIONS", "/input", origin=ATTACKER_ORIGIN, host=f"rebind.attacker.example:{port}",
+                  headers={"Access-Control-Request-Method": "POST"})
+    expect(pre, 403, "preflight with a foreign Host")
+    check(cors_headers(pre) == [], f"foreign-Host preflight got CORS headers: {cors_headers(pre)}")
+
     # 5. POST bodies: JSON only, declared, bounded. Refusals leave the game alone.
     expect(request(port, "POST", "/input", body=poc_key, content_type="text/plain", token=token),
            415, "text/plain POST with the token")
@@ -317,6 +346,8 @@ def check_default_server():
 
 def check_default_replies():
     """Nothing the default server said carried a CORS header, whatever was asked."""
+    global default_reply_count
+    default_reply_count = len(replies)
     check(len(replies) > 100, f"only {len(replies)} replies recorded")
     for what, reply in replies:
         check(cors_headers(reply) == [], f"{what} -> {reply.status} carried {cors_headers(reply)}")
@@ -325,8 +356,7 @@ def check_default_replies():
 
 
 def check_allowed_origin_server():
-    global recording
-    recording = False
+    del replies[:]          # from here on: only what the allow-list server said
     server = api.start_server(0, token=FIXED_TOKEN, allowed_origins=[ALLOWED_ORIGIN])
     port = server.port
     check(server.token == FIXED_TOKEN, "the token passed in was not used")
@@ -365,8 +395,26 @@ def check_allowed_origin_server():
     check(r.status == 200 and cors_headers(r) == [], "request without Origin on the allow-list server")
     expect(request(port, "GET", "/health", origin=ALLOWED_ORIGIN, token=FIXED_TOKEN,
                    host=f"rebind.attacker.example:{port}"), 403, "allowed origin, foreign Host")
-    for _what, reply in [(0, r), (0, pre)]:
-        check(reply.headers.get("access-control-allow-origin") != "*", "wildcard CORS")
+    foreign_pre = request(port, "OPTIONS", "/input", origin=ALLOWED_ORIGIN,
+                          host=f"rebind.attacker.example:{port}")
+    expect(foreign_pre, 403, "allowed origin's preflight, foreign Host")
+    check(cors_headers(foreign_pre) == [], "allowed origin's preflight, foreign Host, got CORS headers")
+    expect(request(port, "GET", "/health", token=FIXED_TOKEN, origin=ALLOWED_ORIGIN,
+                   extra=[("Origin", ALLOWED_ORIGIN)]), 400, "two Origin headers, both allowed")
+    expect(request(port, "GET", "/health", token=FIXED_TOKEN, origin=ALLOWED_ORIGIN,
+                   extra=[("Origin", ATTACKER_ORIGIN)]), 400, "two Origin headers, one allowed")
+    expect(request(port, "GET", "/health", origin=ALLOWED_ORIGIN, token=FIXED_TOKEN,
+                   extra=[("Authorization", f"Bearer {FIXED_TOKEN}")]), 400,
+           "two Authorization headers on the allow-list server")
+    # Every answer the allow-list server gave, to anyone: the only CORS origin it ever
+    # names is the one it was given, never "*" (the list includes answers to requests
+    # that carried that origin, so this is not vacuous).
+    named = [reply.headers.get("access-control-allow-origin") for _w, reply in replies]
+    check(len(replies) > 20, f"only {len(replies)} allow-list replies recorded")
+    check(ALLOWED_ORIGIN in named, "no reply named the allowed origin: this check proves nothing")
+    check(all(value in (None, ALLOWED_ORIGIN) for value in named),
+          f"a reply allowed an origin that is not on the list: {sorted(set(map(str, named)))}")
+    check("*" not in named, "wildcard CORS")
     api.stop_server()
 
 
@@ -457,5 +505,5 @@ if failures:
         print("  - " + message)
     sys.exit(1)
 
-print(f"PASS ({len(replies)} replies from the default server checked)")
+print(f"PASS ({default_reply_count} replies from the default server checked)")
 sys.exit(0)

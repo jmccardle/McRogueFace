@@ -20,6 +20,11 @@ only answers a client that proves it was given access (#724):
   ``MAX_BODY_BYTES`` long.
 
 The checks run in that order, before any endpoint code.
+
+Connections are served on their own threads (at most ``MAX_CONNECTIONS``; more are
+closed unanswered), and a client has ``REQUEST_DEADLINE_SECONDS`` in total to send its
+request line, headers and body: a client that trickles bytes is cut off, and cannot
+delay anyone else. A waiting request never holds up ``stop()``: see ``GameAPIServer.stop``.
 """
 
 import base64
@@ -27,16 +32,19 @@ import hmac
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import socket
 import sys
-import tempfile
 import threading
 import time
 import traceback
+import zlib
 from contextlib import contextmanager
+from http import HTTPStatus
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from socketserver import ThreadingMixIn
 from typing import Any, Dict, Iterable, Optional
 from urllib.parse import urlsplit, parse_qs
 
@@ -44,7 +52,7 @@ import mcrfpy
 
 from .introspection import serialize_scene, get_scene_hash
 from .affordances import extract_affordances, extract_keyboard_hints
-from .input_handler import execute_action
+from .input_handler import plan_action, run_plan
 from .metadata import get_game_metadata, set_game_metadata
 
 
@@ -57,14 +65,22 @@ LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 # Largest POST body accepted; a longer one is answered 413 without being parsed.
 MAX_BODY_BYTES = 64 * 1024
 
-# A refused request's body is read and thrown away up to this size, so that the
-# client reads our answer instead of a connection reset; a longer one is not read.
+# A refused request's body is dropped only as far as it has ALREADY arrived (a read that
+# never waits), up to this size, so that a client that sent it all reads our answer
+# instead of a connection reset. A body still being trickled is not waited for: the
+# connection is closed.
 _DRAIN_LIMIT_BYTES = 1024 * 1024
 
-# Seconds a client may take to send its request (the server handles one at a time).
+# Seconds a client may go without sending a byte, and (REQUEST_DEADLINE_SECONDS) seconds
+# it has IN TOTAL to deliver the request line, headers and body. The first alone would let
+# a client that sends a byte every few seconds hold a connection for ever.
 REQUEST_TIMEOUT_SECONDS = 5.0
+REQUEST_DEADLINE_SECONDS = 5.0
 
-# Longest long-poll /wait will hold the (single) server thread.
+# Connections served at once; the next is closed at once. Each has its own thread.
+MAX_CONNECTIONS = 16
+
+# Longest long-poll /wait will hold its connection.
 MAX_WAIT_SECONDS = 60.0
 
 # A caller-supplied token: RFC 6750 "b68token" characters, long enough not to be guessed.
@@ -104,17 +120,45 @@ class _Rejected(Exception):
 
 
 @contextmanager
-def engine_lock():
-    """mcrfpy.lock(), or EngineUnavailable. The world is never touched without it."""
+def engine_lock(api: "GameAPIServer", *, stopping_ok: bool = False):
+    """mcrfpy.lock(), or EngineUnavailable. The world is never touched without it.
+
+    A request that was waiting for the lock when the server was stopped gets it only
+    once the frame finishes (a lock wait cannot be interrupted); it then leaves at once,
+    without touching anything, unless ``stopping_ok`` (releasing keys it still holds).
+    """
+    if not (api.is_running or stopping_ok):
+        raise EngineUnavailable("the API server is stopping")
     try:
         context = mcrfpy.lock()
         context.__enter__()
     except RuntimeError as exc:
         raise EngineUnavailable(str(exc)) from exc
     try:
+        if not (api.is_running or stopping_ok):
+            raise EngineUnavailable("the API server is stopping")
         yield
     finally:
         context.__exit__(None, None, None)
+
+
+def encode_png(rgba: bytes, width: int, height: int) -> bytes:
+    """An 8-bit RGBA PNG of raw pixel rows. Pure computation: call it OUTSIDE the lock."""
+    if len(rgba) != width * height * 4:
+        raise RuntimeError(f"screenshot is {len(rgba)} bytes, expected {width}x{height}x4")
+    stride = width * 4
+    rows = b"".join(b"\x00" + rgba[y * stride:(y + 1) * stride] for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return (len(data).to_bytes(4, "big") + body
+                + (zlib.crc32(body) & 0xFFFFFFFF).to_bytes(4, "big"))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", width.to_bytes(4, "big") + height.to_bytes(4, "big")
+                    + bytes((8, 6, 0, 0, 0)))
+            + chunk(b"IDAT", zlib.compress(rows, 1))
+            + chunk(b"IEND", b""))
 
 
 def _printable(text: str) -> str:
@@ -160,20 +204,128 @@ def _validate_origins(origins: Optional[Iterable[str]]) -> frozenset:
     return frozenset(result)
 
 
-class _LoopbackHTTPServer(HTTPServer):
-    """One request at a time, IPv4 loopback."""
+class _ScreenCapture:
+    """Takes screenshots on ONE thread, for the life of the process.
+
+    The renderer's GL context becomes current on the thread that first captures with it
+    and cannot be made current on another while that one lives (GLX BadAccess, then an
+    abort, when each connection's own thread tried; a server started again after
+    stop_server() would do the same). Every capture therefore runs on this thread, which
+    holds the frame lock only for the render itself.
+    """
+
+    def __init__(self):
+        self._jobs: "queue.Queue" = queue.Queue()
+        threading.Thread(target=self._run, daemon=True, name="GameAPI-capture").start()
+
+    def _run(self) -> None:
+        while True:
+            api, done, box = self._jobs.get()
+            try:
+                if api.is_running:
+                    with engine_lock(api):
+                        window = mcrfpy.Window.get()
+                        box["size"] = tuple(int(n) for n in window.resolution)
+                        box["pixels"] = window.screenshot()
+                else:
+                    box["error"] = EngineUnavailable("the API server is stopping")
+            except BaseException as exc:  # noqa: BLE001 - handed to the requesting thread
+                box["error"] = exc
+            finally:
+                done.set()
+
+    def capture(self, api: "GameAPIServer"):
+        """(width, height, RGBA bytes). Raises EngineUnavailable if the server stops."""
+        done, box = threading.Event(), {}
+        self._jobs.put((api, done, box))
+        while not done.wait(0.1):
+            if not api.is_running:
+                raise EngineUnavailable("the API server is stopping")
+        if "error" in box:
+            raise box["error"]
+        return box["size"][0], box["size"][1], box["pixels"]
+
+
+_capture = None
+_capture_guard = threading.Lock()
+
+
+def capture_screen(api: "GameAPIServer"):
+    """(width, height, RGBA bytes) of the screen, via the one capture thread."""
+    global _capture
+    with _capture_guard:
+        if _capture is None:
+            _capture = _ScreenCapture()
+    return _capture.capture(api)
+
+
+class _NoSigpipeWriter:
+    """wfile that cannot kill the game: a write to a connection the peer (or our deadline)
+    has closed raises BrokenPipeError instead of delivering SIGPIPE, whose default action
+    ends the process, and which the embedded interpreter does not ignore."""
+
+    _FLAGS = getattr(socket, "MSG_NOSIGNAL", 0)
+
+    def __init__(self, sock: socket.socket):
+        self._sock = sock
+        if not self._FLAGS and hasattr(socket, "SO_NOSIGPIPE"):     # macOS
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
+
+    def write(self, data) -> int:
+        self._sock.sendall(data, self._FLAGS)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    closed = False
+
+
+class _LoopbackHTTPServer(ThreadingMixIn, HTTPServer):
+    """IPv4 loopback; each connection on its own daemon thread, at most MAX_CONNECTIONS.
+
+    Threads, so that a slow or stuck client (or a request waiting for the frame lock)
+    holds up no one else; the cap, so that this cannot be turned into unbounded threads.
+    Nothing joins them: stopping never waits for a request.
+    """
 
     address_family = socket.AF_INET
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 32
     # POSIX: lets a restarted game rebind a port in TIME_WAIT; a port that is in use
     # still fails. Windows: SO_REUSEADDR would let two processes share the port, so it
     # is off there and the port is claimed exclusively instead.
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if os.name == "nt":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class GameAPIHandler(BaseHTTPRequestHandler):
@@ -182,6 +334,55 @@ class GameAPIHandler(BaseHTTPRequestHandler):
     server_version = "McRogueFaceAPI"
     sys_version = ""
     timeout = REQUEST_TIMEOUT_SECONDS
+    _deadline = None
+    _expired = False
+
+    # ---------------------------------------------------- whole-request deadline
+    def setup(self):
+        super().setup()
+        self.wfile = _NoSigpipeWriter(self.connection)
+        # socket timeouts bound each read; this bounds the request. When it fires the
+        # connection is shut down, which ends whatever read is waiting.
+        connection = self.connection
+
+        def expire():
+            self._expired = True
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        self._deadline = threading.Timer(REQUEST_DEADLINE_SECONDS, expire)
+        self._deadline.daemon = True
+        self._deadline.start()
+
+    def _request_received(self) -> None:
+        """The request has been read in full: stop the clock (an endpoint may take long)."""
+        if self._deadline is not None:
+            self._deadline.cancel()
+
+    def finish(self):
+        self._request_received()
+        super().finish()
+
+    # ------------------------------------------------------------ bad requests
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self.request_version == "HTTP/0.9" or not hasattr(self, "headers"):
+            self.close_connection = True
+            self.send_error_json("HTTP/1.x requests only", 400)
+            return False
+        return True
+
+    def send_error(self, code, message=None, explain=None):
+        """Every protocol-level refusal (bad request line, too long, unknown method) is
+        the same minimal JSON as the others, not the library's HTML page."""
+        self.close_connection = True
+        try:
+            self.send_error_json(HTTPStatus(code).phrase, int(code))
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------ logging
     def log_message(self, format, *args):
@@ -191,6 +392,10 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         print(f"[API ERROR] {_printable(format % args)}", flush=True)
 
     # ---------------------------------------------------------------- responses
+    def locked(self, **kwargs):
+        """The frame lock, for ONE mutation or read of the world (never a wait)."""
+        return engine_lock(self.api, **kwargs)
+
     @property
     def api(self) -> "GameAPIServer":
         return self.server.api
@@ -210,7 +415,8 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         # CORS: only ever the exact origin the game opted in, never a wildcard.
-        if self.api.allowed_origins:
+        # (not to a request whose Host was refused: it was not addressed to this server)
+        if self.api.allowed_origins and getattr(self, "_host_ok", False):
             self.send_header("Vary", "Origin")
             origin = self._allowed_origin()
             if origin is not None:
@@ -278,7 +484,8 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         return length
 
     def _read_json_object(self) -> Dict[str, Any]:
-        if self.headers.get_content_type() != "application/json":
+        if self._single_header("Content-Type") is None \
+                or self.headers.get_content_type() != "application/json":
             raise _Rejected(415, "Content-Type must be application/json")
         length = self._content_length()
         body = self.rfile.read(length) if length else b""
@@ -294,19 +501,22 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         return data
 
     def _discard_body(self) -> None:
-        """Read and drop the body of a request being refused (see _DRAIN_LIMIT_BYTES)."""
+        """Drop the part of a refused request's body that has already arrived.
+
+        Never waits for more (see _DRAIN_LIMIT_BYTES): a client that is still sending is
+        not served, it is disconnected.
+        """
         if getattr(self, "_body_consumed", False):
             return
         self._body_consumed = True
         raw = (self.headers.get("Content-Length") or "").strip()
         if not (raw.isascii() and raw.isdigit()):
             return
-        remaining = int(raw)
-        if remaining > _DRAIN_LIMIT_BYTES:
-            return
+        remaining = min(int(raw), _DRAIN_LIMIT_BYTES)
         try:
+            self.connection.settimeout(0)
             while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 65536))
+                chunk = self.rfile.read1(min(remaining, 65536))
                 if not chunk:
                     break
                 remaining -= len(chunk)
@@ -317,9 +527,13 @@ class GameAPIHandler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         self.close_connection = True
         self._body_consumed = False
+        self._host_ok = False
+        if self._expired:       # the deadline passed while the request was being read
+            return
         try:
             try:
                 self._check_host()
+                self._host_ok = True
                 self._check_origin()
                 if method == "OPTIONS":
                     self._preflight()
@@ -334,13 +548,16 @@ class GameAPIHandler(BaseHTTPRequestHandler):
                     raise _Rejected(404, "Unknown endpoint")
                 query = parse_qs(parsed.query)
                 body = self._read_json_object() if method == "POST" else None
+                self._request_received()
                 getattr(self, handler_name)(query, body)
             except _Rejected as rejected:
                 self._discard_body()
+                self._request_received()
                 headers = (("WWW-Authenticate", "Bearer"),) if rejected.status == 401 else ()
                 self.send_error_json(rejected.message, rejected.status, headers)
             except EngineUnavailable:
                 self._discard_body()
+                self._request_received()
                 self.send_error_json("Engine unavailable", 503)
         except OSError:
             # The client went away or stalled; nothing to answer.
@@ -379,6 +596,19 @@ class GameAPIHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._dispatch("POST")
 
+    # Any other method gets the same checks and then 404/405 from the route table.
+    def do_HEAD(self):
+        self._dispatch("HEAD")
+
+    def do_PUT(self):
+        self._dispatch("PUT")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+    def do_PATCH(self):
+        self._dispatch("PATCH")
+
     # ---------------------------------------------------------------- endpoints
     # Each takes (query, body); body is the parsed JSON object of a POST, else None.
 
@@ -399,13 +629,13 @@ class GameAPIHandler(BaseHTTPRequestHandler):
                         the perspective entity can see).
         """
         omniscient = query.get('omniscient', ['false'])[0].lower() == 'true'
-        with engine_lock():
+        with self.locked():
             scene_data = serialize_scene(respect_perspective=not omniscient)
         self.send_json(scene_data)
 
     def handle_affordances(self, query: Dict, body) -> None:
         """Return only interactive elements with their semantic labels."""
-        with engine_lock():
+        with self.locked():
             scene = mcrfpy.current_scene
             scene_name = scene.name if scene else "unknown"
             affordances = extract_affordances()
@@ -419,18 +649,9 @@ class GameAPIHandler(BaseHTTPRequestHandler):
 
     def handle_screenshot(self, query: Dict, body) -> None:
         """Return a PNG screenshot."""
-        # mkstemp: a new file only this user can read, in a name nobody chose.
-        fd, filepath = tempfile.mkstemp(prefix="mcrf-api-", suffix=".png")
-        os.close(fd)
-        try:
-            with engine_lock():
-                mcrfpy.automation.screenshot(filepath)
-            with open(filepath, 'rb') as f:
-                data = f.read()
-        finally:
-            os.unlink(filepath)
-        if not data:
-            raise RuntimeError("automation.screenshot() wrote no image")
+        # Only the capture (one render) is inside the lock; the PNG is encoded outside it.
+        width, height, pixels = capture_screen(self.api)
+        data = encode_png(pixels, width, height)
 
         if query.get('format', ['binary'])[0] == 'base64':
             b64 = base64.b64encode(data).decode('ascii')
@@ -443,7 +664,7 @@ class GameAPIHandler(BaseHTTPRequestHandler):
 
     def handle_metadata(self, query: Dict, body) -> None:
         """Return game metadata."""
-        with engine_lock():
+        with self.locked():
             metadata = get_game_metadata()
         self.send_json(metadata)
 
@@ -466,7 +687,7 @@ class GameAPIHandler(BaseHTTPRequestHandler):
         poll_interval = 0.1  # 100ms
 
         while True:
-            with engine_lock():
+            with self.locked():
                 current_hash = get_scene_hash()
                 scene = mcrfpy.current_scene
                 scene_name = scene.name if scene else "unknown"
@@ -495,21 +716,29 @@ class GameAPIHandler(BaseHTTPRequestHandler):
             time.sleep(poll_interval)  # outside the lock: the game runs meanwhile
 
     def handle_input(self, query: Dict, body: Dict[str, Any]) -> None:
-        """Inject keyboard or mouse input."""
+        """Inject keyboard or mouse input.
+
+        The whole action is validated first (under the lock, since that reads the scene)
+        and refused with 400 before anything is sent. Then each injection runs under its
+        own short hold of the lock, and the waits between them outside it. One action at
+        a time, so that two clients' key presses do not interleave.
+        """
         if 'action' not in body:
             raise _Rejected(400, "Missing 'action' field")
 
-        try:
-            # Injected input runs the game's own handlers, which change the world:
-            # that happens on this thread, so only inside the frame lock.
-            with engine_lock():
-                result = execute_action(body)
-        except ValueError as e:
-            self.send_error_json(str(e), 400)
-            return
-        except TypeError:
-            self.send_error_json("An action field has the wrong type", 400)
-            return
+        with self.api.action_gate:
+            try:
+                with self.locked():
+                    steps, result = plan_action(body)
+            except ValueError as e:
+                self.send_error_json(str(e), 400)
+                return
+            try:
+                run_plan(steps, lock=self.locked,
+                         release_lock=lambda: self.locked(stopping_ok=True))
+            except OSError as exc:
+                # not a dead client (that is the only OSError the dispatcher ignores)
+                raise RuntimeError("input injection failed") from exc
         self.send_json(result)
 
 
@@ -538,6 +767,7 @@ class GameAPIServer:
         self.server = None
         self.thread = None
         self._running = False
+        self.action_gate = threading.Lock()
 
     @property
     def url(self) -> str:
@@ -560,7 +790,7 @@ class GameAPIServer:
 
         self.thread = threading.Thread(
             target=self.server.serve_forever,
-            kwargs={"poll_interval": 0.2},
+            kwargs={"poll_interval": 0.05},
             daemon=True,
             name="GameAPI"
         )
@@ -573,13 +803,20 @@ class GameAPIServer:
               f"needs the header 'Authorization: Bearer {shown}'{origins}", flush=True)
 
     def stop(self) -> None:
-        """Stop the server."""
+        """Stop the server. Safe to call from anywhere, including a Timer or key callback.
+
+        Takes the server out of service at once: new connections are refused, and a
+        request still waiting for the frame lock answers 503 (or just leaves) as soon as
+        it gets it. Never waits for a request: a request waiting for ``mcrfpy.lock()``
+        cannot finish until the frame that is calling this one does, so joining it from
+        a frame deadlocked the game (#724). Only the accept loop, which never takes the
+        lock, is waited for (milliseconds).
+        """
         if not self._running:
             return
 
         self._running = False
-        self.server.shutdown()
-        self.thread.join()
+        self.server.shutdown()    # the accept loop only
         self.server.server_close()
         print("[API] Game API stopped", flush=True)
 

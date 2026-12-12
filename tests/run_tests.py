@@ -150,6 +150,8 @@ EXTERNAL_INPUTS = {
 # sit on the 10 s default's edge: they pass alone and time out under suite load (#513).
 # Timeouts here are a per-test budget, not a flake mask: each is still bounded.
 SLOW_TESTS = {
+    "regression/issue_724_api_server_actions_test.py": 60,  # 7 s alone: deadlines, slow-client and stop scenarios
+    "regression/issue_724_api_server_access_test.py": 30,   # 2.5 s alone: real server, ~250 requests
     "regression/issue_478_caption_baseline_test.py": 40,  # 2 s alone, 12 s at load 23 even after the PNG crop
     "regression/issue_566_windows_freetype_test.py": 180,  # starts a Wine engine (cold wineserver: ~20 s)
     "regression/issue_605_windows_utf8_argv_test.py": 180,  # 4 Wine engines (cold wineserver: ~20 s)
