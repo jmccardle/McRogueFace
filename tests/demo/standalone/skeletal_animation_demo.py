@@ -1,5 +1,5 @@
 # skeletal_animation_demo.py - 3D Skeletal Animation Demo Screen
-# Demonstrates Entity3D animation with real animated glTF models
+# Demonstrates Entity3D animation with the engine's skinned glTF sample (assets/models/sprout.glb)
 
 import mcrfpy
 import sys
@@ -28,8 +28,10 @@ viewport = mcrfpy.Viewport3D(
     size=(600, 500),
     render_resolution=(600, 500),
     fov=60.0,
-    camera_pos=(0.0, 2.0, 5.0),
-    camera_target=(0.0, 1.0, 0.0),
+    # The entities stand around cell (9, 8); the camera looks at them, not at the
+    # floor's corner at the origin, where it used to point (and showed none of them).
+    camera_pos=(9.5, 2.0, 13.5),
+    camera_target=(9.5, 1.0, 8.5),
     bg_color=mcrfpy.Color(30, 30, 50)
 )
 scene.children.append(viewport)
@@ -61,48 +63,26 @@ for y in range(GRID_SIZE):
         b_map[x, y] = checker + 0.05
 viewport.apply_terrain_colors("floor", r_map, g_map, b_map)
 
-# Load animated models
-animated_entity = None
-model_info = "No animated model"
+# Load the engine's skinned sample model (tracked: a missing or bad file raises, and the demo fails)
+model = mcrfpy.Model3D(os.path.join(_MODELS_DIR, "sprout.glb"))
+clips = model.animation_clips            # ["idle", "walk"]
+animated_entity = mcrfpy.Entity3D(pos=(8, 8), scale=1.5)
+animated_entity.model = model
+viewport.entities.append(animated_entity)
+animated_entity.anim_clip = "walk"
+animated_entity.anim_loop = True
+animated_entity.anim_speed = 1.0
+model_info = f"sprout: {model.bone_count} bones, {model.vertex_count} verts"
+print(f"Loaded {model_info}")
+print(f"Animation clips: {clips}")
 
-# Try to load CesiumMan (humanoid with walk animation)
-try:
-    model = mcrfpy.Model3D(os.path.join(_MODELS_DIR, "CesiumMan.glb"))
-    if model.has_skeleton:
-        animated_entity = mcrfpy.Entity3D(pos=(8, 8), scale=1.0, color=mcrfpy.Color(200, 180, 150))
-        animated_entity.model = model
-        viewport.entities.append(animated_entity)
-
-        # Set up animation
-        clips = model.animation_clips
-        if clips:
-            animated_entity.anim_clip = clips[0]
-            animated_entity.anim_loop = True
-            animated_entity.anim_speed = 1.0
-
-        model_info = f"CesiumMan: {model.bone_count} bones, {model.vertex_count} verts"
-        print(f"Loaded {model_info}")
-        print(f"Animation clips: {clips}")
-except Exception as e:
-    print(f"Failed to load CesiumMan: {e}")
-
-# Also try RiggedSimple as a second model
-try:
-    model2 = mcrfpy.Model3D(os.path.join(_MODELS_DIR, "RiggedSimple.glb"))
-    if model2.has_skeleton:
-        entity2 = mcrfpy.Entity3D(pos=(10, 8), scale=0.5, color=mcrfpy.Color(100, 200, 255))
-        entity2.model = model2
-        viewport.entities.append(entity2)
-
-        clips = model2.animation_clips
-        if clips:
-            entity2.anim_clip = clips[0]
-            entity2.anim_loop = True
-            entity2.anim_speed = 1.5
-
-        print(f"Loaded RiggedSimple: {model2.bone_count} bones")
-except Exception as e:
-    print(f"Failed to load RiggedSimple: {e}")
+# A second, smaller one on the other clip, tinted and faster
+entity2 = mcrfpy.Entity3D(pos=(10, 8), scale=1.0, color=mcrfpy.Color(160, 220, 255))
+entity2.model = model
+viewport.entities.append(entity2)
+entity2.anim_clip = "idle"
+entity2.anim_loop = True
+entity2.anim_speed = 1.5
 
 # Info panel on the right
 info_panel = mcrfpy.Frame(pos=(670, 50), size=(330, 500),
@@ -189,9 +169,9 @@ scene.children.append(status)
 
 # Camera presets
 camera_presets = [
-    ((0.0, 2.0, 5.0), (0.0, 1.0, 0.0), "Front view"),
-    ((5.0, 3.0, 0.0), (0.0, 1.0, 0.0), "Side view"),
-    ((0.0, 6.0, 0.1), (0.0, 0.0, 0.0), "Top-down view"),
+    ((9.5, 2.0, 13.5), (9.5, 1.0, 8.5), "Front view"),
+    ((14.5, 3.0, 8.5), (9.5, 1.0, 8.5), "Side view"),
+    ((9.5, 6.0, 8.6), (9.5, 0.0, 8.5), "Top-down view"),
 ]
 
 # Update function - updates display and entity rotation

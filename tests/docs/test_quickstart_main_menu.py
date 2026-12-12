@@ -13,7 +13,9 @@ Modern equivalent below.
 """
 import mcrfpy
 from mcrfpy import automation
+import os
 import sys
+import tempfile
 
 # Create scene using modern API
 scene = mcrfpy.Scene("main_menu")
@@ -68,7 +70,7 @@ scene.children.append(button_frame)
 
 # Render and screenshot
 mcrfpy.step(0.1)
-automation.screenshot("/opt/goblincorps/repos/McRogueFace/tests/docs/screenshots/quickstart_main_menu.png")
+automation.screenshot(os.path.join(tempfile.mkdtemp(prefix="mcrf_docs_"), "quickstart_main_menu.png"))
 
 print("PASS - quickstart main menu")
 sys.exit(0)

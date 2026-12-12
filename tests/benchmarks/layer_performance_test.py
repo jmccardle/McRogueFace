@@ -189,7 +189,7 @@ def setup_tile_layer_static():
     ui = test_tile_static.children
 
     try:
-        texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+        texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
     except:
         texture = None
 
@@ -210,7 +210,7 @@ def setup_tile_layer_modified():
     ui = test_tile_mod.children
 
     try:
-        texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+        texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
     except:
         texture = None
 
@@ -243,7 +243,7 @@ def setup_multi_layer_static():
     ui = test_multi_static.children
 
     try:
-        texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+        texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
     except:
         texture = None
 

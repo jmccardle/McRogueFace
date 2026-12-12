@@ -159,7 +159,7 @@ def test_many_frames(scene_name):
 def test_many_sprites(scene_name):
     """500 Sprite elements"""
     ui = _scene.children  # TODO: Replace _scene with correct Scene object
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
     for i in range(500):
         sprite = mcrfpy.Sprite(
             pos=((i % 20) * 48 + 10, (i // 20) * 28 + 10),
@@ -203,7 +203,7 @@ def test_deep_nesting(scene_name):
 def test_large_grid(scene_name):
     """100x100 grid with 500 entities"""
     ui = _scene.children  # TODO: Replace _scene with correct Scene object
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
     grid = mcrfpy.Grid(pos=(50, 50), size=(900, 650), grid_size=(100, 100), texture=texture)
     ui.append(grid)
 
@@ -242,7 +242,7 @@ def test_animation_stress(scene_name):
 def test_static_scene(scene_name):
     """Static game scene (ideal for caching)"""
     ui = _scene.children  # TODO: Replace _scene with correct Scene object
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 
     # Background
     bg = mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(30, 30, 50))
@@ -271,7 +271,7 @@ def test_static_scene(scene_name):
 def test_static_scene_cached(scene_name):
     """Static game scene with cache_subtree enabled (#144)"""
     ui = _scene.children  # TODO: Replace _scene with correct Scene object
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 
     # Background with caching enabled
     bg = mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(30, 30, 50), cache_subtree=True)

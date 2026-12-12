@@ -14,7 +14,7 @@ def run_test(timer, runtime):
     # Create a 1000x1000 grid
     test = mcrfpy.Scene("test")
     ui = test.children
-    texture = mcrfpy.Texture("assets/kenney_ice.png", 16, 16)
+    texture = mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16)
 
     print("\nCreating 1000x1000 grid...")
     t0 = time.perf_counter()

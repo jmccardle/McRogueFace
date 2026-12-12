@@ -25,8 +25,10 @@ viewport = mcrfpy.Viewport3D(
 #    render_resolution=(320, 240),  # PS1 resolution
     render_resolution=(600,450),
     fov=60.0,
-    camera_pos=(0.0, 3.0, 8.0),
-    camera_target=(0.0, 1.0, 0.0),
+    # The entities stand around cell (16, 14); the camera looks at them, not at the
+    # floor's corner at the origin, where it used to point (and showed none of them).
+    camera_pos=(16.5, 3.0, 22.5),
+    camera_target=(16.5, 1.0, 14.5),
     bg_color=mcrfpy.Color(30, 30, 50)
 )
 scene.children.append(viewport)
@@ -65,19 +67,13 @@ print("Creating procedural models...")
 cube_model = mcrfpy.Model3D.cube(1.0)
 sphere_model = mcrfpy.Model3D.sphere(0.5, 12, 8)
 
-# Try to load glTF models
-loaded_models = {}
+# Load the engine's sample glTF models (tracked: a missing or bad file raises, and the demo fails)
 models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "assets", "models")
-if os.path.exists(models_dir):
-    for filename in ["Duck.glb", "Box.glb", "Lantern.glb", "WaterBottle.glb"]:
-        path = os.path.join(models_dir, filename)
-        if os.path.exists(path):
-            try:
-                model = mcrfpy.Model3D(path)
-                loaded_models[filename] = model
-                print(f"Loaded {filename}: {model.vertex_count} verts, {model.triangle_count} tris")
-            except Exception as e:
-                print(f"Failed to load {filename}: {e}")
+loaded_models = {}
+for filename in ["crystal.glb", "sprout.glb"]:
+    model = mcrfpy.Model3D(os.path.join(models_dir, filename))
+    loaded_models[filename] = model
+    print(f"Loaded {filename}: {model.vertex_count} verts, {model.triangle_count} tris")
 
 # Create entities with different models
 entities = []
@@ -89,26 +85,17 @@ entity_configs = [
     ((20, 16), None, 1.0, mcrfpy.Color(200, 200, 200), "Placeholder"),
 ]
 
-# Row 2: Loaded glTF models (if available)
-if "Duck.glb" in loaded_models:
-    # Duck is huge (~160 units), scale it down significantly
-    entity_configs.append(((14, 12), loaded_models["Duck.glb"], 0.006, mcrfpy.Color(255, 200, 50), "Duck"))
-
-if "Box.glb" in loaded_models:
-    entity_configs.append(((16, 12), loaded_models["Box.glb"], 1.5, mcrfpy.Color(150, 100, 50), "Box (glb)"))
-
-if "Lantern.glb" in loaded_models:
-    # Lantern is ~25 units tall
-    entity_configs.append(((18, 12), loaded_models["Lantern.glb"], 0.08, mcrfpy.Color(255, 200, 100), "Lantern"))
-
-if "WaterBottle.glb" in loaded_models:
-    # WaterBottle is ~0.26 units tall
-    entity_configs.append(((20, 12), loaded_models["WaterBottle.glb"], 4.0, mcrfpy.Color(100, 150, 255), "Bottle"))
+# Row 2: the glTF models. Their vertex colours are multiplied by the entity colour: white keeps them.
+entity_configs.append(((14, 12), loaded_models["crystal.glb"], 1.0, mcrfpy.Color(255, 255, 255), "Crystal (glb)"))
+entity_configs.append(((18, 12), loaded_models["sprout.glb"], 1.0, mcrfpy.Color(255, 255, 255), "Sprout (glb)"))
 
 for pos, model, scale, color, name in entity_configs:
     e = mcrfpy.Entity3D(pos=pos, scale=scale, color=color)
     if model:
         e.model = model
+        if model.has_skeleton:          # the sprout: play its first clip
+            e.anim_clip = model.animation_clips[0]
+            e.anim_loop = True
     viewport.entities.append(e)
     entities.append((e, name, model))
 
@@ -176,9 +163,9 @@ rotate_entities = [True]
 
 # Camera presets
 camera_presets = [
-    ((0.0, 5.0, 12.0), (0.0, 1.0, 0.0), "Front view"),
-    ((12.0, 8.0, 0.0), (0.0, 1.0, 0.0), "Side view"),
-    ((0.0, 15.0, 0.1), (0.0, 0.0, 0.0), "Top-down view"),
+    ((16.5, 5.0, 26.5), (16.5, 1.0, 14.5), "Front view"),
+    ((28.5, 8.0, 14.5), (16.5, 1.0, 14.5), "Side view"),
+    ((16.5, 15.0, 14.6), (16.5, 0.0, 14.5), "Top-down view"),
 ]
 current_preset = [0]
 
