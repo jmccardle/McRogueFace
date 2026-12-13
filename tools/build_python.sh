@@ -13,6 +13,15 @@
 #                                            # only check that DIR (a pybuilddir, or a
 #                                            #   staged lib.linux-<machine>-3.X) holds every
 #                                            #   module in cpython_required_modules.tsv
+#   tools/build_python.sh --check-openssl DIR
+#                                            # only check that no module in DIR needs an
+#                                            #   OpenSSL symbol version above the floor's
+#
+# _ssl and _hashlib are always built against the Linux package floor's OpenSSL
+# headers (Ubuntu 24.04's, OPENSSL_FLOOR below, laid out by
+# tools/fetch_floor_openssl.sh), whatever OpenSSL the build host has, so that the
+# package loads on every supported distro without shipping OpenSSL. The build fails
+# if a module still records a newer OPENSSL_x.y.z symbol version.
 #
 # Environment:
 #   MCRF_SYSROOT   Optional prefix holding extra -dev headers/libs (e.g. extracted
@@ -40,11 +49,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CPYTHON_DIR="$PROJECT_ROOT/modules/cpython"
 JOBS="$(nproc 2>/dev/null || echo 4)"
+# The Linux package floor's OpenSSL (Ubuntu 24.04). Pinned with its headers in
+# tools/fetch_floor_openssl.sh; a module may need no OPENSSL_x.y.z above this.
+OPENSSL_FLOOR=3.0.13
 
 VARIANT=default
 VARIANT_FLAG=""
 CLEAN=0
 CHECK_DIR=""
+CHECK_OPENSSL_DIR=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --free-threaded) VARIANT=ft; VARIANT_FLAG=" --free-threaded" ;;
@@ -54,8 +67,11 @@ while [ $# -gt 0 ]; do
         --check-modules)
             [ $# -ge 2 ] || { echo "ERROR: --check-modules needs a directory" >&2; exit 1; }
             CHECK_DIR="$2"; shift ;;
+        --check-openssl)
+            [ $# -ge 2 ] || { echo "ERROR: --check-openssl needs a directory" >&2; exit 1; }
+            CHECK_OPENSSL_DIR="$2"; shift ;;
         --help|-h)
-            sed -n '2,33p' "$0"
+            sed -n '2,44p' "$0"
             exit 0
             ;;
         *)
@@ -99,9 +115,47 @@ check_required_modules() {
     fi
 }
 
+# check_openssl_floor EXT_DIR: exit 1 if any module in EXT_DIR records an OpenSSL symbol
+# version newer than OPENSSL_FLOOR (it would not load on the floor distro), or if none
+# records any (the check would be checking nothing: _ssl/_hashlib not linked, or
+# readelf's format changed).
+check_openssl_floor() {
+    local ext_dir="$1" so needs v bad="" seen=0
+    [ -d "$ext_dir" ] || { echo "ERROR: $ext_dir is not a directory" >&2; exit 1; }
+    command -v readelf >/dev/null || { echo "ERROR: readelf not found (binutils)" >&2; exit 1; }
+    for so in "$ext_dir"/*.so; do
+        [ -e "$so" ] || continue
+        needs="$(readelf -V --wide "$so")" || { echo "ERROR: readelf failed on $so" >&2; exit 1; }
+        for v in $(printf '%s\n' "$needs" | sed -n 's/.*Name: OPENSSL_\([0-9][0-9.]*\) .*/\1/p' | sort -u); do
+            seen=1
+            if [ "$(printf '%s\n%s\n' "$v" "$OPENSSL_FLOOR" | sort -V | tail -1)" != "$OPENSSL_FLOOR" ]; then
+                bad+="  $(basename "$so") needs OPENSSL_$v"$'\n'
+            fi
+        done
+    done
+    if [ "$seen" -eq 0 ]; then
+        echo "ERROR: no module in $ext_dir needs any OPENSSL_x.y.z symbol version; _ssl/_hashlib are not linked against OpenSSL 3" >&2
+        exit 1
+    fi
+    if [ -n "$bad" ]; then
+        {
+            echo "ERROR: CPython modules need a newer OpenSSL than the package floor's ($OPENSSL_FLOOR, Ubuntu 24.04):"
+            printf '%s' "$bad"
+            echo "They were compiled against newer OpenSSL headers. tools/build_python.sh builds against"
+            echo "the floor's (tools/fetch_floor_openssl.sh); rebuild with: tools/build_python.sh --clean$VARIANT_FLAG"
+        } >&2
+        exit 1
+    fi
+}
+
 if [ -n "$CHECK_DIR" ]; then
     check_required_modules "$CHECK_DIR"
     echo "All required CPython extension modules present in $CHECK_DIR"
+    exit 0
+fi
+if [ -n "$CHECK_OPENSSL_DIR" ]; then
+    check_openssl_floor "$CHECK_OPENSSL_DIR"
+    echo "No module in $CHECK_OPENSSL_DIR needs an OpenSSL newer than $OPENSSL_FLOOR"
     exit 0
 fi
 
@@ -164,12 +218,32 @@ if [ -n "${MCRF_SYSROOT:-}" ]; then
     export LDFLAGS="-L$SYSLIB ${LDFLAGS:-}"
 fi
 
+# The floor's OpenSSL headers (see the top of this file). --with-openssl puts them first
+# on _ssl/_hashlib's command lines, ahead of the host's and MCRF_SYSROOT's.
+OPENSSL_DIR="$("$SCRIPT_DIR/fetch_floor_openssl.sh" | tail -1)"
+got="$(sed -n 's/^# *define OPENSSL_VERSION_STR "\(.*\)"/\1/p' "$OPENSSL_DIR/include/openssl/opensslv.h")"
+[ "$got" = "$OPENSSL_FLOOR" ] || {
+    echo "ERROR: $OPENSSL_DIR holds OpenSSL '$got' but OPENSSL_FLOOR is $OPENSSL_FLOOR; update both pins together" >&2
+    exit 1
+}
+
+CONFIGURE_ARGS=(
+    --enable-shared
+    --without-system-libmpdec
+    --with-openssl="$OPENSSL_DIR"
+    "${EXTRA_CONFIGURE[@]}"
+)
+# configure only runs when there is no Makefile; a build dir configured with other
+# arguments (e.g. before the floor OpenSSL) is reconfigured rather than reused.
+WANT_ARGS="$(printf '%s\n' "${CONFIGURE_ARGS[@]}")"
+if [ -f Makefile ] && [ "$(cat configure.args 2>/dev/null)" != "$WANT_ARGS" ]; then
+    echo "configure arguments changed since $BUILD_DIR was configured; reconfiguring"
+    rm -f Makefile configure.args
+fi
 if [ ! -f Makefile ]; then
-    "$CPYTHON_DIR/configure" \
-        --enable-shared \
-        --without-system-libmpdec \
-        "${EXTRA_CONFIGURE[@]}" > configure.log 2>&1 \
+    "$CPYTHON_DIR/configure" "${CONFIGURE_ARGS[@]}" > configure.log 2>&1 \
         || { tail -30 configure.log; exit 1; }
+    printf '%s\n' "$WANT_ARGS" > configure.args
 fi
 
 # sys.version's git stamp: CPython runs `git --git-dir $(srcdir)/.git describe
@@ -183,6 +257,7 @@ grep -A4 "necessary bits" make.log || true
 
 PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
 check_required_modules "$PYBUILDDIR" "$BUILD_DIR/make.log"
+check_openssl_floor "$PYBUILDDIR"
 
 # --- Stage ---
 LIBNAME="libpython${PY_VER}${ABI_T}.so.1.0"

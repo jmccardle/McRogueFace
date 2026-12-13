@@ -92,7 +92,11 @@ exit $rc
 
 PROBE = (
     "import mcrfpy, sys, ssl, socket, asyncio, selectors, sqlite3, pydoc, sysconfig, venv, ensurepip\n"
+    "import hashlib, _hashlib\n"
     "sysconfig.get_path('stdlib')\n"
+    # _ssl/_hashlib use the host's libssl3 (not shipped): they must load on the oldest
+    # supported OpenSSL (Ubuntu 24.04's 3.0), and work, not only import
+    "ssl.create_default_context(); hashlib.sha3_256(b'x').hexdigest()\n"
     "g = mcrfpy.Grid(grid_size=(10, 10))\n"
     "g.compute_fov((5, 5), radius=4)\n"
     "print('SMOKE', mcrfpy.__version__, sys.version.split()[0], sys.platform)\n"
@@ -121,8 +125,8 @@ def check_probe(label, out, rc, version):
         fail("%s: mcrfpy.__version__ is %s, expected %s" % (label, got, version))
     if not py.startswith("3.15"):
         fail("%s: ships Python %s, expected 3.15" % (label, py))
-    print("  ok: %s: McRogueFace %s, Python %s, %s; ssl/socket/asyncio/selectors/sqlite3/venv/ensurepip "
-          "import, FOV runs" % (label, got, py, plat))
+    print("  ok: %s: McRogueFace %s, Python %s, %s; ssl/hashlib/socket/asyncio/selectors/sqlite3/venv/ensurepip "
+          "import, TLS context, FOV runs" % (label, got, py, plat))
 
 
 # The default-game boot (#704): `mcrogueface --screenshot SHOT` with no script argument runs

@@ -104,6 +104,22 @@ staged archive needs neither Zig nor the network.
 `--enable-shared --without-system-libmpdec`, then stages the library, the
 extension modules (`<dir>/Python/lib.linux-<machine>-3.15/`, `<machine>` as `uname -m`), the stdlib
 (`<dir>/Python/Lib/`) and that build's own `pyconfig.h` (`<dir>/include/`).
+A build dir configured with other arguments is reconfigured (they are recorded in
+`build-cpython315*/configure.args`).
+
+**OpenSSL: built for the package floor.** Packages do not ship OpenSSL; `_ssl` and
+`_hashlib` load the host's `libssl3`, and the oldest supported host (Ubuntu 24.04) has
+OpenSSL 3.0.13. Compiled against a newer OpenSSL's headers they record newer symbol
+versions (`OPENSSL_3.2.0`, ...) and fail to load there. So every variant is configured
+`--with-openssl=build-openssl-floor/`, which `tools/fetch_floor_openssl.sh` fills (once;
+needs `curl` and `dpkg-deb`) with Ubuntu 24.04's `libssl-dev` headers (a SHA256-pinned
+`.deb` from archive.ubuntu.com / ports.ubuntu.com, x86_64 and aarch64) and links to the
+host's own `libssl.so.3` / `libcrypto.so.3`. OpenSSL 3 is backward compatible, so the
+modules run on 3.0 and every later 3.x. The build then fails if any module needs a symbol
+version above the floor; check a staged dir with
+`tools/build_python.sh --check-openssl __lib/Python/lib.linux-<machine>-3.15`
+(`tests/unit/cpython_openssl_floor_test.py` checks the engine's own). The host still needs
+the OpenSSL 3 runtime library (`libssl3t64`, installed by `libssl-dev`).
 
 | Variant | Library | Dir | Build | Used by |
 |---------|---------|-----|-------|---------|
@@ -238,6 +254,10 @@ the top, or use `tools/fetch_dev_headers.sh` + `MCRF_SYSROOT`.
 
 **`<dir>/libpython3.15*.so.1.0 not found` at CMake time** — build that variant
 first; the message names the exact `tools/build_python.sh` command.
+
+**`CPython modules need a newer OpenSSL than the package floor's`** — `_ssl`/`_hashlib`
+were compiled against the host's newer OpenSSL headers (see "OpenSSL: built for the
+package floor" above). `tools/build_python.sh --clean` rebuilds against the floor's.
 
 **Python standard library missing** — `ls __lib/Python/Lib/os.py` should exist;
 re-run `make deps` (or `tools/build_python.sh`).

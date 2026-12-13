@@ -328,7 +328,10 @@ package ships that library: `tools/build_deps.sh` stages the host's FLAC into `_
 SFML, and `runtime.py` copies the one `libsfml-audio`'s DT_NEEDED names (read from the ELF,
 never written down; a missing one is a `ProjectError`). SFML is built with `RUNPATH=$ORIGIN`,
 because a RUNPATH is not used for dependencies of dependencies. Only FLAC is bundled; openal,
-vorbis, ogg, X11, GL and freetype are the host's (list in README.md). The floor is
+vorbis, ogg, X11, GL and freetype are the host's (list in README.md). OpenSSL is the host's too, so
+CPython's `_ssl`/`_hashlib` are always compiled against the floor's (Ubuntu 24.04, 3.0.13)
+headers (`tools/fetch_floor_openssl.sh`, pinned `.deb`), and `build_python.sh` fails if one
+needs an `OPENSSL_x.y.z` symbol version above that (`--check-openssl`). The floor is
 Debian 13 / Ubuntu 24.04 (glibc 2.38). `tools/smoke_package.py` runs the unpacked package in
 clean `debian:13-slim` and `ubuntu:24.04` containers (podman or docker; `--no-clean-distro` is
 a developer opt-out that `tools/release.sh` never passes). It installs ONLY the packages
