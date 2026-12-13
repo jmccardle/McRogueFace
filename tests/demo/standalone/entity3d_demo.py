@@ -78,6 +78,7 @@ player = mcrfpy.Entity3D(
     scale=0.8,
     color=mcrfpy.Color(255, 200, 50)
 )
+player.model = mcrfpy.Model3D.cube(1.0)
 viewport.entities.append(player)
 
 # NPC entities (different colors)
@@ -97,6 +98,7 @@ for i, (x, z) in enumerate(npc_positions):
         scale=0.6,
         color=npc_colors[i]
     )
+    npc.model = mcrfpy.Model3D.cube(1.0)
     viewport.entities.append(npc)
     npcs.append(npc)
 

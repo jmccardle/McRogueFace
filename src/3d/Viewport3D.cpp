@@ -647,18 +647,22 @@ struct EntityDraw {
 // subtree. Culling is per entity, by its own world-space bounds (#628): a parent outside the
 // view does not take a child that reaches into it along.
 void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* parentWorld,
-                        const Frustum& frustum, std::vector<EntityDraw>& out) {
+                        const Frustum& frustum, std::vector<EntityDraw>& out,
+                        size_t& considered, size_t& culled) {
     if (!entity->isVisible()) return;
     const mat4 world = parentWorld ? (*parentWorld) * entity->getModelMatrix()
                                    : entity->getModelMatrix();
     const BoundingSphere bounds = entity->worldBounds(world);
+    ++considered;
     if (frustum.containsSphere(bounds.center, bounds.radius)) {
         out.push_back({entity.get(), world});
+    } else {
+        ++culled;
     }
     auto kids = entity->getChildren();
     if (!kids) return;
     for (const auto& child : *kids) {
-        if (child) collectEntityDraws(child, &world, frustum, out);
+        if (child) collectEntityDraws(child, &world, frustum, out, considered, culled);
     }
 }
 } // namespace
@@ -701,9 +705,12 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     // Python, so the raw pointers stay valid for this function (the lists own the entities).
     std::vector<EntityDraw> draws;
     draws.reserve(entities_->size());
+    size_t considered = 0, culled = 0;
     for (const auto& entity : *entities_) {
-        if (entity) collectEntityDraws(entity, nullptr, frustum, draws);
+        if (entity) collectEntityDraws(entity, nullptr, frustum, draws, considered, culled);
     }
+    cullConsidered_ = considered;
+    cullCulled_ = culled;
 
     // Render non-skeletal entities first. Entities are untextured: beginPass leaves
     // u_has_texture off, whatever the previous frame's billboard pass set (#608).
@@ -2499,6 +2506,12 @@ static PyObject* Viewport3D_billboard_count(PyViewport3DObject* self, PyObject* 
     return PyLong_FromLong(static_cast<long>(billboards->size()));
 }
 
+static PyObject* Viewport3D_debug_cull_stats(PyViewport3DObject* self, PyObject* /*unused*/) {
+    auto [considered, culled] = self->data->lastCullStats();
+    return Py_BuildValue("(nn)", static_cast<Py_ssize_t>(considered),
+                         static_cast<Py_ssize_t>(culled));
+}
+
 // =============================================================================
 // Camera & Input Methods (Milestone 8)
 // =============================================================================
@@ -2941,6 +2954,15 @@ PyMethodDef Viewport3D_methods[] = {
      "Get the number of billboards.\n\n"
      "Returns:\n"
      "    Number of billboards in the viewport"},
+    {"_debug_cull_stats", (PyCFunction)mcrf::Viewport3D_debug_cull_stats, METH_NOARGS,
+     MCRF_METHOD(Viewport3D, _debug_cull_stats,
+         MCRF_SIG("()", "tuple[int, int]"),
+         MCRF_DESC("Diagnostic: last rendered frame's entity frustum-culling counts, "
+                   "(entities bounds-tested, entities culled). For tests: it is how culling "
+                   "itself is verified, since off-screen geometry rasterizes to nothing "
+                   "whether or not culling runs. Entity pass only; billboards not counted."),
+         MCRF_RETURNS("(considered, culled) from the last frame this viewport rendered")
+     )},
 
     // Camera & Input methods (Milestone 8)
     {"screen_to_world", (PyCFunction)mcrf::Viewport3D_screen_to_world, METH_VARARGS | METH_KEYWORDS,

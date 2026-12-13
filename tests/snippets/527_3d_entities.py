@@ -22,9 +22,11 @@ vp.place_blocking((5, 2), (1, 8))          # a wall: cells x=5, z=2..9
 for z in range(2, 10):
     vp.add_mesh("walls", mcrfpy.Model3D.cube(1.0, color=(140, 130, 120)), pos=(5.5, 0.5, z + 0.5))
 
-# With no model an entity draws as a 1-unit cube in its color. It stands in the
-# middle of its cell, 0.5 above the cell's height.
+# An entity draws its model, tinted by color; with no model it draws nothing. It stands in
+# the middle of its cell, 0.5 above the cell's height, which suits a 1-unit cube.
+cube = mcrfpy.Model3D.cube(1.0)
 hero = mcrfpy.Entity3D(pos=(2, 5), color=(80, 200, 255))
+hero.model = cube
 vp.entities.append(hero)
 
 hero.teleport(2, 6)                        # jump to a cell
@@ -36,6 +38,7 @@ hero.follow_path(path)                     # walk it, one cell after another
 # Anything that is not grid-stepped (a projectile, a hovering drone) is placed in world
 # units with world_x / world_y / world_z, which animate() also drives.
 drone = mcrfpy.Entity3D(pos=(0, 0), color=(255, 200, 60), scale=0.5)
+drone.model = cube
 vp.entities.append(drone)
 drone.world_x, drone.world_y, drone.world_z = 9.5, 2.5, 2.5
 drone.animate("world_z", 9.5, 4.0, mcrfpy.Easing.EASE_IN_OUT, loop=True)

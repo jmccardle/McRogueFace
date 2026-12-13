@@ -1,8 +1,7 @@
 """Loading a skinned, animated glTF file and playing its clips (assets/models/sprout.glb).
 
 The engine's tracked skinned sample (tools/build_sample_models.py, #717): three joints in a
-chain and the clips "idle" and "walk". This used to load RiggedSimple.glb and CesiumMan.glb,
-which were never in the repository, so it ran only on machines that had them.
+chain and the clips "idle" and "walk". It used to load files that were never in the repository.
 
   1. the skeleton and clips load: bone count, clip names, mesh sizes, bounds
   2. an Entity3D plays a clip: anim_clip, anim_speed, looping and pausing under step()

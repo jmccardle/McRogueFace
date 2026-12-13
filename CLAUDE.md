@@ -1205,7 +1205,7 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 ## Documentation Guidelines
 
 The 3D system (`Viewport3D` and friends) has a user guide, `docs/3D_SYSTEM_GUIDE.md`, built on
-snippets 520-530 plus `tests/integration/guide_3d_testing_example_test.py`; every fence is checked
+snippets 520-531 plus `tests/integration/guide_3d_testing_example_test.py`; every fence is checked
 against its source by `tests/integration/guide_3d_sync_test.py` and its claims by
 `guide_3d_recipes_test.py`. Change a snippet and the guide together.
 

@@ -108,7 +108,7 @@ public:
     bool isVisible() const { return visible_; }
     void setVisible(bool v) { visible_ = v; }
 
-    // #654: drawn at full brightness (no directional light term), model or placeholder cube
+    // #654: drawn at full brightness (no directional light term), 
     bool isUnlit() const { return unlit_; }
     void setUnlit(bool u) { unlit_ = u; }
 
@@ -116,7 +116,7 @@ public:
     const std::string& getName() const { return name_; }
     void setName(const std::string& n) { name_ = n; }
 
-    // Color for placeholder cube rendering
+    // Color multiplying the model's vertex colours
     sf::Color getColor() const { return color_; }
     void setColor(const sf::Color& c) { color_ = c; }
 
@@ -124,7 +124,7 @@ public:
     int getSpriteIndex() const { return sprite_index_; }
     void setSpriteIndex(int idx) { sprite_index_ = idx; }
 
-    // 3D model (if null, uses placeholder cube)
+    // 3D model (if null the entity draws nothing itself; its children still draw, #655)
     std::shared_ptr<Model3D> getModel() const { return model_; }
     void setModel(std::shared_ptr<Model3D> m) { model_ = m; }
 
@@ -222,7 +222,7 @@ public:
     /// May run Python (on_anim_complete).
     void update(float dt);
 
-    /// Seconds per one-cell step (#634; the 2D Entity.move_speed contract). > 0.
+    /// Seconds per one-cell step (#634; the 2D Entity.move_speed contract). >= 0; 0 is instant (#669).
     float getMoveSpeed() const { return move_speed_; }
     void setMoveSpeed(float s) { move_speed_ = s; }
 
@@ -304,8 +304,8 @@ public:
     /// Render the entity with its world matrix (called by Viewport3D's entity pass)
     void render(const mat4& world, const mat4& view, const mat4& proj, unsigned int shader);
 
-    /// #628: world-space bounding sphere of this entity's own model (the placeholder cube
-    /// when it has none) under `world`; for frustum culling.
+    /// #628: world-space bounding sphere of this entity's own model under `world`; for frustum
+    /// culling. With no model (#655: draws nothing) a zero-radius sphere at the origin.
     BoundingSphere worldBounds(const mat4& world) const;
 
     // =========================================================================
@@ -425,7 +425,7 @@ private:
     bool unlit_ = false;  // #654
     sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
-    std::shared_ptr<Model3D> model_;  // 3D model (null = placeholder cube)
+    std::shared_ptr<Model3D> model_;  // 3D model (null = draws nothing, #655)
 
     // Viewport (weak reference to avoid cycles); set only for a root (#653)
     std::weak_ptr<Viewport3D> viewport_;
@@ -474,11 +474,6 @@ private:
     // Process next move in queue
     void processNextMove();
 
-    // Static VBO for placeholder cube
-    static unsigned int cubeVBO_;
-    static unsigned int cubeVertexCount_;
-    static bool cubeInitialized_;
-    static void initCubeGeometry();
 };
 
 } // namespace mcrf
@@ -524,7 +519,7 @@ inline PyTypeObject PyEntity3DType = {
                         "    rotation (float): Y-axis rotation in degrees. Default: 0\n"
                         "    scale (float or tuple): Scale factor. Default: 1.0\n"
                         "    visible (bool): Visibility state. Default: True\n"
-                        "    color (Color): Multiplies the model's vertex colours (white = unchanged); the placeholder cube's colour. Default: white\n"
+                        "    color (Color): Multiplies the model's vertex colours (white = unchanged). Default: white\n"
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
                         "    roll (float): Right-side-down tilt in degrees. Default: 0\n"
                         "    unlit (bool): Draw at full brightness, ignoring the light direction. Default: False\n\n"

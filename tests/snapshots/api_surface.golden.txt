@@ -1142,7 +1142,7 @@ submodule clipboard
   meth cone :: cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth cube :: cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth cylinder :: cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
-  meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh') -> Model3D
+  meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]] | Buffer, faces: Sequence[Sequence[int]] | Buffer, *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh') -> Model3D
   meth plane :: plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth sphere :: sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
 [ParticleEmitter]
@@ -1314,6 +1314,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
+  meth _debug_cull_stats :: _debug_cull_stats() -> tuple[int, int]
   meth add_billboard :: add_billboard(billboard: Billboard) -> None
   meth add_layer :: add_layer(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0) -> MeshLayer
   meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance

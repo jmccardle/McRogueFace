@@ -16,6 +16,7 @@ vp = make_viewport("i647", (0.0, 6.0, 10.0), (0.0, 0.0, 0.0),
 vp.set_grid_size(4, 4)
 
 e = mcrfpy.Entity3D(pos=(1, 1), viewport=vp)
+e.model = mcrfpy.Model3D.cube(1.0)  # #655: no model draws nothing
 check(len(vp.entities) == 1 and vp.entities[0] is e, "constructed entity is in vp.entities")
 check(e.viewport is vp, "e.viewport is vp")
 check(e.grid_pos == (1, 1), "grid position kept: %s" % (e.grid_pos,))

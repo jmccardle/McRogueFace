@@ -96,6 +96,8 @@ for pos, model, scale, color, name in entity_configs:
         if model.has_skeleton:          # the sprout: play its first clip
             e.anim_clip = model.animation_clips[0]
             e.anim_loop = True
+    else:
+        e.model = mcrfpy.Model3D.cube(1.0)
     viewport.entities.append(e)
     entities.append((e, name, model))
 

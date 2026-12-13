@@ -4,7 +4,8 @@ Model3D.render sets u_has_texture / the texture binding / u_unlit for each subme
 puts back the pass defaults (untextured, lit) afterwards. Every pair is drawn alone and then
 together in both orders; each one's pixels must be exactly what it draws alone. Draw paths:
 mesh instances of one layer (insertion order), entities (collection order), a terrain layer
-after a layer of instances (z_index order), and the placeholder cube entity.
+after a layer of instances (z_index order), and a Model3D.cube entity (scale 3.0).
+(A model-less entity draws nothing since #655, so it cannot stand in for the cube.)
 
 Needs 3D capture in automation.screenshot() (#585 / #606).
 """
@@ -35,13 +36,14 @@ MODELS = {
 cube = M.cube(3.0)
 cube.texture = tex
 MODELS["cube-textured"] = cube
+CUBE = M.cube(1.0)
 POS = {"L": (-2.5, 0.0, 0.0), "R": (2.5, 0.0, 0.0)}
 SAMPLES = {"L": [(46, 52), (62, 52), (46, 68), (62, 68)], "R": [(98, 52), (114, 52), (98, 68), (114, 68)]}
 n = [0]
 
 
 def scene(items, path):
-    """items: [(model_name or None for the placeholder cube, side, entity_unlit)] in draw order."""
+    """items: [(model_name or None for a plain Model3D.cube(1.0) at scale 3.0, side, entity_unlit)] in draw order."""
     n[0] += 1
     vp = make_viewport("lk%d" % n[0], (0, 0, 10), (0, 0, 0), **LIGHT)
     vp.add_layer("empty")
@@ -51,8 +53,7 @@ def scene(items, path):
         else:
             e = mcrfpy.Entity3D(pos=(0, 0), unlit=eunlit, scale=3.0 if name is None else 1.0)
             vp.entities.append(e)
-            if name is not None:
-                e.model = MODELS[name]
+            e.model = CUBE if name is None else MODELS[name]
             e.world_x, e.world_y, e.world_z = POS[side]
     img = shot()
     return {side: [px(img, *p) for p in SAMPLES[side]] for side in ("L", "R")}
@@ -77,7 +78,12 @@ t, p, u = (scene([(nm, "L", False)], "mesh")["L"] for nm in ("textured", "plain"
 check(t[0][0] != t[1][0] or t[0][1] != t[1][1], "textured quad shows different texels: %s" % t)
 check(max(p[0]) < 90 and min(u[0]) > 240, "plain is dark (%s), unlit bright (%s)" % (p[0], u[0]))
 
-# Entity3D.unlit next to a lit entity, both orders; and the placeholder cube.
+# The None cases must draw something (a model-less entity draws nothing: black == black).
+for unlit in (True, False):
+    drawn = scene([(None, "L", unlit)], "entity")["L"]
+    check(any(max(c[:3]) > 0 for c in drawn), "cube entity (unlit=%s) draws non-black pixels: %s" % (unlit, drawn))
+
+# Entity3D.unlit next to a lit entity, both orders; and a cube entity.
 for a, b in (((("plain", "L", True)), ("plain", "R", False)), ((None, "L", True), (None, "R", False)),
              ((None, "L", False), ("textured", "R", False))):
     alone_a = scene([a], "entity")["L"]

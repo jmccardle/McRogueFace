@@ -82,6 +82,7 @@ def build(container_kw=None):
     # A blue entity cube to the left.
     vp.set_grid_size(n, n)
     ent = mcrfpy.Entity3D(pos=(10, 10), scale=3.0, color=mcrfpy.Color(30, 40, 230))
+    ent.model = mcrfpy.Model3D.cube(1.0)  # #655: no model draws nothing
     vp.entities.append(ent)
     ENTITY.append(ent)
 

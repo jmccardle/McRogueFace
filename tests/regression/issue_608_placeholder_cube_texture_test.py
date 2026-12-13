@@ -1,5 +1,6 @@
-"""Regression test for #608 - an Entity3D with no model (the placeholder cube) drew
-textured with a billboard's atlas instead of its own solid colour.
+"""Regression test for #608 - an untextured Entity3D (it was the placeholder cube; since #655
+a model-less Entity3D draws nothing, so the cube here is Model3D.cube()) drew textured with a
+billboard's atlas instead of its own solid colour.
 
 An untextured Entity3D must draw one flat lit colour per face, in its own `color`, whether
 or not a textured billboard exists in the viewport, whichever was added first, and on every
@@ -89,6 +90,7 @@ def build(name, order):
 
     def add_entity():
         e = mcrfpy.Entity3D(pos=(0, 0), scale=(1.5, 1.5, 1.5), color=CUBE_COLOR)
+        e.model = mcrfpy.Model3D.cube(1.0)
         vp.entities.append(e)
         e.world_x, e.world_y, e.world_z = 0.0, 0.75, 0.0
 
@@ -125,6 +127,18 @@ for order in ("none", "entity_first", "billboard_first"):
         check(sum(green[c] for c in major) >= 0.97 * n_green,
               "%s: faces are flat (%d of %d px in face colours)"
               % (label, sum(green[c] for c in major), n_green))
+
+# #655: with the same billboard in the viewport, a model-less entity draws no pixels of its
+# own (the billboard stays clear of the box).
+print("scene: modelless")
+scene = build("issue608_modelless", "billboard_first")
+vp = scene.children[0]
+vp.entities[0].model = None
+mcrfpy.current_scene = scene
+path = os.path.join(TMPDIR, "modelless.png")
+automation.screenshot(path)
+green, wrong = inspect(path)
+check(sum(green.values()) == 0, "model-less entity: no green cube drawn (%d px)" % sum(green.values()))
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

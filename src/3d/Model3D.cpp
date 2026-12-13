@@ -24,6 +24,10 @@
 #endif
 
 #include <cmath>
+#include <bit>
+#include <cfloat>
+#include <cstdint>
+#include <cstring>
 #include <algorithm>
 
 namespace mcrf {
@@ -514,6 +518,17 @@ void Model3D::render(unsigned int shader, const mat4& model,
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
 
+    // A skinned model with no pose given (no clip playing, #656): its vertices live in
+    // skinned_meshes_, which only renderSkinned draws. Draw the rest pose: the default local
+    // transforms through the skeleton, as a clip sampled at a keyframe would produce.
+    if (has_skeleton_ && !skinned_meshes_.empty()) {
+        std::vector<mat4> global, rest;
+        skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
+        skeleton_.computeBoneMatrices(global, rest);
+        renderSkinned(shader, model, view, projection, rest, tint, unlit);
+        return;
+    }
+
     // Calculate MVP
     mat4 mvp = projection * view * model;
 
@@ -811,12 +826,28 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
     if (!in.vertex_colors.empty() && in.vertex_colors.size() != nv)
         return fail(BuildError::Value, "vertex_colors has " + std::to_string(in.vertex_colors.size()) +
                     " colours for " + std::to_string(nv) + " vertices");
+    if (!in.normals.empty() && in.smooth)
+        return fail(BuildError::Value, "give normals or smooth=True, not both (smooth computes normals)");
+    if (!in.normals.empty() && in.normals.size() != nv)
+        return fail(BuildError::Value, "normals has " + std::to_string(in.normals.size()) +
+                    " entries for " + std::to_string(nv) + " vertices (one per vertex)");
     if (!in.uvs.empty() && in.uvs.size() != nf)
         return fail(BuildError::Value, "uvs has " + std::to_string(in.uvs.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
     if (!in.unlit.empty() && in.unlit.size() != nf)
         return fail(BuildError::Value, "unlit has " + std::to_string(in.unlit.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
+
+    std::vector<vec3> givenNormals(in.normals.size());
+    for (size_t i = 0; i < in.normals.size(); ++i) {
+        const vec3& n = in.normals[i];
+        if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z))
+            return fail(BuildError::Value, "normals" + at(i) + " is not finite");
+        double l = std::sqrt(double(n.x) * n.x + double(n.y) * n.y + double(n.z) * n.z);
+        if (!(l > 1e-12))
+            return fail(BuildError::Value, "normals" + at(i) + " has zero length");
+        givenNormals[i] = vec3(float(n.x / l), float(n.y / l), float(n.z / l));
+    }
 
     // Validate every face; keep its (area-weighted) Newell normal.
     std::vector<dvec3> faceNormal(nf);
@@ -936,6 +967,8 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
             MeshVertex v;
             v.position = in.vertices[face[c]];
             v.normal = flat;
+            if (!givenNormals.empty())
+                v.normal = givenNormals[face[c]];
             if (in.smooth && dlen(vertexSum[face[c]]) > 1e-6 * vertexWeight[face[c]])
                 v.normal = unit(vertexSum[face[c]]);
             if (!in.face_colors.empty())
@@ -1294,20 +1327,6 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     skeleton_.bones.resize(skin->joints_count);
     default_bone_transforms_.resize(skin->joints_count);
 
-    // Load inverse bind matrices
-    if (skin->inverse_bind_matrices) {
-        cgltf_accessor* ibm = skin->inverse_bind_matrices;
-        for (size_t i = 0; i < skin->joints_count && i < ibm->count; i++) {
-            float mat_data[16];
-            cgltf_accessor_read_float(ibm, i, mat_data, 16);
-
-            // cgltf gives us column-major matrices (same as our mat4)
-            for (int j = 0; j < 16; j++) {
-                skeleton_.bones[i].inverse_bind_matrix.m[j] = mat_data[j];
-            }
-        }
-    }
-
     // Load bone hierarchy
     for (size_t i = 0; i < skin->joints_count; i++) {
         cgltf_node* joint = skin->joints[i];
@@ -1350,6 +1369,31 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
         }
 
         default_bone_transforms_[i] = bone.local_transform;
+    }
+
+    // Inverse bind matrices. A skin with no accessor for them (or a short one) would
+    // leave the rest at mat4()'s all-zeros, and global * zero collapses every skinned
+    // vertex to the origin. Default each joint to the inverse of its bind-pose global
+    // transform, so the bind pose reproduces the authored vertex positions; the
+    // accessor, where present, then overwrites with the authored values (#614).
+    {
+        std::vector<mat4> bind_global;
+        skeleton_.computeGlobalTransforms(default_bone_transforms_, bind_global);
+        for (size_t i = 0; i < skin->joints_count; i++) {
+            skeleton_.bones[i].inverse_bind_matrix = bind_global[i].inverse();
+        }
+    }
+    if (skin->inverse_bind_matrices) {
+        cgltf_accessor* ibm = skin->inverse_bind_matrices;
+        for (size_t i = 0; i < skin->joints_count && i < ibm->count; i++) {
+            float mat_data[16];
+            cgltf_accessor_read_float(ibm, i, mat_data, 16);
+
+            // cgltf gives us column-major matrices (same as our mat4)
+            for (int j = 0; j < 16; j++) {
+                skeleton_.bones[i].inverse_bind_matrix.m[j] = mat_data[j];
+            }
+        }
     }
 
     has_skeleton_ = true;
@@ -1821,18 +1865,16 @@ bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& w
     }
     for (Py_ssize_t i = 0; i < n; ++i) {
         PyObject* item = PyList_GET_ITEM(items.get(), i);
-        if (!PyFloat_Check(item) && !PyLong_Check(item)) {
+        // Non-numbers name their type, as before: to_float's TypeError does not.
+        if (!PyNumber_Check(item) && !PyIndex_Check(item)) {
             PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what.c_str(),
                          Py_TYPE(item)->tp_name);
             return false;
         }
-        double d = PyFloat_AsDouble(item);
-        if (d == -1.0 && PyErr_Occurred()) { prefix_error(what); return false; }
-        out[i] = static_cast<float>(d);
-        if (!std::isfinite(out[i])) {
-            PyErr_Format(PyExc_ValueError, "%s is not finite", what.c_str());
-            return false;
-        }
+        // Anything real-valued (float, int, numpy scalars: __float__ / __index__), through
+        // mcrf::to_float: nan/inf is ValueError, a finite value beyond float range is
+        // OverflowError ("out of range"), not "not finite".
+        if (!mcrf::to_float(item, out[i], what.c_str())) return false;
     }
     return true;
 }
@@ -1867,24 +1909,204 @@ bool parse_color_list(PyObject* obj, std::vector<vec4>& out, const char* name)
     }
     return true;
 }
+
+// Bulk input (#621): an object with the buffer protocol (array.array, memoryview, bytes, a numpy
+// array) read as a flat run of values, C-contiguous, either 1-D (length a multiple of 3) or 2-D
+// with 3 columns. The native layout ('f' / 'I', itemsize 4) is copied verbatim; any other
+// arithmetic format is converted by value, element by element: a float target accepts 'd' and the
+// integer formats, an integer target accepts the integer formats only. Converted values get the
+// list path's checks, naming the flat index: a non-finite double is ValueError, a double beyond
+// float range is OverflowError, an integer outside uint32 range is IndexError. Raw bytes (format
+// 'B': bytes, bytearray) are read as native-endian 4-byte values. A typed 'B' buffer converts by
+// value like the other integer formats (it is never reinterpreted as raw 4-byte values); 'e' and
+// a non-native byte order are TypeErrors. `out` receives the values.
+static_assert(sizeof(vec3) == 3 * sizeof(float), "vec3 is three packed floats");
+
+// Only bytes / bytearray (or a memoryview of one) are raw byte data: a typed 'B' buffer
+// (array('B'), numpy uint8) is data of another type and is never reinterpreted.
+static bool is_bytes_like(PyObject* obj)
+{
+    if (PyBytes_Check(obj) || PyByteArray_Check(obj)) return true;
+    if (!PyMemoryView_Check(obj)) return false;
+    PyObject* base = PyMemoryView_GET_BUFFER(obj)->obj;
+    return base && (PyBytes_Check(base) || PyByteArray_Check(base));
+}
+
+static bool read_signed_value(const char* p, Py_ssize_t size, long long& v)
+{
+    switch (size) {
+        case 1: { int8_t t; std::memcpy(&t, p, 1); v = t; return true; }
+        case 2: { int16_t t; std::memcpy(&t, p, 2); v = t; return true; }
+        case 4: { int32_t t; std::memcpy(&t, p, 4); v = t; return true; }
+        case 8: { int64_t t; std::memcpy(&t, p, 8); v = t; return true; }
+        default: return false;
+    }
+}
+
+static bool read_unsigned_value(const char* p, Py_ssize_t size, unsigned long long& v)
+{
+    switch (size) {
+        case 1: { uint8_t t; std::memcpy(&t, p, 1); v = t; return true; }
+        case 2: { uint16_t t; std::memcpy(&t, p, 2); v = t; return true; }
+        case 4: { uint32_t t; std::memcpy(&t, p, 4); v = t; return true; }
+        case 8: { uint64_t t; std::memcpy(&t, p, 8); v = t; return true; }
+        default: return false;
+    }
+}
+
+// Whether the buffer's single-character format converts by value into a target of `code`
+// ('f': 'd' and the integer formats; 'I': the integer formats). The native code itself is
+// owned by the verbatim path, and untyped 'B' (bytes / bytearray) is owned by the raw path;
+// a typed 'B' converts by value like the other 1-byte integer format.
+static bool convertible_format(char fmt, char code, Py_ssize_t itemsize)
+{
+    switch (fmt) {
+        case 'd': return code == 'f' && itemsize == 8;
+        case 'B': return itemsize == 1;
+        case 'b': case 'h': case 'i': case 'l': case 'q': case 'n':
+        case 'H': case 'L': case 'Q': case 'N':
+            return itemsize == 1 || itemsize == 2 || itemsize == 4 || itemsize == 8;
+        case 'I': return code == 'f';
+        default: return false;
+    }
+}
+
+static bool is_signed_format(char fmt)
+{
+    return fmt == 'b' || fmt == 'h' || fmt == 'i' || fmt == 'l' || fmt == 'q' || fmt == 'n';
+}
+
+template <typename T>
+bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out)
+{
+    const char* want = code == 'f' ? "float32 ('f')" : "uint32 ('I')";
+    Py_buffer view;
+    if (PyObject_GetBuffer(obj, &view, PyBUF_FORMAT | PyBUF_C_CONTIGUOUS) < 0) {
+        PyErr_Clear();
+        // Report the real cause: if the buffer can be had with strides, contiguity was the problem;
+        // otherwise the exception of the second attempt (released memoryview, MemoryError...) is it.
+        if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) < 0) {
+            prefix_error(what);
+            return false;
+        }
+        PyBuffer_Release(&view);
+        PyErr_Format(PyExc_ValueError, "%s buffer must be C-contiguous", what);
+        return false;
+    }
+    struct Release { Py_buffer* v; ~Release() { PyBuffer_Release(v); } } release{&view};
+    const bool bytes_like = is_bytes_like(obj);
+    const char* f = view.format ? view.format : "B";
+    // An explicit byte order is fine when it is the host's ('<' little-endian, '>' big-endian);
+    // the opposite order stays in the string and fails the format check below.
+    const char native_order = std::endian::native == std::endian::little ? '<' : '>';
+    if (*f == '@' || *f == '=' || *f == native_order) ++f;
+    const bool raw = bytes_like && f[0] == 'B' && f[1] == '\0';
+    const bool typed = f[0] == code && f[1] == '\0' && view.itemsize == 4;
+    const bool convert = !raw && !typed && f[1] == '\0' && convertible_format(f[0], code, view.itemsize);
+    if (!raw && !typed && !convert) {
+        PyErr_Format(PyExc_TypeError, "%s buffer has format '%s' (itemsize %zd); expected host-order %s "
+                     "(or bytes / bytearray of it)", what, view.format ? view.format : "B", view.itemsize, want);
+        return false;
+    }
+    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != 3 && !raw)) {
+        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with 3 columns (it has %d "
+                     "dimension(s)%s)", what, view.ndim,
+                     view.ndim == 2 ? " and a different column count" : "");
+        return false;
+    }
+    if (raw && view.ndim != 1) {
+        PyErr_Format(PyExc_ValueError, "%s raw byte buffer must be 1-D", what);
+        return false;
+    }
+    Py_ssize_t count = raw ? view.len / 4 : view.len / view.itemsize;
+    if (raw && view.len % 4 != 0) {
+        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of 12 "
+                     "(three 4-byte values per element)", what, view.len);
+        return false;
+    }
+    if (count % 3 != 0) {
+        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of 3",
+                     what, count);
+        return false;
+    }
+    out.resize(count);
+    if (!convert) {
+        if (count) std::memcpy(out.data(), view.buf, count * sizeof(T));
+        return true;
+    }
+    // Converted by value, element by element, with the list path's checks, naming the flat index.
+    const char* base = static_cast<const char*>(view.buf);
+    const bool to_float_target = code == 'f';
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        const char* p = base + i * view.itemsize;
+        std::string at = std::string(what) + "[" + std::to_string(i) + "]";
+        if (to_float_target) {
+            double d = 0;
+            if (f[0] == 'd') {
+                std::memcpy(&d, p, sizeof(d));
+            } else if (is_signed_format(f[0])) {
+                long long v = 0;
+                if (!read_signed_value(p, view.itemsize, v)) return false;
+                d = static_cast<double>(v);
+            } else {
+                unsigned long long v = 0;
+                if (!read_unsigned_value(p, view.itemsize, v)) return false;
+                d = static_cast<double>(v);
+            }
+            if (!std::isfinite(d)) {
+                PyErr_Format(PyExc_ValueError, "%s must be finite (got %s)", at.c_str(),
+                             std::isnan(d) ? "nan" : (d > 0 ? "inf" : "-inf"));
+                return false;
+            }
+            if (std::fabs(d) > static_cast<double>(FLT_MAX)) {
+                PyErr_Format(PyExc_OverflowError, "%s is out of range for a float", at.c_str());
+                return false;
+            }
+            out[i] = static_cast<float>(d);
+        } else if (is_signed_format(f[0])) {
+            long long v = 0;
+            if (!read_signed_value(p, view.itemsize, v)) return false;
+            if (v < 0 || v > static_cast<long long>(UINT32_MAX)) {
+                PyErr_Format(PyExc_IndexError, "%s = %lld is out of range for uint32", at.c_str(), v);
+                return false;
+            }
+            out[i] = static_cast<uint32_t>(v);
+        } else {
+            unsigned long long v = 0;
+            if (!read_unsigned_value(p, view.itemsize, v)) return false;
+            if (v > UINT32_MAX) {
+                PyErr_Format(PyExc_IndexError, "%s = %llu is out of range for uint32", at.c_str(), v);
+                return false;
+            }
+            out[i] = static_cast<uint32_t>(v);
+        }
+    }
+    return true;
+}
+
+bool buffer_wanted(PyObject* obj)
+{
+    return PyObject_CheckBuffer(obj) != 0;
+}
 }  // namespace
 
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
-                                   "smooth", "unlit", "texture", "name", NULL};
+                                   "normals", "smooth", "unlit", "texture", "name", NULL};
     PyObject* vertices_obj = nullptr;
     PyObject* faces_obj = nullptr;
     PyObject* face_colors_obj = Py_None;
     PyObject* vertex_colors_obj = Py_None;
     PyObject* uvs_obj = Py_None;
-    int smooth = 0;
+    PyObject* normals_obj = Py_None;
+    PyObject* smooth_obj = Py_None;
     PyObject* unlit_obj = Py_None;
     PyObject* texture_obj = Py_None;
     PyObject* name_obj = nullptr;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOpOOO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOO", const_cast<char**>(kwlist),
             &vertices_obj, &faces_obj, &face_colors_obj, &vertex_colors_obj, &uvs_obj,
-            &smooth, &unlit_obj, &texture_obj, &name_obj)) {
+            &normals_obj, &smooth_obj, &unlit_obj, &texture_obj, &name_obj)) {
         return NULL;
     }
     const char* name = "mesh";
@@ -1898,9 +2120,18 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     FaceMeshInput in;
-    in.smooth = smooth != 0;
+    if (smooth_obj != Py_None) {
+        int smooth = PyObject_IsTrue(smooth_obj);
+        if (smooth < 0) return NULL;
+        in.smooth = smooth != 0;
+    }
 
-    {
+    if (buffer_wanted(vertices_obj)) {
+        std::vector<float> flat;
+        if (!read_buffer3(vertices_obj, "vertices", 'f', flat)) return NULL;
+        in.vertices.resize(flat.size() / 3);
+        std::memcpy(in.vertices.data(), flat.data(), flat.size() * sizeof(float));
+    } else {
         mcrf::PyRef items(as_items(vertices_obj, "vertices", "a sequence of (x, y, z)"));
         if (!items) return NULL;
         Py_ssize_t n = PyList_GET_SIZE(items.get());
@@ -1910,7 +2141,13 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
                                "vertices[" + std::to_string(i) + "]")) return NULL;
         }
     }
-    {
+    if (buffer_wanted(faces_obj)) {
+        std::vector<uint32_t> flat;
+        if (!read_buffer3(faces_obj, "faces", 'I', flat)) return NULL;
+        in.faces.resize(flat.size() / 3);
+        for (size_t f = 0; f < in.faces.size(); ++f)
+            in.faces[f] = {flat[3 * f], flat[3 * f + 1], flat[3 * f + 2]};
+    } else {
         mcrf::PyRef items(as_items(faces_obj, "faces", "a sequence of index sequences"));
         if (!items) return NULL;
         Py_ssize_t n = PyList_GET_SIZE(items.get());
@@ -1925,22 +2162,56 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
             for (Py_ssize_t c = 0; c < nc; ++c) {
                 PyObject* item = PyList_GET_ITEM(corners.get(), c);
                 std::string cw = what + "[" + std::to_string(c) + "]";
-                if (!PyLong_Check(item)) {
+                // An int or anything with __index__ (numpy integers); a float is refused.
+                if (!PyIndex_Check(item)) {
                     PyErr_Format(PyExc_TypeError, "%s must be an int, not %s", cw.c_str(),
                                  Py_TYPE(item)->tp_name);
                     return NULL;
                 }
+                mcrf::PyRef index(PyNumber_Index(item));
+                if (!index) { prefix_error(cw); return NULL; }
                 int overflow = 0;
-                long long v = PyLong_AsLongLongAndOverflow(item, &overflow);
+                long long v = PyLong_AsLongLongAndOverflow(index.get(), &overflow);
                 if (overflow) {
                     PyErr_Format(PyExc_IndexError, "%s = %S is out of range for %zd vertices",
-                                 cw.c_str(), item, (Py_ssize_t)in.vertices.size());
+                                 cw.c_str(), index.get(), (Py_ssize_t)in.vertices.size());
                     return NULL;
                 }
                 if (v == -1 && PyErr_Occurred()) return NULL;
                 in.faces[f][c] = v;
             }
         }
+    }
+
+    if (normals_obj != Py_None && buffer_wanted(normals_obj)) {
+        std::vector<float> flat;
+        if (!read_buffer3(normals_obj, "normals", 'f', flat)) return NULL;
+        in.normals.resize(flat.size() / 3);
+        std::memcpy(in.normals.data(), flat.data(), flat.size() * sizeof(float));
+        if (in.normals.empty() && !in.vertices.empty()) {
+            PyErr_Format(PyExc_ValueError, "normals has 0 entries for %zd vertices (one per vertex)",
+                         (Py_ssize_t)in.vertices.size());
+            return NULL;
+        }
+    } else if (normals_obj != Py_None) {
+        mcrf::PyRef items(as_items(normals_obj, "normals", "a sequence of (x, y, z), one per vertex"));
+        if (!items) return NULL;
+        Py_ssize_t n = PyList_GET_SIZE(items.get());
+        in.normals.resize(n);
+        for (Py_ssize_t i = 0; i < n; ++i) {
+            if (!parse_numbers(PyList_GET_ITEM(items.get(), i), 3, &in.normals[i].x,
+                               "normals[" + std::to_string(i) + "]")) return NULL;
+        }
+        if (n == 0 && !in.vertices.empty()) {
+            PyErr_Format(PyExc_ValueError, "normals has 0 entries for %zd vertices (one per vertex)",
+                         (Py_ssize_t)in.vertices.size());
+            return NULL;
+        }
+    }
+
+    if (normals_obj != Py_None && in.smooth) {   // given at all, even empty
+        PyErr_SetString(PyExc_ValueError, "give normals or smooth=True, not both (smooth computes normals)");
+        return NULL;
     }
 
     if (face_colors_obj != Py_None) {
@@ -2211,25 +2482,32 @@ PyMethodDef Model3D::methods[] = {
      )},
     {"from_mesh", (PyCFunction)py_from_mesh, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
      MCRF_METHOD(Model3D, from_mesh,
-         MCRF_SIG("(vertices: Sequence[tuple[float, float, float]], faces: Sequence[Sequence[int]], *, "
+         MCRF_SIG("(vertices: Sequence[tuple[float, float, float]] | Buffer, faces: Sequence[Sequence[int]] | Buffer, *, "
                   "face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, "
                   "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
-                  "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, smooth: bool = False, "
+                  "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, "
+                  "normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, "
                   "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh')", "Model3D"),
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
                    "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
-                   "Counter-clockwise seen from outside is the front; back faces are culled (not drawn), "
-                   "so a face seen from behind is invisible: add it again reversed for a two-sided card. "
-                   "Every face gets its own vertices (vertex_count is the total number of face corners).")
+                   "Counter-clockwise seen from outside is the front; back faces are culled (not drawn).")
+         MCRF_LINK("docs/3D_SYSTEM_GUIDE.md", "Building models from data")
+         MCRF_NOTE("Bulk input: vertices, normals and faces may be C-contiguous buffers; float64 and "
+                   "integer formats are converted by value, with the same finite and range checks as the "
+                   "sequence path. face_colors, vertex_colors and uvs take sequences only.")
          MCRF_ARGS_START
-         MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers")
-         MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices")
+         MCRF_ARG("vertices", "(x, y, z) per vertex, finite numbers: anything with __float__ or __index__ (int, float, bool, numpy scalars)")
+         MCRF_ARG("faces", "per face, a sequence of 3+ indices into vertices: ints or anything with __index__ (numpy integers; a float is a TypeError)")
          MCRF_ARG("face_colors", "one colour for every face, or one per face. Not with vertex_colors. Default white")
          MCRF_ARG("vertex_colors", "one colour per vertex, interpolated across faces. Not with face_colors")
          MCRF_ARG("uvs", "per face, one (u, v) per corner, 0..1 across the whole texture with (0, 0) its "
                          "top-left pixel (v runs down like image rows), or None for a face drawn untextured. "
                          "Values outside 0..1 clamp to the edge texels")
+         MCRF_ARG("normals", "one (x, y, z) per vertex, finite and not zero (normalized for you), used for "
+                             "lighting instead of the computed normals; interpolated across a face. Length must "
+                             "equal vertices. Not with smooth=True (ValueError: smooth computes normals); "
+                             "smooth=False is fine. Does not change which side of a face is the front (winding)")
          MCRF_ARG("smooth", "False: flat shading, each face lit by its own normal. True: a vertex's normal is "
                             "the area-weighted average of the faces using it (a corner whose faces cancel, "
                             "back to back, keeps its face's normal)")
@@ -2240,8 +2518,8 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("name", "the model's name")
          MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
                       "faces become separate submeshes (mesh_count)")
-         MCRF_RAISES("TypeError", "a value of the wrong type; IndexError: an index out of range; ValueError: wrong "
-                     "lengths, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
+         MCRF_RAISES("TypeError", "a value of the wrong type or a buffer of the wrong format; IndexError: an index out of range; ValueError: wrong "
+                     "lengths (a buffer not a multiple of 3, normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
                      "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
                      "(including a corner collinear with the first, which leaves an empty fan triangle), both "
                      "colour arguments, or a texture without uvs. The message names the offending index")

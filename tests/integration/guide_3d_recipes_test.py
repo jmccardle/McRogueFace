@@ -2,7 +2,7 @@
 
 The snippet harness runs each snippet once and screenshots it; it never calls a callback
 and checks nothing the guide says about the result. This test does: it loads snippets
-520-530 with runpy, delivers real input (automation key and mouse events) to the callbacks
+520-531 with runpy, delivers real input (automation key and mouse events) to the callbacks
 they install, and checks the behaviour docs/3D_SYSTEM_GUIDE.md describes, with pixels where
 the claim is visual:
 
@@ -15,7 +15,8 @@ the claim is visual:
   one by its anim_time (524);
 - section 7: the voxel room's navigation and greedy meshing (525); the vehicle turns about its
   middle and drives with the keyboard (526);
-- section 8: grid walking, free positioning, click-to-walk (527);
+- section 8: grid walking, free positioning, click-to-walk (527); a model-less entity draws
+  nothing but its children do, and move_speed 0 is instant (531's "Moving parts");
 - section 10: the flat-lighting recipe draws colours as they are (529);
 - section 11: render_resolution scales the image up unfiltered (530).
 """
@@ -320,6 +321,77 @@ automation.click(hit2)
 expected2 = evp.find_path(mid, target2)
 mcrfpy.step(0.2 * (len(expected2) + 2))
 check(hero.pos == target2 and not hero.is_moving, f"click again: the hero goes to {target2} instead, got {hero.pos}")
+
+# --- section 8, "Moving parts": group nodes and move_speed ----------------------------------
+print("section 8: moving parts")
+s531 = snippet("531_3d_moving_parts")             # its own asserts are the guide's claims
+check(s531["car"].model is None and len(s531["car"].children) == 7, "531: the car is a model-less root with parts")
+
+
+def parts_viewport(name):
+    vp = flat_viewport(name, (4.5, 0.5, -6.0), (4.5, 0.5, 4.5))
+    vp.set_grid_size(8, 8)
+    return vp
+
+
+def cube_entity():
+    e = mcrfpy.Entity3D()
+    e.model = mcrfpy.Model3D.cube(1.0)
+    return e
+
+
+vp = parts_viewport("parts_none")
+node = mcrfpy.Entity3D(pos=(4, 4))
+vp.entities.append(node)
+check(not Shot().differing(VP_BOX, (0, 0, 0)), "a model-less entity draws nothing")
+node.model = mcrfpy.Model3D.cube(1.0)
+check(len(Shot().differing(VP_BOX, (0, 0, 0))) > 20, "with Model3D.cube() the same entity draws a cube")
+node.model = None
+kid = cube_entity()
+node.children.append(kid)
+check(len(Shot().differing(VP_BOX, (0, 0, 0))) > 20, "the model-less parent's child still draws")
+# Culling: the parent is far off screen (a model-less one has a point for bounds); its child,
+# placed back into view by its offset, is still drawn.
+node.world_x = 500.0
+kid.world_x = -495.5
+node.world_y = 0.5
+check(abs(kid.to_world()[0] - 4.5) < 1e-4, "the child's world position is back in view")
+check(len(Shot().differing(VP_BOX, (0, 0, 0))) > 20, "a child is culled by its own bounds, not its model-less parent's")
+kid.world_x = -400.0
+check(not Shot().differing(VP_BOX, (0, 0, 0)), "a child that is itself out of view is not drawn")
+
+pitched = cube_entity()
+node.children.append(pitched)
+pitched.animate("pitch", 30.0, 0.1)
+for _ in range(10):
+    mcrfpy.step(0.02)
+check(abs(pitched.pitch - 30.0) < 1e-3, "animate() drives a child's local pitch")
+
+ent3, ent2 = mcrfpy.Entity3D(), mcrfpy.Entity()
+for what, e in (("Entity3D", ent3), ("Entity", ent2)):
+    e.move_speed = 0
+    check(e.move_speed == 0.0, f"{what}.move_speed accepts 0")
+    for bad in (-0.1, float("nan"), float("inf")):
+        try:
+            e.move_speed = bad
+        except ValueError:
+            continue
+        check(False, f"{what}.move_speed = {bad} raises ValueError")
+    check(e.move_speed == 0.0, f"{what}: a refused move_speed leaves the old one")
+    try:
+        e.move_speed = -1
+    except ValueError as err:
+        check("move_speed must be >= 0" in str(err), f"{what}: the message names the rule: {err}")
+vp = parts_viewport("parts_speed")
+walker = mcrfpy.Entity3D(pos=(0, 0))
+walker.model = mcrfpy.Model3D.cube(1.0)
+vp.entities.append(walker)
+walker.move_speed = 0
+walker.follow_path([(1, 0), (2, 0), (3, 0)])
+check(walker.is_moving, "move_speed 0: the walk is queued until an update")
+mcrfpy.step(0.001)
+check(walker.pos == (3, 0) and not walker.is_moving and abs(walker.world_x - 3.5) < 1e-4,
+      f"move_speed 0: one update completes the walk, got {walker.pos}")
 
 # --- section 10: lighting --------------------------------------------------------------------
 print("section 10: lighting")
