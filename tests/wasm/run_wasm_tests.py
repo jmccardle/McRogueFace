@@ -175,6 +175,23 @@ def t_reset_environment(page):
     return _expect(rc == 0 and ok == "14", f"resetGame() -> {rc!r}; post-reset '7+7' -> {ok!r}")
 
 
+def t_reset_environment_failure(page):
+    # #715: a game.py that raises must make the reset return non-zero, not 0. Swap the
+    # file on the virtual filesystem, reset, restore it, and reset again (must be 0).
+    path = "/scripts/game.py"
+    orig = page.evaluate("(p) => Module.FS.readFile(p, {encoding: 'utf8'})", path)
+    try:
+        page.evaluate("(p) => Module.FS.writeFile(p, 'raise RuntimeError(\"715 boom\")\\n')", path)
+        bad = ccall(page, "reset_python_environment", "number")
+        state = ccall(page, "get_python_state", "string")
+    finally:
+        page.evaluate("([p, s]) => Module.FS.writeFile(p, s)", [path, orig])
+    good = ccall(page, "reset_python_environment", "number")
+    alive = rp(page, "7 + 7").strip()
+    return _expect(bad == 1 and state == "OK" and good == 0 and alive == "14",
+                   f"raising game.py -> {bad!r} (want 1), state {state!r}; restored -> {good!r}; '7+7' -> {alive!r}")
+
+
 def t_utf8_text(page):
     # #477: text is UTF-8 on every backend. The SDL2 glyph loops used to walk bytes,
     # so each non-ASCII character drew (and measured) as 2-4 garbage glyphs. The
@@ -551,6 +568,7 @@ TESTS = [
     ("python_state_ok", t_python_state_ok),
     ("globals_count", t_globals_count),
     ("reset_environment", t_reset_environment),
+    ("reset_environment_failure", t_reset_environment_failure),
     ("utf8_text", t_utf8_text),
     ("text_baseline", t_text_baseline),
     ("arc_pixels", t_arc_pixels),
