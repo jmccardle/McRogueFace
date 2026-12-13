@@ -11,7 +11,11 @@ What a package does **not** contain is not listed here: on Linux, the system lib
 engine uses from the host (glibc, libstdc++, OpenAL, libvorbis, libogg, FreeType, X11, OpenGL,
 zlib, and those the Python extension modules load: OpenSSL, libffi, SQLite, bzip2, xz, zstd,
 ncurses, readline, gdbm, libuuid); on Windows, the operating system's own DLLs. Their notices
-come with the system.
+come with the system. The Linux host libraries are provided by the host's distribution: their
+versions are whatever it installs, McRogueFace does not pin them, and the distribution keeps
+them patched. libFLAC is the one host library a Linux package bundles (see `flac`); Expat and
+libmpdec are not host libraries on any platform, CPython's own copies are compiled in (see
+`expat`, `mpdecimal`).
 
 ## Summary
 
@@ -23,8 +27,12 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `cpython-windows` | python.org's Windows build of CPython (`python315.dll`, `python3.dll`, `*.pyd`) | 3.15.3 | PSF-2.0; see `PYTHON-LICENSE.txt` | Windows |
 | `msvc-runtime` | Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`) | as python.org ships it | Microsoft Distributable Code; see `PYTHON-LICENSE.txt` | Windows |
 | `openssl` | OpenSSL (`libssl-3.dll`, `libcrypto-3.dll`) | 3.5.10 | Apache-2.0; see `PYTHON-LICENSE.txt` | Windows |
-| `libffi` | libffi (`libffi-8.dll`) | as python.org ships it | MIT; see `PYTHON-LICENSE.txt` | Windows |
-| `sqlite` | SQLite | Windows: as python.org ships it; web: 3.39.0 | public domain | Windows, web |
+| `libffi` | libffi (`libffi-8.dll` on Windows) | Windows: 3.4.4; web: 3.4.6 | MIT | Windows, web |
+| `sqlite` | SQLite | Windows: 3.53.4; web: 3.39.0 | public domain | Windows, web |
+| `expat` | Expat XML parser (CPython's bundled copy, compiled into `pyexpat`) | 2.11.0 | MIT | all |
+| `mpdecimal` | mpdecimal's libmpdec (compiled into CPython's `_decimal`) | Linux: 2.5.1 (CPython's bundled copy); Windows: 4.0.0; web: 4.0.1 | BSD-2-Clause | all |
+| `xz` | XZ Utils' liblzma (compiled into python.org's `_lzma.pyd`) | 5.8.1 | 0BSD | Windows |
+| `zstd` | Zstandard (compiled into python.org's `_zstd.pyd`) | 1.6.0 | BSD-3-Clause; see `PYTHON-LICENSE.txt` | Windows |
 | `sfml` | SFML, fork `jmccardle/SFML` branch `mcrogueface/2.6.x` | 2.6.2 plus fork commits | zlib/libpng | Linux, Windows |
 | `dr-mp3` | dr_mp3 (compiled into SFML's audio module) | 0.7.3 | public domain or MIT-0 | Linux, Windows |
 | `flac` | libFLAC | Linux: the build host's (1.5.0 on Debian 13); Windows: 1.3.1 | BSD-3-Clause | Linux, Windows |
@@ -35,7 +43,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
 | `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
 | `stb` | stb_image, stb_image_write, stb_truetype (in SFML, libtcod, Dear ImGui and the web renderer) | stb_image 2.28, stb_truetype 1.20 | MIT or public domain | all |
-| `zlib` | zlib (`libz.dll` on Windows) | Windows: 1.3.1.2 (libtcod's pinned copy); web: 1.3.1 | zlib | Windows, web |
+| `zlib` | zlib (`libz.dll` on Windows) and zlib-ng (in python.org's `python315.dll`) | Windows: zlib 1.3.1.2 (libtcod's pinned copy) and zlib-ng 2.2.5; web: 1.3.1 | zlib | Windows, web |
 | `imgui` | Dear ImGui | 1.89.9 | MIT | Linux, Windows |
 | `imgui-sfml` | ImGui-SFML, fork `jmccardle/imgui-sfml` branch `mcrogueface/2.6.x` | 2.6 | MIT | Linux, Windows |
 | `nlohmann-json` | JSON for Modern C++ | 3.12.0 | MIT | all |
@@ -47,7 +55,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `gcc-runtime` | libstdc++ and libgcc, linked statically into the MinGW-built binaries | GCC 14 | GPL-3.0 with the GCC Runtime Library Exception | Windows |
 | `sdl2` | SDL2 (Emscripten port) | 2.32.8 | zlib | web |
 | `sdl2-mixer` | SDL2_mixer (Emscripten port, WAV and Ogg Vorbis) | 2.8.0 | zlib | web |
-| `bzip2` | bzip2 (Emscripten port) | 1.0.6 | bzip2 license (BSD-style) | web |
+| `bzip2` | bzip2 (Emscripten port; on Windows in python.org's `_bz2.pyd`) | Windows: 1.0.8; web: 1.0.6 | bzip2 license (BSD-style) | Windows, web |
 | `emscripten` | Emscripten runtime: its JavaScript, musl libc, libc++, libc++abi, compiler-rt | Emscripten 5.0.0 | MIT / NCSA; musl MIT; LLVM parts Apache-2.0 WITH LLVM-exception | web |
 | `mcrogueface-mono` | McRogueFace Mono typeface (a modified JuliaMono) | from JuliaMono 0.63.2 | SIL OFL 1.1 | all |
 | `kenney-tiny-dungeon` | Kenney's Tiny Dungeon tileset (`assets/kenney_tinydungeon.png`) | n/a | CC0-1.0 | all |
@@ -1452,15 +1460,128 @@ License 2.0; the full text is in `PYTHON-LICENSE.txt`.
 <a id="libffi"></a>
 ### libffi
 
-`libffi-8.dll` (https://github.com/libffi/libffi) comes with python.org's Windows build, for
-`ctypes`. It is MIT-licensed; its notice is in `PYTHON-LICENSE.txt`.
+libffi (https://github.com/libffi/libffi) backs Python's `ctypes`. On Windows `libffi-8.dll`
+(libffi 3.4.4, the version python.org's build of CPython 3.15.3 fetches in
+`PCbuild/get_externals.bat`) comes with python.org's build; its notice is also in
+`PYTHON-LICENSE.txt`. The web build links libffi 3.4.6, built by CPython's
+`Platforms/emscripten` tooling. Linux uses the host's libffi.
+
+    libffi - Copyright (c) 1996-2024  Anthony Green, Red Hat, Inc and others.
+    See source files for details.
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    ``Software''), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 <a id="sqlite"></a>
 ### SQLite
 
-SQLite (https://sqlite.org) is in the public domain. On Windows `sqlite3.dll` comes with
-python.org's build, for the `sqlite3` module; the web build links Emscripten's SQLite port
-(3.39.0).
+SQLite (https://sqlite.org) is in the public domain. On Windows `sqlite3.dll` (SQLite 3.53.4)
+comes with python.org's build, for the `sqlite3` module; the web build links Emscripten's
+SQLite port (3.39.0). Linux uses the host's SQLite.
+
+<a id="expat"></a>
+### Expat
+
+Expat (https://libexpat.github.io) 2.11.0, the copy CPython 3.15.3 bundles in
+`Modules/expat`, is compiled into the `pyexpat` extension module on every platform (python.org's
+`pyexpat.pyd` on Windows is built from the same copy). CPython's own notice list above names
+it but does not reproduce its text; it is Expat's `COPYING`:
+
+    Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+    Copyright (c) 2001-2025 Expat maintainers
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+<a id="mpdecimal"></a>
+### mpdecimal
+
+libmpdec, from mpdecimal (https://www.bytereef.org/mpdecimal/), is compiled into the `_decimal`
+extension module. Linux: libmpdec 2.5.1, the copy CPython bundles in `Modules/_decimal/libmpdec`
+(its notice is in CPython's list above). Windows: mpdecimal 4.0.0, in python.org's
+`_decimal.pyd`. Web: mpdecimal 4.0.1, built by CPython's `Platforms/emscripten` tooling. The
+4.0 releases' notice:
+
+    Copyright (c) 2008-2025 Stefan Krah. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+    OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+    OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+    SUCH DAMAGE.
+
+<a id="xz"></a>
+### XZ Utils (liblzma)
+
+liblzma from XZ Utils 5.8.1 (https://tukaani.org/xz/) is compiled into python.org's
+`_lzma.pyd`, for the `lzma` module. liblzma is under the BSD Zero Clause License:
+
+    Permission to use, copy, modify, and/or distribute this
+    software for any purpose with or without fee is hereby granted.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+    WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL
+    THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR
+    CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+    LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+    NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+    CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+<a id="zstd"></a>
+### Zstandard
+
+Zstandard 1.6.0 (https://facebook.github.io/zstd/) is compiled into python.org's `_zstd.pyd`,
+for the `compression.zstd` module. It is under the BSD license whose text is in
+`PYTHON-LICENSE.txt` ("BSD License For Zstandard software").
 
 <a id="sfml"></a>
 ### SFML
@@ -2553,8 +2674,10 @@ offered under the choice of licenses below; McRogueFace takes them as public dom
 ### zlib
 
 https://zlib.net. Windows: `libz.dll`, built from libtcod's pinned copy (zlib 1.3.1.2) for
-libtcod. Web: the Emscripten port, zlib 1.3.1, for Python's `zlib` module. FreeType's gzip
-module is under the same license.
+libtcod, and zlib-ng 2.2.5 (https://github.com/zlib-ng/zlib-ng), compiled into python.org's
+`python315.dll` for Python's `zlib` module; zlib-ng's notice is zlib's, with the copyright line
+"(C) 1995-2024 Jean-loup Gailly and Mark Adler". Web: the Emscripten port, zlib 1.3.1, for
+Python's `zlib` module. FreeType's gzip module is under the same license.
 
     Copyright notice:
 
@@ -3224,8 +3347,8 @@ Vorbis support, linked into the web build.
 ### bzip2
 
 bzip2 1.0.6 (https://sourceware.org/bzip2/), Emscripten's port, linked into the web build for
-Python's `bz2` module. (On Windows, python.org's `_bz2.pyd` contains bzip2; its notice is in
-`PYTHON-LICENSE.txt`.)
+Python's `bz2` module. (On Windows, python.org's `_bz2.pyd` contains bzip2 1.0.8; its notice is
+in `PYTHON-LICENSE.txt`.)
 
     --------------------------------------------------------------------------
 
