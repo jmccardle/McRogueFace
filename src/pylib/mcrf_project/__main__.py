@@ -10,8 +10,9 @@ from .project import Project
 from .runtime import Runtime, archive, check_engine_assets, copy_content, copy_release_docs, fresh_dir, web_archive
 
 
-ENGINE_HELP = ("engine directory to use. Default: $MCROGUEFACE, then engine in mcrf.toml, "
-               "then the newest ~/.local/share/mcrogueface/<version>/, then this engine")
+ENGINE_HELP = ("engine directory to use. Default: $MCROGUEFACE, then engine or engine-version "
+               "in mcrf.toml, then this engine; for another platform, the newest "
+               "~/.local/share/mcrogueface/<version>/ of that platform")
 
 
 def log(message):
