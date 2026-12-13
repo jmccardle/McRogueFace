@@ -19,7 +19,10 @@ registry=${IMAGE_REGISTRY:-forge.goblincorps.com}
 repo=${IMAGE_REPO:-ffwf-iac/mcrogueface-web}
 crane=${CRANE:-crane}
 # Pinned by digest, as the platform specifies: a moved tag cannot change what we ship.
-base='docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6'
+# -alpine-slim, not -alpine: the site is static files, so nginx's xslt/curl/c-ares/libxml2
+# packages (the full variant's CVE surface) have no business in it. Re-pin when the scanner
+# flags the base: `podman pull` the tag, read the index digest from RepoDigests.
+base='docker.io/nginxinc/nginx-unprivileged:1.30-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6'
 
 login() {
     : "${REGISTRY_USER:?}" "${REGISTRY_TOKEN:?}"
