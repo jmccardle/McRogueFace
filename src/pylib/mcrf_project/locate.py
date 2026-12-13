@@ -5,11 +5,16 @@ first of these that names one:
 
   1. ``--engine DIR``                          (an explicit choice; a bad one is an error)
   2. the ``MCROGUEFACE`` environment variable  (a directory, or the mcrogueface binary)
-  3. ``engine`` in the project's mcrf.toml     (a directory; ``engine-version`` below)
-  4. a per-user install: ``$XDG_DATA_HOME/mcrogueface/<version>/`` (default
-     ``~/.local/share/mcrogueface/<version>/``): the newest version, or the one
-     ``engine-version`` in mcrf.toml names
-  5. the engine running ``mcrf_project``
+  3. ``engine`` in the project's mcrf.toml     (a directory)
+  4. ``engine-version`` in the project's mcrf.toml: the running engine if it is that
+     version, else that per-user install (none is an error)
+  5. the engine running ``mcrf_project`` (#718). For another platform's package
+     (``dist --platform windows`` on Linux), the ``build-windows/`` beside it in its
+     source tree, if there is one
+  6. a per-user install: ``$XDG_DATA_HOME/mcrogueface/<version>/`` (default
+     ``~/.local/share/mcrogueface/<version>/``), the newest version. Reached only when the
+     running engine is not the platform asked for: an installed engine never beats the
+     one you ran, since `make run` and ``mcrogueface -m mcrf_project`` name that one.
 
 A source that is set but wrong (no such directory, not an engine) is an error: it never
 falls through to the next. A source that is a *different platform's* engine than the one
@@ -112,26 +117,38 @@ def locate(project, platform=None, flag=None, running=None, environ=None):
     root = user_engine_root(environ)
     pinned = config.get("engine-version")
     if pinned is not None:
+        if running.platform == platform and running.is_running and _running_version() == pinned:
+            return Located(running, "running engine", "it is engine-version %s" % pinned)
         wanted = [(n, p) for n, p in installed_versions(root) if n == pinned]
         if not wanted:
-            raise ProjectError("%s wants engine %s, but there is no %s"
-                               % (project.config_path.name, pinned, root / pinned))
-        candidates = wanted
+            raise ProjectError("%s wants engine %s, but the running engine is %s and there is no %s"
+                               % (project.config_path.name, pinned,
+                                  _running_version() if running.is_running else running.dir,
+                                  root / pinned))
+        for name, path in wanted:
+            found = offer(path, "user install", "%s, engine-version %s" % (path, pinned))
+            if found:
+                return found
     else:
-        candidates = list(reversed(installed_versions(root)))  # newest first
-    for name, path in candidates:
-        found = offer(path, "user install", "%s, %s" % (
-            path, "engine-version %s" % pinned if pinned else "the newest installed"))
-        if found:
-            return found
+        if running.platform == platform:
+            return Located(running, "running engine", "no --engine, $%s, or engine or engine-version in %s"
+                           % (ENV_VAR, project.config_path.name))
+        sibling = (running.source_root / "build-windows"
+                   if running.source_root and platform == "windows" else None)
+        if sibling is not None and (sibling / "mcrogueface.exe").is_file():
+            return Located(Runtime(sibling), "source tree", "%s beside the running engine" % sibling)
+        for name, path in reversed(installed_versions(root)):  # newest first
+            found = offer(path, "user install", "%s, the newest installed %s engine"
+                          % (path, platform))
+            if found:
+                return found
 
-    if running.platform == platform:
-        return Located(running, "running engine",
-                       "nothing set %s, no engine under %s" % (ENV_VAR, root))
-    sibling = running.source_root / "build-windows" if running.source_root and platform == "windows" else None
-    if sibling is not None and (sibling / "mcrogueface.exe").is_file():
-        return Located(Runtime(sibling), "source tree", "%s beside the running engine" % sibling)
     raise ProjectError("no %s engine found. Tried: %s. Pass --engine DIR (a %s build or an "
                        "extracted release package), set %s, or install one under %s"
                        % (platform, "; ".join(rejected) or "nothing set; the running engine is %s"
                           % running.platform, platform, ENV_VAR, root))
+
+
+def _running_version():
+    import mcrfpy
+    return mcrfpy.__version__

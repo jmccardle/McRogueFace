@@ -1,8 +1,9 @@
 """#500: `mcrf_project run/info/dist` locate an installed engine.
 
-Order: --engine, $MCROGUEFACE, `engine` in mcrf.toml, the newest per-user install
-(~/.local/share/mcrogueface/<version>/, honouring XDG_DATA_HOME), then the running
-engine. A source that is set but wrong is an error, never a fall-through. `info` says
+Order: --engine, $MCROGUEFACE, `engine` in mcrf.toml, `engine-version` in mcrf.toml
+(a per-user install under ~/.local/share/mcrogueface/<version>/, honouring XDG_DATA_HOME),
+then the running engine (#718; the newest install only for another platform's package,
+tests/regression/issue_718_running_engine_first_test.py). A source that is set but wrong is an error, never a fall-through. `info` says
 which one it chose. Fake engines (a shell script and an empty libpython) tell them apart.
 """
 import os
@@ -92,19 +93,20 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = tool("info", cwd=game, **xdg)
     check(rc == 1 and "unknown key" in out and "engin" in out, "a misspelled mcrf.toml key is an error")
 
-    # 4. per-user install: newest wins numerically, a release beats its -dev, engine-version pins
+    # 4. per-user installs: they don't beat the running engine (#718); engine-version pins one
     (game / "mcrf.toml").write_text("")
     root = data / "mcrogueface"
     for v in ("0.3.9", "0.3.10", "0.3.10-dev", "0.2.0"):
         fake_engine(root / v)
     (root / "not-a-version").mkdir()
-    rc, out = tool("run", cwd=game, **xdg)
-    check("FAKE-ENGINE %s" % (root / "0.3.10") in out, "the newest installed version is used (0.3.10 > 0.3.9)\n" + out)
     rc, out = tool("info", cwd=game, **xdg)
-    check("user install" in out and str(root / "0.3.10") in out, "info says it is a user install")
+    check("running engine" in out and "FAKE-ENGINE" not in out,
+          "installed engines don't beat the running engine (#718)\n" + out)
     (game / "mcrf.toml").write_text('engine-version = "0.3.9"\n')
     rc, out = tool("run", cwd=game, **xdg)
     check("FAKE-ENGINE %s" % (root / "0.3.9") in out, "engine-version picks that install")
+    rc, out = tool("info", cwd=game, **xdg)
+    check("user install" in out and str(root / "0.3.9") in out, "info says it is a user install")
     (game / "mcrf.toml").write_text('engine-version = "9.9.9"\n')
     rc, out = tool("run", cwd=game, **xdg)
     check(rc == 1 and "9.9.9" in out and "GAME RAN" not in out, "engine-version with no such install is an error")

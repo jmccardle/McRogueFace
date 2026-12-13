@@ -61,16 +61,18 @@ CONFIG_NAME = "mcrf.toml"
 # can't silently do nothing.
 CONFIG_KEYS = {
     "engine": str,             # directory of the engine to use (#500); prefer $MCROGUEFACE
-    "engine-version": str,     # which per-user install to use, e.g. "0.3.3" (#500)
+    "engine-version": str,     # which engine version to use, e.g. "0.3.3" (#500, #718)
     "requirements": list,      # pip requirement strings, installed by `deps` (#499)
     "requirements-file": str,  # a pip requirements file, relative to the project (#499)
 }
 CONFIG_TEMPLATE = """# McRogueFace project settings. Every key is optional.
 #
 # Which engine runs and packages this project. Without these, mcrf_project uses
-# $MCROGUEFACE, then the newest engine under ~/.local/share/mcrogueface/<version>/, then
-# the engine running it (`info` says which). Prefer the environment variable to `engine`:
-# a path here is a path on one machine.
+# $MCROGUEFACE, else the engine running it (`make run` runs the one in .mcrf.mk); for
+# another platform's package, the newest engine of that platform under
+# ~/.local/share/mcrogueface/<version>/ (`info` says which). engine-version picks the
+# running engine if it is that version, else that install. Prefer the environment
+# variable to `engine`: a path here is a path on one machine.
 # engine-version = "0.3.3"
 # engine = "/path/to/engine"
 #
