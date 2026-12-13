@@ -61,5 +61,13 @@ with tempfile.TemporaryDirectory() as d:
         fail("--check-modules did not name %s / %s: %s" % (victim, rows[0][1], res.stderr))
     if "tools/build_python.sh --clean" not in res.stderr:
         fail("--check-modules does not say how to rebuild CPython: %s" % res.stderr)
+# #713: with MCRF_SYSROOT the build must point configure at the sysroot for every module in
+# the list, not just zstd/uuid: pkg-config (hermetic LIBDIR + SYSROOT_DIR) and CPPFLAGS/LDFLAGS.
+block = src[src.index('if [ -n "${MCRF_SYSROOT:-}" ]'):src.index('if [ ! -f Makefile ]')]
+for var in ("PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR", "CPPFLAGS", "LDFLAGS"):
+    if not re.search(r"^\s*export %s=" % var, block, re.M):
+        fail("build_python.sh's MCRF_SYSROOT block does not export %s" % var)
+if "MCRF_SYSROOT" not in res.stderr or "--clean" not in res.stderr:
+    fail("--check-modules message lacks the no-root recipe / --clean: %s" % res.stderr)
 print("PASS")
 sys.exit(0)

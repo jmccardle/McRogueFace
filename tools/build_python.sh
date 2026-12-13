@@ -90,8 +90,9 @@ check_required_modules() {
             echo "  sudo apt install $missing_pkgs"
             echo "then rebuild CPython from scratch:"
             echo "  tools/build_python.sh --clean$VARIANT_FLAG"
-            echo "The no-root path (tools/fetch_dev_headers.sh + MCRF_SYSROOT) currently supports"
-            echo "only some of these modules; see the open issue about it in the tracker."
+            echo "No root: tools/fetch_dev_headers.sh, export MCRF_SYSROOT=<its dir>, then the same --clean."
+            echo "(configure only runs when there is no Makefile, so without --clean a rebuild"
+            echo "after installing the packages reports the same modules.)"
             if [ -n "$make_log" ]; then echo "CPython's own report is in $make_log"; fi
         } >&2
         exit 1
@@ -151,6 +152,16 @@ if [ -n "${MCRF_SYSROOT:-}" ]; then
     export LIBZSTD_LIBS="-L$SYSLIB -lzstd"
     export LIBUUID_CFLAGS="-I$MCRF_SYSROOT/usr/include/uuid"
     export LIBUUID_LIBS="-L$SYSLIB -luuid"
+    # Every other optional module (#713). Most are found through pkg-config (openssl, ffi,
+    # lzma, bz2, zlib, readline, ncurses/panel): LIBDIR, not PATH, so a stale system .pc
+    # can't win over the sysroot's, and SYSROOT_DIR turns the .pc files' prefix=/usr into
+    # the sysroot. gdbm and sqlite3 ship no usable .pc: configure probes them with plain
+    # header/library checks, which read CPPFLAGS/LDFLAGS. Debian puts openssl/ffi headers
+    # in the multiarch include dir.
+    export PKG_CONFIG_LIBDIR="$SYSLIB/pkgconfig:$MCRF_SYSROOT/usr/share/pkgconfig"
+    export PKG_CONFIG_SYSROOT_DIR="$MCRF_SYSROOT"
+    export CPPFLAGS="-I$MCRF_SYSROOT/usr/include -I$MCRF_SYSROOT/usr/include/$MULTIARCH ${CPPFLAGS:-}"
+    export LDFLAGS="-L$SYSLIB ${LDFLAGS:-}"
 fi
 
 if [ ! -f Makefile ]; then
