@@ -148,9 +148,9 @@ those outputs.
 `make python-windows` (the CPython step of `deps-windows`) needs the `modules/cpython` submodule (it reads the pinned
 version from `Include/patchlevel.h`), so the DLL and headers always match.
 
-FreeType for Windows comes from `modules/freetype`, pinned to the release the Linux build host
-ships (Debian 13: 2.13.3; `FREETYPE_VERSION` in `tools/build_deps_windows.sh` must match the
-submodule). It is linked statically into `sfml-graphics-2.dll` and the engine, replacing the
+FreeType for Windows comes from `modules/freetype`, pinned to a current release (2.14.3; the
+Linux build host, Debian 13, ships 2.13.3; `FREETYPE_VERSION` in `tools/build_deps_windows.sh`
+must match the submodule). It is linked statically into `sfml-graphics-2.dll` and the engine, replacing the
 FreeType 2.5.5 in SFML's `extlibs/`, so text rasterises to the same pixels as on Linux
 (#566, gated by `tests/regression/issue_566_windows_freetype_test.py` under Wine). The Linux
 build still uses the host's FreeType at run time; a host with a different release can hint

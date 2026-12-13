@@ -30,7 +30,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `flac` | libFLAC | Linux: the build host's (1.5.0 on Debian 13); Windows: 1.3.1 | BSD-3-Clause | Linux, Windows |
 | `ogg-vorbis` | libogg and libvorbis | Windows: 1.3.2 / 1.3.4; web: 1.3.5 / 1.3.7 | BSD-3-Clause | Windows, web |
 | `openal-soft` | OpenAL Soft (`openal32.dll`) | 1.18.1 | LGPL-2.0-or-later | Windows |
-| `freetype` | FreeType | 2.13.3 | FreeType License (FTL) | Windows, web |
+| `freetype` | FreeType | Windows: 2.14.3; web: 2.13.3 (Emscripten 5.0.0's port) | FreeType License (FTL) | Windows, web |
 | `libtcod` | libtcod, fork `jmccardle/libtcod-headless` | 2.2.2 plus fork commits | BSD-3-Clause | all |
 | `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
 | `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
@@ -112,7 +112,7 @@ assets are the game's business.
   is copied from the build host (#525).
 * **Windows** (`McRogueFace-<version>-Windows.zip`): built with MinGW-w64 (GCC 14), except
   python.org's CPython build, which is built with Microsoft Visual C++. `mcrogueface.exe` has
-  the same code compiled in as on Linux plus FreeType 2.13.3 (built from `modules/freetype`),
+  the same code compiled in as on Linux plus FreeType 2.14.3 (built from `modules/freetype`),
   libstdc++, libgcc and the MinGW-w64 C runtime startup code. `sfml-graphics-2.dll` contains
   FreeType and stb_image; `sfml-audio-2.dll` contains dr_mp3 and libFLAC 1.3.1, libvorbis
   1.3.4 and libogg 1.3.2 (the prebuilt static libraries in SFML's `extlibs/`); `libtcod.dll`
@@ -2076,11 +2076,13 @@ Emscripten ports, used by SDL2_mixer. Both are under the same license; libvorbis
 <a id="freetype"></a>
 ### FreeType
 
-* Version 2.13.3 (https://freetype.org). Windows: built from the `modules/freetype` submodule
-  and linked statically into `mcrogueface.exe` and `sfml-graphics-2.dll`. Web: the Emscripten
-  port of the same release. Linux uses the host's FreeType.
-* Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All
-  rights reserved.
+* Windows: version 2.14.3 (https://freetype.org), built from the `modules/freetype` submodule
+  and linked statically into `mcrogueface.exe` and `sfml-graphics-2.dll`. Web: version 2.13.3,
+  the FreeType port of Emscripten 5.0.0 (`-sUSE_FREETYPE`), which Emscripten pins. Linux uses
+  the host's FreeType.
+* Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org)
+  (Windows, 2.14.3) and copyright © 2024 The FreeType Project (www.freetype.org) (web, 2.13.3).
+  All rights reserved.
 * FreeType is offered under the FreeType License or the GPL version 2; McRogueFace takes it
   under the FreeType License, below. Its BDF and PCF drivers are under the X11-style licenses
   that follow it, its gzip module under the zlib license (see `zlib`), and code in its
@@ -2137,7 +2139,7 @@ Emscripten ports, used by SDL2_mixer. Both are under the same license; libvorbis
 
        """
         Portions of this software are copyright © <year> The FreeType
-        Project (www.freetype.org).  All rights reserved.
+        Project (https://freetype.org).  All rights reserved.
        """
 
       Please replace <year> with the value from the FreeType version you
@@ -2251,7 +2253,7 @@ Emscripten ports, used by SDL2_mixer. Both are under the same license; libvorbis
 
       Our home page can be found at
 
-        https://www.freetype.org
+        https://freetype.org
 
 
     --- end of FTL.TXT ---

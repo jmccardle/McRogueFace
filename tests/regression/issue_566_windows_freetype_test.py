@@ -3,7 +3,7 @@
 The MinGW build used to link SFML's extlibs/ FreeType 2.5.5 (2014) while Linux links the
 system FreeType (2.13.3 on Debian 13), and the two hint the same glyph to different bitmaps:
 DejaVu Sans Mono Bold 'A' at 16 px fit a 9 px cell on Windows and needed 10 on Linux.
-tools/build_deps_windows.sh now builds modules/freetype (pinned to the Linux host's release)
+tools/build_deps_windows.sh now builds modules/freetype (2.14.3; Debian 13 ships 2.13.3)
 and links it into both sfml-graphics-2.dll and the engine.
 
 This file is its own probe. Run by the suite (Linux engine) it renders the probe scene in

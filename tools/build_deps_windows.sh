@@ -102,13 +102,15 @@ fi
 # --- FreeType ---------------------------------------------------------------
 # SFML's extlibs/ carry FreeType 2.5.5 (2014), whose hinting rasterises the same font at the
 # same size differently from the FreeType Linux links, and which predates years of security
-# fixes for a parser of untrusted font files (#566). modules/freetype is pinned to the release
-# of the Linux build host (Debian 13: 2.13.3); FREETYPE_VERSION is what this script requires
-# the submodule to be, so moving one without the other is an error.
+# fixes for a parser of untrusted font files (#566). modules/freetype is pinned to a current
+# release (2.14.3; the Linux build host, Debian 13, ships 2.13.3, and
+# tests/regression/issue_566_windows_freetype_test.py holds the two to the same pixels);
+# FREETYPE_VERSION is what this script requires the submodule to be, so moving one without
+# the other is an error.
 # Static, and without the optional zlib/bzip2/png/brotli/harfbuzz backends: none is shipped
 # for Windows, and FreeType then uses its own internal zlib. HarfBuzz only refines the
 # autohinter's glyph coverage for complex scripts.
-FREETYPE_VERSION=2.13.3
+FREETYPE_VERSION=2.14.3
 ft_header_version() {
     sed -n 's/^#define FREETYPE_\(MAJOR\|MINOR\|PATCH\)[[:space:]]*\([0-9]*\).*/\2/p' "$1" | paste -sd.
 }
