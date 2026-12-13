@@ -19,10 +19,10 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 
 | Entry | Component | Version | License | Ships in |
 |---|---|---|---|---|
-| `cpython` | CPython (interpreter, standard library, extension modules) | 3.15.0 | PSF-2.0, and the licenses of the software it incorporates | all |
-| `cpython-windows` | python.org's Windows build of CPython (`python315.dll`, `python3.dll`, `*.pyd`) | 3.15.0 | PSF-2.0; see `PYTHON-LICENSE.txt` | Windows |
+| `cpython` | CPython (interpreter, standard library, extension modules) | 3.15.3 | PSF-2.0, and the licenses of the software it incorporates | all |
+| `cpython-windows` | python.org's Windows build of CPython (`python315.dll`, `python3.dll`, `*.pyd`) | 3.15.3 | PSF-2.0; see `PYTHON-LICENSE.txt` | Windows |
 | `msvc-runtime` | Microsoft Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`) | as python.org ships it | Microsoft Distributable Code; see `PYTHON-LICENSE.txt` | Windows |
-| `openssl` | OpenSSL (`libssl-3.dll`, `libcrypto-3.dll`) | 3.5.9 | Apache-2.0; see `PYTHON-LICENSE.txt` | Windows |
+| `openssl` | OpenSSL (`libssl-3.dll`, `libcrypto-3.dll`) | 3.5.10 | Apache-2.0; see `PYTHON-LICENSE.txt` | Windows |
 | `libffi` | libffi (`libffi-8.dll`) | as python.org ships it | MIT; see `PYTHON-LICENSE.txt` | Windows |
 | `sqlite` | SQLite | Windows: as python.org ships it; web: 3.39.0 | public domain | Windows, web |
 | `sfml` | SFML, fork `jmccardle/SFML` branch `mcrogueface/2.6.x` | 2.6.2 plus fork commits | zlib/libpng | Linux, Windows |
@@ -129,8 +129,8 @@ assets are the game's business.
 <a id="cpython"></a>
 ### CPython
 
-* Version 3.15.0, from https://github.com/python/cpython (the `modules/cpython` submodule, tag
-  `v3.15.0`). On Linux and the web it is built from that source; on Windows the package holds
+* Version 3.15.3, from https://github.com/python/cpython (the `modules/cpython` submodule, tag
+  `v3.15.3`). On Linux and the web it is built from that source; on Windows the package holds
   python.org's embeddable build of the same release, see `cpython-windows`.
 * The packages hold the interpreter, its extension modules and the standard library less the
   test suites, IDLE, tkinter and turtledemo. The standard library's bundled `ensurepip` wheel
@@ -1165,7 +1165,7 @@ assets are the game's business.
 
     MIT License::
 
-       Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen
+       Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen
 
        Permission is hereby granted, free of charge, to any person obtaining a copy
        of this software and associated documentation files (the "Software"), to deal
@@ -1427,7 +1427,7 @@ assets are the game's business.
 <a id="cpython-windows"></a>
 ### python.org's Windows build of CPython
 
-The Windows package holds python.org's embeddable CPython 3.15.0 for amd64 (checksum-pinned in
+The Windows package holds python.org's embeddable CPython 3.15.3 for amd64 (checksum-pinned in
 `tools/fetch_windows_python.sh`): `python315.dll`, `python3.dll`, and the extension modules
 and DLLs in `lib/Python/DLLs/`. Its notice is python.org's `LICENSE.txt` from that archive,
 shipped unchanged as `PYTHON-LICENSE.txt` at the package root. It holds the Python license and
@@ -1445,7 +1445,7 @@ them. They are Microsoft Distributable Code, redistributed under the conditions 
 <a id="openssl"></a>
 ### OpenSSL
 
-`libssl-3.dll` and `libcrypto-3.dll` (OpenSSL 3.5.9, https://www.openssl.org) come with
+`libssl-3.dll` and `libcrypto-3.dll` (OpenSSL 3.5.10, https://www.openssl.org) come with
 python.org's Windows build, for the `ssl` and `hashlib` modules. OpenSSL 3 is under the Apache
 License 2.0; the full text is in `PYTHON-LICENSE.txt`.
 

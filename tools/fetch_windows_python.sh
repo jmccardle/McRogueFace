@@ -29,7 +29,7 @@ DLLTOOL="${DLLTOOL:-x86_64-w64-mingw32-dlltool}"
 
 # python.org embeddable amd64 packages: file name -> sha256.
 declare -A EMBED_SHA256=(
-    [python-3.15.0-embed-amd64.zip]=a6999bcbcbe56f937159ef79c2630260eca99f65f7860bc5cd20430324079a44
+    [python-3.15.3-embed-amd64.zip]=7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50
 )
 
 [ $# -eq 0 ] || { sed -n '2,19p' "$0"; exit 2; }
