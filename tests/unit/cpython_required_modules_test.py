@@ -36,7 +36,7 @@ if "cpython_required_modules.tsv" not in (ROOT / "tools/fetch_dev_headers.sh").r
 import re, subprocess, tempfile  # noqa: E402
 build_python = ROOT / "tools/build_python.sh"
 src = build_python.read_text()
-if not re.search(r'^check_required_modules "\$BUILD_DIR/', src, re.M):
+if not re.search(r'^check_required_modules "\$PYBUILDDIR"', src, re.M):
     fail("build_python.sh's build path does not call check_required_modules on its pybuilddir")
 
 
@@ -69,5 +69,11 @@ for var in ("PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR", "CPPFLAGS", "LDFLAGS"
         fail("build_python.sh's MCRF_SYSROOT block does not export %s" % var)
 if "MCRF_SYSROOT" not in res.stderr or "--clean" not in res.stderr:
     fail("--check-modules message lacks the no-root recipe / --clean: %s" % res.stderr)
+# The script runs under `set -u`: a variable used after the build must be assigned first (the
+# --check-modules refactor deleted PYBUILDDIR's assignment, so every build died at staging).
+assign = re.search(r"^PYBUILDDIR=", src, re.M)
+use = re.search(r"\$\{?PYBUILDDIR\b", src)
+if use and (not assign or assign.start() > use.start()):
+    fail("build_python.sh uses $PYBUILDDIR before assigning it (set -u aborts the build)")
 print("PASS")
 sys.exit(0)

@@ -181,7 +181,8 @@ rm -f Modules/getbuildinfo.o
 GIT_WORK_TREE="$CPYTHON_DIR" make -j"$JOBS" > make.log 2>&1 || { tail -40 make.log; exit 1; }
 grep -A4 "necessary bits" make.log || true
 
-check_required_modules "$BUILD_DIR/$(cat pybuilddir.txt)" "$BUILD_DIR/make.log"
+PYBUILDDIR="$BUILD_DIR/$(cat pybuilddir.txt)"
+check_required_modules "$PYBUILDDIR" "$BUILD_DIR/make.log"
 
 # --- Stage ---
 LIBNAME="libpython${PY_VER}${ABI_T}.so.1.0"
