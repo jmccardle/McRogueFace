@@ -1,4 +1,4 @@
 #pragma once
 
 // McRogueFace version string (#164)
-#define MCRFPY_VERSION "0.5.1-dev"
+#define MCRFPY_VERSION "0.6.0"
