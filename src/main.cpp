@@ -426,6 +426,13 @@ int run_python_interpreter(const McRogueFaceConfig& config)
     else if (config.interactive_mode) {
         // Interactive Python interpreter (only if explicitly requested with -i)
         // Note: pyconfig.inspect is set at init time based on config.interactive_mode
+        // #714: --exec scripts run first, then the REPL opens (as `python -i x.py` does);
+        // they were silently skipped. One that cannot be loaded ends the run (#580).
+        if (!engine->executeStartupScripts()) {
+            McRFPy_API::api_shutdown();
+            delete engine;
+            return 1;
+        }
         PyRun_InteractiveLoop(stdin, "<stdin>");
         // #584: --screenshot draws what the session set up when it ends (as after -i file)
         if (config.take_screenshot) {
