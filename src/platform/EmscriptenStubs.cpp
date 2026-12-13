@@ -10,6 +10,8 @@
 #include <emscripten.h>
 #include <Python.h>
 #include <string>
+#include <cstring>
+#include <cstdio>
 #include "Resources.h"
 #include "GameEngine.h"
 
@@ -210,6 +212,11 @@ elif _mcrf_last_repr:
 }
 
 // Reset the Python environment (re-run game.py)
+// Returns 0 when /scripts/game.py ran to completion, -1 when Python is not initialized,
+// 1 when game.py could not be read or raised (#715). The exception is printed once, to
+// stderr, like a startup failure (#581); it is never swallowed into a success return.
+// Not print_callback_exception(): that latches the run's exit status (#569), and a failed
+// reset must leave the page running so the caller can fix the script and reset again.
 EMSCRIPTEN_KEEPALIVE
 int reset_python_environment() {
     if (!Py_IsInitialized()) {
@@ -221,32 +228,42 @@ int reset_python_environment() {
         PyErr_Clear();
     }
 
-    // Clear all scenes and reload game.py
-    const char* reset_code = R"(
-import mcrfpy
-import sys
+    PyObject* main_module = PyImport_AddModule("__main__");  // borrowed
+    if (!main_module) {
+        PyErr_Print();
+        return 1;
+    }
+    PyObject* main_dict = PyModule_GetDict(main_module);     // borrowed
 
-# Try to reload the game module
-if 'game' in sys.modules:
-    del sys.modules['game']
-
-# Re-execute game.py
-try:
-    with open('/scripts/game.py', 'r') as f:
-        exec(f.read(), globals())
-    print("Environment reset successfully")
-except Exception as e:
-    print(f"Reset error: {e}")
-)";
-
-    int result = PyRun_SimpleString(reset_code);
-
-    // Clear any error state from reset
-    if (PyErr_Occurred()) {
-        PyErr_Clear();
+    // Drop a cached game module so a later `import game` sees the new source
+    PyObject* modules = PyImport_GetModuleDict();            // borrowed
+    if (modules && PyDict_GetItemString(modules, "game") &&
+        PyDict_DelItemString(modules, "game") < 0) {
+        PyErr_Print();
+        return 1;
     }
 
-    return result;
+    FILE* fp = fopen("/scripts/game.py", "r");
+    if (!fp) {
+        fprintf(stderr, "mcrogueface: reset failed: cannot open /scripts/game.py: %s\n",
+                strerror(errno));
+        return 1;
+    }
+    // closeit=1: PyRun_FileEx closes fp. The filename gives the traceback its source lines.
+    PyObject* run = PyRun_FileEx(fp, "/scripts/game.py", Py_file_input, main_dict, main_dict, 1);
+    if (!run) {
+        if (PyErr_ExceptionMatches(PyExc_SystemExit)) {
+            // PyErr_Print() would exit the process; a reset that sys.exit()s has failed.
+            fprintf(stderr, "mcrogueface: reset failed: /scripts/game.py called sys.exit()\n");
+            PyErr_Clear();
+        } else {
+            PyErr_Print();
+            fprintf(stderr, "mcrogueface: reset failed: /scripts/game.py raised\n");
+        }
+        return 1;
+    }
+    Py_DECREF(run);
+    return 0;
 }
 
 // =============================================================================

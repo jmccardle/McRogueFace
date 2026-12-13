@@ -925,9 +925,16 @@
             }
 
             try {
-                window.resetGame();
+                var rc = window.resetGame();
                 updateInterpreterStatus();
-                appendToOutput('Environment reset.', 'success');
+                if (rc !== 0) {
+                    // #715: 1 = game.py raised (traceback is in the browser console), -1 = no interpreter
+                    appendToOutput('Reset failed: /scripts/game.py ' +
+                        (rc === 1 ? 'raised an exception (see the browser console)' :
+                         'could not run (code ' + rc + ')'), 'error');
+                } else {
+                    appendToOutput('Environment reset.', 'success');
+                }
             } catch (e) {
                 appendToOutput('Reset error: ' + e.toString(), 'error');
                 updateInterpreterStatus();
