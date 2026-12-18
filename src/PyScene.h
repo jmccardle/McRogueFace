@@ -31,8 +31,4 @@ private:
     // #590: `captured` (the mouse capture's holder, or null) gets no on_move from the walk; its
     // caller delivers that one wherever the pointer is.
     void dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured = nullptr);
-
-    // #363 - Last cursor position seen by do_mouse_hover, reported to the exit
-    // callbacks fired by do_mouse_leave (MouseLeft carries no coordinates).
-    sf::Vector2f last_mouse_pos{0.f, 0.f};
 };

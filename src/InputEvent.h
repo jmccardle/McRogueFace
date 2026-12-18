@@ -1,0 +1,73 @@
+#pragma once
+// #730: the input event and the per-window input state.
+//
+// One tagged struct, built on the stack once per raw event by GameEngine::processEvent (the
+// translation step behind GameEngine::routeEvent, the single front door for window events and
+// every automation injector). `local`, `over` and `target` belong to a delivery and are
+// rewritten per receiver by the router; until it exists `local` is `pos` and `target` is null.
+
+#include "Common.h"
+#include <bitset>
+#include <cstdint>
+#include <memory>
+
+class UIDrawable;
+
+namespace mcrf {
+
+using WindowId = uint32_t;   // 0 = the main window (the only one until #731)
+
+enum class InputKind : uint8_t { MouseButton, MouseMove, MouseEnter, MouseExit, Scroll,
+                                 Key, Text, FocusIn, FocusOut };
+enum class KeyState : uint8_t { Pressed, Released, Repeated };
+struct Modifiers { bool shift = false, ctrl = false, alt = false, system = false; };
+
+struct InputEvent {
+    InputKind kind = InputKind::Key;
+    WindowId  window = 0;
+    uint64_t  serial = 0;        // per-window event counter: every routed event gets the next one
+    uint64_t  keystroke = 0;     // #564: a Key and the Text it typed share it; 0 for other kinds
+    Modifiers mods;              // as of this event (#497/#511)
+    bool      injected = false;  // automation
+    // pointer kinds
+    sf::Vector2f pos;            // game coordinates (what Python receives)
+    sf::Vector2f local;          // pos in the receiver's local space; rewritten per delivery
+    bool      over = true;       // receiver is on the current hit path (false: capture, elsewhere)
+    unsigned  buttons_down = 0;  // bit per sf::Mouse::Button held, this event's own change included
+    sf::Mouse::Button button = sf::Mouse::Left;   // MouseButton
+    KeyState  state = KeyState::Pressed;          // MouseButton, Key
+    sf::Vector2f scroll;         // Scroll: notches, +y = wheel up, +x = right; one axis per event
+    sf::Keyboard::Key key = sf::Keyboard::Unknown;  // Key
+    uint32_t  codepoint = 0;     // Text (as the backend reported it; GameEngine::dispatchText filters)
+    UIDrawable* target = nullptr;  // deepest node of the path (valid for the dispatch only)
+};
+
+// Everything one window's input stream decides. Owned by GameEngine, looked up by WindowId.
+// PODs and weak_ptrs only: it holds no Python reference (nothing to release at exit, #468).
+struct WindowInput {
+    WindowId id = 0;
+    uint64_t event_serial = 0;       // the last InputEvent::serial handed out
+    uint64_t keystroke = 0;          // #564: serial of the last key event; its text shares it
+
+    sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
+    sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover walk (MouseMoved);
+                                       // a window leave reports it to the exit callbacks
+    unsigned buttons_down = 0;       // bit per sf::Mouse::Button; forgotten on focus loss
+
+    Modifiers mods;                  // #497: the modifiers of the last key event
+    std::bitset<sf::Keyboard::KeyCount> keys_held;       // #549: the raw stream; forgotten on focus loss
+    std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
+    bool key_event_repeat = false;   // #549: the last key event was an auto-repeat
+    bool console_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
+    bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
+    bool focused = true;             // #591: as the focus events last reported it
+
+    // #590: the drawable whose on_click took a button press holds the capture until every
+    // button it took is released. `buttons` has bit sf::Mouse::Button per button held for it.
+    struct Capture {
+        std::weak_ptr<UIDrawable> holder;
+        unsigned buttons = 0;
+    } capture;
+};
+
+}  // namespace mcrf

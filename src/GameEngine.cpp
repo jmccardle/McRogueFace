@@ -19,6 +19,8 @@
 #include "imgui-SFML.h"
 #endif
 #include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <Python.h>
 #include "Audio.h"
 #include "Utf8.h"  // #477
@@ -195,7 +197,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         window->setFramerateLimit(60);
         render_target = window.get();
 #ifndef MCRF_HEADLESS
-        window_focused = window->hasFocus();   // #591: the events report changes from here on
+        main_input.focused = window->hasFocus();   // #591: the events report changes from here on
 #endif
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
@@ -940,41 +942,42 @@ void GameEngine::testTimers(int now)
 // auto-repeat. Forgetting the held set on focus loss matters: a key released while the
 // window was unfocused never delivers its release, and without the reset the next real
 // press of that key would be reported as a repeat forever.
-void GameEngine::noteKeyModifiers(const sf::Event& event)
+void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
 {
-    key_event_repeat = false;
+    in.key_event_repeat = false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
         const int code = static_cast<int>(event.key.code);
         if (code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount)) {
             if (event.type == sf::Event::KeyPressed) {
-                key_event_repeat = keys_held[code];
-                keys_held[code] = true;
+                in.key_event_repeat = in.keys_held[code];
+                in.keys_held[code] = true;
             } else {
-                keys_held[code] = false;
+                in.keys_held[code] = false;
             }
         }
-        key_mods.shift = event.key.shift;
-        key_mods.ctrl = event.key.control;
-        key_mods.alt = event.key.alt;
-        key_mods.system = event.key.system;
+        in.mods.shift = event.key.shift;
+        in.mods.ctrl = event.key.control;
+        in.mods.alt = event.key.alt;
+        in.mods.system = event.key.system;
         // #511: X11 (through SFML) reports the modifier state from BEFORE the event, so a
         // modifier key's own event carried its bit inverted (press -> False, release ->
         // True); automation and SDL2 report the state after it. For a modifier key's own
         // event that one modifier comes from the held keys instead, on every backend: its
         // press counts, its release does not, and the other side (LShift/RShift) still does.
         using K = sf::Keyboard;
-        auto held = [this](K::Key a, K::Key b) { return keys_held[a] || keys_held[b]; };
+        auto held = [&in](K::Key a, K::Key b) { return in.keys_held[a] || in.keys_held[b]; };
         switch (event.key.code) {
-            case K::LShift:   case K::RShift:   key_mods.shift  = held(K::LShift, K::RShift); break;
-            case K::LControl: case K::RControl: key_mods.ctrl   = held(K::LControl, K::RControl); break;
-            case K::LAlt:     case K::RAlt:     key_mods.alt    = held(K::LAlt, K::RAlt); break;
-            case K::LSystem:  case K::RSystem:  key_mods.system = held(K::LSystem, K::RSystem); break;
+            case K::LShift:   case K::RShift:   in.mods.shift  = held(K::LShift, K::RShift); break;
+            case K::LControl: case K::RControl: in.mods.ctrl   = held(K::LControl, K::RControl); break;
+            case K::LAlt:     case K::RAlt:     in.mods.alt    = held(K::LAlt, K::RAlt); break;
+            case K::LSystem:  case K::RSystem:  in.mods.system = held(K::LSystem, K::RSystem); break;
             default: break;
         }
     } else if (event.type == sf::Event::LostFocus) {
-        key_mods = KeyModifiers{};
-        keys_held.reset();
-        game_keys_held.reset();
+        in.mods = mcrf::Modifiers{};
+        in.keys_held.reset();
+        in.game_keys_held.reset();
+        in.buttons_down = 0;   // the releases may never arrive (#590 ends the capture the same way)
     }
 }
 
@@ -983,8 +986,8 @@ void GameEngine::noteKeyModifiers(const sf::Event& event)
 // when an exit is pending; only the callback is skipped then (#557).
 void GameEngine::noteFocus(bool gained)
 {
-    if (gained == window_focused) return;
-    window_focused = gained;
+    if (gained == main_input.focused) return;
+    main_input.focused = gained;
     if (McRFPy_API::exitPending()) return;
     PyWindow::call_focus_callback(gained);
 }
@@ -1000,24 +1003,24 @@ bool GameEngine::devConsoleOwnsKeyboard() const
 
 bool GameEngine::isKeyHeld(int code) const
 {
-    if (code < 0 || code >= static_cast<int>(game_keys_held.size())) return false;
+    if (code < 0 || code >= static_cast<int>(main_input.game_keys_held.size())) return false;
     if (devConsoleOwnsKeyboard()) return false;  // its keys are the console's, not the game's
-    return game_keys_held[code];
+    return main_input.game_keys_held[code];
 }
 
-void GameEngine::noteGameKey(const sf::Event& event, bool reached_game)
+void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game)
 {
     // The console taking the keyboard ends every hold the game knew of: the releases now go
     // to the console, so a key held across the opening would otherwise stay held forever.
     const bool console_has_keyboard = devConsoleOwnsKeyboard();
-    if (console_has_keyboard && !console_had_keyboard) game_keys_held.reset();
-    console_had_keyboard = console_has_keyboard;
+    if (console_has_keyboard && !in.console_had_keyboard) in.game_keys_held.reset();
+    in.console_had_keyboard = console_has_keyboard;
 
     if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
     const int code = static_cast<int>(event.key.code);
     if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
-    if (event.type == sf::Event::KeyReleased) game_keys_held[code] = false;  // swallowed or not
-    else if (reached_game) game_keys_held[code] = true;
+    if (event.type == sf::Event::KeyReleased) in.game_keys_held[code] = false;  // swallowed or not
+    else if (reached_game) in.game_keys_held[code] = true;
 }
 
 // #495 - Deliver one typed code point to the current scene's on_text. SFML reports
@@ -1057,23 +1060,36 @@ void GameEngine::dispatchText(uint32_t cp)
     }
 }
 
-namespace {
-// #564: which callback is running, restored on the way out (an injected event may nest).
-struct KeystrokeScope {
-    GameEngine::Keystroke::Dispatch& slot;
-    GameEngine::Keystroke::Dispatch saved;
-    KeystrokeScope(GameEngine::Keystroke::Dispatch& s, GameEngine::Keystroke::Dispatch now) : slot(s), saved(s) { slot = now; }
-    ~KeystrokeScope() { slot = saved; }
-};
-}  // namespace
+void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window)
+{
+    mcrf::WindowInput& in = windowInput(window);
+    noteKeyModifiers(in, event);                 // #497/#549: before any filtering
+    const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
+    noteGameKey(in, event, !dev);                // #613: a key a dev tool took is not held for the game
+    if (dev) return;
+    processEvent(in, event, injected);
+}
 
-void GameEngine::processEvent(const sf::Event& event, bool injected)
+mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window)
+{
+    if (window != main_input.id)
+        throw std::logic_error("GameEngine::windowInput: no window " + std::to_string(window));
+    return main_input;
+}
+
+const mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window) const
+{
+    if (window != main_input.id)
+        throw std::logic_error("GameEngine::windowInput: no window " + std::to_string(window));
+    return main_input;
+}
+
+void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected)
 {
     std::string actionType;
     int actionCode = 0;
 
     if (event.type == sf::Event::Closed) { running = false; return; }
-    // (#549: noteKeyModifiers already ran, in sUserInput / injectKeyEvent, before filterDevInput)
 
     // Handle window resize events
     if (event.type == sf::Event::Resized) {
@@ -1084,7 +1100,7 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         McRFPy_API::triggerResize(sf::Vector2u(event.size.width, event.size.height));
     }
 
-    else if (event.type == sf::Event::KeyPressed && key_event_repeat) actionType = "repeat";  // #549
+    else if (event.type == sf::Event::KeyPressed && in.key_event_repeat) actionType = "repeat";  // #549
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseWheelScrolled) actionType = "start";
     else if (event.type == sf::Event::KeyReleased || event.type == sf::Event::MouseButtonReleased) actionType = "end";
 
@@ -1093,21 +1109,79 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     // not move), and hover walks from there. Automation sends game coordinates already.
     auto notePointer = [&](int x, int y) {
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
-        pointer_pos = injected ? p : windowToGameCoords(p);
+        in.pointer = injected ? p : windowToGameCoords(p);
     };
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
     // known, so every press it took is paired with a release; then this press goes as any does.
     if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
-        (mouse_capture.buttons & (1u << event.mouseButton.button))) {
+        (in.capture.buttons & (1u << event.mouseButton.button))) {
         if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
     }
-    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) {
         notePointer(event.mouseButton.x, event.mouseButton.y);
+        if (event.mouseButton.button < sf::Mouse::ButtonCount) {
+            const unsigned bit = 1u << event.mouseButton.button;
+            if (event.type == sf::Event::MouseButtonPressed) in.buttons_down |= bit;
+            else in.buttons_down &= ~bit;
+        }
+    }
     else if (event.type == sf::Event::MouseWheelScrolled)
         notePointer(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
     else if (event.type == sf::Event::MouseMoved)
         notePointer(event.mouseMove.x, event.mouseMove.y);
+
+    // #730: the InputEvent this raw event becomes. Window events (resize, focus, the pointer
+    // leaving the window) have no kind and dispatch without one.
+    mcrf::InputEvent ev;
+    bool has_kind = true;
+    switch (event.type) {
+        case sf::Event::MouseButtonPressed:
+        case sf::Event::MouseButtonReleased:
+            ev.kind = mcrf::InputKind::MouseButton;
+            ev.button = event.mouseButton.button;
+            ev.state = event.type == sf::Event::MouseButtonPressed ? mcrf::KeyState::Pressed
+                                                                   : mcrf::KeyState::Released;
+            break;
+        case sf::Event::MouseMoved:
+            ev.kind = mcrf::InputKind::MouseMove;
+            break;
+        case sf::Event::MouseWheelScrolled:
+            ev.kind = mcrf::InputKind::Scroll;
+            // +y = wheel up, +x = right; the backends' horizontal delta is positive to the left (#548)
+            if (event.mouseWheelScroll.wheel == sf::Mouse::HorizontalWheel)
+                ev.scroll = sf::Vector2f(-event.mouseWheelScroll.delta, 0.f);
+            else
+                ev.scroll = sf::Vector2f(0.f, event.mouseWheelScroll.delta);
+            break;
+        case sf::Event::KeyPressed:
+        case sf::Event::KeyReleased:
+            ev.kind = mcrf::InputKind::Key;
+            ev.key = event.key.code;
+            ev.state = event.type == sf::Event::KeyReleased ? mcrf::KeyState::Released
+                       : in.key_event_repeat ? mcrf::KeyState::Repeated : mcrf::KeyState::Pressed;
+            ev.keystroke = ++in.keystroke;   // #564: each key event starts a keystroke
+            break;
+        case sf::Event::TextEntered:
+            ev.kind = mcrf::InputKind::Text;
+            ev.codepoint = event.text.unicode;
+            ev.keystroke = in.keystroke;     // #564: the text a key typed shares its serial
+            break;
+        default:
+            has_kind = false;
+            break;
+    }
+    if (has_kind) {
+        ev.window = in.id;
+        ev.serial = ++in.event_serial;
+        ev.mods = in.mods;
+        ev.injected = injected;
+        ev.pos = in.pointer;
+        ev.local = in.pointer;   // the root's space until a router delivers it (#730 step 4)
+        ev.buttons_down = in.buttons_down;
+    }
+    std::optional<EventScope> scope;
+    if (has_kind) scope.emplace(*this, ev);
 
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
         actionCode = ActionCode::keycode(event.mouseButton.button);
@@ -1125,7 +1199,7 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     {
         // Cast to PyScene to call do_mouse_hover
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_hover(pointer_pos);
+            pyscene->do_mouse_hover(in.pointer);
         }
         return;
     }
@@ -1143,8 +1217,8 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
         // #590: an unfocused window may never receive the release of a held button, so the capture
         // ends here with the release of each button it holds. (Leaving the window does not end
         // it: the motion and the release made outside are what capture is for.)
-        if (event.type == sf::Event::LostFocus && mouse_capture.buttons &&
-            !releaseCapturedButtons(mouse_capture.buttons)) return;
+        if (event.type == sf::Event::LostFocus && in.capture.buttons &&
+            !releaseCapturedButtons(in.capture.buttons)) return;
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
             pyscene->do_mouse_leave();
         }
@@ -1160,19 +1234,11 @@ void GameEngine::processEvent(const sf::Event& event, bool injected)
     // processing. Independent of on_key, which keeps reporting physical keys.
     else if (event.type == sf::Event::TextEntered)
     {
-        KeystrokeScope ks(keystroke_.dispatching, Keystroke::TEXT);   // #564: same serial as its key
         dispatchText(event.text.unicode);
         return;
     }
     else
         return;
-
-    // #564: each key event starts a keystroke; the text typed after it belongs to it.
-    const bool key_event = event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased;
-    if (key_event) ++keystroke_.serial;
-    KeystrokeScope ks(keystroke_.dispatching,
-                      !key_event ? keystroke_.dispatching
-                      : event.type == sf::Event::KeyPressed ? Keystroke::KEY_PRESS : Keystroke::KEY_RELEASE);
 
     if (currentScene()->hasAction(actionCode))
     {
@@ -1196,7 +1262,7 @@ std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
 {
     // A holder that no longer exists still owns its buttons' releases (they go to nobody), so
     // the state is kept until they arrive; it just has no holder to report.
-    return mouse_capture.buttons ? mouse_capture.holder.lock() : nullptr;
+    return main_input.capture.buttons ? main_input.capture.holder.lock() : nullptr;
 }
 
 bool GameEngine::releaseCapturedButtons(unsigned mask)
@@ -1204,10 +1270,11 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
     static const char* const names[] = {"left", "right", "middle", "x1", "x2"};
     for (unsigned b = 0; b < sizeof(names) / sizeof(names[0]); ++b) {
         const unsigned bit = 1u << b;
-        if (!(mask & mouse_capture.buttons & bit)) continue;
-        auto holder = mouse_capture.holder.lock();
-        mouse_capture.buttons &= ~bit;
-        if (!mouse_capture.buttons) mouse_capture.holder.reset();
+        auto& capture = main_input.capture;
+        if (!(mask & capture.buttons & bit)) continue;
+        auto holder = capture.holder.lock();
+        capture.buttons &= ~bit;
+        if (!capture.buttons) capture.holder.reset();
         if (!holder) continue;   // it no longer exists: its release goes to nobody
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
             pyscene->deliver_captured(holder.get(), names[b], "end");
@@ -1216,15 +1283,15 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
     return true;
 }
 
-bool GameEngine::filterDevInput(const sf::Event& event)
+bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
 {
     // #508: a keystroke is KeyPressed, the text it typed (TextEntered, possibly several code
     // points from one IME commit), then KeyReleased. The text of a swallowed hotkey is part
     // of the same keystroke; the next key event ends it, so later text (typeText) passes.
     if (event.type == sf::Event::TextEntered) {
-        if (hotkey_text_pending) return true;
+        if (in.hotkey_text_pending) return true;
     } else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        hotkey_text_pending = false;
+        in.hotkey_text_pending = false;
     }
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
@@ -1232,7 +1299,7 @@ bool GameEngine::filterDevInput(const sf::Event& event)
     if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
-        if (event.type == sf::Event::KeyPressed && !key_event_repeat) {  // #549: not on repeats
+        if (event.type == sf::Event::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
                 if (loadEngineFont()) {
                     profilerOverlay = new ProfilerOverlay(Resources::font);
@@ -1243,7 +1310,7 @@ bool GameEngine::filterDevInput(const sf::Event& event)
                 }
             }
             if (profilerOverlay) profilerOverlay->toggle();
-            hotkey_text_pending = true;
+            in.hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke
     }
@@ -1251,13 +1318,13 @@ bool GameEngine::filterDevInput(const sf::Event& event)
     if (!imguiInitialized || !ImGuiConsole::isEnabled()) return false;
 
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        const bool pressed = event.type == sf::Event::KeyPressed && !key_event_repeat;  // #549
+        const bool pressed = event.type == sf::Event::KeyPressed && !in.key_event_repeat;  // #549
         if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
-            if (pressed) { console.toggle(); hotkey_text_pending = true; }
+            if (pressed) { console.toggle(); in.hotkey_text_pending = true; }
             return true;  // the release is part of the same keystroke
         }
         if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
-            if (pressed) { sceneExplorer.toggle(); hotkey_text_pending = true; }
+            if (pressed) { sceneExplorer.toggle(); in.hotkey_text_pending = true; }
             return true;
         }
     }
@@ -1278,21 +1345,14 @@ void GameEngine::sUserInput()
     sf::Event event;
     while (window && window->pollEvent(event))
     {
-        // #497: before any filtering below, so a key the console swallows still updates them
-        noteKeyModifiers(event);
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Process event through ImGui first (SFML builds only)
+        // ImGui sees every window event first (SFML builds only); its state is what
+        // filterDevInput() asks about.
         if (imguiInitialized) {
             ImGui::SFML::ProcessEvent(*window, event);
         }
-
 #endif
-        // Dev-tool hotkeys and console focus (#496, #503): before the game sees the event
-        const bool dev = filterDevInput(event);
-        noteGameKey(event, !dev);  // #613: a key a dev tool took is not held for the game
-        if (dev) continue;
-
-        processEvent(event);
+        routeEvent(event, /*injected=*/false);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
     }
 }

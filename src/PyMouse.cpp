@@ -140,7 +140,7 @@ int PyMouse::set_grabbed(PyObject* self, PyObject* value, void* closure)
     return 0;
 }
 
-// #590: the drawable holding the mouse capture (GameEngine::mouse_capture), or None.
+// #590: the drawable holding the mouse capture (WindowInput::capture of window 0), or None.
 PyObject* PyMouse::get_capture(PyObject* self, void* closure)
 {
     GameEngine* engine = McRFPy_API::game;

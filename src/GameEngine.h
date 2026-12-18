@@ -12,6 +12,7 @@
 #include "HeadlessRenderer.h"
 #include "SceneTransition.h"
 #include "Profiler.h"
+#include "InputEvent.h"
 // ImGui is only available for SFML builds (not headless, not SDL2)
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
 #include "ImGuiConsole.h"
@@ -423,29 +424,43 @@ public:
     bool isHeadless() const { return headless; }
     // #591: whether the window has keyboard focus, as the focus events last reported it
     // (mcrfpy.window.focused). Headless starts focused.
-    bool isWindowFocused() const { return window_focused; }
+    bool isWindowFocused() const { return main_input.focused; }
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
     void setExitOnException(bool enabled) { config.exit_on_exception = enabled; }  // #501
-    // injected: an automation event (#601), whose mouse position is already in game
-    // coordinates; a real window event's is in window pixels and is mapped here.
-    void processEvent(const sf::Event& event, bool injected = false);
+
+    // #730: the one front door for input. Every window event (sUserInput) and every event
+    // automation synthesizes comes through here, in this order: noteKeyModifiers (held keys,
+    // repeat, modifiers), filterDevInput (dev-tool hotkeys and console focus), noteGameKey
+    // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
+    // unless a dev tool took the event. injected: an automation event (#601), whose mouse
+    // position is already in game coordinates; a real window event's is in window pixels.
+    void routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window = 0);
+
+    // #730: the input state of a window. One window today (id 0); any other id is a bug.
+    mcrf::WindowInput& windowInput(mcrf::WindowId window = 0);
+    const mcrf::WindowInput& windowInput(mcrf::WindowId window = 0) const;
+
+    // #730: the event being dispatched, or null outside a dispatch. Set for the duration of
+    // its handlers and restored afterwards, so an event injected from a handler nests. Window
+    // events with no InputKind (resize, focus, the pointer leaving) leave it as it was. The one
+    // ambient read for code called by user Python with no event argument (TerminalLayer.key).
+    const mcrf::InputEvent* currentEvent() const { return current_event; }
+
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
-    sf::Vector2f pointerPosition() const { return pointer_pos; }
+    sf::Vector2f pointerPosition() const { return main_input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
     // events and queued events agree with what on_key is being told. Cleared on focus loss.
-    struct KeyModifiers { bool shift = false, ctrl = false, alt = false, system = false; };
-    const KeyModifiers& keyModifiers() const { return key_mods; }
-    void noteKeyModifiers(const sf::Event& event);
+    using KeyModifiers = mcrf::Modifiers;
+    const KeyModifiers& keyModifiers() const { return main_input.mods; }
     // #549: true when the key event noted most recently was an auto-repeat (a KeyPressed
     // for a key that is already held). SFML does not flag repeats and SDL's flag does not
     // reach the shared Event, so the engine tracks held keys itself, from the event
-    // stream, on every backend. noteKeyModifiers() updates it; it must run exactly once
-    // per event, before filterDevInput() and processEvent().
-    bool keyEventIsRepeat() const { return key_event_repeat; }
+    // stream, on every backend. routeEvent() updates it once per event, first.
+    bool keyEventIsRepeat() const { return main_input.key_event_repeat; }
     // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events
     // the game was given decide it: PRESSED/REPEATED set, RELEASED clears, focus loss clears
     // all. A key a developer tool owns (the ImGui console while it has the keyboard, the
@@ -454,32 +469,10 @@ public:
     // so a key whose release the console swallowed is not stuck held afterwards. (keys_held,
     // the raw stream, still drives #549's repeat detection, the dev hotkeys' included.)
     bool isKeyHeld(int code) const;
-    // Records a key event's effect on the game's held keys; `reached_game` is false when
-    // filterDevInput() took it. Called after filterDevInput() for every event (sUserInput,
-    // automation's injected keys).
-    void noteGameKey(const sf::Event& event, bool reached_game);
     void dispatchText(uint32_t codepoint);  // #495
 
-    // #564: the keystroke the event being dispatched belongs to. Every key event (press,
-    // repeat, release) starts a new serial; the text it typed (TextEntered, after it) has the
-    // same serial. `dispatching` says which callback is running now, so a consumer (a
-    // TerminalLayer) can tell the text of the key it just encoded from text that arrives later.
-    struct Keystroke {
-        enum Dispatch : uint8_t { NONE, KEY_PRESS, KEY_RELEASE, TEXT };
-        uint64_t serial = 0;
-        Dispatch dispatching = NONE;
-    };
-    const Keystroke& keystroke() const { return keystroke_; }
-
-    // #590: mouse capture. The drawable whose on_click took a button press holds the capture
-    // until every button it took is released: it receives every button event and every motion,
-    // wherever the pointer is (PyScene dispatches; this is the state). One pointer, one capture,
-    // whatever scene is current. `buttons` has bit sf::Mouse::Button per button held for it.
-    struct MouseCapture {
-        std::weak_ptr<UIDrawable> holder;
-        unsigned buttons = 0;
-    };
-    MouseCapture mouse_capture;
+    // #590: mouse capture (the state is WindowInput::capture; PyScene dispatches). One pointer,
+    // one capture, whatever scene is current.
     // The holder, or null when there is no capture or its holder no longer exists.
     std::shared_ptr<UIDrawable> mouseCaptureHolder();
     // A release the window never received: deliver to the holder the release of each captured
@@ -499,27 +492,38 @@ public:
     sf::Keyboard::Key getProfilerKey() const { return profiler_key; }
     void setProfilerKey(sf::Keyboard::Key k) { profiler_key = k; }
 
-    // The one place developer-tool input is intercepted. Returns true when `event` belongs
-    // to a dev tool (its hotkey, or any keyboard input while the console has focus) and
-    // must not reach the game. Called for window events (sUserInput) and for events
-    // synthesized by automation, so a headless-injected hotkey is treated like a real one.
-    // Always false where the tools do not exist: headless, or (for the console and explorer)
-    // SDL2/web, no ImGui, or after mcrfpy.set_dev_console(False).
-    bool filterDevInput(const sf::Event& event);
 private:
-    KeyModifiers key_mods;
-    std::bitset<sf::Keyboard::KeyCount> keys_held;  // #549: forgotten on focus loss
-    bool window_focused = true;   // #591: updated by noteFocus() from GainedFocus/LostFocus
+    // The steps of routeEvent(), each run exactly once per event, in this order.
+    // #497/#549: held keys, repeat and modifiers; before any filtering, so a key a dev tool
+    // swallows still updates them.
+    void noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event);
+    // The one place developer-tool input is intercepted. True when `event` belongs to a dev
+    // tool (its hotkey, or any keyboard input while the console has focus) and must not reach
+    // the game; injected events are treated like real ones (#496). Always false where the tools
+    // do not exist: headless, or (for the console and explorer) SDL2/web, no ImGui, or after
+    // mcrfpy.set_dev_console(False).
+    bool filterDevInput(mcrf::WindowInput& in, const sf::Event& event);
+    // #613: a key event's effect on the game's held keys; `reached_game` is false when
+    // filterDevInput() took it.
+    void noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game);
+    // Translate into an InputEvent and dispatch it.
+    void processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected);
+
+    mcrf::WindowInput main_input;                    // #730: window 0
+    const mcrf::InputEvent* current_event = nullptr; // #730: see currentEvent()
+    // Sets current_event for one dispatch and restores the outer one (an injected event nests).
+    struct EventScope {
+        GameEngine& g;
+        const mcrf::InputEvent* saved;
+        EventScope(GameEngine& engine, const mcrf::InputEvent& ev) : g(engine), saved(engine.current_event) { g.current_event = &ev; }
+        ~EventScope() { g.current_event = saved; }
+        EventScope(const EventScope&) = delete;
+        EventScope& operator=(const EventScope&) = delete;
+    };
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(bool gained);
-    std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
-    bool console_had_keyboard = false;               // #613: edge detector, see noteGameKey
     bool devConsoleOwnsKeyboard() const;
-    bool key_event_repeat = false;                   // #549
-    sf::Vector2f pointer_pos{0.f, 0.f};              // #601: game coordinates
-    bool hotkey_text_pending = false;  // #508: drop the text of the swallowed hotkey keystroke
-    Keystroke keystroke_;              // #564
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;

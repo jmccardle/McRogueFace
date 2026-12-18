@@ -1236,9 +1236,9 @@ void TerminalLayer::resolvePendingKey() {
 }
 
 bool TerminalLayer::takeKeystrokeText(uint32_t cp) {
-    const GameEngine* g = McRFPy_API::game;
-    const bool in_text = g && g->keystroke().dispatching == GameEngine::Keystroke::TEXT;
-    const uint64_t serial = in_text ? g->keystroke().serial : 0;
+    // #564/#730: the keystroke of the Text event being dispatched (0: none, or not a Text event)
+    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
+    const uint64_t serial = ev && ev->kind == mcrf::InputKind::Text ? ev->keystroke : 0;
     if (has_pending_key_) {
         if (serial != 0 && pending_key_.serial == serial) {
             has_pending_key_ = false;
@@ -2176,11 +2176,11 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
                                                                             : GHOSTTY_KEY_ACTION_PRESS;
     // #564: the keystroke this call is for, when it is on_key's own event (mods from the event).
-    const GameEngine* g = McRFPy_API::game;
-    const bool live = (!mods_obj || mods_obj == Py_None) && g &&
-                      g->keystroke().dispatching == GameEngine::Keystroke::KEY_PRESS &&
+    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
+    const bool live = (!mods_obj || mods_obj == Py_None) && ev &&
+                      ev->kind == mcrf::InputKind::Key && ev->state != mcrf::KeyState::Released &&
                       action != GHOSTTY_KEY_ACTION_RELEASE;
-    const uint64_t serial = live ? g->keystroke().serial : 0;
+    const uint64_t serial = live ? ev->keystroke : 0;
     try {
         L->resolvePendingKey();   // a press still waiting for its text: none came
         if (unknown) {

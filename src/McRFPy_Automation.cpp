@@ -135,8 +135,7 @@ void McRFPy_Automation::injectWindowEvent(sf::Event::EventType type) {
 
     sf::Event event;
     event.type = type;
-    engine->noteKeyModifiers(event);  // #549: LostFocus forgets held keys, as sUserInput does
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730: the window's own front door
 }
 
 // Inject mouse event into the game engine
@@ -144,7 +143,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
     auto engine = getGameEngine();
     if (!engine) return;
 
-    // x, y are game coordinates (#601): processEvent(injected) uses them as they are, and
+    // x, y are game coordinates (#601): routeEvent(injected) uses them as they are, and
     // they become the engine's pointer position.
     sf::Event event;
     event.type = type;
@@ -170,7 +169,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
             break;
     }
 
-    engine->processEvent(event, /*injected=*/true);
+    engine->routeEvent(event, /*injected=*/true);  // #730
 }
 
 // Inject keyboard event into the game engine
@@ -183,23 +182,21 @@ void McRFPy_Automation::injectKeyEvent(sf::Event::EventType type, sf::Keyboard::
 
     if (type == sf::Event::KeyPressed || type == sf::Event::KeyReleased) {
         // #497: a synthesized event never touches the hardware, so its modifiers are the
-        // injected modifier keys that are held, in the order they were injected. As with
-        // a real keyboard, the modifier's own press already counts and its release does not.
-        static bool held[sf::Keyboard::KeyCount] = {};
-        if (key >= 0 && key < sf::Keyboard::KeyCount)
-            held[key] = (type == sf::Event::KeyPressed);
+        // modifier keys the window's key stream holds (#730: the engine's held set, which a
+        // focus loss forgets). As with a real keyboard, the modifier's own press already
+        // counts and its release does not.
+        const auto& keys_held = engine->windowInput().keys_held;
+        auto held = [&](sf::Keyboard::Key k) {
+            return k == key ? type == sf::Event::KeyPressed : static_cast<bool>(keys_held[k]);
+        };
         event.key.code = key;
-        event.key.shift = held[sf::Keyboard::LShift] || held[sf::Keyboard::RShift];
-        event.key.control = held[sf::Keyboard::LControl] || held[sf::Keyboard::RControl];
-        event.key.alt = held[sf::Keyboard::LAlt] || held[sf::Keyboard::RAlt];
-        event.key.system = held[sf::Keyboard::LSystem] || held[sf::Keyboard::RSystem];
+        event.key.shift = held(sf::Keyboard::LShift) || held(sf::Keyboard::RShift);
+        event.key.control = held(sf::Keyboard::LControl) || held(sf::Keyboard::RControl);
+        event.key.alt = held(sf::Keyboard::LAlt) || held(sf::Keyboard::RAlt);
+        event.key.system = held(sf::Keyboard::LSystem) || held(sf::Keyboard::RSystem);
     }
 
-    engine->noteKeyModifiers(event);
-    const bool dev = engine->filterDevInput(event);  // #496: same front door as a window event
-    engine->noteGameKey(event, !dev);                // #613
-    if (dev) return;
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730; dev hotkeys filtered as for a window (#496)
 }
 
 // #495 - Inject a typed code point (sf::Event::TextEntered -> scene.on_text).
@@ -210,8 +207,7 @@ void McRFPy_Automation::injectTextEvent(uint32_t codepoint) {
     sf::Event event;
     event.type = sf::Event::TextEntered;
     event.text.unicode = codepoint;
-    if (engine->filterDevInput(event)) return;  // #496: the console owns the keyboard while open
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730; the console owns the keyboard while open (#496)
 }
 
 // #495 - Text is what on_text receives: a Unicode scalar that is not a control character

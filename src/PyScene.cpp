@@ -284,7 +284,7 @@ void PyScene::do_mouse_input(std::string button, std::string type)
     // #590: while a drawable holds the mouse capture, every button event is its own, wherever
     // the pointer is. Its last captured button's release ends the capture.
     const int b = capture_button(button);
-    auto& capture = game->mouse_capture;
+    auto& capture = game->windowInput().capture;
     if (b >= 0 && capture.buttons) {
         auto holder = capture.holder.lock();
         if (holder || type != "start") {
@@ -295,7 +295,7 @@ void PyScene::do_mouse_input(std::string button, std::string type)
             if (holder) deliver_captured(holder.get(), button, type);
             return;
         }
-        capture = GameEngine::MouseCapture{};   // a press, and the holder is gone: a fresh click
+        capture = mcrf::WindowInput::Capture{};   // a press, and the holder is gone: a fresh click
     }
     
     // Check elements in reverse z-order (highest z_index first, top to bottom)
@@ -372,7 +372,7 @@ void PyScene::doAction(std::string name, std::string type)
 void PyScene::do_mouse_hover(sf::Vector2f mousepos)
 {
     // Game coordinates: GameEngine::processEvent mapped a real event's window pixels (#601).
-    last_mouse_pos = mousepos;
+    game->windowInput().hover_pos = mousepos;   // #363: what a window leave reports
     // #590: the capture's holder gets every motion, wherever the pointer is. Held for the walk,
     // which then skips the holder's own on_move (it gets it once, here, after the walk).
     auto holder = game->mouseCaptureHolder();
@@ -397,7 +397,7 @@ void PyScene::do_mouse_hover(sf::Vector2f mousepos)
 // report, and inventing one would be a lie.
 void PyScene::do_mouse_leave()
 {
-    dispatch_hover(last_mouse_pos, false);
+    dispatch_hover(game->windowInput().hover_pos, false);
 }
 
 void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured)
