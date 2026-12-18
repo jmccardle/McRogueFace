@@ -103,9 +103,12 @@ check(take() == [("a", "click", NOWHERE, B.LEFT, S.RELEASED)] and mcrfpy.mouse.c
 automation.mouseDown(IN_A)
 automation.moveTo(IN_B)
 take()
+b.on_scroll = lambda pos, delta: log.append(("b", "scroll", (int(pos.x), int(pos.y)), (delta.x, delta.y)))
 automation.scroll(1, IN_B)
-got = [e for e in take() if e[1] == "click"]
-check(got == [("b", "click", IN_B, B.SCROLL_UP, S.PRESSED)], f"the wheel goes by position during a capture ({got})")
+b.on_scroll = None
+got = [e for e in take() if e[1] in ("click", "scroll")]
+check(got == [("b", "scroll", IN_B, (0.0, 1.0))] and mcrfpy.mouse.capture is a,
+      f"the wheel goes by position during a capture, to on_scroll, and leaves the capture ({got})")
 automation.mouseUp(IN_A)
 take()
 

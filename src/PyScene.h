@@ -26,10 +26,14 @@ public:
     // exits report `pos`.
     void clearHover(mcrf::WindowId window, sf::Vector2f pos);
 
-    // #730: a mouse button or (legacy, until step 6) wheel event: to the mouse capture's holder
-    // (#590), else hit-tested (HitClass::Click) and bubbled from the target up to the root until
-    // a handler consumes it; a consumed button press captures the mouse for its consumer.
+    // #730: a mouse button event: to the mouse capture's holder (#590), else hit-tested
+    // (HitClass::Click) and bubbled from the target up to the root until a handler consumes it;
+    // a consumed button press captures the mouse for its consumer.
     void routeButton(const mcrf::InputEvent& ev);
+    // #730 (plan 6): a wheel event: hit-tested at the pointer (HitClass::Scroll: only drawables
+    // that handle the wheel are targets) and bubbled from the target up to the root until a
+    // handler consumes it. Never captured, never moves hover or focus.
+    void routeScroll(const mcrf::InputEvent& ev);
     // #590, #730: a button event for the capture's holder, wherever the pointer is: delivered
     // with the holder as target, `over` when a click here would reach the holder itself.
     void deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev);

@@ -1333,6 +1333,22 @@ void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int acti
     // swallowed above, so one that gets here is made at live or with reporting off.
 }
 
+void TerminalLayer::encodeWheel(float cell_x, float cell_y, double dx, double dy, unsigned mods) {
+    // Whole notches are sent, toward zero; what is left waits for the next turn on that axis.
+    wheel_rem_x_ += dx;
+    wheel_rem_y_ += dy;
+    const long long nx = static_cast<long long>(std::trunc(wheel_rem_x_));
+    const long long ny = static_cast<long long>(std::trunc(wheel_rem_y_));
+    wheel_rem_x_ -= static_cast<double>(nx);
+    wheel_rem_y_ -= static_cast<double>(ny);
+    const int vbutton = ny > 0 ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE;   // up / down
+    const int hbutton = nx > 0 ? GHOSTTY_MOUSE_BUTTON_SEVEN : GHOSTTY_MOUSE_BUTTON_SIX;   // right / left
+    for (long long i = 0; i < std::llabs(ny); ++i)
+        encodeMouse(cell_x, cell_y, vbutton, GHOSTTY_MOUSE_ACTION_PRESS, mods);
+    for (long long i = 0; i < std::llabs(nx); ++i)
+        encodeMouse(cell_x, cell_y, hbutton, GHOSTTY_MOUSE_ACTION_PRESS, mods);
+}
+
 void TerminalLayer::encodeFocus(bool gained) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     if (!modeEnabled(1004, false)) return;   // focus reporting off: nothing to send
@@ -2265,8 +2281,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
     int button = 0;
     if (button_obj && button_obj != Py_None) {
-        // The MouseButton value as an int: the wheel values (10-13) are not sf::Mouse::Button
-        // enumerators, so they are never loaded through that enum type.
+        // The MouseButton value as an int (the wheel is scroll(), #730).
         long b = -1;
         if (PyMouseButton::mouse_button_enum_class &&
             PyObject_TypeCheck(button_obj, (PyTypeObject*)PyMouseButton::mouse_button_enum_class)) {
@@ -2285,10 +2300,6 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             case sf::Mouse::Middle: button = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
             case sf::Mouse::XButton1: button = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
             case sf::Mouse::XButton2: button = GHOSTTY_MOUSE_BUTTON_NINE; break;
-            case 10: button = GHOSTTY_MOUSE_BUTTON_FOUR; break;    // SCROLL_UP
-            case 11: button = GHOSTTY_MOUSE_BUTTON_FIVE; break;    // SCROLL_DOWN
-            case 12: button = GHOSTTY_MOUSE_BUTTON_SIX; break;     // SCROLL_LEFT
-            case 13: button = GHOSTTY_MOUSE_BUTTON_SEVEN; break;   // SCROLL_RIGHT
             default:
                 PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
                 return nullptr;
@@ -2303,8 +2314,6 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             return nullptr;
         }
         action = st == 0 ? GHOSTTY_MOUSE_ACTION_PRESS : GHOSTTY_MOUSE_ACTION_RELEASE;
-    } else if (button >= GHOSTTY_MOUSE_BUTTON_FOUR && button <= GHOSTTY_MOUSE_BUTTON_SEVEN) {
-        action = GHOSTTY_MOUSE_ACTION_PRESS;   // a wheel step is a press
     }
     // #596: a press or release is of a button; button=None is motion only.
     if (button == 0 && action != GHOSTTY_MOUSE_ACTION_MOTION) {
@@ -2572,9 +2581,41 @@ static bool saturated_ll(PyObject* v, long long* out) {
     return !(*out == -1 && PyErr_Occurred());
 }
 
-static PyObject* TL_scroll(PyObject* self, PyObject* arg) {
+// #730: the wheel, with on_scroll's arguments: scroll(pos, delta, mods=None).
+static constexpr double kMaxWheelNotches = 10000.0;   // per axis and call: a wheel turn is a few
+
+static PyObject* TL_scroll(PyObject* self, PyObject* args, PyObject* kwds) {
+    static const char* kwlist[] = {"pos", "delta", "mods", NULL};
+    PyObject *pos_obj, *delta_obj, *mods_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|O", const_cast<char**>(kwlist),
+                                     &pos_obj, &delta_obj, &mods_obj))
+        return nullptr;
+    float x, y;
+    if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
+    sf::Vector2f delta;
+    if (!mcrf::to_vector2f(delta_obj, delta, "delta")) return nullptr;
+    if (std::fabs(delta.x) > kMaxWheelNotches || std::fabs(delta.y) > kMaxWheelNotches) {
+        PyErr_Format(PyExc_ValueError, "delta is in wheel notches and must be within +/-%d per axis",
+                     (int)kMaxWheelNotches);
+        return nullptr;
+    }
+    unsigned mods = 0;
+    if (!parse_mods(mods_obj, &mods)) return nullptr;
+    auto L = layer_of(self);
+    if (!L || !require_size(L) || !require_output(L)) return nullptr;
+    try {
+        L->encodeWheel(x, y, delta.x, delta.y, mods);
+    } catch (const std::exception& e) {
+        raise_from(e);
+        return nullptr;
+    }
+    if (!flush(L)) return nullptr;
+    Py_RETURN_NONE;
+}
+
+static PyObject* TL_scroll_history(PyObject* self, PyObject* arg) {
     if (!PyLong_Check(arg) || PyBool_Check(arg)) {
-        PyErr_SetString(PyExc_TypeError, "scroll() takes an int");
+        PyErr_SetString(PyExc_TypeError, "scroll_history() takes an int");
         return nullptr;
     }
     long long n;
@@ -3285,8 +3326,8 @@ static PyMethodDef TL_methods[] = {
                    "A left-button drag selects text instead (never sent, never swallowed, no snap) when reporting is off, or with Shift held when it is on; see 'Selection' in the class docstring."),
          MCRF_ARGS_START
          MCRF_ARG("pos", "Cell position (x, y); fractions address pixels within the cell; clamped to the layer")
-         MCRF_ARG("button", "The button, a SCROLL_* wheel direction, or None. With state None: the button held during the motion (a drag), or None for plain motion, which reports the button the layer last saw pressed and not yet released, if any")
-         MCRF_ARG("state", "PRESSED or RELEASED for a press or release, which needs a button; None for motion (a wheel step is a press)")
+         MCRF_ARG("button", "The button, or None. With state None: the button held during the motion (a drag), or None for plain motion, which reports the button the layer last saw pressed and not yet released, if any. The wheel is scroll()")
+         MCRF_ARG("state", "PRESSED or RELEASED for a press or release, which needs a button; None for motion")
          MCRF_ARG("mods", "As for key()")
          MCRF_RAISES("RuntimeError", "on_output is None (checked after the arguments, whatever the event)")
          MCRF_RAISES("ValueError", "pos is not finite (NaN or infinite), state is REPEATED, or state is PRESSED or RELEASED with button None")
@@ -3371,8 +3412,20 @@ static PyMethodDef TL_methods[] = {
          MCRF_SIG("()", "None"),
          MCRF_DESC("Remove the mouse selection and its highlight (for example after copying it). Nothing happens when there is none.")
      )},
-    {"scroll", (PyCFunction)TL_scroll, METH_O,
+    {"scroll", (PyCFunction)TL_scroll, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(TerminalLayer, scroll,
+         MCRF_SIG("(pos, delta, mods=None)", "None"),
+         MCRF_DESC("Report a mouse wheel turn to the program, if it turned mouse reporting on: one wheel press (buttons 4-7: up, down, left, right) per whole notch of delta, sent through on_output. Fractions of a notch are kept per axis and added to the next turn. The arguments are on_scroll's, with pos in cells: a Grid's on_scroll converts its pixel position and forwards. Nothing is sent while reporting is off; the wheel is never swallowed (#573) and never selects. To scroll the history instead, use scroll_history()."),
+         MCRF_ARGS_START
+         MCRF_ARG("pos", "Cell position (x, y), as for mouse(); clamped to the layer")
+         MCRF_ARG("delta", "The turn in notches, a Vector or (x, y): +y up, +x right, as on_scroll receives it")
+         MCRF_ARG("mods", "As for key()")
+         MCRF_RAISES("RuntimeError", "on_output is None")
+         MCRF_RAISES("ValueError", "pos or delta is not finite, or delta is beyond +/-10000 notches on an axis")
+         MCRF_LINK("docs/terminal.md", "TerminalLayer guide")
+     )},
+    {"scroll_history", (PyCFunction)TL_scroll_history, METH_O,
+     MCRF_METHOD(TerminalLayer, scroll_history,
          MCRF_SIG("(rows: int)", "None"),
          MCRF_DESC("Scroll the viewport through the scrollback: positive rows go back into history, negative toward the live screen. Clamped at both ends."),
          MCRF_ARGS_START
@@ -3476,7 +3529,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"cursor_visible", TL_get_cursor_visible, NULL,
      MCRF_PROPERTY(cursor_visible, "Whether the program shows the cursor, set with DECTCEM (bool, read-only)."), NULL},
     {"alt_screen", TL_get_alt_screen, NULL,
-     MCRF_PROPERTY(alt_screen, "Whether the program is on the alternate screen (modes 47/1047/1049) (bool, read-only). The alternate screen has no history: scroll() does nothing there."), NULL},
+     MCRF_PROPERTY(alt_screen, "Whether the program is on the alternate screen (modes 47/1047/1049) (bool, read-only). The alternate screen has no history: scroll_history() does nothing there."), NULL},
     {"mouse_tracking", TL_get_mouse_tracking, NULL,
      MCRF_PROPERTY(mouse_tracking, "Whether the program asked for mouse events with mode 1000, 1002 or 1003 (bool, read-only). If so, forward the wheel with mouse(). X10 (mode 9) is deliberately excluded, because ghostty does not report the wheel in X10."), NULL},
     {"alternate_scroll", TL_get_alternate_scroll, NULL,
@@ -3492,7 +3545,7 @@ static PyGetSetDef TL_getsetters[] = {
     {"scroll_offset", TL_get_scroll_offset, TL_set_scroll_offset,
      MCRF_PROPERTY(scroll_offset, "Rows the viewport is scrolled back into history (int); 0 is the live screen. An attached layer is never resized (its size is its Grid's); resize() on a detached layer keeps the line at the top of a scrolled-back view and adjusts this to match."), NULL},
     {"scroll_on_input", TL_get_scroll_on_input, TL_set_scroll_on_input,
-     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
+     MCRF_PROPERTY(scroll_on_input, "Whether input returns a scrolled-back viewport to the live screen (bool). Default True. Only input that sends bytes to the program snaps (sets scroll_offset to 0): a key press or repeat that encodes bytes (a modifier alone sends none), text(), and an accepted paste(). A mouse button press while the program has mouse reporting on and the view is scrolled back is swallowed: nothing is sent and the view does not snap (its release and motion are swallowed with it). Releases, motion, focus(), wheel steps and the layer's own writes (print(), move(), clear(), set(), fill(), ...) do not snap, nor do scroll_history() and the scroll_offset setter. With scroll_on_input False nothing snaps and nothing is swallowed."), NULL},
     {"scrollback", TL_get_scrollback, NULL,
      MCRF_PROPERTY(scrollback, "Lines of history asked for at construction (int, read-only). Approximate: history is trimmed a memory page at a time, and a page is about 570 rows at 80 columns (more when narrower). The layer holds at most scrollback rows or one page, whichever is larger, and up to one page fewer just after a trim: the default 1000 holds between about 430 and 1000 rows at 80 columns. Ask for more than you need; 0 keeps none. Very large values are bounded only by memory."), NULL},
     {"scrollback_rows", TL_get_scrollback_rows, NULL,
@@ -3576,7 +3629,7 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "it (None when there is none), on_select is called with it when the drag ends, clear_selection()\n"
         "removes it. A drag released outside the Grid ends there: the Grid holds the mouse capture from the\n"
         "press (#590), so the release reaches on_click, and mouse() stops the drag at the edge. A release\n"
-        "that never reaches mouse() ends the drag where the layer last saw it at the next left press. It belongs to the cells, not the text: output elsewhere, scroll() and resize() keep\n"
+        "that never reaches mouse() ends the drag where the layer last saw it at the next left press. It belongs to the cells, not the text: output elsewhere, scroll_history() and resize() keep\n"
         "it (it moves into history with its rows and reflows with them; it is gone once its rows are\n"
         "pruned from the scrollback, though with scrollback=0 the emulator leaves it on whatever scrolls\n"
         "into their place), and output that rewrites selected cells leaves them selected with the new text.\n"
@@ -3585,10 +3638,11 @@ PyTypeObject mcrfpydef::PyTerminalLayerType = {
         "screen switch (alternate screen on or off; a drag in progress then selects nothing). To copy\n"
         "each selection to the clipboard: term.on_select = mcrfpy.clipboard.set (#592).\n\n"
         "Mouse wheel: nothing is bound to it; the program decides what it means, and mouse_tracking,\n"
-        "alt_screen and alternate_scroll tell a handler which. In a wheel handler (up is True for SCROLL_UP):\n"
-        "    if term.mouse_tracking: term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)\n"
+        "alt_screen and alternate_scroll tell a handler which. In a Grid's on_scroll(pos, delta), with cell\n"
+        "the pointer's cell and up = delta.y > 0:\n"
+        "    if term.mouse_tracking: term.scroll(cell, delta)\n"
         "    elif term.alt_screen and term.alternate_scroll: term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)\n"
-        "    else: term.scroll(3 if up else -3)   # a no-op on the alternate screen\n\n"
+        "    else: term.scroll_history(3 if up else -3)   # a no-op on the alternate screen\n\n"
         "Example:\n"
         "    term = mcrfpy.TerminalLayer(grid_size=(80, 24))\n"
         "    grid = mcrfpy.Grid(grid_size=(80, 24), texture=term.texture, layers=[term])\n"

@@ -11,7 +11,6 @@ import mcrfpy
 from mcrfpy import automation
 import sys
 
-B = mcrfpy.MouseButton
 failures = []
 
 
@@ -26,10 +25,10 @@ scene = mcrfpy.Scene("issue432")
 mcrfpy.current_scene = scene
 
 frame = mcrfpy.Frame(pos=(500, 500), size=(100, 100))
-frame.on_click = lambda p, b, a: log.append(("frame", b))
+frame.on_scroll = lambda p, d: log.append(("frame", d.y))   # #730: the wheel is on_scroll
 grid = mcrfpy.Grid(grid_size=(20, 15), texture=mcrfpy.default_texture,
                    pos=(0, 300), size=(320, 240))
-grid.on_click = lambda p, b, a: log.append(("grid", b))
+grid.on_scroll = lambda p, d: log.append(("grid", d.y))
 scene.children.append(frame)
 scene.children.append(grid)
 
@@ -51,13 +50,13 @@ mcrfpy.step(0.016)
 del log[:]
 automation.scroll(-1, (40, 340))
 mcrfpy.step(0.016)
-check(log == [("grid", B.SCROLL_DOWN)], "scroll aimed at grid reaches grid, got %r" % log)
+check(log == [("grid", -1.0)], "scroll aimed at grid reaches grid, got %r" % log)
 
 # No pos: scrolls at the current mouse position (the grid, after the scroll above).
 del log[:]
 automation.scroll(1)
 mcrfpy.step(0.016)
-check(log == [("grid", B.SCROLL_UP)], "scroll() without pos uses current position, got %r" % log)
+check(log == [("grid", 1.0)], "scroll() without pos uses current position, got %r" % log)
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))

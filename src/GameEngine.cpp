@@ -1188,11 +1188,16 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     std::optional<EventScope> scope;
     if (has_kind) scope.emplace(*this, ev);
 
-    // #730: buttons and the wheel (#548: both wheels) go to the router as the InputEvent.
-    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased ||
-        event.type == sf::Event::MouseWheelScrolled)
+    // #730: buttons go to the router as the InputEvent; the wheel (#548: both wheels) is its
+    // own event, on its own hit path.
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
     {
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeButton(ev);
+        return;
+    }
+    else if (event.type == sf::Event::MouseWheelScrolled)
+    {
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeScroll(ev);
         return;
     }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)

@@ -167,13 +167,13 @@ s.write(b"\r\n".join(b"line%d" % i for i in range(10)))
 test("live screen shows the last 3", lines(s) == ["line7", "line8", "line9"], repr(s.screen_text()))
 test("history rows", s.scrollback_rows == 7, f"{s.scrollback_rows}")
 test("scroll_offset 0 is live", s.scroll_offset == 0)
-s.scroll(2)
-test("scroll(2) goes back 2 rows", lines(s) == ["line5", "line6", "line7"] and s.scroll_offset == 2,
+s.scroll_history(2)
+test("scroll_history(2) goes back 2 rows", lines(s) == ["line5", "line6", "line7"] and s.scroll_offset == 2,
      f"{s.screen_text()!r} {s.scroll_offset}")
 test("cursor (on the bottom live row) is off a viewport scrolled back 2", s.cursor is None, f"{s.cursor}")
-s.scroll(100)
+s.scroll_history(100)
 test("clamped at the top", lines(s)[0] == "line0" and s.scroll_offset == 7, f"{s.scroll_offset}")
-s.scroll(-3)
+s.scroll_history(-3)
 test("negative scrolls toward live", s.scroll_offset == 4, f"{s.scroll_offset}")
 s.write(b"\r\nnew")
 test("new output leaves a scrolled-back viewport where it was", s.scroll_offset >= 4 and "line" in lines(s)[0],
@@ -357,7 +357,7 @@ t.write(b"\x1b[?1000h\x1b[?1006h")  # normal tracking, SGR format
 test("SGR press", sent(lambda: t.mouse((3, 2), mcrfpy.MouseButton.LEFT, S.PRESSED)) == b"\x1b[<0;4;3M",
      repr(sent(lambda: None)))
 test("SGR release", sent(lambda: t.mouse((3, 2), mcrfpy.MouseButton.LEFT, S.RELEASED)) == b"\x1b[<0;4;3m")
-test("SGR wheel up", sent(lambda: t.mouse((0, 0), mcrfpy.MouseButton.SCROLL_UP)) == b"\x1b[<64;1;1M")
+test("SGR wheel up", sent(lambda: t.scroll((0, 0), (0, 1))) == b"\x1b[<64;1;1M")
 test("SGR right with ctrl", sent(lambda: t.mouse((1, 1), mcrfpy.MouseButton.RIGHT, S.PRESSED, "ctrl")) == b"\x1b[<18;2;2M")
 test("motion without button tracking sends nothing", sent(lambda: t.mouse((5, 1))) == b"")
 t.write(b"\x1b[?1000l\x1b[?1006l")
@@ -642,9 +642,9 @@ s, _ = term(10, 3, scrollback=100)
 s.write(b"\r\n".join(b"l%d" % i for i in range(20)))
 for n, want in ((2**63, 17), (10**30, 17), (-(2**63), 0), (-(10**30), 0), (2**63 - 1, 17), (-(2**63) + 1, 0)):
     s.scroll_offset = 0
-    s.scroll(5)
-    s.scroll(n)
-    test(f"scroll({n}) clamps", s.scroll_offset == want, f"{s.scroll_offset}")
+    s.scroll_history(5)
+    s.scroll_history(n)
+    test(f"scroll_history({n}) clamps", s.scroll_offset == want, f"{s.scroll_offset}")
 for n in (2**63, 10**30):
     s.scroll_offset = n
     test(f"scroll_offset = {n} clamps to the top", s.scroll_offset == 17, f"{s.scroll_offset}")

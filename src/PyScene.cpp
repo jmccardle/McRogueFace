@@ -18,7 +18,7 @@
 PyScene::PyScene(GameEngine* g) : Scene(g)
 {
     // #730: mouse buttons and the wheel no longer go through actions: GameEngine::processEvent
-    // hands their InputEvent to routeButton().
+    // hands their InputEvent to routeButton() / routeScroll().
 
     // console (` / ~ key) - don't hard code.
     //registerAction(ActionCode::KEY + sf::Keyboard::Grave, "debug_menu");
@@ -37,12 +37,12 @@ mcrf::InputRoot PyScene::inputRoot()
 void PyScene::routeButton(const mcrf::InputEvent& ev)
 {
     auto& capture = game->windowInput(ev.window).capture;
-    const bool button = ev.kind == mcrf::InputKind::MouseButton && ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < sf::Mouse::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 
     // #590: while a drawable holds the mouse capture, every button event is its own, wherever
-    // the pointer is (the wheel is never captured). Its last captured button's release ends it.
+    // the pointer is. Its last captured button's release ends it.
     if (button && capture.buttons) {
         auto holder = capture.holder.lock();
         if (holder || !press) {
@@ -86,6 +86,25 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
     }
     // Nobody consumed it (or a handler raised): no capture (4.5, 7).
     if (own_capture && result != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
+}
+
+void PyScene::routeScroll(const mcrf::InputEvent& ev)
+{
+    // Wherever the pointer is, whatever holds the capture (plan 4.5: the wheel is never captured).
+    if (!visible) return;   // plan row 23: an invisible scene takes no pointer input
+    const mcrf::InputRoot root = inputRoot();
+    const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Scroll);
+    if (path.empty()) return;
+    UIDrawable* target = path.back().node.get();
+    // The target, then each ancestor, until one consumes it (plan 3.3), while the link to the
+    // node called before is intact (S3), as routeButton does.
+    for (size_t i = path.size(); i-- > 0;) {
+        const auto& hop = path[i];
+        if (i + 1 < path.size() && !mcrf::stillLinked(root, hop.node.get(), *path[i + 1].node)) break;
+        if (i == 0 && path.size() > 1 && !mcrf::stillLinked(root, nullptr, *hop.node)) break;
+        const mcrf::InputResult result = mcrf::deliver(*hop.node, ev, hop.local, target, true);
+        if (result != mcrf::InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
+    }
 }
 
 void PyScene::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev)

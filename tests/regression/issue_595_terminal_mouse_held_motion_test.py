@@ -61,7 +61,7 @@ test("1003 right+middle held: the lowest (right)", t.m((8, 1)), b"\x1b[<34;9;2M"
 t.m((8, 1), B.RIGHT, S.RELEASED)
 test("1003 middle still held", t.m((9, 1)), b"\x1b[<33;10;2M")
 t.m((9, 1), B.MIDDLE, S.RELEASED)
-t.m((9, 1), B.SCROLL_UP)
+t.t.scroll((9, 1), (0, 1), mods=""); t.out.clear()
 test("1003 a wheel step is not held", t.m((10, 1)), b"\x1b[<35;11;2M")
 
 # Mode 1000: no motion reports at all, held or not.
@@ -91,7 +91,7 @@ test("after selection: no button held", t.m((6, 0)), b"\x1b[<35;7;1M")
 # Swallowed press (#573): scrolled back with reporting on, the press is swallowed and its motion
 # too; it is never held, so motion after its release is "no button".
 t = Term(b"\x1b[?1003h" + SGR, text=b"\r\n".join(b"line %d" % i for i in range(30)))
-t.t.scroll(3)
+t.t.scroll_history(3)
 test("swallowed press", t.m((1, 1), B.LEFT, S.PRESSED), b"")
 test("motion of a swallowed press", t.m((2, 1)), b"")
 test("its release", t.m((2, 1), B.LEFT, S.RELEASED), b"")

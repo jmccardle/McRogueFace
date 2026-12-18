@@ -290,6 +290,16 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
          "Callback for mouse movement within bounds. " \
          "Called with (pos: Vector) for each mouse movement while inside. " \
          "Performance note: Called frequently during movement - keep handlers fast." \
+     ), (void*)type_enum}, \
+    {"on_scroll", (getter)UIDrawable::get_on_scroll, (setter)UIDrawable::set_on_scroll, \
+     MCRF_PROPERTY(on_scroll, \
+         "Callback for the mouse wheel (Callable | None). " \
+         "Called with (pos: Vector, delta: Vector): pos in game coordinates, delta in wheel notches as floats, " \
+         "+y up and +x right, one axis per event (a diagonal turn is two events). " \
+         "Only a drawable with a scroll handler takes the wheel, so one with only on_click or hover handlers on top does not block it. " \
+         "Return a truthy value to consume the event; None or False passes it to the parent's on_scroll, and so on up. " \
+         "The wheel never captures the mouse and never moves hover: inside a Grid's on_scroll, hovered_cell is the cell under the pointer. " \
+         "A subclass may define on_scroll(self, pos, delta) instead." \
      ), (void*)type_enum}
 
 // Alignment system - automatic positioning relative to parent bounds

@@ -61,8 +61,7 @@ InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
 // report for nullptr) fails.
 InputResult input_result(PyObject* result, const char* what);
 
-// (pos: Vector, button: MouseButton, action: InputState) for a button or (legacy, until step 6)
-// wheel event. New reference, or null with the (engine-side) error printed.
+// (pos: Vector, button: MouseButton, action: InputState) for a button event. New reference, or null with the (engine-side) error printed.
 PyObject* click_args(const InputEvent& ev, sf::Vector2f pos);
 
 }  // namespace mcrf

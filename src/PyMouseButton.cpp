@@ -8,14 +8,10 @@ PyObject* PyMouseButton::mouse_button_enum_class = nullptr;
 struct MouseButtonEntry {
     const char* name;       // Python enum name (UPPER_SNAKE_CASE)
     int value;              // Integer value (matches sf::Mouse::Button)
-    const char* action;     // automation's button="..." name (#428); "wheel_*" are not buttons
+    const char* action;     // automation's button="..." name (#428)
 };
 
-// Custom values for scroll wheel (beyond sf::Mouse::Button range)
-static const int SCROLL_UP_VALUE = 10;
-static const int SCROLL_DOWN_VALUE = 11;
-static const int SCROLL_LEFT_VALUE = 12;   // #548
-static const int SCROLL_RIGHT_VALUE = 13;
+// #730: the wheel is not a button: it is on_scroll(pos, delta), so the table has the five buttons only.
 
 static const MouseButtonEntry mouse_button_table[] = {
     {"LEFT", sf::Mouse::Left, "left"},
@@ -23,10 +19,6 @@ static const MouseButtonEntry mouse_button_table[] = {
     {"MIDDLE", sf::Mouse::Middle, "middle"},
     {"X1", sf::Mouse::XButton1, "x1"},
     {"X2", sf::Mouse::XButton2, "x2"},
-    {"SCROLL_UP", SCROLL_UP_VALUE, "wheel_up"},
-    {"SCROLL_DOWN", SCROLL_DOWN_VALUE, "wheel_down"},
-    {"SCROLL_LEFT", SCROLL_LEFT_VALUE, "wheel_left"},      // #548
-    {"SCROLL_RIGHT", SCROLL_RIGHT_VALUE, "wheel_right"},
 };
 
 static const int NUM_MOUSE_BUTTON_ENTRIES = sizeof(mouse_button_table) / sizeof(mouse_button_table[0]);
@@ -40,14 +32,7 @@ void PyMouseButton::release_statics() {
 }
 
 PyObject* PyMouseButton::member_for(const mcrf::InputEvent& ev) {
-    int value;
-    if (ev.kind == mcrf::InputKind::Scroll) {   // the legacy wheel-as-click (until #730 step 6)
-        if (ev.scroll.y > 0) value = SCROLL_UP_VALUE;
-        else if (ev.scroll.y < 0) value = SCROLL_DOWN_VALUE;
-        else value = ev.scroll.x < 0 ? SCROLL_LEFT_VALUE : SCROLL_RIGHT_VALUE;
-    } else {
-        value = static_cast<int>(ev.button);
-    }
+    const int value = static_cast<int>(ev.button);
     for (int i = 0; i < NUM_MOUSE_BUTTON_ENTRIES; i++) {
         if (mouse_button_table[i].value != value) continue;
         if (!mouse_button_enum_class) {
@@ -69,7 +54,6 @@ PyObject* PyMouseButton::member_for(const mcrf::InputEvent& ev) {
 int PyMouseButton::button_from_action_name(const char* name, sf::Mouse::Button* out_button) {
     for (int i = 0; i < NUM_MOUSE_BUTTON_ENTRIES; i++) {
         if (strcmp(name, mouse_button_table[i].action) != 0) continue;
-        if (mouse_button_table[i].value >= sf::Mouse::ButtonCount) break;  // a wheel name
         *out_button = static_cast<sf::Mouse::Button>(mouse_button_table[i].value);
         return 1;
     }
@@ -84,7 +68,7 @@ PyObject* PyMouseButton::create_enum_class(PyObject* module) {
     code << "from enum import IntEnum\n\n";
 
     code << "class MouseButton(IntEnum):\n";
-    code << "    \"\"\"Enum representing mouse buttons and scroll wheel.\n";
+    code << "    \"\"\"Enum representing mouse buttons. The wheel is not a button: see on_scroll.\n";
     code << "    \n";
     code << "    Values:\n";
     code << "        LEFT: Left mouse button\n";
@@ -92,10 +76,6 @@ PyObject* PyMouseButton::create_enum_class(PyObject* module) {
     code << "        MIDDLE: Middle mouse button / scroll wheel click\n";
     code << "        X1: Extra mouse button 1\n";
     code << "        X2: Extra mouse button 2\n";
-    code << "        SCROLL_UP: Scroll wheel up\n";
-    code << "        SCROLL_DOWN: Scroll wheel down\n";
-    code << "        SCROLL_LEFT: Horizontal scroll wheel left\n";
-    code << "        SCROLL_RIGHT: Horizontal scroll wheel right\n";
     code << "    \"\"\"\n";
 
     // Add enum members
@@ -174,8 +154,7 @@ int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
         if (val == -1 && PyErr_Occurred()) {
             return 0;
         }
-        // Valid values: 0-4 (mouse buttons) or 10-13 (scroll wheel)
-        if ((val >= 0 && val <= 4) || (val >= SCROLL_UP_VALUE && val <= SCROLL_RIGHT_VALUE)) {
+        if (val >= 0 && val <= 4) {
             *out_button = static_cast<sf::Mouse::Button>(val);
             return 1;
         }
@@ -190,15 +169,13 @@ int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
         if (val == -1 && PyErr_Occurred()) {
             return 0;
         }
-        // Check if it's a valid mouse button (0-4) or scroll value (10-13)
-        if ((val >= 0 && val <= 4) || (val >= SCROLL_UP_VALUE && val <= SCROLL_RIGHT_VALUE)) {
+        if (val >= 0 && val <= 4) {
             *out_button = static_cast<sf::Mouse::Button>(val);
             return 1;
         }
         PyErr_Format(PyExc_ValueError,
             "Invalid MouseButton value: %ld. Must be 0 (LEFT), 1 (RIGHT), 2 (MIDDLE), "
-            "3 (X1), 4 (X2), 10 (SCROLL_UP), 11 (SCROLL_DOWN), "
-            "12 (SCROLL_LEFT), or 13 (SCROLL_RIGHT).", val);
+            "3 (X1) or 4 (X2).", val);
         return 0;
     }
 

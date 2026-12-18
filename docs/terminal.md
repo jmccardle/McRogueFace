@@ -443,16 +443,17 @@ def to_cell(pos):
     return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
+def on_scroll(pos, delta):
+    if term.mouse_tracking:                        # the program asked for the mouse
+        term.scroll(to_cell(pos), delta)
+    elif delta.y and term.alt_screen and term.alternate_scroll:
+        term.key(mcrfpy.Key.UP if delta.y > 0 else mcrfpy.Key.DOWN)
+    elif delta.y:                                  # scroll the history
+        term.scroll_history(3 if delta.y > 0 else -3)
+    return True   # handled: the wheel goes no further
+
+
 def on_click(pos, button, state):
-    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
-        up = button == mcrfpy.MouseButton.SCROLL_UP
-        if term.mouse_tracking:                    # the program asked for the mouse
-            term.mouse(to_cell(pos), button)
-        elif term.alt_screen and term.alternate_scroll:
-            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
-        else:                                      # scroll the history
-            term.scroll(3 if up else -3)
-        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
     return True   # handled: the press captures the mouse, so the drag's release comes here
@@ -462,6 +463,7 @@ def on_move(pos):
     term.mouse(to_cell(pos))
 
 
+grid.on_scroll = on_scroll
 grid.on_click = on_click
 grid.on_move = on_move
 
@@ -522,6 +524,7 @@ def resize_hosted(cols, rows):
     """resize_terminal (section 4) for the program on the PTY."""
     global grid
     grid = resize_terminal(term, grid, cols, rows)
+    grid.on_scroll = on_scroll
     grid.on_click = on_click                       # mouse callbacks belong to the Grid
     grid.on_move = on_move
     width, height = cols * tex.sprite_width, rows * tex.sprite_height
@@ -614,7 +617,7 @@ def on_key(key, state):
     kb = mcrfpy.keyboard
     if kb.shift and key in (mcrfpy.Key.PAGE_UP, mcrfpy.Key.PAGE_DOWN):
         if state != mcrfpy.InputState.RELEASED:
-            term.scroll(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
+            term.scroll_history(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
         return
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
@@ -636,18 +639,22 @@ scene.on_key = on_key
 
 - `pos` is a **cell** position, an `(x, y)` tuple or a `Vector`. Fractions address pixels inside the cell (the SGR
   pixel format reports them). A position outside the layer reports the nearest edge cell.
-- `button` is a `MouseButton`, a `SCROLL_*` wheel direction, or None.
+- `button` is a `MouseButton` or None.
 - `state` is `PRESSED` or `RELEASED` for a press or release. None for motion. The layer
-  remembers which buttons are held, so motion during a drag is reported with that button. A
-  wheel step is a press: pass the `SCROLL_*` button with `state` None. `PRESSED` or `RELEASED`
-  with `button` None raises `ValueError`.
+  remembers which buttons are held, so motion during a drag is reported with that button.
+  `PRESSED` or `RELEASED` with `button` None raises `ValueError`.
 - Nothing is sent while the program has mouse reporting off. Then a left drag selects text
   instead (section 9).
 
+`term.scroll(pos, delta, mods=None)` reports the wheel. Its arguments are those of a drawable's
+`on_scroll(pos, delta)` (#730), with `pos` a cell as for `mouse()`: `delta` is in notches, `+y`
+up and `+x` right, and one wheel press (buttons 4 to 7) is sent per whole notch. Fractions of a
+notch (a touchpad's) are kept, per axis, and added to the next call. Nothing is sent while
+reporting is off, and the wheel never selects and is never swallowed (#573).
+
 Nothing is wired for you. The Grid's mouse callbacks give **pixel** positions, so you convert
-them. `grid.on_click(pos, button, state)` delivers presses, releases and the wheel (as
-`MouseButton.SCROLL_UP` / `SCROLL_DOWN`, and `SCROLL_LEFT` / `SCROLL_RIGHT`, with state
-`PRESSED`); `grid.on_move(pos)` delivers motion. Use these rather than `grid.on_cell_click`,
+them. `grid.on_click(pos, button, state)` delivers presses and releases, `grid.on_move(pos)`
+motion and `grid.on_scroll(pos, delta)` the wheel. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
 
 A press the Grid's `on_click` consumes (by returning `True`, #730) gives the Grid the **mouse
@@ -661,9 +668,9 @@ read-only properties tell you which case you are in:
 
 | Condition | The wheel should |
 |---|---|
-| `term.mouse_tracking` (the program asked for mouse events: modes 1000, 1002, 1003) | be forwarded with `mouse()` |
+| `term.mouse_tracking` (the program asked for mouse events: modes 1000, 1002, 1003) | be forwarded with `scroll()` |
 | `term.alt_screen and term.alternate_scroll` (a full-screen program, alternate scroll on) | send Up / Down keys with `key()` |
-| otherwise | scroll the history: `term.scroll(3)` / `term.scroll(-3)` |
+| otherwise | scroll the history: `term.scroll_history(3)` / `term.scroll_history(-3)` |
 
 `alternate_scroll` is True by default. `mouse_tracking` does not count X10 mode (mode 9),
 which does not report the wheel.
@@ -679,16 +686,17 @@ def to_cell(pos):
     return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
+def on_scroll(pos, delta):
+    if term.mouse_tracking:                        # the program asked for the mouse
+        term.scroll(to_cell(pos), delta)
+    elif delta.y and term.alt_screen and term.alternate_scroll:
+        term.key(mcrfpy.Key.UP if delta.y > 0 else mcrfpy.Key.DOWN)
+    elif delta.y:                                  # scroll the history
+        term.scroll_history(3 if delta.y > 0 else -3)
+    return True   # handled: the wheel goes no further
+
+
 def on_click(pos, button, state):
-    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
-        up = button == mcrfpy.MouseButton.SCROLL_UP
-        if term.mouse_tracking:                    # the program asked for the mouse
-            term.mouse(to_cell(pos), button)
-        elif term.alt_screen and term.alternate_scroll:
-            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
-        else:                                      # scroll the history
-            term.scroll(3 if up else -3)
-        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
     return True   # handled: the press captures the mouse, so the drag's release comes here
@@ -698,6 +706,7 @@ def on_move(pos):
     term.mouse(to_cell(pos))
 
 
+grid.on_scroll = on_scroll
 grid.on_click = on_click
 grid.on_move = on_move
 ```
@@ -759,14 +768,14 @@ scroll back through.
   up to one page fewer just after a trim: the default 1000 holds between about 430 and 1000
   rows at 80 columns. Ask for more than you need. `scrollback=0` keeps none.
 - `term.scrollback_rows` is the number of rows held now.
-- `term.scroll(rows)`: positive goes back into history, negative toward the live screen,
-  clamped at both ends.
+- `term.scroll_history(rows)`: positive goes back into history, negative toward the live
+  screen, clamped at both ends. (`term.scroll(pos, delta)` is the wheel, section 7.)
 - `term.scroll_offset` is how far back the view is; 0 is the live screen. It is settable.
 - While scrolled back, new output leaves the view where it is (`scroll_offset` grows by the
   lines added below it).
 - `screen_text()` and `cursor` describe what is shown. `cursor` is None while the cursor is
   scrolled out of view.
-- The alternate screen (used by full-screen programs) has no history: `scroll()` does nothing
+- The alternate screen (used by full-screen programs) has no history: `scroll_history()` does nothing
   there, and does not raise.
 
 **`scroll_on_input`** (default True) returns a scrolled-back view to the live screen when you
@@ -778,7 +787,7 @@ type to the program. Only input that sends bytes to the program does this:
 | `text()` | key releases, mouse motion, `focus()` |
 | a `paste()` that is sent | wheel steps |
 | | the layer's own drawing: `print()`, `move()`, `clear()`, `set()`, `fill()`, ... |
-| | `scroll()` and assigning `scroll_offset` |
+| | `scroll_history()` and assigning `scroll_offset` |
 | | new program output |
 
 A mouse button press while the program has mouse reporting on and the view is scrolled back
@@ -825,7 +834,7 @@ call. `term.clear_selection()` removes the selection.
 | Keeps the selection | Clears it |
 |---|---|
 | output elsewhere on the screen | a press of any mouse button except the wheel |
-| `scroll()`: the selection moves into history with its rows | input typed to the program (a key that sends bytes, `text()`, `paste()`) |
+| `scroll_history()`: the selection moves into history with its rows | input typed to the program (a key that sends bytes, `text()`, `paste()`) |
 | `resize()`: it reflows with its rows | `clear_selection()` |
 | output that rewrites selected cells (they stay selected, with the new text) | a full terminal reset (RIS) |
 | | a switch to or from the alternate screen |

@@ -642,7 +642,7 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIGridView::inputChild
 }
 
 // #730 (plan 3.4): the cell is the view's innermost child. When the view itself is the target
-// of a button (or, until step 6, legacy wheel) event and the point is over it, the cell handler
+// of a button event and the point is over it, the cell handler
 // runs first; the view's own on_click only if that returned falsy or no cell is under the
 // point. A click that bubbled up from a drawable in `children` covered the cell, and the cell
 // is that child's sibling, not its ancestor: on_click only. Under capture the holder is the
@@ -663,8 +663,9 @@ mcrf::InputResult UIGridView::onInput(const mcrf::InputEvent& ev)
         setHoveredCell(std::nullopt);
         if (McRFPy_API::exitPending()) return InputResult::Failed;
     }
-    if ((ev.kind == InputKind::MouseButton || ev.kind == InputKind::Scroll) &&
-        ev.target == this && ev.over && grid_data) {
+    // The wheel has no cell handler (plan 6): it reaches the view's on_scroll, below, with
+    // hovered_cell already current (the pointer moved there first).
+    if (ev.kind == InputKind::MouseButton && ev.target == this && ev.over && grid_data) {
         if (auto cell = cellAtLocal(ev.local)) {
             const InputResult r = fireCellClick(*cell, ev);
             if (r != InputResult::Pass) return r;

@@ -104,16 +104,17 @@ def to_cell(pos):
     return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
+def on_scroll(pos, delta):
+    if term.mouse_tracking:                        # the program asked for the mouse
+        term.scroll(to_cell(pos), delta)
+    elif delta.y and term.alt_screen and term.alternate_scroll:
+        term.key(mcrfpy.Key.UP if delta.y > 0 else mcrfpy.Key.DOWN)
+    elif delta.y:                                  # scroll the history
+        term.scroll_history(3 if delta.y > 0 else -3)
+    return True   # handled: the wheel goes no further
+
+
 def on_click(pos, button, state):
-    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
-        up = button == mcrfpy.MouseButton.SCROLL_UP
-        if term.mouse_tracking:                    # the program asked for the mouse
-            term.mouse(to_cell(pos), button)
-        elif term.alt_screen and term.alternate_scroll:
-            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
-        else:                                      # scroll the history
-            term.scroll(3 if up else -3)
-        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
     return True   # handled: the press captures the mouse, so the drag's release comes here
@@ -123,6 +124,7 @@ def on_move(pos):
     term.mouse(to_cell(pos))
 
 
+grid.on_scroll = on_scroll
 grid.on_click = on_click
 grid.on_move = on_move
 

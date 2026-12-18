@@ -235,10 +235,6 @@ submodule clipboard
   LEFT = 0
   MIDDLE = 2
   RIGHT = 1
-  SCROLL_DOWN = 11
-  SCROLL_LEFT = 12
-  SCROLL_RIGHT = 13
-  SCROLL_UP = 10
   X1 = 3
   X2 = 4
 [Perspective]
@@ -292,6 +288,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -349,6 +346,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -388,6 +386,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -564,6 +563,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -611,6 +611,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -691,6 +692,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -778,6 +780,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -921,6 +924,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -1162,6 +1166,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop parent: Any (rw)
   prop particle_count: int (ro)
@@ -1239,7 +1244,8 @@ submodule clipboard
   meth print :: print(text: str, pos=None, fg=None, bg=None, bold=False, italic=False, underline=False, blink=False, inverse=False, strike=False, faint=False) -> None
   meth resize :: resize(cols: int, rows: int) -> None
   meth screen_text :: screen_text() -> str
-  meth scroll :: scroll(rows: int) -> None
+  meth scroll :: scroll(pos, delta, mods=None) -> None
+  meth scroll_history :: scroll_history(rows: int) -> None
   meth selected_text :: selected_text() -> str | None
   meth set :: set(pos, index: int | str) -> None
   meth text :: text(text: str) -> None
@@ -1303,6 +1309,7 @@ submodule clipboard
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
   prop opacity: Any (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)

@@ -701,8 +701,11 @@ PyObject* McRFPy_Automation::_scroll(PyObject* self, PyObject* args, PyObject* k
     injectMouseEvent(sf::Event::MouseMoved, x, y);
 
     // Inject scroll event (#317: forward the resolved x/y position; clicks is
-    // the scroll delta, passed via its own argument).
-    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, sf::Mouse::Left, static_cast<float>(clicks), horizontal != 0);
+    // the scroll delta, passed via its own argument). #730: on_scroll's delta is (0, clicks), or
+    // (clicks, 0) horizontally: positive is right. The raw event carries the backends' horizontal
+    // convention (positive = left, as SFML's), which GameEngine::processEvent negates.
+    const float raw = static_cast<float>(horizontal ? -clicks : clicks);
+    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, sf::Mouse::Left, raw, horizontal != 0);
 
     return exitOrNone();
 }
@@ -1048,13 +1051,14 @@ static PyMethodDef automationMethods[] = {
     {"scroll", (PyCFunction)McRFPy_Automation::_scroll, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(automation, scroll,
          MCRF_SIG("(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False)", "None"),
-         MCRF_DESC("Scroll the mouse wheel at the specified position."),
+         MCRF_DESC("Turn the mouse wheel at the specified position: one wheel event, which on_scroll(pos, delta) receives with delta = (0, clicks), or (clicks, 0) with horizontal=True."),
          MCRF_ARGS_START
-         MCRF_ARG("clicks", "Number of scroll steps (positive = up, negative = down)")
+         MCRF_ARG("clicks", "Notches to turn: vertically positive = up, negative = down; horizontally positive = right, negative = left")
          MCRF_ARG("pos", "Position as (x, y) tuple, [x, y] list, Vector, or None for current position")
-         MCRF_ARG("horizontal", "Scroll the horizontal wheel instead (positive = left -> SCROLL_LEFT, negative = right -> SCROLL_RIGHT)")
+         MCRF_ARG("horizontal", "Turn the horizontal wheel instead (delta.x = clicks)")
          MCRF_NOTE("Like click(pos), a pos moves the simulated mouse there first (firing hover "
-                   "enter/exit), then scrolls; the widget under pos receives the scroll.")
+                   "enter/exit), then scrolls; the drawable under pos that handles on_scroll receives it, "
+                   "then its ancestors until one returns a truthy value.")
      )},
     {"mouseDown", (PyCFunction)McRFPy_Automation::_mouseDown, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(automation, mouseDown,

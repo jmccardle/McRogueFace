@@ -69,6 +69,7 @@ UIDrawable::InputHooks::InputHooks(const InputHooks& other)
     if (other.enter) enter = std::make_unique<PyHoverCallable>(*other.enter);
     if (other.exit) exit = std::make_unique<PyHoverCallable>(*other.exit);
     if (other.move) move = std::make_unique<PyHoverCallable>(*other.move);
+    if (other.scroll) scroll = std::make_unique<PyCallable>(*other.scroll);
 }
 
 UIDrawable::InputHooks& UIDrawable::hooks()
@@ -273,6 +274,17 @@ void UIDrawable::on_move_register(PyObject* callable)
 void UIDrawable::on_move_unregister()
 {
     if (input_hooks) input_hooks->move.reset();
+}
+
+// #730 - the wheel's callback
+void UIDrawable::on_scroll_register(PyObject* callable)
+{
+    hooks().scroll = std::make_unique<PyCallable>(callable);
+}
+
+void UIDrawable::on_scroll_unregister()
+{
+    if (input_hooks) input_hooks->scroll.reset();
 }
 
 PyObject* UIDrawable::get_int(PyObject* self, void* closure) {
@@ -909,6 +921,7 @@ int UIDrawable::traverseOwned(visitproc visit, void* arg) {
         MCRF_VISIT(mcrf::visit_callable(input_hooks->enter, visit, arg));
         MCRF_VISIT(mcrf::visit_callable(input_hooks->exit, visit, arg));
         MCRF_VISIT(mcrf::visit_callable(input_hooks->move, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->scroll, visit, arg));
     }
     return 0;
 }
@@ -1681,6 +1694,32 @@ int UIDrawable::set_on_move(PyObject* self, PyObject* value, void* closure) {
     return 0;
 }
 
+// #730 - Python API for on_scroll property
+PyObject* UIDrawable::get_on_scroll(PyObject* self, void* closure) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* d = extractDrawable(self, objtype);
+    if (!d) return NULL;
+    PyObject* ptr = d->scrollCallable() ? d->scrollCallable()->borrow() : nullptr;
+    if (ptr && ptr != Py_None) return Py_NewRef(ptr);
+    Py_RETURN_NONE;
+}
+
+int UIDrawable::set_on_scroll(PyObject* self, PyObject* value, void* closure) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* target = extractDrawable(self, objtype);
+    if (!target) return -1;
+    if (!value || value == Py_None) {
+        target->on_scroll_unregister();
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "on_scroll must be callable or None");
+        return -1;
+    }
+    target->on_scroll_register(value);
+    return 0;
+}
+
 // Animation shorthand helper - creates and starts an animation on a UIDrawable
 // This is a free function (not a member) to avoid incomplete type issues in UIBase.h template
 PyObject* UIDrawable_animate_impl(std::shared_ptr<UIDrawable> self, const char* type_name,
@@ -1695,6 +1734,7 @@ PyObject* UIDrawable_animate_impl(std::shared_ptr<UIDrawable> self, const char* 
 
 static const char* const kHandlerNames[UIDrawable::kHandlerCount] = {
     "on_click", "on_enter", "on_exit", "on_move", "on_cell_click", "on_cell_enter", "on_cell_exit",
+    "on_scroll",
 };
 
 const char* UIDrawable::handlerName(int i) { return kHandlerNames[i]; }
@@ -1775,6 +1815,7 @@ unsigned UIDrawable::drawableInterest(unsigned methods) const {
     if (enterCallable() || (methods & H_ON_ENTER)) bits |= inputBit(InputKind::MouseEnter);
     if (exitCallable() || (methods & H_ON_EXIT)) bits |= inputBit(InputKind::MouseExit);
     if (moveCallable() || (methods & H_ON_MOVE)) bits |= inputBit(InputKind::MouseMove);
+    if (scrollCallable() || (methods & H_ON_SCROLL)) bits |= inputBit(InputKind::Scroll);
     return bits;
 }
 
@@ -1825,14 +1866,14 @@ void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bo
     need_sort = false;
 }
 
-// (pos: Vector, button: MouseButton, action: InputState) for a button or (legacy) wheel event,
+// (pos: Vector, button: MouseButton, action: InputState) for a button event,
 // at the event's game position. New reference, or null with the error printed (an engine-side
 // failure: user code cannot cause it).
 PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
     mcrf::PyRef vec{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", pos.x, pos.y)};
     mcrf::PyRef button{vec ? PyMouseButton::member_for(ev) : nullptr};
     mcrf::PyRef state{button ? PyInputState::get_enum_member(
-        ev.kind == InputKind::MouseButton && ev.state == KeyState::Released ? 1 : 0) : nullptr};
+        ev.state == KeyState::Released ? 1 : 0) : nullptr};
     PyObject* args = state ? PyTuple_Pack(3, vec.get(), button.get(), state.get()) : nullptr;
     if (!args) PyErr_Print();
     return args;
@@ -1841,8 +1882,20 @@ PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
 mcrf::InputResult UIDrawable::pythonInput(const mcrf::InputEvent& ev) {
     using mcrf::InputKind; using mcrf::InputResult;
     switch (ev.kind) {
-        case InputKind::MouseButton:
         case InputKind::Scroll: {
+            // #730: on_scroll(pos: Vector, delta: Vector), delta in notches (+y up, +x right)
+            PyCallable* c = scrollCallable();
+            if (!c && !(pythonHandlers() & H_ON_SCROLL)) return InputResult::Pass;
+            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                  ev.pos.x, ev.pos.y)};
+            mcrf::PyRef delta{pos ? PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                          ev.scroll.x, ev.scroll.y) : nullptr};
+            mcrf::PyRef args{delta ? PyTuple_Pack(2, pos.get(), delta.get()) : nullptr};
+            if (!args) { PyErr_Print(); return InputResult::Pass; }   // building the arguments: engine error
+            if (c) return mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), "Scroll");
+            return callPythonMethod("on_scroll", args.get(), "Scroll method");
+        }
+        case InputKind::MouseButton: {
             PyClickCallable* c = clickCallable();
             if (!c && !(pythonHandlers() & H_ON_CLICK)) return InputResult::Pass;
             mcrf::PyRef args{mcrf::click_args(ev, ev.pos)};

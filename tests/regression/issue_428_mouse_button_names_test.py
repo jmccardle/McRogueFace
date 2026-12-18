@@ -1,6 +1,7 @@
 """
 Regression test for #428 -- scrolling over a grid cell delivered MouseButton.X1/X2
-to on_cell_click instead of SCROLL_UP/SCROLL_DOWN.
+to on_cell_click instead of the wheel's own members. Since #730 the wheel is not a
+button at all: it reaches on_scroll(pos, delta) only, never a click handler.
 
 Root cause: the engine's mouse action names ("wheel_up", ...) were converted to
 MouseButton by private tables in each dispatcher. UIGridView's mapped the wheel to
@@ -71,12 +72,8 @@ def events_at(pos, action):
 
 
 for name, pos in TARGETS:
-    got = events_at(pos, lambda p: automation.scroll(1, p))
-    check(got == [(name, B.SCROLL_UP, S.PRESSED)],
-          "%s: scroll up -> SCROLL_UP, got %r" % (name, got))
-    got = events_at(pos, lambda p: automation.scroll(-1, p))
-    check(got == [(name, B.SCROLL_DOWN, S.PRESSED)],
-          "%s: scroll down -> SCROLL_DOWN, got %r" % (name, got))
+    got = events_at(pos, lambda p: (automation.scroll(1, p), automation.scroll(-1, p)))
+    check(got == [], "%s: the wheel reaches no click handler (#730), got %r" % (name, got))
     for btn, member in (("left", B.LEFT), ("right", B.RIGHT), ("middle", B.MIDDLE),
                         ("x1", B.X1), ("x2", B.X2)):
         got = events_at(pos, lambda p: automation.click(p, button=btn))

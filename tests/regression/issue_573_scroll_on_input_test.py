@@ -27,7 +27,7 @@ def scrolled(modes=b"", **kw):
     out = []
     t = mcrfpy.TerminalLayer(texture=TEX, grid_size=(10, 3), scrollback=100, on_output=out.append, **kw)
     t.write(modes + b"\r\n".join(b"line%d" % i for i in range(10)))
-    t.scroll(3)
+    t.scroll_history(3)
     assert t.scroll_offset == 3
     out.clear()   # replies to the setup are not what is under test
     OUTS[id(t)] = out
@@ -72,8 +72,8 @@ case("text", lambda t: t.text("a"), True)
 case("mouse press, reporting off", lambda t: t.mouse((1, 1), B.LEFT, S.PRESSED), False)
 REPORT = b"\x1b[?1000h\x1b[?1006h"
 case("mouse release, reporting on", lambda t: t.mouse((1, 1), B.LEFT, S.RELEASED), False, REPORT)
-case("wheel, reporting on", lambda t: t.mouse((1, 1), B.SCROLL_UP), False, REPORT)
-case("wheel, reporting off", lambda t: t.mouse((1, 1), B.SCROLL_UP), False)
+case("wheel, reporting on", lambda t: t.scroll((1, 1), (0, 1)), False, REPORT)
+case("wheel, reporting off", lambda t: t.scroll((1, 1), (0, 1)), False)
 case("focus, reporting on", lambda t: t.focus(True), False, b"\x1b[?1004h")
 case("modifier LEFT_SHIFT", lambda t: t.key(K.LEFT_SHIFT, S.PRESSED), False)
 case("modifier LEFT_CONTROL", lambda t: t.key(K.LEFT_CONTROL, S.PRESSED), False)
@@ -105,7 +105,7 @@ b = sent(t)
 test("new press at live is reported", b.startswith(b"\x1b[<0;") and b.endswith(b"M"), repr(b))
 
 t = scrolled(REPORT)
-t.mouse((1, 1), B.SCROLL_UP)
+t.scroll((1, 1), (0, 1))
 test("wheel is reported, no snap", sent(t) != b"" and t.scroll_offset == 3)
 t = scrolled(b"")
 t.mouse((1, 1), B.LEFT, S.PRESSED)
@@ -202,7 +202,7 @@ test("bare printable key() sends nothing, no snap", t.scroll_offset == 3, f"{t.s
 t.text("a")
 test("text() after it snaps", t.scroll_offset == 0)
 
-t = scrolled(); t.scroll(1)
+t = scrolled(); t.scroll_history(1)
 test("scroll() never snaps", t.scroll_offset == 4)
 t.scroll_offset = 2
 test("scroll_offset setter never snaps", t.scroll_offset == 2)
