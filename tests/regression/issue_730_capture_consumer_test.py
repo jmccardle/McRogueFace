@@ -11,6 +11,7 @@ Also covered:
 - review S2: a release injected inside the press handler ends the provisional capture, and
   the outer dispatch does not re-create it for an ancestor that consumes the press later.
 """
+import io
 import sys
 import mcrfpy
 from mcrfpy import automation
@@ -108,8 +109,16 @@ a = mcrfpy.Frame(pos=(50, 50), size=(100, 100))
 a.on_click = recorder("a", True, on_press=boom)
 scene.children.append(a)
 mcrfpy.config.exit_on_exception = False
-automation.mouseDown(IN_A)
-mcrfpy.config.exit_on_exception = True
+real_stderr, sys.stderr = sys.stderr, io.StringIO()
+try:
+    automation.mouseDown(IN_A)
+finally:
+    captured, sys.stderr = sys.stderr.getvalue(), real_stderr
+    mcrfpy.config.exit_on_exception = True
+check(captured.count("Traceback (most recent call last)") == 1
+      and captured.count("RuntimeError: expected: issue_730 capture test") == 1,
+      "continue mode: the raise was reported once, on sys.stderr (%d tracebacks, %d lines)"
+      % (captured.count("Traceback (most recent"), captured.count("\n")))
 check(mcrfpy.mouse.capture is None, "a press handler that raised takes no capture")
 automation.mouseUp(IN_A)
 

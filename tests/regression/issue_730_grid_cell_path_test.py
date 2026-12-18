@@ -15,6 +15,7 @@ Also covered:
   the view's on_click only;
 - no stale cell: a click a grid child took leaves nothing behind for a later click (#365).
 """
+import io
 import sys
 import mcrfpy
 from mcrfpy import automation
@@ -199,14 +200,23 @@ grid.on_click = view_handler("view")
 
 def boom(cell, button, state):
     log.append(("boom", state))
-    raise RuntimeError("expected: issue_730 cell path test")
+    if state == P:                       # the press only: the release below must not raise
+        raise RuntimeError("expected: issue_730 cell path test")
 
 
 grid.on_cell_click = boom
 scene.children.append(grid)
 mcrfpy.config.exit_on_exception = False
-automation.mouseDown((104, 104))
-mcrfpy.config.exit_on_exception = True
+real_stderr, sys.stderr = sys.stderr, io.StringIO()
+try:
+    automation.mouseDown((104, 104))
+finally:
+    captured, sys.stderr = sys.stderr.getvalue(), real_stderr
+    mcrfpy.config.exit_on_exception = True
+check(captured.count("Traceback (most recent call last)") == 1
+      and captured.count("RuntimeError: expected: issue_730 cell path test") == 1,
+      "continue mode: the raise was reported once, on sys.stderr (%d tracebacks, %d lines)"
+      % (captured.count("Traceback (most recent"), captured.count("\n")))
 check(log == [("boom", P)], f"a cell handler that raised stops the view's on_click (got {log})")
 check(mcrfpy.mouse.capture is None, "a handler that raised takes no capture")
 automation.mouseUp((104, 104))

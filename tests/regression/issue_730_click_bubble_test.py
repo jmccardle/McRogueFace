@@ -14,6 +14,7 @@ Also covered:
 - a handler that raised consumes the click (continue mode, review S4);
 - an unconsumed click is dropped at the root: a covered sibling never gets it.
 """
+import io
 import sys
 import mcrfpy
 from mcrfpy import automation
@@ -156,9 +157,17 @@ def boom():
 
 
 build(inner_action=boom)
-automation.click(IN_INNER)
+real_stderr, sys.stderr = sys.stderr, io.StringIO()
+try:
+    automation.click(IN_INNER)
+finally:
+    captured, sys.stderr = sys.stderr.getvalue(), real_stderr
+    mcrfpy.config.exit_on_exception = True
+check(captured.count("Traceback (most recent call last)") == 1
+      and captured.count("RuntimeError: expected: issue_730 bubble test") == 1,
+      "continue mode: the raise was reported once, on sys.stderr (%d tracebacks, %d lines)"
+      % (captured.count("Traceback (most recent"), captured.count("\n")))
 check(log == ["inner"], f"a handler that raised consumes the click (got {log})")
-mcrfpy.config.exit_on_exception = True
 
 # --- an unconsumed click is dropped at the root; covered siblings never see it ------------------
 while len(scene.children):
