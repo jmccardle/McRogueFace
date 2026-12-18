@@ -401,6 +401,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
         // completion would otherwise replace this scene with its own target.
         transition.type = TransitionType::None;
         std::string old_scene = scene;
+        if (sceneName != scene) leaveSceneInput();   // #730 (S9): while the old scene is current
         scene = sceneName;
 
         // Trigger Python scene lifecycle events
@@ -481,6 +482,8 @@ void GameEngine::registerScene(const std::string& name, std::shared_ptr<Scene> s
 }
 
 void GameEngine::unregisterScene(const std::string& name) {
+    // #730 (S9): before anything is looked up, since the exits it fires run Python
+    if (scene == name && scenes.count(name)) leaveSceneInput();
     auto it = scenes.find(name);
     if (it != scenes.end()) {
         // A transition to or from this scene cannot complete: its end would make an
@@ -706,11 +709,13 @@ void GameEngine::doFrame()
         if (transition.isComplete())
         {
             // Transition complete - finalize scene change
-            scene = transition.toScene;
+            // #730 (S9): the old scene's hover and capture end while it is current. Their
+            // callbacks run Python, so the transition's names are taken first.
+            const std::string from = transition.fromScene, to = transition.toScene;
+            if (to != scene) leaveSceneInput();
+            scene = to;
             transition.type = TransitionType::None;
-
-            // Trigger Python scene lifecycle events
-            McRFPy_API::triggerSceneChange(transition.fromScene, transition.toScene);
+            McRFPy_API::triggerSceneChange(from, to);
         }
         else
         {
@@ -1106,7 +1111,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
 
     // #601: the event's own position, in game coordinates, is where the pointer is: click
     // handlers hit-test there (never at the hardware cursor, which an injected event does
-    // not move), and hover walks from there. Automation sends game coordinates already.
+    // not move), and hover is hit-tested there. Automation sends game coordinates already.
     auto notePointer = [&](int x, int y) {
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
@@ -1192,13 +1197,10 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
         actionCode = ActionCode::keycode(event.key.code);
-    // #140 - Handle mouse movement for hover detection
+    // #140, #730: motion: the hover hit path (PyScene::routeHover)
     else if (event.type == sf::Event::MouseMoved)
     {
-        // Cast to PyScene to call do_mouse_hover
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_hover(in.pointer);
-        }
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeHover(ev);
         return;
     }
     // #363 - The cursor left the window. No further MouseMoved will arrive, so
@@ -1217,9 +1219,8 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         // it: the motion and the release made outside are what capture is for.)
         if (event.type == sf::Event::LostFocus && in.capture.buttons &&
             !releaseCapturedButtons(in.capture.buttons)) return;
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) {
-            pyscene->do_mouse_leave();
-        }
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
+            pyscene->clearHover(in.id, in.hover_pos);   // exits report the last hover position
         if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
         return;
     }
@@ -1261,6 +1262,16 @@ std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
     // A holder that no longer exists still owns its buttons' releases (they go to nobody), so
     // the state is kept until they arrive; it just has no holder to report.
     return main_input.capture.buttons ? main_input.capture.holder.lock() : nullptr;
+}
+
+void GameEngine::leaveSceneInput()
+{
+    auto* pyscene = dynamic_cast<PyScene*>(currentScene());
+    if (!pyscene) return;
+    auto& in = main_input;
+    pyscene->clearHover(in.id, in.pointer);
+    if (McRFPy_API::exitPending()) return;   // #557
+    if (in.capture.buttons) releaseCapturedButtons(in.capture.buttons);
 }
 
 bool GameEngine::releaseCapturedButtons(unsigned mask)
@@ -1672,9 +1683,13 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     if (transition.type != TransitionType::None) {
         transition.update(actual_dt);
         if (transition.isComplete()) {
-            scene = transition.toScene;
+            // #730 (S9): the old scene's hover and capture end while it is current. Their
+            // callbacks run Python, so the transition's names are taken first.
+            const std::string from = transition.fromScene, to = transition.toScene;
+            if (to != scene) leaveSceneInput();
+            scene = to;
             transition.type = TransitionType::None;
-            McRFPy_API::triggerSceneChange(transition.fromScene, transition.toScene);
+            McRFPy_API::triggerSceneChange(from, to);
         }
     }
 

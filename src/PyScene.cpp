@@ -14,16 +14,6 @@
 #include "PyInputState.h"       // For InputState enum
 #include "InputRouter.h"        // #730
 #include <algorithm>
-#include <functional>
-
-// #730: the events of the hover walk, for UIDrawable::onInput (step 5 replaces the walk).
-static mcrf::InputEvent pointer_event(mcrf::InputKind kind, sf::Vector2f pos)
-{
-    mcrf::InputEvent ev;
-    ev.kind = kind;
-    ev.pos = ev.local = pos;
-    return ev;
-}
 
 PyScene::PyScene(GameEngine* g) : Scene(g)
 {
@@ -119,124 +109,147 @@ void PyScene::doAction(std::string name, std::string type)
     }
 }
 
-// #140 - Mouse enter/exit tracking
-void PyScene::do_mouse_hover(sf::Vector2f mousepos)
+// #730 (plan 4.4): hover from the one hit-test.
+void PyScene::routeHover(const mcrf::InputEvent& ev)
 {
-    // Game coordinates: GameEngine::processEvent mapped a real event's window pixels (#601).
-    game->windowInput().hover_pos = mousepos;   // #363: what a window leave reports
-    // #590: the capture's holder gets every motion, wherever the pointer is. Held for the walk,
-    // which then skips the holder's own on_move (it gets it once, here, after the walk).
+    game->windowInput(ev.window).hover_pos = ev.pos;   // #363: what a window leave reports
+    hoverTo(ev, true);
+}
+
+void PyScene::clearHover(mcrf::WindowId window, sf::Vector2f pos)
+{
+    auto& in = game->windowInput(window);
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseExit;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
+    ev.mods = in.mods;
+    ev.pos = ev.local = pos;
+    ev.buttons_down = in.buttons_down;
+    hoverTo(ev, false);
+}
+
+namespace {
+unsigned depthOf(const UIDrawable& d)
+{
+    unsigned n = 0;
+    for (auto p = d.getParent(); p; p = p->getParent()) ++n;
+    return n;
+}
+}  // namespace
+
+void PyScene::hoverTo(const mcrf::InputEvent& ev, bool over)
+{
+    using mcrf::InputKind;
+    auto& in = game->windowInput(ev.window);
+    const mcrf::InputRoot root = inputRoot();
+
+    // The new hovered set: the hover path (root first), then the passive set. An invisible
+    // scene is not drawn, so it hovers nothing (row 23).
+    mcrf::HitPath path, passive;
+    if (over && visible) path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Hover, &passive);
+    UIDrawable* target = path.empty() ? nullptr : path.back().node.get();
+    struct Now { std::shared_ptr<UIDrawable> node; unsigned depth; };
+    std::vector<Now> now;
+    now.reserve(path.size() + passive.size());
+    for (const auto& hop : path) now.push_back({hop.node, depthOf(*hop.node)});
+    for (const auto& hop : passive) now.push_back({hop.node, depthOf(*hop.node)});
+    auto in_now = [&](const UIDrawable* d) {
+        for (const auto& n : now) if (n.node.get() == d) return true;
+        return false;
+    };
+
+    // State first, callbacks second (review S2): the new state and every `hovered` bit are
+    // committed before any callback runs, so a nested event (an injected motion, a scene switch)
+    // diffs against it. `left` holds the drawables owed an exit; the dispatch keeps them alive.
+    std::vector<Now> left;
+    std::vector<mcrf::WindowInput::Hovered> next;
+    next.reserve(now.size());
+    for (const auto& h : in.hover) {
+        auto n = h.node.lock();
+        if (!n) continue;
+        if (in_now(n.get())) continue;
+        n->hovered = false;
+        if (h.notified) left.push_back({n, h.depth});
+    }
+    std::vector<Now> entered;
+    for (const auto& n : now) {
+        bool notified = false;
+        for (const auto& h : in.hover)
+            if (h.node.lock() == n.node) { notified = h.notified; break; }
+        if (!notified) entered.push_back(n);   // owed its enter (a nested event may have kept one owed)
+        n.node->hovered = true;
+        next.push_back({n.node, n.depth, notified});
+    }
+    in.hover = std::move(next);
+    in.hover_serial = ev.serial;
+    std::stable_sort(left.begin(), left.end(), [](const Now& a, const Now& b) { return a.depth > b.depth; });
+    std::stable_sort(entered.begin(), entered.end(), [](const Now& a, const Now& b) { return a.depth < b.depth; });
+
+    auto handles = [](UIDrawable& d, InputKind k) {
+        return ((d.inputInterest() | d.inputTracks()) & mcrf::inputBit(k)) != 0;
+    };
+    auto send = [&](UIDrawable& d, InputKind k, sf::Vector2f local, bool on_path) {
+        mcrf::InputEvent e = ev;
+        e.kind = k;
+        mcrf::deliver(d, e, local, target, on_path);
+    };
+    // The entry of `d` in the CURRENT state (a nested event may have replaced it), or null.
+    auto entry = [&](const UIDrawable* d) -> mcrf::WindowInput::Hovered* {
+        for (auto& h : in.hover) if (h.node.lock().get() == d) return &h;
+        return nullptr;
+    };
+
+    // 1. Exits, deepest first, to every drawable that left and was entered, attached or not
+    //    (row 20: removed or hidden while hovered). Owed whatever a nested event did since.
+    for (const auto& l : left) {
+        if (McRFPy_API::exitPending()) return;   // #557
+        if (!handles(*l.node, InputKind::MouseExit)) continue;
+        sf::Vector2f local = ev.pos;
+        mcrf::globalToLocal(root, *l.node, ev.pos, local);
+        send(*l.node, InputKind::MouseExit, local, false);
+    }
+
+    // 2. Enters, outermost first, to the drawables that came and are still hovered (a nested
+    //    event may have exited them already: then they are owed nothing) and still attached
+    //    (S3). One detached by an earlier callback gets nothing and is no longer hovered.
+    for (const auto& n : entered) {
+        if (McRFPy_API::exitPending()) return;
+        auto* h = entry(n.node.get());
+        if (!h || h->notified) continue;
+        sf::Vector2f local;
+        if (!mcrf::globalToLocal(root, *n.node, ev.pos, local)) {
+            n.node->hovered = false;
+            in.hover.erase(in.hover.begin() + (h - in.hover.data()));
+            continue;
+        }
+        h->notified = true;
+        if (handles(*n.node, InputKind::MouseEnter)) send(*n.node, InputKind::MouseEnter, local, true);
+    }
+
+    // 3. Moves, outermost first, to every hovered drawable, unless a nested event has replaced
+    //    this state (its own moves are the current ones). The capture's holder gets its move
+    //    once, below, wherever the pointer is (#590).
+    if (!over) return;
     auto holder = game->mouseCaptureHolder();
-    dispatch_hover(mousepos, true, holder.get());
-    if (!holder || McRFPy_API::exitPending()) return;
-    holder->onInput(pointer_event(mcrf::InputKind::MouseMove, mousepos));
-}
-
-// #363 - The cursor left the window. sf::Event::MouseLeft carries no coordinates,
-// and no further MouseMoved will arrive, so without this every drawable the mouse
-// was over stays hovered forever: on_exit / on_cell_exit never fire and
-// grid.hovered_cell keeps reporting a cell the cursor is nowhere near.
-//
-// This is the ordinary hover walk with hit_allowed=false at the root, which is
-// exactly "the mouse is over nothing": every hovered drawable takes its normal exit
-// path and none can enter. Exit callbacks get the last known cursor position -- the
-// same convention the DOM's mouseleave uses; there is no more recent position to
-// report, and inventing one would be a lie.
-void PyScene::do_mouse_leave()
-{
-    dispatch_hover(game->windowInput().hover_pos, false);
-}
-
-void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured)
-{
-    // Helper function to process hover for a single drawable and its children.
-    //
-    // `point` is in the drawable's PARENT-local coordinate space -- the same
-    // convention the hit-test uses. At the top level that is the global/scene space
-    // (identical to the old contains_point() behavior, since global position is
-    // just the sum of ancestor positions). Descending into a Frame subtracts the
-    // frame's position; descending into a Grid applies the view's camera
-    // (localToGridWorld), which is what makes grid children hoverable at all (#355).
-    //
-    // `hit_allowed` is false while walking the children of a grid the mouse is NOT
-    // over: the camera transform is affine, so an outside point still maps to some
-    // grid-world coordinate, which could land on an off-screen child. Those subtrees
-    // must only ever fire exits, never enters.
-    //
-    // #729: hover callbacks run DURING the walk and may change the very children vector
-    // being walked (a tooltip appended in on_enter, removed in on_exit). Walking the live
-    // vector was undefined behaviour: a removed child whose last reference went away was
-    // freed under the walk (SIGILL, __cxa_pure_virtual), and an append could reallocate the
-    // vector under the iterator. So every level walks a snapshot of its shared_ptrs, which
-    // keeps each child alive until the walk is done, and skips a child that a callback
-    // earlier in the walk took out of that collection (it is no longer under this parent, so
-    // it gets no events from it). The check is O(1) while nothing changed.
-    using Children = std::vector<std::shared_ptr<UIDrawable>>;
-    std::function<void(UIDrawable*, sf::Vector2f, bool)> processHover;
-    auto walkChildren = [&](const std::shared_ptr<Children>& live, sf::Vector2f point, bool hit_allowed) {
-        if (!live) return;
-        const Children snapshot = *live;
-        for (size_t i = 0; i < snapshot.size(); ++i) {
-            if (McRFPy_API::exitPending()) return;  // #557
-            const auto& child = snapshot[i];
-            const bool attached = (i < live->size() && (*live)[i] == child) ||
-                                  std::find(live->begin(), live->end(), child) != live->end();
-            if (attached) processHover(child.get(), point, hit_allowed);
-        }
-    };
-    processHover = [&](UIDrawable* drawable, sf::Vector2f point, bool hit_allowed) {
-        if (!drawable || !drawable->visible) return;
-        if (McRFPy_API::exitPending()) return;  // #557: a hover callback asked to exit
-
-        // #689, #692: hover tests the drawn shape, as the click test does: the point in
-        // the drawable's local space (UIDrawable::localToParent), against its hit shape.
-        bool is_inside = hit_allowed && drawable->containsLocal(drawable->parentToLocal(point));
-        bool was_hovered = drawable->hovered;
-
-        if (is_inside && !was_hovered) {
-            // Mouse entered
-            drawable->hovered = true;
-            // #184, #730: the property callable, else the Python subclass method (pythonInput)
-            drawable->onInput(pointer_event(mcrf::InputKind::MouseEnter, mousepos));
-        } else if (!is_inside && was_hovered) {
-            // Mouse exited
-            drawable->hovered = false;
-            drawable->onInput(pointer_event(mcrf::InputKind::MouseExit, mousepos));
-        }
-
-        // #141 - on_move while the mouse is inside (#730: pythonInput, as above)
-        if (is_inside && drawable != captured)   // #590: the capture's holder gets it after the walk
-            drawable->onInput(pointer_event(mcrf::InputKind::MouseMove, mousepos));
-
-        // #355 - cell enter/exit (no-op for non-grid drawables)
-        drawable->updateHover(point, hit_allowed);
-
-        // Process children for Frame elements (children are positioned relative
-        // to the frame's own position).
-        if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
-            auto frame = static_cast<UIFrame*>(drawable);
-            // #730: the space the children are drawn in (rendersToTexture)
-            walkChildren(frame->children, frame->localToChildren(frame->parentToLocal(point)), hit_allowed);
-        }
-        // #355 - Grid overlay children live in GRID-WORLD PIXEL coordinates, so the
-        // mouse point must go through the view's camera exactly as the click hit-test
-        // does. Children are always visited (even when the mouse is outside the view)
-        // so a child that was hovered still receives its on_exit.
-        else if (drawable->derived_type() == PyObjectsEnum::UIGRIDVIEW) {
-            auto view = static_cast<UIGridView*>(drawable);
-            if (view->children) {
-                sf::Vector2f local = view->parentToLocal(point);
-                sf::Vector2f grid_world = view->localToChildren(local);
-                bool inside_view = hit_allowed && view->containsLocal(local);
-                walkChildren(view->children, grid_world, inside_view);
-            }
-        }
-    };
-
-    // Process all top-level UI elements. in_window is false only on the #363
-    // mouse-left-the-window path, where it propagates down as hit_allowed=false and
-    // turns the whole walk into a pure exit sweep.
-    walkChildren(ui_elements, mousepos, in_window);
+    std::vector<Now> moved = now;
+    std::stable_sort(moved.begin(), moved.end(), [](const Now& a, const Now& b) { return a.depth < b.depth; });
+    for (const auto& n : moved) {
+        if (McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+        if (n.node == holder || !handles(*n.node, InputKind::MouseMove)) continue;
+        auto* h = entry(n.node.get());
+        sf::Vector2f local;
+        if (!h || !h->notified || !mcrf::globalToLocal(root, *n.node, ev.pos, local)) continue;
+        send(*n.node, InputKind::MouseMove, local, true);
+    }
+    if (!holder || McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+    // `over`: the holder is hovered, so a grid holder reports the cell under the pointer.
+    sf::Vector2f local = ev.pos;
+    const bool attached = mcrf::globalToLocal(root, *holder, ev.pos, local);
+    const auto* h = entry(holder.get());
+    mcrf::InputEvent e = ev;
+    e.kind = InputKind::MouseMove;
+    mcrf::deliver(*holder, e, local, holder.get(), attached && h && h->notified);
 }
 
 void PyScene::render()

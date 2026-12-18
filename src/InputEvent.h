@@ -10,6 +10,7 @@
 #include <bitset>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 class UIDrawable;
 
@@ -61,8 +62,21 @@ struct WindowInput {
     uint64_t keystroke = 0;          // #564: serial of the last key event; its text shares it
 
     sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
-    sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover walk (MouseMoved);
+    sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);
                                        // a window leave reports it to the exit callbacks
+
+    // #730 (plan 4.4): what the pointer hovers, as of the last hover event: the hover hit path
+    // and the passive set (transparent drawables containing the point, reached before the
+    // target). Exactly these drawables have `hovered` set. `notified`: the drawable has been
+    // given its enter (or is being given it), so it is owed an exit. `serial` is the event that
+    // set the state: a dispatch whose state a nested event replaced stops its stale deliveries.
+    struct Hovered {
+        std::weak_ptr<UIDrawable> node;
+        unsigned depth = 0;          // ancestors above it (exits go deepest first, enters outermost first)
+        bool notified = false;
+    };
+    std::vector<Hovered> hover;
+    uint64_t hover_serial = 0;
     unsigned buttons_down = 0;       // bit per sf::Mouse::Button; forgotten on focus loss
 
     Modifiers mods;                  // #497: the modifiers of the last key event

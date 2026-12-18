@@ -14,8 +14,17 @@ public:
     void doAction(std::string, std::string) override final;
     void render() override final;
 
-    void do_mouse_hover(sf::Vector2f mousepos);  // #140 - Mouse enter/exit tracking (game coords)
-    void do_mouse_leave();              // #363 - cursor left the window
+    // #730 (plan 4.4): a pointer motion. The hover hit path (HitClass::Hover) and its passive
+    // set are diffed against the window's hover state; the new state and every `hovered` bit are
+    // committed first, then the drawables that left get MouseExit (deepest first), those that
+    // came get MouseEnter (outermost first), and every hovered drawable gets MouseMove. A
+    // drawable gets a kind only if it handles or tracks it. The mouse capture's holder (#590)
+    // gets its MouseMove once, wherever the pointer is.
+    void routeHover(const mcrf::InputEvent& ev);
+    // #730: the pointer is over nothing of this scene: the window lost it (#363) or its focus
+    // (#367), or this scene stops being current (review S9). The same diff, against nothing;
+    // exits report `pos`.
+    void clearHover(mcrf::WindowId window, sf::Vector2f pos);
 
     // #730: a mouse button or (legacy, until step 6) wheel event: to the mouse capture's holder
     // (#590), else hit-tested (HitClass::Click) and bubbled from the target up to the root until
@@ -31,9 +40,6 @@ public:
     bool ui_elements_need_sort = true;
 
 private:
-    // #363 - Shared hover walk. in_window=false makes it an exit-only sweep (no
-    // drawable may become hovered), which is what a window-leave means.
-    // #590: `captured` (the mouse capture's holder, or null) gets no on_move from the walk; its
-    // caller delivers that one wherever the pointer is.
-    void dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured = nullptr);
+    // The hover diff of routeHover / clearHover. `over`: hit-test at ev.pos (false: nothing).
+    void hoverTo(const mcrf::InputEvent& ev, bool over);
 };

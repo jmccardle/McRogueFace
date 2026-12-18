@@ -480,6 +480,11 @@ public:
     // Run on a new press of a captured button and on focus loss (processEvent). False when a
     // callback asked to exit (#557), so the caller stops.
     bool releaseCapturedButtons(unsigned mask);
+    // #730 (plan 4.4, 4.5; review S9): the current scene is about to stop being current (called
+    // where `scene` changes, while the old scene is still current). Every drawable it hovers
+    // gets its exit, at the last pointer position, then the capture's holder the release of
+    // each button it holds. The next motion enters the new scene's drawables.
+    void leaveSceneInput();
 
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key

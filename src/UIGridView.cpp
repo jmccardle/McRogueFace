@@ -648,9 +648,21 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIGridView::inputChild
 // is that child's sibling, not its ancestor: on_click only. Under capture the holder is the
 // target, and `over` says whether the pointer is over it. A view with no grid data has no
 // cells, so a cell handler alone does nothing there.
+//
+// Hover (plan 3.4, 4.4): the view gets MouseEnter/Move/Exit as a node of the hover path, or
+// through the passive set when it only tracks hover (no hover handler: inputTracks). Either
+// way the cell under the pointer is hovered_cell, then the view's own handler runs. `over` is
+// false only for the capture's holder moved over by the pointer elsewhere: no cell then.
 mcrf::InputResult UIGridView::onInput(const mcrf::InputEvent& ev)
 {
     using mcrf::InputKind; using mcrf::InputResult;
+    if (ev.kind == InputKind::MouseEnter || ev.kind == InputKind::MouseMove) {
+        setHoveredCell(ev.over ? cellAtLocal(ev.local) : std::nullopt);
+        if (McRFPy_API::exitPending()) return InputResult::Failed;   // #557
+    } else if (ev.kind == InputKind::MouseExit) {
+        setHoveredCell(std::nullopt);
+        if (McRFPy_API::exitPending()) return InputResult::Failed;
+    }
     if ((ev.kind == InputKind::MouseButton || ev.kind == InputKind::Scroll) &&
         ev.target == this && ev.over && grid_data) {
         if (auto cell = cellAtLocal(ev.local)) {
@@ -1284,6 +1296,10 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
     if (self->data->grid_data) {
         self->data->grid_data->unregisterView(self->data.get());
     }
+    // #730: a cell of the old map is not hovered any more (its on_cell_exit fires); the next
+    // motion hovers the new map's cell. The callback is user code: an exit it asked for wins.
+    self->data->setHoveredCell(std::nullopt);
+    if (McRFPy_API::propagatePendingExit()) return -1;
     if (value == Py_None) {
         self->data->grid_data = nullptr;
         return 0;
@@ -1712,18 +1728,15 @@ bool UIGridView::fireCellExit(sf::Vector2i cell) {
     return false;
 }
 
-// #355 - UIDrawable input virtuals
-void UIGridView::updateHover(sf::Vector2f point, bool hit_allowed)
+void UIGridView::setHoveredCell(std::optional<sf::Vector2i> cell)
 {
-    // point is PARENT-local (as the hover walk passes it); the view's own box position
-    // takes it to widget-local, and cellAtLocal applies this view's camera.
-    std::optional<sf::Vector2i> new_cell = std::nullopt;
-    if (hit_allowed) new_cell = cellAtLocal(parentToLocal(point));
-    if (new_cell != hovered_cell) {
-        if (hovered_cell.has_value()) fireCellExit(hovered_cell.value());
-        if (new_cell.has_value())     fireCellEnter(new_cell.value());
-        hovered_cell = new_cell;
-    }
+    if (cell == hovered_cell) return;
+    const std::optional<sf::Vector2i> old = hovered_cell;
+    hovered_cell = cell;
+    if (old) fireCellExit(*old);
+    // An exit handler that moved the hover on (a nested event) has had its say.
+    if (McRFPy_API::exitPending() || hovered_cell != cell) return;   // #557
+    if (cell) fireCellEnter(*cell);
 }
 
 // =========================================================================

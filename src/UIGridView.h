@@ -122,8 +122,9 @@ public:
     unsigned inputInterest() const override;
     unsigned inputTracks() const override { return grid_data ? mcrf::kHoverKinds : 0u; }
 
-    // UIDrawable input virtuals (#355)
-    void updateHover(sf::Vector2f point, bool hit_allowed) override;
+    // #730 (plan 3.4): the one place hovered_cell changes. It is assigned first, then the old
+    // cell's on_cell_exit and the new cell's on_cell_enter fire (row 18).
+    void setHoveredCell(std::optional<sf::Vector2i> cell);
     GridData* asGridData() override { return grid_data.get(); }
 
     // Cell math. local_point is relative to the widget's top-left.

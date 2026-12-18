@@ -114,15 +114,6 @@ public:
     void click_register(PyObject*);
     void click_unregister();
 
-    // #355 - Grid cell hover. The default is inert: no caller may switch on grid-ness.
-    // updateHover: called by PyScene::do_mouse_hover for every drawable, with the
-    // mouse position in this drawable's PARENT-local coordinate space (at the top level
-    // that is global space). hit_allowed is false when an ancestor already determined the
-    // mouse cannot be over this subtree -- such a call may only clear hover state, never set it.
-    // (#730 step 5 replaces it with onInput on the hover path.)
-    virtual void updateHover(sf::Vector2f point, bool hit_allowed)
-    { (void)point; (void)hit_allowed; }
-
     // asGridData: non-null only for drawables that own or view grid data.
     // (#357 find/findAll and #358 ImGuiSceneExplorer will use this same primitive.)
     virtual GridData* asGridData() { return nullptr; }
@@ -137,7 +128,7 @@ public:
     void on_move_register(PyObject*);
     void on_move_unregister();
 
-    // #140 - Hovered state (set by GameEngine)
+    // #140, #730: on the window's hover path or in its passive set (PyScene::routeHover)
     bool hovered = false;
 
     UIDrawable();
