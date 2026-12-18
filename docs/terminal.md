@@ -452,9 +452,10 @@ def on_click(pos, button, state):
             term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
         else:                                      # scroll the history
             term.scroll(3 if up else -3)
-        return
+        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
+    return True   # handled: the press captures the mouse, so the drag's release comes here
 
 
 def on_move(pos):
@@ -649,8 +650,8 @@ them. `grid.on_click(pos, button, state)` delivers presses, releases and the whe
 `PRESSED`); `grid.on_move(pos)` delivers motion. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
 
-A press the Grid's `on_click` takes gives the Grid the **mouse capture** (`mcrfpy.mouse.capture`,
-#590): until that button is released, its release and every motion reach `grid.on_click` and
+A press the Grid's `on_click` consumes (by returning `True`, #730) gives the Grid the **mouse
+capture** (`mcrfpy.mouse.capture`, #590): until that button is released, its release and every motion reach `grid.on_click` and
 `grid.on_move` wherever the pointer is, off the Grid included. Off the Grid the position converts
 to a cell outside the layer, which `mouse()` reports as the nearest edge cell, so a drag past the
 edge stops at the edge and the program always gets the release of a press it was sent.
@@ -687,9 +688,10 @@ def on_click(pos, button, state):
             term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
         else:                                      # scroll the history
             term.scroll(3 if up else -3)
-        return
+        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
+    return True   # handled: the press captures the mouse, so the drag's release comes here
 
 
 def on_move(pos):

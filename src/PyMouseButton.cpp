@@ -8,7 +8,7 @@ PyObject* PyMouseButton::mouse_button_enum_class = nullptr;
 struct MouseButtonEntry {
     const char* name;       // Python enum name (UPPER_SNAKE_CASE)
     int value;              // Integer value (matches sf::Mouse::Button)
-    const char* action;     // Engine action name registered by PyScene (#428)
+    const char* action;     // automation's button="..." name (#428); "wheel_*" are not buttons
 };
 
 // Custom values for scroll wheel (beyond sf::Mouse::Button range)
@@ -39,9 +39,17 @@ void PyMouseButton::release_statics() {
     Py_CLEAR(mouse_button_enum_class);
 }
 
-PyObject* PyMouseButton::from_action_name(const std::string& name) {
+PyObject* PyMouseButton::member_for(const mcrf::InputEvent& ev) {
+    int value;
+    if (ev.kind == mcrf::InputKind::Scroll) {   // the legacy wheel-as-click (until #730 step 6)
+        if (ev.scroll.y > 0) value = SCROLL_UP_VALUE;
+        else if (ev.scroll.y < 0) value = SCROLL_DOWN_VALUE;
+        else value = ev.scroll.x < 0 ? SCROLL_LEFT_VALUE : SCROLL_RIGHT_VALUE;
+    } else {
+        value = static_cast<int>(ev.button);
+    }
     for (int i = 0; i < NUM_MOUSE_BUTTON_ENTRIES; i++) {
-        if (name != mouse_button_table[i].action) continue;
+        if (mouse_button_table[i].value != value) continue;
         if (!mouse_button_enum_class) {
             PyErr_SetString(PyExc_RuntimeError, "MouseButton enum class not initialized");
             return nullptr;
@@ -54,7 +62,7 @@ PyObject* PyMouseButton::from_action_name(const std::string& name) {
         Py_INCREF(mouse_button_members[i]);
         return mouse_button_members[i];
     }
-    PyErr_Format(PyExc_ValueError, "unknown mouse action name '%s'", name.c_str());
+    PyErr_Format(PyExc_ValueError, "no MouseButton member for button %d", value);
     return nullptr;
 }
 

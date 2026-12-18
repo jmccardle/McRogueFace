@@ -31,16 +31,6 @@ UICaption::UICaption()
     text.setOutlineThickness(0.0f);
 }
 
-UIDrawable* UICaption::click_at(sf::Vector2f point)
-{
-    // #730: only a drawable that handles clicks (a property callable or a subclass method)
-    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
-
-    // #478, #692: hit-test the text where it is drawn. Text that can't be placed isn't
-    // drawn, so it can't be clicked (localBounds() is empty then).
-    return containsLocal(parentToLocal(point)) ? this : nullptr;
-}
-
 void UICaption::setFont(std::shared_ptr<PyFont> font)
 {
     font_data = std::move(font);

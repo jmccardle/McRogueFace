@@ -34,7 +34,6 @@ public:
     bool syncTextLayoutOrRaise();
     void render(sf::Vector2f, sf::RenderTarget&) override final;
     PyObjectsEnum derived_type() override final;
-    virtual UIDrawable* click_at(sf::Vector2f point) override final;
     
     // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).

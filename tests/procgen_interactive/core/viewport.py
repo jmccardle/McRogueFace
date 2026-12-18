@@ -66,19 +66,22 @@ class ViewportController:
                 self.drag_start_mouse = (pos.x, pos.y)
             elif action == mcrfpy.InputState.RELEASED:
                 self.dragging = False
-            return  # Don't chain middle-click to other handlers
+            # Consumed: the press captures the mouse, so the release ends the pan wherever it
+            # happens (#590, #730). Not chained to other handlers.
+            return True
 
         # Scroll wheel for zooming (#231, #232 - scroll is now a click event)
         if button == mcrfpy.MouseButton.SCROLL_UP:
             self._zoom_in()
-            return
+            return True
         elif button == mcrfpy.MouseButton.SCROLL_DOWN:
             self._zoom_out()
-            return
+            return True
 
-        # Chain to original handler for other buttons
+        # Chain to original handler for other buttons (its return value is the consume signal)
         if self._original_on_click:
-            self._original_on_click(pos, button, action)
+            return self._original_on_click(pos, button, action)
+        return None
 
     def _on_move(self, pos):
         """Update center during drag."""

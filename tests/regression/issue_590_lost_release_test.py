@@ -54,7 +54,8 @@ class Wired:
             scene.children.pop()
         self.g = mcrfpy.Grid(grid_size=(20, 4), texture=TEX, pos=(GX, GY), layers=[self.t])
         scene.children.append(self.g)
-        self.g.on_click = lambda pos, button, state: self.t.mouse(self.cell(pos), button, state, mods=self.mods)
+        # #730: returning True consumes the press, which is what captures the mouse
+        self.g.on_click = lambda pos, button, state: self.t.mouse(self.cell(pos), button, state, mods=self.mods) or True
         self.g.on_move = lambda pos: self.t.mouse(self.cell(pos), mods=self.mods)
         self.mods = ""
 

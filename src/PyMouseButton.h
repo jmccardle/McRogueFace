@@ -1,6 +1,7 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "InputEvent.h"
 
 // Module-level MouseButton enum class (created at runtime using Python's IntEnum)
 // Stored as a module attribute: mcrfpy.MouseButton
@@ -23,14 +24,11 @@ public:
     // Returns 1 on success, 0 on error (with exception set)
     static int from_arg(PyObject* arg, sf::Mouse::Button* out_button);
 
-    // #428 - The one conversion from an engine mouse action name ("left", "right",
-    // "middle", "x1", "x2", "wheel_up", "wheel_down", as registered by PyScene) to
-    // a MouseButton member. NEW reference, or nullptr with ValueError set for an
-    // unknown name. Every dispatcher uses this; a private copy of the table is how
-    // grid cells came to report scrolling as X1/X2.
-    static PyObject* from_action_name(const std::string& name);
+    // #730 - The MouseButton member of a button event (or, until #730 step 6, the SCROLL_*
+    // member of a wheel event). NEW reference, or nullptr with an error set.
+    static PyObject* member_for(const mcrf::InputEvent& ev);
 
-    // #428 - The reverse, for automation's button="..." strings: a physical button
+    // #428 - For automation's button="..." strings: a physical button
     // ("left", "right", "middle", "x1", "x2"). Returns 1, or 0 with ValueError set
     // for anything else (a wheel name included: scrolling is automation.scroll()).
     static int button_from_action_name(const char* name, sf::Mouse::Button* out_button);

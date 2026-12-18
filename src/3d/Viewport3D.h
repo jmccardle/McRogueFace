@@ -64,7 +64,6 @@ public:
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
     PyObjectsEnum derived_type() override final;
-    UIDrawable* click_at(sf::Vector2f point) override final;
     // Geometry (#692): no rotation or origin is exposed, so localToParent() is translate(pos)
     sf::FloatRect localBounds() const override { return sf::FloatRect(0.f, 0.f, size_.x, size_.y); }
     sf::FloatRect layoutBounds() const override;

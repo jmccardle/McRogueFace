@@ -1101,8 +1101,8 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     }
 
     else if (event.type == sf::Event::KeyPressed && in.key_event_repeat) actionType = "repeat";  // #549
-    else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseWheelScrolled) actionType = "start";
-    else if (event.type == sf::Event::KeyReleased || event.type == sf::Event::MouseButtonReleased) actionType = "end";
+    else if (event.type == sf::Event::KeyPressed) actionType = "start";
+    else if (event.type == sf::Event::KeyReleased) actionType = "end";
 
     // #601: the event's own position, in game coordinates, is where the pointer is: click
     // handlers hit-test there (never at the hardware cursor, which an injected event does
@@ -1183,17 +1183,15 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     std::optional<EventScope> scope;
     if (has_kind) scope.emplace(*this, ev);
 
-    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
-        actionCode = ActionCode::keycode(event.mouseButton.button);
+    // #730: buttons and the wheel (#548: both wheels) go to the router as the InputEvent.
+    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased ||
+        event.type == sf::Event::MouseWheelScrolled)
+    {
+        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeButton(ev);
+        return;
+    }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
         actionCode = ActionCode::keycode(event.key.code);
-    else if (event.type == sf::Event::MouseWheelScrolled)
-    {
-        // #548: both wheels (vertical: up/down, horizontal: left/right) are delivered.
-        int delta = 1;
-        if (event.mouseWheelScroll.delta < 0) delta = -1;
-        actionCode = ActionCode::keycode(event.mouseWheelScroll.wheel, delta );
-    }
     // #140 - Handle mouse movement for hover detection
     else if (event.type == sf::Event::MouseMoved)
     {
@@ -1267,17 +1265,28 @@ std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
 
 bool GameEngine::releaseCapturedButtons(unsigned mask)
 {
-    static const char* const names[] = {"left", "right", "middle", "x1", "x2"};
-    for (unsigned b = 0; b < sizeof(names) / sizeof(names[0]); ++b) {
+    auto& in = main_input;
+    for (unsigned b = 0; b < sf::Mouse::ButtonCount; ++b) {
         const unsigned bit = 1u << b;
-        auto& capture = main_input.capture;
+        auto& capture = in.capture;
         if (!(mask & capture.buttons & bit)) continue;
         auto holder = capture.holder.lock();
         capture.buttons &= ~bit;
-        if (!capture.buttons) capture.holder.reset();
+        if (!capture.buttons) capture = mcrf::WindowInput::Capture{};
         if (!holder) continue;   // it no longer exists: its release goes to nobody
+        // The release the window never got, where the pointer was last known (#730: an event of
+        // its own, with the next serial).
+        mcrf::InputEvent ev;
+        ev.kind = mcrf::InputKind::MouseButton;
+        ev.window = in.id;
+        ev.serial = ++in.event_serial;
+        ev.mods = in.mods;
+        ev.pos = ev.local = in.pointer;
+        ev.buttons_down = in.buttons_down & ~bit;
+        ev.button = static_cast<sf::Mouse::Button>(b);
+        ev.state = mcrf::KeyState::Released;
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
-            pyscene->deliver_captured(holder.get(), names[b], "end");
+            pyscene->deliverCaptured(*holder, ev);
         if (McRFPy_API::exitPending()) return false;
     }
     return true;

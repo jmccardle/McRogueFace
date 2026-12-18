@@ -1183,7 +1183,11 @@ def on_click(pos, button, action):
     if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.PRESSED:
         print(f"Clicked at {pos.x}, {pos.y}")
 frame.on_click = on_click
-# Mouse capture (#590): a press a drawable's on_click takes captures the mouse for it. Until
+# Return rule (#730): a click goes to the topmost drawable with a click handler, then bubbles to
+# each ancestor until a handler returns something truthy (None/False = keep going). On a Grid,
+# on_cell_click runs first, then the view's on_click. Nested clickables `return True` to stop.
+# Mouse capture (#590): a press a drawable's handler CONSUMES (returns truthy) captures the
+# mouse for it; an unconsumed press captures nothing. Until
 # every button it took is released, it gets every press/release (on_click) and every motion
 # (on_move) wherever they happen; mcrfpy.mouse.capture is that drawable or None. A release the
 # window never got is delivered on the next press of that button, or on focus loss. A handler

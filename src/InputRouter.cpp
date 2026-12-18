@@ -1,0 +1,98 @@
+#include "InputRouter.h"
+#include "UIDrawable.h"
+#include "PyWrap.h"
+#include <algorithm>
+
+namespace mcrf {
+
+unsigned hitMask(HitClass cls)
+{
+    switch (cls) {
+        case HitClass::Click:  return inputBit(InputKind::MouseButton);
+        case HitClass::Hover:  return kHoverKinds;
+        case HitClass::Scroll: return inputBit(InputKind::Scroll);
+    }
+    return 0;
+}
+
+namespace {
+
+// Descend `kids` (draw order: the last is on top) at `p`, a point in the kids' parent space.
+// On a hit, `rev` holds the path from the target up to the first of these kids (reversed).
+bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, HitPath* passive)
+{
+    for (auto it = kids.rbegin(); it != kids.rend(); ++it) {
+        const auto& child = *it;
+        if (!child || !child->visible) continue;
+        const sf::Vector2f local = child->parentToLocal(p);
+        const bool inside = child->containsLocal(local);
+        // A child drawn outside an unclipped parent is still where it is drawn (plan row 9).
+        if (inside || !child->clipsChildren()) {
+            if (auto grand = child->inputChildren()) {
+                if (descend(*grand, child->localToChildren(local), mask, rev, passive)) {
+                    rev.push_back({child, local});
+                    return true;
+                }
+            }
+        }
+        if (inside) {
+            if (child->inputInterest() & mask) {
+                rev.push_back({child, local});
+                return true;
+            }
+            if (passive) passive->push_back({child, local});
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+HitPath hitTest(const InputRoot& root, sf::Vector2f pos, HitClass cls, HitPath* passive)
+{
+    HitPath rev;
+    if (!root.children) return rev;
+    descend(*root.children, pos - root.offset, hitMask(cls), rev, passive);
+    std::reverse(rev.begin(), rev.end());
+    return rev;
+}
+
+bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawable& child)
+{
+    if (parent) return child.getParent().get() == parent;
+    if (!root.children || child.getParent()) return false;
+    for (const auto& c : *root.children)
+        if (c.get() == &child) return true;
+    return false;
+}
+
+bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
+{
+    // The chain from the root member down to `node`.
+    std::vector<std::shared_ptr<UIDrawable>> up;
+    for (auto p = node.getParent(); p; p = p->getParent()) up.push_back(p);
+    const UIDrawable* top = up.empty() ? &node : up.back().get();
+    if (!stillLinked(root, nullptr, *top)) return false;
+    sf::Vector2f p = pos - root.offset;
+    for (auto it = up.rbegin(); it != up.rend(); ++it)
+        p = (*it)->localToChildren((*it)->parentToLocal(p));
+    out = node.parentToLocal(p);
+    return true;
+}
+
+InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
+                    UIDrawable* target, bool over)
+{
+    InputEvent e = ev;
+    e.local = local;
+    e.target = target;
+    e.over = over;
+    InputResult r = node.onInput(e);
+    if (PyErr_Occurred()) {   // plan 7: a native onInput must not return with an error set
+        print_callback_error("Input handler");
+        r = InputResult::Failed;
+    }
+    return r;
+}
+
+}  // namespace mcrf

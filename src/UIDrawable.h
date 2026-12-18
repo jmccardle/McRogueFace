@@ -71,16 +71,22 @@ public:
 
     // #730: the kinds of input this drawable HANDLES now, one mcrf::inputBit per InputKind: a
     // property callable is set, or its Python subclass defines the method (class MRO or instance
-    // __dict__, pythonHandlers()). Handling a kind is what makes a drawable a target for it: the
-    // click_at gates ask this. Runs no Python code. Overrides OR in their own kinds.
+    // __dict__, pythonHandlers()). Handling a kind is what makes a drawable a target for it
+    // (InputRouter's hit-test: per-kind opacity). Runs no Python code. Overrides OR in their own.
     virtual unsigned inputInterest() const;
     // Kinds this drawable observes natively without being a target for them (Grid: hover).
     virtual unsigned inputTracks() const { return 0; }
-    // Deliver one event to Python: the property callable, else the subclass method. Builds the
-    // arguments (unchanged signatures). Returns true when a handler was invoked (raised or not);
-    // the handler's own return value is not read yet (#730 step 4 makes it the consume signal).
-    // MouseButton and Scroll go to on_click (the wheel is a legacy on_click until step 6).
-    bool pythonInput(const mcrf::InputEvent& ev);
+    // #730: receive one event the router delivers (ev.local is in this drawable's local space,
+    // ev.target is the deepest node of the path, ev.over is false for a captured event made
+    // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.
+    // Must not return with a Python error set.
+    virtual mcrf::InputResult onInput(const mcrf::InputEvent& ev);
+    // #730: the children the hit-test descends into, in draw order (sorted by z_index first if
+    // that is pending, as render() would), or null for a drawable that has none.
+    virtual std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() { return nullptr; }
+    // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
+    // and clear it: the order render() draws, and the hit-test tests, them in.
+    static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);
 
     // #730: the Python handler names, one bit each, as pythonHandlers() reports them.
     enum Handler : unsigned {
@@ -101,28 +107,19 @@ public:
     static void handlerClassesChanged() { ++handler_epoch; }
     static bool isHandlerName(const char* name);
     // Call the subclass method `name` with `args` (a borrowed tuple). Fetched at call time.
-    // `what` names it in the error report (nullptr: the generic callback report). Returns true
-    // when the method was found callable and invoked, whether or not it raised.
-    bool callPythonMethod(const char* name, PyObject* args, const char* what = nullptr);
+    // `what` names it in the error report (nullptr: the generic callback report). Pass when no
+    // callable method is found; otherwise the handler's result under the one return rule.
+    mcrf::InputResult callPythonMethod(const char* name, PyObject* args, const char* what = nullptr);
 
-    virtual UIDrawable* click_at(sf::Vector2f point) = 0;
     void click_register(PyObject*);
     void click_unregister();
 
-    // #355 - Grid cell input. Defaults are inert: no caller may switch on grid-ness.
-    //
-    // dispatchCellClick: called by PyScene after click_at() resolved this drawable as
-    // the click target. Takes no point: click_at() already resolved the cell in the
-    // coordinate space of the hit (parent-local), which PyScene does not have.
-    // Returns true if a cell callback consumed the click.
-    virtual bool dispatchCellClick(const std::string& button, const std::string& action)
-    { (void)button; (void)action; return false; }
-
+    // #355 - Grid cell hover. The default is inert: no caller may switch on grid-ness.
     // updateHover: called by PyScene::do_mouse_hover for every drawable, with the
-    // mouse position in this drawable's PARENT-local coordinate space (the same
-    // convention click_at() uses; at the top level that is global space).
-    // hit_allowed is false when an ancestor already determined the mouse cannot be
-    // over this subtree -- such a call may only clear hover state, never set it.
+    // mouse position in this drawable's PARENT-local coordinate space (at the top level
+    // that is global space). hit_allowed is false when an ancestor already determined the
+    // mouse cannot be over this subtree -- such a call may only clear hover state, never set it.
+    // (#730 step 5 replaces it with onInput on the hover path.)
     virtual void updateHover(sf::Vector2f point, bool hit_allowed)
     { (void)point; (void)hit_allowed; }
 
@@ -505,6 +502,11 @@ protected:
     // The kinds the property callables and the on_click/on_enter/on_exit/on_move bits of
     // `methods` (pythonHandlers()) give. inputInterest() is this of pythonHandlers().
     unsigned drawableInterest(unsigned methods) const;
+    // #730: deliver one event to Python: the property callable, else the subclass method, with
+    // the arguments built from the event's enums (signatures unchanged). The handler's return
+    // value is the consume signal (mcrf::InputResult). MouseButton and Scroll go to on_click
+    // (the wheel is a legacy on_click until step 6); Enter/Exit/Move returns are not read.
+    mcrf::InputResult pythonInput(const mcrf::InputEvent& ev);
 
 private:
     // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`

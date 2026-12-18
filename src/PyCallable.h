@@ -20,7 +20,8 @@ public:
 class PyClickCallable: public PyCallable
 {
 public:
-    void call(sf::Vector2f, std::string, std::string);
+    // #730: called by UIDrawable::pythonInput / UIGridView::fireCellClick, which build the
+    // arguments and read the return value (mcrf::input_result).
     PyObject* borrow();
     PyClickCallable(PyObject*);
     PyClickCallable();

@@ -101,17 +101,19 @@ class Button:
     def _on_click(self, pos, button, action):
         """Handle click events.
 
-        A press the button takes captures the mouse, so the release arrives here
-        wherever it happens: the callback fires only if it happens over the button.
+        Returning True consumes the event. A press the button consumes captures the
+        mouse, so the release arrives here wherever it happens: the callback fires only
+        if it happens over the button.
         """
         if not self._enabled:
-            return
+            return None
 
         if button == mcrfpy.MouseButton.LEFT:
             if action == mcrfpy.InputState.PRESSED:
                 self.is_pressed = True
                 self.frame.fill_color = self.press_color
                 self._set_pressed_offset(True)
+                return True
             elif action == mcrfpy.InputState.RELEASED and self.is_pressed:
                 self.is_pressed = False
                 self._set_pressed_offset(False)
@@ -119,6 +121,8 @@ class Button:
                 self.frame.fill_color = self.hover_color if inside else self.fill_color
                 if inside and self.callback:
                     self.callback()
+                return True
+        return None
 
     def _contains(self, pos):
         """True if a screen position is over the button."""

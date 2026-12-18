@@ -92,7 +92,8 @@ automation.keyUp("c")
 # --- mouse: pointer, clicks, capture, window leave -----------------------------------------
 clicks, hovers = [], []
 frame = mcrfpy.Frame(pos=(20, 20), size=(100, 100))
-frame.on_click = lambda pos, button, action: clicks.append((pos.x, pos.y, button, action, mouse.capture))
+frame.on_click = lambda pos, button, action: (clicks.append((pos.x, pos.y, button, action, mouse.capture))
+                                              or action == S.PRESSED)   # #730: consuming captures
 frame.on_enter = lambda pos: hovers.append(("enter", pos.x, pos.y))
 frame.on_exit = lambda pos: hovers.append(("exit", pos.x, pos.y))
 scene.children.append(frame)

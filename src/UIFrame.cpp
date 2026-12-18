@@ -16,29 +16,11 @@
 #include "McRFPy_Doc.h"
 // UIDrawable methods now in UIBase.h
 
-UIDrawable* UIFrame::click_at(sf::Vector2f point)
+// #730: the hit-test descends into the children in the order they are drawn
+std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIFrame::inputChildren()
 {
-    // #692: the box where it is drawn (UIDrawable::localToParent)
-    const sf::Vector2f local = parentToLocal(point);
-    if (!containsLocal(local)) return nullptr;
-
-    // Children are tested in the space they are drawn in (#730, rendersToTexture)
-    const sf::Vector2f child_point = localToChildren(local);
-    for (auto it = children->rbegin(); it != children->rend(); ++it) {
-        auto& child = *it;
-        if (!child->visible) continue;
-
-        if (auto target = child->click_at(child_point)) {
-            return target;
-        }
-    }
-
-    // No child handled it, check if we have a handler (#730: property or subclass method)
-    if (inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton)) {
-        return this;
-    }
-
-    return nullptr;
+    sortByZIndex(*children, children_need_sort);
+    return children;
 }
 
 UIFrame::UIFrame()

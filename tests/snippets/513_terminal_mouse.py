@@ -34,9 +34,10 @@ def on_click(pos, button, state):
             term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
         else:                                      # scroll the history
             term.scroll(3 if up else -3)
-        return
+        return True
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
+    return True   # handled: the press captures the mouse, so the drag's release comes here
 
 
 def on_move(pos):

@@ -445,15 +445,18 @@ class Launcher:
     def _entry_click(self, category, index, row):
         def on_click(pos, button, action):
             if button != mcrfpy.MouseButton.LEFT:
-                return
+                return None
             if action == mcrfpy.InputState.PRESSED:
                 self.select(category, index)
-            elif action == mcrfpy.InputState.RELEASED:
-                # The press captured the mouse (#590): run only if it was released on the row.
+                return True   # consumed: the press captures the mouse (#590, #730)
+            if action == mcrfpy.InputState.RELEASED:
+                # Captured: run only if it was released on the row.
                 origin = row.global_position
                 if (origin.x <= pos.x < origin.x + row.w and origin.y <= pos.y < origin.y + row.h
                         and self.session is None and self.selected is self.items(category)[index]):
                     self.launch(self.selected)
+                return True
+            return None
         return on_click
 
     def _menu_key(self, key, action):
@@ -501,10 +504,22 @@ class Launcher:
         for caption in (self.bar_back, self.bar_text, self.bar_hide):
             self.bar.children.append(caption)
 
+        self.bar_pressed = False
+
         def on_click(pos, button, action):
-            # On release: the press captured the mouse for the bar (#590).
-            if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.RELEASED:
+            # The bar consumes its own left press, which captures the mouse for it (#590,
+            # #730); back() runs on that press's release. A release with no press on the bar
+            # (a press in the entry that nothing there consumed) does nothing.
+            if button != mcrfpy.MouseButton.LEFT:
+                return None
+            if action == mcrfpy.InputState.PRESSED:
+                self.bar_pressed = True
+                return True
+            if action == mcrfpy.InputState.RELEASED and self.bar_pressed:
+                self.bar_pressed = False
                 self.back()
+                return True
+            return None
         self.bar.on_click = on_click
 
     def _place_bar(self):

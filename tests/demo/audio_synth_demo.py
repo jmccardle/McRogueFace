@@ -166,8 +166,8 @@ class Slider:
         self.vcap.font_size = 10
         parent.children.append(self.vcap)
 
+        # The fill has no handler of its own: a click on it bubbles to the track (#730).
         self.track.on_click = self._click
-        self.fill.on_click = self._click
 
     def _pct(self, v):
         r = self.hi - self.lo

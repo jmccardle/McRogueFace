@@ -38,7 +38,8 @@ public:
 
     void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
     PyObjectsEnum derived_type() override final;
-    UIDrawable* click_at(sf::Vector2f point) override final;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
+    mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;                   // #730
 
     // Geometry (#692): local (0, 0) is the box's top-left; children live in grid-world pixels
     sf::FloatRect localBounds() const override;
@@ -110,9 +111,8 @@ public:
     std::unique_ptr<PyCellHoverCallable> on_cell_exit_callable;
     std::unique_ptr<PyClickCallable>     on_cell_click_callable;
     std::optional<sf::Vector2i> hovered_cell;       // Python-visible (read-only)
-    std::optional<sf::Vector2i> last_clicked_cell;  // C++ only: click_at -> dispatchCellClick
 
-    bool fireCellClick(sf::Vector2i cell, const std::string& button, const std::string& action);
+    mcrf::InputResult fireCellClick(sf::Vector2i cell, const mcrf::InputEvent& ev);
     bool fireCellEnter(sf::Vector2i cell);
     bool fireCellExit(sf::Vector2i cell);
 
@@ -123,7 +123,6 @@ public:
     unsigned inputTracks() const override { return grid_data ? mcrf::kHoverKinds : 0u; }
 
     // UIDrawable input virtuals (#355)
-    bool dispatchCellClick(const std::string& button, const std::string& action) override;
     void updateHover(sf::Vector2f point, bool hit_allowed) override;
     GridData* asGridData() override { return grid_data.get(); }
 

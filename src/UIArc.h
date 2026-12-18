@@ -50,7 +50,6 @@ public:
 
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
-    UIDrawable* click_at(sf::Vector2f point) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters

@@ -54,51 +54,6 @@ PyClickCallable::PyClickCallable()
 : PyCallable(Py_None)
 {}
 
-void PyClickCallable::call(sf::Vector2f mousepos, std::string button, std::string action)
-{
-    // Create a Vector object for the position
-    PyObject* pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", mousepos.x, mousepos.y);
-    if (!pos) {
-        std::cerr << "Failed to create Vector object for click callback" << std::endl;
-        PyErr_Print();
-        PyErr_Clear();
-        return;
-    }
-
-    // (#222, #232, #428) The shared conversions. An unknown name is an engine bug: it
-    // is reported, not delivered as a LEFT click or a bare string.
-    PyObject* button_enum = PyMouseButton::from_action_name(button);
-    PyObject* action_enum = button_enum ? PyInputState::from_action_type(action) : nullptr;
-    if (!action_enum) {
-        Py_DECREF(pos);
-        Py_XDECREF(button_enum);
-        std::cerr << "Click callback not called:" << std::endl;
-        PyErr_Print();
-        return;
-    }
-
-    PyObject* args = Py_BuildValue("(OOO)", pos, button_enum, action_enum);
-    Py_DECREF(pos);
-    Py_DECREF(button_enum);
-    Py_DECREF(action_enum);
-
-    PyObject* retval = PyCallable::call(args, NULL);
-    Py_DECREF(args);
-    if (!retval)
-    {
-        mcrf::print_callback_error("Click");
-    } else if (retval != Py_None)
-    {
-        std::cout << "ClickCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
-        if (mcrf::PyRef repr{PyObject_Repr(retval)}) {
-            std::cout << PyUnicode_AsUTF8(repr.get()) << std::endl;
-        }
-        Py_DECREF(retval);
-    } else {
-        Py_DECREF(retval);
-    }
-}
-
 PyObject* PyClickCallable::borrow()
 {
     return target;
@@ -152,11 +107,7 @@ void PyKeyCallable::call(std::string key, std::string action)
         mcrf::print_callback_error("Key");
         return;
     }
-    if (retval != Py_None)
-    {
-        std::cout << "KeyCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
-    }
-    Py_DECREF(retval);                       // #734
+    Py_DECREF(retval);                       // #734 (#730 step 7 reads it: truthy consumes)
 }
 
 // #495 - PyTextCallable: scene.on_text(text: str)
@@ -216,15 +167,9 @@ void PyHoverCallable::call(sf::Vector2f mousepos)
     PyObject* retval = PyCallable::call(args, NULL);
     Py_DECREF(args);
     if (!retval)
-    {
         mcrf::print_callback_error("Hover");
-    } else if (retval != Py_None)
-    {
-        std::cout << "HoverCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
-        Py_DECREF(retval);
-    } else {
-        Py_DECREF(retval);
-    }
+    else
+        Py_DECREF(retval);   // #730: hover returns are not read
 }
 
 PyObject* PyHoverCallable::borrow()
@@ -261,15 +206,9 @@ void PyCellHoverCallable::call(sf::Vector2i cellpos)
     PyObject* retval = PyCallable::call(args, NULL);
     Py_DECREF(args);
     if (!retval)
-    {
         mcrf::print_callback_error("Cell hover");
-    } else if (retval != Py_None)
-    {
-        std::cout << "CellHoverCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
-        Py_DECREF(retval);
-    } else {
-        Py_DECREF(retval);
-    }
+    else
+        Py_DECREF(retval);   // #730: hover returns are not read
 }
 
 PyObject* PyCellHoverCallable::borrow()

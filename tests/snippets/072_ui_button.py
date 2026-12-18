@@ -27,6 +27,7 @@ def make_button(x, y, text, callback):
         if action == mcrfpy.InputState.PRESSED:
             btn.fill_color = mcrfpy.Color(60, 60, 100)
             callback()
+            return True   # handled: the release comes back here, wherever it happens
         elif action == mcrfpy.InputState.RELEASED:
             btn.fill_color = mcrfpy.Color(100, 100, 150)
 

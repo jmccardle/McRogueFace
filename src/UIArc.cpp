@@ -146,16 +146,6 @@ void UIArc::render(sf::Vector2f offset, sf::RenderTarget& target) {
     target.draw(vertices, drawTransform(offset));
 }
 
-UIDrawable* UIArc::click_at(sf::Vector2f point) {
-    if (!visible) return nullptr;
-
-    // #730: only a drawable that handles clicks (a property callable or a subclass method)
-    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
-
-    // #692: the sector where it is drawn (UIDrawable::localToParent)
-    return containsLocal(parentToLocal(point)) ? this : nullptr;
-}
-
 bool UIArc::containsLocal(sf::Vector2f local) const {
     const float dist = std::sqrt(local.x * local.x + local.y * local.y);
     float inner_radius = radius - thickness / 2.0f;

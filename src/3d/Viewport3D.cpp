@@ -175,12 +175,6 @@ PyObjectsEnum Viewport3D::derived_type() {
     return PyObjectsEnum::UIVIEWPORT3D;
 }
 
-UIDrawable* Viewport3D::click_at(sf::Vector2f point) {
-    // #730: a target only if it handles clicks, as every other drawable (it was every time)
-    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
-    return containsLocal(parentToLocal(point)) ? this : nullptr;
-}
-
 sf::FloatRect Viewport3D::layoutBounds() const {
     return sf::FloatRect(position.x, position.y, size_.x, size_.y);
 }

@@ -24,6 +24,7 @@
 #include "PyUniformCollection.h"  // #106: Uniform collection support
 #include "PyMouseButton.h"
 #include "PyInputState.h"
+#include "InputRouter.h"
 
 // THE one list of drawable kinds that have a Python wrapper (every UIDrawable subclass in
 // PyObjectsEnum). Every shared getter/setter resolves `self` through here (#633): never
@@ -1781,89 +1782,97 @@ unsigned UIDrawable::inputInterest() const {
     return drawableInterest(pythonHandlers());
 }
 
-bool UIDrawable::callPythonMethod(const char* name, PyObject* args, const char* what) {
-    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
-    if (!obj) return false;
-    mcrf::PyRef method{PyObject_GetAttrString(obj.get(), name)};
-    if (!method || method.get() == Py_None || !PyCallable_Check(method.get())) {
-        PyErr_Clear();
-        return false;
-    }
-    mcrf::PyRef result{PyObject_Call(method.get(), args, nullptr)};
+// #730: the one return rule. `result` is a handler's return value (a new reference, or null
+// when it raised). Truthy consumes; None, False and every other falsy value pass. A handler
+// that raised, or whose result's truth value raised, is reported and fails the event.
+mcrf::InputResult mcrf::input_result(PyObject* result, const char* what) {
     if (!result) {
         if (what) mcrf::print_callback_error(what);
         else mcrf::print_callback_exception();
+        return InputResult::Failed;
     }
-    return true;
+    const int truth = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    if (truth < 0) {
+        if (what) mcrf::print_callback_error(what);
+        else mcrf::print_callback_exception();
+        return InputResult::Failed;
+    }
+    return truth ? InputResult::Consumed : InputResult::Pass;
 }
 
-// The legacy names PyClickCallable and the enum conversions take (#730 step 4 builds the
-// enums directly and deletes these).
-static const char* legacy_button_name(const mcrf::InputEvent& ev) {
-    if (ev.kind == mcrf::InputKind::Scroll) {
-        if (ev.scroll.y > 0) return "wheel_up";
-        if (ev.scroll.y < 0) return "wheel_down";
-        return ev.scroll.x < 0 ? "wheel_left" : "wheel_right";
+mcrf::InputResult UIDrawable::callPythonMethod(const char* name, PyObject* args, const char* what) {
+    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
+    if (!obj) return mcrf::InputResult::Pass;
+    mcrf::PyRef method{PyObject_GetAttrString(obj.get(), name)};
+    if (!method || method.get() == Py_None || !PyCallable_Check(method.get())) {
+        PyErr_Clear();
+        return mcrf::InputResult::Pass;
     }
-    switch (ev.button) {
-        case sf::Mouse::Right: return "right";
-        case sf::Mouse::Middle: return "middle";
-        case sf::Mouse::XButton1: return "x1";
-        case sf::Mouse::XButton2: return "x2";
-        default: return "left";
-    }
+    return mcrf::input_result(PyObject_Call(method.get(), args, nullptr), what);
 }
 
-bool UIDrawable::pythonInput(const mcrf::InputEvent& ev) {
-    using mcrf::InputKind;
+mcrf::InputResult UIDrawable::onInput(const mcrf::InputEvent& ev) {
+    return pythonInput(ev);
+}
+
+void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort) {
+    if (!need_sort) return;
+    std::stable_sort(kids.begin(), kids.end(),
+        [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
+            return a->z_index < b->z_index;
+        });
+    need_sort = false;
+}
+
+// (pos: Vector, button: MouseButton, action: InputState) for a button or (legacy) wheel event,
+// at the event's game position. New reference, or null with the error printed (an engine-side
+// failure: user code cannot cause it).
+PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
+    mcrf::PyRef vec{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", pos.x, pos.y)};
+    mcrf::PyRef button{vec ? PyMouseButton::member_for(ev) : nullptr};
+    mcrf::PyRef state{button ? PyInputState::get_enum_member(
+        ev.kind == InputKind::MouseButton && ev.state == KeyState::Released ? 1 : 0) : nullptr};
+    PyObject* args = state ? PyTuple_Pack(3, vec.get(), button.get(), state.get()) : nullptr;
+    if (!args) PyErr_Print();
+    return args;
+}
+
+mcrf::InputResult UIDrawable::pythonInput(const mcrf::InputEvent& ev) {
+    using mcrf::InputKind; using mcrf::InputResult;
     switch (ev.kind) {
         case InputKind::MouseButton:
         case InputKind::Scroll: {
-            const std::string button = legacy_button_name(ev);
-            const std::string action = (ev.kind == InputKind::MouseButton &&
-                                        ev.state == mcrf::KeyState::Released) ? "end" : "start";
-            if (auto* c = clickCallable()) {
-                c->call(ev.pos, button, action);
-                return true;
-            }
-            if (!(pythonHandlers() & H_ON_CLICK)) return false;
-            // (Vector, MouseButton, InputState), the property callback's signature
-            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
-                                                  ev.pos.x, ev.pos.y)};
-            if (!pos) { PyErr_Print(); return false; }   // building the argument: engine error
-            // (#231, #232, #428) The shared conversions; an unknown name is reported.
-            mcrf::PyRef button_enum{PyMouseButton::from_action_name(button)};
-            mcrf::PyRef action_enum{button_enum ? PyInputState::from_action_type(action) : nullptr};
-            if (!action_enum) {
-                std::cerr << "on_click not called:" << std::endl;
-                PyErr_Print();
-                return false;
-            }
-            mcrf::PyRef args{PyTuple_Pack(3, pos.get(), button_enum.get(), action_enum.get())};
-            if (!args) { PyErr_Print(); return false; }
+            PyClickCallable* c = clickCallable();
+            if (!c && !(pythonHandlers() & H_ON_CLICK)) return InputResult::Pass;
+            mcrf::PyRef args{mcrf::click_args(ev, ev.pos)};
+            if (!args) return InputResult::Pass;   // reported: an engine error, not the handler's
+            if (c) return mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), "Click");
             return callPythonMethod("on_click", args.get());
         }
         case InputKind::MouseEnter:
         case InputKind::MouseExit:
         case InputKind::MouseMove: {
+            // Not consumable: the return value is not read (#730 3.2).
             const bool enter = ev.kind == InputKind::MouseEnter, exit = ev.kind == InputKind::MouseExit;
             PyHoverCallable* c = enter ? enterCallable() : exit ? exitCallable() : moveCallable();
             if (c) {
                 c->call(ev.pos);
-                return true;
+                return InputResult::Pass;
             }
             const Handler h = enter ? H_ON_ENTER : exit ? H_ON_EXIT : H_ON_MOVE;
-            if (!(pythonHandlers() & h)) return false;
+            if (!(pythonHandlers() & h)) return InputResult::Pass;
             // #230: hover callbacks take only (pos)
             mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
                                                   ev.pos.x, ev.pos.y)};
-            if (!pos) { PyErr_Print(); return false; }   // building the argument: engine error
+            if (!pos) { PyErr_Print(); return InputResult::Pass; }   // building the argument: engine error
             mcrf::PyRef args{PyTuple_Pack(1, pos.get())};
-            if (!args) { PyErr_Print(); return false; }
-            return callPythonMethod(enter ? "on_enter" : exit ? "on_exit" : "on_move", args.get());
+            if (!args) { PyErr_Print(); return InputResult::Pass; }
+            callPythonMethod(enter ? "on_enter" : exit ? "on_exit" : "on_move", args.get());
+            return InputResult::Pass;
         }
         default:
-            return false;
+            return InputResult::Pass;
     }
 }
 

@@ -341,7 +341,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "two = mcrfpy.Scene('held720b')\n"
                 "box = mcrfpy.Frame(pos=(100, 100), size=(200, 200))\n"
                 "clicks = []\n"
-                "box.on_click = lambda pos, button, action: clicks.append(action)\n"
+                "box.on_click = lambda pos, button, action: clicks.append(action) or True\n"
                 "one.children.append(box)\n"
                 "mcrfpy.current_scene = one\n"
                 "def on_key(key, action):\n"

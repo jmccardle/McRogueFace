@@ -59,7 +59,6 @@ public:
 
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
-    UIDrawable* click_at(sf::Vector2f point) override { return nullptr; }  // v1: not clickable
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPARTICLEEMITTER; }
     // Geometry (#692): particles live in parent coordinates; the emitter is never hit
     sf::FloatRect localBounds() const override;

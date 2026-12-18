@@ -174,7 +174,8 @@ PyGetSetDef PyMouse::getsetters[] = {
     // #590: mouse capture
     {"capture", (getter)PyMouse::get_capture, NULL,
      MCRF_PROPERTY(capture, "The drawable holding the mouse capture, or None (Drawable | None, read-only). "
-         "A press that a drawable's on_click takes captures the mouse for it: until every button it took is released, "
+         "A press that a drawable's handler consumes (on_click or, for a Grid, on_cell_click returning something truthy) "
+         "captures the mouse for it; a press nobody consumes captures nothing. Until every button it took is released, "
          "it receives every button press and release through on_click and every motion through on_move, wherever the pointer is "
          "(other drawables still get their hover callbacks; the wheel is not captured). "
          "A release made over it reaches its on_cell_click too, as any click does; one made elsewhere reaches on_click only. "

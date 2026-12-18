@@ -4,7 +4,7 @@
 // One tagged struct, built on the stack once per raw event by GameEngine::processEvent (the
 // translation step behind GameEngine::routeEvent, the single front door for window events and
 // every automation injector). `local`, `over` and `target` belong to a delivery and are
-// rewritten per receiver by the router; until it exists `local` is `pos` and `target` is null.
+// rewritten per receiver by the router (src/InputRouter.h).
 
 #include "Common.h"
 #include <bitset>
@@ -24,6 +24,13 @@ constexpr unsigned inputBit(InputKind k) { return 1u << static_cast<unsigned>(k)
 constexpr unsigned kHoverKinds = inputBit(InputKind::MouseEnter) | inputBit(InputKind::MouseExit) |
                                  inputBit(InputKind::MouseMove);
 enum class KeyState : uint8_t { Pressed, Released, Repeated };
+// What one delivery of an event did (UIDrawable::onInput). The one return rule (#730): a
+// handler consumes an event only by returning something truthy. Pass: no handler ran, or it
+// returned None/False; the router offers the event to the next ancestor. Consumed: a handler
+// returned truthy; bubbling stops, and a consumed press takes the mouse capture. Failed: a
+// handler raised (or its result's truth value did); bubbling stops so no ancestor handles an
+// event its descendant failed on, and no capture is taken.
+enum class InputResult : uint8_t { Pass, Consumed, Failed };
 struct Modifiers { bool shift = false, ctrl = false, alt = false, system = false; };
 
 struct InputEvent {
@@ -66,11 +73,15 @@ struct WindowInput {
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
     bool focused = true;             // #591: as the focus events last reported it
 
-    // #590: the drawable whose on_click took a button press holds the capture until every
-    // button it took is released. `buttons` has bit sf::Mouse::Button per button held for it.
+    // #590, #730: the drawable that consumed a button press (its handler returned truthy) holds
+    // the capture until every button it took is released. `buttons` has bit sf::Mouse::Button
+    // per button held for it. `serial` is the InputEvent::serial of the press that set it: while
+    // that press is still being dispatched, the router moves the capture up the path only if it
+    // is still its own (a nested injected event may have ended or replaced it, review S2).
     struct Capture {
         std::weak_ptr<UIDrawable> holder;
         unsigned buttons = 0;
+        uint64_t serial = 0;
     } capture;
 };
 

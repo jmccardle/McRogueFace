@@ -47,7 +47,7 @@ public:
                             sf::Uint8 fill_alpha, sf::Uint8 outline_alpha);
     void move(sf::Vector2f);
     PyObjectsEnum derived_type() override final;
-    virtual UIDrawable* click_at(sf::Vector2f point) override final;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
     
     // Geometry (#692): local (0, 0) is the top-left of the box
     sf::FloatRect localBounds() const override;            // the box (outline not counted)

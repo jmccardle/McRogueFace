@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "Scene.h"
 #include "GameEngine.h"
+#include "InputRouter.h"
 
 class PyScene: public Scene
 {
@@ -13,14 +14,18 @@ public:
     void doAction(std::string, std::string) override final;
     void render() override final;
 
-    void do_mouse_input(std::string, std::string);
     void do_mouse_hover(sf::Vector2f mousepos);  // #140 - Mouse enter/exit tracking (game coords)
     void do_mouse_leave();              // #363 - cursor left the window
 
-    // #590: a button event for the mouse capture's holder, at the pointer position. Over the
-    // holder (what a click here would reach) it is dispatched as any click is, its grid cells
-    // included; elsewhere it goes to the holder's on_click only.
-    void deliver_captured(UIDrawable* holder, const std::string& button, const std::string& type);
+    // #730: a mouse button or (legacy, until step 6) wheel event: to the mouse capture's holder
+    // (#590), else hit-tested (HitClass::Click) and bubbled from the target up to the root until
+    // a handler consumes it; a consumed button press captures the mouse for its consumer.
+    void routeButton(const mcrf::InputEvent& ev);
+    // #590, #730: a button event for the capture's holder, wherever the pointer is: delivered
+    // with the holder as target, `over` when a click here would reach the holder itself.
+    void deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev);
+    // The scene's drawables as the router's root, sorted by z_index as render() draws them.
+    mcrf::InputRoot inputRoot();
 
     // Dirty flag for z_index sorting optimization
     bool ui_elements_need_sort = true;

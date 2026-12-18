@@ -14,15 +14,6 @@
 #include "McRFPy_Doc.h"
 // UIDrawable methods now in UIBase.h
 
-UIDrawable* UISprite::click_at(sf::Vector2f point)
-{
-    // #730: only a drawable that handles clicks (a property callable or a subclass method)
-    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
-
-    // #692: the sprite where it is drawn (UIDrawable::localToParent)
-    return containsLocal(parentToLocal(point)) ? this : nullptr;
-}
-
 UISprite::UISprite() 
 : sprite_index(0), ptex(nullptr)
 {

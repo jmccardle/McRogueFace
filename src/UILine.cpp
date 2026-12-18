@@ -146,14 +146,6 @@ void UILine::render(sf::Vector2f offset, sf::RenderTarget& target) {
     target.draw(line_shape, drawTransform(offset));
 }
 
-UIDrawable* UILine::click_at(sf::Vector2f point) {
-    // #730: only a drawable that handles clicks (a property callable or a subclass method)
-    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
-
-    // #692: the quad where it is drawn (UIDrawable::localToParent)
-    return containsLocal(parentToLocal(point)) ? this : nullptr;
-}
-
 PyObjectsEnum UILine::derived_type() {
     return PyObjectsEnum::UILINE;
 }
