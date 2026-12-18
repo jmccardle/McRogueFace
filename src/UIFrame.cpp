@@ -18,37 +18,17 @@
 
 UIDrawable* UIFrame::click_at(sf::Vector2f point)
 {
-    float w = box.getSize().x, h = box.getSize().y;
+    // #692: the box where it is drawn (UIDrawable::localToParent)
+    const sf::Vector2f local = parentToLocal(point);
+    if (!containsLocal(local)) return nullptr;
 
-    // Transform click point to local coordinates accounting for rotation
-    sf::Vector2f localPoint;
-    if (rotation != 0.0f) {
-        // Build transform: translate to position, then rotate around origin
-        sf::Transform transform;
-        transform.translate(position);
-        transform.translate(origin);
-        transform.rotate(rotation);
-        transform.translate(-origin);
-
-        // Apply inverse transform to get local coordinates
-        sf::Transform inverse = transform.getInverse();
-        localPoint = inverse.transformPoint(point);
-    } else {
-        // No rotation - simple subtraction
-        localPoint = point - position;
-    }
-
-    // Check if local point is within bounds (0,0 to w,h in local space)
-    if (localPoint.x < 0 || localPoint.y < 0 || localPoint.x >= w || localPoint.y >= h) {
-        return nullptr;
-    }
-
-    // Check children in reverse order (top to bottom, highest z-index first)
+    // Children are tested in the space they are drawn in (#730, rendersToTexture)
+    const sf::Vector2f child_point = localToChildren(local);
     for (auto it = children->rbegin(); it != children->rend(); ++it) {
         auto& child = *it;
         if (!child->visible) continue;
 
-        if (auto target = child->click_at(localPoint)) {
+        if (auto target = child->click_at(child_point)) {
             return target;
         }
     }
@@ -91,11 +71,39 @@ PyObjectsEnum UIFrame::derived_type()
     return PyObjectsEnum::UIFRAME;
 }
 
-// Phase 1 implementations
-sf::FloatRect UIFrame::get_bounds() const
+sf::FloatRect UIFrame::layoutBounds() const
 {
     auto size = box.getSize();
     return sf::FloatRect(position.x, position.y, size.x, size.y);
+}
+
+sf::FloatRect UIFrame::localBounds() const
+{
+    // The box. Its outline, drawn outside it, is not counted: `bounds` of a Frame has always
+    // been its box, and layouts read it (#692 keeps that; a box-sized texture drops it anyway).
+    const auto size = box.getSize();
+    return sf::FloatRect(0.f, 0.f, size.x, size.y);
+}
+
+bool UIFrame::containsLocal(sf::Vector2f local) const
+{
+    const auto size = box.getSize();
+    return local.x >= 0 && local.y >= 0 && local.x < size.x && local.y < size.y;
+}
+
+// #144/#106: clipping (with children), caching or a shader draw the frame and its subtree into
+// a box-sized texture that is then placed like the box. One predicate for render and hit-test;
+// a texture that cannot be created at run time falls back to the plain draw for that frame only.
+bool UIFrame::rendersToTexture() const
+{
+    return (clip_children && !children->empty()) || cache_subtree || (shader && shader->shader);
+}
+
+sf::Vector2f UIFrame::localToChildren(sf::Vector2f local) const
+{
+    if (rendersToTexture()) return local;
+    // Plain path: children are drawn at offset + position, unrotated (open question 4).
+    return localToParentPoint(local) - position;
 }
 
 void UIFrame::move(float dx, float dy)
@@ -149,7 +157,7 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
     // clip_children: requires texture for clipping effect (only when has children)
     // cache_subtree: uses texture for performance (always, even without children)
     // shader: requires texture for shader post-processing
-    bool use_texture = (clip_children && !children->empty()) || cache_subtree || (shader && shader->shader);
+    bool use_texture = rendersToTexture();
 
     if (use_texture) {
         // Enable RenderTexture if not already enabled
@@ -208,6 +216,8 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
                 drawable->render(sf::Vector2f(0, 0), *render_texture);
             }
 
+            box.setPosition(position);  // canonical again (#692: box holds the layout position)
+
             // Finalize the RenderTexture
             render_texture->display();
 
@@ -217,12 +227,11 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
 
         // Draw the RenderTexture sprite (single blit!)
         if (use_render_texture) {
-            // Use `position` instead of box.getPosition() - box was set to (0,0) for texture rendering
-            render_sprite.setPosition(offset + position);
-
-            // Apply rotation to the rendered sprite (children rotate with parent)
-            render_sprite.setOrigin(origin);
-            render_sprite.setRotation(rotation);
+            // #692: the texture is the frame's local space; place it like the box.
+            sf::RenderStates placed(sf::Transform().translate(offset) * localToParent());
+            render_sprite.setPosition(0, 0);
+            render_sprite.setOrigin(0, 0);
+            render_sprite.setRotation(0);
 
             // #562: the texture is premultiplied, so opacity scales colour and alpha alike. On the
             // shader path this is the shader's gl_Color (#563).
@@ -241,11 +250,12 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
                     uniforms->applyTo(*shader->shader);
                 }
 
-                sf::RenderStates states(shader->shader.get());
-                states.blendMode = kPremultipliedBlend;  // #563: premultiplied out, composited once
-                target.draw(render_sprite, states);
+                placed.shader = shader->shader.get();
+                placed.blendMode = kPremultipliedBlend;  // #563: premultiplied out, composited once
+                target.draw(render_sprite, placed);
             } else {
-                target.draw(render_sprite, kPremultipliedBlend);
+                placed.blendMode = kPremultipliedBlend;
+                target.draw(render_sprite, placed);
             }
         }
     } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, target, original_fill_alpha, original_outline_alpha)) {
@@ -256,12 +266,11 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
             opacity_group.reset();
             opacity_group_size = {0, 0};
         }
-        // Restore box position from `position` - may have been set to (0,0) by previous texture render
-        box.setPosition(offset + position);
-        box.setOrigin(origin);
-        box.setRotation(rotation);
-        target.draw(box);
-        box.setPosition(position);  // Restore to canonical position
+        // #692: box holds the layout position; origin and rotation come from drawTransform
+        box.setPosition(position);
+        box.setOrigin(0, 0);
+        box.setRotation(0);
+        target.draw(box, drawTransform(offset));
 
         // Sort children by z_index if needed
         if (children_need_sort && !children->empty()) {
@@ -327,11 +336,10 @@ bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
     outline_color.a = outline_alpha;
     box.setFillColor(fill_color);
     box.setOutlineColor(outline_color);
-    box.setPosition(offset + position);
-    box.setOrigin(origin);
-    box.setRotation(rotation);
-    group.draw(box);
     box.setPosition(position);
+    box.setOrigin(0, 0);
+    box.setRotation(0);
+    group.draw(box, drawTransform(offset));
 
     if (children_need_sort) {
         std::stable_sort(children->begin(), children->end(),

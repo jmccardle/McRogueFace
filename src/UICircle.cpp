@@ -12,6 +12,7 @@
 #include "PyGridData.h"           // parent= kwarg: Grid/GridView parent type
 #include "PySceneObject.h"    // parent= kwarg: Scene parent type
 #include <cmath>
+#include <algorithm>
 
 UICircle::UICircle()
     : radius(10.0f),
@@ -118,14 +119,11 @@ void UICircle::setOutline(float t) {
 void UICircle::render(sf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
-    // Apply position and offset
-    shape.setPosition(position + offset);
-
-    // Apply rotation (using UIDrawable::origin as offset from circle center)
-    // The shape already has its origin at center (radius, radius)
-    // UIDrawable::origin provides additional offset from that center
-    shape.setOrigin(radius + origin.x, radius + origin.y);
-    shape.setRotation(rotation);
+    // #692: the shape holds the layout placement (centred on position); drawTransform()
+    // turns it about position + origin
+    shape.setPosition(position);
+    shape.setOrigin(radius, radius);
+    shape.setRotation(0);
 
     // Apply opacity to colors
     sf::Color render_fill = fill_color;
@@ -136,59 +134,41 @@ void UICircle::render(sf::Vector2f offset, sf::RenderTarget& target) {
     render_outline.a = static_cast<sf::Uint8>(outline_color.a * opacity);
     shape.setOutlineColor(render_outline);
 
-    target.draw(shape);
+    target.draw(shape, drawTransform(offset));
 }
 
 UIDrawable* UICircle::click_at(sf::Vector2f point) {
     // #184: Also check for Python subclass (might have on_click method)
     if (!click_callable && !is_python_subclass) return nullptr;
 
-    // Calculate the actual circle center accounting for rotation around origin
-    // In render(), the circle is drawn at position with origin offset (radius + origin.x/y)
-    // So the visual center moves when rotated around a non-default origin
-    sf::Vector2f circleCenter = position;
-
-    if (rotation != 0.0f && (origin.x != 0.0f || origin.y != 0.0f)) {
-        // The circle center in local space (relative to position) is at (0, 0)
-        // With rotation around (origin.x, origin.y), the center moves
-        float rad = rotation * 3.14159265f / 180.0f;
-        float cos_r = std::cos(rad);
-        float sin_r = std::sin(rad);
-
-        // Rotate (0,0) around origin
-        float dx = -origin.x;
-        float dy = -origin.y;
-        float rotatedX = dx * cos_r - dy * sin_r + origin.x;
-        float rotatedY = dx * sin_r + dy * cos_r + origin.y;
-
-        circleCenter = position + sf::Vector2f(rotatedX, rotatedY);
-    }
-
-    // Check if point is within the circle (including outline)
-    float dx = point.x - circleCenter.x;
-    float dy = point.y - circleCenter.y;
-    float distance = std::sqrt(dx * dx + dy * dy);
-
-    float effective_radius = radius + outline_thickness;
-    if (distance <= effective_radius) {
-        return this;
-    }
-
-    return nullptr;
+    // #692: the disc where it is drawn (UIDrawable::localToParent)
+    return containsLocal(parentToLocal(point)) ? this : nullptr;
 }
 
 PyObjectsEnum UICircle::derived_type() {
     return PyObjectsEnum::UICIRCLE;
 }
 
-sf::FloatRect UICircle::get_bounds() const {
-    float effective_radius = radius + outline_thickness;
-    return sf::FloatRect(
-        position.x - effective_radius,
-        position.y - effective_radius,
-        effective_radius * 2,
-        effective_radius * 2
-    );
+sf::FloatRect UICircle::localBounds() const {
+    const float r = radius + std::max(0.0f, outline_thickness);
+    return sf::FloatRect(-r, -r, 2 * r, 2 * r);
+}
+
+bool UICircle::containsLocal(sf::Vector2f local) const {
+    const float r = radius + std::max(0.0f, outline_thickness);
+    return local.x * local.x + local.y * local.y <= r * r;
+}
+
+sf::FloatRect UICircle::layoutBounds() const {
+    const sf::FloatRect b = localBounds();
+    return sf::FloatRect(position.x + b.left, position.y + b.top, b.width, b.height);
+}
+
+// A disc's box does not turn: only its centre moves.
+sf::FloatRect UICircle::drawnBounds() const {
+    const sf::FloatRect b = localBounds();
+    const sf::Vector2f c = localToParentPoint({0.f, 0.f});
+    return sf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
 }
 
 void UICircle::move(float dx, float dy) {

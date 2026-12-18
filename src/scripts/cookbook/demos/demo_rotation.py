@@ -12,9 +12,9 @@ Interactive controls:
 
 Rotation properties:
     - rotation: Angle in degrees, clockwise
-    - origin: (x, y) point of the element, in its own coordinates, that it turns
-      around. It is also the point that `pos` places: an element with origin
-      (w/2, h/2) is centered on its pos.
+    - origin: (x, y) point of the element, in its own drawn pixels from its pos,
+      that it turns around. It is only the pivot: `pos` is always the unrotated
+      top-left, so changing origin moves nothing until the element is rotated.
     - A Frame's children turn with it when the frame has clip_children=True
       (or cache_subtree=True): the frame is then drawn as one picture.
 """
@@ -98,10 +98,10 @@ class RotationDemo:
         """Create rotating frame demo."""
         self._centered_caption("1. Frame Rotation", x + 100, y - 30)
 
-        # Rotatable frame: origin at its center, so pos is where the center goes.
-        # clip_children makes the children turn with it.
+        # Rotatable frame, turning around its center. clip_children makes the
+        # children turn with it.
         frame = mcrfpy.Frame(
-            pos=(x + 100, y + 100),
+            pos=(x, y),
             size=(200, 200),
             fill_color=mcrfpy.Color(80, 100, 140),
             outline_color=mcrfpy.Color(120, 150, 200),
@@ -135,15 +135,15 @@ class RotationDemo:
         """Create rotating sprite demo."""
         self._centered_caption("2. Sprite Rotation", x + 100, y - 30)
 
-        # A 16x16 sprite drawn 10 times larger. A sprite's origin is in texture
-        # pixels: (8, 8) is its center.
+        # A 16x16 sprite drawn 10 times larger, so 160x160. Like every element's,
+        # a sprite's origin is in drawn pixels: (80, 80) is its center.
         sprite = mcrfpy.Sprite(
-            pos=(x + 100, y + 100),
+            pos=(x + 20, y + 20),
             texture=mcrfpy.default_texture,
             sprite_index=84
         )
         sprite.scale = 10.0
-        sprite.origin = (8, 8)
+        sprite.origin = (80, 80)
 
         self.ui.append(sprite)
         self._add_element('Sprite', sprite, x + 100, y + 250)
@@ -162,15 +162,16 @@ class RotationDemo:
         )
         self.ui.append(caption_bg)
 
-        # Rotatable caption, turning around the middle of its text
+        # Rotatable caption, centered in the box and turning around the middle of its text
         caption = mcrfpy.Caption(
             text="Rotating Text!",
-            pos=(x + 100, y + 100),
+            pos=(0, 0),
             font_size=22,
             fill_color=mcrfpy.Color(255, 200, 100)
         )
         caption.outline = 2
         caption.outline_color = mcrfpy.Color(0, 0, 0)
+        caption.pos = (x + 100 - caption.w / 2, y + 100 - caption.h / 2)
         caption.origin = (caption.w / 2, caption.h / 2)
 
         self.ui.append(caption)
@@ -312,11 +313,8 @@ class RotationDemo:
         self.origin_index = index
         name, (ox, oy) = self.origins[index]
 
-        # pos places the origin point: move pos with it, so that the frame stays
-        # where it is and only its pivot changes.
+        # origin is only the pivot: the frame stays where it is
         self.origin_frame.origin = (ox, oy)
-        self.origin_frame.x = self.origin_home[0] + ox
-        self.origin_frame.y = self.origin_home[1] + oy
 
         self.origin_name_label.text = f"Origin: {name}"
         self.origin_name_label.realign()

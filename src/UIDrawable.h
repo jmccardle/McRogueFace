@@ -325,13 +325,41 @@ public:
     bool visible = true;      // #87 - visibility flag
     float opacity = 1.0f;     // #88 - opacity (0.0 = transparent, 1.0 = opaque)
     
-    // New virtual methods for Phase 1
-    virtual sf::FloatRect get_bounds() const = 0;  // #89 - get bounding box
+    // Geometry (#692, #730). ONE convention for every drawable: a local space whose (0, 0) is
+    // `position` while unrotated (top-left; a Circle's or Arc's centre, a Line's midpoint), and
+    //     parent = position + origin + R(rotation) * (local - origin)
+    // `origin` is a point in local space, in drawn pixels, and only the rotation pivot: with
+    // rotation 0 it has no effect. render(), the click and hover tests and `bounds` all derive
+    // from localToParent(); no type keeps transform code of its own.
+    sf::Transform localToParent() const;
+    sf::Vector2f localToParentPoint(sf::Vector2f local) const;   // localToParent() applied to one point
+    sf::Vector2f parentToLocal(sf::Vector2f p) const;             // its inverse
+    // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
+    sf::FloatRect boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const;
+    // What is drawn, in local space.
+    virtual sf::FloatRect localBounds() const = 0;
+    // The hit shape, in local space (default: localBounds()).
+    virtual bool containsLocal(sf::Vector2f local) const { return localBounds().contains(local); }
+    // The size API (#89, Review B1): the unrotated box in parent space, independent of origin
+    // and rotation. w / h / size, alignment, animation and grid_size read it.
+    virtual sf::FloatRect layoutBounds() const = 0;
+    // The axis-aligned box of what is drawn, in parent space: `bounds`. The default transforms
+    // localBounds(); shapes that are not boxes (Circle, Arc, Line) give their exact box.
+    virtual sf::FloatRect drawnBounds() const;
+    // Children: the space children are placed in, from a point in this drawable's local space,
+    // and whether they are clipped to localBounds().
+    virtual sf::Vector2f localToChildren(sf::Vector2f local) const { return local; }
+    virtual bool clipsChildren() const { return false; }
+    // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
+    // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
+    // origin or rotation: translate(offset) * localToParent() * translate(-position).
+    sf::Transform drawTransform(sf::Vector2f offset) const;
+
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
 
     // Hit testing (#138)
-    sf::FloatRect get_global_bounds() const;       // Bounds in screen coordinates
+    sf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
     bool contains_point(float x, float y) const;   // Hit test using global bounds
     
     // Called when position changes to allow derived classes to sync

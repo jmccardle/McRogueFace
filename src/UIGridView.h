@@ -40,7 +40,11 @@ public:
     PyObjectsEnum derived_type() override final;
     UIDrawable* click_at(sf::Vector2f point) override final;
 
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the box's top-left; children live in grid-world pixels
+    sf::FloatRect localBounds() const override;
+    sf::FloatRect layoutBounds() const override;
+    sf::Vector2f localToChildren(sf::Vector2f local) const override { return localToGridWorld(local); }
+    bool clipsChildren() const override { return true; }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     // resize() without clearing size_follows_map
@@ -150,7 +154,7 @@ public:
     sf::RenderTexture renderTexture;
     sf::Vector2u renderTextureSize{0, 0};
     void ensureRenderTextureSize();
-    void drawOutput(sf::RenderTarget& target);  // #563: the one composite, at opacity
+    void drawOutput(sf::RenderTarget& target, sf::Vector2f offset);  // #563: the one composite, at opacity
     std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 

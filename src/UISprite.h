@@ -54,8 +54,9 @@ public:
 
     PyObjectsEnum derived_type() override final;
     
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the top-left; local units are drawn (scaled) pixels
+    sf::FloatRect localBounds() const override;
+    sf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;

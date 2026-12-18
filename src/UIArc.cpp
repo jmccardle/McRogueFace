@@ -9,6 +9,7 @@
 #include "PyGridData.h"           // parent= kwarg: Grid/GridView parent type
 #include "PySceneObject.h"    // parent= kwarg: Scene parent type
 #include <cmath>
+#include <algorithm>
 #include <sstream>
 
 #ifndef M_PI
@@ -140,14 +141,9 @@ void UIArc::render(sf::Vector2f offset, sf::RenderTarget& target) {
         rebuildVertices();
     }
 
-    // Apply offset and rotation by creating a transform
-    sf::Transform transform;
-    transform.translate(offset);
-    // Apply rotation around origin
-    transform.translate(origin);
-    transform.rotate(rotation);
-    transform.translate(-origin);
-    target.draw(vertices, transform);
+    // #692: the vertices stay in unrotated parent coordinates (around `center`, which is
+    // `position`); drawTransform() turns them about pos + origin.
+    target.draw(vertices, drawTransform(offset));
 }
 
 UIDrawable* UIArc::click_at(sf::Vector2f point) {
@@ -156,60 +152,66 @@ UIDrawable* UIArc::click_at(sf::Vector2f point) {
     // #184: Also check for Python subclass (might have on_click method)
     if (!click_callable && !is_python_subclass) return nullptr;
 
-    // Transform click point to local coordinates accounting for rotation
-    sf::Vector2f localPoint;
-    if (rotation != 0.0f) {
-        // Build transform: rotate around origin (matches render transform)
-        sf::Transform transform;
-        transform.translate(origin);
-        transform.rotate(rotation);
-        transform.translate(-origin);
+    // #692: the sector where it is drawn (UIDrawable::localToParent)
+    return containsLocal(parentToLocal(point)) ? this : nullptr;
+}
 
-        // Apply inverse transform to get local coordinates
-        sf::Transform inverse = transform.getInverse();
-        localPoint = inverse.transformPoint(point);
-    } else {
-        localPoint = point;
-    }
-
-    // Calculate distance from center in local (unrotated) space
-    float dx = localPoint.x - center.x;
-    float dy = localPoint.y - center.y;
-    float dist = std::sqrt(dx * dx + dy * dy);
-
-    // Check if within the arc's radial range
+bool UIArc::containsLocal(sf::Vector2f local) const {
+    const float dist = std::sqrt(local.x * local.x + local.y * local.y);
     float inner_radius = radius - thickness / 2.0f;
-    float outer_radius = radius + thickness / 2.0f;
+    const float outer_radius = radius + thickness / 2.0f;
     if (inner_radius < 0) inner_radius = 0;
+    if (dist < inner_radius || dist > outer_radius) return false;
 
-    if (dist < inner_radius || dist > outer_radius) {
-        return nullptr;
-    }
+    // The drawn sweep runs from start_angle to end_angle (either direction), as rebuildVertices
+    const float span = end_angle - start_angle;
+    if (std::abs(span) >= 360.0f) return true;
+    const float angle = std::atan2(local.y, local.x) * 180.0f / static_cast<float>(M_PI);
+    float t = std::fmod(span >= 0 ? angle - start_angle : start_angle - angle, 360.0f);
+    if (t < 0) t += 360.0f;
+    return t <= std::abs(span);
+}
 
-    // Check if within the angle range
-    float angle = std::atan2(dy, dx) * 180.0f / M_PI;
+sf::FloatRect UIArc::sectorBounds(sf::Vector2f c, float turn) const {
+    float inner_radius = radius - thickness / 2.0f;
+    const float outer_radius = radius + thickness / 2.0f;
+    if (inner_radius < 0) inner_radius = 0;
+    const float span = end_angle - start_angle;
+    if (std::abs(span) >= 360.0f)
+        return sf::FloatRect(c.x - outer_radius, c.y - outer_radius, 2 * outer_radius, 2 * outer_radius);
+    const float a0 = std::min(start_angle, end_angle) + turn;
+    const float a1 = std::max(start_angle, end_angle) + turn;
+    const float d2r = static_cast<float>(M_PI) / 180.0f;
+    sf::Vector2f lo(c), hi(c);
+    bool first = true;
+    auto add = [&](float deg, float r) {
+        const sf::Vector2f p(c.x + r * std::cos(deg * d2r), c.y + r * std::sin(deg * d2r));
+        if (first) { lo = hi = p; first = false; return; }
+        lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
+    };
+    add(a0, inner_radius); add(a0, outer_radius);
+    add(a1, inner_radius); add(a1, outer_radius);
+    // the outer arc's extremes on the axes it sweeps across
+    for (float k = std::ceil(a0 / 90.0f) * 90.0f; k <= a1; k += 90.0f) add(k, outer_radius);
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
 
-    // Normalize angle to match start/end angle range
-    float start = start_angle;
-    float end = end_angle;
+sf::FloatRect UIArc::localBounds() const {
+    return sectorBounds({0.f, 0.f}, 0.f);
+}
 
-    // Handle angle wrapping
-    while (angle < start - 180.0f) angle += 360.0f;
-    while (angle > start + 180.0f) angle -= 360.0f;
-
-    if ((start <= end && angle >= start && angle <= end) ||
-        (start > end && (angle >= start || angle <= end))) {
-        return this;
-    }
-
-    return nullptr;
+// A sector turned about any pivot is the same sector about its moved centre, its angles
+// turned by the rotation.
+sf::FloatRect UIArc::drawnBounds() const {
+    return sectorBounds(localToParentPoint({0.f, 0.f}), rotation);
 }
 
 PyObjectsEnum UIArc::derived_type() {
     return PyObjectsEnum::UIARC;
 }
 
-sf::FloatRect UIArc::get_bounds() const {
+sf::FloatRect UIArc::layoutBounds() const {
     float outer_radius = radius + thickness / 2.0f;
     return sf::FloatRect(
         center.x - outer_radius,

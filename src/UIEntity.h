@@ -196,7 +196,7 @@ public:
     static PyObject* animate(PyUIEntityObject* self, PyObject* args, PyObject* kwds);
 
     // Methods that delegate to sprite
-    sf::FloatRect get_bounds() const { return sprite.get_bounds(); }
+    sf::FloatRect layoutBounds() const { return sprite.layoutBounds(); }
     void move(float dx, float dy) { sprite.move(dx, dy); position.x += dx; position.y += dy; }
     void resize(float w, float h) { /* Entities don't support direct resizing */ }
     

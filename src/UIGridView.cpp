@@ -80,9 +80,14 @@ void UIGridView::ensureRenderTextureSize()
     }
 }
 
-sf::FloatRect UIGridView::get_bounds() const
+sf::FloatRect UIGridView::layoutBounds() const
 {
     return sf::FloatRect(box.getPosition(), box.getSize());
+}
+
+sf::FloatRect UIGridView::localBounds() const
+{
+    return sf::FloatRect(sf::Vector2f(0.f, 0.f), box.getSize());
 }
 
 void UIGridView::move(float dx, float dy)
@@ -355,16 +360,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         && fill_color == last_fill_color
         && renderTextureSize == last_render_tex_size;
     if (can_skip) {
-        if (rotation != 0.0f) {
-            output.setOrigin(origin);
-            output.setRotation(rotation);
-            output.setPosition(box.getPosition() + offset + origin);
-        } else {
-            output.setOrigin(0, 0);
-            output.setRotation(0);
-            output.setPosition(box.getPosition() + offset);
-        }
-        drawOutput(target);
+        drawOutput(target, offset);
         return;
     }
 
@@ -419,7 +415,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         activeTexture = rotationTexture.get();
         activeTexture->clear(clear_fill);
     } else {
-        output.setPosition(box.getPosition() + offset);
+        output.setPosition(box.getPosition());
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
         renderTexture.clear(clear_fill);
     }
@@ -587,18 +583,10 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
         renderTexture.draw(rotatedSprite, kPremultipliedBlend);
         renderTexture.display();
-        output.setPosition(box.getPosition() + offset);
+        output.setPosition(box.getPosition());
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
 
-    if (rotation != 0.0f) {
-        output.setOrigin(origin);
-        output.setRotation(rotation);
-        output.setPosition(box.getPosition() + offset + origin);
-    } else {
-        output.setOrigin(0, 0);
-        output.setRotation(0);
-    }
 
     // #351 - record the inputs this raster was built from for next frame's early-out.
     has_rendered_once = true;
@@ -617,32 +605,37 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
-    drawOutput(target);
+    drawOutput(target, offset);
 }
 
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
 // which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
 // applied: the output sprite was always drawn at full opacity.)
-void UIGridView::drawOutput(sf::RenderTarget& target)
+// #692: `output` holds the layout placement (the box's top-left); drawTransform() turns it
+// about pos + origin.
+void UIGridView::drawOutput(sf::RenderTarget& target, sf::Vector2f offset)
 {
     const auto o = static_cast<sf::Uint8>(255 * opacity);
     output.setColor(sf::Color(o, o, o, o));
+    output.setPosition(box.getPosition());
+    output.setOrigin(0, 0);
+    output.setRotation(0);
+    sf::RenderStates states(drawTransform(offset));
+    states.blendMode = kPremultipliedBlend;
     if (shader && shader->shader) {
         sf::Vector2f resolution(box.getSize().x, box.getSize().y);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
         if (uniforms) uniforms->applyTo(*shader->shader);
-        sf::RenderStates states(shader->shader.get());
-        states.blendMode = kPremultipliedBlend;
-        target.draw(output, states);
-    } else {
-        target.draw(output, kPremultipliedBlend);
+        states.shader = shader->shader.get();
     }
+    target.draw(output, states);
 }
 
 UIDrawable* UIGridView::click_at(sf::Vector2f point)
 {
-    // point is in PARENT-LOCAL space (UIFrame::click_at passes point - position down).
-    if (!box.getGlobalBounds().contains(point)) return nullptr;
+    // point is in PARENT-LOCAL space; #692: the box where it is drawn (localToParent)
+    const sf::Vector2f local = parentToLocal(point);
+    if (!containsLocal(local)) return nullptr;
     if (!grid_data) {
         // #365: a view with no cells cannot produce a cell event. Drop any cell
         // stashed by an earlier click, or dispatchCellClick would fire it for a
@@ -651,7 +644,6 @@ UIDrawable* UIGridView::click_at(sf::Vector2f point)
         return (click_callable || is_python_subclass) ? this : nullptr;
     }
 
-    sf::Vector2f local = point - box.getPosition();
     sf::Vector2f gw    = localToGridWorld(local);
 
     const sf::Vector2i cell_px = cellSize();
@@ -1923,7 +1915,7 @@ void UIGridView::updateHover(sf::Vector2f point, bool hit_allowed)
     // point is PARENT-local (same space as click_at); the view's own box position
     // takes it to widget-local, and cellAtLocal applies this view's camera.
     std::optional<sf::Vector2i> new_cell = std::nullopt;
-    if (hit_allowed) new_cell = cellAtLocal(point - box.getPosition());
+    if (hit_allowed) new_cell = cellAtLocal(parentToLocal(point));
     if (new_cell != hovered_cell) {
         if (hovered_cell.has_value()) fireCellExit(hovered_cell.value());
         if (new_cell.has_value())     fireCellEnter(new_cell.value());

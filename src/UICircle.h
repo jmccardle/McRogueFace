@@ -64,8 +64,12 @@ public:
     float getOutline() const { return outline_thickness; }
     void setOutline(float t);
 
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the centre (pos); the shape is the disc of
+    // radius + outline
+    sf::FloatRect localBounds() const override;
+    bool containsLocal(sf::Vector2f local) const override;
+    sf::FloatRect layoutBounds() const override;   // the square around pos
+    sf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
 

@@ -502,8 +502,8 @@ bool UIDrawable::setProperty(const std::string& name, float value) {
         if (name == "y") { assignPosition({position.x, value}); return true; }
     }
     if (shared & SHARED_SIZE) {
-        if (name == "w") { assignSize({value, get_bounds().height}); return true; }
-        if (name == "h") { assignSize({get_bounds().width, value}); return true; }
+        if (name == "w") { assignSize({value, layoutBounds().height}); return true; }
+        if (name == "h") { assignSize({layoutBounds().width, value}); return true; }
     }
     if ((shared & SHARED_ROTATION) && name == "rotation") { assignRotation(value); return true; }
     if ((shared & SHARED_OPACITY) && name == "opacity") { assignOpacity(value); return true; }
@@ -530,8 +530,8 @@ bool UIDrawable::getProperty(const std::string& name, float& value) const {
         if (name == "y") { value = position.y; return true; }
     }
     if (shared & SHARED_SIZE) {
-        if (name == "w") { value = get_bounds().width; return true; }
-        if (name == "h") { value = get_bounds().height; return true; }
+        if (name == "w") { value = layoutBounds().width; return true; }
+        if (name == "h") { value = layoutBounds().height; return true; }
     }
     if ((shared & SHARED_ROTATION) && name == "rotation") { value = rotation; return true; }
     if ((shared & SHARED_OPACITY) && name == "opacity") { value = opacity; return true; }
@@ -547,7 +547,7 @@ bool UIDrawable::getProperty(const std::string& name, sf::Vector2f& value) const
     const unsigned shared = sharedProperties();
     if ((shared & SHARED_POSITION) && name == "pos") { value = position; return true; }
     if ((shared & SHARED_SIZE) && name == "size") {
-        auto b = get_bounds();
+        auto b = layoutBounds();
         value = {b.width, b.height};
         return true;
     }
@@ -576,9 +576,9 @@ PyObject* UIDrawable::get_float_member(PyObject* self, void* closure) {
         case 1: // y
             return PyFloat_FromDouble(drawable->position.y);
         case 2: // w (width) - delegate to get_bounds
-            return PyFloat_FromDouble(drawable->get_bounds().width);
+            return PyFloat_FromDouble(drawable->layoutBounds().width);
         case 3: // h (height) - delegate to get_bounds
-            return PyFloat_FromDouble(drawable->get_bounds().height);
+            return PyFloat_FromDouble(drawable->layoutBounds().height);
         default:
             PyErr_SetString(PyExc_AttributeError, "Invalid float member");
             return NULL;
@@ -597,7 +597,7 @@ int UIDrawable::set_float_member(PyObject* self, PyObject* value, void* closure)
     
     // #426: the same setters the animation system uses
     const sf::Vector2f p = drawable->position;
-    const sf::FloatRect b = drawable->get_bounds();
+    const sf::FloatRect b = drawable->layoutBounds();
     switch (member) {
         case 0: drawable->assignPosition({val, p.y}); break;        // x
         case 1: drawable->assignPosition({p.x, val}); break;        // y
@@ -639,7 +639,7 @@ PyObject* UIDrawable::get_size_vec(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
-    auto b = drawable->get_bounds();
+    auto b = drawable->layoutBounds();
     return PyVector(sf::Vector2f(b.width, b.height)).pyObject();
 }
 
@@ -813,7 +813,7 @@ PyObject* UIDrawable::get_grid_size(PyObject* self, void* closure) {
     }
 
     // Calculate grid size from pixel size
-    sf::FloatRect bounds = drawable->get_bounds();
+    sf::FloatRect bounds = drawable->layoutBounds();
     sf::Vector2f cell_size = grid->getEffectiveCellSize();
     float grid_w = bounds.width / cell_size.x;
     float grid_h = bounds.height / cell_size.y;
@@ -1047,6 +1047,68 @@ void UIDrawable::removeFromParent() {
     updatePyIdentityPin();
 }
 
+// #692: the one origin convention (UIDrawable.h). origin is only the pivot, so an
+// unrotated drawable is a plain translation whatever its origin.
+sf::Transform UIDrawable::localToParent() const {
+    sf::Transform t;
+    t.translate(position);
+    if (rotation != 0.0f) {
+        t.translate(origin);
+        t.rotate(rotation);
+        t.translate(-origin);
+    }
+    return t;
+}
+
+// The point versions do their own arithmetic rather than go through sf::Transform: the
+// MCRF_HEADLESS build's Transform is a no-op, and hit-testing and bounds must work there.
+sf::Vector2f UIDrawable::localToParentPoint(sf::Vector2f l) const {
+    if (rotation == 0.0f) return position + l;
+    const double rad = rotation * 3.14159265358979323846 / 180.0;
+    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
+    const sf::Vector2f d = l - origin;
+    return position + origin + sf::Vector2f(c * d.x - s * d.y, s * d.x + c * d.y);
+}
+
+sf::Vector2f UIDrawable::parentToLocal(sf::Vector2f p) const {
+    if (rotation == 0.0f) return p - position;
+    const double rad = rotation * 3.14159265358979323846 / 180.0;
+    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
+    const sf::Vector2f d = p - position - origin;   // R^-1 = R(-rotation)
+    return origin + sf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
+}
+
+sf::FloatRect UIDrawable::boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const {
+    if (n == 0) return sf::FloatRect(position.x, position.y, 0.f, 0.f);
+    sf::Vector2f lo = localToParentPoint(pts[0]), hi = lo;
+    for (size_t i = 1; i < n; ++i) {
+        const sf::Vector2f p = localToParentPoint(pts[i]);
+        lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
+    }
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
+
+sf::FloatRect UIDrawable::drawnBounds() const {
+    const sf::FloatRect b = localBounds();
+    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    return boundsOfLocalPoints(corners, 4);
+}
+
+sf::Transform UIDrawable::drawTransform(sf::Vector2f offset) const {
+    sf::Transform t;
+    t.translate(offset);
+    if (rotation != 0.0f) {
+        // translate(position) * pivot * translate(-position) = rotation about position + origin
+        const sf::Vector2f pivot = position + origin;
+        t.translate(pivot);
+        t.rotate(rotation);
+        t.translate(-pivot);
+    }
+    return t;
+}
+
 // #102 - Global position calculation
 sf::Vector2f UIDrawable::get_global_position() const {
     sf::Vector2f global_pos = position;
@@ -1061,12 +1123,12 @@ sf::Vector2f UIDrawable::get_global_position() const {
 }
 
 // #138 - Global bounds (bounds in screen coordinates)
-// #668: get_bounds() is in the PARENT's coordinates, and its origin is not always `position`
+// #668: drawnBounds() is in the PARENT's coordinates, and its origin is not always `position`
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
 // So global bounds are bounds translated by the parent chain's offset, never re-anchored at
 // global_position: unparented, global_bounds == bounds for every type.
 sf::FloatRect UIDrawable::get_global_bounds() const {
-    sf::FloatRect bounds = get_bounds();
+    sf::FloatRect bounds = drawnBounds();
     for (auto p = parent.lock(); p; p = p->parent.lock()) {  // the walk get_global_position does
         bounds.left += p->position.x;
         bounds.top += p->position.y;
@@ -1279,7 +1341,7 @@ int UIDrawable::set_shader(PyObject* self, PyObject* value, void* closure) {
     }
 
     // Enable RenderTexture for shader rendering (if not already enabled)
-    auto bounds = drawable->get_bounds();
+    auto bounds = drawable->layoutBounds();
     if (bounds.width > 0 && bounds.height > 0) {
         drawable->enableRenderTexture(
             static_cast<unsigned int>(bounds.width),
@@ -1475,7 +1537,7 @@ PyObject* UIDrawable::get_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->get_bounds();
+    sf::FloatRect bounds = drawable->drawnBounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -1734,7 +1796,7 @@ void UIDrawable::applyAlignment() {
 
     if (p) {
         // Parent is another UIDrawable (Frame, Grid, etc.)
-        sf::FloatRect parent_bounds = p->get_bounds();
+        sf::FloatRect parent_bounds = p->layoutBounds();
         pw = parent_bounds.width;
         ph = parent_bounds.height;
     } else if (!parent_scene.expired()) {
@@ -1748,7 +1810,7 @@ void UIDrawable::applyAlignment() {
         return;  // No parent at all = can't align
     }
 
-    sf::FloatRect self_bounds = get_bounds();
+    sf::FloatRect self_bounds = layoutBounds();
     float cw = self_bounds.width, ch = self_bounds.height;
 
     // Use specific margins if set (>= 0), otherwise inherit from general margin

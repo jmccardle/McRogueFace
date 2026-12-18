@@ -441,11 +441,9 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
         if (!drawable || !drawable->visible) return;
         if (McRFPy_API::exitPending()) return;  // #557: a hover callback asked to exit
 
-        // #689: hover tests get_bounds() itself -- the rect `bounds` reports, in the
-        // parent-local space `point` is in (global_bounds is the same rect moved by the
-        // parent chain, #668). Never re-anchor it at `position`: a Circle's or Arc's pos
-        // is its centre, a Line's its midpoint, and a Caption's ink starts past its pos.
-        bool is_inside = hit_allowed && drawable->get_bounds().contains(point);
+        // #689, #692: hover tests the drawn shape, as the click test does: the point in
+        // the drawable's local space (UIDrawable::localToParent), against its hit shape.
+        bool is_inside = hit_allowed && drawable->containsLocal(drawable->parentToLocal(point));
         bool was_hovered = drawable->hovered;
 
         if (is_inside && !was_hovered) {
@@ -489,7 +487,8 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
         // to the frame's own position).
         if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
             auto frame = static_cast<UIFrame*>(drawable);
-            walkChildren(frame->children, point - frame->position, hit_allowed);
+            // #730: the space the children are drawn in (rendersToTexture)
+            walkChildren(frame->children, frame->localToChildren(frame->parentToLocal(point)), hit_allowed);
         }
         // #355 - Grid overlay children live in GRID-WORLD PIXEL coordinates, so the
         // mouse point must go through the view's camera exactly as UIGridView::click_at
@@ -498,10 +497,9 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
         else if (drawable->derived_type() == PyObjectsEnum::UIGRIDVIEW) {
             auto view = static_cast<UIGridView*>(drawable);
             if (view->children) {
-                sf::Vector2f local = point - view->box.getPosition();
-                sf::Vector2f grid_world = view->localToGridWorld(local);
-                bool inside_view = hit_allowed &&
-                    sf::FloatRect(sf::Vector2f(0.f, 0.f), view->box.getSize()).contains(local);
+                sf::Vector2f local = view->parentToLocal(point);
+                sf::Vector2f grid_world = view->localToChildren(local);
+                bool inside_view = hit_allowed && view->containsLocal(local);
                 walkChildren(view->children, grid_world, inside_view);
             }
         }

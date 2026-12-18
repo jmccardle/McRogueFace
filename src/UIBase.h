@@ -258,10 +258,12 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     {"bounds", (getter)UIDrawable::get_bounds_py, NULL, \
      MCRF_PROPERTY(bounds, \
          "Axis-aligned bounding box (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is the box the object covers, in its parent's coordinates, and its corner is not always pos: " \
-         "a Frame, Sprite, Grid or Viewport3D starts at pos; a Circle or Arc is centred on pos (the outline or thickness included); " \
+         "It is the box of what is drawn, in its parent's coordinates, rotation included, and its corner is not always pos: " \
+         "a Frame (its box, not its outline), Sprite, Grid or Viewport3D starts at pos; a Circle is centred on pos (the outline included); " \
+         "an Arc's box is its sector around pos (thickness included); " \
          "a Line's box surrounds its endpoints widened by thickness, around pos (its midpoint); " \
-         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it." \
+         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it. " \
+         "w, h and size stay the unrotated size." \
      ), (void*)type_enum}, \
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
@@ -319,13 +321,15 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
 #define UIDRAWABLE_ROTATION_GETSETTERS(type_enum) \
     {"rotation", (getter)UIDrawable::get_rotation, (setter)UIDrawable::set_rotation, \
      MCRF_PROPERTY(rotation, \
-         "Rotation angle in degrees (clockwise around origin). " \
-         "Animatable property." \
+         "Rotation angle in degrees, clockwise about pos + origin. " \
+         "Rendering, clicks, hover and bounds all follow it. Animatable property." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
-         "Transform origin as Vector (pivot point for rotation). " \
-         "Default (0,0) is top-left; set to (w/2, h/2) to rotate around center." \
+         "Rotation pivot as Vector, in local drawn pixels from pos. pos is the unrotated " \
+         "top-left (a Circle's or Arc's centre, a Line's midpoint), and origin only says what " \
+         "the drawable turns about: with rotation 0 it moves nothing. Default (0,0) is pos; " \
+         "set to (w/2, h/2) to rotate around the center." \
      ), (void*)type_enum}, \
     {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \
      MCRF_PROPERTY(rotate_with_camera, \

@@ -26,8 +26,9 @@ public:
     // first baseline to where `baseline` wants it. False when that needs the font's
     // ascent and the font has none at this size.
     bool baselineShift(float& dy) const;
-    // Applies origin (plus the baseline shift) and rotation to `text`. False, leaving
-    // `text` unchanged, when baselineShift() fails.
+    // Applies the baseline shift to `text` (its origin; #692: never the drawable's origin or
+    // rotation, which drawTransform() applies at draw time), so `text` holds the unrotated
+    // layout placement. False, leaving `text` unchanged, when baselineShift() fails.
     bool syncTextLayout();
     // syncTextLayout() for the Python-facing paths: ValueError when it fails.
     bool syncTextLayoutOrRaise();
@@ -35,8 +36,10 @@ public:
     PyObjectsEnum derived_type() override final;
     virtual UIDrawable* click_at(sf::Vector2f point) override final;
     
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,
+    // baseline shift included. Empty when the text cannot be placed (it is not drawn).
+    sf::FloatRect localBounds() const override;
+    sf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
