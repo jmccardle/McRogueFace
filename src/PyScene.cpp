@@ -415,8 +415,29 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
     // over: the camera transform is affine, so an outside point still maps to some
     // grid-world coordinate, which could land on an off-screen child. Those subtrees
     // must only ever fire exits, never enters.
-    std::function<void(UIDrawable*, sf::Vector2f, bool)> processHover =
-        [&](UIDrawable* drawable, sf::Vector2f point, bool hit_allowed) {
+    //
+    // #729: hover callbacks run DURING the walk and may change the very children vector
+    // being walked (a tooltip appended in on_enter, removed in on_exit). Walking the live
+    // vector was undefined behaviour: a removed child whose last reference went away was
+    // freed under the walk (SIGILL, __cxa_pure_virtual), and an append could reallocate the
+    // vector under the iterator. So every level walks a snapshot of its shared_ptrs, which
+    // keeps each child alive until the walk is done, and skips a child that a callback
+    // earlier in the walk took out of that collection (it is no longer under this parent, so
+    // it gets no events from it). The check is O(1) while nothing changed.
+    using Children = std::vector<std::shared_ptr<UIDrawable>>;
+    std::function<void(UIDrawable*, sf::Vector2f, bool)> processHover;
+    auto walkChildren = [&](const std::shared_ptr<Children>& live, sf::Vector2f point, bool hit_allowed) {
+        if (!live) return;
+        const Children snapshot = *live;
+        for (size_t i = 0; i < snapshot.size(); ++i) {
+            if (McRFPy_API::exitPending()) return;  // #557
+            const auto& child = snapshot[i];
+            const bool attached = (i < live->size() && (*live)[i] == child) ||
+                                  std::find(live->begin(), live->end(), child) != live->end();
+            if (attached) processHover(child.get(), point, hit_allowed);
+        }
+    };
+    processHover = [&](UIDrawable* drawable, sf::Vector2f point, bool hit_allowed) {
         if (!drawable || !drawable->visible) return;
         if (McRFPy_API::exitPending()) return;  // #557: a hover callback asked to exit
 
@@ -468,12 +489,7 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
         // to the frame's own position).
         if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
             auto frame = static_cast<UIFrame*>(drawable);
-            if (frame->children) {
-                sf::Vector2f child_point = point - frame->position;
-                for (auto& child : *frame->children) {
-                    processHover(child.get(), child_point, hit_allowed);
-                }
-            }
+            walkChildren(frame->children, point - frame->position, hit_allowed);
         }
         // #355 - Grid overlay children live in GRID-WORLD PIXEL coordinates, so the
         // mouse point must go through the view's camera exactly as UIGridView::click_at
@@ -486,9 +502,7 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
                 sf::Vector2f grid_world = view->localToGridWorld(local);
                 bool inside_view = hit_allowed &&
                     sf::FloatRect(sf::Vector2f(0.f, 0.f), view->box.getSize()).contains(local);
-                for (auto& child : *view->children) {
-                    processHover(child.get(), grid_world, inside_view);
-                }
+                walkChildren(view->children, grid_world, inside_view);
             }
         }
     };
@@ -496,9 +510,7 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
     // Process all top-level UI elements. in_window is false only on the #363
     // mouse-left-the-window path, where it propagates down as hit_allowed=false and
     // turns the whole walk into a pure exit sweep.
-    for (auto& element : *ui_elements) {
-        processHover(element.get(), mousepos, in_window);
-    }
+    walkChildren(ui_elements, mousepos, in_window);
 }
 
 void PyScene::render()
