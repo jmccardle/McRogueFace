@@ -140,14 +140,23 @@ void PyKeyCallable::call(std::string key, std::string action)
     Py_DECREF(key_enum);
     Py_DECREF(action_enum);
 
+    if (!args) {
+        std::cerr << "Failed to build arguments for Key callback" << std::endl;
+        PyErr_Print();
+        return;
+    }
     PyObject* retval = PyCallable::call(args, NULL);
+    Py_DECREF(args);                         // #734
     if (!retval)
     {
         mcrf::print_callback_error("Key");
-    } else if (retval != Py_None)
+        return;
+    }
+    if (retval != Py_None)
     {
         std::cout << "KeyCallable returned a non-None value. It's not an error, it's just not being saved or used." << std::endl;
     }
+    Py_DECREF(retval);                       // #734
 }
 
 // #495 - PyTextCallable: scene.on_text(text: str)
