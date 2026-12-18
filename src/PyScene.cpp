@@ -15,181 +15,33 @@
 #include <algorithm>
 #include <functional>
 
-// ============================================================================
-// #184: Helper functions for calling Python subclass methods
-// ============================================================================
-
-// Try to call a Python method on a UIDrawable subclass
-// Returns true if a method was found and called, false otherwise
-// Signature matches property callbacks: (Vector, MouseButton, InputState)
-static bool tryCallPythonMethod(UIDrawable* drawable, const char* method_name,
-                                 sf::Vector2f mousepos, const char* button, const char* action) {
-    if (!drawable->is_python_subclass) return false;
-
-    PyObject* pyObj = mcrf::live_wrapper(drawable->serial_number);
-    if (!pyObj) return false;
-
-    // Check and refresh cache if needed
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
-    if (!drawable->isCallbackCacheValid(type)) {
-        drawable->refreshCallbackCache(pyObj);
-    }
-
-    // Check if this method exists in the cache
-    bool has_method = false;
-    if (strcmp(method_name, "on_click") == 0) {
-        has_method = drawable->callback_cache.has_on_click;
-    } else if (strcmp(method_name, "on_enter") == 0) {
-        has_method = drawable->callback_cache.has_on_enter;
-    } else if (strcmp(method_name, "on_exit") == 0) {
-        has_method = drawable->callback_cache.has_on_exit;
-    } else if (strcmp(method_name, "on_move") == 0) {
-        has_method = drawable->callback_cache.has_on_move;
-    }
-
-    if (!has_method) {
-        Py_DECREF(pyObj);
-        return false;
-    }
-
-    // Get the method
-    PyObject* method = PyObject_GetAttrString(pyObj, method_name);
-    bool called = false;
-
-    if (method && PyCallable_Check(method) && method != Py_None) {
-        // Create Vector object for position (matches property callback signature)
-        PyObject* pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", mousepos.x, mousepos.y);
-        if (!pos) {
-            PyErr_Print();
-            PyErr_Clear();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // (#231, #232, #428) The shared conversions. Hover events take the overload
-        // below, so only real button names arrive here; anything else is reported.
-        PyObject* button_enum = PyMouseButton::from_action_name(button);
-        PyObject* action_enum = button_enum ? PyInputState::from_action_type(action) : nullptr;
-        if (!action_enum) {
-            Py_DECREF(pos);
-            Py_XDECREF(button_enum);
-            std::cerr << "on_click not called:" << std::endl;
-            PyErr_Print();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // Call with (Vector, MouseButton, InputState) signature
-        PyObject* args = Py_BuildValue("(OOO)", pos, button_enum, action_enum);
-        Py_DECREF(pos);
-        Py_DECREF(button_enum);
-        Py_DECREF(action_enum);
-
-        PyObject* result = PyObject_Call(method, args, NULL);
-        Py_DECREF(args);
-
-        if (result) {
-            Py_DECREF(result);
-            called = true;
-        } else {
-            mcrf::print_callback_exception();
-        }
-    }
-
-    PyErr_Clear();
-    Py_XDECREF(method);
-    Py_DECREF(pyObj);
-
-    return called;
+// #730 step 3: the events of the legacy mouse actions ("left"/"start", "wheel_up", ...) and
+// of the hover walk, for UIDrawable::pythonInput. The router (step 4) is handed the
+// InputEvent itself and these go.
+static mcrf::InputEvent pointer_event(mcrf::InputKind kind, sf::Vector2f pos)
+{
+    mcrf::InputEvent ev;
+    ev.kind = kind;
+    ev.pos = ev.local = pos;
+    return ev;
 }
 
-// #230: Overload for hover events that take only position (no button/action)
-static bool tryCallPythonMethod(UIDrawable* drawable, const char* method_name,
-                                 sf::Vector2f mousepos) {
-    if (!drawable->is_python_subclass) return false;
-
-    PyObject* pyObj = mcrf::live_wrapper(drawable->serial_number);
-    if (!pyObj) return false;
-
-    // Check and refresh cache if needed
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
-    if (!drawable->isCallbackCacheValid(type)) {
-        drawable->refreshCallbackCache(pyObj);
-    }
-
-    // Check if this method exists in the cache
-    bool has_method = false;
-    if (strcmp(method_name, "on_enter") == 0) {
-        has_method = drawable->callback_cache.has_on_enter;
-    } else if (strcmp(method_name, "on_exit") == 0) {
-        has_method = drawable->callback_cache.has_on_exit;
-    } else if (strcmp(method_name, "on_move") == 0) {
-        has_method = drawable->callback_cache.has_on_move;
-    }
-
-    if (!has_method) {
-        Py_DECREF(pyObj);
-        return false;
-    }
-
-    // Get the method
-    PyObject* method = PyObject_GetAttrString(pyObj, method_name);
-    bool called = false;
-
-    if (method && PyCallable_Check(method) && method != Py_None) {
-        // Create Vector object for position
-        PyObject* pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", mousepos.x, mousepos.y);
-        if (!pos) {
-            PyErr_Print();   // building the argument failed: engine error, not user code
-            PyErr_Clear();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // #230: Call with just (Vector) signature for hover events
-        PyObject* args = Py_BuildValue("(O)", pos);
-        Py_DECREF(pos);
-
-        PyObject* result = PyObject_Call(method, args, NULL);
-        Py_DECREF(args);
-
-        if (result) {
-            Py_DECREF(result);
-            called = true;
-        } else {
-            mcrf::print_callback_exception();
-        }
-    }
-
-    PyErr_Clear();
-    Py_XDECREF(method);
-    Py_DECREF(pyObj);
-
-    return called;
+static mcrf::InputEvent legacy_mouse_event(sf::Vector2f pos, const std::string& button,
+                                           const std::string& type)
+{
+    mcrf::InputEvent ev = pointer_event(mcrf::InputKind::MouseButton, pos);
+    if (button == "wheel_up")         { ev.kind = mcrf::InputKind::Scroll; ev.scroll = {0.f, 1.f}; }
+    else if (button == "wheel_down")  { ev.kind = mcrf::InputKind::Scroll; ev.scroll = {0.f, -1.f}; }
+    else if (button == "wheel_left")  { ev.kind = mcrf::InputKind::Scroll; ev.scroll = {-1.f, 0.f}; }
+    else if (button == "wheel_right") { ev.kind = mcrf::InputKind::Scroll; ev.scroll = {1.f, 0.f}; }
+    else if (button == "right")  ev.button = sf::Mouse::Right;
+    else if (button == "middle") ev.button = sf::Mouse::Middle;
+    else if (button == "x1")     ev.button = sf::Mouse::XButton1;
+    else if (button == "x2")     ev.button = sf::Mouse::XButton2;
+    else                         ev.button = sf::Mouse::Left;
+    ev.state = type == "end" ? mcrf::KeyState::Released : mcrf::KeyState::Pressed;
+    return ev;
 }
-
-// Check if a UIDrawable can potentially handle an event
-// (has either a callable property OR is a Python subclass that might have a method)
-static bool canHandleEvent(UIDrawable* drawable, const char* event_type) {
-    // Check for property-assigned callable first
-    if (strcmp(event_type, "click") == 0) {
-        if (drawable->click_callable && !drawable->click_callable->isNone()) return true;
-    } else if (strcmp(event_type, "enter") == 0) {
-        if (drawable->on_enter_callable && !drawable->on_enter_callable->isNone()) return true;
-    } else if (strcmp(event_type, "exit") == 0) {
-        if (drawable->on_exit_callable && !drawable->on_exit_callable->isNone()) return true;
-    } else if (strcmp(event_type, "move") == 0) {
-        if (drawable->on_move_callable && !drawable->on_move_callable->isNone()) return true;
-    }
-
-    // If it's a Python subclass, it might have a method
-    return drawable->is_python_subclass;
-}
-
-// ============================================================================
 
 PyScene::PyScene(GameEngine* g) : Scene(g)
 {
@@ -215,25 +67,14 @@ void PyScene::update()
 
 // A click resolved to `target` (click_at): its on_click (property, else subclass method), then
 // its cells (#355). True when the target took it, which ends the search for a target.
+// #730: click_at returns only a drawable that handles clicks (inputInterest), so a Python
+// subclass with no on_click no longer ends the search here by being a subclass (row 1).
 static bool deliver_click(UIDrawable* target, sf::Vector2f mousepos,
                           const std::string& button, const std::string& type)
 {
-    // #184: Try property-assigned callable first (fast path)
-    if (target->click_callable && !target->click_callable->isNone()) {
-        target->click_callable->call(mousepos, button, type);
-        target->dispatchCellClick(button, type);     // #355 (no-op unless grid view)
-        return true;
-    }
-    // #184: Try Python subclass method
-    if (tryCallPythonMethod(target, "on_click", mousepos, button.c_str(), type.c_str())) {
-        target->dispatchCellClick(button, type);     // #355
-        return true;
-    }
-    // #355: cell click fires even without a whole-grid on_click handler
-    if (target->dispatchCellClick(button, type)) return true;
-    // Element claimed the click but had no handler - still stop propagation
-    // (This maintains consistent behavior for subclasses that don't define on_click)
-    return target->is_python_subclass;
+    const bool took = target->pythonInput(legacy_mouse_event(mousepos, button, type));
+    const bool cell = target->dispatchCellClick(button, type);   // #355 (no-op unless grid view)
+    return took || cell;
 }
 
 // #590: the owning pointer of a drawable click_at() resolved (a raw pointer into the tree under
@@ -308,8 +149,8 @@ void PyScene::do_mouse_input(std::string button, std::string type)
             // #590: a press the target takes captures the mouse for it. Set before its handler
             // runs, so whatever that handler does (an injected release included) finds it.
             // A target taking it through its cells alone is known only afterwards.
-            const bool takes = (target->click_callable && !target->click_callable->isNone()) ||
-                               target->is_python_subclass;
+            // (#730 step 4 gives the capture to the handler that consumes the press instead.)
+            const bool takes = target->clickCallable() || target->is_python_subclass;
             auto capture_for = [&] {
                 if (b < 0 || type != "start") return;
                 if (auto handle = owning_handle(target, element)) {
@@ -343,16 +184,12 @@ void PyScene::deliver_captured(UIDrawable* holder, const std::string& button, co
                 deliver_click(target, mousepos, button, type);
                 return;
             }
-            if ((target->click_callable && !target->click_callable->isNone()) || target->is_python_subclass)
+            if (target->clickCallable() || target->is_python_subclass)
                 break;   // something else is on top here
         }
     }
     // Elsewhere: on_click only (a cell callback reports cells, and there is none here).
-    if (holder->click_callable && !holder->click_callable->isNone()) {
-        holder->click_callable->call(mousepos, button, type);
-    } else {
-        tryCallPythonMethod(holder, "on_click", mousepos, button.c_str(), type.c_str());
-    }
+    holder->pythonInput(legacy_mouse_event(mousepos, button, type));
 }
 
 void PyScene::doAction(std::string name, std::string type)
@@ -378,11 +215,7 @@ void PyScene::do_mouse_hover(sf::Vector2f mousepos)
     auto holder = game->mouseCaptureHolder();
     dispatch_hover(mousepos, true, holder.get());
     if (!holder || McRFPy_API::exitPending()) return;
-    if (holder->on_move_callable && !holder->on_move_callable->isNone()) {
-        holder->on_move_callable->call(mousepos);
-    } else if (holder->is_python_subclass) {
-        tryCallPythonMethod(holder.get(), "on_move", mousepos);
-    }
+    holder->pythonInput(pointer_event(mcrf::InputKind::MouseMove, mousepos));
 }
 
 // #363 - The cursor left the window. sf::Event::MouseLeft carries no coordinates,
@@ -449,36 +282,17 @@ void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDraw
         if (is_inside && !was_hovered) {
             // Mouse entered
             drawable->hovered = true;
-            // #184: Try property-assigned callable first, then Python subclass method
-            // #230: Hover callbacks now take only (pos)
-            if (drawable->on_enter_callable && !drawable->on_enter_callable->isNone()) {
-                drawable->on_enter_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_enter", mousepos);
-            }
+            // #184, #730: the property callable, else the Python subclass method (pythonInput)
+            drawable->pythonInput(pointer_event(mcrf::InputKind::MouseEnter, mousepos));
         } else if (!is_inside && was_hovered) {
             // Mouse exited
             drawable->hovered = false;
-            // #184: Try property-assigned callable first, then Python subclass method
-            // #230: Hover callbacks now take only (pos)
-            if (drawable->on_exit_callable && !drawable->on_exit_callable->isNone()) {
-                drawable->on_exit_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_exit", mousepos);
-            }
+            drawable->pythonInput(pointer_event(mcrf::InputKind::MouseExit, mousepos));
         }
 
-        // #141 - Fire on_move if mouse is inside and has a move/on_move callback
-        // #184: Try property-assigned callable first, then Python subclass method
-        // #230: Hover callbacks now take only (pos)
-        // Check is_python_subclass before function call to avoid overhead on hot path
-        if (is_inside && drawable != captured) {   // #590: the capture's holder gets it after the walk
-            if (drawable->on_move_callable && !drawable->on_move_callable->isNone()) {
-                drawable->on_move_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_move", mousepos);
-            }
-        }
+        // #141 - on_move while the mouse is inside (#730: pythonInput, as above)
+        if (is_inside && drawable != captured)   // #590: the capture's holder gets it after the walk
+            drawable->pythonInput(pointer_event(mcrf::InputKind::MouseMove, mousepos));
 
         // #355 - cell enter/exit (no-op for non-grid drawables)
         drawable->updateHover(point, hit_allowed);

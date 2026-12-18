@@ -7,10 +7,11 @@
 // Click property getter
 static PyObject* PyDrawable_get_click(PyDrawableObject* self, void* closure)
 {
-    if (!self->data->click_callable)
+    PyClickCallable* c = self->data->clickCallable();
+    if (!c)
         Py_RETURN_NONE;
 
-    PyObject* ptr = self->data->click_callable->borrow();
+    PyObject* ptr = c->borrow();
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
         return ptr;

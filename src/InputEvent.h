@@ -19,6 +19,10 @@ using WindowId = uint32_t;   // 0 = the main window (the only one until #731)
 
 enum class InputKind : uint8_t { MouseButton, MouseMove, MouseEnter, MouseExit, Scroll,
                                  Key, Text, FocusIn, FocusOut };
+// A set of kinds, one bit per InputKind (UIDrawable::inputInterest / inputTracks).
+constexpr unsigned inputBit(InputKind k) { return 1u << static_cast<unsigned>(k); }
+constexpr unsigned kHoverKinds = inputBit(InputKind::MouseEnter) | inputBit(InputKind::MouseExit) |
+                                 inputBit(InputKind::MouseMove);
 enum class KeyState : uint8_t { Pressed, Released, Repeated };
 struct Modifiers { bool shift = false, ctrl = false, alt = false, system = false; };
 

@@ -33,9 +33,8 @@ UIDrawable* UIFrame::click_at(sf::Vector2f point)
         }
     }
 
-    // No child handled it, check if we have a handler
-    // #184: Also check for Python subclass (might have on_click method)
-    if (click_callable || is_python_subclass) {
+    // No child handled it, check if we have a handler (#730: property or subclass method)
+    if (inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton)) {
         return this;
     }
 

@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "PyCallable.h"
+#include "InputEvent.h"
 #include "PyTexture.h"
 #include "PyColor.h"
 #include "PyWrap.h"
@@ -50,11 +51,59 @@ public:
     virtual void render(sf::Vector2f, sf::RenderTarget&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
-    // Mouse input handling - callable objects for click, enter, exit, move events
-    std::unique_ptr<PyClickCallable> click_callable;
-    std::unique_ptr<PyHoverCallable> on_enter_callable;   // #140, #230 - position-only
-    std::unique_ptr<PyHoverCallable> on_exit_callable;    // #140, #230 - position-only
-    std::unique_ptr<PyHoverCallable> on_move_callable;    // #141, #230 - position-only
+    // #730: the input callables assigned through the properties (on_click, on_enter, ...), in one
+    // lazily allocated block: most drawables have none. Reported by traverseOwned()/clearOwned()
+    // (#441). A held callable is never None: assigning None drops it.
+    struct InputHooks {
+        std::unique_ptr<PyClickCallable> click;
+        std::unique_ptr<PyHoverCallable> enter;   // #140, #230 - position-only
+        std::unique_ptr<PyHoverCallable> exit;    // #140, #230 - position-only
+        std::unique_ptr<PyHoverCallable> move;    // #141, #230 - position-only
+        InputHooks() = default;
+        InputHooks(const InputHooks& other);      // deep copy (UIDrawable's copy semantics)
+    };
+    std::unique_ptr<InputHooks> input_hooks;
+    InputHooks& hooks();                          // allocates the block on first use
+    PyClickCallable* clickCallable() const { return input_hooks ? input_hooks->click.get() : nullptr; }
+    PyHoverCallable* enterCallable() const { return input_hooks ? input_hooks->enter.get() : nullptr; }
+    PyHoverCallable* exitCallable() const { return input_hooks ? input_hooks->exit.get() : nullptr; }
+    PyHoverCallable* moveCallable() const { return input_hooks ? input_hooks->move.get() : nullptr; }
+
+    // #730: the kinds of input this drawable HANDLES now, one mcrf::inputBit per InputKind: a
+    // property callable is set, or its Python subclass defines the method (class MRO or instance
+    // __dict__, pythonHandlers()). Handling a kind is what makes a drawable a target for it: the
+    // click_at gates ask this. Runs no Python code. Overrides OR in their own kinds.
+    virtual unsigned inputInterest() const;
+    // Kinds this drawable observes natively without being a target for them (Grid: hover).
+    virtual unsigned inputTracks() const { return 0; }
+    // Deliver one event to Python: the property callable, else the subclass method. Builds the
+    // arguments (unchanged signatures). Returns true when a handler was invoked (raised or not);
+    // the handler's own return value is not read yet (#730 step 4 makes it the consume signal).
+    // MouseButton and Scroll go to on_click (the wheel is a legacy on_click until step 6).
+    bool pythonInput(const mcrf::InputEvent& ev);
+
+    // #730: the Python handler names, one bit each, as pythonHandlers() reports them.
+    enum Handler : unsigned {
+        H_ON_CLICK = 1u << 0, H_ON_ENTER = 1u << 1, H_ON_EXIT = 1u << 2, H_ON_MOVE = 1u << 3,
+        H_ON_CELL_CLICK = 1u << 4, H_ON_CELL_ENTER = 1u << 5, H_ON_CELL_EXIT = 1u << 6,
+    };
+    static constexpr int kHandlerCount = 7;
+    static const char* handlerName(int i);        // the attribute name of bit (1 << i)
+    // The handler methods its Python subclass gives this drawable now: looked up as attribute
+    // lookup would find them (the first class in the MRO that has the name, unless the instance
+    // __dict__ shadows a non-data attribute there), without running any Python code. 0 for a
+    // drawable whose wrapper is not a Python subclass. The class part is cached per drawable,
+    // keyed by the wrapper's type, its version tag and the handler epoch; the instance
+    // __dict__ is read every time.
+    unsigned pythonHandlers() const;
+    // The metaclass hook (McRFPy_API.cpp) calls this when a handler name or __bases__ changes on
+    // any drawable class: every cached class lookup, subclasses' included, is redone.
+    static void handlerClassesChanged() { ++handler_epoch; }
+    static bool isHandlerName(const char* name);
+    // Call the subclass method `name` with `args` (a borrowed tuple). Fetched at call time.
+    // `what` names it in the error report (nullptr: the generic callback report). Returns true
+    // when the method was found callable and invoked, whether or not it raised.
+    bool callPythonMethod(const char* name, PyObject* args, const char* what = nullptr);
 
     virtual UIDrawable* click_at(sf::Vector2f point) = 0;
     void click_register(PyObject*);
@@ -452,28 +501,23 @@ public:
     // Enables subclass method overrides like: class MyFrame(Frame): def on_click(self, ...): ...
     bool is_python_subclass = false;
 
-    // Callback method cache - avoids repeated Python lookups
-    struct CallbackCache {
-        uint32_t generation = 0;          // Class generation when cache was populated
-        bool valid = false;               // Whether cache has been populated
-        bool has_on_click = false;
-        bool has_on_enter = false;
-        bool has_on_exit = false;
-        bool has_on_move = false;
+protected:
+    // The kinds the property callables and the on_click/on_enter/on_exit/on_move bits of
+    // `methods` (pythonHandlers()) give. inputInterest() is this of pythonHandlers().
+    unsigned drawableInterest(unsigned methods) const;
+
+private:
+    // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`
+    // is only compared, never dereferenced: it holds no reference.
+    struct HandlerCache {
+        const void* type = nullptr;
+        uint64_t epoch = 0;
+        unsigned tag = 0;          // the type's tp_version_tag when computed (0: never valid)
+        unsigned methods = 0;      // found as a non-None callable or descriptor in a Python class
+        unsigned shadowable = 0;   // found as a non-data attribute: the instance __dict__ wins
     };
-    CallbackCache callback_cache;
-
-    // Check if callback cache is still valid (compares against class generation)
-    bool isCallbackCacheValid(PyObject* type) const;
-
-    // Refresh the callback cache by checking for methods on the Python object
-    void refreshCallbackCache(PyObject* pyObj);
-
-    // Get the current callback generation for a type
-    static uint32_t getCallbackGeneration(PyObject* type);
-
-    // Increment callback generation for a type (called when on_* attributes change)
-    static void incrementCallbackGeneration(PyObject* type);
+    mutable HandlerCache handler_cache;
+    static inline uint64_t handler_epoch = 1;
 
 protected:
     // RenderTexture support (opt-in)

@@ -33,8 +33,8 @@ UICaption::UICaption()
 
 UIDrawable* UICaption::click_at(sf::Vector2f point)
 {
-    // #184: Also check for Python subclass (might have on_click method)
-    if (!click_callable && !is_python_subclass) return nullptr;
+    // #730: only a drawable that handles clicks (a property callable or a subclass method)
+    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
 
     // #478, #692: hit-test the text where it is drawn. Text that can't be placed isn't
     // drawn, so it can't be clicked (localBounds() is empty then).

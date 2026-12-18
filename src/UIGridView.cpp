@@ -641,7 +641,8 @@ UIDrawable* UIGridView::click_at(sf::Vector2f point)
         // stashed by an earlier click, or dispatchCellClick would fire it for a
         // grid that no longer exists.
         last_clicked_cell = std::nullopt;
-        return (click_callable || is_python_subclass) ? this : nullptr;
+        // #730: on_click alone (no cell can be clicked), as before
+        return (UIDrawable::inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton)) ? this : nullptr;
     }
 
     sf::Vector2f gw    = localToGridWorld(local);
@@ -671,7 +672,7 @@ UIDrawable* UIGridView::click_at(sf::Vector2f point)
     // 2. Entities: 1x1 cell hit box matching the renderer, which draws the sprite at
     //    position.x * cell_width -- i.e. cell [pos, pos+1).
     //    NOTE: unreachable from Python today -- Entity exposes no on_click/sprite
-    //    binding, so entity->sprite.click_callable can never be set, and this branch
+    //    binding, so entity->sprite.clickCallable() can never be set, and this branch
     //    cannot fire. Implemented per #355; dead until an Entity.on_click binding
     //    exists (needs its own issue).
     if (grid_data->entities) {
@@ -681,7 +682,7 @@ UIDrawable* UIGridView::click_at(sf::Vector2f point)
             float dx = grid_x - entity->position.x;
             float dy = grid_y - entity->position.y;
             if (dx >= 0.0f && dx < 1.0f && dy >= 0.0f && dy < 1.0f) {
-                if (entity->sprite.click_callable) return &entity->sprite;
+                if (entity->sprite.clickCallable()) return &entity->sprite;
             }
         }
     }
@@ -691,7 +692,8 @@ UIDrawable* UIGridView::click_at(sf::Vector2f point)
     //    target. Returning nullptr means PyScene never calls dispatchCellClick, so
     //    nothing would consume the stash (dispatchCellClick clears it on read) and
     //    the cell would linger until some later dispatch fired it.
-    if (click_callable || is_python_subclass || on_cell_click_callable) {
+    // #730: on_click or a cell-click handler (property or subclass method)
+    if (inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton)) {
         last_clicked_cell = cellAtLocal(local);
         return this;
     }
@@ -1725,61 +1727,15 @@ static PyObject* createCellHoverArgs(sf::Vector2i cell) {
     return args;
 }
 
-// #142 - Refresh cell callback cache for Python subclass method support
-void UIGridView::refreshCellCallbackCache(PyObject* pyObj) {
-    if (!pyObj || !is_python_subclass) {
-        cell_callback_cache.valid = false;
-        return;
-    }
-
-    // Get the class's callback generation counter
-    PyObject* cls = (PyObject*)Py_TYPE(pyObj);
-    uint32_t current_gen = 0;
-    PyObject* gen_obj = PyObject_GetAttrString(cls, "_mcrf_callback_gen");
-    if (gen_obj) {
-        current_gen = static_cast<uint32_t>(PyLong_AsUnsignedLong(gen_obj));
-        Py_DECREF(gen_obj);
-    } else {
-        PyErr_Clear();
-    }
-
-    if (cell_callback_cache.valid && cell_callback_cache.generation == current_gen) {
-        return; // Cache is fresh
-    }
-
-    cell_callback_cache.has_on_cell_click = false;
-    cell_callback_cache.has_on_cell_enter = false;
-    cell_callback_cache.has_on_cell_exit = false;
-
-    // Walk the class hierarchy down to (but not including) the base Grid type.
-    // #355: sentinel is PyUIGridViewType -- mcrfpy.Grid IS UIGridView.
-    PyTypeObject* type = Py_TYPE(pyObj);
-    while (type && type != &mcrfpydef::PyUIGridViewType && type != &PyBaseObject_Type) {
-        if (type->tp_dict) {
-            if (!cell_callback_cache.has_on_cell_click) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_click");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_click = true;
-                }
-            }
-            if (!cell_callback_cache.has_on_cell_enter) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_enter");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_enter = true;
-                }
-            }
-            if (!cell_callback_cache.has_on_cell_exit) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_exit");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_exit = true;
-                }
-            }
-        }
-        type = type->tp_base;
-    }
-
-    cell_callback_cache.generation = current_gen;
-    cell_callback_cache.valid = true;
+// #730: see the declaration
+unsigned UIGridView::inputInterest() const {
+    using mcrf::InputKind; using mcrf::inputBit;
+    const unsigned methods = pythonHandlers();
+    unsigned bits = drawableInterest(methods);
+    if (on_cell_click_callable || (methods & H_ON_CELL_CLICK)) bits |= inputBit(InputKind::MouseButton);
+    if (on_cell_enter_callable || on_cell_exit_callable || (methods & (H_ON_CELL_ENTER | H_ON_CELL_EXIT)))
+        bits |= mcrf::kHoverKinds;
+    return bits;
 }
 
 // Fire cell click callback with full signature (cell_pos, button, action)
@@ -1799,32 +1755,10 @@ bool UIGridView::fireCellClick(sf::Vector2i cell, const std::string& button, con
         }
     }
 
-    // Try Python subclass method
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_click) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_click");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellCallbackArgs(cell, button, action);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell click method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
+    // Try the Python subclass method (#730: the shared handler lookup)
+    if (pythonHandlers() & H_ON_CELL_CLICK) {
+        mcrf::PyRef args{createCellCallbackArgs(cell, button, action)};
+        if (args) return callPythonMethod("on_cell_click", args.get(), "Cell click method");
     }
     return false;
 }
@@ -1836,31 +1770,9 @@ bool UIGridView::fireCellEnter(sf::Vector2i cell) {
         return true;
     }
 
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_enter) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_enter");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellHoverArgs(cell);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell enter method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
+    if (pythonHandlers() & H_ON_CELL_ENTER) {   // #730: the shared handler lookup
+        mcrf::PyRef args{createCellHoverArgs(cell)};
+        if (args) return callPythonMethod("on_cell_enter", args.get(), "Cell enter method");
     }
     return false;
 }
@@ -1872,31 +1784,9 @@ bool UIGridView::fireCellExit(sf::Vector2i cell) {
         return true;
     }
 
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_exit) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_exit");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellHoverArgs(cell);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell exit method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
+    if (pythonHandlers() & H_ON_CELL_EXIT) {   // #730: the shared handler lookup
+        mcrf::PyRef args{createCellHoverArgs(cell)};
+        if (args) return callPythonMethod("on_cell_exit", args.get(), "Cell exit method");
     }
     return false;
 }

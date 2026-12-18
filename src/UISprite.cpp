@@ -16,8 +16,8 @@
 
 UIDrawable* UISprite::click_at(sf::Vector2f point)
 {
-    // #184: Also check for Python subclass (might have on_click method)
-    if (!click_callable && !is_python_subclass) return nullptr;
+    // #730: only a drawable that handles clicks (a property callable or a subclass method)
+    if (!(inputInterest() & mcrf::inputBit(mcrf::InputKind::MouseButton))) return nullptr;
 
     // #692: the sprite where it is drawn (UIDrawable::localToParent)
     return containsLocal(parentToLocal(point)) ? this : nullptr;

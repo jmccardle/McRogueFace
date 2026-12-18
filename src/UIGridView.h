@@ -112,19 +112,15 @@ public:
     std::optional<sf::Vector2i> hovered_cell;       // Python-visible (read-only)
     std::optional<sf::Vector2i> last_clicked_cell;  // C++ only: click_at -> dispatchCellClick
 
-    struct CellCallbackCache {
-        uint32_t generation = 0;
-        bool valid = false;
-        bool has_on_cell_click = false;
-        bool has_on_cell_enter = false;
-        bool has_on_cell_exit = false;
-    };
-    CellCallbackCache cell_callback_cache;
-
     bool fireCellClick(sf::Vector2i cell, const std::string& button, const std::string& action);
     bool fireCellEnter(sf::Vector2i cell);
     bool fireCellExit(sf::Vector2i cell);
-    void refreshCellCallbackCache(PyObject* pyObj);
+
+    // #730: clicks when on_click or a cell-click handler exists; hover when a view or cell hover
+    // handler does (property or subclass method, UIDrawable::pythonHandlers). Hover is tracked
+    // natively (hovered_cell) whenever there is grid data, without making the view a target.
+    unsigned inputInterest() const override;
+    unsigned inputTracks() const override { return grid_data ? mcrf::kHoverKinds : 0u; }
 
     // UIDrawable input virtuals (#355)
     bool dispatchCellClick(const std::string& button, const std::string& action) override;

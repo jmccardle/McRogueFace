@@ -22,6 +22,8 @@
 #include "PyScene.h"        // #464: PySceneObject::scene is a Scene
 #include "PyShader.h"  // #106: Shader support
 #include "PyUniformCollection.h"  // #106: Uniform collection support
+#include "PyMouseButton.h"
+#include "PyInputState.h"
 
 // THE one list of drawable kinds that have a Python wrapper (every UIDrawable subclass in
 // PyObjectsEnum). Every shared getter/setter resolves `self` through here (#633): never
@@ -57,7 +59,22 @@ static UIDrawable* extractDrawable(PyObject* self, PyObjectsEnum objtype) {
     return extractDrawableShared(self, objtype).get();
 }
 
-UIDrawable::UIDrawable() : position(0.0f, 0.0f) { click_callable = NULL;  }
+UIDrawable::UIDrawable() : position(0.0f, 0.0f) {}
+
+// #730: deep copy, as UIDrawable's copy semantics always were for its callables.
+UIDrawable::InputHooks::InputHooks(const InputHooks& other)
+{
+    if (other.click) click = std::make_unique<PyClickCallable>(*other.click);
+    if (other.enter) enter = std::make_unique<PyHoverCallable>(*other.enter);
+    if (other.exit) exit = std::make_unique<PyHoverCallable>(*other.exit);
+    if (other.move) move = std::make_unique<PyHoverCallable>(*other.move);
+}
+
+UIDrawable::InputHooks& UIDrawable::hooks()
+{
+    if (!input_hooks) input_hooks = std::make_unique<InputHooks>();
+    return *input_hooks;
+}
 
 UIDrawable::UIDrawable(const UIDrawable& other)
     : z_index(other.z_index),
@@ -74,21 +91,8 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       use_render_texture(other.use_render_texture),
       render_dirty(true)  // Force redraw after copy
 {
-    // Deep copy click_callable if it exists
-    if (other.click_callable) {
-        click_callable = std::make_unique<PyClickCallable>(*other.click_callable);
-    }
-    // #140, #230 - Deep copy enter/exit callables (now PyHoverCallable)
-    if (other.on_enter_callable) {
-        on_enter_callable = std::make_unique<PyHoverCallable>(*other.on_enter_callable);
-    }
-    if (other.on_exit_callable) {
-        on_exit_callable = std::make_unique<PyHoverCallable>(*other.on_exit_callable);
-    }
-    // #141, #230 - Deep copy move callable (now PyHoverCallable)
-    if (other.on_move_callable) {
-        on_move_callable = std::make_unique<PyHoverCallable>(*other.on_move_callable);
-    }
+    // Deep copy the input callables (#730: one block)
+    if (other.input_hooks) input_hooks = std::make_unique<InputHooks>(*other.input_hooks);
 
     // Deep copy render texture if needed
     if (other.use_render_texture) {
@@ -112,28 +116,11 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         use_render_texture = other.use_render_texture;
         render_dirty = true;  // Force redraw after copy
 
-        // Deep copy click_callable
-        if (other.click_callable) {
-            click_callable = std::make_unique<PyClickCallable>(*other.click_callable);
+        // Deep copy the input callables (#730: one block)
+        if (other.input_hooks) {
+            input_hooks = std::make_unique<InputHooks>(*other.input_hooks);
         } else {
-            click_callable.reset();
-        }
-        // #140, #230 - Deep copy enter/exit callables (now PyHoverCallable)
-        if (other.on_enter_callable) {
-            on_enter_callable = std::make_unique<PyHoverCallable>(*other.on_enter_callable);
-        } else {
-            on_enter_callable.reset();
-        }
-        if (other.on_exit_callable) {
-            on_exit_callable = std::make_unique<PyHoverCallable>(*other.on_exit_callable);
-        } else {
-            on_exit_callable.reset();
-        }
-        // #141, #230 - Deep copy move callable (now PyHoverCallable)
-        if (other.on_move_callable) {
-            on_move_callable = std::make_unique<PyHoverCallable>(*other.on_move_callable);
-        } else {
-            on_move_callable.reset();
+            input_hooks.reset();
         }
 
         // Deep copy render texture if needed
@@ -159,10 +146,7 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       opacity(other.opacity),
       hovered(other.hovered),
       serial_number(other.serial_number),
-      click_callable(std::move(other.click_callable)),
-      on_enter_callable(std::move(other.on_enter_callable)),  // #140
-      on_exit_callable(std::move(other.on_exit_callable)),    // #140
-      on_move_callable(std::move(other.on_move_callable)),    // #141
+      input_hooks(std::move(other.input_hooks)),  // #730
       render_texture(std::move(other.render_texture)),
       render_sprite(std::move(other.render_sprite)),
       use_render_texture(other.use_render_texture),
@@ -196,10 +180,7 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
         render_dirty = other.render_dirty;
 
         // Move unique_ptr members
-        click_callable = std::move(other.click_callable);
-        on_enter_callable = std::move(other.on_enter_callable);  // #140
-        on_exit_callable = std::move(other.on_exit_callable);    // #140
-        on_move_callable = std::move(other.on_move_callable);    // #141
+        input_hooks = std::move(other.input_hooks);  // #730
         render_texture = std::move(other.render_texture);
         render_sprite = std::move(other.render_sprite);
 
@@ -217,7 +198,7 @@ UIDrawable::~UIDrawable() {
 
 void UIDrawable::click_unregister()
 {
-    click_callable.reset();
+    if (input_hooks) input_hooks->click.reset();
 }
 
 void UIDrawable::render()
@@ -232,7 +213,7 @@ PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->click_callable) ptr = d->click_callable->borrow();
+        if (auto* c = d->clickCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -258,39 +239,39 @@ int UIDrawable::set_click(PyObject* self, PyObject* value, void* closure) {
 
 void UIDrawable::click_register(PyObject* callable)
 {
-    click_callable = std::make_unique<PyClickCallable>(callable);
+    hooks().click = std::make_unique<PyClickCallable>(callable);
 }
 
 // #140, #230 - Mouse enter/exit callback registration (now PyHoverCallable)
 void UIDrawable::on_enter_register(PyObject* callable)
 {
-    on_enter_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().enter = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_enter_unregister()
 {
-    on_enter_callable.reset();
+    if (input_hooks) input_hooks->enter.reset();
 }
 
 void UIDrawable::on_exit_register(PyObject* callable)
 {
-    on_exit_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().exit = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_exit_unregister()
 {
-    on_exit_callable.reset();
+    if (input_hooks) input_hooks->exit.reset();
 }
 
 // #141, #230 - Mouse move callback registration (now PyHoverCallable)
 void UIDrawable::on_move_register(PyObject* callable)
 {
-    on_move_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().move = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_move_unregister()
 {
-    on_move_callable.reset();
+    if (input_hooks) input_hooks->move.reset();
 }
 
 PyObject* UIDrawable::get_int(PyObject* self, void* closure) {
@@ -922,18 +903,17 @@ void UIDrawable::releasePyIdentity() {
 
 // #441: see mcrf::owns_exclusively in PyWrap.h for when these may run.
 int UIDrawable::traverseOwned(visitproc visit, void* arg) {
-    MCRF_VISIT(mcrf::visit_callable(click_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_enter_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_exit_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_move_callable, visit, arg));
+    if (input_hooks) {   // #730
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->click, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->enter, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->exit, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->move, visit, arg));
+    }
     return 0;
 }
 
 void UIDrawable::clearOwned() {
-    click_unregister();
-    on_enter_unregister();
-    on_exit_unregister();
-    on_move_unregister();
+    input_hooks.reset();   // #730: every input callable
 }
 
 // A child's pin belongs to the collection named by its parent link; a stale or foreign
@@ -1603,7 +1583,7 @@ PyObject* UIDrawable::get_on_enter(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_enter_callable) ptr = d->on_enter_callable->borrow();
+        if (auto* c = d->enterCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1635,7 +1615,7 @@ PyObject* UIDrawable::get_on_exit(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_exit_callable) ptr = d->on_exit_callable->borrow();
+        if (auto* c = d->exitCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1676,7 +1656,7 @@ PyObject* UIDrawable::get_on_move(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_move_callable) ptr = d->on_move_callable->borrow();
+        if (auto* c = d->moveCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1709,79 +1689,182 @@ PyObject* UIDrawable_animate_impl(std::shared_ptr<UIDrawable> self, const char* 
 }
 
 // ============================================================================
-// Callback Cache Support (#184) - Python subclass method resolution
+// #730: input interest and the Python side of input delivery
 // ============================================================================
 
-// Key for storing callback generation on Python type objects
-static const char* CALLBACK_GEN_ATTR = "_mcrf_callback_gen";
+static const char* const kHandlerNames[UIDrawable::kHandlerCount] = {
+    "on_click", "on_enter", "on_exit", "on_move", "on_cell_click", "on_cell_enter", "on_cell_exit",
+};
 
-uint32_t UIDrawable::getCallbackGeneration(PyObject* type) {
-    if (!type) return 0;
+const char* UIDrawable::handlerName(int i) { return kHandlerNames[i]; }
 
-    PyObject* gen = PyObject_GetAttrString(type, CALLBACK_GEN_ATTR);
-    if (gen) {
-        uint32_t result = static_cast<uint32_t>(PyLong_AsUnsignedLong(gen));
-        Py_DECREF(gen);
-        return result;
+bool UIDrawable::isHandlerName(const char* name) {
+    if (!name) return false;
+    for (const char* h : kHandlerNames)
+        if (std::strcmp(name, h) == 0) return true;
+    return false;
+}
+
+unsigned UIDrawable::pythonHandlers() const {
+    if (!is_python_subclass) return 0;
+    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
+    if (!obj) return 0;
+    PyTypeObject* type = Py_TYPE(obj.get());
+
+    // The type's version tag changes whenever it or any of its bases is modified (CPython's
+    // PyType_Modified), which also covers a plain mixin class; 0 when none can be assigned, and
+    // then nothing is cached. The epoch (metaclass hook) is the engine's own signal.
+    const unsigned tag = PyUnstable_Type_AssignVersionTag(type) ? type->tp_version_tag : 0;
+    if (handler_cache.type != type || handler_cache.epoch != handler_epoch ||
+        tag == 0 || handler_cache.tag != tag) {
+        // Where attribute lookup would find each name: the first class in the MRO that has
+        // it. Only a Python class there gives a method; reaching an engine type first means
+        // its property (a data descriptor) is what `obj.on_click` is.
+        unsigned methods = 0, shadowable = 0;
+        PyObject* mro = type->tp_mro;
+        const Py_ssize_t n = mro ? PyTuple_GET_SIZE(mro) : 0;
+        for (int i = 0; i < kHandlerCount; ++i) {
+            for (Py_ssize_t k = 0; k < n; ++k) {
+                PyTypeObject* t = (PyTypeObject*)PyTuple_GET_ITEM(mro, k);
+                mcrf::PyRef dict{PyType_GetDict(t)};
+                if (!dict) { PyErr_Clear(); continue; }
+                PyObject* value = nullptr;
+                const int found = PyDict_GetItemStringRef(dict.get(), kHandlerNames[i], &value);
+                if (found < 0) { PyErr_Clear(); continue; }
+                if (found == 0) continue;
+                if (t->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+                    if (value != Py_None && (PyCallable_Check(value) || Py_TYPE(value)->tp_descr_get))
+                        methods |= 1u << i;
+                    if (!Py_TYPE(value)->tp_descr_set) shadowable |= 1u << i;
+                }
+                Py_DECREF(value);
+                break;
+            }
+        }
+        handler_cache = HandlerCache{type, handler_epoch, tag, methods, shadowable};
     }
 
-    // No generation set yet - initialize to 0
-    PyErr_Clear();
-    return 0;
-}
-
-void UIDrawable::incrementCallbackGeneration(PyObject* type) {
-    if (!type) return;
-
-    uint32_t current = getCallbackGeneration(type);
-    PyObject* new_gen = PyLong_FromUnsignedLong(current + 1);
-    if (new_gen) {
-        PyObject_SetAttrString(type, CALLBACK_GEN_ATTR, new_gen);
-        Py_DECREF(new_gen);
+    unsigned bits = handler_cache.methods;
+    if (handler_cache.shadowable) {
+        // `obj.on_click = f` over a class that defines on_click lands in the instance __dict__
+        // and wins (#730 row 25). Read it every time: no Python runs, and nothing can go stale.
+        mcrf::PyRef dict{PyObject_GenericGetDict(obj.get(), nullptr)};
+        if (!dict) {
+            PyErr_Clear();   // a type with no instance __dict__ (__slots__)
+        } else {
+            for (int i = 0; i < kHandlerCount; ++i) {
+                if (!(handler_cache.shadowable & (1u << i))) continue;
+                PyObject* value = nullptr;
+                const int found = PyDict_GetItemStringRef(dict.get(), kHandlerNames[i], &value);
+                if (found < 0) { PyErr_Clear(); continue; }
+                if (found == 0) continue;
+                if (value != Py_None && PyCallable_Check(value)) bits |= 1u << i;
+                else bits &= ~(1u << i);
+                Py_DECREF(value);
+            }
+        }
     }
-    PyErr_Clear();  // Clear any errors from SetAttr
+    return bits;
 }
 
-bool UIDrawable::isCallbackCacheValid(PyObject* type) const {
-    if (!callback_cache.valid) return false;
-    return callback_cache.generation == getCallbackGeneration(type);
+unsigned UIDrawable::drawableInterest(unsigned methods) const {
+    using mcrf::InputKind; using mcrf::inputBit;
+    unsigned bits = 0;
+    if (clickCallable() || (methods & H_ON_CLICK)) bits |= inputBit(InputKind::MouseButton);
+    if (enterCallable() || (methods & H_ON_ENTER)) bits |= inputBit(InputKind::MouseEnter);
+    if (exitCallable() || (methods & H_ON_EXIT)) bits |= inputBit(InputKind::MouseExit);
+    if (moveCallable() || (methods & H_ON_MOVE)) bits |= inputBit(InputKind::MouseMove);
+    return bits;
 }
 
-void UIDrawable::refreshCallbackCache(PyObject* pyObj) {
-    if (!pyObj) return;
+unsigned UIDrawable::inputInterest() const {
+    return drawableInterest(pythonHandlers());
+}
 
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
+bool UIDrawable::callPythonMethod(const char* name, PyObject* args, const char* what) {
+    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
+    if (!obj) return false;
+    mcrf::PyRef method{PyObject_GetAttrString(obj.get(), name)};
+    if (!method || method.get() == Py_None || !PyCallable_Check(method.get())) {
+        PyErr_Clear();
+        return false;
+    }
+    mcrf::PyRef result{PyObject_Call(method.get(), args, nullptr)};
+    if (!result) {
+        if (what) mcrf::print_callback_error(what);
+        else mcrf::print_callback_exception();
+    }
+    return true;
+}
 
-    // Update generation
-    callback_cache.generation = getCallbackGeneration(type);
-    callback_cache.valid = true;
+// The legacy names PyClickCallable and the enum conversions take (#730 step 4 builds the
+// enums directly and deletes these).
+static const char* legacy_button_name(const mcrf::InputEvent& ev) {
+    if (ev.kind == mcrf::InputKind::Scroll) {
+        if (ev.scroll.y > 0) return "wheel_up";
+        if (ev.scroll.y < 0) return "wheel_down";
+        return ev.scroll.x < 0 ? "wheel_left" : "wheel_right";
+    }
+    switch (ev.button) {
+        case sf::Mouse::Right: return "right";
+        case sf::Mouse::Middle: return "middle";
+        case sf::Mouse::XButton1: return "x1";
+        case sf::Mouse::XButton2: return "x2";
+        default: return "left";
+    }
+}
 
-    // Check for each callback method
-    // We check the object (not just the class) to handle instance attributes too
-
-    // on_click
-    PyObject* attr = PyObject_GetAttrString(pyObj, "on_click");
-    callback_cache.has_on_click = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
-
-    // on_enter
-    attr = PyObject_GetAttrString(pyObj, "on_enter");
-    callback_cache.has_on_enter = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
-
-    // on_exit
-    attr = PyObject_GetAttrString(pyObj, "on_exit");
-    callback_cache.has_on_exit = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
-
-    // on_move
-    attr = PyObject_GetAttrString(pyObj, "on_move");
-    callback_cache.has_on_move = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
+bool UIDrawable::pythonInput(const mcrf::InputEvent& ev) {
+    using mcrf::InputKind;
+    switch (ev.kind) {
+        case InputKind::MouseButton:
+        case InputKind::Scroll: {
+            const std::string button = legacy_button_name(ev);
+            const std::string action = (ev.kind == InputKind::MouseButton &&
+                                        ev.state == mcrf::KeyState::Released) ? "end" : "start";
+            if (auto* c = clickCallable()) {
+                c->call(ev.pos, button, action);
+                return true;
+            }
+            if (!(pythonHandlers() & H_ON_CLICK)) return false;
+            // (Vector, MouseButton, InputState), the property callback's signature
+            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                  ev.pos.x, ev.pos.y)};
+            if (!pos) { PyErr_Print(); return false; }   // building the argument: engine error
+            // (#231, #232, #428) The shared conversions; an unknown name is reported.
+            mcrf::PyRef button_enum{PyMouseButton::from_action_name(button)};
+            mcrf::PyRef action_enum{button_enum ? PyInputState::from_action_type(action) : nullptr};
+            if (!action_enum) {
+                std::cerr << "on_click not called:" << std::endl;
+                PyErr_Print();
+                return false;
+            }
+            mcrf::PyRef args{PyTuple_Pack(3, pos.get(), button_enum.get(), action_enum.get())};
+            if (!args) { PyErr_Print(); return false; }
+            return callPythonMethod("on_click", args.get());
+        }
+        case InputKind::MouseEnter:
+        case InputKind::MouseExit:
+        case InputKind::MouseMove: {
+            const bool enter = ev.kind == InputKind::MouseEnter, exit = ev.kind == InputKind::MouseExit;
+            PyHoverCallable* c = enter ? enterCallable() : exit ? exitCallable() : moveCallable();
+            if (c) {
+                c->call(ev.pos);
+                return true;
+            }
+            const Handler h = enter ? H_ON_ENTER : exit ? H_ON_EXIT : H_ON_MOVE;
+            if (!(pythonHandlers() & h)) return false;
+            // #230: hover callbacks take only (pos)
+            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                  ev.pos.x, ev.pos.y)};
+            if (!pos) { PyErr_Print(); return false; }   // building the argument: engine error
+            mcrf::PyRef args{PyTuple_Pack(1, pos.get())};
+            if (!args) { PyErr_Print(); return false; }
+            return callPythonMethod(enter ? "on_enter" : exit ? "on_exit" : "on_move", args.get());
+        }
+        default:
+            return false;
+    }
 }
 
 // ============================================================================
