@@ -47,6 +47,7 @@
 #include "UIDrawable.h"
 #include "McRFPy_Automation.h"
 #include "PyClipboard.h"  // #592
+#include "Theme.h"  // #730
 // Note: McRFPy_Libtcod.h removed in #215 - functionality moved to mcrfpy.bresenham()
 #include "McRFPy_Doc.h"
 #include "platform.h"
@@ -392,6 +393,11 @@ static PyGetSetDef mcrfpy_module_getset[] = {
          "TextBaseline a Caption gets when created without baseline= (TextBaseline). "
          "Built-in default TOP. A Caption copies it at construction, so changing it "
          "does not move existing captions. Set TextBaseline.EM_TOP for the pre-0.3.3 placement."
+     ), NULL},
+    {"theme", PyTheme::get_global, NULL,
+     MCRF_PROPERTY(theme,
+         "The global widget theme (Theme, read-only: change its fields, or update() it from another "
+         "Theme). Every widget without a theme of its own, and the engine's console, read it live."
      ), NULL},
     {"save_dir", mcrfpy_get_save_dir, NULL,
      MCRF_PROPERTY(save_dir,
@@ -940,6 +946,7 @@ void McRFPy_API::release_python_references()
     mcrf::audio::shutdown();
     default_font.reset();
     default_texture.reset();
+    mcrf::releaseThemeReferences();   // #730: the global theme's font
 
     // Statics.
     PyKey::release_statics();
@@ -1064,6 +1071,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyColorLayerType, &PyTileLayerType,
         &mcrfpydef::PyTerminalLayerType,  // #550 (EXPERIMENTAL): a TileLayer driven by libghostty-vt
 
+        /*widgets (#730, EXPERIMENTAL)*/
+        &mcrfpydef::PyThemeType,
+
         /*timer*/
         &PyTimerType,
 
@@ -1150,6 +1160,10 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         nullptr};
     
+    // #730: Theme
+    mcrfpydef::PyThemeType.tp_methods = PyTheme::methods;
+    mcrfpydef::PyThemeType.tp_getset = PyTheme::getsetters;
+
     // Set up PyWindowType methods and getsetters before PyType_Ready
     PyWindowType.tp_methods = PyWindow::methods;
     PyWindowType.tp_getset = PyWindow::getsetters;

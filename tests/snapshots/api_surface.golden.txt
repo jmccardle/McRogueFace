@@ -25,7 +25,7 @@ const keyboard: Keyboard
 const mouse: Mouse
 const window: Window
 
-=== MODULE DYNAMIC ATTRIBUTES (11) ===
+=== MODULE DYNAMIC ATTRIBUTES (12) ===
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
 attr current_scene (rw) :: The active scene (Scene). Assign a Scene object, or a scene name as a string, to switch scenes.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
@@ -36,6 +36,7 @@ attr default_transition (rw) :: Default transition (Transition) applied when swi
 attr default_transition_duration (rw) :: Default scene-transition duration in seconds (float). Must be non-negative.
 attr save_dir (ro) :: Directory used for persistent save data (str, read-only). '/save' under Emscripten.
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
+attr theme (ro) :: The global widget theme (Theme, read-only: change its fields, or update() it from another Theme). Every widget without a theme of its own, and the engine's console, read it live.
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
 
 === SUBMODULES (2) ===
@@ -263,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (35) ===
+=== FROZEN TYPES (36) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1042,6 +1043,60 @@ submodule clipboard
   prop args: Any (rw)
   meth add_note :: Add a note to the exception
   meth with_traceback :: Set self.__traceback__ to tb and return self.
+[Theme]
+  prop accent: Color (rw)
+  prop ansi: Any (rw)
+  prop button_bg: Color (rw)
+  prop button_bg_hover: Color (rw)
+  prop button_bg_pressed: Color (rw)
+  prop button_bg_toggled: Color (rw)
+  prop button_icon: Color (rw)
+  prop button_icon_toggled: Color (rw)
+  prop caret: Color (rw)
+  prop caret_blink: float (rw)
+  prop error: Color (rw)
+  prop font: Font | None (rw)
+  prop font_size: int (rw)
+  prop input_bg: Color (rw)
+  prop input_bg_focused: Color (rw)
+  prop input_outline: Color (rw)
+  prop input_outline_focused: Color (rw)
+  prop outline_thickness: float (rw)
+  prop padding: float (rw)
+  prop panel_bg: Color (rw)
+  prop panel_outline: Color (rw)
+  prop panel_outline_focused: Color (rw)
+  prop scrollbar: Color (rw)
+  prop scrollbar_thumb: Color (rw)
+  prop selection_bg: Color (rw)
+  prop syntax_builtin: Color (rw)
+  prop syntax_comment: Color (rw)
+  prop syntax_definition: Color (rw)
+  prop syntax_keyword: Color (rw)
+  prop syntax_keyword_constant: Color (rw)
+  prop syntax_number: Color (rw)
+  prop syntax_op: Color (rw)
+  prop syntax_prompt: Color (rw)
+  prop syntax_soft_keyword: Color (rw)
+  prop syntax_string: Color (rw)
+  prop text: Color (rw)
+  prop text_muted: Color (rw)
+  prop title_bg: Color (rw)
+  prop title_bg_focused: Color (rw)
+  prop title_text: Color (rw)
+  prop title_text_focused: Color (rw)
+  prop tooltip_bg: Color (rw)
+  prop tooltip_delay: float (rw)
+  prop tooltip_text: Color (rw)
+  prop tree_expander: Color (rw)
+  prop tree_guide: Color (rw)
+  prop tree_python_marker: Color (rw)
+  prop tree_row_hover_bg: Color (rw)
+  prop tree_row_selected_bg: Color (rw)
+  prop tree_row_selected_bg_unfocused: Color (rw)
+  meth copy :: copy() -> Theme
+  meth reset :: reset() -> None
+  meth update :: update(other: Theme) -> None
 [TileLayer]
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
