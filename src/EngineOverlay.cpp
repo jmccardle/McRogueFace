@@ -6,7 +6,8 @@
 namespace mcrf {
 
 EngineOverlay::EngineOverlay(WindowId window)
-    : id_(window), root_(std::make_shared<UIFrame>())
+    : id_(window), root_(std::make_shared<UIFrame>()),
+      members_(std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>(1, root_))
 {
     root_->box.setFillColor(sf::Color::Transparent);
     root_->box.setOutlineThickness(0.f);
@@ -48,6 +49,11 @@ bool EngineOverlay::contains(const UIDrawable& d) const
     for (auto p = d.getParent(); p; p = p->getParent())
         if (p == root_) return true;
     return false;
+}
+
+InputRoot EngineOverlay::inputRoot() const
+{
+    return InputRoot{members_, sf::Vector2f(0.f, 0.f), InputRoot::Space::Window, root_->visible};
 }
 
 void EngineOverlay::resize(sf::Vector2u size)

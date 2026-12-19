@@ -29,11 +29,14 @@ using Children = std::vector<std::shared_ptr<UIDrawable>>;
 // One root to hit-test: a scene's drawables, and the offset render() draws them at, or the
 // engine overlay's root (#730). `space` is the coordinate space the root is drawn in: a scene's
 // is game coordinates (InputEvent::pos), the overlay's window pixels (InputEvent::pixel).
+// `visible` false: the root is not drawn (an invisible scene, row 23), so hitTest finds nothing
+// in it; its drawables are still under it (globalToLocal, rootOf).
 struct InputRoot {
     enum class Space { Game, Window };
     std::shared_ptr<Children> children;
     sf::Vector2f offset{0.f, 0.f};
     Space space = Space::Game;
+    bool visible = true;
 };
 
 // `ev`'s position in `root`'s space.
@@ -79,6 +82,15 @@ using HopHook = std::function<void(const HitNode&, InputResult)>;
 InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent& ev, bool over,
                    const std::function<void(const HitNode&)>& before = nullptr,
                    const HopHook& after = nullptr);
+
+// #590, #730: a button event hit-tested on `root` (`path`, non-empty): bubbled as above, and a
+// press is captured by the node that consumes it. The capture is set on each node before its
+// handler runs, so whatever the handler does (an injected release included) finds it, and it
+// stays only if the handler consumed the press. The outer dispatch touches it only while it is
+// its own (tagged with the press's serial): a nested event may have ended or replaced it (S2).
+// `bit`: the press's button bit. Shared by the scene and the engine overlay.
+InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, const HitPath& path,
+                         const InputEvent& ev, bool press, unsigned bit);
 
 // Deliver `ev` to one node with its per-delivery fields set. A native onInput that left a
 // Python error set is reported as a failure of that handler.

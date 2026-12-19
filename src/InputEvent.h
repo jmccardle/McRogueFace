@@ -80,6 +80,7 @@ struct WindowInput {
         std::weak_ptr<UIDrawable> node;
         unsigned depth = 0;          // ancestors above it (exits go deepest first, enters outermost first)
         bool notified = false;
+        bool window_space = false;   // #730: it was hovered under the engine overlay (window pixels)
     };
     std::vector<Hovered> hover;
     uint64_t hover_serial = 0;
@@ -98,10 +99,13 @@ struct WindowInput {
     // per button held for it. `serial` is the InputEvent::serial of the press that set it: while
     // that press is still being dispatched, the router moves the capture up the path only if it
     // is still its own (a nested injected event may have ended or replaced it, review S2).
+    // `window_space`: the holder took it under the engine overlay (#730), whose handlers get
+    // window pixels; such a capture is invisible to Python (mcrfpy.mouse.capture is None).
     struct Capture {
         std::weak_ptr<UIDrawable> holder;
         unsigned buttons = 0;
         uint64_t serial = 0;
+        bool window_space = false;
     } capture;
 };
 

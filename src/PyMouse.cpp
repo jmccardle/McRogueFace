@@ -146,7 +146,7 @@ PyObject* PyMouse::get_capture(PyObject* self, void* closure)
 {
     GameEngine* engine = McRFPy_API::game;
     if (!engine) Py_RETURN_NONE;
-    return mcrf::to_python(engine->mouseCaptureHolder());
+    return mcrf::to_python(engine->userMouseCaptureHolder());   // #730: never an overlay drawable
 }
 
 PyGetSetDef PyMouse::getsetters[] = {

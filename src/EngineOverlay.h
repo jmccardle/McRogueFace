@@ -15,6 +15,7 @@
 
 #include "Common.h"
 #include "InputEvent.h"
+#include "InputRouter.h"
 #include <memory>
 #include <vector>
 
@@ -43,6 +44,9 @@ public:
     void remove(const std::shared_ptr<UIDrawable>& d);
     // Whether `d` is attached under the root.
     bool contains(const UIDrawable& d) const;
+    // The overlay as the router's root: the root frame alone, in window pixels. The root has no
+    // handlers, so it is never a target; it is the outermost ancestor on every overlay path.
+    InputRoot inputRoot() const;
 
     // The window was resized (or created): the root spans `size` window pixels.
     void resize(sf::Vector2u size);
@@ -56,6 +60,7 @@ public:
 private:
     WindowId id_;
     std::shared_ptr<UIFrame> root_;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> members_;   // {root_}
 };
 
 }  // namespace mcrf

@@ -52,7 +52,7 @@ bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, 
 HitPath hitTest(const InputRoot& root, sf::Vector2f pos, HitClass cls, HitPath* passive)
 {
     HitPath rev;
-    if (!root.children) return rev;
+    if (!root.children || !root.visible) return rev;
     descend(*root.children, pos - root.offset, hitMask(cls), rev, passive);
     std::reverse(rev.begin(), rev.end());
     return rev;
@@ -113,6 +113,25 @@ InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent&
         if (after) after(hop, result);
         if (result != InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
     }
+    return result;
+}
+
+InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, const HitPath& path,
+                         const InputEvent& ev, bool press, unsigned bit)
+{
+    const bool window_space = root.space == InputRoot::Space::Window;
+    bool own_capture = press;
+    const InputResult result = bubble(root, path, ev, true,
+        [&](const HitNode& hop) {
+            if (own_capture) capture = WindowInput::Capture{hop.node, bit, ev.serial, window_space};
+        },
+        [&](const HitNode& hop, InputResult r) {
+            if (!own_capture) return;
+            if (capture.serial != ev.serial || capture.holder.lock() != hop.node) own_capture = false;
+            else if (r != InputResult::Consumed) capture = WindowInput::Capture{};
+        });
+    // Nobody consumed it (or a handler raised): no capture (4.5, 7).
+    if (own_capture && result != InputResult::Consumed) capture = WindowInput::Capture{};
     return result;
 }
 
