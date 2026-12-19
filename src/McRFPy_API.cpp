@@ -123,7 +123,7 @@
 #include "widgets/UITreeView.h"
 #include "widgets/UIScrollView.h"
 #include "widgets/TreeNode.h"
-#include "widgets/NativeProbe.h"
+#include "testhooks/TestHooks.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
 #include "Resources.h"
@@ -745,13 +745,6 @@ static PyMethodDef mcrfpyMethods[] = {
                    "The algorithm ensures minimal grid traversal between two points.")
      )},
 
-    {"_native_probe", mcrf::widgets::native_probe, METH_VARARGS,
-     MCRF_METHOD(mcrfpy, _native_probe,
-         MCRF_SIG("(action: str, *args)", "object"),
-         MCRF_DESC("Testing hook (#730), not API: drives native widgets Python cannot reach (engine-overlay "
-                   "content, the native scene-explorer model) and returns plain values."),
-         MCRF_RETURNS("object: depends on the action")
-     )},
     {"_sync_storage", mcrfpy_sync_storage, METH_NOARGS,
      MCRF_METHOD(mcrfpy, _sync_storage,
          MCRF_SIG("()", "None"),
@@ -1474,6 +1467,16 @@ del _builtins
     return module.release();
 }
 
+// The engine's builtin modules, registered before either init path initializes Python.
+static void register_builtin_modules()
+{
+    PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+#ifdef MCRF_TEST_HOOKS
+    // #730: test-only builds; a module of its own, so mcrfpy is the same with or without it.
+    PyImport_AppendInittab(mcrf::testhooks::MODULE_NAME, &mcrf::testhooks::PyInit);
+#endif
+}
+
 // init_python - configure interpreter details here
 #ifdef Py_GIL_DISABLED
 // PyConfig.enable_gil for free-threaded builds: 1 (_PyConfig_GIL_ENABLE) unless
@@ -1917,7 +1920,7 @@ PyStatus McRFPy_API::init_python_with_config(const McRogueFaceConfig& config)
 #endif // __EMSCRIPTEN__
 
     // Register mcrfpy module before initialization
-    PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+    register_builtin_modules();
 
     status = Py_InitializeFromConfig(&pyconfig);
 #ifndef __EMSCRIPTEN__  // no sibling venv on web: sibling_site_packages is never set
@@ -1948,7 +1951,7 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
 
     // build API exposure before python initialization
     if (!Py_IsInitialized()) {
-        PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+        register_builtin_modules();
         // use full path version of argv[0] from OS to init python
         PyStatus status = init_python(narrow_string(executable_filename()).c_str(), config);
         if (PyStatus_Exception(status)) {

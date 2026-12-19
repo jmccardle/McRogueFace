@@ -3,9 +3,7 @@
 TreeNode: an identity type (one wrapper; a subclass survives while a parent holds it), one owner
 (append moves, the drawables' #442 rules), cycles refused before anything changes, the
 list-like children view, validation that keeps the old value, GC of cycles through data.
-The explorer model (driven through the mcrfpy._native_probe testing hook): scenes, drawables,
-a Grid's entities, Python-backed vs C++-only rows, describe() = repr only with a live wrapper,
-and no Python wrapper is ever made to show a row.
+The native explorer model is explorer_native_test.py (test hooks).
 """
 import gc
 import sys
@@ -151,72 +149,6 @@ w2 = weakref.ref(tree)
 del tree
 gc.collect()
 check(w2() is None, "a cycle through a child's data is collected")
-
-# ---- the explorer model (native; through the testing hook) -----------------------------------
-probe = mcrfpy._native_probe
-s1 = mcrfpy.Scene("t730_tree_a")
-s2 = mcrfpy.Scene("t730_tree_b")
-mcrfpy.current_scene = s1
-f = mcrfpy.Frame(pos=(0, 0), size=(100, 100), name="panelish")
-f.children.append(mcrfpy.Caption(text="hi", name="cap"))
-s1.children.append(f)
-grid = mcrfpy.Grid(grid_size=(4, 4), pos=(0, 0), size=(64, 64), texture=mcrfpy.default_texture)
-grid.entities.append(mcrfpy.Entity((1, 2)))
-s2.children.append(grid)
-# A drawable added and then dropped from Python keeps no wrapper only if nothing pins it; the
-# children of a wrapped parent keep theirs (pinned). Make one C++-only row: a Grid's entity whose
-# wrapper we never touched is still wrapped by append(); use a Panel's native parts instead.
-pnl = mcrfpy.Panel(pos=(0, 0), size=(120, 90), title="w")
-s2.children.append(pnl)
-del f, grid, pnl
-gc.collect()
-
-res = probe("explorer_rows")
-rows = res["rows"]
-check(res["wrappers_before"] == res["wrappers_after"], f"listing makes no wrapper ({res['wrappers_before']} -> {res['wrappers_after']})")
-labels = [(d, lab) for d, lab, *_ in rows]
-check((0, "t730_tree_a") in labels and (0, "t730_tree_b") in labels, "scenes at the top")
-ia = labels.index((0, "t730_tree_a"))
-check(rows[ia][6] is True and rows[ia][2] == "active", "the current scene is emphasized")
-check(labels[ia + 1] == (1, 'Frame "panelish"') and rows[ia + 1][2] == "1 child", f"its drawable: {rows[ia + 1]}")
-check(labels[ia + 2] == (2, 'Caption "cap"'), f"and the child: {rows[ia + 2]}")
-check(rows[ia + 1][3] == "python" and rows[ia + 1][5] is True, "a wrapped, visible drawable: python, checked")
-ib = labels.index((0, "t730_tree_b"))
-grid_row = rows[ib + 1]
-check(grid_row[1] == "Grid" and "1 entity" in grid_row[2], f"a Grid shows its entities: {grid_row}")
-check(rows[ib + 2][1] == "Entity" and rows[ib + 2][2] == "(1, 2)", f"the entity: {rows[ib + 2]}")
-panel_i = next(i for i in range(ib, len(rows)) if rows[i][1] == "Panel")
-part_rows = [rw for rw in rows[panel_i + 1:] if rw[0] > rows[panel_i][0]]
-check(part_rows and all(rw[3] == "cpp" for rw in part_rows),
-      f"a Panel's native parts are C++-only rows: {[(rw[1], rw[3]) for rw in part_rows]}")
-
-text, wb, wa = probe("explorer_describe", ia + 1)
-check(text.startswith("<Frame") and wb == wa, f"describe: repr of the live wrapper: {text[:60]}")
-text, wb, wa = probe("explorer_describe", panel_i + 1)
-check(text.startswith("Frame") and "@" in text and "pos=" in text and wb == wa,
-      f"describe of a C++-only drawable: C++ text, no wrapper made: {text}")
-
-
-class Bad(mcrfpy.Frame):
-    def __repr__(self):
-        raise ValueError("nope")
-
-
-s1.children.append(Bad(name="bad"))
-rows = probe("explorer_rows")["rows"]
-ibad = next(i for i, rw in enumerate(rows) if rw[1] == 'Frame "bad"')
-text, _, _ = probe("explorer_describe", ibad)
-check(text == "<repr raised ValueError: nope>", f"a raising repr is shown as text: {text}")
-
-check(probe("explorer_check", ia + 1, False) is True, "the check box is `visible`")
-check(s1.children[0].visible is False, "and sets it")
-probe("explorer_check", ia + 1, True)
-check(probe("explorer_check", ia, False) is False, "a scene has no check box")
-
-# objects that go away leave the model
-s1.children.remove(s1.children[0])
-rows = probe("explorer_rows")["rows"]
-check(not any(rw[1] == 'Frame "panelish"' for rw in rows), "a removed drawable is gone after a refresh")
 
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")

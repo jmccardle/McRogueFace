@@ -12,7 +12,7 @@ Usage:
     python3 tests/run_tests.py --sanitizer=asan   # Detect ASan/UBSan errors in output (or =tsan)
     python3 tests/run_tests.py --valgrind   # Run tests under Valgrind memcheck
     python3 tests/run_tests.py --exclude=packaging  # Run everything but one directory
-    python3 tests/run_tests.py --no-skip    # Missing EXTERNAL_INPUTS fail instead of SKIP
+    python3 tests/run_tests.py --no-skip    # Missing EXTERNAL_INPUTS / test hooks fail instead of SKIP
     python3 tests/run_tests.py -j 8         # 8 parallel workers, each on a private Xvfb (see below)
     python3 tests/run_tests.py --shard 2/4  # Every 4th test starting at the 2nd (for splitting CI)
 
@@ -275,6 +275,30 @@ def engine_abiflags():
                        f"{r.stdout}{r.stderr}")
 
 
+# #730: tests that import the testing module (_mcrf_testhooks, src/testhooks/) need a build made
+# with -DMCRF_TEST_HOOKS=ON (make debug / asan / tsan / hooks). Found by the module's name in the
+# test's source, so no list can forget one; the build is judged by its binary (runtime.py's
+# has_test_hooks, the check that keeps the hooks out of every package). On a build without the
+# hooks such a test is a SKIP with that reason (--no-skip: FAIL), never a pass, and the test
+# itself fails on its import if run by hand there.
+sys.path.insert(0, str(TESTS_DIR.parent / "src" / "pylib"))
+from mcrf_project.runtime import TEST_HOOKS_MODULE, has_test_hooks  # noqa: E402
+_build_has_hooks = None
+
+
+def needs_test_hooks(test_path):
+    """(True, reason) if the test needs the hooks and the build being driven lacks them."""
+    global _build_has_hooks
+    if TEST_HOOKS_MODULE not in Path(test_path).read_text(encoding="utf-8", errors="replace"):
+        return False, None
+    if _build_has_hooks is None:
+        _build_has_hooks = MCROGUEFACE.is_file() and has_test_hooks(MCROGUEFACE)
+    if _build_has_hooks:
+        return False, None
+    return True, (f"needs a build with the test hooks (-DMCRF_TEST_HOOKS=ON: make debug, asan, "
+                  f"tsan or hooks); {MCROGUEFACE} has none")
+
+
 def missing_external_inputs(test_dir, test_name):
     """(missing paths, reason) for a test in EXTERNAL_INPUTS, else ([], None)."""
     paths, reason = EXTERNAL_INPUTS.get(f"{test_dir}/{test_name}", ([], None))
@@ -462,8 +486,12 @@ def plan_tests(dirs_to_test, effective_timeout, timeout_multiplier, no_skip,
                     test_timeout = max(test_timeout, SLOW_TESTS[f"{test_dir}/{test_name}"] * timeout_multiplier)
             e = Entry(test_dir, test_path, test_timeout)
             missing, reason = missing_external_inputs(test_dir, test_name)
+            hooks_missing, hooks_reason = needs_test_hooks(test_path)
             if missing:
                 e.skip = f"{reason}; missing {', '.join(missing)}"
+                e.skip_is_fail = no_skip
+            elif hooks_missing:
+                e.skip = hooks_reason
                 e.skip_is_fail = no_skip
             elif sanitizer_mode and e.key in SANITIZER_SKIPS[sanitizer_variant]:
                 e.skip = (f"does not fit --sanitizer={sanitizer_variant}: "

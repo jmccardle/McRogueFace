@@ -3,8 +3,8 @@
 A left press on the title bar focuses the panel and hands the keyboard to focus_target, raises
 it, and a drag moves it; a right click on the title bar toggles minimized (no double-click, no
 timing); the close button calls on_close (truthy keeps the panel, else it hides); title-bar
-colours show focus, read live from the theme. The same class on the engine overlay is driven
-through mcrfpy._native_probe (window pixels, no Python wrapper for the native panel).
+colours show focus, read live from the theme. The same class on the engine overlay is
+panel_native_test.py (test hooks).
 """
 import atexit
 import gc
@@ -219,43 +219,6 @@ r = weakref.ref(c)
 del c
 gc.collect()
 check(r() is None, "a Panel in a cycle through its callbacks and content is collected")
-
-# ---- the same class on the engine overlay (native, window pixels) ----------------------------
-sc2 = mcrfpy.Scene("t730_panel_overlay")
-mcrfpy.current_scene = sc2
-game_clicks = []
-under = mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=(0, 0, 0, 0))
-under.on_click = lambda pos, b, a: game_clicks.append(b)
-sc2.children.append(under)
-probe = mcrfpy._native_probe
-probe("panel_open", 200, 200, 300, 200)
-st = probe("panel_state")
-th = st["title_height"]
-check(st["visible"] and not st["minimized"] and not st["focus_within"], f"overlay panel opened: {st}")
-automation.click((220, 200 + th / 2))
-st = probe("panel_state")
-check(st["focus_within"] and st["target_focused"], f"overlay: a title-bar click focuses its target: {st}")
-check(game_clicks == [], "the overlay took the click, not the game")
-automation.typewrite("ok")
-check(probe("panel_state")["target_text"] == "ok", "overlay: keys go to the native target")
-automation.mouseDown((220, 200 + th / 2))
-automation.moveTo((-500, -500))
-automation.mouseUp()
-st = probe("panel_state")
-check(st["x"] > -300 and st["y"] >= 0, f"overlay: a drag is clamped so the title bar stays reachable: {st}")
-automation.mouseDown((st["x"] + 20, st["y"] + th / 2))
-automation.moveTo((320, 300 + th / 2))
-automation.mouseUp()
-st = probe("panel_state")
-check((st["x"], st["y"]) == (300, 300), f"overlay: dragged to (300, 300): {st}")
-automation.click((320, 300 + th / 2), button="right")
-check(probe("panel_state")["minimized"], "overlay: right click minimizes")
-automation.click((320, 300 + th / 2), button="right")
-check(not probe("panel_state")["minimized"], "overlay: and restores")
-automation.click((300 + 300 - 6, 300 + th / 2))
-check(not probe("panel_state")["visible"], "overlay: the close button hides it (no close hook)")
-check(probe("panel_wrappers") == 0, "overlay: no Python wrapper was made for the native panel or its parts")
-probe("panel_remove")
 
 theme.update(saved)
 if errors:

@@ -283,22 +283,6 @@ del cyc
 gc.collect()
 check(w() is None, "a TreeView in a cycle through its callbacks and its nodes' data is collected")
 
-# ---- a native TreeView over the explorer model, on the engine overlay (testing hook) ----------
-probe = mcrfpy._native_probe
-gc.collect()
-before = probe("explorer_rows")["wrappers_before"]
-probe("tree_open", 600.0, 300.0, 300.0, 300.0)
-shot()
-st = probe("tree_state")
-check(st["rows"] > 2 and st["wrappers"] == before,
-      f"an overlay TreeView shows the scene graph and makes no wrapper ({st['wrappers']} vs {before})")
-automation.click((620, 300 + PAD + ch * 0.5))
-key("down")
-st = probe("tree_state")
-check(st["selected"] is not None and st["wrappers"] == before,
-      f"it takes clicks and keys on the overlay, still without wrappers: {st}")
-probe("tree_remove")
-
 theme.update(saved)
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")
