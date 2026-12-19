@@ -552,6 +552,7 @@ bool Entity3D::setProperty(const std::string& name, float value)
     if (name == "rotation") { rotation_ = value; return true; }
     if (name == "pitch") { pitch_ = value; return true; }
     if (name == "roll") { roll_ = value; return true; }
+    if (name == "depth_bias") { depth_bias_ = value; return true; }
     if (name == "scale") { const float s = positiveScale(value); scale_ = vec3(s, s, s); return true; }
     if (name == "scale_x") { scale_.x = positiveScale(value); return true; }
     if (name == "scale_y") { scale_.y = positiveScale(value); return true; }
@@ -575,6 +576,7 @@ bool Entity3D::getProperty(const std::string& name, float& value) const
     if (name == "rotation") { value = rotation_; return true; }
     if (name == "pitch") { value = pitch_; return true; }
     if (name == "roll") { value = roll_; return true; }
+    if (name == "depth_bias") { value = depth_bias_; return true; }
     if (name == "scale") { value = scale_.x; return true; }  // uniform scale
     if (name == "scale_x") { value = scale_.x; return true; }
     if (name == "scale_y") { value = scale_.y; return true; }
@@ -593,7 +595,7 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
 bool Entity3D::hasProperty(const std::string& name) const
 {
     return name == "world_x" || name == "world_y" || name == "world_z" ||
-           name == "rotation" || name == "pitch" || name == "roll" ||
+           name == "rotation" || name == "pitch" || name == "roll" || name == "depth_bias" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
            name == "sprite_index" || name == "visible" || name == "unlit";
 }
@@ -764,10 +766,22 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         // The pose of the current clip at the current anim_time (#634: drawing samples the
         // state, it never advances it). Use skinned rendering if there are bone matrices.
         samplePose();
+        // #737: a decal or other coplanar layer pulls its depth toward the camera (negative)
+        // by a slope-scaled offset, enabled for this model only. Nothing between the enable
+        // and the disable can leave early, so the state never outlives this entity.
+        const bool biased = depth_bias_ != 0.0f;
+        if (biased) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(depth_bias_, depth_bias_);
+        }
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
             model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
         } else {
             model_->render(shader, model, view, proj, &tint, unlit_);
+        }
+        if (biased) {
+            glPolygonOffset(0.0f, 0.0f);
+            glDisable(GL_POLYGON_OFFSET_FILL);
         }
         return;
     }
@@ -798,7 +812,7 @@ bool refuseChild(PyEntity3DObject* self, const char* what)
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", "unlit", NULL};
+                                   "pitch", "roll", "unlit", "depth_bias", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -809,12 +823,15 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     float pitch = 0.0f;
     float roll = 0.0f;
     int unlit = 0;
+    PyObject* depth_bias_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffp", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpO", const_cast<char**>(kwlist),
             &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
-            &unlit)) {
+            &unlit, &depth_bias_obj)) {
         return -1;
     }
+    float depth_bias = 0.0f;
+    if (depth_bias_obj && !mcrf::to_float(depth_bias_obj, depth_bias, "depth_bias")) return -1;
     if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
         PyErr_SetString(PyExc_ValueError, "rotation, pitch and roll must be finite");
         return -1;
@@ -843,6 +860,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->roll_ = roll;
     self->data->visible_ = visible != 0;
     self->data->unlit_ = unlit != 0;
+    self->data->depth_bias_ = depth_bias;
 
     self->data->scale_ = scale;
 
@@ -1066,6 +1084,23 @@ int Entity3D::set_unlit(PyEntity3DObject* self, PyObject* value, void* closure)
     const int truth_ = PyObject_IsTrue(value);
     if (truth_ < 0) return -1;
     self->data->unlit_ = truth_ != 0;
+    return 0;
+}
+
+PyObject* Entity3D::get_depth_bias(PyEntity3DObject* self, void* closure)
+{
+    return PyFloat_FromDouble(self->data->depth_bias_);
+}
+
+int Entity3D::set_depth_bias(PyEntity3DObject* self, PyObject* value, void* closure)
+{
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete depth_bias");
+        return -1;
+    }
+    float v;
+    if (!mcrf::to_float(value, v, "depth_bias")) return -1;  // nan/inf: ValueError
+    self->data->depth_bias_ = v;
     return 0;
 }
 
@@ -1665,6 +1700,13 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Draw at full brightness (bool, default False): ambient + light colour with no directional "
      "term, as billboards are, so lamps do not dim with light_dir; still fogged (#654). Applies to "
      "the model (every face).", NULL},
+    {"depth_bias", (getter)Entity3D::get_depth_bias, (setter)Entity3D::set_depth_bias,
+     MCRF_PROPERTY(depth_bias,
+         "Depth bias (float, default 0.0). A slope-scaled polygon offset applied while this "
+         "entity's model draws (glPolygonOffset(b, b)), so a decal or other layer lying on a "
+         "surface wins the depth test. Negative pulls toward the camera. Under vertex snap a "
+         "lift alone is not robust; use -1 per stacked layer (an iris -1, its pupil -2). Not "
+         "inherited: each child uses its own. Must be finite. Animatable. Ignored headless (#737)."), NULL},
     {"viewport", (getter)Entity3D::get_viewport, NULL,
      "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
      "or for a child its root ancestor's. None while not in one.", NULL},

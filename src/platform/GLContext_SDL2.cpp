@@ -293,11 +293,15 @@ void setup3DState() {
     // over whatever blend state the 2D renderer left.
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    // Entity3D.depth_bias (#737) enables polygon offset per entity and disables it after;
+    // every 3D pass starts without it, whatever happened before.
+    glDisable(GL_POLYGON_OFFSET_FILL);
 }
 
 void restore2DState() {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);  // #737: never reaches the 2D renderer
 }
 
 // =============================================================================

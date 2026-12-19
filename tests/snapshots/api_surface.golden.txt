@@ -1136,6 +1136,7 @@ submodule clipboard
   prop auto_animate: bool (rw)
   prop children: EntityCollection3D (ro)
   prop color: Color (rw)
+  prop depth_bias: float (rw)
   prop grid_pos: Any (rw)
   prop idle_clip: str (rw)
   prop is_moving: bool (ro)
