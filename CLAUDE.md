@@ -1012,6 +1012,31 @@ the interpreter is torn down (recorded at `claimClock()`). The clock owner's own
 (`atexit` handlers and `__del__` on the main thread may take it). A driver that stops
 stepping but stays alive while a non-daemon thread waits in `lock()` still hangs the exit.
 
+**Engine overlay (#730).** `mcrf::EngineOverlay` (`src/EngineOverlay.h`) is an engine-owned
+root, one per window, owned by `GameEngine` beside the window's `WindowInput`
+(`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
+content (the native console will be the first). Content joins and leaves only through
+`add()`/`remove()`. **Draw slot:** `doFrame()` only, in window pixels (a pixel view, not
+`gameView`), after `endRender()` and the profiler, before ImGui, and not at all while empty;
+never `renderScene()`, so no screenshot and no `get_metrics()` count shows it. **Routing:**
+pointer input runs over the window's ordered roots `[overlay, current scene]`
+(`GameEngine::routeButton`/`routeScroll`/`routeHover`, `inputStack()`): the capture's holder
+first, whichever root it is under (`mcrf::rootOf`); else the overlay if its hit path is
+non-empty (unconsumed, the event stops there, as at any root); else the scene
+(`PyScene::routeButton`/`routeScroll`). Each root sees its own space (`InputRoot::space`;
+`InputEvent::pixel` is the window-pixel position). A scene switch ends only the scene's hover
+and capture. The overlay has its own keyboard focus (never `scene.focused`): a press on its
+content focuses it, any other press clears it; while focused, keys and text go to its chain
+first and only a truthy return consumes; a key whose PRESSED it consumed is its own until the
+RELEASED (`WindowInput::overlay_keys`, never held for the game). **Rules for overlay content:**
+never create a `Timer` or an `Animation` for it (the cookbook launcher sweeps both; tick from
+`doFrame` as `TerminalLayer::tickAll` does); never give an overlay drawable a Python wrapper
+(`to_python`, a converter; `mcrfpy.mouse.capture` is None for an overlay holder); release
+anything Python it ever holds in `EngineOverlay::release()` (called by
+`releasePythonReferences()`, #468). There is no Python access to it: the test that it is absent
+from children/find/screenshots/hit-testing and survives the launcher lands with the console
+(`feat/native-console`), its first occupant.
+
 `tools/lint_bindings.py` (tree-sitter, `make lint-bindings`) enforces all of this:
 identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
 `PyObject_New`), direct `PythonObjectCache::` use, a new reference passed inline to a
