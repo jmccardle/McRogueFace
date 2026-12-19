@@ -437,6 +437,13 @@ void UIPanel::clampToOverlay(mcrf::WindowId window)
 
 // ---- input ------------------------------------------------------------------------------------
 
+void UIPanel::pressWithin(const mcrf::InputEvent& ev)
+{
+    // Any left press inside the panel raises it, including one a child consumes (a TextArea in
+    // the content, a title-bar button): the child still gets the press.
+    if (ev.button == sf::Mouse::Left && raise_on_press) raise();
+}
+
 unsigned UIPanel::inputInterest() const
 {
     using mcrf::inputBit;
@@ -462,8 +469,8 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
             const bool press = ev.state == mcrf::KeyState::Pressed;
             if (ev.button == sf::Mouse::Left) {
                 if (press) {
+                    // (pressWithin() has raised the panel already, whoever takes the press.)
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it
-                    if (raise_on_press) raise();
                     // The title bar always drags; the body too when the panel is draggable.
                     if (ev.located && (inTitleBar(ev.local) || draggable_)) {
                         dragging_ = true;
@@ -838,7 +845,7 @@ PyGetSetDef UIPanel::getsetters[] = {
                                 "(callable | None). Its return is not read."),
      nullptr},
     {"raise_on_press", get_raise_on_press, set_raise_on_press,
-     MCRF_PROPERTY(raise_on_press, "Whether a left press on the panel raises it above its siblings (bool)."), nullptr},
+     MCRF_PROPERTY(raise_on_press, "Whether any left press in the panel, even one a child takes, raises it above its siblings (bool)."), nullptr},
     {"theme", get_theme, set_theme,
      MCRF_PROPERTY(theme, "This widget's own theme (Theme | None). None uses the global mcrfpy.theme."), nullptr},
     {"font", get_font, set_font, MCRF_PROPERTY(font, "Title font override (Font | None). None uses the theme's."), nullptr},

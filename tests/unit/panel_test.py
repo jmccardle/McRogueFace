@@ -116,6 +116,32 @@ automation.click((other.x + 100, other.y + 10))
 check(not p.focus_within and other.z_index > p.z_index, "clicking the other panel takes focus and raises it")
 check(sc.focused is other, "with no focus_target the panel itself holds the focus")
 
+# ---- any left press inside a panel raises it, even one a child consumes (#730 review, C) -----
+ta_at = (p.x + p.content.x + ta.x + 40, p.y + p.content.y + ta.y + 20)
+ta_clicks = []
+ta.on_click = lambda pos, btn, act: ta_clicks.append(act) or None   # observe; the TextArea still acts
+automation.click(ta_at)
+check(p.z_index > other.z_index, f"a press the TextArea in the content consumes raises its panel: {p.z_index} vs {other.z_index}")
+check(sc.focused is ta and len(ta_clicks) == 2, f"and the TextArea still got the press (focus, on_click): {sc.focused} {ta_clicks}")
+ta.on_click = None
+pressed = []
+extra_btn = mcrfpy.Button(icon="+", on_press=lambda: pressed.append(1))
+other.buttons = (extra_btn,)
+btn_at = (other.x + extra_btn.x + extra_btn.w / 2, other.y + extra_btn.y + extra_btn.h / 2)
+p.z_index = other.z_index + 1   # p on top, whatever came before
+automation.click(btn_at)
+check(other.z_index > p.z_index, "a press a title-bar button consumes raises its panel")
+check(pressed == [1], "and the button is still pressed")
+body_free = (p.x + 230, p.y + TH + 150)   # the body, clear of the TextArea and of `other`
+automation.click(body_free)
+check(p.z_index > other.z_index and sc.focused is ta, "a press on the body background raises it too")
+other.raise_on_press = False
+automation.click(btn_at)
+check(p.z_index > other.z_index and pressed == [1, 1], "raise_on_press=False: a child's press does not raise")
+other.raise_on_press = True
+other.buttons = ()
+automation.click((other.x + 100, other.y + 10))
+
 # ---- drag by the title bar -------------------------------------------------------------------
 x0, y0 = p.x, p.y
 automation.mouseDown(BAR)

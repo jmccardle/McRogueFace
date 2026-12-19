@@ -8,8 +8,8 @@
 // is the panel's own hit region.
 //
 // Input (decision D4: nothing depends on timing, there is no double-click):
-//   - a LEFT press on the panel (title bar or body) raises it among its siblings
-//     (raise_on_press); on the title bar it also starts a drag (captured, #590). The router's
+//   - a LEFT press anywhere in the panel raises it among its siblings (raise_on_press), even one
+//     a child consumes (pressWithin: the child still gets it); on the title bar it also starts a drag (captured, #590). The router's
 //     press rule focuses the panel (it handles clicks and keys), and its FocusIn moves the focus
 //     on to `focus_target` when that is set and focusable: a click on the title bar sends keys
 //     to the text field inside. Keys the target passes bubble to the panel.
@@ -71,6 +71,7 @@ public:
     unsigned inputInterest() const override;
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override { return parts_; }
+    void pressWithin(const mcrf::InputEvent& ev) override;   // a left press anywhere inside raises
     void releaseChild(UIDrawable* child) override;
     int traverseOwned(visitproc visit, void* arg) override;
     void clearOwned() override;
@@ -179,7 +180,8 @@ namespace mcrfpydef {
             "focus_target=None, buttons=(), on_close=None, on_minimize=None, raise_on_press=True, theme=None, "
             "font=None, font_size=None, **kwargs)\n\n"
             "A titled window (EXPERIMENTAL, #730). Put drawables in panel.content (a Frame below the\n"
-            "title bar, clipping its children). A left press on the panel raises it above its siblings;\n"
+            "title bar, clipping its children). Any left press in the panel raises it above its siblings,\n"
+            "even one a child takes (the child still gets it);\n"
             "on the title bar it also focuses the panel (sending keys on to focus_target, if set) and a\n"
             "drag moves it. A right click on the title bar minimizes or restores it. The close button\n"
             "calls on_close(); unless that returns True the panel hides (visible = False). Nothing\n"
@@ -196,7 +198,7 @@ namespace mcrfpydef {
             "    buttons (tuple of Button): More title-bar buttons, left of minimize and close.\n"
             "    on_close (callable): on_close() when the close button is pressed; True keeps the panel.\n"
             "    on_minimize (callable): on_minimize(minimized) after it is minimized or restored.\n"
-            "    raise_on_press (bool): A left press raises the panel (z_index). Default True.\n"
+            "    raise_on_press (bool): Any left press in it raises the panel (z_index). Default True.\n"
             "    theme (Theme | None): Own theme; None uses mcrfpy.theme.\n"
             "    font (Font | None), font_size (int | None): The title's, overriding the theme's.\n\n"
             "Keyword Args:\n"

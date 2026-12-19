@@ -99,6 +99,12 @@ public:
     // #730 (plan-730 §1.2): a press whose target is this drawable leaves the keyboard focus where
     // it is (a Button: clicking a toolbar button keeps typing in the text field).
     virtual bool keepsFocusOnPress() const { return false; }
+    // #730: a mouse-button press whose hit path runs through this drawable (it or a descendant
+    // is under the pointer), told before the press is dispatched, whoever then consumes it. An
+    // observation, not an event: C++ only (never Python), it cannot consume, and it must not
+    // change the tree's membership. A Panel raises itself here, so a press its content takes
+    // still brings it to the front.
+    virtual void pressWithin(const mcrf::InputEvent& ev) { (void)ev; }
     // #730: receive one event the router delivers (ev.local is in this drawable's local space,
     // ev.target is the deepest node of the path, ev.over is false for a captured event made
     // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.

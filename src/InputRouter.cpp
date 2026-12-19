@@ -120,6 +120,10 @@ InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, c
                          const InputEvent& ev, bool press, unsigned bit)
 {
     const bool window_space = root.space == InputRoot::Space::Window;
+    if (press) {
+        // Every drawable on the path observes the press first (UIDrawable::pressWithin).
+        for (const HitNode& hop : path) hop.node->pressWithin(ev);
+    }
     bool own_capture = press;
     const InputResult result = bubble(root, path, ev, true,
         [&](const HitNode& hop) {
