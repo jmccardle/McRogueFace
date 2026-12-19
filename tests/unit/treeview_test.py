@@ -12,6 +12,7 @@ visible row stays on the same node when rows appear above it.
 """
 import atexit
 import gc
+import io
 import os
 import shutil
 import sys
@@ -163,15 +164,25 @@ check(tv.selected is E, "a node added at the end is a row")
 n_rows = tv.visible_rows
 key("enter")
 check(not E.lazy and len(E.children) == 0 and tv.visible_rows == n_rows, "a lazy node that stays empty becomes a leaf")
+# Continue mode prints the callback's traceback through sys.stderr (PyErr_Print); capture it,
+# so the test's output carries no traceback, and check it is the on_expand error.
 mcrfpy.config.exit_on_exception = False
+captured = io.StringIO()
+real_stderr = sys.stderr
 try:
     F = TN("F", lazy=True)
     root.children.append(F)
     tv.on_expand = lambda n: 1 / 0
-    print("  (a ZeroDivisionError traceback from on_expand is expected next)")
-    check(tv.expand(F) is False and not tv.expanded(F) and F.lazy, "a raising on_expand cancels the expansion")
+    sys.stderr = captured
+    expanded = tv.expand(F)
 finally:
+    sys.stderr = real_stderr
     mcrfpy.config.exit_on_exception = True
+check(expanded is False and not tv.expanded(F) and F.lazy, "a raising on_expand cancels the expansion")
+printed = captured.getvalue()
+check("ZeroDivisionError" in printed,
+      "the raising on_expand's traceback is printed"
+      + ("" if "ZeroDivisionError" in printed else f": got {printed!r}"))
 tv.on_expand = None
 root.children.remove(F)
 
