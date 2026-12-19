@@ -17,6 +17,8 @@ would, and checks the result.
 | zoom or scroll with the wheel | section 6 |
 | type into a text field | section 7 |
 | rotate a drawable | section 8 |
+| turn a click position into a drawable's own coordinates | section 3 (positions) |
+| use the native widgets (buttons, text fields, panels, trees) | [widgets.md](widgets.md) |
 | port a 0.6 game | section 10 |
 
 ---
@@ -207,6 +209,23 @@ panel.on_move = keep_on_screen
 A release the window never receives is delivered to the holder at the last known position, on
 the next press of that button or when the window loses focus. Making another scene current releases the capture: the holder gets the
 release of each button it held.
+
+### A press seen on the way: `Panel` raising
+
+One thing happens to a press before the handlers run: a `Panel` (a native widget,
+[widgets.md](widgets.md)) that contains the press raises itself above its siblings, even when
+a child inside it (a text field, a title-bar button) consumes the press. The child still gets
+the press, and the return rule is unchanged; only the panel's `z_index` moves. A panel made with
+`raise_on_press=False` does not do this.
+
+### Positions: game coordinates, `to_local` and `to_global`
+
+Every position a handler receives is in game coordinates; every drawable's `pos` is in its
+parent's. `drawable.to_local(pos)` turns a game point into the drawable's own space (`(0, 0)` is
+its `pos` while unrotated) and `drawable.to_global(pos)` does the reverse, with exactly the
+transform the hit test uses: each ancestor's position, rotation and origin, a `ScrollView`'s
+scroll, a Grid's camera and `scene.pos`. `global_position` and `global_bounds` use the same
+transform. [widgets.md](widgets.md), section 9, has a tested example.
 
 ---
 
@@ -463,4 +482,5 @@ are tested that way (`tests/integration/input_guide_recipes_test.py`).
 | `Sprite.origin` in texture pixels | In drawn pixels: multiply by `scale` |
 | A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `pos + origin` |
 | `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
+| `global_position` / `global_bounds` added up the parents' positions | They use the hit test's transform (rotation, a ScrollView's scroll, a Grid's camera, `scene.pos`); `to_local` / `to_global` convert any point |
 | Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |
