@@ -164,7 +164,7 @@ public:
     void click_unregister();
 
     // asGridData: non-null only for drawables that own or view grid data.
-    // (#357 find/findAll and #358 ImGuiSceneExplorer will use this same primitive.)
+    // (#357 find/findAll uses this same primitive.)
     virtual GridData* asGridData() { return nullptr; }
 
     // #140 - Mouse enter/exit callbacks

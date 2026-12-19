@@ -108,7 +108,7 @@ struct WindowInput {
     enum class KeyOwner : uint8_t { None, Overlay, Game };
     KeyOwner unknown_key_owner = KeyOwner::None;
     bool key_event_repeat = false;   // #549: the last key event was an auto-repeat
-    bool console_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
+    bool devtools_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
     bool focused = true;             // #591: as the focus events last reported it
 

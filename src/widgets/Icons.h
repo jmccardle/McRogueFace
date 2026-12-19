@@ -31,7 +31,11 @@ namespace icons {
     MCRF_ICON(guide_last,     0x2514) /* └ */ \
     MCRF_ICON(checked,        0x2611) /* ☑ */ \
     MCRF_ICON(unchecked,      0x2610) /* ☐ */ \
-    MCRF_ICON(python_backed,  0x2022) /* • */
+    MCRF_ICON(python_backed,  0x2022) /* • */ \
+    MCRF_ICON(edit,           0x270E) /* ✎ */ \
+    MCRF_ICON(explorer,       0x2261) /* ≡ (☰ U+2630 is two cells wide in the terminal) */ \
+    MCRF_ICON(refresh,        0x21BB) /* ↻ */ \
+    MCRF_ICON(resize_grip,    0x25E2) /* ◢ */
 
 #define MCRF_ICON_CONST(name, cp) constexpr char32_t name = cp;
 MCRF_ICONS(MCRF_ICON_CONST)

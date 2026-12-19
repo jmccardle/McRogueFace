@@ -266,7 +266,7 @@ bool float_to_cell(double value, int& out, const char* what);
 void print_callback_error(const char* what);
 // print_callback_error() without the header or note: for sites with no name to give.
 void print_callback_exception();
-// For code the user typed at a console (ImGuiConsole), not a callback: a SystemExit is
+// For code the user typed at a console (the developer console, mcrf::PyExec), not a callback: a SystemExit is
 // deferred like a callback's, any other error is printed and the game carries on, as a
 // REPL does.
 void print_console_exception();

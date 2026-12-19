@@ -14,11 +14,8 @@
 #include "Profiler.h"
 #include "InputEvent.h"
 #include "EngineOverlay.h"
-// ImGui is only available for SFML builds (not headless, not SDL2)
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "ImGuiConsole.h"
-#include "ImGuiSceneExplorer.h"
-#endif
+#include "devtools/DevTools.h"
+#include <optional>
 #include <memory>
 #include <sstream>
 #include <mutex>
@@ -346,14 +343,6 @@ private:
     int overlayUpdateCounter = 0;             // Only update overlay every N frames
     ProfilerOverlay* profilerOverlay = nullptr; // The actual overlay renderer
 
-// ImGui is only available for SFML builds
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // ImGui console overlay
-    ImGuiConsole console;
-    ImGuiSceneExplorer sceneExplorer;
-    bool imguiInitialized = false;
-#endif
-
     // #219 - Thread synchronization for background Python threads
     FrameLock frameLock;
     std::thread::id main_thread_id;  // For detecting if lock() is called from main thread
@@ -386,6 +375,7 @@ public:
     Scene* getScene(const std::string& name);  // #118: Get scene by name
     std::shared_ptr<Scene> getSceneShared(const std::string& name);  // #464: for weak links
     std::vector<std::string> getSceneNames() const;  // #136: Get all scene names for explorer
+    size_t sceneCount() const { return scenes.size(); }  // #730: the explorer checks it every frame (no allocation)
     void changeScene(std::string);
     void changeScene(std::string sceneName, TransitionType transitionType, float duration);
     void createScene(std::string);
@@ -467,10 +457,10 @@ public:
     bool keyEventIsRepeat() const { return main_input.key_event_repeat; }
     // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events
     // the game was given decide it: PRESSED/REPEATED set, RELEASED clears, focus loss clears
-    // all. A key a developer tool owns (the ImGui console while it has the keyboard, the
+    // all. A key a developer tool owns (every key while a tool holds the overlay's focus, the
     // console/explorer/profiler hotkeys) is never held for the game; nothing is held while
-    // the console has the keyboard, and the held set is cleared when it takes the keyboard,
-    // so a key whose release the console swallowed is not stuck held afterwards. (keys_held,
+    // a tool has the keyboard, and the held set is cleared when it takes the keyboard,
+    // so a key whose release a tool swallowed is not stuck held afterwards. (keys_held,
     // the raw stream, still drives #549's repeat detection, the dev hotkeys' included.)
     bool isKeyHeld(int code) const;
     // #730 (plan 5): a key event: scene.on_key (property, else the Scene subclass method) first;
@@ -485,8 +475,10 @@ public:
     // #730 (D2): a key event, before the scene sees it. A PRESSED goes to the engine overlay's
     // focus chain; consumed (truthy, or a raise), the key is the overlay's until its RELEASED
     // (WindowInput::overlay_keys) and this returns true. The REPEATED and RELEASED of such a key
-    // go to the overlay only (true); those of any other key are the game's (false). True also
-    // when an exit is pending.
+    // go to the overlay only (true); those of any other key are the game's (false). While a
+    // developer tool holds the overlay's focus (D3), every key event is the overlay's, the
+    // REPEATED of a game key included, except the RELEASED of a key whose PRESSED the game had:
+    // that is the game's (a game key stays the game's). True also when an exit is pending.
     bool routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
 
     // #590: mouse capture (the state is WindowInput::capture; routeButton dispatches). One
@@ -512,7 +504,18 @@ public:
     // focus, if still focusable, gets on_focus again.
     void enterSceneInput();
 
-    // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
+    // #730: the developer tools (console, editor, explorer) of a window, on its engine overlay
+    // (src/devtools/DevTools.h). One window today (id 0).
+    mcrf::DevTools& devTools(mcrf::WindowId window = 0);
+    // #730 (decision D1): mcrfpy.set_dev_console(). Never set: on with a window (desktop, web),
+    // off under --headless. Disabling hides every tool and drops the focus one held; the
+    // hotkeys then reach the game.
+    bool devToolsEnabled() const { return dev_tools_enabled.value_or(!headless); }
+    void setDevToolsEnabled(bool on);
+    // #613, #730: a developer tool holds the overlay's focus, so it owns the keyboard.
+    bool devToolsOwnKeyboard() const;
+
+    // #496: the keys that toggle the developer overlays (console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
     sf::Keyboard::Key getConsoleKey() const { return console_key; }
@@ -529,10 +532,11 @@ private:
     // swallows still updates them.
     void noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event);
     // The one place developer-tool input is intercepted. True when `event` belongs to a dev
-    // tool (its hotkey, or any keyboard input while the console has focus) and must not reach
-    // the game; injected events are treated like real ones (#496). Always false where the tools
-    // do not exist: headless, or (for the console and explorer) SDL2/web, no ImGui, or after
-    // mcrfpy.set_dev_console(False).
+    // tool's hotkey and must not reach the game; injected events are treated like real ones
+    // (#496). Keys for a focused tool are not taken here: they reach it through the engine
+    // overlay (routeOverlayKey). The console and explorer hotkeys are inert while the tools are
+    // disabled (devToolsEnabled(): headless by default, or mcrfpy.set_dev_console(False)); the
+    // profiler's wherever there is no window.
     bool filterDevInput(mcrf::WindowInput& in, const sf::Event& event);
     // #613: a key event's effect on the game's held keys; `reached_game` is false when
     // filterDevInput() took it.
@@ -585,6 +589,8 @@ private:
 
     mcrf::WindowInput main_input;                    // #730: window 0
     mcrf::EngineOverlay main_overlay{0};             // #730: window 0's engine overlay
+    mcrf::DevTools main_devtools{main_overlay};      // #730: window 0's developer tools (after the overlay)
+    std::optional<bool> dev_tools_enabled;           // #730 (D1): see devToolsEnabled()
     const mcrf::InputEvent* current_event = nullptr; // #730: see currentEvent()
     // Sets current_event for one dispatch and restores the outer one (an injected event nests).
     struct EventScope {
@@ -598,7 +604,6 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(bool gained);
-    bool devConsoleOwnsKeyboard() const;
     sf::Keyboard::Key console_key = sf::Keyboard::Grave;
     sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
     sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
@@ -643,8 +648,8 @@ public:
     // windowed: capture_target, never the window) and copies it into `out`, synchronously,
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
-    // passes and the window is not touched. Overlays (profiler, ImGui console, the engine
-    // overlay of #730) are not drawn.
+    // passes and the window is not touched. Overlays (profiler, the engine
+    // overlay of #730 and the developer tools on it) are not drawn.
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);

@@ -6,6 +6,7 @@
 #include <cfloat>
 #include "PyVector.h"
 #include "McRFPy_API.h"
+#include "devtools/PyExec.h"  // #730: a console run's callback reports go to its sys.stderr
 #include "PyPositionHelper.h"
 #include "UIDrawable.h"
 #include "UIEntity.h"
@@ -222,7 +223,9 @@ void print_callback_error(const char* what)
     const bool is_exit = PyErr_ExceptionMatches(PyExc_SystemExit);
     if (McRFPy_API::deferCallbackError(what)) return;
     if (what && !is_exit) {
-        std::cerr << what << " callback raised an exception:" << std::endl;
+        // #730: during a developer console run sys.stderr is the console, where the report goes.
+        if (PyExec::runningOnThisThread()) PySys_FormatStderr("%s callback raised an exception:\n", what);
+        else std::cerr << what << " callback raised an exception:" << std::endl;
     }
     PyErr_Print();   // a SystemExit outside a frame exits here (under -i it prints)
     if (!is_exit) McRFPy_API::signalCallbackException();

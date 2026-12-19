@@ -35,7 +35,8 @@ with open(header, encoding="utf-8") as f:
 check(len(icons) >= 20, f"{len(icons)} icons listed in Icons.h")
 names = [n for n, _ in icons]
 check(len(set(names)) == len(names), "no name twice")
-for required in ("close", "minimize", "restore", "copy", "paste", "run", "submit", "clear"):
+for required in ("close", "minimize", "restore", "copy", "paste", "run", "submit", "clear",
+                 "edit", "explorer", "refresh", "resize_grip"):
     check(required in names, f"the {required} icon is listed")
 
 # ---- in the font -----------------------------------------------------------------------------

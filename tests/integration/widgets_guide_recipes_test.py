@@ -323,6 +323,13 @@ def recipe_panel(ns):
     check(not notes.minimized and notes.h == 260, "panel: another restores it")
     automation.click((notes.x + 200, notes.y + 240), button="right")
     check(not notes.minimized, "panel: a right click on the body does not minimize")
+    grip = (notes.x + notes.w - 3, notes.y + notes.h - 3)
+    automation.mouseDown(grip)
+    automation.moveTo((grip[0] + 50, grip[1] + 40))
+    automation.mouseUp()
+    check((notes.w, notes.h) == (450, 300) and notes.content.w == 450,
+          f"panel: dragging the corner grip resizes it ({notes.w}, {notes.h})")
+    notes.size = (400, 260)
     automation.click((inv.x + inv.w - 6, inv.y + inv.title_height / 2))
     check(not inv.visible, "panel: the close button hides it (on_close returned None)")
     inv.visible = True

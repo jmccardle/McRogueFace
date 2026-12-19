@@ -148,6 +148,24 @@ def t_runtime_error_recovery(page):
                    f"runtime err -> {err!r}; recovery '3+3' -> {ok!r}")
 
 
+def t_repl_semantics(page):
+    # #730 (D2): the panel runs on the developer tools' executor: once, `_` set, SystemExit
+    # reported (the page's interpreter carries on), nothing added to __main__.
+    rp(page, "_wasm_n = 0")
+    rp(page, "(_wasm_n := _wasm_n + 1, 1 / 0)")
+    once = rp(page, "_wasm_n").strip()
+    rp(page, "6 * 7")
+    under = rp(page, "_").strip()
+    ex = rp(page, "import sys; sys.exit(2)")
+    alive = rp(page, "5 + 5").strip()
+    before = rp(page, "sorted(globals())").strip()
+    rp(page, "print('x'); 1 / 0")
+    after = rp(page, "sorted(globals())").strip()
+    return _expect(once == "1" and under == "42" and "SystemExit" in ex and alive == "10" and before == after,
+                   f"once {once!r}, _ {under!r}, exit {ex!r}, after {alive!r}, globals added "
+                   f"{sorted(set(eval(after)) - set(eval(before)))}")
+
+
 def t_state_persistence(page):
     rp(page, "_wasm_persist = 42")
     out = rp(page, "_wasm_persist").strip()
@@ -622,6 +640,68 @@ def _widgets(page):
     return _expect(out == want, f"presses, TextInput, TextArea, focus -> {out} (want {want})")
 
 
+DEV_CONSOLE_SCENE_SRC = r"""
+import mcrfpy
+_dc = mcrfpy.Scene("devconsole730")
+_dc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=(0, 0, 255, 255)))
+_dc_keys = []
+_dc.on_key = lambda k, s: _dc_keys.append(k.name)
+mcrfpy.current_scene = _dc
+mcrfpy.set_dev_console(True)
+"""
+
+
+def t_dev_console(page):
+    """#730: the native developer console on the web: Backquote opens it focused, a typed line
+    runs in __main__, the keys never reach on_key, and the canvas shows it while
+    window.screenshot() does not (the overlay is never in a screenshot)."""
+    return with_scene_viewport(page, lambda: _dev_console(page))
+
+
+def _dev_console(page):
+    import base64
+    import io
+    from PIL import Image
+    out = rp(page, DEV_CONSOLE_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the scene printed/raised: {out!r}")
+    old_css = page.evaluate("""() => {
+        const c = Module.canvas, old = c.style.cssText;
+        c.style.cssText = `position: fixed; left: 0; top: 0; z-index: 2147483647;
+            width: ${c.width}px; height: ${c.height}px; margin: 0; padding: 0; border: 0`;
+        return old;
+    }""")
+    try:
+        page.mouse.click(512, 700)          # the page (and SDL) take the keyboard
+        _wait_frames(page, 2)
+        page.keyboard.press("Backquote")
+        _wait_frames(page, 2)
+        page.keyboard.type("x730 = 6*7")
+        page.keyboard.press("Enter")
+        _wait_frames(page, 2)
+    finally:
+        page.evaluate("(css) => { Module.canvas.style.cssText = css; }", old_css)
+    value = rp(page, "print(x730)").strip()
+    keys = rp(page, "print(_dc_keys)").strip()
+    canvas = canvas_image(page)
+    shot = rp(page, "import base64\nprint(base64.b64encode(mcrfpy.window.screenshot()).decode())").strip()
+    try:
+        raw = base64.b64decode(shot.splitlines()[-1])   # window.screenshot(): raw RGBA, row-major
+        shot_img = Image.frombytes("RGBA", canvas.size, raw)
+    except Exception as e:
+        return _expect(False, f"window.screenshot() could not be read back ({e}): {shot[:300]!r}")
+    inside = [(x, y) for x in range(100, 900, 50) for y in range(60, 280, 40)]   # the console: top 40%
+    canvas_blue = sum(canvas.getpixel(p)[:3] == (0, 0, 255) for p in inside)
+    shot_blue = sum(shot_img.getpixel(p)[:3] == (0, 0, 255) for p in inside)
+    below_blue = canvas.getpixel((512, 600))[:3] == (0, 0, 255)
+    rp(page, "mcrfpy.set_dev_console(False); mcrfpy.set_dev_console(True)")   # closed again
+    ok = (value == "42" and keys == "[]" and canvas_blue < len(inside) // 4
+          and shot_blue == len(inside) and below_blue)
+    return _expect(ok, f"x730 -> {value!r}; on_key saw {keys}; console rect blue on the canvas "
+                       f"{canvas_blue}/{len(inside)}, in the screenshot {shot_blue}/{len(inside)}; "
+                       f"below it blue: {below_blue}")
+
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -629,6 +709,7 @@ TESTS = [
     ("ui_object", t_ui_object),
     ("syntax_error_recovery", t_syntax_error_recovery),
     ("runtime_error_recovery", t_runtime_error_recovery),
+    ("repl_semantics", t_repl_semantics),
     ("state_persistence", t_state_persistence),
     ("python_state_ok", t_python_state_ok),
     ("globals_count", t_globals_count),
@@ -641,6 +722,7 @@ TESTS = [
     ("terminal_layer", t_terminal_layer),
     ("viewport3d_pixels", t_viewport3d_pixels),
     ("widgets", t_widgets),
+    ("dev_console", t_dev_console),
 ]
 
 

@@ -357,4 +357,16 @@ std::string SceneTreeModel::sceneName(TreeKey key) const
     return e && e->kind == Kind::Scene ? e->scene : std::string();
 }
 
+std::shared_ptr<UIDrawable> SceneTreeModel::drawableAt(TreeKey key) const
+{
+    const Entry* e = entry(key);
+    return e && e->kind == Kind::Drawable ? e->drawable.lock() : nullptr;
+}
+
+std::shared_ptr<UIEntity> SceneTreeModel::entityAt(TreeKey key) const
+{
+    const Entry* e = entry(key);
+    return e && e->kind == Kind::Entity ? e->entity.lock() : nullptr;
+}
+
 }  // namespace mcrf

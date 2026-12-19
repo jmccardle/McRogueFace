@@ -14,11 +14,6 @@
 #include "Timer.h"
 #include "BenchmarkLogger.h"
 #include "platform/GLContext.h"
-// ImGui is only available for SFML builds (not headless, not SDL2)
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "imgui.h"
-#include "imgui-SFML.h"
-#endif
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -211,17 +206,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         if (!mcrf::gl::initGL()) {
             fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Initialize ImGui for the window (SFML builds only)
-        if (ImGui::SFML::Init(*window)) {
-            imguiInitialized = true;
-            // Register settings handler before .ini is loaded (happens on first frame)
-            ImGuiConsole::registerSettingsHandler();
-            // Load the engine font for crisp console text (will be overridden by .ini if present)
-            ImGuiConsole::reloadFont(16.0f);
-        }
-#endif
     }
 
     const sf::Vector2u size = renderSize();
@@ -307,7 +291,9 @@ void GameEngine::releasePythonReferences()
     auto doomed = std::move(scenes);
     scenes.clear();
     doomed.clear();
-    // #730: the engine overlay's content, after the scenes (its root stays, and holds nothing).
+    // #730: the developer tools' panels, then the engine overlay's content, after the scenes
+    // (the overlay's root stays, and holds nothing).
+    main_devtools.release();
     main_overlay.release();
 }
 
@@ -340,20 +326,9 @@ void GameEngine::cleanup()
         McRFPy_API::game = nullptr;
     }
     
-    // Close window FIRST - ImGui-SFML requires window to be closed before Shutdown()
-    // because Shutdown() destroys sf::Cursor objects that the window may reference.
-    // See: modules/imgui-sfml/README.md - "Call ImGui::SFML::Shutdown() after window.close()"
     if (window && window->isOpen()) {
         window->close();
     }
-
-    // Shutdown ImGui AFTER window is closed to avoid X11 BadCursor errors
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (imguiInitialized) {
-        ImGui::SFML::Shutdown();
-        imguiInitialized = false;
-    }
-#endif
 }
 
 Scene* GameEngine::currentScene() { return scenes[scene].get(); }
@@ -698,13 +673,6 @@ void GameEngine::doFrame()
         if (McRFPy_API::exitPending()) return;
         TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Update ImGui (SFML builds only)
-        if (imguiInitialized) {
-            ImGui::SFML::Update(*window, clock.getElapsedTime());
-        }
-#endif
     }
     if (!paused)
     {
@@ -754,18 +722,10 @@ void GameEngine::doFrame()
     }
 
     // #730: the engine overlay, in window pixels: after the scene, its transition and the
-    // profiler, before the ImGui console. Never in renderScene(), so no screenshot shows it;
+    // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
     // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
     if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // Render ImGui overlays (console and scene explorer) - SFML builds only
-    if (imguiInitialized && !headless) {
-        console.render();
-        sceneExplorer.render(*this);
-        ImGui::SFML::Render(*window);
-    }
-#endif
 
     // Record work time before display (which may block for vsync/framerate limit)
     metrics.workTime = clock.getElapsedTime().asSeconds() * 1000.0f;
@@ -1018,29 +978,38 @@ void GameEngine::noteFocus(bool gained)
     PyWindow::call_focus_callback(gained);
 }
 
-bool GameEngine::devConsoleOwnsKeyboard() const
+bool GameEngine::devToolsOwnKeyboard() const
 {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    return imguiInitialized && ImGuiConsole::isEnabled() && console.wantsKeyboardInput();
-#else
-    return false;
-#endif
+    return main_devtools.ownsFocus();
+}
+
+mcrf::DevTools& GameEngine::devTools(mcrf::WindowId window)
+{
+    if (window != main_overlay.id())
+        throw std::logic_error("GameEngine::devTools: no window " + std::to_string(window));
+    return main_devtools;
+}
+
+void GameEngine::setDevToolsEnabled(bool on)
+{
+    dev_tools_enabled = on;
+    if (!on) main_devtools.hideAll();
 }
 
 bool GameEngine::isKeyHeld(int code) const
 {
     if (code < 0 || code >= static_cast<int>(main_input.game_keys_held.size())) return false;
-    if (devConsoleOwnsKeyboard()) return false;  // its keys are the console's, not the game's
+    if (devToolsOwnKeyboard()) return false;  // its keys are the tool's, not the game's
     return main_input.game_keys_held[code];
 }
 
 void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game)
 {
-    // The console taking the keyboard ends every hold the game knew of: the releases now go
-    // to the console, so a key held across the opening would otherwise stay held forever.
-    const bool console_has_keyboard = devConsoleOwnsKeyboard();
-    if (console_has_keyboard && !in.console_had_keyboard) in.game_keys_held.reset();
-    in.console_had_keyboard = console_has_keyboard;
+    // A developer tool taking the keyboard ends every hold the game knew of: the releases now
+    // go to the tool, so a key held across the opening would otherwise stay held forever.
+    const bool tools_have_keyboard = devToolsOwnKeyboard();
+    if (tools_have_keyboard && !in.devtools_had_keyboard) in.game_keys_held.reset();
+    in.devtools_had_keyboard = tools_have_keyboard;
 
     if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
     const int code = static_cast<int>(event.key.code);
@@ -1106,6 +1075,32 @@ bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& 
 {
     const int code = static_cast<int>(ev.key);
     const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    if (devToolsOwnKeyboard()) {
+        // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
+        // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
+        // Half a key is never anyone's: such a key stays the game's (a repeat does not make it
+        // the overlay's), so its RELEASED goes to the game; only a key whose PRESSED the overlay
+        // took has its release swallowed.
+        using Owner = mcrf::WindowInput::KeyOwner;
+        const bool release = ev.state == mcrf::KeyState::Released;
+        if (tracked) {
+            if (release && !in.overlay_keys[code]) return false;
+            if (release) in.overlay_keys[code] = false;
+            else if (ev.state == mcrf::KeyState::Pressed) in.overlay_keys[code] = true;
+            in.game_keys_held[code] = false;
+        } else if (in.unknown_key_owner == Owner::Game) {
+            // (an Unknown key has no repeat detection: until its RELEASED it is the game's)
+            if (release) {
+                in.unknown_key_owner = Owner::None;
+                return false;
+            }
+        } else {
+            in.unknown_key_owner = release ? Owner::None : Owner::Overlay;
+        }
+        if (!release) in.overlay_took_keystroke = ev.keystroke;
+        main_overlay.routeFocusChain(in, ev);
+        return true;
+    }
     if (!tracked) {
         // An Unknown key: every event of it arrives as PRESSED or RELEASED (no repeat detection),
         // so all of them belong to the owner the first PRESSED found, until a RELEASED.
@@ -1177,7 +1172,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
         // The RELEASED of a key the engine overlay owns is the overlay's even when a dev tool
-        // (the ImGui console) also took it: the overlay is never left with half a key.
+        // (its hotkey) also took it: the overlay is never left with half a key.
         // processEvent hands it to routeOverlayKey, which keeps it from the game.
         if (event.type != sf::Event::KeyReleased) return;
         const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
@@ -1482,9 +1477,12 @@ void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
             // A holder that no longer exists: the releases of its buttons go to nobody.
             if (holder) deliverCaptured(*holder, ev, window_space);
             // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
-            // part of the holder's gesture: it does not move the focus.
+            // part of the holder's gesture: it does not move the scene's focus. One a scene
+            // holder takes is still a press outside the developer tools: it clears the
+            // overlay's focus (D3); under an overlay holder the overlay's focus only re-checks.
             if (press && !McRFPy_API::exitPending()) {
-                main_overlay.validFocus(in);
+                if (window_space) main_overlay.validFocus(in);
+                else main_overlay.setFocus(in, nullptr);
                 if (McRFPy_API::exitPending()) return;
                 if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->validFocus();
             }
@@ -1783,6 +1781,8 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
     if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
+        // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
+        if (event.type == sf::Event::KeyPressed) in.hotkey_text_pending = true;
         if (event.type == sf::Event::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
                 if (loadEngineFont()) {
@@ -1794,33 +1794,29 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
                 }
             }
             if (profilerOverlay) profilerOverlay->toggle();
-            in.hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke
     }
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (!imguiInitialized || !ImGuiConsole::isEnabled()) return false;
-
+    // #730: the developer tools' hotkeys, on every build (D1: inert while the tools are
+    // disabled, which is the headless default). A focused tool's other keys are not taken here:
+    // they reach it through the engine overlay (routeOverlayKey, D3).
+    if (!devToolsEnabled()) return false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        const bool pressed = event.type == sf::Event::KeyPressed && !in.key_event_repeat;  // #549
+        // A press toggles; an auto-repeat does not (#549). The text of either is the hotkey's
+        // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
+        const bool press = event.type == sf::Event::KeyPressed;
+        const bool toggle = press && !in.key_event_repeat;
         if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
-            if (pressed) { console.toggle(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
         if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
-            if (pressed) { sceneExplorer.toggle(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleExplorer();
             return true;
         }
     }
-
-    // While the console has focus it owns the keyboard
-    if (console.wantsKeyboardInput() &&
-        (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased ||
-         event.type == sf::Event::TextEntered)) {
-        return true;
-    }
-#endif
-    (void)event;
     return false;
 }
 
@@ -1829,13 +1825,6 @@ void GameEngine::sUserInput()
     sf::Event event;
     while (window && window->pollEvent(event))
     {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // ImGui sees every window event first (SFML builds only); its state is what
-        // filterDevInput() asks about.
-        if (imguiInitialized) {
-            ImGui::SFML::ProcessEvent(*window, event);
-        }
-#endif
         routeEvent(event, /*injected=*/false);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
     }

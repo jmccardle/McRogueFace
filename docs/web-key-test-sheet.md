@@ -43,7 +43,7 @@ Record PASS / FAIL and what you saw. "Expected" is what the desktop build does.
 | 6 | Non-US layout / dead key (`´` then `e`) / IME commit of a multi-character string | one `text` line per code point, in order; no `U+FFFD` | #495 |
 | 7 | Hold Ctrl, tap `a`; hold Alt, tap `a`; hold Shift, tap `a` | `c=True`, `a=True`, `s=True` on the `a` event only while held; all False after release | #497 |
 | 8 | Hold Ctrl, switch to another tab/window, release Ctrl there, come back, press `a` | `c=False` (focus loss clears modifiers) | #497 |
-| 9 | Press Grave (`` ` ``) and F4 | both reach `on_key` (web has no console or explorer) | #496 |
+| 9 | Press Grave (`` ` ``) and F4 | the console and the explorer open; neither key reaches `on_key`; after `mcrfpy.set_dev_console(False)` both do | #496, #730 |
 | 10 | Press F3 | *(Chromium result: the profiler overlay swallows F3 and F6 on web, press and release both.)* **Report which:** (a) a profiler overlay toggles and no `key F3` line appears, or (b) `key F3` appears and nothing toggles. Both press and release must go the same way. | #503 |
 | 11 | Run `mcrfpy.window.profiler_key = None`, press F3 | `key F3 PRESSED` / `RELEASED` appear | #503 |
 | 12 | Run `mcrfpy.window.profiler_key = mcrfpy.Key.F6`, press F6, then F3 | F6 behaves as in #10; F3 now reaches `on_key` | #503 |

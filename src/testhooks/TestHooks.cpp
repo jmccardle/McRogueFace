@@ -23,6 +23,12 @@
 #include "widgets/TreeNode.h"
 #include "widgets/UITextArea.h"
 #include "widgets/WidgetCommon.h"
+#include "devtools/PyExec.h"
+#include "devtools/DevTools.h"
+#include "devtools/ConsolePanel.h"
+#include "devtools/EditorPanel.h"
+#include "devtools/ExplorerPanel.h"
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -342,6 +348,262 @@ PyObject* treeRemove(PyObject*, PyObject*)
     Py_RETURN_NONE;
 }
 
+// ---- the developer tools' executor (mcrf::PyExec) -------------------------------------------
+
+// console_exec, src, mode ("single" | "eval_or_exec"), colour=False ->
+//     {"result": str, "out": str, "err": str, "chunks": [("out" | "err", text), ...]}
+PyObject* consoleExec(PyObject*, PyObject* args)
+{
+    const char* src;
+    const char* mode_name;
+    int colour = 0;
+    if (!PyArg_ParseTuple(args, "ss|p", &src, &mode_name, &colour)) return nullptr;
+    mcrf::PyExec::Mode mode;
+    if (std::string(mode_name) == "single") mode = mcrf::PyExec::Mode::Single;
+    else if (std::string(mode_name) == "eval_or_exec") mode = mcrf::PyExec::Mode::EvalOrExec;
+    else {
+        PyErr_SetString(PyExc_ValueError, "_mcrf_testhooks.console_exec: mode is 'single' or 'eval_or_exec'");
+        return nullptr;
+    }
+    auto channel = std::make_shared<mcrf::ConsoleChannel>();
+    const auto result = mcrf::PyExec::run(src, mode, "<console>", channel, colour != 0);
+    if (PyErr_Occurred()) {   // PyExec's promise: never an error left set
+        PyErr_SetString(PyExc_AssertionError, "_mcrf_testhooks.console_exec: PyExec left an error set");
+        return nullptr;
+    }
+    const char* names[] = {"done", "incomplete", "error", "exit", "refused"};
+    std::string out, err;
+    mcrf::PyRef chunks(PyList_New(0));
+    if (!chunks) return nullptr;
+    for (const auto& c : channel->take()) {
+        const bool is_out = c.stream == mcrf::ConsoleChannel::Stream::Out;
+        (is_out ? out : err) += c.text;
+        mcrf::PyRef t(Py_BuildValue("(ss#)", is_out ? "out" : "err", c.text.data(), (Py_ssize_t)c.text.size()));
+        if (!t || PyList_Append(chunks.get(), t.get()) < 0) return nullptr;
+    }
+    return Py_BuildValue("{s:s,s:s#,s:s#,s:O}", "result", names[static_cast<int>(result)], "out", out.data(),
+                         (Py_ssize_t)out.size(), "err", err.data(), (Py_ssize_t)err.size(), "chunks", chunks.get());
+}
+
+// ---- the developer tools (mcrf::DevTools) -------------------------------------------------------
+
+PyObject* strList(const std::vector<std::string>& v)
+{
+    mcrf::PyRef list(PyList_New(0));
+    if (!list) return nullptr;
+    for (const auto& s : v) {
+        mcrf::PyRef o(mcrf::widgets::pyStr(s));
+        if (!o || PyList_Append(list.get(), o.get()) < 0) return nullptr;
+    }
+    return list.release();
+}
+
+int panelWrapperCount(UIPanel* panel)
+{
+    if (!panel) return 0;
+    int n = liveWrapper(panel) + liveWrapper(panel->content().get());
+    if (auto parts = panel->inputChildren())
+        for (const auto& p : *parts) n += liveWrapper(p.get());
+    if (auto c = panel->content())
+        for (const auto& k : *c->children) n += liveWrapper(k.get());
+    return n;
+}
+
+// console_state -> {"enabled", "owns_focus", "font_size", "ticking", "wrappers",
+//                   "console": None | {"visible", "focused", "focus", "log", "last_run", "input",
+//                                      "block", "prompt", "history", "colour", "title", "pos", "size"}}
+PyObject* consoleState(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no engine");
+        return nullptr;
+    }
+    auto& tools = McRFPy_API::game->devTools();
+    auto& overlay = tools.overlay();
+    mcrf::PyRef console(Py_NewRef(Py_None));
+    if (auto* c = tools.console()) {
+        auto f = overlay.focus();
+        const char* focus = !f ? "none" : f == c->input() ? "input" : f == c->log() ? "log"
+                          : mcrf::widgets::isWithin(*f, *c) ? "panel" : "other";
+        mcrf::PyRef block(strList(c->block()));
+        mcrf::PyRef history(block ? strList(c->input()->history) : nullptr);
+        if (!history) return nullptr;
+        const std::string log = c->log()->logText(), input = c->input()->text(), last = c->lastRunBytes();
+        const sf::Vector2f es = c->expandedSize();
+        console = mcrf::PyRef(Py_BuildValue(
+            "{s:O,s:O,s:s,s:s#,s:s#,s:s#,s:O,s:s,s:O,s:O,s:s,s:(ff),s:(ff),s:(ff)}", "visible",
+            tools.consoleVisible() ? Py_True : Py_False, "focused", tools.focusWithin(c) ? Py_True : Py_False,
+            "focus", focus, "log", log.data(), (Py_ssize_t)log.size(), "last_run", last.data(),
+            (Py_ssize_t)last.size(), "input", input.data(), (Py_ssize_t)input.size(), "block", block.get(), "prompt",
+            c->prompt().c_str(), "history", history.get(), "colour", c->colour() ? Py_True : Py_False, "title",
+            c->title.c_str(), "pos", c->position.x, c->position.y, "size", es.x, es.y, "input_pos",
+            c->input()->position.x, c->input()->position.y));
+        if (!console) return nullptr;
+    }
+    // Every title-bar button of a tool, as "<tool>:<icon>": its rect in window pixels.
+    mcrf::PyRef buttons(PyDict_New());
+    if (!buttons) return nullptr;
+    const std::pair<const char*, UIPanel*> panels[] = {
+        {"console", tools.console()}, {"editor", tools.editor()}, {"explorer", tools.explorer()}};
+    for (const auto& [tool, panel] : panels) {
+        if (!panel) continue;
+        if (auto parts = panel->inputChildren())
+            for (const auto& part : *parts) {
+                if (!part || part->derived_type() != PyObjectsEnum::UIBUTTON || !part->visible) continue;
+                auto* b = static_cast<UIButton*>(part.get());
+                const sf::FloatRect r = b->layoutBounds();
+                mcrf::PyRef rect(Py_BuildValue("(ffff)", panel->position.x + r.left, panel->position.y + r.top,
+                                               r.width, r.height));
+                const std::string key = std::string(tool) + ":" + b->icon;
+                if (!rect || PyDict_SetItemString(buttons.get(), key.c_str(), rect.get()) < 0) return nullptr;
+            }
+    }
+    if (auto* c = tools.console(); c && console.get() != Py_None) {
+        if (PyDict_SetItemString(console.get(), "log_scroll", mcrf::PyRef(PyLong_FromLongLong(c->log()->scrollOffset())).get()) < 0)
+            return nullptr;
+        const sf::FloatRect lr = c->log()->layoutBounds();
+        auto content = c->content();
+        mcrf::PyRef rect(Py_BuildValue("(ffff)", c->position.x + content->position.x + lr.left,
+                                       c->position.y + content->position.y + lr.top, lr.width, lr.height));
+        if (!rect || PyDict_SetItemString(console.get(), "log_rect", rect.get()) < 0) return nullptr;
+    }
+    mcrf::PyRef editor(Py_NewRef(Py_None));
+    if (auto* e = tools.editor()) {
+        const std::string text = e->editor()->text();
+        const sf::Vector2f es = e->expandedSize();
+        editor = mcrf::PyRef(Py_BuildValue("{s:O,s:O,s:O,s:s#,s:s,s:s,s:(ff),s:(ff)}", "visible",
+                                           tools.editorVisible() ? Py_True : Py_False, "open",
+                                           tools.editorOpen() ? Py_True : Py_False, "focused",
+                                           tools.focusWithin(e) ? Py_True : Py_False, "text", text.data(),
+                                           (Py_ssize_t)text.size(), "syntax", e->editor()->syntax().c_str(), "title",
+                                           e->title.c_str(), "pos", e->position.x, e->position.y, "size", es.x, es.y));
+        if (!editor) return nullptr;
+    }
+    mcrf::PyRef explorer(Py_NewRef(Py_None));
+    if (auto* x = tools.explorer()) {
+        auto& tree = *x->tree();
+        const int view_rows = tree.visibleRowCount();   // before anything below re-reads the model
+        auto& model = *x->model();
+        mcrf::PyRef rows(PyList_New(0));
+        if (!rows) return nullptr;
+        // The rows as the view shows them: the model walked through the view's expansion.
+        std::function<bool(mcrf::TreeKey, int)> walk = [&](mcrf::TreeKey key, int depth) {
+            std::vector<mcrf::TreeKey> kids;
+            model.children(key, kids);
+            for (mcrf::TreeKey k : kids) {
+                const mcrf::TreeRow r = model.row(k);
+                mcrf::PyRef row(Py_BuildValue("(issOO)", depth, r.label.c_str(), r.detail.c_str(),
+                                              r.checked ? (*r.checked ? Py_True : Py_False) : Py_None,
+                                              tree.isSelected(k) ? Py_True : Py_False));
+                if (!row || PyList_Append(rows.get(), row.get()) < 0) return false;
+                if (tree.isExpanded(k) && !walk(k, depth + 1)) return false;
+            }
+            return true;
+        };
+        if (!walk(0, 0)) return nullptr;
+        const std::string detail = x->detail()->text();
+        const sf::FloatRect tr = tree.layoutBounds();
+        {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
+            sf::RenderTexture rt;
+            if (!rt.create(static_cast<unsigned>(tr.left + tr.width) + 1, static_cast<unsigned>(tr.top + tr.height) + 1)) {
+                PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_state: no render target");
+                return nullptr;
+            }
+            tree.render({0.f, 0.f}, rt);
+        }
+        TerminalLayer* term = tree.surface().term();
+        const std::string screen = term ? term->screenText() : std::string();
+        auto content = x->content();
+        const sf::Vector2f es = x->expandedSize();
+        explorer = mcrf::PyRef(Py_BuildValue(
+            "{s:s#,s:i,s:(ii),s:O,s:O,s:s,s:s#,s:O,s:O,s:(ffff),s:(ff),s:(ff),s:i}", "screen", screen.data(),
+            (Py_ssize_t)screen.size(), "view_rows", view_rows, "cell", tree.cellSize().x, tree.cellSize().y, "visible",
+            tools.explorerVisible() ? Py_True : Py_False, "focused", tools.focusWithin(x) ? Py_True : Py_False,
+            "title", x->title.c_str(), "detail", detail.data(), (Py_ssize_t)detail.size(), "auto",
+            x->autoRefresh() ? Py_True : Py_False, "rows", rows.get(), "tree_rect",
+            x->position.x + content->position.x + tr.left, x->position.y + content->position.y + tr.top, tr.width,
+            tr.height, "pos", x->position.x, x->position.y, "size", es.x, es.y, "row_height", tree.cellSize().y));
+        if (!explorer) return nullptr;
+    }
+    int wrappers = panelWrapperCount(tools.console()) + panelWrapperCount(tools.editor()) +
+                   panelWrapperCount(tools.explorer());
+    if (auto* x = tools.explorer())
+        for (const auto& w : x->widgets()) wrappers += liveWrapper(w.get());
+    if (auto* c = tools.console())
+        for (const auto& w : c->widgets()) wrappers += liveWrapper(w.get());
+    if (auto* e = tools.editor())
+        for (const auto& w : e->widgets()) wrappers += liveWrapper(w.get());
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "explorer", explorer.get(), "editor", editor.get(), "buttons", buttons.get(), "enabled",
+                         McRFPy_API::game->devToolsEnabled() ? Py_True : Py_False, "owns_focus",
+                         tools.ownsFocus() ? Py_True : Py_False, "font_size", tools.effectiveFontSize(), "ticking",
+                         tools.ticking() ? Py_True : Py_False, "wrappers", wrappers, "console", console.get());
+}
+
+// window_image, path -> None: what the window shows, saved as an image: the frame
+// automation.screenshot() captures (captureFrame), then the engine overlay drawn on top, as
+// doFrame draws it. The screenshot never has the overlay; this does.
+PyObject* windowImage(PyObject*, PyObject* arg)
+{
+    const char* path = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
+    if (!path || !McRFPy_API::game) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.window_image: a path (str), with an engine");
+        return nullptr;
+    }
+    sf::Image frame;
+    if (!McRFPy_API::game->captureFrame(frame)) return nullptr;
+    sf::Texture tex;
+    sf::RenderTexture rt;
+    if (!tex.loadFromImage(frame) || !rt.create(frame.getSize().x, frame.getSize().y)) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
+        return nullptr;
+    }
+    rt.clear(sf::Color::Transparent);
+    rt.draw(sf::Sprite(tex));
+    McRFPy_API::game->overlay().draw(rt);
+    rt.display();
+    if (!rt.getTexture().copyToImage().saveToFile(path)) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s", path);
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// console_font_size, px -> int: DevTools::setFontSize(px) (what ⊖/⊕ call), the size in effect
+// returned. Lets a test reach the ends of the range without building every size's atlas.
+PyObject* consoleFontSize(PyObject*, PyObject* arg)
+{
+    const long px = PyLong_AsLong(arg);
+    if (px == -1 && PyErr_Occurred()) return nullptr;
+    if (!McRFPy_API::game || px < 0) {
+        PyErr_SetString(PyExc_ValueError, "_mcrf_testhooks.console_font_size: a size >= 0, with an engine");
+        return nullptr;
+    }
+    auto& tools = McRFPy_API::game->devTools();
+    tools.setFontSize(static_cast<unsigned>(px));
+    return PyLong_FromUnsignedLong(tools.effectiveFontSize());
+}
+
+// console_fault, widget ("input" | "log") -> None: a terminal fault of that console widget, as
+// libghostty-vt would report one (decision N3: reported, never fatal).
+PyObject* consoleFault(PyObject*, PyObject* arg)
+{
+    const char* which = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
+    auto* c = McRFPy_API::game ? McRFPy_API::game->devTools().console() : nullptr;
+    if (!which || !c) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_fault: open the console first; 'input' or 'log'");
+        return nullptr;
+    }
+    const auto& w = std::string(which) == "log" ? c->log() : c->input();
+    TerminalLayer* term = w->surface().term();
+    if (!term) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_fault: no terminal");
+        return nullptr;
+    }
+    term->reportError(std::runtime_error("forced fault"));
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -369,6 +631,16 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, tree_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay tree's row count, selected label, live wrapper count, its cells' text (screen) and its terminal's title."))},
     {"tree_remove", treeRemove, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay tree away."))},
+    {"console_exec", consoleExec, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, console_exec, MCRF_SIG("(src: str, mode: str, colour: bool = False)", "dict"), MCRF_DESC("Run src through the developer tools' executor (mcrf::PyExec) as '<console>'; its result and output."))},
+    {"console_state", consoleState, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, console_state, MCRF_SIG("()", "dict"), MCRF_DESC("The developer tools' state: enabled, focus, font size, live wrappers of their parts, and the console's log, input, block, prompt and history."))},
+    {"window_image", windowImage, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, window_image, MCRF_SIG("(path: str)", "None"), MCRF_DESC("Save what the window shows: the captured frame with the engine overlay drawn on top."))},
+    {"console_font_size", consoleFontSize, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, console_font_size, MCRF_SIG("(px: int)", "int"), MCRF_DESC("Set the developer tools' font size as the size buttons do (clamped 8..32); returns the size in effect."))},
+    {"console_fault", consoleFault, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,

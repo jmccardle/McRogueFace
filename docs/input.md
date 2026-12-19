@@ -425,6 +425,14 @@ widget an entry focuses, ever sees them.
 A `TerminalLayer` is keyboard-driven through either the scene or a focused Grid: see
 [terminal.md](terminal.md), section 6.
 
+**The developer tools come first.** The console, its code editor and the scene explorer
+([devtools.md](devtools.md)) sit above every scene. While one of them has the keyboard focus it
+takes every key and every text event, F-keys, arrows and releases included: neither
+`scene.on_key` nor a focused drawable sees them, and `mcrfpy.keyboard` holds nothing. Esc, or a
+press anywhere outside the tools (which still reaches the scene, consumed or not), gives the
+keyboard back. Their hotkeys, `Window.console_key` and `Window.explorer_key`, never reach the game
+while the tools are enabled; `mcrfpy.set_dev_console(False)` disables them and frees the keys.
+
 ---
 
 ## 8. Rotation and origin

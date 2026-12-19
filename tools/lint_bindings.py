@@ -154,6 +154,8 @@ TYPE_CLASS = {
     "PyUniformCollectionType": "value", "PyVoxelRegionType": "value",
     "PyBSPNodeType": "value", "PyBSPAdjacencyType": "value",
     "PyBSPAdjacentTilesType": "value", "PyBSPIterType": "value",
+    "PyConsoleStreamType": "value",  # #730: the dev console's sys.stdout/stderr, per run
+    "PyConsoleStdinType": "value",   # #730: the dev console's sys.stdin, per run (reads raise)
     "PyUICollectionIterType": "value", "PyUIEntityCollectionIterType": "value",
     "PyEntityCollection3DIterType": "value", "PyAStarPathIterType": "value",
 }

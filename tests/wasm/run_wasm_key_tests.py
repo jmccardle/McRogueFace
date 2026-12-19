@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-browser key-input tests for the web build (#495, #496, #497, #503).
+"""Real-browser key-input tests for the web build (#495, #496, #497, #503, #730).
 
 Automates docs/web-key-test-sheet.md: Playwright presses real keys in headless
 Chromium, SDL2's emscripten backend turns them into events, and a scene's
@@ -109,12 +109,20 @@ def t_focus_loss_clears_modifiers(page):
     return state == "False", f"keyboard.ctrl after blur with Ctrl down -> {state}"
 
 
-def t_grave_and_f4_reach_on_key(page):
+def t_grave_and_f4_are_the_tools(page):
+    # #730: the developer tools are native and on by default on the web: Grave opens the
+    # console (focused), F4 the explorer; neither key, nor anything typed while a tool has the
+    # focus, reaches on_key/on_text. With set_dev_console(False) both keys are the game's.
     page.keyboard.press("Backquote")
     page.keyboard.press("F4")
-    ev = log(page)
-    names = [k for k, _ in keys(ev)]
-    return ("GRAVE" in names and "F4" in names), f"{names}"
+    page.keyboard.press("a")
+    tools = log(page)
+    rp(page, "mcrfpy.set_dev_console(False)")
+    page.keyboard.press("Backquote")
+    page.keyboard.press("F4")
+    off = [k for k, _ in keys(log(page))]
+    rp(page, "mcrfpy.set_dev_console(True)")
+    return (tools == [] and "GRAVE" in off and "F4" in off), f"tools on: {tools}; off: {off}"
 
 
 def t_f3_press_release_consistent(page):
@@ -177,7 +185,7 @@ TESTS = [
     ("control_keys_make_no_text", t_control_keys_make_no_text),
     ("modifiers_follow_event", t_modifiers_follow_event),
     ("focus_loss_clears_modifiers", t_focus_loss_clears_modifiers),
-    ("grave_and_f4_reach_on_key", t_grave_and_f4_reach_on_key),
+    ("grave_and_f4_are_the_tools", t_grave_and_f4_are_the_tools),
     ("f3_press_release_consistent", t_f3_press_release_consistent),
     ("profiler_key_none_releases_f3", t_profiler_key_none_releases_f3),
     ("profiler_key_rebind", t_profiler_key_rebind),

@@ -499,7 +499,7 @@ When developing features that must work in WebGL:
 | Input (Key/MouseButton/mods) | ✅ Full | ✅ Full | ✅ `tests/unit/input_parity_test.py` (#389) |
 | Web boot / Python / UI / errors | n/a | ✅ Works | ✅ `tests/wasm/run_wasm_tests.py` (#239) |
 | Dynamic assets | ✅ Filesystem | ⚠️ Preloaded | unverified (build-time invariant) |
-| ImGui console | ✅ Full | ❌ Disabled | n/a (absent by design) |
+| Developer tools (console, editor, explorer) | ✅ Native | ✅ Native | ✅ `devtools_*_test.py`, `run_wasm_tests.py::dev_console` (#730) |
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
 | Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
@@ -627,7 +627,8 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   Esc handling only works when it runs on its own). The launcher's handler is the entry scene's
   `on_key`, which runs before the scene's focused drawable (#730), and it returns `True` for Esc
   and F1, so an entry's focused widget never sees them either; any other key returns the entry's
-  own `on_key` result. `EngineState` restores the writable
+  own `on_key` result. (A focused developer tool is above every scene: it takes Esc, F1 and
+  every other key before the launcher, `devtools_launcher_test.py`.) `EngineState` restores the writable
   attributes of `mcrfpy.window`, `mcrfpy` and `mcrfpy.mouse` (and the random seed); every
   one is either tracked or in `EngineState.UNTRACKED` with its reason, which the launcher
   test enforces, so a new engine setting forces a decision. Threads an entry started cannot be
@@ -990,9 +991,16 @@ callback exception, not only `SystemExit`. `print_callback_error(what)` /
   the header every time; nothing raised, no latch.
 Call sites only call `print_callback_error()`/`print_callback_exception()`: never follow them
 with `PyErr_Clear()` or `signalPythonException()` (a latch set for an exception the script
-caught would fail the run anyway). The ImGui console is a REPL, not a callback:
-`print_console_exception()` defers only `SystemExit`. Gate:
-`tests/regression/issue_569_callback_exception_exit_test.py`.
+caught would fail the run anyway). The developer console is a REPL, not a callback
+(`mcrf::PyExec`, `src/devtools/PyExec.h`: compile once, run once; tracebacks formatted into
+the console): `print_console_exception()` defers only `SystemExit`, and the console never ends
+the run (#730): while PyExec runs on the calling thread (`PyExec::runningOnThisThread()`),
+`deferCallbackError` keeps a non-exit callback exception for the console whatever
+`exit_on_exception` says (a re-raising dispatcher hands it to the line; the rest are reported
+when the run returns, `takeConsoleCallbackError()`), and `signalCallbackException` latches
+nothing. Callbacks that fire later from the frame loop follow the policy above. Gates:
+`tests/regression/issue_569_callback_exception_exit_test.py`,
+`tests/regression/issue_730_console_callback_exception_test.py`.
 
 **A script that raises at top level fails the run (#581)**, through the same policy
 (`signalCallbackException`: not under `-i`, not with `--continue-after-exceptions`): an
@@ -1026,9 +1034,9 @@ stepping but stays alive while a non-daemon thread waits in `lock()` still hangs
 **Engine overlay (#730).** `mcrf::EngineOverlay` (`src/EngineOverlay.h`) is an engine-owned
 root, one per window, owned by `GameEngine` beside the window's `WindowInput`
 (`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
-content (the native console will be the first). Content joins and leaves only through
+content (the developer tools are its first occupant). Content joins and leaves only through
 `add()`/`remove()`. **Draw slot:** `doFrame()` only, in window pixels (a pixel view, not
-`gameView`), after `endRender()` and the profiler, before ImGui, and not at all while empty;
+`gameView`), after `endRender()` and the profiler, and not at all while empty;
 never `renderScene()`, so no screenshot and no `get_metrics()` count shows it. **Routing:**
 pointer input runs over the window's ordered roots `[overlay, current scene]`
 (`GameEngine::routeButton`/`routeScroll`/`routeHover`, `inputStack()`): the capture's holder
@@ -1044,16 +1052,32 @@ any other press clears it; while focused, keys and text go to its chain first an
 truthy return consumes. A key keeps the owner its PRESSED found until the RELEASED: one the
 overlay consumed is its own (`WindowInput::overlay_keys`; Unknown keys, which cannot be told
 apart, share `unknown_key_owner`), never held for the game, and gets its RELEASED even if
-the ImGui console swallowed it. A keystroke's text goes only where its key could still have
+a dev-tool hotkey also took it. A keystroke's text goes only where its key could still have
 gone: a key the overlay consumed types into the overlay only; a key `scene.on_key` consumed
 types into `scene.on_text` only (not the overlay, not the focus chain). **Rules for overlay content:**
 never create a `Timer` or an `Animation` for it (the cookbook launcher sweeps both; tick from
 `doFrame` as `TerminalLayer::tickAll` does); never give an overlay drawable a Python wrapper
 (`to_python`, a converter; `mcrfpy.mouse.capture` is None for an overlay holder); release
 anything Python it ever holds in `EngineOverlay::release()` (called by
-`releasePythonReferences()`, #468). There is no Python access to it: the test that it is absent
-from children/find/screenshots/hit-testing and survives the launcher lands with the console
-(`feat/native-console`), its first occupant.
+`releasePythonReferences()`, #468). There is no Python access to it: `tests/integration/devtools_overlay_absence_test.py`
+holds it absent from children/find/screenshots/hit-testing and `devtools_launcher_test.py` has
+it survive the launcher.
+
+**Developer tools (#730).** `mcrf::DevTools` (`src/devtools/DevTools.h`, `GameEngine::main_devtools`,
+`devTools(id)`) owns the console (`ConsolePanel`), the code editor (`EditorPanel`) and the scene
+explorer (`ExplorerPanel`, over `SceneTreeModel`): `UIPanel` subclasses built from the engine
+widgets, on the engine overlay, built lazily on first open, hidden by removal from the overlay.
+User guide: `docs/devtools.md`. Enabled is tri-state (`GameEngine::devToolsEnabled()`): never
+set, on with a window (desktop and web), off under `--headless`; `set_dev_console()` sets it.
+Hotkeys go through `filterDevInput` (D4: hidden -> open and focused, open unfocused -> focused,
+focused -> hidden). While a tool holds the overlay's focus (`devToolsOwnKeyboard()`, #613's
+"owns the keyboard"), `routeOverlayKey` hands it EVERY key event, game-pressed keys' repeats and
+releases included, and each panel consumes every key and text event it is given (D3); Esc or a
+press outside the tools releases it. Python typed at the console or run from the editor goes
+through `mcrf::PyExec` in `__main__`; output comes back through a `ConsoleChannel` (other
+threads' writes are drained on the `WidgetClock`). The explorer's activation of a drawable row
+binds it as `_x` in `__main__` (the one place a tool makes a wrapper, on request). Test hooks:
+`console_state()`, `console_fault()`, `window_image()`.
 
 `tools/lint_bindings.py` (tree-sitter, `make lint-bindings`) enforces all of this:
 identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
@@ -1153,7 +1177,7 @@ timer = mcrfpy.Timer("test", run_test, 100)
   are called: inside a Timer callback or outside, headless or windowed. A shot inside a callback
   includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
   shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
-  and the ImGui console are not part of it. A shot from a warnings hook during a draw raises.
+  and the developer tools (the engine overlay) are not part of it. A shot from a warnings hook during a draw raises.
   A `Viewport3D`'s 3D content is part of the shot, headless and windowed (#585, #606). A shot
   is a pure render: Entity3D walks and skeletal animation advance on the simulation clock with
   timers and animations (`Viewport3D::updateAll`, every frame and every `step()`, drawn or

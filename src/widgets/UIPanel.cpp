@@ -144,6 +144,7 @@ void UIPanel::rebuildParts()
         if (closable_) parts_->push_back(close_btn);
         else parked_.push_back(close_btn);
     }
+    if (grip_ && resizable_) parts_->push_back(grip_);   // last: above the content
 }
 
 void UIPanel::layout()
@@ -173,6 +174,11 @@ void UIPanel::layout()
     if (auto content = content_.lock()) {
         content->assignPosition({0.f, title_h_});
         content->resize(expanded_.x, std::max(0.f, expanded_.y - title_h_));
+    }
+    if (grip_) {
+        grip_->side = std::max(8.f, std::round(title_h_ * 0.6f));
+        grip_->assignPosition({expanded_.x - grip_->side, expanded_.y - grip_->side});
+        grip_->visible = resizable_ && !minimized_;
     }
     markDirty();
     if (auto* game = McRFPy_API::game) {
@@ -272,6 +278,52 @@ void UIPanel::setMinimizable(bool on)
     minimizable_ = on;
     rebuildParts();
     layout();
+}
+
+void UIPanel::setResizable(bool on)
+{
+    if (on == resizable_) return;
+    auto self = self_.lock();
+    if (!self) throw std::logic_error("Panel: not built");
+    if (on && !grip_) {
+        auto grip = std::make_shared<mcrf::PanelGrip>(self);
+        if (!UIDrawable::canAdopt(self, grip.get())) {   // a fresh part (#442)
+            PyErr_Clear();
+            throw std::logic_error("Panel: the grip cannot be its own ancestor");
+        }
+        grip->setParent(self);
+        grip_ = grip;
+    }
+    resizable_ = on;
+    rebuildParts();
+    layout();
+}
+
+sf::Vector2f UIPanel::minimumSize()
+{
+    const float th = titleHeight();
+    float buttons_w = 0.f;   // the title-bar buttons stay on the bar
+    const auto content = content_.lock();
+    for (const auto& part : *parts_)
+        if (part && part != content && part != grip_ && part->visible) buttons_w += part->layoutBounds().width;
+    return {std::max(3.f * th, buttons_w + th), 2.f * th};   // the title bar and one row
+}
+
+void UIPanel::userResize(sf::Vector2f size)
+{
+    const sf::Vector2f lo = minimumSize();
+    if (auto* game = McRFPy_API::game) {
+        auto& overlay = game->overlay();
+        if (getParent() == overlay.root()) {   // not past the window's edge
+            const sf::FloatRect r = overlay.root()->localBounds();
+            size.x = std::min(size.x, r.width - position.x);
+            size.y = std::min(size.y, r.height - position.y);
+        }
+    }
+    size.x = std::round(std::max(size.x, lo.x));
+    size.y = std::round(std::max(size.y, lo.y));
+    if (size == expanded_) return;
+    resize(size.x, size.y);   // virtual: a subclass lays out its content
 }
 
 void UIPanel::setMinimized(bool on, bool notify)
@@ -545,6 +597,58 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
     }
 }
 
+// ---- the resize grip ----------------------------------------------------------------------------
+
+namespace mcrf {
+
+unsigned PanelGrip::inputInterest() const
+{
+    return inputBit(InputKind::MouseButton) | inputBit(InputKind::MouseMove);
+}
+
+InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
+{
+    auto panel = panel_.lock();
+    if (!panel) return InputResult::Pass;
+    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+        if (ev.state == mcrf::KeyState::Pressed) {
+            if (!ev.located || panel->minimized()) return InputResult::Pass;
+            resizing_ = true;
+            grab_ = panel->expandedSize() - (position + ev.local);
+            return InputResult::Consumed;   // captured: the drag follows the pointer anywhere
+        }
+        if (resizing_) {
+            resizing_ = false;
+            return InputResult::Consumed;
+        }
+        return InputResult::Pass;
+    }
+    if (ev.kind == InputKind::MouseMove && resizing_ && ev.located) {
+        panel->userResize(position + ev.local + grab_);   // panel-local: the top-left stays put
+        return InputResult::Consumed;
+    }
+    return InputResult::Pass;
+}
+
+void PanelGrip::render(sf::Vector2f offset, sf::RenderTarget& target)
+{
+    auto panel = panel_.lock();
+    if (!visible || !panel) return;
+    const Theme& t = panel->theme();
+    auto font = W::effectiveFont(panel->font_choice, t);
+    if (!font) return;
+    glyph_.setFont(font->font);
+    glyph_.setCharacterSize(static_cast<unsigned>(std::max(8.f, side)));
+    glyph_.setString(mcrf::from_utf8(W::encode(std::u32string(1, icons::resize_grip))));   // #477
+    glyph_.setFillColor(W::faded(resizing_ ? t.title_text_focused : t.text_muted, panel->opacity));
+    const sf::FloatRect b = glyph_.getLocalBounds();
+    const sf::Vector2f at = offset + position;
+    glyph_.setPosition(std::round(at.x + side - b.left - b.width), std::round(at.y + side - b.top - b.height));
+    target.draw(glyph_);
+}
+
+}  // namespace mcrf
+
 int UIPanel::traverseOwned(visitproc visit, void* arg)
 {
     MCRF_VISIT(UIDrawable::traverseOwned(visit, arg));
@@ -616,6 +720,7 @@ PANEL_BOOL(closable, closable(), p->setClosable(on))
 PANEL_BOOL(minimizable, minimizable(), p->setMinimizable(on))
 PANEL_BOOL(minimized, minimized(), p->setMinimized(on))
 PANEL_BOOL(raise_on_press, raise_on_press, p->raise_on_press = on)
+PANEL_BOOL(resizable, resizable(), p->setResizable(on))
 #undef PANEL_BOOL
 
 PyObject* get_expanded_size(PyObject* self, void*)
@@ -846,6 +951,10 @@ PyGetSetDef UIPanel::getsetters[] = {
                             "It clips its children and follows the panel's size. None once it was moved elsewhere."),
      nullptr},
     {"closable", get_closable, set_closable, MCRF_PROPERTY(closable, "Show the close button (bool)."), nullptr},
+    {"resizable", get_resizable, set_resizable,
+     MCRF_PROPERTY(resizable, "Show a corner grip that resizes the panel by a left drag (bool). The top-left corner "
+                              "stays; the size stops at the title bar plus one row. Hidden while minimized."),
+     nullptr},
     {"minimizable", get_minimizable, set_minimizable,
      MCRF_PROPERTY(minimizable, "Show the minimize/restore button (bool)."), nullptr},
     {"minimized", get_minimized, set_minimized,
@@ -916,7 +1025,7 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     PyObject *pos_obj = nullptr, *size_obj = nullptr, *title_obj = nullptr, *closable_obj = nullptr,
              *minimizable_obj = nullptr, *minimized_obj = nullptr, *target_obj = nullptr, *buttons_obj = nullptr,
              *close_obj = nullptr, *minimize_obj = nullptr, *raise_obj = nullptr, *theme_obj = nullptr,
-             *font_obj = nullptr, *font_size_obj = nullptr;
+             *font_obj = nullptr, *font_size_obj = nullptr, *resizable_obj = nullptr;
     PyObject* click = nullptr;
     int visible = 1;
     double opacity = 1.0;
@@ -927,13 +1036,13 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     PyObject* parent = nullptr;
     static const char* kwlist[] = {
         "pos", "size", "title", "closable", "minimizable", "minimized", "focus_target", "buttons", "on_close",
-        "on_minimize", "raise_on_press", "theme", "font", "font_size", "on_click", "visible", "opacity", "z_index",
-        "name", "align", "margin", "horiz_margin", "vert_margin", "parent", nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddO", const_cast<char**>(kwlist), &pos_obj,
+        "on_minimize", "raise_on_press", "theme", "font", "font_size", "on_click", "visible", "opacity",
+        "z_index", "name", "align", "margin", "horiz_margin", "vert_margin", "parent", "resizable", nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddOO", const_cast<char**>(kwlist), &pos_obj,
                                      &size_obj, &title_obj, &closable_obj, &minimizable_obj, &minimized_obj,
                                      &target_obj, &buttons_obj, &close_obj, &minimize_obj, &raise_obj, &theme_obj,
                                      &font_obj, &font_size_obj, &click, &visible, &opacity, &z_index, &name, &align,
-                                     &margin, &horiz_margin, &vert_margin, &parent))
+                                     &margin, &horiz_margin, &vert_margin, &parent, &resizable_obj))
         return -1;
     if (!mcrf::require_finite(opacity, "opacity") || !mcrf::require_finite(margin, "margin") ||
         !mcrf::require_finite(horiz_margin, "horiz_margin") || !mcrf::require_finite(vert_margin, "vert_margin"))
@@ -955,7 +1064,8 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     }
     std::string title;
     if (title_obj && !W::pyLabel(title_obj, title, "title")) return -1;
-    bool closable = true, minimizable = true, minimized = false, raise = true;
+    bool closable = true, minimizable = true, minimized = false, raise = true, resizable = false;
+    if (resizable_obj && !W::pyBool(resizable_obj, resizable, "resizable")) return -1;
     if (closable_obj && !W::pyBool(closable_obj, closable, "closable")) return -1;
     if (minimizable_obj && !W::pyBool(minimizable_obj, minimizable, "minimizable")) return -1;
     if (minimized_obj && !W::pyBool(minimized_obj, minimized, "minimized")) return -1;
@@ -987,6 +1097,7 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     d->raise_on_press = raise;
     d->setClosable(closable);
     d->setMinimizable(minimizable);
+    d->setResizable(resizable);
     d->resize(size.x, size.y);
     d->setFocusTarget(target);
     if (buttons_obj) {
