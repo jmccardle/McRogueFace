@@ -14,6 +14,7 @@
 // never reused, kept with a weak reference, so a key whose object is gone stops being valid.
 // generation() moves only on refresh(): the caller decides when the tree is re-read (the
 // explorer refreshes on demand or on a scene change), so a frame never walks the scene graph.
+#include "widgets/TreeInspector.h"
 #include "widgets/TreeModel.h"
 #include <memory>
 #include <string>
@@ -24,7 +25,7 @@ class UIEntity;
 
 namespace mcrf {
 
-class SceneTreeModel : public TreeModel {
+class SceneTreeModel : public TreeModel, public TreeInspector {
 public:
     // Re-read the tree at the next use (views rebuild), forgetting objects that are gone.
     void refresh();
@@ -35,7 +36,8 @@ public:
     TreeRow row(TreeKey key) override;
     TreeKey parent(TreeKey key) const override;
     bool valid(TreeKey key) const override;
-    // The check box is `visible`; scenes have none.
+    // TreeInspector. The check box is `visible` (a minimized Panel's part: the visibility it
+    // gets back on restore); scenes have none. A toggle moves the generation (rows re-read).
     bool setChecked(TreeKey key, bool checked) override;
     std::string describe(TreeKey key) override;
 

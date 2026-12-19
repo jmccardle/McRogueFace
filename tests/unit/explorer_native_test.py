@@ -99,6 +99,26 @@ check(s1.children[0].visible is False, "and sets it")
 probe.explorer_check(ia + 1, True)
 check(probe.explorer_check(ia, False) is False, "a scene has no check box")
 
+# a minimized Panel's part: the check box is the visibility restoring gives back (#730 review)
+mp = mcrfpy.Panel(pos=(0, 0), size=(120, 90), title="mp")
+s1.children.append(mp)
+mp.content.children.append(mcrfpy.Frame(name="inside"))
+mp.minimized = True
+rows = probe.explorer_rows()["rows"]
+ip = next(i for i, rw in enumerate(rows) if rw[1] == "Panel")
+ic = next(i for i in range(ip + 1, len(rows)) if rows[i][1] == "Frame")   # the content frame
+check(rows[ic][5] is True and not mp.content.visible,
+      f"a minimized panel's content shows checked (visible on restore) while hidden: {rows[ic]}")
+g0 = probe.explorer_generation()
+check(probe.explorer_check(ic, False) is True, "its check box takes a toggle")
+check(probe.explorer_generation() != g0, "a check toggle moves the explorer's generation")
+check(probe.explorer_rows()["rows"][ic][5] is False, "the row shows it unchecked")
+mp.minimized = False
+check(not mp.content.visible, "restoring keeps what the check box said (hidden), not the old visibility")
+probe.explorer_check(ic, True)
+check(mp.content.visible, "restored: the check box is `visible` again")
+s1.children.remove(mp)
+
 # objects that go away leave the model
 s1.children.remove(s1.children[0])
 rows = probe.explorer_rows()["rows"]

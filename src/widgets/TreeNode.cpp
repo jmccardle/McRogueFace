@@ -327,7 +327,7 @@ void NodeTreeModel::loaded(TreeKey key)
     }
 }
 
-bool NodeTreeModel::setChecked(TreeKey key, bool checked)
+bool NodeTreeModel::setNodeChecked(TreeKey key, bool checked)
 {
     auto n = node(key);
     if (!n || !n->checked) return false;
@@ -336,13 +336,6 @@ bool NodeTreeModel::setChecked(TreeKey key, bool checked)
         TreeNode::touch();
     }
     return true;
-}
-
-std::string NodeTreeModel::describe(TreeKey key)
-{
-    auto n = node(key);
-    if (!n) return {};
-    return "TreeNode '" + n->text + "' (" + std::to_string(n->children().size()) + " children)";
 }
 
 int NodeTreeModel::traverseRoot(visitproc visit, void* arg) const

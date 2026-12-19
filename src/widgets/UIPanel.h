@@ -106,6 +106,12 @@ public:
     std::vector<std::shared_ptr<UIButton>> buttons() const;
     void setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons);
 
+    // A part's visibility as its owner sees it: while minimized, the content and the caller's
+    // buttons are hidden and remember the visibility restoring gives back; these read and
+    // write that (the explorer's check box goes through them). Any other drawable: `visible`.
+    bool partVisible(const UIDrawable& part) const;
+    void setPartVisible(UIDrawable& part, bool on);
+
     bool focusWithin() const;                   // the root's focus is the panel or below
     void raise();                               // above its siblings (z_index)
     void close();                               // what the close button does

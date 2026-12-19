@@ -5,7 +5,9 @@
 // the visible rows) and asks row() for the rows it draws, so a repaint costs O(visible rows).
 // Two models ship: mcrf::NodeTreeModel over mcrfpy.TreeNode (TreeNode.h), and
 // mcrf::SceneTreeModel, the native scene explorer over the live drawable tree
-// (SceneTreeModel.h), which never creates a Python wrapper to display anything.
+// (SceneTreeModel.h), which never creates a Python wrapper to display anything. This interface
+// describes the tree only: inspecting or acting on its items (describe, properties, what a check
+// box does) is mcrf::TreeInspector's (TreeInspector.h), which the view never sees.
 #include "Common.h"
 #include <cstdint>
 #include <optional>
@@ -23,15 +25,10 @@ enum class Backing : uint8_t { None, CppOnly, Python };
 struct TreeRow {
     std::string label, detail;              // detail is drawn muted after the label
     std::string icon;                       // one glyph, or empty
-    std::optional<bool> checked;            // a check box (explorer: visible)
+    std::optional<bool> checked;            // a check box and its state (display data)
     std::optional<sf::Color> color;         // the label's colour; nullopt: theme.text
     bool emphasized = false;                // bold (the active scene)
     Backing backing = Backing::None;
-};
-
-struct PropertyInfo {
-    std::string name, type, value;
-    bool writable = false;
 };
 
 class TreeModel {
@@ -51,18 +48,6 @@ public:
     virtual bool lazy(TreeKey key) const { return false; }
     // The view expanded `key` once: a lazy item stops being lazy (empty after it: a leaf).
     virtual void loaded(TreeKey key) {}
-    // The check box was toggled by the user. False: the item has no check box (nothing changed).
-    virtual bool setChecked(TreeKey key, bool checked) { return false; }
-
-    // On demand only (a selection, an explicit refresh, a detail pane), never per frame:
-    virtual std::string describe(TreeKey key) { return {}; }
-    virtual void properties(TreeKey key, std::vector<PropertyInfo>& out) {}
-    virtual bool setProperty(TreeKey key, const std::string& name, const std::string& value,
-                             std::string& error)
-    {
-        error = "read-only";
-        return false;
-    }
 };
 
 }  // namespace mcrf

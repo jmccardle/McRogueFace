@@ -225,6 +225,11 @@ PyObject* explorerCheck(PyObject*, PyObject* args)
     return PyBool_FromLong(explorer().setChecked(key, on != 0));
 }
 
+PyObject* explorerGeneration(PyObject*, PyObject*)
+{
+    return PyLong_FromUnsignedLongLong(explorer().generation());
+}
+
 // ---- a native TreeView over the explorer model, on the overlay ---------------------------------
 
 std::weak_ptr<UITreeView>& overlayTree()
@@ -243,6 +248,11 @@ PyObject* treeOpen(PyObject*, PyObject* args)
     try {
         auto model = std::make_shared<mcrf::SceneTreeModel>();
         auto view = UITreeView::create({w, h}, model);
+        // The explorer's wiring: the view reports a check-box toggle, the inspector acts on it.
+        std::weak_ptr<mcrf::SceneTreeModel> inspector = model;
+        view->check_hook = [inspector](mcrf::TreeKey key, bool on) {
+            if (auto m = inspector.lock()) m->setChecked(key, on);
+        };
         view->position = {x, y};
         std::vector<mcrf::TreeKey> scenes;
         model->children(0, scenes);
@@ -295,6 +305,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, explorer_describe, MCRF_SIG("(row: int)", "tuple[str, int, int]"), MCRF_DESC("The explorer's describe() text for a row, with the live wrapper count before and after."))},
     {"explorer_check", explorerCheck, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, explorer_check, MCRF_SIG("(row: int, on: bool)", "bool"), MCRF_DESC("Toggle a row's check box; True if the model took it."))},
+    {"explorer_generation", explorerGeneration, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, explorer_generation, MCRF_SIG("()", "int"), MCRF_DESC("The explorer model's generation (views rebuild when it moves)."))},
     {"tree_open", treeOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native TreeView of the explorer model on the engine overlay."))},
     {"tree_state", treeState, METH_NOARGS,

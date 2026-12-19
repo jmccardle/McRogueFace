@@ -6,6 +6,7 @@
 #include "UIDrawable.h"
 #include "UIEntity.h"
 #include "UIGridView.h"
+#include "widgets/UIPanel.h"
 #include <algorithm>
 #include <cstdio>
 #include <sstream>
@@ -75,6 +76,13 @@ std::shared_ptr<std::vector<std::shared_ptr<UIEntity>>> entitiesOf(UIDrawable& d
     if (d.derived_type() != PyObjectsEnum::UIGRIDVIEW) return nullptr;
     GridData* g = d.asGridData();
     return g ? g->entities : nullptr;
+}
+
+// A minimized Panel keeps its parts' visibility to restore: the check box is that (UIPanel).
+UIPanel* panelOf(const UIDrawable& d)
+{
+    auto p = d.getParent();
+    return p && p->derived_type() == PyObjectsEnum::UIPANEL ? static_cast<UIPanel*>(p.get()) : nullptr;
 }
 
 }  // namespace
@@ -276,7 +284,8 @@ TreeRow SceneTreeModel::row(TreeKey key)
             const size_t nk = kids ? kids->size() : 0, ne = ents ? ents->size() : 0;
             if (nk) r.detail = std::to_string(nk) + (nk == 1 ? " child" : " children");
             if (ne) r.detail += (r.detail.empty() ? "" : ", ") + std::to_string(ne) + (ne == 1 ? " entity" : " entities");
-            r.checked = d->visible;
+            if (UIPanel* panel = panelOf(*d)) r.checked = panel->partVisible(*d);
+            else r.checked = d->visible;
             r.backing = hasWrapper(d->serial_number) ? Backing::Python : Backing::CppOnly;
             break;
         }
@@ -298,10 +307,13 @@ bool SceneTreeModel::setChecked(TreeKey key, bool checked)
     if (!e || e->kind != Kind::Drawable) return false;
     auto d = e->drawable.lock();
     if (!d) return false;
-    if (d->visible != checked) {
+    if (UIPanel* panel = panelOf(*d)) {
+        panel->setPartVisible(*d, checked);
+    } else if (d->visible != checked) {
         d->visible = checked;
         d->markContentDirty();
     }
+    ++generation_;   // the row changed: views re-read it
     return true;
 }
 

@@ -421,6 +421,37 @@ void UIPanel::releaseChild(UIDrawable* child)
     layout();
 }
 
+bool UIPanel::partVisible(const UIDrawable& part) const
+{
+    if (minimized_) {
+        if (content_.lock().get() == &part) return content_was_visible_;
+        const auto bs = buttons();
+        for (size_t i = 0; i < bs.size() && i < buttons_were_visible_.size(); ++i)
+            if (bs[i].get() == &part) return buttons_were_visible_[i];
+    }
+    return part.visible;
+}
+
+void UIPanel::setPartVisible(UIDrawable& part, bool on)
+{
+    if (minimized_) {
+        if (content_.lock().get() == &part) {
+            content_was_visible_ = on;
+            return;
+        }
+        const auto bs = buttons();
+        for (size_t i = 0; i < bs.size() && i < buttons_were_visible_.size(); ++i)
+            if (bs[i].get() == &part) {
+                buttons_were_visible_[i] = on;
+                return;
+            }
+    }
+    if (part.visible == on) return;
+    part.visible = on;
+    part.markContentDirty();
+    layout();   // the title's width depends on which buttons are shown
+}
+
 void UIPanel::clampToOverlay(mcrf::WindowId window)
 {
     auto* game = McRFPy_API::game;

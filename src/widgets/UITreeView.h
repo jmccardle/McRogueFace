@@ -123,6 +123,8 @@ public:
     std::function<bool(mcrf::TreeKey)> activate_hook;   // truthy: handled
     std::function<bool(mcrf::TreeKey)> expand_hook;     // false: cancel
     std::function<void(mcrf::TreeKey)> collapse_hook;
+    // Row `key`'s check box was toggled to `checked`. The view changes nothing in a generic
+    // model: the owner applies it here (the explorer: its TreeInspector's setChecked).
     std::function<void(mcrf::TreeKey, bool)> check_hook;
     std::unique_ptr<PyCallable> on_select, on_activate, on_expand, on_collapse, on_check;
 

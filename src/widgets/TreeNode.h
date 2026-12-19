@@ -115,8 +115,9 @@ public:
     bool valid(TreeKey key) const override;
     bool lazy(TreeKey key) const override;
     void loaded(TreeKey key) override;
-    bool setChecked(TreeKey key, bool checked) override;
-    std::string describe(TreeKey key) override;
+    // The node's own check state (TreeNode.checked), set when its row's check box is toggled.
+    // False: the node has no check box (nothing changed).
+    bool setNodeChecked(TreeKey key, bool checked);
 
     // #441: the root's pin, for the owner of this model (a TreeView's wrapper).
     int traverseRoot(visitproc visit, void* arg) const;

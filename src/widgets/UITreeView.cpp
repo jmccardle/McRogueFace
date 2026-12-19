@@ -577,7 +577,10 @@ void UITreeView::toggleCheck(TreeKey key)
     const mcrf::TreeRow row = model_->row(key);
     if (!row.checked) return;
     const bool now = !*row.checked;
-    if (!model_->setChecked(key, now)) return;
+    // The view only reports the toggle: what a check box does is its owner's (check_hook; the
+    // explorer wires it to its TreeInspector). A TreeNode's check state is the node's own, so a
+    // node tree flips it first and on_check sees the new value.
+    if (node_model_ && !node_model_->setNodeChecked(key, now)) return;
     markPaint();
     callCheck(key, now);
 }
