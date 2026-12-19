@@ -597,10 +597,10 @@ PyGetSetDef UIButton::getsetters[] = {
      MCRF_PROPERTY(toggled, "The toggle state (bool). Setting it does not call on_toggle."), nullptr},
     {"on_press", get_on_press, set_on_press,
      MCRF_PROPERTY(on_press, "Called as on_press() after a left press and release over the button "
-                             "(callable | None). Its return is not read."), nullptr},
+                             "(Callable | None). Its return is not read."), nullptr},
     {"on_toggle", get_on_toggle, set_on_toggle,
      MCRF_PROPERTY(on_toggle, "Called as on_toggle(toggled) after a user toggle, before on_press "
-                              "(callable | None). Its return is not read."), nullptr},
+                              "(Callable | None). Its return is not read."), nullptr},
     {"theme", get_theme, set_theme,
      MCRF_PROPERTY(theme, "This widget's own theme (Theme | None). None uses the global mcrfpy.theme."), nullptr},
     {"font", get_font, set_font,

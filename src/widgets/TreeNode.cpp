@@ -609,7 +609,7 @@ PyGetSetDef getsetters[] = {
      MCRF_PROPERTY(lazy, "Show an expander before the node has children (bool); the first expansion calls the "
                          "view's on_expand(node)."),
      nullptr},
-    {"data", get_data, set_data, MCRF_PROPERTY(data, "Any object, for your own use (Any)."), nullptr},
+    {"data", get_data, set_data, MCRF_PROPERTY(data, "Any object, for your own use (Any). Default None."), nullptr},
     {"parent", get_parent, nullptr, MCRF_PROPERTY(parent, "The parent node (TreeNode | None, read-only)."), nullptr},
     {"children", get_children, set_children,
      MCRF_PROPERTY(children, "The children (TreeNodeChildren, list-like). Assigning a list replaces them at once; "

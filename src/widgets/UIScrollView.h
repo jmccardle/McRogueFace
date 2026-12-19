@@ -78,7 +78,7 @@ namespace mcrfpydef {
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,   // GC, traverse, clear: inherited
         .tp_doc = PyDoc_STR(
             "ScrollView(pos=None, size=None, scroll=(0, 0), scrollbars='auto', **kwargs)\n\n"
-            "A Frame whose children are scrolled and clipped (EXPERIMENTAL, #730). Add children as to a\n"
+            "A Frame whose children are scrolled and clipped (EXPERIMENTAL, #730; guide: docs/widgets.md). Add children as to a\n"
             "Frame; the wheel scrolls them (and passes when it cannot, so nested views chain), and the\n"
             "scrollbars' thumbs can be dragged. Colours of the bars come from mcrfpy.theme (scrollbar,\n"
             "scrollbar_thumb).\n\n"

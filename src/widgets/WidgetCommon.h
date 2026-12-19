@@ -120,7 +120,7 @@ bool isWithin(const UIDrawable& d, const UIDrawable& ancestor);
     {"h", (getter)UIDrawable::get_float_member, (setter)UIDrawable::set_float_member, \
      MCRF_PROPERTY(h, "Height in pixels (float)."), (void*)((intptr_t)PyObjectsEnum::ENUM << 8 | 3)}, \
     {"size", (getter)UIDrawable::get_size_vec, (setter)UIDrawable::set_size_vec, \
-     MCRF_PROPERTY(size, "Size as a Vector (width, height) in pixels."), (void*)PyObjectsEnum::ENUM}, \
+     MCRF_PROPERTY(size, "Size in pixels (Vector): (width, height)."), (void*)PyObjectsEnum::ENUM}, \
     {"pos", (getter)UIDrawable::get_pos, (setter)UIDrawable::set_pos, \
      MCRF_PROPERTY(pos, "Position of the top-left corner (Vector)."), (void*)PyObjectsEnum::ENUM}, \
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click, \

@@ -868,12 +868,12 @@ PyGetSetDef UIPanel::getsetters[] = {
                             "each into the panel."),
      nullptr},
     {"on_close", get_on_close, set_on_close,
-     MCRF_PROPERTY(on_close, "Called as on_close() when the close button is pressed (callable | None). A truthy "
+     MCRF_PROPERTY(on_close, "Called as on_close() when the close button is pressed (Callable | None). A truthy "
                              "return keeps the panel; otherwise it hides (visible = False)."),
      nullptr},
     {"on_minimize", get_on_minimize, set_on_minimize,
      MCRF_PROPERTY(on_minimize, "Called as on_minimize(minimized) after the panel is minimized or restored "
-                                "(callable | None). Its return is not read."),
+                                "(Callable | None). Its return is not read."),
      nullptr},
     {"raise_on_press", get_raise_on_press, set_raise_on_press,
      MCRF_PROPERTY(raise_on_press, "Whether any left press in the panel, even one a child takes, raises it above its siblings (bool)."), nullptr},

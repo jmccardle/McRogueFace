@@ -157,7 +157,7 @@ namespace mcrfpydef {
             "Button(pos=None, size=None, icon='', tooltip=None, toggle=False, toggled=False, "
             "toggled_icon=None, on_press=None, on_toggle=None, theme=None, font=None, font_size=None, "
             "**kwargs)\n\n"
-            "An icon button (EXPERIMENTAL, #730). A left press and release over it calls on_press();\n"
+            "An icon button (EXPERIMENTAL, #730; guide: docs/widgets.md). A left press and release over it calls on_press();\n"
             "a toggle button flips `toggled` first and calls on_toggle(toggled). Hovering shows the\n"
             "tooltip after theme.tooltip_delay seconds. A press on a Button leaves the keyboard focus\n"
             "where it is. Colours come from the theme (button_bg, _hover, _pressed, _toggled,\n"

@@ -1166,11 +1166,11 @@ typedef PyUITextAreaObject PyObjectType;
                              "selecting and copying still work, and the text property still sets it."), nullptr}, \
     {"on_submit", get_on_submit, set_on_submit, \
      MCRF_PROPERTY(on_submit, "Called as on_submit(text) on Enter (TextArea: Ctrl+Enter, Cmd+Enter on macOS) " \
-                              "(callable | None). A truthy return accepts (a TextInput then records the text in " \
+                              "(Callable | None). A truthy return accepts (a TextInput then records the text in " \
                               "its history and clears); falsy refuses and the text stays."), nullptr}, \
     {"on_change", get_on_change, set_on_change, \
      MCRF_PROPERTY(on_change, "Called as on_change() after every change of the text, made by the user or the " \
-                              "program (callable | None). Its return is not read; a change it makes itself does " \
+                              "program (Callable | None). Its return is not read; a change it makes itself does " \
                               "not call it again."), nullptr}
 
 PyGetSetDef UITextArea::getsetters[] = {
@@ -1227,7 +1227,7 @@ PyGetSetDef UITextArea::inputGetsetters[] = {
     {"placeholder", get_placeholder, set_placeholder,
      MCRF_PROPERTY(placeholder, "Text drawn in theme.text_muted while the input is empty (str)."), nullptr},
     {"history", get_history, set_history,
-     MCRF_PROPERTY(history, "How many submitted lines Up/Down can recall (int; 0: no history)."), nullptr},
+     MCRF_PROPERTY(history, "How many submitted lines Up/Down can recall (int). 0: no history."), nullptr},
     {"history_items", get_history_items, set_history_items,
      MCRF_PROPERTY(history_items, "The recalled lines, oldest first (list[str]). Accepted submits are added; "
                                   "assigning replaces them (the newest `history` are kept)."), nullptr},

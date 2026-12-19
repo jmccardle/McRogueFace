@@ -1175,21 +1175,21 @@ PyGetSetDef UITreeView::getsetters[] = {
      nullptr},
     {"on_select", get_on_select, set_on_select,
      MCRF_PROPERTY(on_select, "Called as on_select(node) when the user changes the selection: a click, the arrow keys, "
-                              "Home/End, PageUp/PageDown (callable | None). Never for `selected = x`, a collapse, or the "
+                              "Home/End, PageUp/PageDown (Callable | None). Never for `selected = x`, a collapse, or the "
                               "selected node's removal."),
      nullptr},
     {"on_activate", get_on_activate, set_on_activate,
-     MCRF_PROPERTY(on_activate, "Called as on_activate(node) on a right click on a row or Enter (callable | None). "
+     MCRF_PROPERTY(on_activate, "Called as on_activate(node) on a right click on a row or Enter (Callable | None). "
                                 "A falsy return lets Enter toggle the expansion and a right click pass on."),
      nullptr},
     {"on_expand", get_on_expand, set_on_expand,
-     MCRF_PROPERTY(on_expand, "Called as on_expand(node) before a node expands (callable | None), from a click, a "
+     MCRF_PROPERTY(on_expand, "Called as on_expand(node) before a node expands (Callable | None), from a click, a "
                               "key or expand(); fill a lazy node's children here. A raise cancels the expansion."),
      nullptr},
     {"on_collapse", get_on_collapse, set_on_collapse,
-     MCRF_PROPERTY(on_collapse, "Called as on_collapse(node) after a node collapses (callable | None)."), nullptr},
+     MCRF_PROPERTY(on_collapse, "Called as on_collapse(node) after a node collapses (Callable | None)."), nullptr},
     {"on_check", get_on_check, set_on_check,
-     MCRF_PROPERTY(on_check, "Called as on_check(node, checked) after the user toggles a check box (callable | None)."),
+     MCRF_PROPERTY(on_check, "Called as on_check(node, checked) after the user toggles a check box (Callable | None)."),
      nullptr},
     {"theme", get_theme, set_theme,
      MCRF_PROPERTY(theme, "This widget's own theme (Theme | None). None uses the global mcrfpy.theme."), nullptr},

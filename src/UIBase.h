@@ -346,8 +346,9 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
      ), (void*)type_enum}, \
     {"global_position", (getter)UIDrawable::get_global_pos, NULL, \
      MCRF_PROPERTY(global_position, \
-         "Global screen position (read-only). " \
-         "Calculates absolute position by walking up the parent chain." \
+         "Where pos is in game coordinates (Vector, read-only), the space on_click's pos is in: " \
+         "every ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's pos applied. " \
+         "For an unrotated drawable it equals to_global((0, 0)); to_local / to_global convert any point." \
      ), (void*)type_enum}, \
     {"bounds", (getter)UIDrawable::get_bounds_py, NULL, \
      MCRF_PROPERTY(bounds, \
@@ -362,7 +363,8 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
          "Axis-aligned bounding box in screen coordinates (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is bounds moved by the parent chain's offset, so with no parent it equals bounds." \
+         "It is bounds taken through the same transform as global_position (an ancestor's rotation gives the box of the turned corners), " \
+         "so with no parent and the scene at (0, 0) it equals bounds." \
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \

@@ -185,7 +185,7 @@ namespace mcrfpydef {
             "Panel(pos=None, size=None, title='', closable=True, minimizable=True, minimized=False, "
             "focus_target=None, buttons=(), on_close=None, on_minimize=None, raise_on_press=True, theme=None, "
             "font=None, font_size=None, **kwargs)\n\n"
-            "A titled window (EXPERIMENTAL, #730). Put drawables in panel.content (a Frame below the\n"
+            "A titled window (EXPERIMENTAL, #730; guide: docs/widgets.md). Put drawables in panel.content (a Frame below the\n"
             "title bar, clipping its children). Any left press in the panel raises it above its siblings,\n"
             "even one a child takes (the child still gets it);\n"
             "on the title bar it also focuses the panel (sending keys on to focus_target, if set) and a\n"

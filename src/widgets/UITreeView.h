@@ -225,7 +225,7 @@ namespace mcrfpydef {
             "TreeView(pos=None, size=None, root=None, show_root=False, indent=2, guides=True, on_select=None, "
             "on_activate=None, on_expand=None, on_collapse=None, on_check=None, theme=None, font=None, "
             "font_size=None, **kwargs)\n\n"
-            "A tree of TreeNode rows (EXPERIMENTAL, #730), one selected at a time. A left click selects a\n"
+            "A tree of TreeNode rows (EXPERIMENTAL, #730; guide: docs/widgets.md), one selected at a time. A left click selects a\n"
             "row (on its expander: expands or collapses it; on its check box: toggles it). A right click\n"
             "or Enter activates the selected row (on_activate). Up/Down, Home/End, PageUp/PageDown move the\n"
             "selection; Right expands (or enters the first child), Left collapses (or goes to the parent),\n"

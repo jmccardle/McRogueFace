@@ -206,7 +206,7 @@ namespace mcrfpydef {
         .tp_doc = PyDoc_STR(
             "TreeNode(text: str = '', detail: str = '', icon: str = '', children=(), checked: bool | None = None, "
             "color: Color | None = None, bold: bool = False, lazy: bool = False, data: Any = None)\n\n"
-            "A node of a tree that a TreeView shows (EXPERIMENTAL, #730). Not a drawable. A node has at\n"
+            "A node of a tree that a TreeView shows (EXPERIMENTAL, #730; guide: docs/widgets.md). Not a drawable. A node has at\n"
             "most one parent: appending it somewhere moves it. Changing a node repaints the views that\n"
             "show it.\n\n"
             "Args:\n"

@@ -283,7 +283,7 @@ namespace mcrfpydef {
             "TextArea(pos=None, size=None, log=False, text='', editable=True, wrap=True, syntax=None, color=True, "
             "scrollback=10000, follow_tail=True, on_submit=None, on_change=None, theme=None, font=None, "
             "font_size=None, **kwargs)\n\n"
-            "A block of text drawn on a terminal (EXPERIMENTAL, #730). The mode is fixed at construction.\n\n"
+            "A block of text drawn on a terminal (EXPERIMENTAL, #730; guide: docs/widgets.md). The mode is fixed at construction.\n\n"
             "log=False (the default) is an editor: click to place the caret, drag or Shift+click to select,\n"
             "type to edit. Arrows (Ctrl: by word), Home (the indent, then column 0) / End (Ctrl: the\n"
             "document), PageUp/PageDown, Backspace/Delete (Ctrl: by word), Ctrl+A/C/X/V, Ctrl+Z, Ctrl+Y or\n"
@@ -362,7 +362,7 @@ namespace mcrfpydef {
         .tp_doc = PyDoc_STR(
             "TextInput(pos=None, size=None, text='', placeholder='', history=0, on_submit=None, "
             "on_change=None, editable=True, theme=None, font=None, font_size=None, **kwargs)\n\n"
-            "One line of editable text (EXPERIMENTAL, #730). Click to place the caret (and focus), drag or\n"
+            "One line of editable text (EXPERIMENTAL, #730; guide: docs/widgets.md). Click to place the caret (and focus), drag or\n"
             "Shift+click to select, type to edit. Left/Right (Ctrl: by word), Home/End, Backspace/Delete\n"
             "(Ctrl: by word), Ctrl+A/C/X/V, Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z (Cmd instead of Ctrl on macOS).\n"
             "Enter calls on_submit(text): a truthy return accepts, records the text in the history and\n"

@@ -147,7 +147,7 @@ namespace mcrfpydef {
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
             "Theme(**fields)\n\n"
-            "Colours, metrics and the font of the native widgets (EXPERIMENTAL, #730).\n\n"
+            "Colours, metrics and the font of the native widgets (EXPERIMENTAL, #730; guide: docs/widgets.md).\n\n"
             "mcrfpy.theme is the global theme: every widget without a theme= of its own reads it,\n"
             "and so does the engine's console. It is read live: a change shows on the next frame.\n"
             "A Theme() starts with the defaults; keyword arguments set fields by name.\n\n"
