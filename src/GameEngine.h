@@ -475,8 +475,9 @@ public:
     // focus chain; consumed (truthy, or a raise), the key is the overlay's until its RELEASED
     // (WindowInput::overlay_keys) and this returns true. The REPEATED and RELEASED of such a key
     // go to the overlay only (true); those of any other key are the game's (false). While a
-    // developer tool holds the overlay's focus (D3), every key event is the overlay's, whoever
-    // took its PRESSED. True also when an exit is pending.
+    // developer tool holds the overlay's focus (D3), every key event is the overlay's, the
+    // REPEATED of a game key included, except the RELEASED of a key whose PRESSED the game had:
+    // that is the game's (a game key stays the game's). True also when an exit is pending.
     bool routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
 
     // #590: mouse capture (the state is WindowInput::capture; routeButton dispatches). One

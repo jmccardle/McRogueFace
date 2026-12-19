@@ -1076,15 +1076,26 @@ bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& 
     const int code = static_cast<int>(ev.key);
     const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
     if (devToolsOwnKeyboard()) {
-        // #730 (D3): a focused developer tool consumes every key event, the REPEATED and
-        // RELEASED of a key the game took the PRESSED of included (the game's hold on it ended
-        // when the tool took the keyboard, #613).
+        // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
+        // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
+        // Half a key is never anyone's: such a key stays the game's (a repeat does not make it
+        // the overlay's), so its RELEASED goes to the game; only a key whose PRESSED the overlay
+        // took has its release swallowed.
+        using Owner = mcrf::WindowInput::KeyOwner;
         const bool release = ev.state == mcrf::KeyState::Released;
         if (tracked) {
-            in.overlay_keys[code] = !release;
+            if (release && !in.overlay_keys[code]) return false;
+            if (release) in.overlay_keys[code] = false;
+            else if (ev.state == mcrf::KeyState::Pressed) in.overlay_keys[code] = true;
             in.game_keys_held[code] = false;
+        } else if (in.unknown_key_owner == Owner::Game) {
+            // (an Unknown key has no repeat detection: until its RELEASED it is the game's)
+            if (release) {
+                in.unknown_key_owner = Owner::None;
+                return false;
+            }
         } else {
-            in.unknown_key_owner = release ? mcrf::WindowInput::KeyOwner::None : mcrf::WindowInput::KeyOwner::Overlay;
+            in.unknown_key_owner = release ? Owner::None : Owner::Overlay;
         }
         if (!release) in.overlay_took_keystroke = ev.keystroke;
         main_overlay.routeFocusChain(in, ev);
