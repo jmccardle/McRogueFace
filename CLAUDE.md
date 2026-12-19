@@ -506,7 +506,7 @@ When developing features that must work in WebGL:
 | Text kerning | ✅ Full | ❌ Diverges | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
 | TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
-| Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web `unverified` |
+| Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
 | 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ⚠️ ES shaders exist; this batch unverified | desktop only: 3D unit/regression tests + `guide_3d_*`; web unverified |
 | Multi-window / free-threading / numpy | ⚠️ Planned | ❌ Desktop-only | n/a (#62 / #336 / #337) |
 
