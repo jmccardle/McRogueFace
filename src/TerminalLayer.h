@@ -195,6 +195,9 @@ public:
     bool cursorBlinking() const { return cursor_blinking_; }
     int cursorStyle() const { return cursor_style_; }         // GhosttyCursorStyle
     bool show_cursor = true;                                  // drawn by the layer at all
+    // #730 (A8): draw every cell in the default colours, keeping the cells' own (a toggle).
+    bool ignoreColors() const { return ignore_colors_; }
+    void setIgnoreColors(bool on);
     bool scroll_on_input = true;                              // input that sends bytes snaps the viewport to live (#573)
 
     // Cell attributes (stored beside `tiles`), for tests and the painter.
@@ -301,6 +304,7 @@ private:
     int hold_start_ms_ = 0;
 
     bool has_background_ = false;
+    bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours
     sf::Color background_ = sf::Color::Transparent;

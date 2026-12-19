@@ -1278,6 +1278,7 @@ submodule clipboard
   prop cursor_visible: bool (ro)
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
+  prop ignore_colors: bool (rw)
   prop mouse_tracking: bool (ro)
   prop name: str (ro)
   prop on_output: Callable | None (rw)

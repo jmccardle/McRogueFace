@@ -16,6 +16,7 @@
 
 #include "EastAsianWide.h"
 #include "FontAtlas.h"
+#include "TerminalWriter.h"
 #include "GameEngine.h"
 #include "GridData.h"
 #include "McRFPy_API.h"
@@ -637,6 +638,14 @@ void TerminalLayer::sync(bool notify) {
                         default_bg = true;
                     }
                 }
+                // #730 (A8): ignore_colors draws every cell in the default colours; the cell keeps
+                // its own (the emulator's), so turning it off restores them. Attributes (inverse,
+                // faint, the selection below) still apply, to the defaults.
+                if (ignore_colors_) {
+                    fg = default_fg_;
+                    bg = default_bg_;
+                    default_bg = true;
+                }
                 // Inverse: swap at fill time. The swapped-in background is a real colour, so it
                 // is always drawn. DECSCNM (the whole screen reversed) the library applies to the
                 // default colours it reports; the default background is then the foreground
@@ -661,7 +670,7 @@ void TerminalLayer::sync(bool notify) {
                 }
                 // #565: SGR 58 colours the underline; without it the line is the text's colour.
                 sf::Color ulc = fg;
-                style_colour(style.underline_color, ulc);
+                if (!ignore_colors_) style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
                 if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl || ul_[i] != ulc) {
@@ -1571,6 +1580,14 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
 // Sinks (#730, audit A1/A4)
 // =============================================================================
 
+void TerminalLayer::setIgnoreColors(bool on) {
+    if (on == ignore_colors_) return;
+    ignore_colors_ = on;
+    force_full_ = true;   // every cell is re-resolved at the next sync
+    needs_sync_ = true;
+    notifyGrid();
+}
+
 void TerminalLayer::reportError(const std::exception& e) {
     if (error_sink) {
         try {
@@ -2048,15 +2065,18 @@ bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t
 // Wrap terminal input written by the layer (not by the program) so that it lands at
 
 
+// The placed-write pieces the helpers use, built by mcrf::TerminalWriter (#730, audit A7).
 std::string cup(int x, int y) {
-    return "\x1b[" + std::to_string(y + 1) + ";" + std::to_string(x + 1) + "H";
+    return mcrf::TerminalWriter().at(x, y).take();
 }
 
-std::string face_sgr(int face) {
-    if (face == FontAtlasData::BOLD) return "\x1b[0;1m";
-    if (face == FontAtlasData::ITALIC) return "\x1b[0;3m";
-    return "\x1b[0m";
+mcrf::TermStyle face_style(int face) {
+    mcrf::TermStyle st;
+    st.bold = face == FontAtlasData::BOLD;
+    st.italic = face == FontAtlasData::ITALIC;
+    return st;
 }
+
 
 // #597: what set / fill / fill_rect / layer[x, y] = write into a cell: a tile index of the
 // layer's texture (its glyph's character and face), or a one-character str, written as that
@@ -2131,19 +2151,15 @@ bool fill_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x1, int 
     const int w = x2 - x1;
     // A wide glyph fills the rectangle in pairs of cells; an odd last column is blanked.
     const bool odd_tail = wide && (w % 2) != 0;
-    std::string glyph;
-    utf8_append(glyph, cp);
     const int count = wide ? w / 2 : w;
-    std::string seq = face_sgr(face);
+    mcrf::TerminalWriter tw;
+    tw.style(face_style(face));
     for (int y = y1; y < y2; ++y) {
-        seq += cup(x1, y);
-        if (count > 0) {
-            seq += glyph;
-            if (count > 1) seq += "\x1b[" + std::to_string(count - 1) + "b";   // REP
-        }
-        if (odd_tail) seq += cup(x2 - 1, y) + "\x1b[0m " + face_sgr(face);
+        tw.at(x1, y);
+        if (count > 0) tw.codepoint(cp).repeat(count - 1);
+        if (odd_tail) tw.at(x2 - 1, y).reset().codepoint(' ').style(face_style(face));
     }
-    return submit_and_flush(L, seq, true);
+    return submit_and_flush(L, tw.str(), true);
 }
 
 bool check_cell(const std::shared_ptr<TerminalLayer>& L, int x, int y) {
@@ -2253,9 +2269,9 @@ bool parse_state(PyObject* obj, int* out) {
     return true;
 }
 
-// One SGR parameter group for print()'s fg=/bg=: an int 0-255 is a palette index,
-// anything a Color accepts is truecolor. Terminal colours are opaque.
-bool colour_sgr(PyObject* value, bool fg, std::string& out) {
+// print()'s fg=/bg=: an int 0-255 is a palette index, anything a Color accepts is truecolor.
+// Terminal colours are opaque.
+bool parse_term_colour(PyObject* value, mcrf::TermColor& out) {
     if (PyLong_Check(value) && !PyBool_Check(value)) {
         long n = PyLong_AsLong(value);
         if (n == -1 && PyErr_Occurred()) return false;
@@ -2263,8 +2279,7 @@ bool colour_sgr(PyObject* value, bool fg, std::string& out) {
             PyErr_Format(PyExc_ValueError, "palette index must be 0-255 (got %ld)", n);
             return false;
         }
-        out += fg ? ";38;5;" : ";48;5;";
-        out += std::to_string(n);
+        out = mcrf::TermColor::palette(static_cast<uint8_t>(n));
         return true;
     }
     sf::Color c;
@@ -2273,8 +2288,7 @@ bool colour_sgr(PyObject* value, bool fg, std::string& out) {
         PyErr_Format(PyExc_ValueError, "terminal colours are opaque (got alpha %d)", c.a);
         return false;
     }
-    out += fg ? ";38;2;" : ";48;2;";
-    out += std::to_string(c.r) + ";" + std::to_string(c.g) + ";" + std::to_string(c.b);
+    out = mcrf::TermColor::fromRgb(c);
     return true;
 }
 
@@ -2555,17 +2569,12 @@ static PyObject* TL_print(PyObject* self, PyObject* args, PyObject* kwds) {
     int px = 0, py = 0;
     const bool has_pos = pos_obj && pos_obj != Py_None;
     if (has_pos && !PyPosition_FromObjectInt(pos_obj, &px, &py, "pos")) return nullptr;
-    std::string sgr = "\x1b[0";
-    if (bold) sgr += ";1";
-    if (faint) sgr += ";2";
-    if (italic) sgr += ";3";
-    if (underline) sgr += ";4";
-    if (blink) sgr += ";5";
-    if (inverse) sgr += ";7";
-    if (strike) sgr += ";9";
-    if (fg_obj && fg_obj != Py_None && !colour_sgr(fg_obj, true, sgr)) return nullptr;
-    if (bg_obj && bg_obj != Py_None && !colour_sgr(bg_obj, false, sgr)) return nullptr;
-    sgr += "m";
+    mcrf::TermStyle style;
+    style.bold = bold; style.faint = faint; style.italic = italic; style.underline = underline;
+    style.blink = blink; style.inverse = inverse; style.strike = strike;
+    if (fg_obj && fg_obj != Py_None && !parse_term_colour(fg_obj, style.fg)) return nullptr;
+    if (bg_obj && bg_obj != Py_None && !parse_term_colour(bg_obj, style.bg)) return nullptr;
+    const std::string sgr = mcrf::TerminalWriter().style(style).take();
     // Text only: printable characters, "\n" and "\t". Anything else would be a control
     // sequence (a title change, a mode switch, a query whose reply the program would read as
     // input); write() is the path for raw bytes.
@@ -2671,7 +2680,9 @@ static PyObject* TL_clear_line(PyObject* self, PyObject* args, PyObject* kwds) {
         PyErr_Format(PyExc_IndexError, "line %ld is outside 0..%d", y, L->grid_y - 1);
         return nullptr;
     }
-    const std::string seq = (has_y ? cup(0, static_cast<int>(y)) : std::string()) + "\x1b[0m\x1b[2K";
+    mcrf::TerminalWriter tw;
+    if (has_y) tw.at(0, static_cast<int>(y));
+    const std::string seq = tw.reset().eraseLine().take();
     if (!submit_and_flush(L, seq, true)) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2836,14 +2847,13 @@ static PyObject* TL_apply(PyObject* self, PyObject* args, PyObject* kwds) {
     }
     // One placement for every changed cell, applied in one go: an on_output exception afterwards
     // cannot leave it half done.
-    std::string body;
+    mcrf::TerminalWriter tw;
     for (const auto& c : cells) {
         uint32_t cp; int face; bool wide;
         glyph_of(L, wanted[static_cast<size_t>(c.second) * L->grid_x + c.first], &cp, &face, &wide);
-        body += cup(c.first, c.second) + face_sgr(face);
-        utf8_append(body, cp);
+        tw.at(c.first, c.second).style(face_style(face)).codepoint(cp);
     }
-    if (!cells.empty() && !submit_and_flush(L, body, true)) { Py_DECREF(r); return nullptr; }
+    if (!cells.empty() && !submit_and_flush(L, tw.str(), true)) { Py_DECREF(r); return nullptr; }
     return r;
 }
 
@@ -3006,6 +3016,22 @@ static int TL_set_show_cursor(PyObject* self, PyObject* value, void*) {
         L->show_cursor = v;
         L->notifyGrid();   // the cursor is drawn over the chunks: no chunk repaints
     }
+    return 0;
+}
+
+static PyObject* TL_get_ignore_colors(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return PyBool_FromLong(L->ignoreColors());
+}
+
+static int TL_set_ignore_colors(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete ignore_colors"); return -1; }
+    int v = PyObject_IsTrue(value);
+    if (v < 0) return -1;
+    L->setIgnoreColors(v != 0);
     return 0;
 }
 
@@ -3632,6 +3658,8 @@ static PyGetSetDef TL_getsetters[] = {
      MCRF_PROPERTY(mouse_tracking, "Whether the program asked for mouse events with mode 1000, 1002 or 1003 (bool, read-only). If so, forward the wheel with mouse(). X10 (mode 9) is deliberately excluded, because ghostty does not report the wheel in X10."), NULL},
     {"alternate_scroll", TL_get_alternate_scroll, NULL,
      MCRF_PROPERTY(alternate_scroll, "Whether alternate scroll, mode 1007, is on (bool, read-only). It is True by default (ghostty's default) until the program turns it off: on the alternate screen the wheel should then send Up/Down keys."), NULL},
+    {"ignore_colors", TL_get_ignore_colors, TL_set_ignore_colors,
+     MCRF_PROPERTY(ignore_colors, "Draw every cell in the default colours (bool). Default False. The cells keep their own colours (SGR, palette and truecolour), so setting it back to False restores them, output written meanwhile included. Attributes still apply: inverse and the selection swap the default colours, faint dims the default foreground."), NULL},
     {"show_cursor", TL_get_show_cursor, TL_set_show_cursor,
      MCRF_PROPERTY(show_cursor, "Whether the layer draws the cursor at all (bool). Default True."), NULL},
     {"palette", TL_get_palette, TL_set_palette,
