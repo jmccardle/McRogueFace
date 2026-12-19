@@ -64,6 +64,7 @@ public:
     // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
     bool rendersToTexture() const;
     sf::Vector2f localToChildren(sf::Vector2f local) const override;
+    sf::Vector2f childrenToLocal(sf::Vector2f c) const override;
     bool clipsChildren() const override { return rendersToTexture(); }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;

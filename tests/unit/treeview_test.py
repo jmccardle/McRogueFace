@@ -95,8 +95,8 @@ check(tv.root is root and root.parent is None, "root (a root has no parent node)
 check((tv.indent, tv.guides, tv.show_root, tv.selected) == (2, True, False, None), "defaults")
 check(tv.visible_rows == 4, f"the root's children are the top level: {tv.visible_rows}")
 check("TreeView" in repr(tv), repr(tv))
-check(tv.node_at((PAD + 2, PAD + ch * 1.5)) is B, "node_at (local)")
-check(tv.node_at((PAD + 2, PAD + ch * 10)) is None, "node_at past the rows")
+check(tv.node_at(tv.to_global((PAD + 2, PAD + ch * 1.5))) is B, "node_at (local)")
+check(tv.node_at(tv.to_global((PAD + 2, PAD + ch * 10))) is None, "node_at past the rows")
 
 # ---- left click selects; the expander toggles ------------------------------------------------
 automation.click(cell(6, 1))
@@ -199,7 +199,7 @@ check(acts == [], "a right release over another row does not activate")
 
 # ---- check boxes -----------------------------------------------------------------------------
 log.clear()
-rows_now = [tv.node_at((PAD + 2, PAD + ch * (r + 0.5))) for r in range(tv.visible_rows)]
+rows_now = [tv.node_at(tv.to_global((PAD + 2, PAD + ch * (r + 0.5)))) for r in range(tv.visible_rows)]
 rc = rows_now.index(C)
 automation.click(cell(2, rc))
 check(C.checked is True and log == [("check", "C", True)], f"a click on the check box toggles it: {log}")
@@ -239,10 +239,10 @@ tv2.scroll_row = 0
 automation.scroll(1, (600, 150))
 check(len(holder_scrolls) == 1 and tv2.scroll_row == 0, "at the top the wheel passes on")
 tv2.scroll_row = 10
-top = tv2.node_at((PAD + 2, PAD + ch / 2))
+top = tv2.node_at(tv2.to_global((PAD + 2, PAD + ch / 2)))
 big.children.insert(0, TN("new0"))
 big.children.insert(0, TN("new1"))
-check(tv2.node_at((PAD + 2, PAD + ch / 2)) is top and tv2.scroll_row == 12,
+check(tv2.node_at(tv2.to_global((PAD + 2, PAD + ch / 2))) is top and tv2.scroll_row == 12,
       f"rows added above: the same node stays at the top ({tv2.scroll_row})")
 tv2.selected = big.children[50]
 check(tv2.scroll_row <= 50 < tv2.scroll_row + page, "selecting scrolls it into view")
@@ -255,7 +255,7 @@ check(big.children.index(tv2.selected) == i0 + page - 1, f"PageDown moves a page
 
 # ---- C hooks are not reachable; Python callbacks are; show_root ------------------------------
 tv2.show_root = True
-check(tv2.visible_rows == 1 and tv2.node_at((PAD + 2, PAD + ch / 2)) is big, "show_root: the root is the one top row")
+check(tv2.visible_rows == 1 and tv2.node_at(tv2.to_global((PAD + 2, PAD + ch / 2))) is big, "show_root: the root is the one top row")
 tv2.expand(big)
 check(tv2.visible_rows == 63, f"and expands to its children: {tv2.visible_rows}")
 

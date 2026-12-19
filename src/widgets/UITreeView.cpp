@@ -1117,7 +1117,8 @@ PyObject* py_node_at(PyObject* self, PyObject* args)
     sf::Vector2f p;
     if (!mcrf::to_vector2f(pos_obj, p, "pos")) return nullptr;
     auto* nm = nodes_of(v);
-    return nm ? mcrf::treenode_py::pyobject_for(nm->node(v->keyAt(p))) : nullptr;
+    // Game coordinates, as on_click's pos: the one chain the click test uses (#730).
+    return nm ? mcrf::treenode_py::pyobject_for(nm->node(v->keyAt(v->globalToLocal(p)))) : nullptr;
 }
 
 }  // namespace
@@ -1201,7 +1202,8 @@ PyMethodDef UITreeView::methods[] = {
     {"node_at", (PyCFunction)py_node_at, METH_VARARGS,
      MCRF_METHOD(TreeView, node_at,
          MCRF_SIG("(pos: Vector)", "TreeNode | None"),
-         MCRF_DESC("The node of the row at pos, a point relative to the TreeView's top-left (None: no row)."))},
+         MCRF_DESC("The node of the row at pos, in game coordinates as on_click receives it (None: no row there)."),
+         MCRF_NOTE("Use view.to_global(local) for a point relative to the view's top-left."))},
     {NULL}
 };
 

@@ -380,8 +380,22 @@ public:
     static void clearChildren(const std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>>& children,
                               const UIDrawable* owner, const Scene* scene);
 
-    // Get the global (screen) position by walking up the parent chain (#102)
+    // Get the global (game) position of `pos`: the parent chain's transform, as drawn and
+    // hit-tested (#102, #730: rotation/origin, a ScrollView's scroll, a Grid's camera, scene.pos).
     sf::Vector2f get_global_position() const;
+
+    // #730: coordinate spaces, ONE implementation for the click test's chain (mcrf::globalToLocal),
+    // Python's to_local / to_global, global_position / global_bounds and TreeView.node_at.
+    // Game coordinates: what on_click's pos is in (the scene's space, scene.pos included).
+    // Root space: the space of the root's members (game coordinates less the scene's pos; window
+    // pixels under the engine overlay). Local space: ev.local's (see localToParentPoint).
+    sf::Vector2f rootToLocal(sf::Vector2f p) const;      // root space -> local
+    sf::Vector2f localToRoot(sf::Vector2f local) const;  // local -> root space
+    sf::Vector2f sceneOffset() const;                    // the pos of the scene holding it (else 0)
+    sf::Vector2f globalToLocal(sf::Vector2f game) const { return rootToLocal(game - sceneOffset()); }
+    sf::Vector2f localToGlobal(sf::Vector2f local) const { return localToRoot(local) + sceneOffset(); }
+    // A point in this drawable's PARENT space (where `position` is) in game coordinates.
+    sf::Vector2f parentSpaceToGlobal(sf::Vector2f p) const;
 
     // #369: the single cache-aware C++ -> Python wrapper conversion for drawables.
     // Returns the live wrapper for this drawable if one exists (preserving object
@@ -458,6 +472,7 @@ public:
     // Children: the space children are placed in, from a point in this drawable's local space,
     // and whether they are clipped to localBounds().
     virtual sf::Vector2f localToChildren(sf::Vector2f local) const { return local; }
+    virtual sf::Vector2f childrenToLocal(sf::Vector2f c) const { return c; }   // its exact inverse
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
     // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry

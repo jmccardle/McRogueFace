@@ -303,6 +303,25 @@ sf::Vector2f UIGridView::localToGridWorld(sf::Vector2f local) const
                         ty / zoom + top_spritepixels);
 }
 
+sf::Vector2f UIGridView::gridWorldToLocal(sf::Vector2f gw) const
+{
+    // localToGridWorld() run backwards (same AABB and truncated sprite-pixel origin).
+    const float grid_w_px = box.getSize().x;
+    const float grid_h_px = box.getSize().y;
+    const float rad = camera_rotation * (float)(M_PI / 180.0);
+    const float cos_r = std::cos(rad);
+    const float sin_r = std::sin(rad);
+    const float aabb_w = grid_w_px * std::abs(cos_r) + grid_h_px * std::abs(sin_r);
+    const float aabb_h = grid_w_px * std::abs(sin_r) + grid_h_px * std::abs(cos_r);
+    int left_spritepixels = satInt(center_x - (aabb_w / 2.0 / zoom));
+    int top_spritepixels  = satInt(center_y - (aabb_h / 2.0 / zoom));
+    const float tx = (gw.x - left_spritepixels) * zoom - aabb_w / 2.0f;
+    const float ty = (gw.y - top_spritepixels) * zoom - aabb_h / 2.0f;
+    // R(camera_rotation), the inverse of the R(-camera_rotation) there.
+    return sf::Vector2f(tx * cos_r - ty * sin_r + grid_w_px / 2.0f,
+                        tx * sin_r + ty * cos_r + grid_h_px / 2.0f);
+}
+
 std::optional<sf::Vector2i> UIGridView::cellAtLocal(sf::Vector2f local) const
 {
     if (!grid_data) return std::nullopt;

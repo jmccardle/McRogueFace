@@ -106,6 +106,12 @@ sf::Vector2f UIFrame::localToChildren(sf::Vector2f local) const
     return localToParentPoint(local) - position - childrenOffset();
 }
 
+sf::Vector2f UIFrame::childrenToLocal(sf::Vector2f c) const
+{
+    if (rendersToTexture()) return c + childrenOffset();
+    return parentToLocal(c + childrenOffset() + position);
+}
+
 void UIFrame::move(float dx, float dy)
 {
     position.x += dx;

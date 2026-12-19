@@ -1146,17 +1146,37 @@ sf::Transform UIDrawable::drawTransform(sf::Vector2f offset) const {
     return t;
 }
 
-// #102 - Global position calculation
+// #730: the coordinate chain (see the header). Each level is the transform the hit test applies
+// on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
+sf::Vector2f UIDrawable::rootToLocal(sf::Vector2f p) const {
+    auto par = parent.lock();
+    return parentToLocal(par ? par->localToChildren(par->rootToLocal(p)) : p);
+}
+
+sf::Vector2f UIDrawable::localToRoot(sf::Vector2f local) const {
+    const sf::Vector2f p = localToParentPoint(local);
+    auto par = parent.lock();
+    return par ? par->localToRoot(par->childrenToLocal(p)) : p;
+}
+
+sf::Vector2f UIDrawable::sceneOffset() const {
+    const UIDrawable* top = this;
+    std::shared_ptr<UIDrawable> hold;
+    for (auto p = parent.lock(); p; p = p->parent.lock()) hold = p;
+    if (hold) top = hold.get();
+    auto scene = top->parent_scene.lock();
+    return scene ? scene->position : sf::Vector2f(0.f, 0.f);
+}
+
+sf::Vector2f UIDrawable::parentSpaceToGlobal(sf::Vector2f p) const {
+    auto par = parent.lock();
+    return par ? par->localToGlobal(par->childrenToLocal(p)) : p + sceneOffset();
+}
+
+// #102 - Global position: where `pos` is in game coordinates (#730: the parents' full transform,
+// a ScrollView's scroll and the scene's pos included; it used to add the parents' positions).
 sf::Vector2f UIDrawable::get_global_position() const {
-    sf::Vector2f global_pos = position;
-
-    auto p = parent.lock();
-    while (p) {
-        global_pos += p->position;
-        p = p->parent.lock();
-    }
-
-    return global_pos;
+    return parentSpaceToGlobal(position);
 }
 
 // #138 - Global bounds (bounds in screen coordinates)
@@ -1164,13 +1184,25 @@ sf::Vector2f UIDrawable::get_global_position() const {
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
 // So global bounds are bounds translated by the parent chain's offset, never re-anchored at
 // global_position: unparented, global_bounds == bounds for every type.
+// #730: the corners go through the same chain as global_position (a rotated ancestor gives
+// the axis-aligned box of the transformed corners).
 sf::FloatRect UIDrawable::get_global_bounds() const {
-    sf::FloatRect bounds = drawnBounds();
-    for (auto p = parent.lock(); p; p = p->parent.lock()) {  // the walk get_global_position does
-        bounds.left += p->position.x;
-        bounds.top += p->position.y;
+    const sf::FloatRect b = drawnBounds();
+    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    sf::Vector2f g[4];
+    bool translation = true;   // every corner moved by the same offset: keep the size exact
+    for (int i = 0; i < 4; ++i) {
+        g[i] = parentSpaceToGlobal(corners[i]);
+        if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
     }
-    return bounds;
+    if (translation) return sf::FloatRect(g[0].x, g[0].y, b.width, b.height);
+    sf::Vector2f lo = g[0], hi = g[0];
+    for (int i = 1; i < 4; ++i) {
+        lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
+        hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
+    }
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
 // #138 - Hit testing
@@ -1868,6 +1900,17 @@ PyObject* UIDrawable::py_focus(const std::shared_ptr<UIDrawable>& self) {
     scene->setFocus(self);
     if (McRFPy_API::propagatePendingExit()) return NULL;
     Py_RETURN_NONE;
+}
+
+// #730: drawable.to_local(pos) / to_global(pos).
+PyObject* UIDrawable_convert_impl(const std::shared_ptr<UIDrawable>& target, PyObject* pos, bool to_local) {
+    if (!target) {
+        PyErr_SetString(PyExc_RuntimeError, "drawable is not initialized");
+        return nullptr;
+    }
+    sf::Vector2f p;
+    if (!mcrf::to_vector2f(pos, p, "pos")) return nullptr;
+    return PyVector(to_local ? target->globalToLocal(p) : target->localToGlobal(p)).pyObject();
 }
 
 PyObject* UIDrawable_focus_impl(const std::shared_ptr<UIDrawable>& target, bool focus) {

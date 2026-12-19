@@ -105,6 +105,21 @@ static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
     return UIDrawable_focus_impl(self->data, false);
 }
 
+// #730: drawable.to_local(pos) / to_global(pos) (UIDrawable.cpp).
+PyObject* UIDrawable_convert_impl(const std::shared_ptr<UIDrawable>& target, PyObject* pos, bool to_local);
+
+template<typename T>
+static PyObject* UIDrawable_to_local(T* self, PyObject* pos)
+{
+    return UIDrawable_convert_impl(self->data, pos, true);
+}
+
+template<typename T>
+static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
+{
+    return UIDrawable_convert_impl(self->data, pos, false);
+}
+
 // Macro to add common UIDrawable methods to a method array (without animate - for base types)
 // #185: Removed get_bounds method - use .bounds property instead
 #define UIDRAWABLE_METHODS_BASE \
@@ -163,6 +178,25 @@ static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
      MCRF_METHOD(Drawable, unfocus, \
          MCRF_SIG("()", "None"), \
          MCRF_DESC("If this drawable has its scene's keyboard focus, clear it (on_unfocus runs). Otherwise nothing happens.") \
+     )}, \
+    {"to_local", (PyCFunction)UIDrawable_to_local<PyObjectType>, METH_O, \
+     MCRF_METHOD(Drawable, to_local, \
+         MCRF_SIG("(pos: Vector)", "Vector"), \
+         MCRF_DESC("The point pos, in game coordinates (as on_click receives it), in this drawable's own local space: (0, 0) is its pos while unrotated."), \
+         MCRF_ARGS_START \
+         MCRF_ARG("pos", "A point in game coordinates: (x, y) or Vector") \
+         MCRF_RETURNS("Vector: the same point in local coordinates") \
+         MCRF_NOTE("The exact transform the click test uses: every ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's pos. to_global is its inverse.") \
+         MCRF_INPUT_GUIDE \
+     )}, \
+    {"to_global", (PyCFunction)UIDrawable_to_global<PyObjectType>, METH_O, \
+     MCRF_METHOD(Drawable, to_global, \
+         MCRF_SIG("(pos: Vector)", "Vector"), \
+         MCRF_DESC("The point pos, in this drawable's local space, in game coordinates (the space on_click's pos is in)."), \
+         MCRF_ARGS_START \
+         MCRF_ARG("pos", "A point in local coordinates: (x, y) or Vector") \
+         MCRF_RETURNS("Vector: the same point in game coordinates") \
+         MCRF_NOTE("The inverse of to_local. global_position is the parent's version of this applied to pos.") \
      )}, \
     {"realign", (PyCFunction)UIDrawable::py_realign, METH_NOARGS, \
      MCRF_METHOD(Drawable, realign, \

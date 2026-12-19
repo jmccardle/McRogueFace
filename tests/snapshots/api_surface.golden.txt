@@ -315,6 +315,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [BSP]
   prop adjacency: Any (ro)
@@ -378,6 +380,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Caption]
   prop advance: float (ro)
@@ -434,6 +438,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Circle]
   prop align: Any (rw)
@@ -478,6 +484,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Color]
   prop a: Any (rw)
@@ -667,6 +675,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Grid]
   prop align: Any (rw)
@@ -729,6 +739,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [GridData]
   prop cell_height: int (rw)
@@ -818,6 +830,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [HeightMap]
   prop size: Any (ro)
@@ -904,6 +918,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [MeshInstance]
   prop color: Color | None (rw)
@@ -1021,6 +1037,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Scene]
   prop active: bool (ro)
@@ -1092,6 +1110,8 @@ submodule clipboard
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
   meth scroll_to :: scroll_to(drawable: Drawable) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Sound]
   prop buffer: Any (ro)
@@ -1173,6 +1193,8 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [TextArea]
   prop align: Any (rw)
@@ -1239,6 +1261,8 @@ submodule clipboard
   meth scroll_to :: scroll_to(line: int) -> None
   meth select :: select(start: tuple[int, int], end: tuple[int, int]) -> None
   meth select_all :: select_all() -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth undo :: undo() -> bool
   meth unfocus :: unfocus() -> None
   meth write :: write(text: str | bytes) -> None
@@ -1300,6 +1324,8 @@ submodule clipboard
   meth resize :: resize(width, height) or (size) -> None
   meth select :: select(start: int, end: int) -> None
   meth select_all :: select_all() -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth undo :: undo() -> bool
   meth unfocus :: unfocus() -> None
 [Texture]
@@ -1492,6 +1518,8 @@ submodule clipboard
   meth resize :: resize(width, height) or (size) -> None
   meth reveal :: reveal(node: TreeNode) -> None
   meth scroll_to :: scroll_to(node: TreeNode) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [Vector]
   prop int: Any (ro)
@@ -1680,6 +1708,8 @@ submodule clipboard
   meth resize :: resize(width, height) or (size) -> None
   meth start :: start() -> None
   meth stop :: stop() -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
 [PropertyBinding]
   prop is_valid: bool (ro)
@@ -1853,6 +1883,8 @@ submodule clipboard
   meth screen_to_world :: screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None
   meth set_grid_size :: set_grid_size(width: int, depth: int) -> None
   meth set_slope_cost :: set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None
+  meth to_global :: to_global(pos: Vector) -> Vector
+  meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
   meth voxel_layer_count :: voxel_layer_count() -> int
 [VisibilityMask]

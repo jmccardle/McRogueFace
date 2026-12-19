@@ -86,15 +86,10 @@ const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& n
 
 bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
 {
-    // The chain from the root member down to `node`.
-    std::vector<std::shared_ptr<UIDrawable>> up;
-    for (auto p = node.getParent(); p; p = p->getParent()) up.push_back(p);
-    const UIDrawable* top = up.empty() ? &node : up.back().get();
-    if (!stillLinked(root, nullptr, *top)) return false;
-    sf::Vector2f p = pos - root.offset;
-    for (auto it = up.rbegin(); it != up.rend(); ++it)
-        p = (*it)->localToChildren((*it)->parentToLocal(p));
-    out = node.parentToLocal(p);
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = node.getParent(); p; p = p->getParent()) top = p;
+    if (!stillLinked(root, nullptr, top ? *top : node)) return false;
+    out = node.rootToLocal(pos - root.offset);   // the one chain (UIDrawable::rootToLocal)
     return true;
 }
 

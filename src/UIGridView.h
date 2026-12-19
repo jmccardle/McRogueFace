@@ -45,6 +45,7 @@ public:
     sf::FloatRect localBounds() const override;
     sf::FloatRect layoutBounds() const override;
     sf::Vector2f localToChildren(sf::Vector2f local) const override { return localToGridWorld(local); }
+    sf::Vector2f childrenToLocal(sf::Vector2f gw) const override { return gridWorldToLocal(gw); }
     bool clipsChildren() const override { return true; }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
@@ -129,6 +130,7 @@ public:
 
     // Cell math. local_point is relative to the widget's top-left.
     sf::Vector2f localToGridWorld(sf::Vector2f local_point) const;
+    sf::Vector2f gridWorldToLocal(sf::Vector2f world) const;   // #730: its exact inverse
     std::optional<sf::Vector2i> cellAtLocal(sf::Vector2f local_point) const;
 
     // #351 - clean-state render early-out cache. These record the inputs the
