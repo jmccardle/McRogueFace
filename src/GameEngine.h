@@ -375,6 +375,7 @@ public:
     Scene* getScene(const std::string& name);  // #118: Get scene by name
     std::shared_ptr<Scene> getSceneShared(const std::string& name);  // #464: for weak links
     std::vector<std::string> getSceneNames() const;  // #136: Get all scene names for explorer
+    size_t sceneCount() const { return scenes.size(); }  // #730: the explorer checks it every frame (no allocation)
     void changeScene(std::string);
     void changeScene(std::string sceneName, TransitionType transitionType, float duration);
     void createScene(std::string);
