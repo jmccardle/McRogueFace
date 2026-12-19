@@ -23,6 +23,7 @@
 #include "widgets/TreeNode.h"
 #include "widgets/UITextArea.h"
 #include "widgets/WidgetCommon.h"
+#include "devtools/PyExec.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -342,6 +343,43 @@ PyObject* treeRemove(PyObject*, PyObject*)
     Py_RETURN_NONE;
 }
 
+// ---- the developer tools' executor (mcrf::PyExec) -------------------------------------------
+
+// console_exec, src, mode ("single" | "eval_or_exec"), colour=False ->
+//     {"result": str, "out": str, "err": str, "chunks": [("out" | "err", text), ...]}
+PyObject* consoleExec(PyObject*, PyObject* args)
+{
+    const char* src;
+    const char* mode_name;
+    int colour = 0;
+    if (!PyArg_ParseTuple(args, "ss|p", &src, &mode_name, &colour)) return nullptr;
+    mcrf::PyExec::Mode mode;
+    if (std::string(mode_name) == "single") mode = mcrf::PyExec::Mode::Single;
+    else if (std::string(mode_name) == "eval_or_exec") mode = mcrf::PyExec::Mode::EvalOrExec;
+    else {
+        PyErr_SetString(PyExc_ValueError, "_mcrf_testhooks.console_exec: mode is 'single' or 'eval_or_exec'");
+        return nullptr;
+    }
+    auto channel = std::make_shared<mcrf::ConsoleChannel>();
+    const auto result = mcrf::PyExec::run(src, mode, "<console>", channel, colour != 0);
+    if (PyErr_Occurred()) {   // PyExec's promise: never an error left set
+        PyErr_SetString(PyExc_AssertionError, "_mcrf_testhooks.console_exec: PyExec left an error set");
+        return nullptr;
+    }
+    const char* names[] = {"done", "incomplete", "error", "exit", "refused"};
+    std::string out, err;
+    mcrf::PyRef chunks(PyList_New(0));
+    if (!chunks) return nullptr;
+    for (const auto& c : channel->take()) {
+        const bool is_out = c.stream == mcrf::ConsoleChannel::Stream::Out;
+        (is_out ? out : err) += c.text;
+        mcrf::PyRef t(Py_BuildValue("(ss#)", is_out ? "out" : "err", c.text.data(), (Py_ssize_t)c.text.size()));
+        if (!t || PyList_Append(chunks.get(), t.get()) < 0) return nullptr;
+    }
+    return Py_BuildValue("{s:s,s:s#,s:s#,s:O}", "result", names[static_cast<int>(result)], "out", out.data(),
+                         (Py_ssize_t)out.size(), "err", err.data(), (Py_ssize_t)err.size(), "chunks", chunks.get());
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -369,6 +407,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, tree_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay tree's row count, selected label, live wrapper count, its cells' text (screen) and its terminal's title."))},
     {"tree_remove", treeRemove, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay tree away."))},
+    {"console_exec", consoleExec, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, console_exec, MCRF_SIG("(src: str, mode: str, colour: bool = False)", "dict"), MCRF_DESC("Run src through the developer tools' executor (mcrf::PyExec) as '<console>'; its result and output."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,
