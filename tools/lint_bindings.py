@@ -121,6 +121,14 @@ TYPE_CLASS = {
     "PyUIEntityType": "identity", "PyGridDataType": "identity",
     "PyColorLayerType": "identity", "PyTileLayerType": "identity",
     "PyTerminalLayerType": "identity",  # #550
+    "PyThemeType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
+    "PyUITextAreaType": "identity",  # #730: widgets
+    "PyUITextInputType": "identity",
+    "PyUIButtonType": "identity",
+    "PyUIPanelType": "identity",
+    "PyUIScrollViewType": "identity",
+    "PyTreeNodeType": "identity",
+    "PyUITreeViewType": "identity",
     "PyUIEntityCollectionType": "identity", "PyUICollectionType": "identity",
     "PyDijkstraMapType": "identity",
     # 3D
@@ -136,6 +144,7 @@ TYPE_CLASS = {
     "PyDiscreteMapType": "identity",
     # accessors onto a parent-owned record: fresh per call, no state of their own
     "PyUIGridPointType": "value", "PyVoxelPointType": "value",
+    "PyTreeNodeChildrenType": "value",  # #730: a view onto a TreeNode's children
     "PyWangSetType": "value", "PyAutoRuleSetType": "value",
     "PyMeshInstanceType": "value",  # #620: (layer, id) accessor; compares by that pair
     # values: fresh per call is correct
@@ -145,6 +154,8 @@ TYPE_CLASS = {
     "PyUniformCollectionType": "value", "PyVoxelRegionType": "value",
     "PyBSPNodeType": "value", "PyBSPAdjacencyType": "value",
     "PyBSPAdjacentTilesType": "value", "PyBSPIterType": "value",
+    "PyConsoleStreamType": "value",  # #730: the dev console's sys.stdout/stderr, per run
+    "PyConsoleStdinType": "value",   # #730: the dev console's sys.stdin, per run (reads raise)
     "PyUICollectionIterType": "value", "PyUIEntityCollectionIterType": "value",
     "PyEntityCollection3DIterType": "value", "PyAStarPathIterType": "value",
 }
@@ -741,11 +752,41 @@ def struct_fields_by_name() -> dict:
 
 
 _STRUCTS = None
+_TYPE_INITS = None
+BASICSIZE = re.compile(r"\.tp_basicsize\s*=\s*sizeof\s*\(\s*(?:\w+::)*(\w+)\s*\)")
+TP_BASE = re.compile(r"\.tp_base\s*=\s*&\s*(?:\w+::)*(\w+)")
+
+
+def type_inits_by_name() -> dict:
+    """PyTypeObject initializers across src/ headers: type name -> (struct, sets tp_dealloc)."""
+    global _TYPE_INITS
+    if _TYPE_INITS is not None:
+        return _TYPE_INITS
+    _TYPE_INITS = {}
+    for p in (ROOT / "src").rglob("*.h"):
+        src = p.read_bytes()
+        for n in walk(_PARSER.parse(src).root_node):
+            if n.type != "init_declarator" or "PyTypeObject" not in text(src, n.parent):
+                continue
+            decl = text(src, n)
+            m = BASICSIZE.search(decl)
+            if m:
+                name = text(src, n.child_by_field_name("declarator")).strip()
+                _TYPE_INITS[name] = (m.group(1), ".tp_dealloc" in decl)
+    return _TYPE_INITS
+
+
+def inherits_dealloc(decl: str, struct: str) -> bool:
+    """A subtype with its base's object struct inherits the base's tp_dealloc (CPython copies
+    an unset slot from tp_base), provided the base sets one."""
+    b = TP_BASE.search(decl)
+    base = type_inits_by_name().get(b.group(1)) if b else None
+    return bool(base) and base[0] == struct and base[1]
 
 
 def check_dealloc(src: bytes, tree, rel: str) -> list:
     """Every PyTypeObject initializer whose tp_basicsize struct has C++ members must set
-    tp_dealloc."""
+    tp_dealloc, or inherit it from a tp_base with the same struct that sets it."""
     out = []
     structs = None
     for n in walk(tree.root_node):
@@ -754,8 +795,8 @@ def check_dealloc(src: bytes, tree, rel: str) -> list:
         decl = text(src, n)
         if ".tp_basicsize" not in decl or "PyTypeObject" not in text(src, n.parent):
             continue
-        m = re.search(r"\.tp_basicsize\s*=\s*sizeof\s*\(\s*(?:\w+::)*(\w+)\s*\)", decl)
-        if not m or ".tp_dealloc" in decl:
+        m = BASICSIZE.search(decl)
+        if not m or ".tp_dealloc" in decl or inherits_dealloc(decl, m.group(1)):
             continue
         structs = structs if structs is not None else struct_fields_by_name()
         if structs.get(m.group(1)):

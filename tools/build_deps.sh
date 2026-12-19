@@ -87,7 +87,7 @@ cd "$PROJECT_ROOT"
 log "Submodules"
 git submodule update --init --depth 1 --jobs 6 \
     modules/SFML modules/libtcod-headless modules/cpython \
-    modules/imgui modules/imgui-sfml modules/json modules/RapidXML modules/ghostty
+    modules/json modules/RapidXML modules/ghostty
 # libtcod vendors utf8proc as a nested submodule (see LIBTCOD_UTF8PROC below)
 git -C modules/libtcod-headless submodule update --init --depth 1 src/vendor/utf8proc
 

@@ -105,6 +105,25 @@ def recipe_drag(ns):
     check((token.x, token.y) == (690, 490), "drag: motion after the release moves nothing")
 
 
+def recipe_draggable(ns):
+    panel, closed = ns["panel"], ns["closed"]
+    automation.mouseDown((150, 110))              # the title area: the caption has no handler
+    check(mcrfpy.mouse.capture is panel, "draggable: a press on the panel captures the mouse")
+    automation.moveTo((170, 140))
+    check((panel.x, panel.y) == (120, 130), f"draggable: it follows the pointer ({panel.x}, {panel.y})")
+    automation.moveTo((-300, -300))
+    check((panel.x, panel.y) == (0, 0), f"draggable: on_move clamps it to the screen ({panel.x}, {panel.y})")
+    automation.mouseUp((-300, -300))
+    check(mcrfpy.mouse.capture is None, "draggable: the release ends the drag")
+    automation.moveTo((500, 500))
+    check((panel.x, panel.y) == (0, 0), "draggable: motion after the release moves nothing")
+    automation.mouseDown((180, 10))               # the close button, at (176, 4) in the panel
+    automation.moveTo((300, 300))
+    automation.mouseUp((300, 300))
+    check(closed == [P, R] and (panel.x, panel.y) == (0, 0),
+          f"draggable: a child button that consumes its press is a button, not a handle ({closed})")
+
+
 def recipe_grid_cells(ns):
     selected = ns["selected"]
     automation.click((2 * 16 + 8, 3 * 16 + 8))

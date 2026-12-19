@@ -11,6 +11,11 @@
 #include "UICircle.h"
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
+#include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
+#include "widgets/UIScrollView.h"
+#include "widgets/UITreeView.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -34,6 +39,7 @@
 static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjectsEnum objtype) {
     switch (objtype) {
         case PyObjectsEnum::UIFRAME:
+        case PyObjectsEnum::UISCROLLVIEW:   // #730: a Frame subtype, same object layout
             return ((PyUIFrameObject*)self)->data;
         case PyObjectsEnum::UICAPTION:
             return ((PyUICaptionObject*)self)->data;
@@ -51,6 +57,15 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyViewport3DObject*)self)->data;
         case PyObjectsEnum::UIGRIDVIEW:
             return ((PyUIGridViewObject*)self)->data;
+        case PyObjectsEnum::UITEXTAREA:
+        case PyObjectsEnum::UITEXTINPUT:
+            return ((PyUITextAreaObject*)self)->data;
+        case PyObjectsEnum::UIBUTTON:
+            return ((PyUIButtonObject*)self)->data;
+        case PyObjectsEnum::UIPANEL:
+            return ((PyUIPanelObject*)self)->data;
+        case PyObjectsEnum::UITREEVIEW:
+            return ((PyUITreeViewObject*)self)->data;
         default:
             PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
@@ -96,6 +111,7 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       opacity(other.opacity),
       hovered(false),  // Don't copy hover state
       serial_number(0),  // Don't copy serial number
+      draggable_(other.draggable_),  // #730: the property, never a drag in progress
       use_render_texture(other.use_render_texture),
       render_dirty(true)  // Force redraw after copy
 {
@@ -121,6 +137,8 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         visible = other.visible;
         opacity = other.opacity;
         hovered = false;  // Don't copy hover state
+        draggable_ = other.draggable_;  // #730: the property, never a drag in progress
+        dragging_ = false;
         use_render_texture = other.use_render_texture;
         render_dirty = true;  // Force redraw after copy
 
@@ -155,6 +173,7 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       hovered(other.hovered),
       serial_number(other.serial_number),
       input_hooks(std::move(other.input_hooks)),  // #730
+      draggable_(other.draggable_),
       render_texture(std::move(other.render_texture)),
       render_sprite(std::move(other.render_sprite)),
       use_render_texture(other.use_render_texture),
@@ -189,6 +208,8 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
 
         // Move unique_ptr members
         input_hooks = std::move(other.input_hooks);  // #730
+        draggable_ = other.draggable_;
+        dragging_ = false;
         render_texture = std::move(other.render_texture);
         render_sprite = std::move(other.render_sprite);
 
@@ -357,7 +378,7 @@ ChildZ* UIDrawable::ownerZ() const {
     if (auto scene = parent_scene.lock()) return &scene->ui_elements_z;
     auto p = parent.lock();
     if (!p) return nullptr;
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) return &std::static_pointer_cast<UIFrame>(p)->children_z;
+    if (isFrameKind(p->derived_type())) return &std::static_pointer_cast<UIFrame>(p)->children_z;
     if (p->derived_type() == PyObjectsEnum::UIGRIDVIEW) return &std::static_pointer_cast<UIGridView>(p)->children_z;
     return nullptr;
 }
@@ -377,7 +398,7 @@ void UIDrawable::markParentChildrenNeedSort() {
     }
     auto p = parent.lock();
     if (!p) return;
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) {
+    if (isFrameKind(p->derived_type())) {
         std::static_pointer_cast<UIFrame>(p)->children_need_sort = true;
     } else if (p->derived_type() == PyObjectsEnum::UIGRIDVIEW) {
         std::static_pointer_cast<UIGridView>(p)->children_need_sort = true;
@@ -1025,7 +1046,7 @@ void UIDrawable::removeFromParent() {
     if (!p) return;
 
     // Check if parent is a UIFrame or UIGrid (both have children vector)
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) {
+    if (isFrameKind(p->derived_type())) {
         auto frame = std::static_pointer_cast<UIFrame>(p);
         auto& children = *frame->children;
 
@@ -1054,6 +1075,9 @@ void UIDrawable::removeFromParent() {
             }
             view->children_need_sort = true;
         }
+    }
+    else {
+        p->releaseChild(this);   // #730: a widget's own child (a Panel's content or button)
     }
 
     parent.reset();
@@ -1122,17 +1146,37 @@ sf::Transform UIDrawable::drawTransform(sf::Vector2f offset) const {
     return t;
 }
 
-// #102 - Global position calculation
+// #730: the coordinate chain (see the header). Each level is the transform the hit test applies
+// on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
+sf::Vector2f UIDrawable::rootToLocal(sf::Vector2f p) const {
+    auto par = parent.lock();
+    return parentToLocal(par ? par->localToChildren(par->rootToLocal(p)) : p);
+}
+
+sf::Vector2f UIDrawable::localToRoot(sf::Vector2f local) const {
+    const sf::Vector2f p = localToParentPoint(local);
+    auto par = parent.lock();
+    return par ? par->localToRoot(par->childrenToLocal(p)) : p;
+}
+
+sf::Vector2f UIDrawable::sceneOffset() const {
+    const UIDrawable* top = this;
+    std::shared_ptr<UIDrawable> hold;
+    for (auto p = parent.lock(); p; p = p->parent.lock()) hold = p;
+    if (hold) top = hold.get();
+    auto scene = top->parent_scene.lock();
+    return scene ? scene->position : sf::Vector2f(0.f, 0.f);
+}
+
+sf::Vector2f UIDrawable::parentSpaceToGlobal(sf::Vector2f p) const {
+    auto par = parent.lock();
+    return par ? par->localToGlobal(par->childrenToLocal(p)) : p + sceneOffset();
+}
+
+// #102 - Global position: where `pos` is in game coordinates (#730: the parents' full transform,
+// a ScrollView's scroll and the scene's pos included; it used to add the parents' positions).
 sf::Vector2f UIDrawable::get_global_position() const {
-    sf::Vector2f global_pos = position;
-
-    auto p = parent.lock();
-    while (p) {
-        global_pos += p->position;
-        p = p->parent.lock();
-    }
-
-    return global_pos;
+    return parentSpaceToGlobal(position);
 }
 
 // #138 - Global bounds (bounds in screen coordinates)
@@ -1140,13 +1184,25 @@ sf::Vector2f UIDrawable::get_global_position() const {
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
 // So global bounds are bounds translated by the parent chain's offset, never re-anchored at
 // global_position: unparented, global_bounds == bounds for every type.
+// #730: the corners go through the same chain as global_position (a rotated ancestor gives
+// the axis-aligned box of the transformed corners).
 sf::FloatRect UIDrawable::get_global_bounds() const {
-    sf::FloatRect bounds = drawnBounds();
-    for (auto p = parent.lock(); p; p = p->parent.lock()) {  // the walk get_global_position does
-        bounds.left += p->position.x;
-        bounds.top += p->position.y;
+    const sf::FloatRect b = drawnBounds();
+    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    sf::Vector2f g[4];
+    bool translation = true;   // every corner moved by the same offset: keep the size exact
+    for (int i = 0; i < 4; ++i) {
+        g[i] = parentSpaceToGlobal(corners[i]);
+        if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
     }
-    return bounds;
+    if (translation) return sf::FloatRect(g[0].x, g[0].y, b.width, b.height);
+    sf::Vector2f lo = g[0], hi = g[0];
+    for (int i = 1; i < 4; ++i) {
+        lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
+        hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
+    }
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
 // #138 - Hit testing
@@ -1413,6 +1469,12 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UIARC, PyUIArcObject, PyUIArcType, UIArc, )
         MCRF_WRAP(UIPARTICLEEMITTER, PyUIParticleEmitterObject, PyUIParticleEmitterType, UIParticleEmitter, o->weakreflist = NULL;)
         MCRF_WRAP(UIVIEWPORT3D, PyViewport3DObject, PyViewport3DType, mcrf::Viewport3D, )
+        MCRF_WRAP(UITEXTAREA, PyUITextAreaObject, PyUITextAreaType, UITextArea, o->weakreflist = NULL;)
+        MCRF_WRAP(UITEXTINPUT, PyUITextAreaObject, PyUITextInputType, UITextArea, o->weakreflist = NULL;)
+        MCRF_WRAP(UIBUTTON, PyUIButtonObject, PyUIButtonType, UIButton, o->weakreflist = NULL;)
+        MCRF_WRAP(UIPANEL, PyUIPanelObject, PyUIPanelType, UIPanel, o->weakreflist = NULL;)
+        MCRF_WRAP(UITREEVIEW, PyUITreeViewObject, PyUITreeViewType, UITreeView, o->weakreflist = NULL;)
+        MCRF_WRAP(UISCROLLVIEW, PyUIFrameObject, PyUIScrollViewType, UIFrame, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
             return nullptr;
@@ -1840,6 +1902,17 @@ PyObject* UIDrawable::py_focus(const std::shared_ptr<UIDrawable>& self) {
     Py_RETURN_NONE;
 }
 
+// #730: drawable.to_local(pos) / to_global(pos).
+PyObject* UIDrawable_convert_impl(const std::shared_ptr<UIDrawable>& target, PyObject* pos, bool to_local) {
+    if (!target) {
+        PyErr_SetString(PyExc_RuntimeError, "drawable is not initialized");
+        return nullptr;
+    }
+    sf::Vector2f p;
+    if (!mcrf::to_vector2f(pos, p, "pos")) return nullptr;
+    return PyVector(to_local ? target->globalToLocal(p) : target->localToGlobal(p)).pyObject();
+}
+
 PyObject* UIDrawable_focus_impl(const std::shared_ptr<UIDrawable>& target, bool focus) {
     return focus ? UIDrawable::py_focus(target) : UIDrawable::py_unfocus(target);
 }
@@ -1953,6 +2026,7 @@ unsigned UIDrawable::drawableInterest(unsigned methods) const {
     if (textCallable() || (methods & H_ON_TEXT)) bits |= inputBit(InputKind::Text);
     if (focusCallable() || (methods & H_ON_FOCUS)) bits |= inputBit(InputKind::FocusIn);
     if (unfocusCallable() || (methods & H_ON_UNFOCUS)) bits |= inputBit(InputKind::FocusOut);
+    if (draggable_) bits |= inputBit(InputKind::MouseButton) | inputBit(InputKind::MouseMove);
     return bits;
 }
 
@@ -1991,7 +2065,51 @@ mcrf::InputResult UIDrawable::callPythonMethod(const char* name, PyObject* args,
 }
 
 mcrf::InputResult UIDrawable::onInput(const mcrf::InputEvent& ev) {
-    return pythonInput(ev);
+    // Motion of a drag moves first, so on_move sees (and may correct) the new position.
+    if (dragging_ && ev.kind == mcrf::InputKind::MouseMove) {
+        dragInput(ev, mcrf::InputResult::Pass);
+        return pythonInput(ev);
+    }
+    const mcrf::InputResult r = pythonInput(ev);
+    if (!draggable_ && !dragging_) return r;
+    return dragInput(ev, r);
+}
+
+void UIDrawable::setDraggable(bool on) {
+    draggable_ = on;
+    if (!on) dragging_ = false;   // the capture, if any, ends with its release as usual
+}
+
+mcrf::InputResult UIDrawable::dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python) {
+    using mcrf::InputKind; using mcrf::InputResult;
+    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+        if (ev.state == mcrf::KeyState::Pressed) {
+            // Only a press nobody consumed (nor failed on), on a drawable we can locate.
+            if (python != InputResult::Pass || !draggable_ || !ev.located || McRFPy_API::exitPending())
+                return python;
+            dragging_ = true;
+            drag_grab_ = ev.local;
+            return InputResult::Consumed;   // consumed: the router gives us the capture
+        }
+        if (ev.state == mcrf::KeyState::Released && dragging_) {
+            dragging_ = false;
+            return python == InputResult::Pass ? InputResult::Consumed : python;
+        }
+        return python;
+    }
+    if (ev.kind == InputKind::MouseMove && dragging_ && ev.located) {
+        // The grabbed point goes under the pointer: both in the parent's space, so the parent's
+        // own transform (a moved or nested parent) and this drawable's rotation are honoured.
+        const sf::Vector2f delta = localToParentPoint(ev.local) - localToParentPoint(drag_grab_);
+        if (delta.x != 0.f || delta.y != 0.f) {
+            assignPosition(position + delta);   // #426: the `pos` setter's path (marks dirty)
+            if (auto* game = McRFPy_API::game) {
+                auto& overlay = game->overlay(ev.window);
+                if (overlay.contains(*this)) overlay.markHoverDirty();
+            }
+        }
+    }
+    return python;
 }
 
 void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort) {
@@ -2232,6 +2350,11 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUICircleType)) objtype = PyObjectsEnum::UICIRCLE;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIArcType)) objtype = PyObjectsEnum::UIARC;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIParticleEmitterType)) objtype = PyObjectsEnum::UIPARTICLEEMITTER;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextAreaType)) objtype = PyObjectsEnum::UITEXTAREA;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextInputType)) objtype = PyObjectsEnum::UITEXTINPUT;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIButtonType)) objtype = PyObjectsEnum::UIBUTTON;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIPanelType)) objtype = PyObjectsEnum::UIPANEL;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITreeViewType)) objtype = PyObjectsEnum::UITREEVIEW;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

@@ -26,11 +26,27 @@ unsigned hitMask(HitClass cls);
 
 using Children = std::vector<std::shared_ptr<UIDrawable>>;
 
-// One root to hit-test: a scene's drawables, and the offset render() draws them at.
+// One root to hit-test: a scene's drawables, and the offset render() draws them at, or the
+// engine overlay's root (#730). `space` is the coordinate space the root is drawn in: a scene's
+// is game coordinates (InputEvent::pos), the overlay's window pixels (InputEvent::pixel).
+// `visible` false: the root is not drawn (an invisible scene, row 23), so hitTest finds nothing
+// in it; its drawables are still under it (globalToLocal, rootOf).
 struct InputRoot {
+    enum class Space { Game, Window };
     std::shared_ptr<Children> children;
     sf::Vector2f offset{0.f, 0.f};
+    Space space = Space::Game;
+    bool visible = true;
 };
+
+// `ev`'s position in `root`'s space.
+inline sf::Vector2f pointIn(const InputRoot& root, const InputEvent& ev)
+{
+    return root.space == InputRoot::Space::Window ? ev.pixel : ev.pos;
+}
+// `ev` as `root`'s handlers see it: `pos` (and `local`, until a delivery sets it) in the
+// root's space. A scene's root sees the event unchanged.
+InputEvent inRootSpace(const InputRoot& root, const InputEvent& ev);
 
 struct HitNode {
     std::shared_ptr<UIDrawable> node;
@@ -52,6 +68,10 @@ bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f p
 // Whether `child` is still a child of `parent` (null: a member of `root`).
 bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawable& child);
 
+// #730: the root of `stack` that `node` is attached under (the one whose member is the node's
+// top ancestor), or null when it is under none of them (detached).
+const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& node);
+
 // #730 (plan 3.3): deliver `ev` along `path` (root first; back() is the target) from the target
 // up to the root, until a node consumes it or fails, an exit is pending (#557), or the link to
 // the node called before is broken (S3): a node taken out of its parent (or out of the root
@@ -62,6 +82,19 @@ using HopHook = std::function<void(const HitNode&, InputResult)>;
 InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent& ev, bool over,
                    const std::function<void(const HitNode&)>& before = nullptr,
                    const HopHook& after = nullptr);
+
+// #590, #730: a button event hit-tested on `root` (`path`, non-empty): bubbled as above, and a
+// press is captured by the node that consumes it. The capture is set on each node before its
+// handler runs, so whatever the handler does (an injected release included) finds it, and it
+// stays only if the handler consumed the press. The outer dispatch touches it only while it is
+// its own (tagged with the press's serial): a nested event may have ended or replaced it (S2).
+// `bit`: the press's button bit. Shared by the scene and the engine overlay.
+InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, const HitPath& path,
+                         const InputEvent& ev, bool press, unsigned bit);
+
+// #730 (plan 5): a FocusIn / FocusOut for `d`, an event of its own (the next serial), at the last
+// pointer position in the space of the root `d` is under.
+void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind kind);
 
 // Deliver `ev` to one node with its per-delivery fields set. A native onInput that left a
 // Python error set is reported as a failure of that handler.

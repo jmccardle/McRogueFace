@@ -837,8 +837,12 @@ is all it needs (with `on_output` set).
 - With reporting on, a Shift + left-button drag selects, and the program is sent none of it.
 - A cell joins the selection once the pointer passes its middle.
 - The drag works on what is shown, so scrolled-back history is selectable.
+- A Shift + left press extends the selection there is to the pressed cell (a drag from there
+  keeps extending it); with no selection it starts one, as a plain press does. With reporting
+  on, a Shift press is already the selection override, so it extends the same way.
 - A drag past the edge of the layer stops at the edge. There is no autoscroll, and no
-  double-click word selection or triple-click line selection.
+  double-click word selection or triple-click line selection: nothing depends on how fast you
+  click.
 - Selected cells are drawn with foreground and background swapped.
 
 <!-- snippet: 513_terminal_mouse region=select -->
@@ -991,6 +995,7 @@ cursor = term.cursor                            # (x, y); None while scrolled ou
 
 | Member | Meaning |
 |---|---|
+| `ignore_colors` | False (default). True draws every cell in the default colours; the cells keep their own (SGR, palette, truecolour), so False brings them back, output written meanwhile included. Inverse, the selection swap and faint still apply. |
 | `background` | None (default): cells with the default background draw nothing, so what is under the layer shows. A `Color`: drawn for those cells, and reported to a program that asks (OSC 11). Explicit background colours always draw. |
 | `palette` | the 256-colour palette in use, as 256 `Color`s; assign 256 colours to replace it, None to restore the built-in one |
 | `show_cursor` | whether the layer draws the cursor at all (default True) |
@@ -1116,7 +1121,7 @@ Full signatures and docstrings are in the generated [API reference](API_REFERENC
 | Selection | `on_select`, `selected_text`, `clear_selection` |
 | Drawing | `print`, `move`, `clear`, `clear_line`, `set`, `fill`, `fill_rect`, `apply_threshold`, `apply_ranges`, `layer[x, y] = index` |
 | Reading | `screen_text`, `at`, `layer[x, y]`, `edit`, `cursor`, `cursor_style`, `cursor_visible` |
-| Appearance | `background`, `palette`, `show_cursor`, `blink_interval` |
+| Appearance | `background`, `palette`, `show_cursor`, `blink_interval`, `ignore_colors` |
 | Performance | `chunk_repaints` |
 
 Related engine APIs the guide uses: `mcrfpy.window.on_focus`, `mcrfpy.window.on_unfocus`,
@@ -1129,6 +1134,16 @@ Related engine APIs the guide uses: `mcrfpy.window.on_focus`, `mcrfpy.window.on_
 | Coverage | `missing`, `clipped`, `variant_missing`, `variant_clipped`, `variants` |
 | Tiles | `index`, `glyph`, `is_wide`, `box_tile`, `white_tile` |
 | Metrics | `ascent`, `underline_position`, `underline_thickness`, `strikethrough_position`, `strikethrough_thickness` |
+
+### From C++
+
+Everything above is also reachable from C++ without Python, which is how the native widgets
+([widgets.md](widgets.md)) and the engine's console use terminals: `TerminalLayer` has native
+sinks (`output_sink`, `select_sink`, `error_sink`), input methods (`keyInput`, `textInput`,
+`mouseInput`) and `setIgnoreColors`; `mcrf::TerminalWriter` (`src/TerminalWriter.h`) builds
+styled output without escape strings; `mcrf::buildFontAtlas` (`src/FontAtlas.h`) makes the
+atlas. A Python `on_output` or `on_select`, when set, takes precedence over the native sink.
+From Python nothing changes: a layer with no `on_output` still refuses input (section 5).
 
 ### History
 

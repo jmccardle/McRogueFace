@@ -93,7 +93,7 @@ public:
     // only where an exception does not fail the run (--continue-after-exceptions, -i).
     static bool executeScript(std::string, bool main_script = false);
     // The directory of the running engine binary (symlinks resolved). The engine's own
-    // resources (the ImGui console's font) are found here, whatever the working directory.
+    // resources (the engine font, mcrfpy.default_font) are found here, whatever the working directory.
     static std::filesystem::path executableDirectory();
     // Reads the script to run, as `python3 <path>` would (#580): a file, or a directory's
     // __main__.py. On success `path` names the file read and `from_directory` says it came
@@ -169,7 +169,15 @@ public:
     // top: step()/advance() re-raise the original exception into the script; the windowed
     // loop prints it and exits (SystemExit: its code; anything else: 1). GIL-protected.
     // `what` names the callback kind for a PEP 678 note (nullptr: no note).
+    // The developer console never ends the run (#730): while mcrf::PyExec runs on the calling
+    // thread, a non-exit exception is kept for the console (exit_on_exception or not; printed into
+    // the console instead when another is already pending), and signalCallbackException() latches
+    // nothing. A dispatcher that re-raises hands it to the console's code; the rest wait for
+    // takeConsoleCallbackError() at the end of the run. A SystemExit is unchanged (#557).
     static bool deferCallbackError(const char* what);  // true if the pending error was taken
+    // The pending exception if it was kept for the console run (a new reference, cleared), else
+    // nullptr. Called by PyExec::run when its code returns.
+    static PyObject* takeConsoleCallbackError();
     static bool exitPending();
     static bool pendingIsSystemExit();
     static void raisePendingExit();  // sets the recorded exception as the current error

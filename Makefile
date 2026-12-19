@@ -53,7 +53,7 @@
 .PHONY: wasm wasm-game wasm-debug playground playground-debug serve serve-game serve-dev serve-playground deploy-playground clean-wasm
 .PHONY: package-windows package-linux package-all package-web
 .PHONY: release
-.PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug
+.PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -254,6 +254,7 @@ debug:
 	@mkdir -p build-debug
 	@cd build-debug && cmake .. \
 		-DCMAKE_BUILD_TYPE=Debug \
+		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON && make -j$(JOBS)
 	@echo "Debug build complete! Output: build-debug/mcrogueface"
 
@@ -263,6 +264,19 @@ debug-test: debug
 		MCRF_LIB_DIR=../__lib_debug \
 		MCRF_TIMEOUT_MULTIPLIER=3 \
 		python3 run_tests.py -v -j $(TEST_JOBS) --exclude=packaging $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/debug-test.xml)
+
+# Test hooks (#730): the _mcrf_testhooks module, for tests that drive native-only paths (engine
+# overlay widgets, the native explorer). debug, asan and tsan have it; this is a Release build
+# with it, for iterating on those tests. Never package it (package-engine refuses it). The
+# runner runs a test that imports the module only on such a build and reports it as SKIP
+# (--no-skip: FAIL) on any other.
+hooks:
+	@mkdir -p build-hooks
+	@cd build-hooks && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_TEST_HOOKS=ON && make -j$(JOBS)
+	@echo "Test-hooks build complete! Output: build-hooks/mcrogueface"
+
+hooks-test: hooks
+	cd tests && MCRF_BUILD_DIR=../build-hooks python3 run_tests.py -j $(TEST_JOBS) --exclude=packaging
 
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to
@@ -304,6 +318,7 @@ asan:
 	@mkdir -p build-asan
 	@cd build-asan && cmake .. \
 		-DCMAKE_BUILD_TYPE=Debug \
+		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON \
 		-DMCRF_SANITIZE_ADDRESS=ON \
 		-DMCRF_SANITIZE_UNDEFINED=ON && make -j$(JOBS)
@@ -397,6 +412,7 @@ tsan:
 	@cd build-tsan && cmake .. \
 		-DCMAKE_BUILD_TYPE=Debug \
 		-DMCRF_FREE_THREADED_PYTHON=ON \
+		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON \
 		-DMCRF_SANITIZE_THREAD=ON && make -j$(JOBS)
 	@echo "TSan build complete! Output: build-tsan/mcrogueface"
@@ -446,7 +462,7 @@ analyze:
 
 clean-debug:
 	@echo "Cleaning debug/sanitizer builds..."
-	@rm -rf build-debug build-asan build-tsan build-fuzz
+	@rm -rf build-debug build-asan build-tsan build-fuzz build-hooks
 
 # Packaging targets using tools/package.sh
 package-windows: windows

@@ -197,6 +197,36 @@ def _one(paths, what, where):
                        % (what, where, ", ".join(p.name for p in paths)))
 
 
+# #730: a build configured with -DMCRF_TEST_HOOKS=ON carries the testing module of this name
+# (src/testhooks/TestHooks.h: keep the two in step). No package may: the module drives engine
+# internals for tests. The binary itself is the evidence, so nothing can go stale: the name is
+# compiled in only with the hooks (it is the module's entry in the builtin-module table).
+TEST_HOOKS_MODULE = "_mcrf_testhooks"
+
+
+def has_test_hooks(binary):
+    """True if the engine binary (or web build's .wasm) was built with the test hooks."""
+    needle = TEST_HOOKS_MODULE.encode("ascii")
+    keep = len(needle) - 1
+    tail = b""
+    with open(binary, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                return False
+            if needle in tail + chunk:
+                return True
+            tail = chunk[-keep:]
+
+
+def check_no_test_hooks(binary):
+    """Refuse to package a build that has the test hooks (#730)."""
+    if has_test_hooks(binary):
+        raise ProjectError("%s was built with the test hooks (MCRF_TEST_HOOKS=ON: %s module); "
+                           "packages are made from a Release build such as build/"
+                           % (binary, TEST_HOOKS_MODULE))
+
+
 class Runtime:
     """A built engine directory, Linux or Windows."""
 
@@ -288,6 +318,7 @@ class Runtime:
             raise ProjectError("%s is a Python %s%s build (debug, free-threaded or sanitizer); "
                                "packages are made from a Release build such as build/"
                                % (self.dir, self.python_version, flags))
+        check_no_test_hooks(self.exe)
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
         copy_notices(self.dir, dest, self.platform)
@@ -576,6 +607,7 @@ def web_archive(build, out):
                if not (build / n).is_file()]
     if missing:
         raise ProjectError("%s is missing %s: build it first" % (build, ", ".join(missing)))
+    check_no_test_hooks(build / "mcrogueface.wasm")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".partial")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:

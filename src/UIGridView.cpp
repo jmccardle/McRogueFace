@@ -204,6 +204,35 @@ bool UIGridView::warnTextureConflict()
     return PyErr_WarnEx(McRFPy_API::texture_warning, msg.str().c_str(), 1) == 0;
 }
 
+void UIGridView::bind(const std::shared_ptr<UIGridView>& view, std::shared_ptr<GridData> data)
+{
+    if (!view) return;
+    // #348: the persistent internal-Grid wrapper tracks the current map. Touched only if it exists.
+    if (view->cached_grid_wrapper && mcrf::python_alive()) Py_CLEAR(view->cached_grid_wrapper);
+    // #359: unregisterView matches by identity, so this is safe when other views share the old map.
+    if (view->grid_data && view->grid_data != data) view->grid_data->unregisterView(view.get());
+    view->grid_data = data;
+    // register on what was passed, not on the member (#558: the member can be cleared by a
+    // finalizer that a dropped map ran)
+    if (data) data->registerView(view);
+}
+
+void UIGridView::sizeToMap()
+{
+    const sf::Vector2i cell = cellSize();
+    const float w = grid_data ? grid_data->grid_w * static_cast<float>(cell.x) : 0.f;
+    const float h = grid_data ? grid_data->grid_h * static_cast<float>(cell.y) : 0.f;
+    size_follows_map = true;
+    applySize(w, h);
+}
+
+void UIGridView::setDefaultCamera()
+{
+    camera_is_default = true;
+    applyDefaultCamera();
+    markDirty();
+}
+
 void UIGridView::applyDefaultCamera()
 {
     // Cell (0, 0) at the top left, as at construction (#169). Depends on zoom (#530).
@@ -272,6 +301,25 @@ sf::Vector2f UIGridView::localToGridWorld(sf::Vector2f local) const
     int top_spritepixels  = satInt(center_y - (aabb_h / 2.0 / zoom));
     return sf::Vector2f(tx / zoom + left_spritepixels,
                         ty / zoom + top_spritepixels);
+}
+
+sf::Vector2f UIGridView::gridWorldToLocal(sf::Vector2f gw) const
+{
+    // localToGridWorld() run backwards (same AABB and truncated sprite-pixel origin).
+    const float grid_w_px = box.getSize().x;
+    const float grid_h_px = box.getSize().y;
+    const float rad = camera_rotation * (float)(M_PI / 180.0);
+    const float cos_r = std::cos(rad);
+    const float sin_r = std::sin(rad);
+    const float aabb_w = grid_w_px * std::abs(cos_r) + grid_h_px * std::abs(sin_r);
+    const float aabb_h = grid_w_px * std::abs(sin_r) + grid_h_px * std::abs(cos_r);
+    int left_spritepixels = satInt(center_x - (aabb_w / 2.0 / zoom));
+    int top_spritepixels  = satInt(center_y - (aabb_h / 2.0 / zoom));
+    const float tx = (gw.x - left_spritepixels) * zoom - aabb_w / 2.0f;
+    const float ty = (gw.y - top_spritepixels) * zoom - aabb_h / 2.0f;
+    // R(camera_rotation), the inverse of the R(-camera_rotation) there.
+    return sf::Vector2f(tx * cos_r - ty * sin_r + grid_w_px / 2.0f,
+                        tx * sin_r + ty * cos_r + grid_h_px / 2.0f);
 }
 
 std::optional<sf::Vector2i> UIGridView::cellAtLocal(sf::Vector2f local) const
@@ -1154,8 +1202,7 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     // #359 - Register with the map so data-layer mutations invalidate THIS view's
     // cache and push dirt up ITS ancestor chain. Registration order matters: the
     // creating view is views.front().
-    self->data->grid_data = grid_data;  // (see above)
-    grid_data->registerView(self->data);
+    UIGridView::bind(self->data, grid_data);  // (see above)
 
     // Never reset weakreflist here: tp_new zero-fills it, and a re-run __init__ would
     // orphan the wrapper cache's weak reference (a use-after-free, #468).
@@ -1313,8 +1360,7 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
         // a local copy: dropping the old map in the assignment can run a finalizer (user code)
         // that clears grid_data again; register on what was assigned, not on the member (#558)
         const std::shared_ptr<GridData> assigned = pygrid->data;
-        self->data->grid_data = assigned;
-        if (assigned) assigned->registerView(self->data);
+        UIGridView::bind(self->data, assigned);
         return 0;
     }
     // A Grid/GridView: share the map it is looking at.
@@ -1322,11 +1368,10 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
         PyUIGridViewObject* pyview = (PyUIGridViewObject*)value;
         if (pyview->data->grid_data) {
             const std::shared_ptr<GridData> assigned = pyview->data->grid_data;
-            self->data->grid_data = assigned;
             // #359: register self alongside the original owner (and any other
             // secondary views) -- does not disturb primaryView() identity,
             // which stays views.front() (the original creator).
-            assigned->registerView(self->data);
+            UIGridView::bind(self->data, assigned);
             return 0;
         }
         self->data->grid_data = nullptr;

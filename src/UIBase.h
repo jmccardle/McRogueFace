@@ -105,6 +105,21 @@ static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
     return UIDrawable_focus_impl(self->data, false);
 }
 
+// #730: drawable.to_local(pos) / to_global(pos) (UIDrawable.cpp).
+PyObject* UIDrawable_convert_impl(const std::shared_ptr<UIDrawable>& target, PyObject* pos, bool to_local);
+
+template<typename T>
+static PyObject* UIDrawable_to_local(T* self, PyObject* pos)
+{
+    return UIDrawable_convert_impl(self->data, pos, true);
+}
+
+template<typename T>
+static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
+{
+    return UIDrawable_convert_impl(self->data, pos, false);
+}
+
 // Macro to add common UIDrawable methods to a method array (without animate - for base types)
 // #185: Removed get_bounds method - use .bounds property instead
 #define UIDRAWABLE_METHODS_BASE \
@@ -163,6 +178,25 @@ static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
      MCRF_METHOD(Drawable, unfocus, \
          MCRF_SIG("()", "None"), \
          MCRF_DESC("If this drawable has its scene's keyboard focus, clear it (on_unfocus runs). Otherwise nothing happens.") \
+     )}, \
+    {"to_local", (PyCFunction)UIDrawable_to_local<PyObjectType>, METH_O, \
+     MCRF_METHOD(Drawable, to_local, \
+         MCRF_SIG("(pos: Vector)", "Vector"), \
+         MCRF_DESC("The point pos, in game coordinates (as on_click receives it), in this drawable's own local space: (0, 0) is its pos while unrotated."), \
+         MCRF_ARGS_START \
+         MCRF_ARG("pos", "A point in game coordinates: (x, y) or Vector") \
+         MCRF_RETURNS("Vector: the same point in local coordinates") \
+         MCRF_NOTE("The exact transform the click test uses: every ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's pos. to_global is its inverse.") \
+         MCRF_INPUT_GUIDE \
+     )}, \
+    {"to_global", (PyCFunction)UIDrawable_to_global<PyObjectType>, METH_O, \
+     MCRF_METHOD(Drawable, to_global, \
+         MCRF_SIG("(pos: Vector)", "Vector"), \
+         MCRF_DESC("The point pos, in this drawable's local space, in game coordinates (the space on_click's pos is in)."), \
+         MCRF_ARGS_START \
+         MCRF_ARG("pos", "A point in local coordinates: (x, y) or Vector") \
+         MCRF_RETURNS("Vector: the same point in game coordinates") \
+         MCRF_NOTE("The inverse of to_local. global_position is the parent's version of this applied to pos.") \
      )}, \
     {"realign", (PyCFunction)UIDrawable::py_realign, METH_NOARGS, \
      MCRF_METHOD(Drawable, realign, \
@@ -258,6 +292,34 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     return 0;
 }
 
+// #730 (plan 6.1): draggable
+template<typename T>
+static PyObject* UIDrawable_get_draggable(T* self, void* closure)
+{
+    return PyBool_FromLong(self->data->draggable());
+}
+
+template<typename T>
+static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
+{
+    if (!value || !PyBool_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "draggable must be a boolean");
+        return -1;
+    }
+    self->data->setDraggable(value == Py_True);
+    return 0;
+}
+
+#define MCRF_DOC_DRAGGABLE \
+    "Whether a left-button drag moves it (bool, default False). A draggable drawable takes clicks " \
+    "(it is not click-through). A left press that reaches it unconsumed (on_click passed, or there is " \
+    "none) is consumed and captures the mouse; while the button is held, it follows the pointer, " \
+    "in its parent's coordinates, wherever the pointer goes; the release ends the drag. on_click sees the " \
+    "press and the release (the drop) and can veto the drag by consuming the press; on_move runs after " \
+    "each move, so it can clamp. No bounds. Setting False ends a drag in progress. On a widget, a press " \
+    "the widget acts on keeps its action (a TreeView row, a ScrollView scrollbar) and the others drag; " \
+    "a Button or TextArea acts on every press, so there the drag takes the left button instead."
+
 // Macro to add common UIDrawable properties to a getsetters array
 #define UIDRAWABLE_GETSETTERS \
     {"visible", (getter)UIDrawable_get_visible<PyObjectType>, (setter)UIDrawable_set_visible<PyObjectType>, \
@@ -269,7 +331,9 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
      MCRF_PROPERTY(opacity, \
          "Opacity level (0.0 = transparent, 1.0 = opaque). " \
          "Automatically clamped to valid range [0.0, 1.0]." \
-     ), NULL}
+     ), NULL}, \
+    {"draggable", (getter)UIDrawable_get_draggable<PyObjectType>, (setter)UIDrawable_set_draggable<PyObjectType>, \
+     MCRF_PROPERTY(draggable, MCRF_DOC_DRAGGABLE), NULL}
 
 // #122 & #102: Macro for parent/global_position properties (requires closure with type enum)
 // These need the PyObjectsEnum value in closure, so they're added separately in each class
@@ -282,8 +346,9 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
      ), (void*)type_enum}, \
     {"global_position", (getter)UIDrawable::get_global_pos, NULL, \
      MCRF_PROPERTY(global_position, \
-         "Global screen position (read-only). " \
-         "Calculates absolute position by walking up the parent chain." \
+         "Where pos is in game coordinates (Vector, read-only), the space on_click's pos is in: " \
+         "every ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's pos applied. " \
+         "For an unrotated drawable it equals to_global((0, 0)); to_local / to_global convert any point." \
      ), (void*)type_enum}, \
     {"bounds", (getter)UIDrawable::get_bounds_py, NULL, \
      MCRF_PROPERTY(bounds, \
@@ -298,7 +363,8 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
          "Axis-aligned bounding box in screen coordinates (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is bounds moved by the parent chain's offset, so with no parent it equals bounds." \
+         "It is bounds taken through the same transform as global_position (an ancestor's rotation gives the box of the turned corners), " \
+         "so with no parent and the scene at (0, 0) it equals bounds." \
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \

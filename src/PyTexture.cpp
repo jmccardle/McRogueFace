@@ -7,6 +7,8 @@
 #include <cmath>
 #include <algorithm>
 #include <vector>
+#include <stdexcept>
+#include <string>
 
 PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
 : source(filename), sprite_width(sprite_w), sprite_height(sprite_h), sheet_width(0), sheet_height(0),
@@ -77,7 +79,7 @@ std::shared_ptr<PyTexture> PyTexture::from_rendered(sf::RenderTexture& render_te
 }
 
 // Factory method to create texture from an sf::Image (for LDtk flip-baked atlases)
-std::shared_ptr<PyTexture> PyTexture::from_image(
+std::shared_ptr<PyTexture> PyTexture::fromImageOrThrow(
     const sf::Image& img, int sprite_w, int sprite_h,
     const std::string& name)
 {
@@ -87,12 +89,17 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     auto ptex = std::make_shared<MakeSharedEnabler>();
 
     auto isz = img.getSize();
-    if (!check_sprite_size(sprite_w, sprite_h, isz)) return nullptr;
+    if (!sprite_size_fits(sprite_w, sprite_h, isz)) {
+        throw std::invalid_argument(
+            "sprite size " + std::to_string(sprite_w) + "x" + std::to_string(sprite_h) +
+            " must be at least 1x1 and no larger than the " + std::to_string(isz.x) + "x" +
+            std::to_string(isz.y) + " image");
+    }
     if (!ptex->texture.loadFromImage(img)) {
-        PyErr_Format(PyExc_ValueError,
-            "%ux%u exceeds the maximum texture size %u on this device (or the texture could not be created)",
-            isz.x, isz.y, (unsigned)sf::Texture::getMaximumSize());
-        return nullptr;
+        throw std::invalid_argument(
+            std::to_string(isz.x) + "x" + std::to_string(isz.y) + " exceeds the maximum texture size " +
+            std::to_string((unsigned)sf::Texture::getMaximumSize()) +
+            " on this device (or the texture could not be created)");
     }
     ptex->texture.setSmooth(false);
     ptex->image = img;  // #515: the CPU mirror
@@ -103,10 +110,22 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     ptex->sprite_height = sprite_h;
 
     auto size = ptex->texture.getSize();
-    ptex->sheet_width = size.x / sprite_w;    // #690: check_sprite_size passed above
+    ptex->sheet_width = size.x / sprite_w;    // #690: sprite_size_fits passed above
     ptex->sheet_height = size.y / sprite_h;
 
     return ptex;
+}
+
+std::shared_ptr<PyTexture> PyTexture::from_image(
+    const sf::Image& img, int sprite_w, int sprite_h,
+    const std::string& name)
+{
+    try {
+        return fromImageOrThrow(img, sprite_w, sprite_h, name);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    }
 }
 
 sf::Sprite PyTexture::sprite(int index, sf::Vector2f pos,  sf::Vector2f s)

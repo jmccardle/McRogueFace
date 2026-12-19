@@ -7,7 +7,7 @@ the missing file.
 
 Now:
 1. From an empty working directory the engine font loads (it is resolved next to the engine,
-   as the ImGui console's is, #650) and Caption works.
+   as the developer console's is, #650) and Caption works.
 2. An engine with no font beside it (a broken install: a copy of the binary in a scratch
    directory) raises OSError naming the full path, from default_font and from Caption;
    the failure is not cached, so the next use raises again, and assigning a Font fixes it.

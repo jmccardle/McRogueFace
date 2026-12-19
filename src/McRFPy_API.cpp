@@ -47,6 +47,8 @@
 #include "UIDrawable.h"
 #include "McRFPy_Automation.h"
 #include "PyClipboard.h"  // #592
+#include "Theme.h"  // #730
+#include "devtools/PyExec.h"  // #730: the console never ends the run
 // Note: McRFPy_Libtcod.h removed in #215 - functionality moved to mcrfpy.bresenham()
 #include "McRFPy_Doc.h"
 #include "platform.h"
@@ -105,10 +107,6 @@
 #endif
 #include <sys/stat.h>  // mkdir
 #include <unordered_set>  // #359 - dedupe shared GridData during find/findAll walk
-// ImGui is only available for SFML builds
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "ImGuiConsole.h"
-#endif
 #include "BenchmarkLogger.h"
 #include "UI.h"
 #include "UICollection.h"  // #430: UICollection::pyobject_for (Scene.children)
@@ -116,6 +114,13 @@
 #include "UICircle.h"
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
+#include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
+#include "widgets/UIScrollView.h"
+#include "widgets/TreeNode.h"
+#include "testhooks/TestHooks.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
 #include "Resources.h"
@@ -393,6 +398,11 @@ static PyGetSetDef mcrfpy_module_getset[] = {
          "Built-in default TOP. A Caption copies it at construction, so changing it "
          "does not move existing captions. Set TextBaseline.EM_TOP for the pre-0.3.3 placement."
      ), NULL},
+    {"theme", PyTheme::get_global, NULL,
+     MCRF_PROPERTY(theme,
+         "The global widget theme (Theme, read-only: change its fields, or update() it from another "
+         "Theme). Every widget without a theme of its own, and the engine's console, read it live."
+     ), NULL},
     {"save_dir", mcrfpy_get_save_dir, NULL,
      MCRF_PROPERTY(save_dir,
          "Directory used for persistent save data (str, read-only). '/save' under Emscripten."
@@ -644,11 +654,16 @@ static PyMethodDef mcrfpyMethods[] = {
     {"set_dev_console", McRFPy_API::_setDevConsole, METH_VARARGS,
      MCRF_METHOD(mcrfpy, set_dev_console,
          MCRF_SIG("(enabled: bool)", "None"),
-         MCRF_DESC("Enable or disable the developer console overlay."),
+         MCRF_DESC("Enable or disable the developer tools (the console, its code editor and the scene explorer), "
+                   "drawn over the game on every platform with a window, desktop and web."),
          MCRF_ARGS_START
-         MCRF_ARG("enabled", "True to enable the console (default), False to disable")
+         MCRF_ARG("enabled", "True: Window.console_key / Window.explorer_key open the tools. False: every tool is "
+                             "closed, the keyboard focus a tool held is dropped, and those keys reach the game.")
          MCRF_RETURNS("None")
-         MCRF_NOTE("When disabled, the grave/tilde key will not open the console. Use this to ship games without debug features.")
+         MCRF_NOTE("Never called, the tools are enabled with a window and disabled under --headless (a headless "
+                   "test calls set_dev_console(True) to drive them). Enabling opens nothing; the hotkey does. "
+                   "A focused tool takes every key and text event; Esc or a click outside the tools gives the "
+                   "keyboard back to the game. Call set_dev_console(False) to ship a game without them.")
      )},
 
     {"start_benchmark", McRFPy_API::_startBenchmark, METH_NOARGS,
@@ -813,6 +828,7 @@ static bool python_references_released = false;
 // traceback, which is what the script that receives it from step() gets to see.
 // Released in release_python_references() (#468).
 static PyObject* pending_callback_exc = nullptr;
+static bool pending_for_console = false;   // #730: kept for the PyExec run in progress
 
 static PyObject* mcrfpy_atexit_release(PyObject*, PyObject*)
 {
@@ -935,11 +951,13 @@ void McRFPy_API::release_python_references()
         }
     }
     Py_CLEAR(pending_callback_exc);
+    pending_for_console = false;
     Py_CLEAR(close_hook_entry);
     Py_CLEAR(threading_atexits);
     mcrf::audio::shutdown();
     default_font.reset();
     default_texture.reset();
+    mcrf::releaseThemeReferences();   // #730: the global theme's font
 
     // Statics.
     PyKey::release_statics();
@@ -1032,6 +1050,12 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
         &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,
+        &mcrfpydef::PyUITextAreaType,  // #730
+        &mcrfpydef::PyUITextInputType,
+        &mcrfpydef::PyUIButtonType,
+        &mcrfpydef::PyUIPanelType,
+        &mcrfpydef::PyUIScrollViewType,
+        &mcrfpydef::PyUITreeViewType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1052,6 +1076,13 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,  // #252/#361: the widget. "Grid" is an alias.
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
+        &mcrfpydef::PyUITextAreaType,  // #730: widgets
+        &mcrfpydef::PyUITextInputType,
+        &mcrfpydef::PyUIButtonType,
+        &mcrfpydef::PyUIPanelType,
+        &mcrfpydef::PyUIScrollViewType,  // a Frame subtype: after Frame
+        &mcrfpydef::PyTreeNodeType,      // #730: not a drawable
+        &mcrfpydef::PyUITreeViewType,
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
@@ -1063,6 +1094,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*grid layers (#147)*/
         &PyColorLayerType, &PyTileLayerType,
         &mcrfpydef::PyTerminalLayerType,  // #550 (EXPERIMENTAL): a TileLayer driven by libghostty-vt
+
+        /*widgets (#730, EXPERIMENTAL)*/
+        &mcrfpydef::PyThemeType,
 
         /*timer*/
         &PyTimerType,
@@ -1130,6 +1164,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*collections & iterators - returned by .children/.entities but not directly instantiable*/
         &PyUICollectionType, &PyUICollectionIterType,
+        &mcrfpydef::PyTreeNodeChildrenType,  // #730: node.children
         &PyUIEntityCollectionType, &PyUIEntityCollectionIterType,
 
         /*pathfinding iterator - returned by AStarPath.__iter__() but not directly instantiable*/
@@ -1150,6 +1185,10 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         nullptr};
     
+    // #730: Theme
+    mcrfpydef::PyThemeType.tp_methods = PyTheme::methods;
+    mcrfpydef::PyThemeType.tp_getset = PyTheme::getsetters;
+
     // Set up PyWindowType methods and getsetters before PyType_Ready
     PyWindowType.tp_methods = PyWindow::methods;
     PyWindowType.tp_getset = PyWindow::getsetters;
@@ -1430,6 +1469,16 @@ del _builtins
     }
     mcrfpy_module_instance = Py_NewRef(m);
     return module.release();
+}
+
+// The engine's builtin modules, registered before either init path initializes Python.
+static void register_builtin_modules()
+{
+    PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+#ifdef MCRF_TEST_HOOKS
+    // #730: test-only builds; a module of its own, so mcrfpy is the same with or without it.
+    PyImport_AppendInittab(mcrf::testhooks::MODULE_NAME, &mcrf::testhooks::PyInit);
+#endif
 }
 
 // init_python - configure interpreter details here
@@ -1875,7 +1924,7 @@ PyStatus McRFPy_API::init_python_with_config(const McRogueFaceConfig& config)
 #endif // __EMSCRIPTEN__
 
     // Register mcrfpy module before initialization
-    PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+    register_builtin_modules();
 
     status = Py_InitializeFromConfig(&pyconfig);
 #ifndef __EMSCRIPTEN__  // no sibling venv on web: sibling_site_packages is never set
@@ -1906,7 +1955,7 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
 
     // build API exposure before python initialization
     if (!Py_IsInitialized()) {
-        PyImport_AppendInittab("mcrfpy", &PyInit_mcrfpy);
+        register_builtin_modules();
         // use full path version of argv[0] from OS to init python
         PyStatus status = init_python(narrow_string(executable_filename()).c_str(), config);
         if (PyStatus_Exception(status)) {
@@ -2619,7 +2668,7 @@ static void find_in_collection(std::vector<std::shared_ptr<UIDrawable>>* collect
         }
         
         // Recursively search in Frame children
-        if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+        if (isFrameKind(drawable->derived_type())) {
             auto frame = std::static_pointer_cast<UIFrame>(drawable);
             find_in_collection(frame->children.get(), pattern, find_all, results, visited_grids);
             if (!find_all && PyList_Size(results) > 0) {
@@ -2887,9 +2936,11 @@ PyObject* McRFPy_API::_setDevConsole(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    ImGuiConsole::setEnabled(enabled);
-#endif
+    if (!game) {
+        PyErr_SetString(PyExc_RuntimeError, "set_dev_console: no engine");
+        return NULL;
+    }
+    game->setDevToolsEnabled(enabled != 0);
     Py_RETURN_NONE;
 }
 
@@ -3014,9 +3065,15 @@ bool McRFPy_API::deferCallbackError(const char* what) {
     // there, any other exception is printed (print_callback_error).
     if (!game || !game->inFrame()) return false;
     const bool is_exit = PyErr_ExceptionMatches(PyExc_SystemExit);
+    // #730: the developer console never ends the run. A callback its code caused is kept for
+    // the console run (re-raised into its code by a synchronous dispatcher, else reported when
+    // the run returns), whatever exit_on_exception says; with one already pending it is printed
+    // by the caller, into the console's sys.stderr.
+    const bool for_console = !is_exit && mcrf::PyExec::runningOnThisThread();
+    if (for_console && pending_callback_exc) return false;
     // Continue mode (#569): read at the time of the exception, so a host that flips
     // mcrfpy.config.exit_on_exception at runtime is respected.
-    if (!is_exit && !game->getConfig().exit_on_exception) return false;
+    if (!is_exit && !for_console && !game->getConfig().exit_on_exception) return false;
     PyObject* exc = PyErr_GetRaisedException();
     if (!exc) return false;
     if (is_exit) {
@@ -3031,8 +3088,17 @@ bool McRFPy_API::deferCallbackError(const char* what) {
         Py_DECREF(exc);   // the first one wins: the frame stops dispatching after it
     } else {
         pending_callback_exc = exc;
+        pending_for_console = for_console;
     }
     return true;
+}
+
+PyObject* McRFPy_API::takeConsoleCallbackError() {
+    if (!pending_callback_exc || !pending_for_console) return nullptr;
+    PyObject* exc = pending_callback_exc;
+    pending_callback_exc = nullptr;
+    pending_for_console = false;
+    return exc;
 }
 
 bool McRFPy_API::exitPending() { return pending_callback_exc != nullptr; }
@@ -3056,6 +3122,7 @@ bool McRFPy_API::propagatePendingExit() {
 void McRFPy_API::raisePendingExit() {
     PyObject* exc = pending_callback_exc;
     pending_callback_exc = nullptr;
+    pending_for_console = false;
     PyErr_SetRaisedException(exc);   // steals
 }
 
@@ -3066,6 +3133,7 @@ void McRFPy_API::signalCallbackException() {
     if (!game) return;
     const auto& config = game->getConfig();
     if (!config.exit_on_exception || config.interactive_mode) return;
+    if (mcrf::PyExec::runningOnThisThread()) return;   // #730: the console never ends the run
     signalPythonException();
 }
 

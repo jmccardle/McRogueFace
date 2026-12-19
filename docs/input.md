@@ -11,12 +11,14 @@ would, and checks the result.
 | I want to | Read |
 |---|---|
 | make a button inside a panel | sections 1 and 2 |
-| drag something | section 3 |
+| drag something | section 3 (`draggable` for the plain case) |
 | click cells of a map | section 4 |
 | highlight what the mouse is over | section 5 |
 | zoom or scroll with the wheel | section 6 |
 | type into a text field | section 7 |
 | rotate a drawable | section 8 |
+| turn a click position into a drawable's own coordinates | section 3 (positions) |
+| use the native widgets (buttons, text fields, panels, trees) | [widgets.md](widgets.md) |
 | port a 0.6 game | section 10 |
 
 ---
@@ -165,9 +167,65 @@ token.on_click = on_click
 token.on_move = on_move
 ```
 
+### `draggable`: the same drag with no code
+
+Setting `draggable = True` on any drawable gives it exactly that gesture. A left press that
+reaches it unconsumed (its `on_click` returned a falsy value, or it has none) is consumed, so it
+takes the capture; while the button is held it follows the pointer, in its parent's coordinates,
+keeping the grabbed point under the pointer; the release ends the drag. A draggable drawable is
+never click-through. Your handlers still see everything: `on_click` gets the press and the release
+(the drop), and can veto the drag by returning `True` from the press; `on_move` runs after each
+move, so it can clamp. There are no bounds unless you add them. A child that consumes its own
+press keeps the press; a child that passes it lets the press bubble up, so a draggable panel is
+dragged by its title bar and still has working buttons. The widgets follow the same rule: a press
+a widget acts on keeps its action (a `TreeView` row selects, a `ScrollView` scrollbar scrolls, a
+`Panel`'s title-bar buttons press) and any other press drags. A `Button` or a `TextArea` acts on
+every press, so on a draggable one the drag takes the left button: it is moved, not pressed or
+selected, by the mouse.
+
+<!-- recipe: draggable -->
+```python
+scene = mcrfpy.Scene("draggable")
+panel = mcrfpy.Frame(pos=(100, 100), size=(200, 120), fill_color=(40, 40, 60))
+title = mcrfpy.Caption(text="Drag me", pos=(8, 4))
+close = mcrfpy.Frame(pos=(176, 4), size=(16, 16), fill_color=(160, 60, 60))
+panel.children.append(title)
+panel.children.append(close)
+scene.children.append(panel)
+mcrfpy.current_scene = scene
+panel.draggable = True
+closed = []
+close.on_click = lambda pos, button, action: closed.append(action) or True   # a button: consumes
+
+
+def keep_on_screen(pos):
+    panel.x = min(max(panel.x, 0), 1024 - panel.w)
+    panel.y = min(max(panel.y, 0), 768 - panel.h)
+
+
+panel.on_move = keep_on_screen
+```
+
 A release the window never receives is delivered to the holder at the last known position, on
 the next press of that button or when the window loses focus. Making another scene current releases the capture: the holder gets the
 release of each button it held.
+
+### A press seen on the way: `Panel` raising
+
+One thing happens to a press before the handlers run: a `Panel` (a native widget,
+[widgets.md](widgets.md)) that contains the press raises itself above its siblings, even when
+a child inside it (a text field, a title-bar button) consumes the press. The child still gets
+the press, and the return rule is unchanged; only the panel's `z_index` moves. A panel made with
+`raise_on_press=False` does not do this.
+
+### Positions: game coordinates, `to_local` and `to_global`
+
+Every position a handler receives is in game coordinates; every drawable's `pos` is in its
+parent's. `drawable.to_local(pos)` turns a game point into the drawable's own space (`(0, 0)` is
+its `pos` while unrotated) and `drawable.to_global(pos)` does the reverse, with exactly the
+transform the hit test uses: each ancestor's position, rotation and origin, a `ScrollView`'s
+scroll, a Grid's camera and `scene.pos`. `global_position` and `global_bounds` use the same
+transform. [widgets.md](widgets.md), section 9, has a tested example.
 
 ---
 
@@ -302,7 +360,8 @@ Each scene has at most one focused drawable, `scene.focused`. It changes:
 - when the player presses a mouse button: the press focuses the deepest drawable under the
   pointer that has a click handler **and** `on_key` or `on_text`. A press anywhere else clears the
   focus. (A drawable that should take the focus but has nothing to do on a click gives itself an
-  `on_click` that returns `True`.);
+  `on_click` that returns `True`.) A press on a `Button` leaves the focus where it is, so clicking
+  a toolbar button keeps typing in the text field;
 - from code: `drawable.focus()`, `drawable.unfocus()`, `scene.focused = drawable` or `None`;
 - when the focused drawable is removed or hidden: the focus ends at the next key, press, or read
   of `focused`.
@@ -366,6 +425,14 @@ widget an entry focuses, ever sees them.
 A `TerminalLayer` is keyboard-driven through either the scene or a focused Grid: see
 [terminal.md](terminal.md), section 6.
 
+**The developer tools come first.** The console, its code editor and the scene explorer
+([devtools.md](devtools.md)) sit above every scene. While one of them has the keyboard focus it
+takes every key and every text event, F-keys, arrows and releases included: neither
+`scene.on_key` nor a focused drawable sees them, and `mcrfpy.keyboard` holds nothing. Esc, or a
+press anywhere outside the tools (which still reaches the scene, consumed or not), gives the
+keyboard back. Their hotkeys, `Window.console_key` and `Window.explorer_key`, never reach the game
+while the tools are enabled; `mcrfpy.set_dev_console(False)` disables them and frees the keys.
+
 ---
 
 ## 8. Rotation and origin
@@ -423,4 +490,5 @@ are tested that way (`tests/integration/input_guide_recipes_test.py`).
 | `Sprite.origin` in texture pixels | In drawn pixels: multiply by `scale` |
 | A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `pos + origin` |
 | `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
+| `global_position` / `global_bounds` added up the parents' positions | They use the hit test's transform (rotation, a ScrollView's scroll, a Grid's camera, `scene.pos`); `to_local` / `to_global` convert any point |
 | Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |

@@ -1,4 +1,7 @@
-"""#650: the ImGui console's font is the engine's own: found next to the engine, from any cwd.
+"""#650: the developer console's font is the engine's own: found next to the engine, from any cwd.
+
+Since #730 the console is native and draws with theme.font (None: mcrfpy.default_font, the
+engine font next to the binary); this keeps the original report's scenario.
 
 It was loaded from ./assets/McRogueFaceMono-Regular.ttf, relative to the working directory. A
 windowed engine started anywhere else handed ImGui a missing file: a debug or sanitizer

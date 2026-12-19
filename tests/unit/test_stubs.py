@@ -173,7 +173,9 @@ def test_automation_module():
 # typed, and every property a declared type. Add a class here once its docstrings are typed.
 STRICT_CLASSES = ("Viewport3D", "Entity3D", "Model3D", "Billboard", "VoxelGrid",
                   "VoxelRegion", "EntityCollection3D", "EntityCollection3DIter",
-                  "VoxelPoint", "Keyboard")
+                  "VoxelPoint", "Keyboard",
+                  "Theme", "Button", "TextInput", "TextArea", "Panel", "ScrollView",
+                  "TreeNode", "TreeNodeChildren", "TreeView")
 
 
 def load_generator():
@@ -236,7 +238,9 @@ def test_strict_classes():
         for pname, attr in vars(cls).items():
             if pname in drawable_surface or not gen.is_property_descriptor(attr):
                 continue
-            if gen.property_type_hint(attr.__doc__ or "") == "Any":
+            doc = attr.__doc__ or ""
+            # "(Any)" written in the docstring is a type (TreeNode.data holds any object).
+            if gen.property_type_hint(doc) == "Any" and "(Any" not in doc:
                 bad.append(f"{name}.{pname} (property type)")
         if bad:
             print(f"FAIL {name}: untyped in the docstring: {sorted(set(bad))}")

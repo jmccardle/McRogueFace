@@ -1,3 +1,4 @@
+#include "WidgetClock.h"  // #730
 #include "GameEngine.h"
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
@@ -13,11 +14,6 @@
 #include "Timer.h"
 #include "BenchmarkLogger.h"
 #include "platform/GLContext.h"
-// ImGui is only available for SFML builds (not headless, not SDL2)
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "imgui.h"
-#include "imgui-SFML.h"
-#endif
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -26,6 +22,9 @@
 #include "Utf8.h"  // #477
 #include "PyKey.h"
 #include "PyWindow.h"  // #591: focus callbacks
+#include "InputRouter.h"  // #730
+#include "ViewMapping.h"  // #730
+#include "UIFrame.h"     // #730: the engine overlay's root
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #endif
@@ -207,17 +206,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         if (!mcrf::gl::initGL()) {
             fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Initialize ImGui for the window (SFML builds only)
-        if (ImGui::SFML::Init(*window)) {
-            imguiInitialized = true;
-            // Register settings handler before .ini is loaded (happens on first frame)
-            ImGuiConsole::registerSettingsHandler();
-            // Load the engine font for crisp console text (will be overridden by .ini if present)
-            ImGuiConsole::reloadFont(16.0f);
-        }
-#endif
     }
 
     const sf::Vector2u size = renderSize();
@@ -303,6 +291,10 @@ void GameEngine::releasePythonReferences()
     auto doomed = std::move(scenes);
     scenes.clear();
     doomed.clear();
+    // #730: the developer tools' panels, then the engine overlay's content, after the scenes
+    // (the overlay's root stays, and holds nothing).
+    main_devtools.release();
+    main_overlay.release();
 }
 
 GameEngine::~GameEngine()
@@ -334,20 +326,9 @@ void GameEngine::cleanup()
         McRFPy_API::game = nullptr;
     }
     
-    // Close window FIRST - ImGui-SFML requires window to be closed before Shutdown()
-    // because Shutdown() destroys sf::Cursor objects that the window may reference.
-    // See: modules/imgui-sfml/README.md - "Call ImGui::SFML::Shutdown() after window.close()"
     if (window && window->isOpen()) {
         window->close();
     }
-
-    // Shutdown ImGui AFTER window is closed to avoid X11 BadCursor errors
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (imguiInitialized) {
-        ImGui::SFML::Shutdown();
-        imguiInitialized = false;
-    }
-#endif
 }
 
 Scene* GameEngine::currentScene() { return scenes[scene].get(); }
@@ -657,10 +638,14 @@ void GameEngine::doFrame()
     // #557: a callback that raises SystemExit stops the frame's dispatch; the frame
     // returns, and the loop exits at the top (see run()).
     currentScene()->update();
+    refreshOverlayHover();   // #730: overlay content changed under a still pointer
+    if (McRFPy_API::exitPending()) return;
     testTimers(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
     TerminalLayer::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    // #730: the native widgets' presentation timing (tooltip delay), on the same clock
+    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
 
     // Update Python scenes
     {
@@ -688,13 +673,6 @@ void GameEngine::doFrame()
         if (McRFPy_API::exitPending()) return;
         TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Update ImGui (SFML builds only)
-        if (imguiInitialized) {
-            ImGui::SFML::Update(*window, clock.getElapsedTime());
-        }
-#endif
     }
     if (!paused)
     {
@@ -743,14 +721,11 @@ void GameEngine::doFrame()
         profilerOverlay->render(*render_target);
     }
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // Render ImGui overlays (console and scene explorer) - SFML builds only
-    if (imguiInitialized && !headless) {
-        console.render();
-        sceneExplorer.render(*this);
-        ImGui::SFML::Render(*window);
-    }
-#endif
+    // #730: the engine overlay, in window pixels: after the scene, its transition and the
+    // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
+    // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
+    if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
+
 
     // Record work time before display (which may block for vsync/framerate limit)
     metrics.workTime = clock.getElapsedTime().asSeconds() * 1000.0f;
@@ -986,6 +961,8 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
         in.mods = mcrf::Modifiers{};
         in.keys_held.reset();
         in.game_keys_held.reset();
+        in.overlay_keys.reset();   // #730
+        in.unknown_key_owner = mcrf::WindowInput::KeyOwner::None;
         in.buttons_down = 0;   // the releases may never arrive (#590 ends the capture the same way)
     }
 }
@@ -1001,29 +978,38 @@ void GameEngine::noteFocus(bool gained)
     PyWindow::call_focus_callback(gained);
 }
 
-bool GameEngine::devConsoleOwnsKeyboard() const
+bool GameEngine::devToolsOwnKeyboard() const
 {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    return imguiInitialized && ImGuiConsole::isEnabled() && console.wantsKeyboardInput();
-#else
-    return false;
-#endif
+    return main_devtools.ownsFocus();
+}
+
+mcrf::DevTools& GameEngine::devTools(mcrf::WindowId window)
+{
+    if (window != main_overlay.id())
+        throw std::logic_error("GameEngine::devTools: no window " + std::to_string(window));
+    return main_devtools;
+}
+
+void GameEngine::setDevToolsEnabled(bool on)
+{
+    dev_tools_enabled = on;
+    if (!on) main_devtools.hideAll();
 }
 
 bool GameEngine::isKeyHeld(int code) const
 {
     if (code < 0 || code >= static_cast<int>(main_input.game_keys_held.size())) return false;
-    if (devConsoleOwnsKeyboard()) return false;  // its keys are the console's, not the game's
+    if (devToolsOwnKeyboard()) return false;  // its keys are the tool's, not the game's
     return main_input.game_keys_held[code];
 }
 
 void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game)
 {
-    // The console taking the keyboard ends every hold the game knew of: the releases now go
-    // to the console, so a key held across the opening would otherwise stay held forever.
-    const bool console_has_keyboard = devConsoleOwnsKeyboard();
-    if (console_has_keyboard && !in.console_had_keyboard) in.game_keys_held.reset();
-    in.console_had_keyboard = console_has_keyboard;
+    // A developer tool taking the keyboard ends every hold the game knew of: the releases now
+    // go to the tool, so a key held across the opening would otherwise stay held forever.
+    const bool tools_have_keyboard = devToolsOwnKeyboard();
+    if (tools_have_keyboard && !in.devtools_had_keyboard) in.game_keys_held.reset();
+    in.devtools_had_keyboard = tools_have_keyboard;
 
     if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
     const int code = static_cast<int>(event.key.code);
@@ -1061,6 +1047,18 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
         utf8 += static_cast<char>(0x80 | (cp & 0x3F));
     }
 
+    // #730 (D2): a keystroke's text goes only where its key could still have gone. The text of
+    // a key the engine overlay consumed is the overlay's alone, whatever its handlers return;
+    // the text of a key scene.on_key consumed never reaches the overlay (nor, below, the focus
+    // chain); any other text goes to the overlay's focus chain first.
+    const bool scene_took = ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke;
+    if (ev.keystroke != 0 && in.overlay_took_keystroke == ev.keystroke) {
+        main_overlay.routeFocusChain(in, ev);
+        return;
+    }
+    if (!scene_took &&
+        (main_overlay.routeFocusChain(in, ev) != mcrf::InputResult::Pass || McRFPy_API::exitPending())) return;
+
     std::shared_ptr<Scene> current = getSceneShared(scene);   // kept alive across the callbacks
     if (!current) return;
     // #730 (plan 5): scene.on_text first (property, else the subclass method); truthy consumes.
@@ -1069,8 +1067,79 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
         : McRFPy_API::triggerTextEvent(utf8);
     if (r != mcrf::InputResult::Pass || McRFPy_API::exitPending() || currentScene() != current.get()) return;
     // The text of a key scene.on_key consumed is the scene's: a hotkey types nothing.
-    if (ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke) return;
+    if (scene_took) return;
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
+}
+
+bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
+{
+    const int code = static_cast<int>(ev.key);
+    const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    if (devToolsOwnKeyboard()) {
+        // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
+        // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
+        // Half a key is never anyone's: such a key stays the game's (a repeat does not make it
+        // the overlay's), so its RELEASED goes to the game; only a key whose PRESSED the overlay
+        // took has its release swallowed.
+        using Owner = mcrf::WindowInput::KeyOwner;
+        const bool release = ev.state == mcrf::KeyState::Released;
+        if (tracked) {
+            if (release && !in.overlay_keys[code]) return false;
+            if (release) in.overlay_keys[code] = false;
+            else if (ev.state == mcrf::KeyState::Pressed) in.overlay_keys[code] = true;
+            in.game_keys_held[code] = false;
+        } else if (in.unknown_key_owner == Owner::Game) {
+            // (an Unknown key has no repeat detection: until its RELEASED it is the game's)
+            if (release) {
+                in.unknown_key_owner = Owner::None;
+                return false;
+            }
+        } else {
+            in.unknown_key_owner = release ? Owner::None : Owner::Overlay;
+        }
+        if (!release) in.overlay_took_keystroke = ev.keystroke;
+        main_overlay.routeFocusChain(in, ev);
+        return true;
+    }
+    if (!tracked) {
+        // An Unknown key: every event of it arrives as PRESSED or RELEASED (no repeat detection),
+        // so all of them belong to the owner the first PRESSED found, until a RELEASED.
+        using Owner = mcrf::WindowInput::KeyOwner;
+        const bool release = ev.state == mcrf::KeyState::Released;
+        if (in.unknown_key_owner == Owner::Overlay) {
+            if (release) in.unknown_key_owner = Owner::None;
+            else in.overlay_took_keystroke = ev.keystroke;
+            main_overlay.routeFocusChain(in, ev);
+            return true;
+        }
+        if (in.unknown_key_owner == Owner::Game) {
+            if (release) in.unknown_key_owner = Owner::None;
+            return false;
+        }
+        if (release) return false;   // a release whose press nobody saw: the game's, as before
+        if (main_overlay.routeFocusChain(in, ev) == mcrf::InputResult::Pass) {
+            in.unknown_key_owner = Owner::Game;
+            return McRFPy_API::exitPending();
+        }
+        in.unknown_key_owner = Owner::Overlay;
+        in.overlay_took_keystroke = ev.keystroke;
+        return true;
+    }
+    if (ev.state != mcrf::KeyState::Pressed) {
+        // Half a key is never anyone's: a key keeps the owner its PRESSED found.
+        if (!tracked || !in.overlay_keys[code]) return false;
+        if (ev.state == mcrf::KeyState::Released) in.overlay_keys[code] = false;
+        else in.overlay_took_keystroke = ev.keystroke;   // the text a repeat types is the overlay's
+        main_overlay.routeFocusChain(in, ev);
+        return true;
+    }
+    in.overlay_keys[code] = false;   // a fresh press: a lost release ended the old one
+    const mcrf::InputResult r = main_overlay.routeFocusChain(in, ev);
+    if (r == mcrf::InputResult::Pass) return McRFPy_API::exitPending();
+    in.overlay_took_keystroke = ev.keystroke;
+    in.overlay_keys[code] = true;
+    in.game_keys_held[code] = false;   // #613: never held for the game (noteGameKey set it)
+    return true;
 }
 
 void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
@@ -1095,8 +1164,27 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     mcrf::WindowInput& in = windowInput(window);
     noteKeyModifiers(in, event);                 // #497/#549: before any filtering
     const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
-    noteGameKey(in, event, !dev);                // #613: a key a dev tool took is not held for the game
-    if (dev) return;
+    // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
+    // the engine overlay owns.
+    const bool overlay_key = event.type == sf::Event::KeyPressed && in.key_event_repeat &&
+                             event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount &&
+                             in.overlay_keys[event.key.code];
+    noteGameKey(in, event, !dev && !overlay_key);
+    if (dev) {
+        // The RELEASED of a key the engine overlay owns is the overlay's even when a dev tool
+        // (its hotkey) also took it: the overlay is never left with half a key.
+        // processEvent hands it to routeOverlayKey, which keeps it from the game.
+        if (event.type != sf::Event::KeyReleased) return;
+        const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
+        const bool overlay_release = tracked
+            ? in.overlay_keys[event.key.code]
+            : in.unknown_key_owner == mcrf::WindowInput::KeyOwner::Overlay;
+        if (!overlay_release) {
+            // The game's hold on an Unknown key ends with its release, swallowed or not.
+            if (!tracked) in.unknown_key_owner = mcrf::WindowInput::KeyOwner::None;
+            return;
+        }
+    }
     processEvent(in, event, injected);
 }
 
@@ -1105,6 +1193,13 @@ mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window)
     if (window != main_input.id)
         throw std::logic_error("GameEngine::windowInput: no window " + std::to_string(window));
     return main_input;
+}
+
+mcrf::EngineOverlay& GameEngine::overlay(mcrf::WindowId window)
+{
+    if (window != main_overlay.id())
+        throw std::logic_error("GameEngine::overlay: no window " + std::to_string(window));
+    return main_overlay;
 }
 
 const mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window) const
@@ -1137,9 +1232,13 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #601: the event's own position, in game coordinates, is where the pointer is: click
     // handlers hit-test there (never at the hardware cursor, which an injected event does
     // not move), and hover is hit-tested there. Automation sends game coordinates already.
+    // #730: the window-pixel position too (the engine overlay's space): a real event's own,
+    // an injected one's mapped back from game coordinates.
     auto notePointer = [&](int x, int y) {
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
+        in.pointer_px = injected ? gameToWindowCoords(p) : p;
+        in.pointer_in_window = true;
     };
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
@@ -1207,6 +1306,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         ev.mods = in.mods;
         ev.injected = injected;
         ev.pos = in.pointer;
+        ev.pixel = in.pointer_px;
         ev.local = in.pointer;   // the root's space until a router delivers it (#730 step 4)
         ev.buttons_down = in.buttons_down;
     }
@@ -1217,16 +1317,17 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // own event, on its own hit path.
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
     {
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeButton(ev);
+        routeButton(in, ev);   // #730: [overlay, scene]
         return;
     }
     else if (event.type == sf::Event::MouseWheelScrolled)
     {
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeScroll(ev);
+        routeScroll(ev);       // #730: [overlay, scene]
         return;
     }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
     {
+        if (routeOverlayKey(in, ev)) return;   // #730 (D2): the engine overlay first
         actionCode = ActionCode::keycode(event.key.code);
         if (currentScene()->hasAction(actionCode))
         {
@@ -1237,10 +1338,10 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         routeKey(in, ev);   // #730: scene first, then the focus chain
         return;
     }
-    // #140, #730: motion: the hover hit path (PyScene::routeHover)
+    // #140, #730: motion: the hover hit path over [overlay, scene]
     else if (event.type == sf::Event::MouseMoved)
     {
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeHover(ev);
+        routeHover(in, ev);
         return;
     }
     // #363 - The cursor left the window. No further MouseMoved will arrive, so
@@ -1259,8 +1360,8 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         // it: the motion and the release made outside are what capture is for.)
         if (event.type == sf::Event::LostFocus && in.capture.buttons &&
             !releaseCapturedButtons(in.capture.buttons)) return;
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
-            pyscene->clearHover(in.id, in.hover_pos);   // exits report the last hover position
+        in.pointer_in_window = false;   // #730: no refresh until a motion places it again
+        clearHover(in, in.hover_pos, in.hover_px);   // exits report the last hover position (#730: overlay's too)
         if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
         return;
     }
@@ -1287,14 +1388,23 @@ std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
     return main_input.capture.buttons ? main_input.capture.holder.lock() : nullptr;
 }
 
+std::shared_ptr<UIDrawable> GameEngine::userMouseCaptureHolder()
+{
+    auto holder = mouseCaptureHolder();
+    if (!holder || main_input.capture.window_space || main_overlay.contains(*holder)) return nullptr;
+    return holder;
+}
+
 void GameEngine::leaveSceneInput()
 {
     auto* pyscene = dynamic_cast<PyScene*>(currentScene());
     if (!pyscene) return;
     auto& in = main_input;
-    pyscene->clearHover(in.id, in.pointer);
+    clearSceneHover(in);                     // #730: the overlay's hover stays
     if (McRFPy_API::exitPending()) return;   // #557
-    if (in.capture.buttons && !releaseCapturedButtons(in.capture.buttons)) return;
+    // #730: only a capture the scene holds ends with it.
+    if (in.capture.buttons && !in.capture.window_space &&
+        !releaseCapturedButtons(in.capture.buttons)) return;
     // #730 (plan 5): the scene keeps its focus while it is not current, but its drawable stops
     // getting keys: on_unfocus now, on_focus again when the scene is current again.
     pyscene->suspendFocus();
@@ -1314,6 +1424,7 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         auto& capture = in.capture;
         if (!(mask & capture.buttons & bit)) continue;
         auto holder = capture.holder.lock();
+        const bool window_space = capture.window_space;
         capture.buttons &= ~bit;
         if (!capture.buttons) capture = mcrf::WindowInput::Capture{};
         if (!holder) continue;   // it no longer exists: its release goes to nobody
@@ -1325,14 +1436,333 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         ev.serial = ++in.event_serial;
         ev.mods = in.mods;
         ev.pos = ev.local = in.pointer;
+        ev.pixel = in.pointer_px;
         ev.buttons_down = in.buttons_down & ~bit;
         ev.button = static_cast<sf::Mouse::Button>(b);
         ev.state = mcrf::KeyState::Released;
-        if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
-            pyscene->deliverCaptured(*holder, ev);
+        deliverCaptured(*holder, ev, window_space);
         if (McRFPy_API::exitPending()) return false;
     }
     return true;
+}
+
+// ============================================================================
+// #730 (plan 3): pointer routing over the window's roots, [engine overlay, current scene]
+// ============================================================================
+
+std::vector<mcrf::InputRoot> GameEngine::inputStack()
+{
+    std::vector<mcrf::InputRoot> stack;
+    stack.push_back(main_overlay.inputRoot());
+    if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) stack.push_back(pyscene->inputRoot());
+    return stack;
+}
+
+void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
+{
+    auto& capture = in.capture;
+    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool press = button && ev.state == mcrf::KeyState::Pressed;
+    const unsigned bit = button ? 1u << ev.button : 0u;
+
+    // #590: while a drawable holds the mouse capture, every button event is its own, wherever
+    // the pointer is and whichever root it is under. Its last captured button's release ends it.
+    if (button && capture.buttons) {
+        auto holder = capture.holder.lock();
+        if (holder || !press) {
+            const bool window_space = capture.window_space;
+            if (press) capture.buttons |= bit;
+            else capture.buttons &= ~bit;
+            if (!capture.buttons) capture = mcrf::WindowInput::Capture{};
+            // A holder that no longer exists: the releases of its buttons go to nobody.
+            if (holder) deliverCaptured(*holder, ev, window_space);
+            // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
+            // part of the holder's gesture: it does not move the scene's focus. One a scene
+            // holder takes is still a press outside the developer tools: it clears the
+            // overlay's focus (D3); under an overlay holder the overlay's focus only re-checks.
+            if (press && !McRFPy_API::exitPending()) {
+                if (window_space) main_overlay.validFocus(in);
+                else main_overlay.setFocus(in, nullptr);
+                if (McRFPy_API::exitPending()) return;
+                if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->validFocus();
+            }
+            return;
+        }
+        capture = mcrf::WindowInput::Capture{};   // a press, and the holder is gone: a fresh click
+    }
+
+    // The engine overlay is the topmost layer of the one hit-test: an event its Click path
+    // reaches is its own, consumed or not; the scene's focus is untouched.
+    const mcrf::InputRoot overlay = main_overlay.inputRoot();
+    const mcrf::InputEvent oev = mcrf::inRootSpace(overlay, ev);
+    const mcrf::HitPath path = mcrf::hitTest(overlay, oev.pos, mcrf::HitClass::Click);
+    if (!path.empty()) {
+        // #730 (D3): a press on overlay content focuses its deepest drawable that handles a click
+        // and keys or text, else nothing, before the press is dispatched (the scene's rule).
+        // A press on a drawable that keeps the focus (a Button) leaves it where it is.
+        if (press && !path.back().node->keepsFocusOnPress()) {
+            std::shared_ptr<UIDrawable> focusable;
+            for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
+                if (PyScene::takesFocusByClick(*it->node)) focusable = it->node;
+            main_overlay.setFocus(in, focusable);
+            if (McRFPy_API::exitPending()) return;   // #557
+        }
+        mcrf::bubbleButton(capture, overlay, path, oev, press, bit);
+        return;
+    }
+
+    // Nothing in the overlay is interested: the scene's. A press there clears the overlay's
+    // focus (D3): clicking the game gives the game the keyboard.
+    if (press) {
+        main_overlay.setFocus(in, nullptr);
+        if (McRFPy_API::exitPending()) return;
+    }
+    if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeButton(ev);
+}
+
+void GameEngine::routeScroll(const mcrf::InputEvent& ev)
+{
+    // Wherever the pointer is, whatever holds the capture (plan 4.5: the wheel is never captured).
+    const mcrf::InputRoot overlay = main_overlay.inputRoot();
+    const mcrf::InputEvent oev = mcrf::inRootSpace(overlay, ev);
+    const mcrf::HitPath path = mcrf::hitTest(overlay, oev.pos, mcrf::HitClass::Scroll);
+    if (!path.empty()) {
+        mcrf::bubble(overlay, path, oev, true);
+        return;
+    }
+    if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeScroll(ev);
+}
+
+void GameEngine::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev, bool window_space)
+{
+    // The holder is the target. `over`: a click here would reach the holder itself (it is the
+    // target of its root's click hit path), which is when a grid reports the cell under the
+    // pointer.
+    const auto stack = inputStack();
+    const mcrf::InputRoot* root = mcrf::rootOf(stack, holder);
+    mcrf::InputRoot detached;
+    detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
+    mcrf::InputEvent e = mcrf::inRootSpace(root ? *root : detached, ev);
+    sf::Vector2f local = e.pos;
+    bool over = false;
+    // #730: located whether or not its root is shown (a drag reads `local`); `over` needs it shown.
+    e.located = root && mcrf::globalToLocal(*root, holder, e.pos, local);
+    if (e.located && root->visible) {
+        const mcrf::HitPath path = mcrf::hitTest(*root, e.pos, mcrf::HitClass::Click);
+        over = !path.empty() && path.back().node.get() == &holder;
+    }
+    mcrf::deliver(holder, e, local, &holder, over);
+}
+
+namespace {
+unsigned depthOf(const UIDrawable& d)
+{
+    unsigned n = 0;
+    for (auto p = d.getParent(); p; p = p->getParent()) ++n;
+    return n;
+}
+}  // namespace
+
+void GameEngine::routeHover(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
+{
+    in.hover_pos = ev.pos;   // #363: what a window leave reports
+    in.hover_px = ev.pixel;
+    hoverAt(in, ev, true);
+}
+
+void GameEngine::refreshOverlayHover()
+{
+    if (!main_overlay.takeHoverDirty()) return;
+    auto& in = main_input;
+    if (!in.pointer_in_window) return;   // the next motion into the window hit-tests anew
+    const sf::Vector2u size = renderSize();
+    if (in.pointer_px.x < 0.f || in.pointer_px.y < 0.f ||
+        in.pointer_px.x >= static_cast<float>(size.x) || in.pointer_px.y >= static_cast<float>(size.y)) return;
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseMove;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
+    ev.mods = in.mods;
+    ev.pos = ev.local = in.pointer;
+    ev.pixel = in.pointer_px;
+    ev.buttons_down = in.buttons_down;
+    in.hover_pos = ev.pos;
+    in.hover_px = ev.pixel;
+    hoverAt(in, ev, false);   // the pointer did not move: enters and exits only
+}
+
+void GameEngine::hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool moves)
+{
+    const auto stack = inputStack();
+    // The hover path: the overlay's if it has one (it covers the scene), else the scene's. The
+    // passive sets (transparent drawables containing the point, reached before the target)
+    // follow it, the overlay's first.
+    const mcrf::InputRoot& overlay = stack.front();
+    mcrf::HitPath path, passive, scene_passive;
+    path = mcrf::hitTest(overlay, mcrf::pointIn(overlay, ev), mcrf::HitClass::Hover, &passive);
+    const bool overlay_path = !path.empty();
+    if (!overlay_path && stack.size() > 1)
+        path = mcrf::hitTest(stack[1], mcrf::pointIn(stack[1], ev), mcrf::HitClass::Hover, &scene_passive);
+    std::vector<HoverNow> now;
+    now.reserve(path.size() + passive.size() + scene_passive.size());
+    for (const auto& hop : path) now.push_back({hop.node, depthOf(*hop.node), overlay_path});
+    for (const auto& hop : passive) now.push_back({hop.node, depthOf(*hop.node), true});
+    for (const auto& hop : scene_passive) now.push_back({hop.node, depthOf(*hop.node), false});
+    UIDrawable* target = path.empty() ? nullptr : path.back().node.get();
+    hoverDiff(in, ev, std::move(now), target, moves);
+}
+
+void GameEngine::clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel)
+{
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseExit;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
+    ev.mods = in.mods;
+    ev.pos = ev.local = pos;
+    ev.pixel = pixel;
+    ev.buttons_down = in.buttons_down;
+    hoverDiff(in, ev, {}, nullptr, false);
+}
+
+void GameEngine::clearSceneHover(mcrf::WindowInput& in)
+{
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseExit;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;
+    ev.mods = in.mods;
+    ev.pos = ev.local = in.pointer;
+    ev.pixel = in.pointer_px;
+    ev.buttons_down = in.buttons_down;
+    // The overlay's part of the state is kept as it is (no hit-test: the pointer may be outside
+    // the window); everything else leaves.
+    std::vector<HoverNow> now;
+    for (const auto& h : in.hover) {
+        auto n = h.node.lock();
+        if (n && h.window_space && (n == main_overlay.root() || main_overlay.contains(*n)))
+            now.push_back({n, h.depth, true});
+    }
+    hoverDiff(in, ev, std::move(now), nullptr, false);
+}
+
+void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, std::vector<HoverNow> now,
+                           UIDrawable* target, bool moves)
+{
+    using mcrf::InputKind;
+    auto in_now = [&](const UIDrawable* d) {
+        for (const auto& n : now) if (n.node.get() == d) return true;
+        return false;
+    };
+
+    // State first, callbacks second (review S2): the new state and every `hovered` bit are
+    // committed before any callback runs, so a nested event (an injected motion, a scene switch)
+    // diffs against it. `left` holds the drawables owed an exit; the dispatch keeps them alive.
+    std::vector<HoverNow> left;
+    std::vector<mcrf::WindowInput::Hovered> next;
+    next.reserve(now.size());
+    for (const auto& h : in.hover) {
+        auto n = h.node.lock();
+        if (!n) continue;
+        if (in_now(n.get())) continue;
+        n->hovered = false;
+        if (h.notified) left.push_back({n, h.depth, h.window_space});
+    }
+    std::vector<HoverNow> entered;
+    for (const auto& n : now) {
+        bool notified = false;
+        for (const auto& h : in.hover)
+            if (h.node.lock() == n.node) { notified = h.notified; break; }
+        if (!notified) entered.push_back(n);   // owed its enter (a nested event may have kept one owed)
+        n.node->hovered = true;
+        next.push_back({n.node, n.depth, notified, n.window_space});
+    }
+    in.hover = std::move(next);
+    in.hover_serial = ev.serial;
+    auto deeper = [](const HoverNow& a, const HoverNow& b) { return a.depth > b.depth; };
+    auto outer = [](const HoverNow& a, const HoverNow& b) { return a.depth < b.depth; };
+    std::stable_sort(left.begin(), left.end(), deeper);
+    std::stable_sort(entered.begin(), entered.end(), outer);
+
+    const auto stack = inputStack();
+    auto handles = [](UIDrawable& d, InputKind k) {
+        return ((d.inputInterest() | d.inputTracks()) & mcrf::inputBit(k)) != 0;
+    };
+    // `ev` in the space of the root `d` is under (or was, by `window_space`, when detached), and
+    // `d`'s local position of it; false when `d` is under none of the roots.
+    auto localize = [&](const UIDrawable& d, bool window_space, mcrf::InputEvent& e, sf::Vector2f& local) {
+        const mcrf::InputRoot* root = mcrf::rootOf(stack, d);
+        mcrf::InputRoot detached;
+        detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
+        e = mcrf::inRootSpace(root ? *root : detached, ev);
+        local = e.pos;
+        e.located = root && mcrf::globalToLocal(*root, d, e.pos, local);   // #730
+        return e.located;
+    };
+    auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, sf::Vector2f local, bool on_path) {
+        mcrf::InputEvent e = base;
+        e.kind = k;
+        mcrf::deliver(d, e, local, target, on_path);
+    };
+    // The entry of `d` in the CURRENT state (a nested event may have replaced it), or null.
+    auto entry = [&](const UIDrawable* d) -> mcrf::WindowInput::Hovered* {
+        for (auto& h : in.hover) if (h.node.lock().get() == d) return &h;
+        return nullptr;
+    };
+
+    // 1. Exits, deepest first, to every drawable that left and was entered, attached or not
+    //    (row 20: removed or hidden while hovered). Owed whatever a nested event did since.
+    for (const auto& l : left) {
+        if (McRFPy_API::exitPending()) return;   // #557
+        if (!handles(*l.node, InputKind::MouseExit)) continue;
+        mcrf::InputEvent e;
+        sf::Vector2f local;
+        localize(*l.node, l.window_space, e, local);
+        send(*l.node, InputKind::MouseExit, e, local, false);
+    }
+
+    // 2. Enters, outermost first, to the drawables that came and are still hovered (a nested
+    //    event may have exited them already: then they are owed nothing) and still attached
+    //    (S3). One detached by an earlier callback gets nothing and is no longer hovered.
+    for (const auto& n : entered) {
+        if (McRFPy_API::exitPending()) return;
+        auto* h = entry(n.node.get());
+        if (!h || h->notified) continue;
+        mcrf::InputEvent e;
+        sf::Vector2f local;
+        if (!localize(*n.node, n.window_space, e, local)) {
+            n.node->hovered = false;
+            in.hover.erase(in.hover.begin() + (h - in.hover.data()));
+            continue;
+        }
+        h->notified = true;
+        if (handles(*n.node, InputKind::MouseEnter)) send(*n.node, InputKind::MouseEnter, e, local, true);
+    }
+
+    // 3. Moves, outermost first, to every hovered drawable, unless a nested event has replaced
+    //    this state (its own moves are the current ones). The capture's holder gets its move
+    //    once, below, wherever the pointer is (#590).
+    if (!moves) return;
+    auto holder = mouseCaptureHolder();
+    std::vector<HoverNow> moved = now;
+    std::stable_sort(moved.begin(), moved.end(), outer);
+    for (const auto& n : moved) {
+        if (McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+        if (n.node == holder || !handles(*n.node, InputKind::MouseMove)) continue;
+        auto* h = entry(n.node.get());
+        mcrf::InputEvent e;
+        sf::Vector2f local;
+        if (!h || !h->notified || !localize(*n.node, n.window_space, e, local)) continue;
+        send(*n.node, InputKind::MouseMove, e, local, true);
+    }
+    if (!holder || McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+    // `over`: the holder is hovered, so a grid holder reports the cell under the pointer.
+    mcrf::InputEvent e;
+    sf::Vector2f local;
+    const bool attached = localize(*holder, in.capture.window_space, e, local);
+    const auto* h = entry(holder.get());
+    e.kind = InputKind::MouseMove;
+    mcrf::deliver(*holder, e, local, holder.get(), attached && h && h->notified);
 }
 
 bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
@@ -1351,6 +1781,8 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
     if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
+        // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
+        if (event.type == sf::Event::KeyPressed) in.hotkey_text_pending = true;
         if (event.type == sf::Event::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
                 if (loadEngineFont()) {
@@ -1362,33 +1794,29 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
                 }
             }
             if (profilerOverlay) profilerOverlay->toggle();
-            in.hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke
     }
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (!imguiInitialized || !ImGuiConsole::isEnabled()) return false;
-
+    // #730: the developer tools' hotkeys, on every build (D1: inert while the tools are
+    // disabled, which is the headless default). A focused tool's other keys are not taken here:
+    // they reach it through the engine overlay (routeOverlayKey, D3).
+    if (!devToolsEnabled()) return false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        const bool pressed = event.type == sf::Event::KeyPressed && !in.key_event_repeat;  // #549
+        // A press toggles; an auto-repeat does not (#549). The text of either is the hotkey's
+        // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
+        const bool press = event.type == sf::Event::KeyPressed;
+        const bool toggle = press && !in.key_event_repeat;
         if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
-            if (pressed) { console.toggle(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
         if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
-            if (pressed) { sceneExplorer.toggle(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleExplorer();
             return true;
         }
     }
-
-    // While the console has focus it owns the keyboard
-    if (console.wantsKeyboardInput() &&
-        (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased ||
-         event.type == sf::Event::TextEntered)) {
-        return true;
-    }
-#endif
-    (void)event;
     return false;
 }
 
@@ -1397,13 +1825,6 @@ void GameEngine::sUserInput()
     sf::Event event;
     while (window && window->pollEvent(event))
     {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // ImGui sees every window event first (SFML builds only); its state is what
-        // filterDevInput() asks about.
-        if (imguiInitialized) {
-            ImGui::SFML::ProcessEvent(*window, event);
-        }
-#endif
         routeEvent(event, /*injected=*/false);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
     }
@@ -1550,24 +1971,19 @@ void GameEngine::updateViewport() {
     
     // Apply the view (a headless target not yet created gets it when it is, #451)
     if (render_target) render_target->setView(gameView);
+    main_overlay.resize(windowSize);   // #730: the overlay spans the window, in window pixels
 }
 
+// #730: one written-out mapping on every backend (src/ViewMapping.h): SFML's
+// mapPixelToCoords for the (unrotated) game view, from the render size, whether or not the
+// target exists yet (#451). SDL2's and the headless build's View transforms and
+// mapPixelToCoords do not agree with SFML's, so neither is used.
 sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const {
-    // Convert window coordinates to game coordinates using the view
-    if (render_target) return render_target->mapPixelToCoords(sf::Vector2i(windowPos), gameView);
+    return mcrf::pixelToCoords(windowPos, gameView, renderSize());
+}
 
-    // #451: a headless target that doesn't exist yet. The same mapping
-    // sf::RenderTarget::mapPixelToCoords does, from the size it will have.
-    const sf::Vector2u size = renderSize();
-    const sf::FloatRect vp = gameView.getViewport();
-    const float left = static_cast<int>(0.5f + size.x * vp.left);
-    const float top = static_cast<int>(0.5f + size.y * vp.top);
-    const float width = static_cast<int>(0.5f + size.x * vp.width);
-    const float height = static_cast<int>(0.5f + size.y * vp.height);
-    const sf::Vector2i pixel(windowPos);
-    const sf::Vector2f normalized(-1.f + 2.f * (pixel.x - left) / width,
-                                  1.f - 2.f * (pixel.y - top) / height);
-    return gameView.getInverseTransform().transformPoint(normalized);
+sf::Vector2f GameEngine::gameToWindowCoords(const sf::Vector2f& gamePos) const {
+    return mcrf::coordsToPixel(gamePos, gameView, renderSize());
 }
 
 // #106 - Shader intermediate texture: shared texture for shader rendering
@@ -1681,6 +2097,8 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
 
     // C++ scene update
     currentScene()->update();
+    refreshOverlayHover();   // #730: overlay content changed under a still pointer
+    if (McRFPy_API::exitPending()) return actual_dt;
 
     // Timers run on simulation_time (not runtime): step() is the deterministic headless
     // clock, which is the whole point of driving time explicitly from a test.
@@ -1689,6 +2107,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     testTimers(simulation_time);
     if (McRFPy_API::exitPending()) return actual_dt;
     TerminalLayer::tickAll(simulation_time);  // #550: terminal blink phases, deterministic under step()
+    mcrf::WidgetClock::tickAll(simulation_time);  // #730: widget presentation timing
 
     // Python Scene.update(dt) hook -- the originally-filed omission
     {

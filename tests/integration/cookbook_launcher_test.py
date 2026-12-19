@@ -78,7 +78,8 @@ def blank(body):
 
 def engine_state():
     state = cookbook.EngineState()
-    return (state.window, state.module, state.mouse, state.exit_on_exception,
+    theme = {n: getattr(state.theme, n) for n in cookbook.EngineState.THEME}
+    return (state.window, state.module, state.mouse, theme, state.exit_on_exception,
             state.excepthook, state.path, state.cwd, state.seed)
 
 
@@ -385,7 +386,10 @@ with tempfile.TemporaryDirectory() as tmp:
                            ("sys.exit(0)", None),
                            ("self.t = mcrfpy.Timer('exit720', lambda t, r: None, 10)", None),
                            ("self.t = mcrfpy.Timer('exit720', lambda t, r: None, 10); mcrfpy.default_fov = 2", None),
-                           ("mcrfpy.window.on_focus = lambda *a: 1 / 0; mcrfpy.set_random_seed(7)", None)):
+                           ("mcrfpy.window.on_focus = lambda *a: 1 / 0; mcrfpy.set_random_seed(7)", None),
+                           # #730: the global theme is put back as a whole
+                           ("mcrfpy.theme.panel_bg = (1, 2, 3, 4); mcrfpy.theme.font_size = 30; "
+                            "mcrfpy.theme.ansi = [(9, 9, 9)] * 16", None)):
         what = "an entry whose scene's on_exit does %s" % action
         path = os.path.join(tmp, "exit720.py")
         with open(path, "w") as f:
@@ -456,14 +460,17 @@ def writable(owner):
 tracked = {("window", n) for n in cookbook.EngineState.WINDOW}
 tracked |= {("mcrfpy", n) for n in cookbook.EngineState.MODULE}
 tracked |= {("mouse", n) for n in cookbook.EngineState.MOUSE}
+tracked |= {("theme", n) for n in cookbook.EngineState.THEME}
 untracked = set(cookbook.EngineState.UNTRACKED)
-for label, owner in (("window", mcrfpy.window), ("mcrfpy", mcrfpy), ("mouse", mcrfpy.mouse)):
+for label, owner in (("window", mcrfpy.window), ("mcrfpy", mcrfpy), ("mouse", mcrfpy.mouse),
+                     ("theme", mcrfpy.theme)):
     for name in writable(owner):
         check((label, name) in tracked or ("mcrfpy" if label == "mcrfpy" else label, name) in untracked,
               "mcrfpy.%s is writable but neither tracked by EngineState nor in "
               "EngineState.UNTRACKED with a reason: decide" % (name if label == "mcrfpy" else label + "." + name))
 for pair in tracked | untracked:
-    owner = {"window": mcrfpy.window, "mcrfpy": mcrfpy, "mouse": mcrfpy.mouse}[pair[0]]
+    owner = {"window": mcrfpy.window, "mcrfpy": mcrfpy, "mouse": mcrfpy.mouse,
+             "theme": mcrfpy.theme}[pair[0]]
     check(pair[1] in set(writable(owner)), "EngineState lists %s.%s, which is not writable" % pair)
 for name in cookbook.EngineState.MUTATORS:
     check(callable(getattr(mcrfpy, name, None)), "EngineState.MUTATORS lists mcrfpy.%s: not a function" % name)

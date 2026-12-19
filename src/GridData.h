@@ -55,7 +55,13 @@ public:
     // A view is about to draw this data: with no texture, assign
     // mcrfpy.default_texture and warn (TextureWarning). Returns false, with a Python
     // exception set, if the default can't be loaded or the warning was made an error.
+    // On a native_owner map it throws std::logic_error instead (#730, audit A6).
     bool ensureTextureForDrawing();
+    // #730 (audit A6): owned by engine code (a native widget's private grid), which always
+    // gives it its texture at construction. The default-texture path (a TextureWarning through
+    // the user's warnings hooks) must never run for it: reaching it is an engine bug, so
+    // ensureTextureForDrawing() fails early with std::logic_error instead of warning.
+    bool native_owner = false;
     // #454: while a view draws this data, the texture inheriting layers draw with there
     // (its view_texture, else ptex). Set and cleared by UIGridView::render (one view draws
     // at a time, on the main thread); null otherwise, when the data's own texture applies.

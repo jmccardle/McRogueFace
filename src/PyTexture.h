@@ -66,6 +66,10 @@ public:
     static std::shared_ptr<PyTexture> from_image(
         const sf::Image& img, int sprite_w, int sprite_h,
         const std::string& name = "<generated>");
+    // #730: from_image without Python: throws std::invalid_argument (from_image's ValueError text).
+    static std::shared_ptr<PyTexture> fromImageOrThrow(
+        const sf::Image& img, int sprite_w, int sprite_h,
+        const std::string& name = "<generated>");
 
     // #515: this texture's pixels (the CPU mirror), read back from the GPU once for a
     // texture made there (from_rendered). Never empty for a texture that loaded.
@@ -137,9 +141,6 @@ public:
     static PyObject* get_underline_thickness(PyTextureObject* self, void* closure);
     static PyObject* get_strikethrough_position(PyTextureObject* self, void* closure);
     static PyObject* get_strikethrough_thickness(PyTextureObject* self, void* closure);
-    // Wraps an atlas image + data into a Texture (nullptr and a Python error on failure).
-    static std::shared_ptr<PyTexture> from_font_atlas(const sf::Image& img, std::unique_ptr<FontAtlasData> data,
-                                                      const std::string& name);
     static PyObject* hsl_shift(PyTextureObject* self, PyObject* args, PyObject* kwds);
     // #515: pixel access and derived textures
     static PyObject* py_pixels(PyTextureObject* self, PyObject* Py_UNUSED(args));

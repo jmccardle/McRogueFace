@@ -24,6 +24,24 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIFrame::inputChildren
     return children;
 }
 
+void UIFrame::addChild(const std::shared_ptr<UIFrame>& frame, const std::shared_ptr<UIDrawable>& d)
+{
+    if (!frame || !d) throw std::logic_error("Frame::addChild: null drawable");
+    if (!UIDrawable::canAdopt(frame, d.get())) {
+        PyErr_Clear();
+        throw std::logic_error("Frame::addChild: a frame cannot contain itself or an ancestor");
+    }
+    d->removeFromParent();
+    auto& kids = *frame->children;
+    const bool was_empty = kids.empty();
+    if (!d->z_index_explicit) d->z_index = frame->children_z.next_auto(kids);   // #552
+    kids.push_back(d);
+    d->setParent(frame);
+    frame->children_z.added(d->z_index, was_empty);
+    frame->children_need_sort = true;
+    frame->markContentDirty();
+}
+
 UIFrame::UIFrame()
 : outline(0)
 {
@@ -83,9 +101,15 @@ bool UIFrame::rendersToTexture() const
 
 sf::Vector2f UIFrame::localToChildren(sf::Vector2f local) const
 {
-    if (rendersToTexture()) return local;
+    if (rendersToTexture()) return local - childrenOffset();
     // Plain path: children are drawn at offset + position, unrotated (open question 4).
-    return localToParentPoint(local) - position;
+    return localToParentPoint(local) - position - childrenOffset();
+}
+
+sf::Vector2f UIFrame::childrenToLocal(sf::Vector2f c) const
+{
+    if (rendersToTexture()) return c + childrenOffset();
+    return parentToLocal(c + childrenOffset() + position);
 }
 
 void UIFrame::move(float dx, float dy)
@@ -195,7 +219,7 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
 
             // Render children to RenderTexture at local coordinates
             for (auto drawable : *children) {
-                drawable->render(sf::Vector2f(0, 0), *render_texture);
+                drawable->render(childrenOffset(), *render_texture);
             }
 
             box.setPosition(position);  // canonical again (#692: box holds the layout position)
@@ -267,7 +291,7 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
         // rotate with parent. Use clip_children=True or cache_subtree=True if you need
         // children to rotate with the frame.
         for (auto drawable : *children) {
-            drawable->render(offset + position, target);  // Use `position` as source of truth
+            drawable->render(offset + position + childrenOffset(), target);  // Use `position` as source of truth
         }
     }
 
@@ -331,7 +355,7 @@ bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
         children_need_sort = false;
     }
     for (auto drawable : *children) {
-        drawable->render(offset + position, group);
+        drawable->render(offset + position + childrenOffset(), group);
     }
     group.display();
 

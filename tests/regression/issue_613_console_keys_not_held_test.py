@@ -1,19 +1,21 @@
-"""#613 follow-up: keys the ImGui console owns are not "held" for the game.
+"""#613 follow-up: keys the developer console owns are not "held" for the game.
 
 mcrfpy.keyboard[key] / .pressed report the keys held per the key events the GAME was given.
 The held set used to be updated before the developer tools filtered the event, so a key
 typed into the console read as held, and a key whose release the console swallowed stayed
-held for good. Now:
+held for good. "Has the keyboard" is "holds the engine overlay's focus" since the console became
+native (#730): opening it focuses its input line. Now:
   * a key pressed while the console has the keyboard is not held (and on_key never saw it);
   * nothing is held while the console has the keyboard;
   * the held set is cleared when the console takes the keyboard, so a key held across the
-    opening is not stuck after its release went to the console;
+    opening is not held while the console has it (its release is still the game's, #730);
   * the dev hotkeys themselves are never held for the game;
   * #549 is unchanged: a second press of a held key is REPEATED, and holding the console
     key does not re-toggle the console.
 
-The console exists only in a windowed SFML build, so the scenarios run in a windowed child
-(a display is needed, as for the rest of the suite); the timeout is only a hang detector.
+The developer tools are enabled by default only with a window (#730, D1), so the scenarios run
+in a windowed child (a display is needed, as for the rest of the suite); the timeout is only a
+hang detector.
 """
 import json
 import os
@@ -55,13 +57,13 @@ def go(timer, runtime):
     r["in_console_w"] = [kb[K.W], held(), list(seen)]
     automation.keyUp("w")
     automation.keyDown("`"); automation.keyUp("`")          # close
-    # 2. held by the game, console opens, release swallowed, console closes: not stuck
+    # 2. held by the game, console opens, released, console closes: not stuck
     del seen[:]
     automation.keyDown("w")
     r["game_w"] = [kb[K.W], held(), list(seen)]
     automation.keyDown("`"); automation.keyUp("`")          # open
     r["w_while_open"] = [kb[K.W], held()]
-    automation.keyUp("w")                                   # the console takes the release
+    automation.keyUp("w")                                   # the game's release (#730)
     automation.keyDown("`"); automation.keyUp("`")          # close
     r["w_after_close"] = [kb[K.W], held()]
     # 3. held across open+close with no release: cleared when the console took the keyboard;
@@ -114,7 +116,7 @@ print(r)
 check(r["in_console_w"] == [False, [], []], "key typed into the console: not held, not seen: %r" % r["in_console_w"])
 check(r["game_w"] == [True, ["W"], [["W", "PRESSED"]]], "key pressed for the game: held: %r" % r["game_w"])
 check(r["w_while_open"] == [False, []], "nothing is held while the console has the keyboard: %r" % r["w_while_open"])
-check(r["w_after_close"] == [False, []], "release swallowed by the console: not stuck held: %r" % r["w_after_close"])
+check(r["w_after_close"] == [False, []], "released while the console had the keyboard: not stuck held: %r" % r["w_after_close"])
 check(r["d_after_console"] == [False, []], "held across open+close: cleared when the console took it: %r"
       % r["d_after_console"])
 check(r["d_repeat"] == [True, [["D", "REPEATED"]]], "#549: the next auto-repeat is REPEATED, held again: %r"
