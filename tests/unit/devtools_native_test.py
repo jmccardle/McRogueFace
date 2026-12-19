@@ -216,6 +216,9 @@ def scenario(timer, runtime):
     c = con()
     check(c["visible"] and c["focus"] == "input" and c["history"][-1] == "1", "reopened with its history")
     check(st()["wrappers"] == 0, "still no wrapper for any part")
+    # ---- output another thread writes later reaches the log -----------------------------------
+    automation.typewrite("import sys, threading as _th; _s = sys.stdout\n")
+    automation.typewrite("_bg = _th.Thread(target=lambda: [_s.write('bg%d\\n' % i) for i in range(300)]); _bg.start()\n")
     grave()
     results["done"] = True
 
@@ -226,6 +229,18 @@ for _ in range(10):
     if results.get("done"):
         break
 check(results.get("done"), "the scenario ran to the end")
+import __main__ as _m
+_m._bg.join(10)
+grave()                                # reopening drains what the thread wrote while it was closed
+check(not _m._bg.is_alive() and "bg299" in con()["log"] and "bg0" in con()["log"],
+      "everything a background thread wrote to the console's stdout reached the log")
+_m._bg2 = _th2 = __import__("threading").Thread(target=lambda: [_m._s.write("late%d\n" % i) for i in range(100)])
+_th2.start()
+_th2.join(10)
+for _ in range(3):
+    mcrfpy.step(0.02)                  # open: the DevTools clock drains it
+check("late99" in con()["log"], "while the console is open, the clock drains another thread's output")
+grave()
 
 # ---- the explorer ----------------------------------------------------------------------------
 class Grumpy(mcrfpy.Frame):
