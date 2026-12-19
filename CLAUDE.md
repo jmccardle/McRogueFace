@@ -1025,10 +1025,17 @@ first, whichever root it is under (`mcrf::rootOf`); else the overlay if its hit 
 non-empty (unconsumed, the event stops there, as at any root); else the scene
 (`PyScene::routeButton`/`routeScroll`). Each root sees its own space (`InputRoot::space`;
 `InputEvent::pixel` is the window-pixel position). A scene switch ends only the scene's hover
-and capture. The overlay has its own keyboard focus (never `scene.focused`): a press on its
-content focuses it, any other press clears it; while focused, keys and text go to its chain
-first and only a truthy return consumes; a key whose PRESSED it consumed is its own until the
-RELEASED (`WindowInput::overlay_keys`, never held for the game). **Rules for overlay content:**
+and capture. Hover is hit-tested on motion, so content that appears, disappears or moves under
+a still pointer marks it (`add()`/`remove()` do; other changes call `markHoverDirty()`) and
+the next frame re-runs the diff at the last pointer position (`refreshOverlayHover`). The
+overlay has its own keyboard focus (never `scene.focused`): a press on its content focuses it,
+any other press clears it; while focused, keys and text go to its chain first and only a
+truthy return consumes. A key keeps the owner its PRESSED found until the RELEASED: one the
+overlay consumed is its own (`WindowInput::overlay_keys`; Unknown keys, which cannot be told
+apart, share `unknown_key_owner`), never held for the game, and gets its RELEASED even if
+the ImGui console swallowed it. A keystroke's text goes only where its key could still have
+gone: a key the overlay consumed types into the overlay only; a key `scene.on_key` consumed
+types into `scene.on_text` only (not the overlay, not the focus chain). **Rules for overlay content:**
 never create a `Timer` or an `Animation` for it (the cookbook launcher sweeps both; tick from
 `doFrame` as `TerminalLayer::tickAll` does); never give an overlay drawable a Python wrapper
 (`to_python`, a converter; `mcrfpy.mouse.capture` is None for an overlay holder); release
