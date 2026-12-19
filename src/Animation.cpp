@@ -912,7 +912,13 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
 
     // Check for existing animation on this property (#120)
     auto existingIt = propertyLocks.find(key);
+    // A stopped animation never writes again (#736): it is only waiting for update() to
+    // sweep it, so it neither conflicts with the new one nor gets completed to its end value.
     bool hasExisting = (existingIt != propertyLocks.end()) && !existingIt->second.expired();
+    if (hasExisting) {
+        auto holder = existingIt->second.lock();
+        if (holder && holder->isStopped()) hasExisting = false;
+    }
 
     if (hasExisting) {
         auto existingAnim = existingIt->second.lock();
