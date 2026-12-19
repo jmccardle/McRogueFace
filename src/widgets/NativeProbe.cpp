@@ -9,6 +9,7 @@
 #include "McRFPy_API.h"
 #include "PyWrap.h"
 #include "UIFrame.h"
+#include "widgets/SceneTreeModel.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
 #include "widgets/UITextArea.h"
@@ -123,6 +124,103 @@ PyObject* panelRemove()
     Py_RETURN_NONE;
 }
 
+// ---- the native scene explorer's model ------------------------------------------------------
+
+mcrf::SceneTreeModel& explorer()
+{
+    static mcrf::SceneTreeModel model;   // holds no Python object: safe to destroy at exit
+    return model;
+}
+
+// Every row, depth first, every item expanded.
+void explorerWalk(mcrf::TreeKey key, int depth, std::vector<std::pair<mcrf::TreeKey, int>>& out)
+{
+    std::vector<mcrf::TreeKey> kids;
+    explorer().children(key, kids);
+    for (auto k : kids) {
+        out.emplace_back(k, depth);
+        explorerWalk(k, depth + 1, out);
+    }
+}
+
+const char* backingName(mcrf::Backing b)
+{
+    switch (b) {
+        case mcrf::Backing::Python: return "python";
+        case mcrf::Backing::CppOnly: return "cpp";
+        default: return "none";
+    }
+}
+
+// explorer_rows -> {"rows": [(depth, label, detail, backing, checked, emphasized), ...],
+//                   "wrappers_before": n, "wrappers_after": n}
+PyObject* explorerRows()
+{
+    const size_t before = mcrf::live_wrappers().size();
+    explorer().refresh();
+    std::vector<std::pair<mcrf::TreeKey, int>> keys;
+    explorerWalk(0, 0, keys);
+    std::vector<mcrf::TreeRow> rows;
+    rows.reserve(keys.size());
+    for (auto& [k, depth] : keys) rows.push_back(explorer().row(k));
+    const size_t after = mcrf::live_wrappers().size();   // before any Python object is made here
+    mcrf::PyRef list(PyList_New(0));
+    if (!list) return nullptr;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const auto& r = rows[i];
+        mcrf::PyRef checked(r.checked ? PyBool_FromLong(*r.checked) : Py_NewRef(Py_None));
+        mcrf::PyRef t(Py_BuildValue("(issssOO)", keys[i].second, r.label.c_str(), r.detail.c_str(),
+                                    backingName(r.backing), r.icon.c_str(), checked.get(),
+                                    r.emphasized ? Py_True : Py_False));
+        if (!t || PyList_Append(list.get(), t.get()) < 0) return nullptr;
+    }
+    mcrf::PyRef d(PyDict_New());
+    if (!d || mcrf::dict_steal(d.get(), "rows", list.release()) < 0 ||
+        mcrf::dict_steal(d.get(), "wrappers_before", PyLong_FromSize_t(before)) < 0 ||
+        mcrf::dict_steal(d.get(), "wrappers_after", PyLong_FromSize_t(after)) < 0)
+        return nullptr;
+    return d.release();
+}
+
+// The key of row `index` of the last walk order (re-walked: the model's keys are stable).
+bool explorerKey(Py_ssize_t index, mcrf::TreeKey& key)
+{
+    std::vector<std::pair<mcrf::TreeKey, int>> keys;
+    explorerWalk(0, 0, keys);
+    if (index < 0 || static_cast<size_t>(index) >= keys.size()) {
+        PyErr_SetString(PyExc_IndexError, "_native_probe: explorer row out of range");
+        return false;
+    }
+    key = keys[static_cast<size_t>(index)].first;
+    return true;
+}
+
+// explorer_describe, index -> (describe text, wrappers before, wrappers after)
+PyObject* explorerDescribe(PyObject* args)
+{
+    const char* action;
+    Py_ssize_t index;
+    if (!PyArg_ParseTuple(args, "sn", &action, &index)) return nullptr;
+    mcrf::TreeKey key;
+    if (!explorerKey(index, key)) return nullptr;
+    const size_t before = mcrf::live_wrappers().size();
+    const std::string text = explorer().describe(key);
+    const size_t after = mcrf::live_wrappers().size();
+    return Py_BuildValue("(snn)", text.c_str(), (Py_ssize_t)before, (Py_ssize_t)after);
+}
+
+// explorer_check, index, bool -> bool (the model took it)
+PyObject* explorerCheck(PyObject* args)
+{
+    const char* action;
+    Py_ssize_t index;
+    int on;
+    if (!PyArg_ParseTuple(args, "snp", &action, &index, &on)) return nullptr;
+    mcrf::TreeKey key;
+    if (!explorerKey(index, key)) return nullptr;
+    return PyBool_FromLong(explorer().setChecked(key, on != 0));
+}
+
 }  // namespace
 
 PyObject* mcrf::widgets::native_probe(PyObject*, PyObject* args)
@@ -136,6 +234,9 @@ PyObject* mcrf::widgets::native_probe(PyObject*, PyObject* args)
     if (action == "panel_state") return panelState();
     if (action == "panel_wrappers") return panelWrappers();
     if (action == "panel_remove") return panelRemove();
+    if (action == "explorer_rows") return explorerRows();
+    if (action == "explorer_describe") return explorerDescribe(args);
+    if (action == "explorer_check") return explorerCheck(args);
     PyErr_Format(PyExc_ValueError, "_native_probe: unknown action '%s'", action.c_str());
     return nullptr;
 }

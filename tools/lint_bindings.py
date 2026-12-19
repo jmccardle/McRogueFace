@@ -121,12 +121,13 @@ TYPE_CLASS = {
     "PyUIEntityType": "identity", "PyGridDataType": "identity",
     "PyColorLayerType": "identity", "PyTileLayerType": "identity",
     "PyTerminalLayerType": "identity",  # #550
-    "PyThemeType": "identity",
+    "PyThemeType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
     "PyUITextAreaType": "identity",  # #730: widgets
     "PyUITextInputType": "identity",
     "PyUIButtonType": "identity",
     "PyUIPanelType": "identity",
-    "PyUIScrollViewType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
+    "PyUIScrollViewType": "identity",
+    "PyTreeNodeType": "identity",
     "PyUIEntityCollectionType": "identity", "PyUICollectionType": "identity",
     "PyDijkstraMapType": "identity",
     # 3D
@@ -142,6 +143,7 @@ TYPE_CLASS = {
     "PyDiscreteMapType": "identity",
     # accessors onto a parent-owned record: fresh per call, no state of their own
     "PyUIGridPointType": "value", "PyVoxelPointType": "value",
+    "PyTreeNodeChildrenType": "value",  # #730: a view onto a TreeNode's children
     "PyWangSetType": "value", "PyAutoRuleSetType": "value",
     "PyMeshInstanceType": "value",  # #620: (layer, id) accessor; compares by that pair
     # values: fresh per call is correct

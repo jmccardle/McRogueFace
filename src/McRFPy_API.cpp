@@ -121,6 +121,7 @@
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
 #include "widgets/UIScrollView.h"
+#include "widgets/TreeNode.h"
 #include "widgets/NativeProbe.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
@@ -1081,6 +1082,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUIButtonType,
         &mcrfpydef::PyUIPanelType,
         &mcrfpydef::PyUIScrollViewType,  // a Frame subtype: after Frame
+        &mcrfpydef::PyTreeNodeType,      // #730: not a drawable
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
@@ -1162,6 +1164,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*collections & iterators - returned by .children/.entities but not directly instantiable*/
         &PyUICollectionType, &PyUICollectionIterType,
+        &mcrfpydef::PyTreeNodeChildrenType,  // #730: node.children
         &PyUIEntityCollectionType, &PyUIEntityCollectionIterType,
 
         /*pathfinding iterator - returned by AStarPath.__iter__() but not directly instantiable*/

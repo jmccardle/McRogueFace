@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (41) ===
+=== FROZEN TYPES (42) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1422,6 +1422,18 @@ submodule clipboard
   meth resume :: resume() -> None
   meth start :: start() -> None
   meth stop :: stop() -> None
+[TreeNode]
+  prop bold: bool (rw)
+  prop checked: bool | None (rw)
+  prop children: TreeNodeChildren (rw)
+  prop color: Color | None (rw)
+  prop data: Any (rw)
+  prop detail: str (rw)
+  prop icon: str (rw)
+  prop lazy: bool (rw)
+  prop parent: TreeNode | None (ro)
+  prop text: str (rw)
+  meth detach :: detach() -> None
 [Vector]
   prop int: Any (ro)
   prop x: float (rw)
