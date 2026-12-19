@@ -1477,9 +1477,12 @@ void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
             // A holder that no longer exists: the releases of its buttons go to nobody.
             if (holder) deliverCaptured(*holder, ev, window_space);
             // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
-            // part of the holder's gesture: it does not move the focus.
+            // part of the holder's gesture: it does not move the scene's focus. One a scene
+            // holder takes is still a press outside the developer tools: it clears the
+            // overlay's focus (D3); under an overlay holder the overlay's focus only re-checks.
             if (press && !McRFPy_API::exitPending()) {
-                main_overlay.validFocus(in);
+                if (window_space) main_overlay.validFocus(in);
+                else main_overlay.setFocus(in, nullptr);
                 if (McRFPy_API::exitPending()) return;
                 if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->validFocus();
             }
