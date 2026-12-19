@@ -55,14 +55,22 @@ public:
     Pos posOf(size_t offset) const;
 
     uint64_t generation() const { return gen_; }
-    // The lowest line changed since the last takeChangedFrom() (INT_MAX: none).
-    int takeChangedFrom() { const int f = changed_from_; changed_from_ = INT_MAX; return f; }
+    // What changed, as line replacements in order: `removed` lines from `line` became `added`
+    // lines. A per-line cache (the syntax highlighter's) replays them to stay aligned.
+    struct LineEdit { int line, removed, added; };
+    std::vector<LineEdit> takeEdits() { std::vector<LineEdit> e; e.swap(edits_); return e; }
 
 private:
-    void touched(int line) { ++gen_; if (line < changed_from_) changed_from_ = line; }
+    void touched(int line, int removed, int added) {
+        ++gen_;
+        // A consumer that never takes them (no highlighter) must not make this grow forever:
+        // past a bound, one edit replacing everything says the same.
+        if (edits_.size() >= 256) edits_.assign(1, LineEdit{0, -1, 0});
+        edits_.push_back({line, removed, added});
+    }
     std::vector<std::u32string> lines_;
     uint64_t gen_ = 1;
-    int changed_from_ = 0;
+    std::vector<LineEdit> edits_;
 };
 
 class Editor {

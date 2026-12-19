@@ -63,12 +63,13 @@ size_t Document::length() const
 
 void Document::setText(std::u32string_view t)
 {
+    const int old_count = lineCount();
     lines_.assign(1, std::u32string());
     for (char32_t c : t) {
         if (c == U'\n') lines_.emplace_back();
         else lines_.back().push_back(c);
     }
-    touched(0);
+    touched(0, old_count, lineCount());
 }
 
 Pos Document::clamp(Pos p) const
@@ -108,7 +109,7 @@ Pos Document::insert(Pos at, std::u32string_view s)
         added.push_back(cur + tail);
         lines_.insert(lines_.begin() + at.line + 1, added.begin(), added.end());
     }
-    touched(at.line);
+    touched(at.line, 1, split ? static_cast<int>(added.size()) + 1 : 1);
     return end;
 }
 
@@ -141,7 +142,7 @@ std::u32string Document::erase(Pos a, Pos b)
     first.erase(static_cast<size_t>(a.col));
     first += tail;
     if (b.line > a.line) lines_.erase(lines_.begin() + a.line + 1, lines_.begin() + b.line + 1);
-    touched(a.line);
+    touched(a.line, b.line - a.line + 1, 1);
     return removed;
 }
 

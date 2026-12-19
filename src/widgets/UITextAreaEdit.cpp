@@ -145,10 +145,65 @@ bool UITextArea::paste()
     return true;
 }
 
+// ---- syntax --------------------------------------------------------------------------------
+
+void UITextArea::setSyntax(const std::string& name)
+{
+    if (!name.empty() && name != "python")
+        throw std::invalid_argument("syntax must be None or 'python', not '" + name + "'");
+    syntax_ = name;
+    editor.doc.takeEdits();
+    lex_.assign(syntax_.empty() ? 0 : static_cast<size_t>(editor.doc.lineCount()), LexLine{});
+    lex_valid_ = 0;
+    paint_dirty_ = true;
+    markDirty();
+}
+
+void UITextArea::syncEdits()
+{
+    auto edits = editor.doc.takeEdits();
+    if (syntax_.empty()) return;
+    for (const auto& e : edits) {
+        if (e.removed < 0 || e.line + e.removed > static_cast<int>(lex_.size())) {
+            lex_.assign(static_cast<size_t>(editor.doc.lineCount()), LexLine{});   // replaced wholesale
+            lex_valid_ = 0;
+            continue;
+        }
+        lex_.erase(lex_.begin() + e.line, lex_.begin() + e.line + e.removed);
+        lex_.insert(lex_.begin() + e.line, static_cast<size_t>(e.added), LexLine{});
+        lex_valid_ = std::min(lex_valid_, e.line);
+    }
+    if (static_cast<int>(lex_.size()) != editor.doc.lineCount()) {
+        lex_.assign(static_cast<size_t>(editor.doc.lineCount()), LexLine{});
+        lex_valid_ = 0;
+    }
+}
+
+const std::vector<mcrf::text::Span>& UITextArea::syntaxSpans(int line)
+{
+    static const std::vector<mcrf::text::Span> none;
+    if (syntax_.empty()) return none;
+    syncEdits();
+    if (line < 0 || line >= static_cast<int>(lex_.size())) return none;
+    for (int i = lex_valid_; i <= line; ++i) {
+        LexLine& L = lex_[static_cast<size_t>(i)];
+        const mcrf::text::LexState in = i == 0 ? mcrf::text::LexState{} : lex_[static_cast<size_t>(i - 1)].out;
+        if (!L.valid || L.in != in) {
+            L.spans.clear();
+            L.in = in;
+            L.out = mcrf::text::lexPythonLine(editor.doc.line(i), in, L.spans);
+            L.valid = true;
+        }
+        lex_valid_ = i + 1;
+    }
+    return lex_[static_cast<size_t>(line)].spans;
+}
+
 // ---- layout --------------------------------------------------------------------------------
 
 void UITextArea::relayout()
 {
+    syncEdits();
     const int cols = std::max(1, columns());
     const bool w = wrap_ && mode_ == Mode::Document;
     if (laid_gen_ == editor.doc.generation() && laid_cols_ == cols && laid_wrap_ == w) return;
@@ -326,25 +381,45 @@ void UITextArea::paint()
         } else if (vrow < static_cast<int>(rows_.size())) {
             const VRow& row = rows_[static_cast<size_t>(vrow)];
             const std::u32string& line = editor.doc.line(row.line);
+            const std::vector<mcrf::text::Span>* spans =
+                color_ && !syntax_.empty() ? &syntaxSpans(row.line) : nullptr;
+            size_t si = 0;
             int lx = 0;   // column in the visual row, before the horizontal scroll
             int cur_style = -1;
+            // Style key: (tag + 1) * 2 + selected; tag -1 is plain text.
+            auto useStyle = [&](int tag, bool sel) {
+                const int key = (tag + 1) * 2 + (sel ? 1 : 0);
+                if (key == cur_style) return;
+                mcrf::TermStyle st = sel ? selected : plain;
+                if (tag >= 0) {
+                    st.fg = mcrf::TermColor::palette(static_cast<uint8_t>(kSyntaxSlot + tag));
+                    st.bold = mcrf::text::tagIsBold(static_cast<mcrf::text::Tag>(tag));
+                }
+                w.style(st);
+                cur_style = key;
+            };
             for (int i = row.start; i < row.end; ++i) {
                 const char32_t cp = line[static_cast<size_t>(i)];
                 const int nx = advanceX(lx, cp);
                 const Pos p{row.line, i};
                 const bool sel = has_sel && sel_a <= p && p < sel_b;
+                int tag = -1;
+                if (spans) {
+                    while (si < spans->size() && (*spans)[si].end <= i) ++si;
+                    if (si < spans->size() && (*spans)[si].start <= i) tag = static_cast<int>((*spans)[si].tag);
+                }
                 if (nx > hs) {
                     const int sx = lx - hs, ex = nx - hs;
                     if (ex > cols) {
                         // A glyph cut by the right edge: blanks for what fits.
                         if (sx < cols) {
-                            if (cur_style != (sel ? 1 : 0)) { w.style(sel ? selected : plain); cur_style = sel ? 1 : 0; }
+                            useStyle(-1, sel);
                             for (int k = std::max(0, sx); k < cols; ++k) w.codepoint(U' ');
                             x = cols;
                         }
                         break;
                     }
-                    if (cur_style != (sel ? 1 : 0)) { w.style(sel ? selected : plain); cur_style = sel ? 1 : 0; }
+                    useStyle(tag, sel);
                     if (cp == U'\t' || sx < 0) {
                         for (int k = std::max(0, sx); k < ex; ++k) w.codepoint(U' ');   // a tab, or a glyph cut on the left
                     } else {
@@ -602,9 +677,22 @@ InputResult UITextArea::editKey(const mcrf::InputEvent& ev)
     return InputResult::Pass;
 }
 
-std::u32string UITextArea::extraIndentAfter(Pos) const
+std::u32string UITextArea::extraIndentAfter(Pos caret)
 {
-    return U"";   // syntax-aware indentation comes with the lexer
+    if (syntax_ != "python") return U"";
+    // After a line that ends (before the caret) with a ':' operator -- not one in a comment or
+    // a string -- the new line is indented four more.
+    const std::u32string& line = editor.doc.line(caret.line);
+    int i = std::min(caret.col, static_cast<int>(line.size())) - 1;
+    const auto& spans = syntaxSpans(caret.line);
+    // Skip blanks and a trailing comment.
+    for (const auto& s : spans)
+        if (s.tag == mcrf::text::Tag::Comment && s.start <= i) i = std::min(i, s.start - 1);
+    while (i >= 0 && (line[static_cast<size_t>(i)] == U' ' || line[static_cast<size_t>(i)] == U'\t')) --i;
+    if (i < 0 || line[static_cast<size_t>(i)] != U':') return U"";
+    for (const auto& s : spans)
+        if (s.start <= i && i < s.end) return s.tag == mcrf::text::Tag::Op ? U"    " : U"";
+    return U"";
 }
 
 InputResult UITextArea::editInput(const mcrf::InputEvent& ev)

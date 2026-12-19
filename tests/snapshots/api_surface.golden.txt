@@ -1054,6 +1054,7 @@ submodule clipboard
   prop selected_text: str (ro)
   prop selection: tuple | None (rw)
   prop size: Any (rw)
+  prop syntax: str | None (rw)
   prop text: str (ro)
   prop theme: Theme | None (rw)
   prop vert_margin: float (rw)
@@ -1068,6 +1069,7 @@ submodule clipboard
   meth copy :: copy() -> bool
   meth cut :: cut() -> bool
   meth focus :: focus() -> None
+  meth highlight :: highlight(text: str, syntax: str | None = 'python') -> list[tuple[int, int, str]]
   meth insert :: insert(text: str) -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth paste :: paste() -> bool

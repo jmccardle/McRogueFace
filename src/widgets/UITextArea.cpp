@@ -154,6 +154,10 @@ void UITextArea::applyTheme(const mcrf::Theme& t)
     if (mode_ == Mode::Log) {
         term_->setIgnoreColors(!color_);
     } else {
+        const sf::Color syn[mcrf::text::kTagCount] = {
+            t.syntax_keyword, t.syntax_keyword_constant, t.syntax_soft_keyword, t.syntax_builtin,
+            t.syntax_definition, t.syntax_string, t.syntax_number, t.syntax_comment, t.syntax_op, t.syntax_prompt};
+        for (int i = 0; i < mcrf::text::kTagCount; ++i) pal[static_cast<size_t>(kSyntaxSlot + i)] = syn[i];
         pal[kSelectionSlot] = t.selection_bg;
         pal[kMutedSlot] = t.text_muted;
         term_->setPalette(pal);
@@ -833,6 +837,78 @@ int set_selection(PyObject* self, PyObject* value, void*)
     return 0;
 }
 
+PyObject* get_syntax(PyObject* self, void*)
+{
+    auto* w = widget_of(self);
+    if (!w || !need_document(w, "syntax")) return nullptr;
+    if (w->syntax().empty()) Py_RETURN_NONE;
+    return str_of(w->syntax());
+}
+
+bool syntax_from(PyObject* value, std::string& out)
+{
+    if (value == Py_None) {
+        out.clear();
+        return true;
+    }
+    if (!PyUnicode_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "syntax must be None or 'python', not %.200s", Py_TYPE(value)->tp_name);
+        return false;
+    }
+    if (!mcrf::widgets::pyString(value, out, "syntax")) return false;
+    if (out != "python") {
+        PyErr_Format(PyExc_ValueError, "syntax must be None or 'python', not %R", value);
+        return false;
+    }
+    return true;
+}
+
+int set_syntax(PyObject* self, PyObject* value, void*)
+{
+    auto* w = widget_of(self);
+    if (!w || refuse_delete(value, "syntax") || !need_document(w, "syntax")) return -1;
+    std::string name;
+    if (!syntax_from(value, name)) return -1;
+    w->setSyntax(name);
+    return 0;
+}
+
+// TextArea.highlight(text, syntax="python"): the lexer's spans over a whole text.
+PyObject* m_highlight(PyObject*, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"text", "syntax", nullptr};
+    PyObject *text_obj = nullptr, *syntax_obj = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O:highlight", const_cast<char**>(kwlist), &text_obj, &syntax_obj))
+        return nullptr;
+    std::string text, name = "python";
+    if (!mcrf::widgets::pyString(text_obj, text, "text")) return nullptr;
+    if (syntax_obj && !syntax_from(syntax_obj, name)) return nullptr;
+    if (syntax_obj == Py_None) name.clear();
+    PyRef list(PyList_New(0));
+    if (!list) return nullptr;
+    if (name.empty()) return list.release();
+    const std::u32string u = mcrf::widgets::decode(text);
+    mcrf::text::LexState st;
+    std::vector<mcrf::text::Span> spans;
+    size_t line_start = 0;
+    while (line_start <= u.size()) {
+        size_t nl = u.find(U'\n', line_start);
+        if (nl == std::u32string::npos) nl = u.size();
+        std::u32string_view line(u.data() + line_start, nl - line_start);
+        if (!line.empty() && line.back() == U'\r') line.remove_suffix(1);
+        spans.clear();
+        st = mcrf::text::lexPythonLine(line, st, spans);
+        for (const auto& sp : spans) {
+            PyRef item(Py_BuildValue("(nns)", static_cast<Py_ssize_t>(line_start + sp.start),
+                                     static_cast<Py_ssize_t>(line_start + sp.end), mcrf::text::tagName(sp.tag)));
+            if (!item || PyList_Append(list.get(), item.get()) < 0) return nullptr;
+        }
+        if (nl == u.size()) break;
+        line_start = nl + 1;
+    }
+    return list.release();
+}
+
 PyObject* get_line_count(PyObject* self, void*)
 {
     auto* w = widget_of(self);
@@ -1141,6 +1217,10 @@ PyGetSetDef UITextArea::getsetters[] = {
                               "or None (tuple | None). Setting (anchor, caret) selects; None clears."), nullptr},
     {"line_count", get_line_count, nullptr,
      MCRF_PROPERTY(line_count, "Document mode: number of lines (int, read-only)."), nullptr},
+    {"syntax", get_syntax, set_syntax,
+     MCRF_PROPERTY(syntax, "Document mode: syntax colours, None (plain text) or 'python' (str | None). The "
+                           "colours are theme.syntax_*, read live; keywords and defined names draw bold. "
+                           "color=False draws plain text too."), nullptr},
     {NULL}
 };
 
@@ -1238,6 +1318,19 @@ PyMethodDef UITextArea::methods[] = {
          MCRF_ARG("start", "The anchor (line, col); past the end clamps")
          MCRF_ARG("end", "The caret (line, col)")
      )},
+    {"highlight", (PyCFunction)m_highlight, METH_VARARGS | METH_KEYWORDS | METH_STATIC,
+     MCRF_METHOD(TextArea, highlight,
+         MCRF_SIG("(text: str, syntax: str | None = 'python')", "list[tuple[int, int, str]]"),
+         MCRF_DESC("The syntax colouring an editor with this syntax draws, as spans over the text: (start, "
+                   "end, tag), end exclusive, in code points (a newline counts one). Tags are "
+                   "_colorize.Syntax's: keyword, keyword_constant, soft_keyword, builtin, definition, string, "
+                   "number, comment, op."),
+         MCRF_ARGS_START
+         MCRF_ARG("text", "Source text")
+         MCRF_ARG("syntax", "'python', or None (no spans)")
+         MCRF_RETURNS("The spans, in order, not overlapping")
+         MCRF_RAISES("ValueError", "For an unknown syntax")
+     )},
     {"scroll_to", (PyCFunction)m_scroll_to, METH_O,
      MCRF_METHOD(TextArea, scroll_to,
          MCRF_SIG("(line: int)", "None"),
@@ -1288,17 +1381,17 @@ int UITextArea::init(PyUITextAreaObject* self, PyObject* args, PyObject* kwds)
         return -1;
     }
     PyObject *pos_obj = nullptr, *size_obj = nullptr, *log_obj = nullptr, *text_obj = nullptr;
-    PyObject *editable_obj = nullptr, *wrap_obj = nullptr, *color_obj = nullptr, *scrollback_obj = nullptr,
+    PyObject *editable_obj = nullptr, *wrap_obj = nullptr, *syntax_obj = nullptr, *color_obj = nullptr, *scrollback_obj = nullptr,
              *follow_obj = nullptr, *submit_obj = nullptr, *change_obj = nullptr, *theme_obj = nullptr,
              *font_obj = nullptr, *font_size_obj = nullptr;
     DrawableArgs k;
     static const char* kwlist[] = {
-        "pos", "size", "log", "text", "editable", "wrap", "color", "scrollback", "follow_tail", "on_submit",
-        "on_change", "theme", "font", "font_size", "on_click", "visible", "opacity", "z_index", "name", "align",
+        "pos", "size", "log", "text", "editable", "wrap", "syntax", "color", "scrollback", "follow_tail",
+        "on_submit", "on_change", "theme", "font", "font_size", "on_click", "visible", "opacity", "z_index", "name", "align",
         "margin", "horiz_margin", "vert_margin", "parent", nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOOpdizOdddO", const_cast<char**>(kwlist),
                                      &pos_obj, &size_obj, &log_obj, &text_obj, &editable_obj, &wrap_obj,
-                                     &color_obj, &scrollback_obj, &follow_obj, &submit_obj, &change_obj,
+                                     &syntax_obj, &color_obj, &scrollback_obj, &follow_obj, &submit_obj, &change_obj,
                                      &theme_obj, &font_obj, &font_size_obj, &k.click, &k.visible, &k.opacity,
                                      &k.z_index, &k.name, &k.align, &k.margin, &k.horiz_margin, &k.vert_margin,
                                      &k.parent))
@@ -1309,8 +1402,8 @@ int UITextArea::init(PyUITextAreaObject* self, PyObject* args, PyObject* kwds)
     if (log_obj && !to_bool(log_obj, log, "log")) return -1;
     d->mode_ = log ? Mode::Log : Mode::Document;
     // A keyword of the other mode is a mistake, not a default.
-    if (log && (given(editable_obj) || given(wrap_obj) || given(submit_obj) || given(change_obj))) {
-        PyErr_SetString(PyExc_TypeError, "editable, wrap, on_submit and on_change need log=False");
+    if (log && (given(editable_obj) || given(wrap_obj) || given(syntax_obj) || given(submit_obj) || given(change_obj))) {
+        PyErr_SetString(PyExc_TypeError, "editable, wrap, syntax, on_submit and on_change need log=False");
         return -1;
     }
     if (!log && (given(scrollback_obj) || given(follow_obj))) {
@@ -1327,6 +1420,8 @@ int UITextArea::init(PyUITextAreaObject* self, PyObject* args, PyObject* kwds)
     if (color_obj && !to_bool(color_obj, d->color_, "color")) return -1;
     if (editable_obj && !to_bool(editable_obj, d->editable, "editable")) return -1;
     if (wrap_obj && !to_bool(wrap_obj, d->wrap_, "wrap")) return -1;
+    std::string syntax;
+    if (syntax_obj && !syntax_from(syntax_obj, syntax)) return -1;
     if (submit_obj && !set_callable(d->on_submit, submit_obj, "on_submit")) return -1;
     if (change_obj && !set_callable(d->on_change, change_obj, "on_change")) return -1;
     if (!mcrf::widgets::themeFromPython(theme_obj, d->own_theme)) return -1;
@@ -1345,6 +1440,7 @@ int UITextArea::init(PyUITextAreaObject* self, PyObject* args, PyObject* kwds)
                 throw std::invalid_argument("text may hold no control characters but \\t, \\n and \\r");
             d->editor.setText(mcrf::text::sanitize(t, false));
             d->editor.setCaret({0, 0}, false);
+            d->setSyntax(syntax);
         }
         d->build(d);
         if (log && !text.empty()) d->write(text);

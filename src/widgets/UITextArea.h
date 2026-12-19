@@ -28,6 +28,7 @@
 #include "UIDrawable.h"
 #include "UIBase.h"
 #include "PyDrawable.h"
+#include "widgets/PythonLexer.h"
 #include "widgets/TextDocument.h"
 #include "widgets/WidgetCommon.h"
 #include <functional>
@@ -55,6 +56,7 @@ public:
 
     // Palette slots of the surface terminals (no program runs there, so the xterm cube entries
     // they override are free): 16-25 the syntax tags (later commit), these two, from the theme.
+    static constexpr int kSyntaxSlot = 16;      // 16-25: theme.syntax_*, in mcrf::text::Tag order
     static constexpr int kSelectionSlot = 26;   // theme.selection_bg
     static constexpr int kMutedSlot = 27;       // theme.text_muted (TextInput's placeholder)
 
@@ -124,6 +126,12 @@ public:
     bool editable = true;                     // false: a read-only document (no caret, no edits)
     bool wrap() const { return wrap_; }
     void setWrap(bool on);
+    // Syntax colours: "" (plain text) or "python" (std::invalid_argument otherwise). Drawn through
+    // palette 16-25 = theme.syntax_*; keyword, keyword_constant, soft_keyword and definition bold.
+    const std::string& syntax() const { return syntax_; }
+    void setSyntax(const std::string& name);
+    // The spans of one line (lexed on demand, from the first line whose start state moved).
+    const std::vector<mcrf::text::Span>& syntaxSpans(int line);
     std::string placeholder;                  // TextInput: drawn muted while empty (UTF-8)
     size_t history_limit = 0;                 // TextInput: entries kept for Up/Down
     std::vector<std::string> history;         // TextInput: oldest first
@@ -197,10 +205,19 @@ private:
     void historyStep(int dir);
     void moveVertical(int rows, bool extend);
     bool typesText(sf::Keyboard::Key key) const;
-    std::u32string extraIndentAfter(mcrf::text::Pos caret) const;   // Enter: indentation to add
+    std::u32string extraIndentAfter(mcrf::text::Pos caret);   // Enter: indentation to add
     void applySurfaceModes(const mcrf::Theme& t);   // autowrap off, caret style and colour
 
     bool wrap_ = true;
+    std::string syntax_;
+    struct LexLine {
+        bool valid = false;
+        mcrf::text::LexState in, out;
+        std::vector<mcrf::text::Span> spans;
+    };
+    std::vector<LexLine> lex_;
+    int lex_valid_ = 0;                        // lines [0, lex_valid_) are lexed from the right state
+    void syncEdits();                          // replay the document's line edits on lex_
     bool auto_height_ = false;                 // TextInput sized to one row (size=None)
     std::vector<VRow> rows_;
     uint64_t laid_gen_ = 0;
@@ -260,14 +277,14 @@ namespace mcrfpydef {
         .tp_repr = (reprfunc)UITextArea::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
-            "TextArea(pos=None, size=None, log=False, text='', editable=True, wrap=True, color=True, "
+            "TextArea(pos=None, size=None, log=False, text='', editable=True, wrap=True, syntax=None, color=True, "
             "scrollback=10000, follow_tail=True, on_submit=None, on_change=None, theme=None, font=None, "
             "font_size=None, **kwargs)\n\n"
             "A block of text drawn on a terminal (EXPERIMENTAL, #730). The mode is fixed at construction.\n\n"
             "log=False (the default) is an editor: click to place the caret, drag or Shift+click to select,\n"
             "type to edit. Arrows (Ctrl: by word), Home (the indent, then column 0) / End (Ctrl: the\n"
             "document), PageUp/PageDown, Backspace/Delete (Ctrl: by word), Ctrl+A/C/X/V, Ctrl+Z, Ctrl+Y or\n"
-            "Ctrl+Shift+Z, Enter (keeps the indentation), Tab / Shift+Tab (indent / dedent by 4),\n"
+            "Ctrl+Shift+Z, Enter (keeps the indentation; +4 after a colon with syntax=python), Tab / Shift+Tab (indent / dedent by 4),\n"
             "Ctrl+Enter submits (Cmd instead of Ctrl on macOS). Escape is never the widget's.\n\n"
             "log=True is a scrollback: write() appends output, ANSI colours and cursor motion are\n"
             "interpreted, long lines wrap (and re-wrap when the width changes), old lines scroll into a\n"
@@ -284,6 +301,7 @@ namespace mcrfpydef {
             "    text (str): Initial text (log mode: written as by write()).\n"
             "    editable (bool): Editor: whether the user can edit. Default True.\n"
             "    wrap (bool): Editor: wrap long lines (else scroll horizontally). Default True.\n"
+            "    syntax (str | None): Editor: 'python' colours the text as Python (theme.syntax_*).\n"
             "    color (bool): Draw colours. False draws every cell in theme.text, keeping the colours.\n"
             "    scrollback (int): Log: lines of history kept (approximate). Default 10000.\n"
             "    follow_tail (bool): Log: at the bottom, follow new output. Default True.\n"
