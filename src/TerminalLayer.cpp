@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "EastAsianWide.h"
+#include "FontAtlas.h"
 #include "GameEngine.h"
 #include "GridData.h"
 #include "McRFPy_API.h"
@@ -3055,42 +3056,23 @@ static void raise_with_cause(const char* msg) {
 
 // The atlas a TerminalLayer gets when it is given none: mcrfpy.default_font at 16 px with
 // Texture.from_font's default codepoints. Shared by every layer that uses it while one is
-// alive (the cache holds it weakly, so nothing outlives the layers); a new default_font
-// gets a new atlas.
+// alive (mcrf::sharedFontAtlas holds it weakly, so nothing outlives the layers); a new
+// default_font gets a new atlas. Built in C++ (#730, audit A3): no Python object is made.
 static bool default_atlas(std::shared_ptr<PyTexture>* out) {
-    static std::weak_ptr<PyTexture> cached;
-    static std::weak_ptr<PyFont> cached_font;
-    PyObject* mod = PyImport_ImportModule("mcrfpy");
-    if (!mod) return false;
-    PyObject* font = PyObject_GetAttrString(mod, "default_font");
-    Py_DECREF(mod);
+    std::shared_ptr<PyFont> font = McRFPy_API::defaultFontOrRaise();
     if (!font) {
         raise_with_cause("TerminalLayer: no texture= given, and the engine's default font "
                          "(mcrfpy.default_font) is not available; pass a Texture.from_font atlas");
         return false;
     }
-    if (!PyObject_TypeCheck(font, &mcrfpydef::PyFontType)) {
-        Py_DECREF(font);
-        PyErr_SetString(PyExc_RuntimeError, "TerminalLayer: no texture= given and mcrfpy.default_font is not a Font");
-        return false;
-    }
-    std::shared_ptr<PyFont> font_ptr = reinterpret_cast<PyFontObject*>(font)->data;
-    if (auto hit = cached.lock(); hit && cached_font.lock() == font_ptr) {
-        Py_DECREF(font);
-        *out = hit;
-        return true;
-    }
-    PyObject* tex = PyObject_CallMethod(reinterpret_cast<PyObject*>(&mcrfpydef::PyTextureType), "from_font", "Oi", font, 16);
-    Py_DECREF(font);
-    if (!tex) {
+    try {
+        *out = mcrf::sharedFontAtlas(font, 16, mcrf::AtlasCharset::FromFontDefault);
+    } catch (const std::exception& e) {
+        raise_from(e);
         raise_with_cause("TerminalLayer: no texture= given, and the default atlas could not be built "
                          "from mcrfpy.default_font; pass a Texture.from_font atlas");
         return false;
     }
-    *out = reinterpret_cast<PyTextureObject*>(tex)->data;
-    Py_DECREF(tex);
-    cached = *out;
-    cached_font = font_ptr;
     return true;
 }
 
