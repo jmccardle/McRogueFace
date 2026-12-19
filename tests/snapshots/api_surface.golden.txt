@@ -1020,6 +1020,7 @@ submodule clipboard
   prop parent: Any (rw)
   prop pos: Vector (rw)
   prop raise_on_press: bool (rw)
+  prop resizable: bool (rw)
   prop size: Vector (rw)
   prop theme: Theme | None (rw)
   prop title: str (rw)
