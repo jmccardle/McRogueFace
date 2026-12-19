@@ -57,11 +57,16 @@ public:
         ExitDeferred,  // a SystemExit, handed to print_console_exception()
         Refused,       // a run is in progress (code that typed into a tool): nothing ran
     };
+    // What a SystemExit does: the engine's (Defer: print_console_exception, #557), or nothing
+    // but a report (Report: printed as an error, Result::Error; the web page's REPL panel, which
+    // must not end the page's interpreter).
+    enum class ExitPolicy { Defer, Report };
     // Run `src` (UTF-8). `filename` names the code in tracebacks; the frames before the first
     // one in `filename` are cut. `colour`: the streams' isatty() and the traceback's colorize=.
     // Needs the GIL. Never leaves a Python error set.
     static Result run(const std::string& src, Mode mode, const char* filename,
-                      const std::shared_ptr<ConsoleChannel>& channel, bool colour);
+                      const std::shared_ptr<ConsoleChannel>& channel, bool colour,
+                      ExitPolicy exit_policy = ExitPolicy::Defer);
     // Whether a run is in progress (the re-entrancy guard).
     static bool running();
     // A ConsoleStream writing to `channel` as `stream`: a new reference, or null with an error.

@@ -220,7 +220,7 @@ PyObject* PyExec::makeStream(const std::shared_ptr<ConsoleChannel>& channel, Con
 }
 
 PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filename,
-                           const std::shared_ptr<ConsoleChannel>& channel, bool colour)
+                           const std::shared_ptr<ConsoleChannel>& channel, bool colour, ExitPolicy exit_policy)
 {
     assert(!PyErr_Occurred());
     if (g_running) return Result::Refused;
@@ -303,7 +303,7 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
         assert(!PyErr_Occurred());
         return Result::Done;
     }
-    if (PyErr_GivenExceptionMatches(exc.get(), PyExc_SystemExit)) {
+    if (exit_policy == ExitPolicy::Defer && PyErr_GivenExceptionMatches(exc.get(), PyExc_SystemExit)) {
         // #557: deferred inside a frame (the frame unwinds and the engine exits at the top);
         // outside one, PyErr_Print() exits now, as a top-level sys.exit().
         PyErr_SetRaisedException(exc.release());

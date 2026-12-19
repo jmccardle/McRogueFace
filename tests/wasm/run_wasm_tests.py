@@ -148,6 +148,24 @@ def t_runtime_error_recovery(page):
                    f"runtime err -> {err!r}; recovery '3+3' -> {ok!r}")
 
 
+def t_repl_semantics(page):
+    # #730 (D2): the panel runs on the developer tools' executor: once, `_` set, SystemExit
+    # reported (the page's interpreter carries on), nothing added to __main__.
+    rp(page, "_wasm_n = 0")
+    rp(page, "(_wasm_n := _wasm_n + 1, 1 / 0)")
+    once = rp(page, "_wasm_n").strip()
+    rp(page, "6 * 7")
+    under = rp(page, "_").strip()
+    ex = rp(page, "import sys; sys.exit(2)")
+    alive = rp(page, "5 + 5").strip()
+    before = rp(page, "sorted(globals())").strip()
+    rp(page, "print('x'); 1 / 0")
+    after = rp(page, "sorted(globals())").strip()
+    return _expect(once == "1" and under == "42" and "SystemExit" in ex and alive == "10" and before == after,
+                   f"once {once!r}, _ {under!r}, exit {ex!r}, after {alive!r}, globals added "
+                   f"{sorted(set(eval(after)) - set(eval(before)))}")
+
+
 def t_state_persistence(page):
     rp(page, "_wasm_persist = 42")
     out = rp(page, "_wasm_persist").strip()
@@ -629,6 +647,7 @@ TESTS = [
     ("ui_object", t_ui_object),
     ("syntax_error_recovery", t_syntax_error_recovery),
     ("runtime_error_recovery", t_runtime_error_recovery),
+    ("repl_semantics", t_repl_semantics),
     ("state_persistence", t_state_persistence),
     ("python_state_ok", t_python_state_ok),
     ("globals_count", t_globals_count),

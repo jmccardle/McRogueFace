@@ -14,6 +14,7 @@
 #include <cstdio>
 #include "Resources.h"
 #include "GameEngine.h"
+#include "devtools/PyExec.h"
 
 extern "C" {
 
@@ -57,16 +58,11 @@ int run_python_string(const char* code) {
 // Returns a pointer to a static buffer (caller should copy immediately)
 static std::string python_output_buffer;
 
-// Helper to safely delete a key from a dict without leaving error state
-static void safe_dict_del(PyObject* dict, const char* key) {
-    PyObject* py_key = PyUnicode_FromString(key);
-    if (py_key && PyDict_Contains(dict, py_key)) {
-        PyDict_DelItem(dict, py_key);
-    }
-    Py_XDECREF(py_key);
-    PyErr_Clear();  // Clear any error from Contains or Del
-}
-
+// #730 (plan-730-native-console D2): the page's REPL panel and the WASM test harness's channel,
+// on the developer tools' executor (mcrf::PyExec): compiled as "eval", else "exec", once; run in
+// __main__ with nothing added to it; an expression's value through sys.displayhook. The result
+// is one string: everything written to stdout (the value included), then everything written to
+// stderr (the traceback included). A SystemExit is reported, never ends the page's interpreter.
 EMSCRIPTEN_KEEPALIVE
 const char* run_python_string_with_output(const char* code) {
     if (!Py_IsInitialized()) {
@@ -80,134 +76,13 @@ const char* run_python_string_with_output(const char* code) {
         PyErr_Clear();
     }
 
-    // Redirect stdout and stderr to a StringIO, run code, capture output
-    // Also capture repr of last expression (like Python REPL)
-    const char* capture_code = R"(
-import sys
-import io
-
-_mcrf_stdout_capture = io.StringIO()
-_mcrf_stderr_capture = io.StringIO()
-_mcrf_old_stdout = sys.stdout
-_mcrf_old_stderr = sys.stderr
-sys.stdout = _mcrf_stdout_capture
-sys.stderr = _mcrf_stderr_capture
-
-_mcrf_exec_error = None
-_mcrf_last_repr = None
-
-
-def _mcrf_format_error(error):
-    # #392: the traceback is the user's error report. If it can't be formatted (the web
-    # stdlib once lacked a module traceback imports), say so and still show the error.
-    try:
-        import traceback
-        # Start at the user's code: the frames before it are this wrapper's.
-        tb = error.__traceback__
-        while tb is not None and tb.tb_frame.f_code.co_filename != '<repl>':
-            tb = tb.tb_next
-        return "".join(traceback.format_exception(type(error), error, tb))
-    except BaseException as fmt_error:
-        return "%s: %s\n(no traceback: formatting it raised %s: %s)\n" % (
-            type(error).__name__, error, type(fmt_error).__name__, fmt_error)
-
-
-try:
-    try:
-        # Try to compile as eval (expression) first
-        _mcrf_code_obj = compile(_mcrf_user_code, '<repl>', 'eval')
-    except SyntaxError:
-        _mcrf_code_obj = None
-    if _mcrf_code_obj is not None:
-        _mcrf_result = eval(_mcrf_code_obj, globals())
-        if _mcrf_result is not None:
-            _mcrf_last_repr = repr(_mcrf_result)
-    else:
-        # Not a simple expression: run it as statements
-        exec(compile(_mcrf_user_code, '<repl>', 'exec'), globals())
-except BaseException as _mcrf_error:
-    # BaseException: sys.exit() in the REPL is reported, not allowed to end the page's
-    # interpreter.
-    _mcrf_exec_error = _mcrf_format_error(_mcrf_error)
-finally:
-    sys.stdout = _mcrf_old_stdout
-    sys.stderr = _mcrf_old_stderr
-
-_mcrf_captured_output = _mcrf_stdout_capture.getvalue()
-if _mcrf_stderr_capture.getvalue():
-    _mcrf_captured_output += _mcrf_stderr_capture.getvalue()
-if _mcrf_exec_error:
-    _mcrf_captured_output += _mcrf_exec_error
-elif _mcrf_last_repr:
-    _mcrf_captured_output += _mcrf_last_repr
-)";
-
-    // Set the user code as a Python variable
-    PyObject* main_module = PyImport_AddModule("__main__");
-    PyObject* main_dict = PyModule_GetDict(main_module);
-    PyObject* py_code = PyUnicode_FromString(code);
-    PyDict_SetItemString(main_dict, "_mcrf_user_code", py_code);
-    Py_DECREF(py_code);
-
-    // Run the capture code. PyRun_String, not PyRun_SimpleString: that one prints and
-    // clears the exception, which left only "Unknown error in capture code" to report (#392).
-    PyObject* run = PyRun_String(capture_code, Py_file_input, main_dict, main_dict);
-    Py_XDECREF(run);
-
-    // Check if capture code itself failed (e.g., internal error in REPL wrapper)
-    if (!run) {
-        PyObject *ptype, *pvalue, *ptraceback;
-        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-        PyErr_NormalizeException(&ptype, &pvalue, &ptraceback);
-
-        python_output_buffer = "Internal REPL Error: ";
-        if (ptype) {
-            python_output_buffer += ((PyTypeObject*)ptype)->tp_name;
-            python_output_buffer += ": ";
-        }
-        PyObject* str = pvalue ? PyObject_Str(pvalue) : nullptr;
-        const char* err_str = str ? PyUnicode_AsUTF8(str) : nullptr;
-        python_output_buffer += err_str ? err_str : "(the error has no message)";
-        Py_XDECREF(str);
-
-        Py_XDECREF(ptype);
-        Py_XDECREF(pvalue);
-        Py_XDECREF(ptraceback);
-        PyErr_Clear();  // Ensure clean state for next execution
-
-        // Still clean up what we can
-        safe_dict_del(main_dict, "_mcrf_user_code");
-        return python_output_buffer.c_str();
-    }
-
-    // Get the captured output
-    PyObject* output = PyDict_GetItemString(main_dict, "_mcrf_captured_output");
-    if (output && PyUnicode_Check(output)) {
-        const char* output_str = PyUnicode_AsUTF8(output);
-        python_output_buffer = output_str ? output_str : "";
-    } else {
-        python_output_buffer = "";
-    }
-
-    // Clean up ALL temporary variables (including previously missed ones)
-    safe_dict_del(main_dict, "_mcrf_user_code");
-    safe_dict_del(main_dict, "_mcrf_stdout_capture");
-    safe_dict_del(main_dict, "_mcrf_stderr_capture");
-    safe_dict_del(main_dict, "_mcrf_old_stdout");
-    safe_dict_del(main_dict, "_mcrf_old_stderr");
-    safe_dict_del(main_dict, "_mcrf_exec_error");
-    safe_dict_del(main_dict, "_mcrf_captured_output");
-    safe_dict_del(main_dict, "_mcrf_last_repr");    // Previously leaked
-    safe_dict_del(main_dict, "_mcrf_result");       // Previously leaked
-    safe_dict_del(main_dict, "_mcrf_code_obj");     // Previously leaked
-    safe_dict_del(main_dict, "_mcrf_format_error");
-    safe_dict_del(main_dict, "_mcrf_error");
-
-    // Final safety check - clear any residual error state
-    if (PyErr_Occurred()) {
-        PyErr_Clear();
-    }
-
+    auto channel = std::make_shared<mcrf::ConsoleChannel>();
+    mcrf::PyExec::run(code, mcrf::PyExec::Mode::EvalOrExec, "<repl>", channel, /*colour=*/false,
+                      mcrf::PyExec::ExitPolicy::Report);
+    std::string out, err;
+    for (const auto& c : channel->take())
+        (c.stream == mcrf::ConsoleChannel::Stream::Out ? out : err) += c.text;
+    python_output_buffer = out + err;
     return python_output_buffer.c_str();
 }
 
