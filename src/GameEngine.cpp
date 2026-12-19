@@ -997,6 +997,7 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
         in.keys_held.reset();
         in.game_keys_held.reset();
         in.overlay_keys.reset();   // #730
+        in.unknown_key_owner = mcrf::WindowInput::KeyOwner::None;
         in.buttons_down = 0;   // the releases may never arrive (#590 ends the capture the same way)
     }
 }
@@ -1100,6 +1101,30 @@ bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& 
 {
     const int code = static_cast<int>(ev.key);
     const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    if (!tracked) {
+        // An Unknown key: every event of it arrives as PRESSED or RELEASED (no repeat detection),
+        // so all of them belong to the owner the first PRESSED found, until a RELEASED.
+        using Owner = mcrf::WindowInput::KeyOwner;
+        const bool release = ev.state == mcrf::KeyState::Released;
+        if (in.unknown_key_owner == Owner::Overlay) {
+            if (release) in.unknown_key_owner = Owner::None;
+            else in.overlay_took_keystroke = ev.keystroke;
+            main_overlay.routeFocusChain(in, ev);
+            return true;
+        }
+        if (in.unknown_key_owner == Owner::Game) {
+            if (release) in.unknown_key_owner = Owner::None;
+            return false;
+        }
+        if (release) return false;   // a release whose press nobody saw: the game's, as before
+        if (main_overlay.routeFocusChain(in, ev) == mcrf::InputResult::Pass) {
+            in.unknown_key_owner = Owner::Game;
+            return McRFPy_API::exitPending();
+        }
+        in.unknown_key_owner = Owner::Overlay;
+        in.overlay_took_keystroke = ev.keystroke;
+        return true;
+    }
     if (ev.state != mcrf::KeyState::Pressed) {
         // Half a key is never anyone's: a key keeps the owner its PRESSED found.
         if (!tracked || !in.overlay_keys[code]) return false;
@@ -1108,14 +1133,12 @@ bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& 
         main_overlay.routeFocusChain(in, ev);
         return true;
     }
-    if (tracked) in.overlay_keys[code] = false;   // a fresh press: a lost release ended the old one
+    in.overlay_keys[code] = false;   // a fresh press: a lost release ended the old one
     const mcrf::InputResult r = main_overlay.routeFocusChain(in, ev);
     if (r == mcrf::InputResult::Pass) return McRFPy_API::exitPending();
     in.overlay_took_keystroke = ev.keystroke;
-    if (tracked) {
-        in.overlay_keys[code] = true;
-        in.game_keys_held[code] = false;   // #613: never held for the game (noteGameKey set it)
-    }
+    in.overlay_keys[code] = true;
+    in.game_keys_held[code] = false;   // #613: never held for the game (noteGameKey set it)
     return true;
 }
 
@@ -1148,11 +1171,19 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
                              in.overlay_keys[event.key.code];
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
-        // A release a dev tool swallowed still ends the overlay's hold on the key.
-        if (event.type == sf::Event::KeyReleased && event.key.code >= 0 &&
-            event.key.code < sf::Keyboard::KeyCount)
-            in.overlay_keys[event.key.code] = false;
-        return;
+        // The RELEASED of a key the engine overlay owns is the overlay's even when a dev tool
+        // (the ImGui console) also took it: the overlay is never left with half a key.
+        // processEvent hands it to routeOverlayKey, which keeps it from the game.
+        if (event.type != sf::Event::KeyReleased) return;
+        const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
+        const bool overlay_release = tracked
+            ? in.overlay_keys[event.key.code]
+            : in.unknown_key_owner == mcrf::WindowInput::KeyOwner::Overlay;
+        if (!overlay_release) {
+            // The game's hold on an Unknown key ends with its release, swallowed or not.
+            if (!tracked) in.unknown_key_owner = mcrf::WindowInput::KeyOwner::None;
+            return;
+        }
     }
     processEvent(in, event, injected);
 }

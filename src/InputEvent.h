@@ -97,6 +97,11 @@ struct WindowInput {
     // game; a key whose PRESSED the overlay passed is the game's for its whole press. Forgotten
     // on focus loss.
     std::bitset<sf::Keyboard::KeyCount> overlay_keys;
+    // The same for keys reported as sf::Keyboard::Unknown (no code, and no scancode on every
+    // backend), which cannot be told apart and have no repeat detection: they are one key, owned
+    // by whoever its first PRESSED found, until a RELEASED.
+    enum class KeyOwner : uint8_t { None, Overlay, Game };
+    KeyOwner unknown_key_owner = KeyOwner::None;
     bool key_event_repeat = false;   // #549: the last key event was an auto-repeat
     bool console_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
