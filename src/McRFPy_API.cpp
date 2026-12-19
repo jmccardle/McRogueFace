@@ -108,7 +108,6 @@
 #include <unordered_set>  // #359 - dedupe shared GridData during find/findAll walk
 // ImGui is only available for SFML builds
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "ImGuiConsole.h"
 #endif
 #include "BenchmarkLogger.h"
 #include "UI.h"
@@ -657,11 +656,16 @@ static PyMethodDef mcrfpyMethods[] = {
     {"set_dev_console", McRFPy_API::_setDevConsole, METH_VARARGS,
      MCRF_METHOD(mcrfpy, set_dev_console,
          MCRF_SIG("(enabled: bool)", "None"),
-         MCRF_DESC("Enable or disable the developer console overlay."),
+         MCRF_DESC("Enable or disable the developer tools (the console, its code editor and the scene explorer), "
+                   "drawn over the game on every platform with a window, desktop and web."),
          MCRF_ARGS_START
-         MCRF_ARG("enabled", "True to enable the console (default), False to disable")
+         MCRF_ARG("enabled", "True: Window.console_key / Window.explorer_key open the tools. False: every tool is "
+                             "closed, the keyboard focus a tool held is dropped, and those keys reach the game.")
          MCRF_RETURNS("None")
-         MCRF_NOTE("When disabled, the grave/tilde key will not open the console. Use this to ship games without debug features.")
+         MCRF_NOTE("Never called, the tools are enabled with a window and disabled under --headless (a headless "
+                   "test calls set_dev_console(True) to drive them). Enabling opens nothing; the hotkey does. "
+                   "A focused tool takes every key and text event; Esc or a click outside the tools gives the "
+                   "keyboard back to the game. Call set_dev_console(False) to ship a game without them.")
      )},
 
     {"start_benchmark", McRFPy_API::_startBenchmark, METH_NOARGS,
@@ -2932,9 +2936,11 @@ PyObject* McRFPy_API::_setDevConsole(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    ImGuiConsole::setEnabled(enabled);
-#endif
+    if (!game) {
+        PyErr_SetString(PyExc_RuntimeError, "set_dev_console: no engine");
+        return NULL;
+    }
+    game->setDevToolsEnabled(enabled != 0);
     Py_RETURN_NONE;
 }
 

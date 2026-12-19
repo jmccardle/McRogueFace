@@ -1,9 +1,10 @@
-"""#613 follow-up: keys the ImGui console owns are not "held" for the game.
+"""#613 follow-up: keys the developer console owns are not "held" for the game.
 
 mcrfpy.keyboard[key] / .pressed report the keys held per the key events the GAME was given.
 The held set used to be updated before the developer tools filtered the event, so a key
 typed into the console read as held, and a key whose release the console swallowed stayed
-held for good. Now:
+held for good. "Has the keyboard" is "holds the engine overlay's focus" since the console became
+native (#730): opening it focuses its input line. Now:
   * a key pressed while the console has the keyboard is not held (and on_key never saw it);
   * nothing is held while the console has the keyboard;
   * the held set is cleared when the console takes the keyboard, so a key held across the
@@ -12,8 +13,9 @@ held for good. Now:
   * #549 is unchanged: a second press of a held key is REPEATED, and holding the console
     key does not re-toggle the console.
 
-The console exists only in a windowed SFML build, so the scenarios run in a windowed child
-(a display is needed, as for the rest of the suite); the timeout is only a hang detector.
+The developer tools are enabled by default only with a window (#730, D1), so the scenarios run
+in a windowed child (a display is needed, as for the rest of the suite); the timeout is only a
+hang detector.
 """
 import json
 import os

@@ -67,9 +67,10 @@ Modifiers (#497) -- mcrfpy.keyboard.{shift,ctrl,alt,system} report the modifiers
   key.{alt,control,shift,system} (above), SFML sets the same fields, so both backends
   feed GameEngine::noteKeyModifiers the same way.
 
-Developer-tool hotkeys (#496) -- Window.console_key / explorer_key. The ImGui console and
-  scene explorer exist only in windowed SFML builds. On web (SDL2) and headless there is no
-  tool to toggle, so every key, Grave and F4 included, always reaches on_key there.
+Developer-tool hotkeys (#496) -- Window.console_key / explorer_key. The developer tools are
+  native (#730) and exist on every build; they are enabled by default with a window (desktop
+  SFML and web SDL2 alike) and disabled under --headless unless mcrfpy.set_dev_console(True)
+  (decision D1). Where they are disabled, every key, Grave and F4 included, reaches on_key.
 
 Conclusion: for the enum-based input path (Key / MouseButton / modifiers) the web
 SDL2 backend is at full parity with desktop SFML -- no unmapped keys, buttons, or

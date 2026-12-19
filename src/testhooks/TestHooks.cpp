@@ -24,6 +24,8 @@
 #include "widgets/UITextArea.h"
 #include "widgets/WidgetCommon.h"
 #include "devtools/PyExec.h"
+#include "devtools/DevTools.h"
+#include "devtools/ConsolePanel.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -380,6 +382,115 @@ PyObject* consoleExec(PyObject*, PyObject* args)
                          (Py_ssize_t)out.size(), "err", err.data(), (Py_ssize_t)err.size(), "chunks", chunks.get());
 }
 
+// ---- the developer tools (mcrf::DevTools) -------------------------------------------------------
+
+PyObject* strList(const std::vector<std::string>& v)
+{
+    mcrf::PyRef list(PyList_New(0));
+    if (!list) return nullptr;
+    for (const auto& s : v) {
+        mcrf::PyRef o(mcrf::widgets::pyStr(s));
+        if (!o || PyList_Append(list.get(), o.get()) < 0) return nullptr;
+    }
+    return list.release();
+}
+
+int panelWrapperCount(UIPanel* panel)
+{
+    if (!panel) return 0;
+    int n = liveWrapper(panel) + liveWrapper(panel->content().get());
+    if (auto parts = panel->inputChildren())
+        for (const auto& p : *parts) n += liveWrapper(p.get());
+    if (auto c = panel->content())
+        for (const auto& k : *c->children) n += liveWrapper(k.get());
+    return n;
+}
+
+// console_state -> {"enabled", "owns_focus", "font_size", "ticking", "wrappers",
+//                   "console": None | {"visible", "focused", "focus", "log", "last_run", "input",
+//                                      "block", "prompt", "history", "colour", "title", "pos", "size"}}
+PyObject* consoleState(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no engine");
+        return nullptr;
+    }
+    auto& tools = McRFPy_API::game->devTools();
+    auto& overlay = tools.overlay();
+    mcrf::PyRef console(Py_NewRef(Py_None));
+    if (auto* c = tools.console()) {
+        auto f = overlay.focus();
+        const char* focus = !f ? "none" : f == c->input() ? "input" : f == c->log() ? "log"
+                          : mcrf::widgets::isWithin(*f, *c) ? "panel" : "other";
+        mcrf::PyRef block(strList(c->block()));
+        mcrf::PyRef history(block ? strList(c->input()->history) : nullptr);
+        if (!history) return nullptr;
+        const std::string log = c->log()->logText(), input = c->input()->text(), last = c->lastRunBytes();
+        const sf::Vector2f es = c->expandedSize();
+        console = mcrf::PyRef(Py_BuildValue(
+            "{s:O,s:O,s:s,s:s#,s:s#,s:s#,s:O,s:s,s:O,s:O,s:s,s:(ff),s:(ff),s:(ff)}", "visible",
+            tools.consoleVisible() ? Py_True : Py_False, "focused", tools.focusWithin(c) ? Py_True : Py_False,
+            "focus", focus, "log", log.data(), (Py_ssize_t)log.size(), "last_run", last.data(),
+            (Py_ssize_t)last.size(), "input", input.data(), (Py_ssize_t)input.size(), "block", block.get(), "prompt",
+            c->prompt().c_str(), "history", history.get(), "colour", c->colour() ? Py_True : Py_False, "title",
+            c->title.c_str(), "pos", c->position.x, c->position.y, "size", es.x, es.y, "input_pos",
+            c->input()->position.x, c->input()->position.y));
+        if (!console) return nullptr;
+    }
+    // Every title-bar button of a tool, by icon: its rect in window pixels.
+    mcrf::PyRef buttons(PyDict_New());
+    if (!buttons) return nullptr;
+    for (UIPanel* panel : {static_cast<UIPanel*>(tools.console())}) {
+        if (!panel) continue;
+        if (auto parts = panel->inputChildren())
+            for (const auto& part : *parts) {
+                if (!part || part->derived_type() != PyObjectsEnum::UIBUTTON || !part->visible) continue;
+                auto* b = static_cast<UIButton*>(part.get());
+                const sf::FloatRect r = b->layoutBounds();
+                mcrf::PyRef rect(Py_BuildValue("(ffff)", panel->position.x + r.left, panel->position.y + r.top,
+                                               r.width, r.height));
+                if (!rect || PyDict_SetItemString(buttons.get(), b->icon.c_str(), rect.get()) < 0) return nullptr;
+            }
+    }
+    if (auto* c = tools.console(); c && console.get() != Py_None) {
+        if (PyDict_SetItemString(console.get(), "log_scroll", mcrf::PyRef(PyLong_FromLongLong(c->log()->scrollOffset())).get()) < 0)
+            return nullptr;
+        const sf::FloatRect lr = c->log()->layoutBounds();
+        auto content = c->content();
+        mcrf::PyRef rect(Py_BuildValue("(ffff)", c->position.x + content->position.x + lr.left,
+                                       c->position.y + content->position.y + lr.top, lr.width, lr.height));
+        if (!rect || PyDict_SetItemString(console.get(), "log_rect", rect.get()) < 0) return nullptr;
+    }
+    int wrappers = panelWrapperCount(tools.console());
+    if (auto* c = tools.console())
+        for (const auto& w : c->widgets()) wrappers += liveWrapper(w.get());
+    return Py_BuildValue("{s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "buttons", buttons.get(), "enabled",
+                         McRFPy_API::game->devToolsEnabled() ? Py_True : Py_False, "owns_focus",
+                         tools.ownsFocus() ? Py_True : Py_False, "font_size", tools.effectiveFontSize(), "ticking",
+                         tools.ticking() ? Py_True : Py_False, "wrappers", wrappers, "console", console.get());
+}
+
+// console_fault, widget ("input" | "log") -> None: a terminal fault of that console widget, as
+// libghostty-vt would report one (decision N3: reported, never fatal).
+PyObject* consoleFault(PyObject*, PyObject* arg)
+{
+    const char* which = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
+    auto* c = McRFPy_API::game ? McRFPy_API::game->devTools().console() : nullptr;
+    if (!which || !c) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_fault: open the console first; 'input' or 'log'");
+        return nullptr;
+    }
+    const auto& w = std::string(which) == "log" ? c->log() : c->input();
+    TerminalLayer* term = w->surface().term();
+    if (!term) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_fault: no terminal");
+        return nullptr;
+    }
+    term->reportError(std::runtime_error("forced fault"));
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -409,6 +520,10 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, tree_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay tree away."))},
     {"console_exec", consoleExec, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, console_exec, MCRF_SIG("(src: str, mode: str, colour: bool = False)", "dict"), MCRF_DESC("Run src through the developer tools' executor (mcrf::PyExec) as '<console>'; its result and output."))},
+    {"console_state", consoleState, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, console_state, MCRF_SIG("()", "dict"), MCRF_DESC("The developer tools' state: enabled, focus, font size, live wrappers of their parts, and the console's log, input, block, prompt and history."))},
+    {"console_fault", consoleFault, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,

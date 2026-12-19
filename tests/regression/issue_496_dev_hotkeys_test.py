@@ -7,8 +7,8 @@ them. Window.console_key / Window.explorer_key now say which key toggles each to
 (a Key, or None for no hotkey), at runtime. Defaults stay Grave and F4.
 
 Two halves:
-  * in this process (headless): the property contract. Headless has no developer tools,
-    so there the keys always reach on_key and a hotkey change is not observable.
+  * in this process (headless): the property contract. Headless, the developer tools are
+    disabled unless set_dev_console(True) (#730, decision D1), so there the keys reach on_key.
   * a windowed child process (needs a display, like the rest of the suite): what the
     hotkeys actually do to on_key delivery, driven through the same front door window
     events use (GameEngine::filterDevInput).
@@ -121,7 +121,8 @@ check(W.console_key == K.F4, "failed assignments change nothing")
 W.console_key = K.GRAVE
 W.explorer_key = K.F4
 
-# Headless has no developer tools, so Grave/F4 reach on_key (and typewrite("`") works)
+# Headless, the developer tools are disabled by default (#730 D1), so Grave/F4 reach on_key
+# (and typewrite("`") works)
 seen = []
 scene = mcrfpy.Scene("issue496")
 scene.on_key = lambda k, s: seen.append(k)

@@ -15,15 +15,15 @@
 #include "UIGridView.h"
 #include "GridData.h"
 #include "UIEntity.h"
-#include "ImGuiConsole.h"
+#include "McRFPy_API.h"
 #include "PythonObjectCache.h"
 #include <sstream>
 #include <iomanip>
 #include <vector>
 
 bool ImGuiSceneExplorer::isEnabled() {
-    // Use the same enabled flag as the console
-    return ImGuiConsole::isEnabled();
+    // The developer tools' switch (mcrfpy.set_dev_console)
+    return McRFPy_API::game && McRFPy_API::game->devToolsEnabled();
 }
 
 void ImGuiSceneExplorer::toggle() {
