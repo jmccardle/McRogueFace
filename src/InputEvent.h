@@ -64,6 +64,9 @@ struct WindowInput {
     // #730 (plan 5): the keystroke whose PRESS (or REPEAT) scene.on_key consumed: its text still
     // goes to scene.on_text, but not to the focus chain (a scene hotkey types nothing).
     uint64_t scene_took_keystroke = 0;
+    // #730 (decision D2): the keystroke whose PRESS (or REPEAT) the engine overlay consumed: its
+    // text goes to the overlay only.
+    uint64_t overlay_took_keystroke = 0;
 
     sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
     sf::Vector2f pointer_px{0.f, 0.f};  // #730: the same point in window pixels
@@ -89,6 +92,11 @@ struct WindowInput {
     Modifiers mods;                  // #497: the modifiers of the last key event
     std::bitset<sf::Keyboard::KeyCount> keys_held;       // #549: the raw stream; forgotten on focus loss
     std::bitset<sf::Keyboard::KeyCount> game_keys_held;  // #613: what isKeyHeld() reports
+    // #730 (D2): keys whose PRESSED the engine overlay consumed. Until its RELEASED such a key is
+    // the overlay's alone (its REPEATED and RELEASED go nowhere else) and never held for the
+    // game; a key whose PRESSED the overlay passed is the game's for its whole press. Forgotten
+    // on focus loss.
+    std::bitset<sf::Keyboard::KeyCount> overlay_keys;
     bool key_event_repeat = false;   // #549: the last key event was an auto-repeat
     bool console_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke

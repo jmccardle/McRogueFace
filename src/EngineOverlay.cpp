@@ -1,6 +1,8 @@
 #include "EngineOverlay.h"
 #include "UIDrawable.h"
 #include "UIFrame.h"
+#include "McRFPy_API.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace mcrf {
@@ -56,6 +58,52 @@ InputRoot EngineOverlay::inputRoot() const
     return InputRoot{members_, sf::Vector2f(0.f, 0.f), InputRoot::Space::Window, root_->visible};
 }
 
+bool EngineOverlay::focusable(const UIDrawable& d) const
+{
+    if (!d.visible) return false;
+    for (auto p = d.getParent(); p; p = p->getParent())
+        if (!p->visible) return false;
+    return contains(d);
+}
+
+void EngineOverlay::setFocus(WindowInput& in, std::shared_ptr<UIDrawable> d)
+{
+    auto old = focus_.lock();
+    if (old == d) {
+        if (!d) { focus_.reset(); focus_notified_ = false; }   // an expired focus: owed nothing
+        return;
+    }
+    const bool owed = old && focus_notified_;
+    focus_ = d;
+    focus_notified_ = false;
+    const uint64_t serial = ++focus_serial_;
+    if (owed) sendFocus(in, InputRoot::Space::Window, *old, InputKind::FocusOut);
+    if (McRFPy_API::exitPending() || focus_serial_ != serial || !d) return;   // #557; overtaken
+    focus_notified_ = true;
+    sendFocus(in, InputRoot::Space::Window, *d, InputKind::FocusIn);
+}
+
+std::shared_ptr<UIDrawable> EngineOverlay::validFocus(WindowInput& in)
+{
+    auto f = focus_.lock();
+    if (f && focusable(*f)) return f;
+    setFocus(in, nullptr);
+    f = focus_.lock();   // a FocusOut handler may have focused something else
+    return f && focusable(*f) ? f : nullptr;
+}
+
+InputResult EngineOverlay::routeFocusChain(WindowInput& in, const InputEvent& ev)
+{
+    auto f = validFocus(in);
+    if (!f || McRFPy_API::exitPending()) return InputResult::Pass;
+    const InputRoot root = inputRoot();
+    const InputEvent e = inRootSpace(root, ev);
+    HitPath path;   // root first: the root frame down to the focused drawable
+    for (auto n = f; n; n = n->getParent()) path.push_back({n, e.pos});
+    std::reverse(path.begin(), path.end());
+    return bubble(root, path, e, true);
+}
+
 void EngineOverlay::resize(sf::Vector2u size)
 {
     root_->resize(static_cast<float>(size.x), static_cast<float>(size.y));
@@ -78,6 +126,8 @@ void EngineOverlay::release()
     for (const auto& d : members)
         if (d) d->removeFromParent();
     root_->children->clear();
+    focus_.reset();   // at teardown nothing is owed a FocusOut, as for the scenes
+    focus_notified_ = false;
 }
 
 }  // namespace mcrf

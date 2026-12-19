@@ -92,6 +92,10 @@ InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent&
 InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, const HitPath& path,
                          const InputEvent& ev, bool press, unsigned bit);
 
+// #730 (plan 5): a FocusIn / FocusOut for `d`, an event of its own (the next serial), at the last
+// pointer position in the space of the root `d` is under.
+void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind kind);
+
 // Deliver `ev` to one node with its per-delivery fields set. A native onInput that left a
 // Python error set is reported as a failure of that handler.
 InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,

@@ -110,21 +110,6 @@ bool PyScene::takesFocusByClick(const UIDrawable& d)
            (interest & (inputBit(InputKind::Key) | inputBit(InputKind::Text)));
 }
 
-namespace {
-void sendFocus(GameEngine* game, UIDrawable& d, mcrf::InputKind kind)
-{
-    auto& in = game->windowInput(0);
-    mcrf::InputEvent ev;
-    ev.kind = kind;
-    ev.window = in.id;
-    ev.serial = ++in.event_serial;
-    ev.mods = in.mods;
-    ev.pos = ev.local = in.pointer;
-    ev.pixel = in.pointer_px;
-    ev.buttons_down = in.buttons_down;
-    mcrf::deliver(d, ev, ev.pos, &d, true);
-}
-}  // namespace
 
 void PyScene::setFocus(std::shared_ptr<UIDrawable> d)
 {
@@ -137,11 +122,11 @@ void PyScene::setFocus(std::shared_ptr<UIDrawable> d)
     focus = d;
     focus_notified = false;
     const uint64_t serial = ++focus_serial;
-    if (owed) sendFocus(game, *old, mcrf::InputKind::FocusOut);
+    if (owed) mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *old, mcrf::InputKind::FocusOut);
     if (McRFPy_API::exitPending() || focus_serial != serial || !d) return;   // #557; overtaken
     if (game->currentScene() != this) return;   // remembered; resumeFocus() delivers it
     focus_notified = true;
-    sendFocus(game, *d, mcrf::InputKind::FocusIn);
+    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *d, mcrf::InputKind::FocusIn);
 }
 
 void PyScene::suspendFocus()
@@ -150,7 +135,7 @@ void PyScene::suspendFocus()
     if (!f || !focus_notified) return;
     focus_notified = false;
     ++focus_serial;
-    sendFocus(game, *f, mcrf::InputKind::FocusOut);
+    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusOut);
 }
 
 void PyScene::resumeFocus()
@@ -160,7 +145,7 @@ void PyScene::resumeFocus()
     if (!f || !focusable(*f)) return;   // removed or hidden while away: cleared lazily
     focus_notified = true;
     ++focus_serial;
-    sendFocus(game, *f, mcrf::InputKind::FocusIn);
+    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusIn);
 }
 
 std::shared_ptr<UIDrawable> PyScene::validFocus()

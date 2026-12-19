@@ -48,6 +48,23 @@ public:
     // handlers, so it is never a target; it is the outermost ancestor on every overlay path.
     InputRoot inputRoot() const;
 
+    // #730 (plan 3, decisions D2/D3): the overlay's own keyboard focus, never a scene's. A press
+    // on overlay content focuses the deepest drawable on its Click path that handles a click
+    // AND keys or text (else nothing); any other press clears it (GameEngine::routeButton).
+    // While it is valid, key and text events go to its chain first; only a truthy return
+    // consumes. A weak_ptr: no Python reference.
+    // Whether `d` may hold the focus: under the root and visible up its chain (the root too).
+    bool focusable(const UIDrawable& d) const;
+    // Move the focus to `d` (null: none): the new state first, then the old drawable's FocusOut
+    // (if it was given its FocusIn), then the new one's FocusIn, unless a callback moved the
+    // focus again or an exit is pending (#557).
+    void setFocus(WindowInput& in, std::shared_ptr<UIDrawable> d);
+    // The focus, after ending it (with FocusOut) if it is no longer focusable. Null when none.
+    std::shared_ptr<UIDrawable> validFocus(WindowInput& in);
+    // A key or text event: to the focused drawable, then each ancestor, until one consumes it
+    // (mcrf::bubble), in window pixels. Pass when nothing is focused.
+    InputResult routeFocusChain(WindowInput& in, const InputEvent& ev);
+
     // The window was resized (or created): the root spans `size` window pixels.
     void resize(sf::Vector2u size);
     // Draw the content in window pixels onto `target` (the window, never a capture target);
@@ -61,6 +78,9 @@ private:
     WindowId id_;
     std::shared_ptr<UIFrame> root_;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> members_;   // {root_}
+    std::weak_ptr<UIDrawable> focus_;
+    bool focus_notified_ = false;   // as Scene::focus_notified: owed a FocusOut
+    uint64_t focus_serial_ = 0;     // focus changes: one a nested change overtook stops there
 };
 
 }  // namespace mcrf

@@ -995,6 +995,7 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
         in.mods = mcrf::Modifiers{};
         in.keys_held.reset();
         in.game_keys_held.reset();
+        in.overlay_keys.reset();   // #730
         in.buttons_down = 0;   // the releases may never arrive (#590 ends the capture the same way)
     }
 }
@@ -1070,6 +1071,14 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
         utf8 += static_cast<char>(0x80 | (cp & 0x3F));
     }
 
+    // #730 (D2): the engine overlay's focus chain first. The text of a key the overlay consumed
+    // is the overlay's alone, whatever its handlers return.
+    if (ev.keystroke != 0 && in.overlay_took_keystroke == ev.keystroke) {
+        main_overlay.routeFocusChain(in, ev);
+        return;
+    }
+    if (main_overlay.routeFocusChain(in, ev) != mcrf::InputResult::Pass || McRFPy_API::exitPending()) return;
+
     std::shared_ptr<Scene> current = getSceneShared(scene);   // kept alive across the callbacks
     if (!current) return;
     // #730 (plan 5): scene.on_text first (property, else the subclass method); truthy consumes.
@@ -1080,6 +1089,29 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     // The text of a key scene.on_key consumed is the scene's: a hotkey types nothing.
     if (ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke) return;
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
+}
+
+bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
+{
+    const int code = static_cast<int>(ev.key);
+    const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    if (ev.state != mcrf::KeyState::Pressed) {
+        // Half a key is never anyone's: a key keeps the owner its PRESSED found.
+        if (!tracked || !in.overlay_keys[code]) return false;
+        if (ev.state == mcrf::KeyState::Released) in.overlay_keys[code] = false;
+        else in.overlay_took_keystroke = ev.keystroke;   // the text a repeat types is the overlay's
+        main_overlay.routeFocusChain(in, ev);
+        return true;
+    }
+    if (tracked) in.overlay_keys[code] = false;   // a fresh press: a lost release ended the old one
+    const mcrf::InputResult r = main_overlay.routeFocusChain(in, ev);
+    if (r == mcrf::InputResult::Pass) return McRFPy_API::exitPending();
+    in.overlay_took_keystroke = ev.keystroke;
+    if (tracked) {
+        in.overlay_keys[code] = true;
+        in.game_keys_held[code] = false;   // #613: never held for the game (noteGameKey set it)
+    }
+    return true;
 }
 
 void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
@@ -1104,8 +1136,19 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     mcrf::WindowInput& in = windowInput(window);
     noteKeyModifiers(in, event);                 // #497/#549: before any filtering
     const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
-    noteGameKey(in, event, !dev);                // #613: a key a dev tool took is not held for the game
-    if (dev) return;
+    // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
+    // the engine overlay owns.
+    const bool overlay_key = event.type == sf::Event::KeyPressed && in.key_event_repeat &&
+                             event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount &&
+                             in.overlay_keys[event.key.code];
+    noteGameKey(in, event, !dev && !overlay_key);
+    if (dev) {
+        // A release a dev tool swallowed still ends the overlay's hold on the key.
+        if (event.type == sf::Event::KeyReleased && event.key.code >= 0 &&
+            event.key.code < sf::Keyboard::KeyCount)
+            in.overlay_keys[event.key.code] = false;
+        return;
+    }
     processEvent(in, event, injected);
 }
 
@@ -1247,6 +1290,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
     {
+        if (routeOverlayKey(in, ev)) return;   // #730 (D2): the engine overlay first
         actionCode = ActionCode::keycode(event.key.code);
         if (currentScene()->hasAction(actionCode))
         {
@@ -1397,6 +1441,8 @@ void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
             // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
             // part of the holder's gesture: it does not move the focus.
             if (press && !McRFPy_API::exitPending()) {
+                main_overlay.validFocus(in);
+                if (McRFPy_API::exitPending()) return;
                 if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->validFocus();
             }
             return;
@@ -1410,11 +1456,25 @@ void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     const mcrf::InputEvent oev = mcrf::inRootSpace(overlay, ev);
     const mcrf::HitPath path = mcrf::hitTest(overlay, oev.pos, mcrf::HitClass::Click);
     if (!path.empty()) {
+        // #730 (D3): a press on overlay content focuses its deepest drawable that handles a click
+        // and keys or text, else nothing, before the press is dispatched (the scene's rule).
+        if (press) {
+            std::shared_ptr<UIDrawable> focusable;
+            for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
+                if (PyScene::takesFocusByClick(*it->node)) focusable = it->node;
+            main_overlay.setFocus(in, focusable);
+            if (McRFPy_API::exitPending()) return;   // #557
+        }
         mcrf::bubbleButton(capture, overlay, path, oev, press, bit);
         return;
     }
 
-    // Nothing in the overlay is interested: the scene's.
+    // Nothing in the overlay is interested: the scene's. A press there clears the overlay's
+    // focus (D3): clicking the game gives the game the keyboard.
+    if (press) {
+        main_overlay.setFocus(in, nullptr);
+        if (McRFPy_API::exitPending()) return;
+    }
     if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->routeButton(ev);
 }
 

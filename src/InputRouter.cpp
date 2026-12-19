@@ -135,6 +135,20 @@ InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, c
     return result;
 }
 
+void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind kind)
+{
+    InputEvent ev;
+    ev.kind = kind;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;
+    ev.mods = in.mods;
+    ev.pos = space == InputRoot::Space::Window ? in.pointer_px : in.pointer;
+    ev.pixel = in.pointer_px;
+    ev.local = ev.pos;
+    ev.buttons_down = in.buttons_down;
+    deliver(d, ev, ev.pos, &d, true);
+}
+
 InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
                     UIDrawable* target, bool over)
 {
