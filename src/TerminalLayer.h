@@ -165,6 +165,14 @@ public:
     // soft-wrapped rows joined, trailing blanks trimmed.
     bool selectedText(std::string& out);
     void clearSelection();
+    // #730: select everything selectable, screen and history (false: nothing to select).
+    bool selectAll();
+    // #730: the screen and the history as plain text, as selectedText() formats a selection of
+    // all of it ("" when there is nothing).
+    std::string allText();
+    // #730: a Shift+left press with a selection present extends that selection to the press
+    // cell (and a drag from there keeps extending it) instead of starting a new one. With mouse
+    // reporting on, Shift+press is already the selection override, so the same press extends.
     // Set by the event that completed a selection drag (its left release or, when that was lost,
     // #590, the next left press), with the text read at that moment; delivered (on_select or
     // the select sink) by deliverCompletedSelection() after the event has been handled.
@@ -176,6 +184,13 @@ public:
     // default palette (an empty vector restores the built-in one).
     std::vector<sf::Color> palette() const;
     void setPalette(const std::vector<sf::Color>& colours);
+
+    // #730: the default foreground (also the cursor's default colour); the native widgets set
+    // it from theme.text. Cells with no colour of their own follow it.
+    void setForeground(const sf::Color& colour);
+    // #730: selected cells drawn on this background with their own foreground, instead of
+    // inverted (nullptr, the default: inverted, as SGR 7). The widgets use theme.selection_bg.
+    void setSelectionBackground(const sf::Color* colour);
 
     // Default background: unset (nullptr) leaves default-background cells undrawn.
     bool hasBackground() const { return has_background_; }
@@ -270,6 +285,7 @@ private:
     bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
                         bool reporting);
     void installSelection(const void* selection);   // const GhosttySelection*, or nullptr to clear
+    void formatSelection(const void* selection, std::string& out);   // const GhosttySelection*
     // True when a selection exists and its last cell has been pruned from the scrollback; the
     // emulator then moves its ends to the oldest retained cell, which is not what was selected.
     bool selectionPruned() const;
@@ -304,6 +320,9 @@ private:
     int hold_start_ms_ = 0;
 
     bool has_background_ = false;
+    bool has_selection_bg_ = false;
+    sf::Color selection_bg_ = sf::Color::Transparent;
+    bool extending_ = false;          // #730: a Shift+press is extending the selection (drag continues it)
     bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours

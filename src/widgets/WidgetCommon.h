@@ -1,0 +1,100 @@
+#pragma once
+// #730 (plan-730): pieces every native widget shares. The widgets (TextArea, TextInput, Button)
+// are UIDrawables that own their parts privately; nothing here creates a Python object, so the
+// same classes serve the engine overlay (CLAUDE.md "Engine overlay (#730)").
+#include "Common.h"
+#include "Python.h"
+#include "InputEvent.h"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+class PyFont;
+namespace mcrf { struct Theme; }
+
+namespace mcrf {
+namespace widgets {
+
+// The primary shortcut modifier: Cmd on macOS, Ctrl elsewhere (plan-730 §3.3).
+inline bool primary(const Modifiers& m)
+{
+#if defined(__APPLE__)
+    return m.system;
+#else
+    return m.ctrl;
+#endif
+}
+
+// UTF-8 <-> UTF-32 for widget text. decode() expects valid UTF-8 (a Python str's bytes): a
+// malformed byte decodes to U+FFFD.
+std::u32string decode(std::string_view utf8);
+std::string encode(std::u32string_view text);
+void appendUtf8(std::string& out, uint32_t cp);
+
+// The cells a code point takes in a widget's terminal: 0 (combining), 1 or 2 (wide), from
+// libghostty-vt's own width tables, so layout and display agree.
+int cellWidth(uint32_t cp);
+
+// A Python str or bytes as UTF-8 bytes (bytes are taken as they are). False with a Python
+// error set otherwise.
+bool textOrBytes(PyObject* value, std::string& out, const char* what);
+// A Python str as UTF-8. False with TypeError set otherwise.
+bool pyString(PyObject* value, std::string& out, const char* what);
+
+// `font` / `font_size` overrides: the font a widget draws with is its own if set, else the
+// theme's (theme.effectiveFont()); the size likewise (0: the theme's).
+struct FontChoice {
+    std::shared_ptr<PyFont> font;
+    unsigned size = 0;
+};
+std::shared_ptr<PyFont> effectiveFont(const FontChoice& own, const Theme& theme);
+unsigned effectiveFontSize(const FontChoice& own, const Theme& theme);
+
+// The Python `theme` property of a widget: None (the global mcrfpy.theme) or a Theme.
+PyObject* themeToPython(const std::shared_ptr<Theme>& own);
+bool themeFromPython(PyObject* value, std::shared_ptr<Theme>& out);
+// The `font` property: None or a Font; `font_size`: None or an int 1..2048.
+PyObject* fontToPython(const FontChoice& own);
+bool fontFromPython(PyObject* value, FontChoice& own);
+PyObject* fontSizeToPython(const FontChoice& own);
+bool fontSizeFromPython(PyObject* value, FontChoice& own);
+
+// sf::Color with its alpha scaled by an opacity.
+inline sf::Color faded(sf::Color c, float opacity)
+{
+    c.a = static_cast<sf::Uint8>(c.a * opacity);
+    return c;
+}
+
+// Call a Python callback whose return value is not read (on_change, on_toggle, on_press). A
+// raise is reported as a callback error (#569). `args` may be null (no arguments).
+void callIgnoringResult(PyObject* callable, PyObject* args, const char* what);
+
+}  // namespace widgets
+}  // namespace mcrf
+
+// The getters/setters every widget has (position, size, name, z_index, on_click and the shared
+// drawable groups), for a type whose PyObjectsEnum is ENUM. Needs `typedef ... PyObjectType`.
+#define MCRF_WIDGET_GETSETTERS(ENUM, TYPENAME) \
+    {"x", (getter)UIDrawable::get_float_member, (setter)UIDrawable::set_float_member, \
+     MCRF_PROPERTY(x, "X coordinate of the top-left corner (float)."), (void*)((intptr_t)PyObjectsEnum::ENUM << 8 | 0)}, \
+    {"y", (getter)UIDrawable::get_float_member, (setter)UIDrawable::set_float_member, \
+     MCRF_PROPERTY(y, "Y coordinate of the top-left corner (float)."), (void*)((intptr_t)PyObjectsEnum::ENUM << 8 | 1)}, \
+    {"w", (getter)UIDrawable::get_float_member, (setter)UIDrawable::set_float_member, \
+     MCRF_PROPERTY(w, "Width in pixels (float)."), (void*)((intptr_t)PyObjectsEnum::ENUM << 8 | 2)}, \
+    {"h", (getter)UIDrawable::get_float_member, (setter)UIDrawable::set_float_member, \
+     MCRF_PROPERTY(h, "Height in pixels (float)."), (void*)((intptr_t)PyObjectsEnum::ENUM << 8 | 3)}, \
+    {"size", (getter)UIDrawable::get_size_vec, (setter)UIDrawable::set_size_vec, \
+     MCRF_PROPERTY(size, "Size as a Vector (width, height) in pixels."), (void*)PyObjectsEnum::ENUM}, \
+    {"pos", (getter)UIDrawable::get_pos, (setter)UIDrawable::set_pos, \
+     MCRF_PROPERTY(pos, "Position of the top-left corner (Vector)."), (void*)PyObjectsEnum::ENUM}, \
+    {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click, \
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK_BODY " It runs before the " TYPENAME "'s own handling: a truthy return means the " TYPENAME " does nothing with that event." MCRF_INPUT_GUIDE), (void*)PyObjectsEnum::ENUM}, \
+    {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int, \
+     MCRF_PROPERTY(z_index, "Z-order for rendering (int, lower values rendered first)."), (void*)PyObjectsEnum::ENUM}, \
+    {"name", (getter)UIDrawable::get_name, (setter)UIDrawable::set_name, \
+     MCRF_PROPERTY(name, "Name for finding this element (str)."), (void*)PyObjectsEnum::ENUM}, \
+    UIDRAWABLE_GETSETTERS, \
+    UIDRAWABLE_PARENT_GETSETTERS(PyObjectsEnum::ENUM), \
+    UIDRAWABLE_ALIGNMENT_GETSETTERS(PyObjectsEnum::ENUM)

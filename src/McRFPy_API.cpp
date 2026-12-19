@@ -117,6 +117,7 @@
 #include "UICircle.h"
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
+#include "widgets/UITextArea.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
 #include "Resources.h"
@@ -1039,6 +1040,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyUILineType, &PyUICircleType, &PyUIArcType, &PyViewport3DType,
         &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,
+        &mcrfpydef::PyUITextAreaType,  // #730
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1059,6 +1061,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,  // #252/#361: the widget. "Grid" is an alias.
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
+        &mcrfpydef::PyUITextAreaType,  // #730: widgets
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,

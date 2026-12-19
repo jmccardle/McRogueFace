@@ -11,6 +11,7 @@
 #include "UICircle.h"
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
+#include "widgets/UITextArea.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -51,6 +52,8 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyViewport3DObject*)self)->data;
         case PyObjectsEnum::UIGRIDVIEW:
             return ((PyUIGridViewObject*)self)->data;
+        case PyObjectsEnum::UITEXTAREA:
+            return ((PyUITextAreaObject*)self)->data;
         default:
             PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
@@ -1419,6 +1422,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UIARC, PyUIArcObject, PyUIArcType, UIArc, )
         MCRF_WRAP(UIPARTICLEEMITTER, PyUIParticleEmitterObject, PyUIParticleEmitterType, UIParticleEmitter, o->weakreflist = NULL;)
         MCRF_WRAP(UIVIEWPORT3D, PyViewport3DObject, PyViewport3DType, mcrf::Viewport3D, )
+        MCRF_WRAP(UITEXTAREA, PyUITextAreaObject, PyUITextAreaType, UITextArea, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
             return nullptr;
@@ -2283,6 +2287,7 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUICircleType)) objtype = PyObjectsEnum::UICIRCLE;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIArcType)) objtype = PyObjectsEnum::UIARC;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIParticleEmitterType)) objtype = PyObjectsEnum::UIPARTICLEEMITTER;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextAreaType)) objtype = PyObjectsEnum::UITEXTAREA;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

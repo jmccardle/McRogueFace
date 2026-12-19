@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (36) ===
+=== FROZEN TYPES (37) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1014,6 +1014,58 @@ submodule clipboard
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
   meth unfocus :: unfocus() -> None
+[TextArea]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop cell_size: Vector (ro)
+  prop color: bool (rw)
+  prop draggable: bool (rw)
+  prop focused: bool (ro)
+  prop follow_tail: bool (rw)
+  prop font: Font | None (rw)
+  prop font_size: int | None (rw)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop h: float (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop log: bool (ro)
+  prop margin: float (rw)
+  prop name: str (rw)
+  prop on_click: Callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop pos: Vector (rw)
+  prop scroll: int (rw)
+  prop scrollback: int (ro)
+  prop selected_text: str (ro)
+  prop size: Any (rw)
+  prop text: str (ro)
+  prop theme: Theme | None (rw)
+  prop vert_margin: float (rw)
+  prop visible: bool (rw)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth clear :: clear() -> None
+  meth copy :: copy() -> bool
+  meth focus :: focus() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth select_all :: select_all() -> None
+  meth unfocus :: unfocus() -> None
+  meth write :: write(text: str | bytes) -> None
 [Texture]
   prop ascent: int (ro)
   prop box_tile: int (ro)

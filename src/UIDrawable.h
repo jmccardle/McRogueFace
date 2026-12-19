@@ -40,7 +40,8 @@ enum PyObjectsEnum : int
     UIARC,
     UIPARTICLEEMITTER,  // #107
     UIVIEWPORT3D,
-    UIGRIDVIEW  // #252: rendering view for GridData
+    UIGRIDVIEW,  // #252: rendering view for GridData
+    UITEXTAREA,  // #730: TextArea (log and document modes)
 };
 
 class UIDrawable

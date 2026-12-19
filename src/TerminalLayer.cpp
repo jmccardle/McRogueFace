@@ -658,7 +658,8 @@ void TerminalLayer::sync(bool notify) {
                 // The selection is drawn inverted, as SGR 7 is (so a selected inverse cell shows
                 // its normal colours). Applied after inverse, before faint.
                 if (x >= sel0 && x <= sel1) {
-                    std::swap(fg, bg);
+                    if (has_selection_bg_) bg = selection_bg_;   // #730: the widgets' theme colour
+                    else std::swap(fg, bg);
                     default_bg = false;
                     fl |= CF_SELECTED;
                 }
@@ -807,6 +808,22 @@ void TerminalLayer::applyDefaultColours() {
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &fg), "ghostty_terminal_set(COLOR_FOREGROUND)");
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &bg), "ghostty_terminal_set(COLOR_BACKGROUND)");
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &fg), "ghostty_terminal_set(COLOR_CURSOR)");
+}
+
+void TerminalLayer::setForeground(const sf::Color& colour) {
+    nominal_fg_ = Rgb{colour.r, colour.g, colour.b};
+    if (term_) applyDefaultColours();
+    force_full_ = true;
+    needs_sync_ = true;
+    markDirty();
+}
+
+void TerminalLayer::setSelectionBackground(const sf::Color* colour) {
+    has_selection_bg_ = colour != nullptr;
+    selection_bg_ = colour ? *colour : sf::Color::Transparent;
+    force_full_ = true;
+    needs_sync_ = true;
+    markDirty();
 }
 
 void TerminalLayer::setBackground(const sf::Color* colour) {
@@ -1037,6 +1054,33 @@ bool TerminalLayer::selectedText(std::string& out) {
     const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
     if (r == GHOSTTY_NO_VALUE) return false;
     ck(r, "ghostty_terminal_get(SELECTION)");
+    formatSelection(&sel, out);
+    return true;
+}
+
+bool TerminalLayer::selectAll() {
+    if (!term_) return false;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_select_all(term_, &sel);
+    if (r == GHOSTTY_NO_VALUE) { clearSelection(); return false; }
+    ck(r, "ghostty_terminal_select_all");
+    installSelection(&sel);
+    return true;
+}
+
+std::string TerminalLayer::allText() {
+    std::string out;
+    if (!term_) return out;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_select_all(term_, &sel);
+    if (r == GHOSTTY_NO_VALUE) return out;
+    ck(r, "ghostty_terminal_select_all");
+    formatSelection(&sel, out);
+    return out;
+}
+
+void TerminalLayer::formatSelection(const void* selection, std::string& out) {
+    const GhosttySelection& sel = *static_cast<const GhosttySelection*>(selection);
     GhosttyFormatter f = nullptr;
     ck(ghostty_formatter_terminal_new(nullptr, &f, term_), "ghostty_formatter_terminal_new");
     struct Free { GhosttyFormatter f; ~Free() { ghostty_formatter_free(f); } } guard{f};
@@ -1048,7 +1092,6 @@ bool TerminalLayer::selectedText(std::string& out) {
     ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim), "ghostty_formatter_set(TRIM)");
     ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &sel), "ghostty_formatter_set(SELECTION)");
     ck(ghostty_formatter_format(f, GhosttyWriter{&appendToString, &out}), "ghostty_formatter_format");
-    return true;
 }
 
 // Ghostty's rules (Surface.zig mouseButtonCallback), through its selection gesture:
@@ -1092,6 +1135,32 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
         drag_abandoned_ = false;
         select_completed = done && selectedText(select_completed_text);
     };
+
+    // #730: a Shift+left press with a selection present moved its end; motion keeps moving it,
+    // the left release completes it (a new press that follows a lost release completes it too).
+    if (extending_) {
+        auto move_end = [&](float x, float y) {
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+            if (r == GHOSTTY_NO_VALUE) return;
+            ck(r, "ghostty_terminal_get(SELECTION)");
+            ref_at(sel.end, x, y);
+            installSelection(&sel);
+        };
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+            drag_px_ = px;
+            drag_py_ = py;
+            move_end(px, py);
+            return true;
+        }
+        if (left && (action == GHOSTTY_MOUSE_ACTION_RELEASE || action == GHOSTTY_MOUSE_ACTION_PRESS)) {
+            const bool release = action == GHOSTTY_MOUSE_ACTION_RELEASE;
+            if (release) move_end(px, py);
+            extending_ = false;
+            select_completed = selectedText(select_completed_text);
+            if (release) return true;
+        }
+    }
 
     if (selecting_) {
         // The program switched screens mid-drag: the gesture's anchor is on the other screen, so
@@ -1140,6 +1209,23 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     }
 
     if (wheel || button <= 0 || action != GHOSTTY_MOUSE_ACTION_PRESS) return false;
+    if (left && (mods & GHOSTTY_MODS_SHIFT)) {
+        // #730: Shift+press extends the selection there is (the non-timed alternative to the
+        // word/line clicks the widgets do not have); with none it starts one, as a press does.
+        GhosttySelection sel{};
+        const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+        if (r == GHOSTTY_SUCCESS) {
+            swallowed_buttons_ &= ~(1u << button);
+            mouse_buttons_down_ &= ~(1u << button);
+            ref_at(sel.end, px, py);
+            installSelection(&sel);
+            extending_ = true;
+            drag_px_ = px;
+            drag_py_ = py;
+            return true;
+        }
+        if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
+    }
     clearSelection();
     if (!left || (reporting && !(mods & GHOSTTY_MODS_SHIFT))) return false;
 

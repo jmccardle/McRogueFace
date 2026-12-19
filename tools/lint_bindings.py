@@ -121,7 +121,8 @@ TYPE_CLASS = {
     "PyUIEntityType": "identity", "PyGridDataType": "identity",
     "PyColorLayerType": "identity", "PyTileLayerType": "identity",
     "PyTerminalLayerType": "identity",  # #550
-    "PyThemeType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
+    "PyThemeType": "identity",
+    "PyUITextAreaType": "identity",  # #730: widgets  # #730: mutable, shared by widgets (mcrfpy.theme)
     "PyUIEntityCollectionType": "identity", "PyUICollectionType": "identity",
     "PyDijkstraMapType": "identity",
     # 3D
