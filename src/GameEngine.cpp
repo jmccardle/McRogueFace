@@ -1767,6 +1767,8 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
     if (!headless && profiler_key != sf::Keyboard::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
+        // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
+        if (event.type == sf::Event::KeyPressed) in.hotkey_text_pending = true;
         if (event.type == sf::Event::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
                 if (loadEngineFont()) {
@@ -1778,7 +1780,6 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
                 }
             }
             if (profilerOverlay) profilerOverlay->toggle();
-            in.hotkey_text_pending = true;
         }
         return true;  // the release is part of the same keystroke
     }
@@ -1787,13 +1788,18 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
     // they reach it through the engine overlay (routeOverlayKey, D3).
     if (!devToolsEnabled()) return false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        const bool pressed = event.type == sf::Event::KeyPressed && !in.key_event_repeat;  // #549
+        // A press toggles; an auto-repeat does not (#549). The text of either is the hotkey's
+        // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
+        const bool press = event.type == sf::Event::KeyPressed;
+        const bool toggle = press && !in.key_event_repeat;
         if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
-            if (pressed) { main_devtools.toggleConsole(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
         if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
-            if (pressed) { main_devtools.toggleExplorer(); in.hotkey_text_pending = true; }
+            if (press) in.hotkey_text_pending = true;
+            if (toggle) main_devtools.toggleExplorer();
             return true;
         }
     }
