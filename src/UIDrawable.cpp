@@ -96,6 +96,7 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       opacity(other.opacity),
       hovered(false),  // Don't copy hover state
       serial_number(0),  // Don't copy serial number
+      draggable_(other.draggable_),  // #730: the property, never a drag in progress
       use_render_texture(other.use_render_texture),
       render_dirty(true)  // Force redraw after copy
 {
@@ -121,6 +122,8 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         visible = other.visible;
         opacity = other.opacity;
         hovered = false;  // Don't copy hover state
+        draggable_ = other.draggable_;  // #730: the property, never a drag in progress
+        dragging_ = false;
         use_render_texture = other.use_render_texture;
         render_dirty = true;  // Force redraw after copy
 
@@ -155,6 +158,7 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       hovered(other.hovered),
       serial_number(other.serial_number),
       input_hooks(std::move(other.input_hooks)),  // #730
+      draggable_(other.draggable_),
       render_texture(std::move(other.render_texture)),
       render_sprite(std::move(other.render_sprite)),
       use_render_texture(other.use_render_texture),
@@ -189,6 +193,8 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
 
         // Move unique_ptr members
         input_hooks = std::move(other.input_hooks);  // #730
+        draggable_ = other.draggable_;
+        dragging_ = false;
         render_texture = std::move(other.render_texture);
         render_sprite = std::move(other.render_sprite);
 
@@ -1953,6 +1959,7 @@ unsigned UIDrawable::drawableInterest(unsigned methods) const {
     if (textCallable() || (methods & H_ON_TEXT)) bits |= inputBit(InputKind::Text);
     if (focusCallable() || (methods & H_ON_FOCUS)) bits |= inputBit(InputKind::FocusIn);
     if (unfocusCallable() || (methods & H_ON_UNFOCUS)) bits |= inputBit(InputKind::FocusOut);
+    if (draggable_) bits |= inputBit(InputKind::MouseButton) | inputBit(InputKind::MouseMove);
     return bits;
 }
 
@@ -1991,7 +1998,51 @@ mcrf::InputResult UIDrawable::callPythonMethod(const char* name, PyObject* args,
 }
 
 mcrf::InputResult UIDrawable::onInput(const mcrf::InputEvent& ev) {
-    return pythonInput(ev);
+    // Motion of a drag moves first, so on_move sees (and may correct) the new position.
+    if (dragging_ && ev.kind == mcrf::InputKind::MouseMove) {
+        dragInput(ev, mcrf::InputResult::Pass);
+        return pythonInput(ev);
+    }
+    const mcrf::InputResult r = pythonInput(ev);
+    if (!draggable_ && !dragging_) return r;
+    return dragInput(ev, r);
+}
+
+void UIDrawable::setDraggable(bool on) {
+    draggable_ = on;
+    if (!on) dragging_ = false;   // the capture, if any, ends with its release as usual
+}
+
+mcrf::InputResult UIDrawable::dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python) {
+    using mcrf::InputKind; using mcrf::InputResult;
+    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+        if (ev.state == mcrf::KeyState::Pressed) {
+            // Only a press nobody consumed (nor failed on), on a drawable we can locate.
+            if (python != InputResult::Pass || !draggable_ || !ev.located || McRFPy_API::exitPending())
+                return python;
+            dragging_ = true;
+            drag_grab_ = ev.local;
+            return InputResult::Consumed;   // consumed: the router gives us the capture
+        }
+        if (ev.state == mcrf::KeyState::Released && dragging_) {
+            dragging_ = false;
+            return python == InputResult::Pass ? InputResult::Consumed : python;
+        }
+        return python;
+    }
+    if (ev.kind == InputKind::MouseMove && dragging_ && ev.located) {
+        // The grabbed point goes under the pointer: both in the parent's space, so the parent's
+        // own transform (a moved or nested parent) and this drawable's rotation are honoured.
+        const sf::Vector2f delta = localToParentPoint(ev.local) - localToParentPoint(drag_grab_);
+        if (delta.x != 0.f || delta.y != 0.f) {
+            assignPosition(position + delta);   // #426: the `pos` setter's path (marks dirty)
+            if (auto* game = McRFPy_API::game) {
+                auto& overlay = game->overlay(ev.window);
+                if (overlay.contains(*this)) overlay.markHoverDirty();
+            }
+        }
+    }
+    return python;
 }
 
 void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort) {

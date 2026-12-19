@@ -258,6 +258,32 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     return 0;
 }
 
+// #730 (plan 6.1): draggable
+template<typename T>
+static PyObject* UIDrawable_get_draggable(T* self, void* closure)
+{
+    return PyBool_FromLong(self->data->draggable());
+}
+
+template<typename T>
+static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
+{
+    if (!value || !PyBool_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "draggable must be a boolean");
+        return -1;
+    }
+    self->data->setDraggable(value == Py_True);
+    return 0;
+}
+
+#define MCRF_DOC_DRAGGABLE \
+    "Whether a left-button drag moves it (bool, default False). A draggable drawable takes clicks " \
+    "(it is not click-through). A left press that reaches it unconsumed (on_click passed, or there is " \
+    "none) is consumed and captures the mouse; while the button is held, it follows the pointer, " \
+    "in its parent's coordinates, wherever the pointer goes; the release ends the drag. on_click sees the " \
+    "press and the release (the drop) and can veto the drag by consuming the press; on_move runs after " \
+    "each move, so it can clamp. No bounds. Setting False ends a drag in progress."
+
 // Macro to add common UIDrawable properties to a getsetters array
 #define UIDRAWABLE_GETSETTERS \
     {"visible", (getter)UIDrawable_get_visible<PyObjectType>, (setter)UIDrawable_set_visible<PyObjectType>, \
@@ -269,7 +295,9 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
      MCRF_PROPERTY(opacity, \
          "Opacity level (0.0 = transparent, 1.0 = opaque). " \
          "Automatically clamped to valid range [0.0, 1.0]." \
-     ), NULL}
+     ), NULL}, \
+    {"draggable", (getter)UIDrawable_get_draggable<PyObjectType>, (setter)UIDrawable_set_draggable<PyObjectType>, \
+     MCRF_PROPERTY(draggable, MCRF_DOC_DRAGGABLE), NULL}
 
 // #122 & #102: Macro for parent/global_position properties (requires closure with type enum)
 // These need the PyObjectsEnum value in closure, so they're added separately in each class

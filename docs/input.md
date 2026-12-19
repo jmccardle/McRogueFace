@@ -11,7 +11,7 @@ would, and checks the result.
 | I want to | Read |
 |---|---|
 | make a button inside a panel | sections 1 and 2 |
-| drag something | section 3 |
+| drag something | section 3 (`draggable` for the plain case) |
 | click cells of a map | section 4 |
 | highlight what the mouse is over | section 5 |
 | zoom or scroll with the wheel | section 6 |
@@ -163,6 +163,41 @@ def on_move(pos):
 
 token.on_click = on_click
 token.on_move = on_move
+```
+
+### `draggable`: the same drag with no code
+
+Setting `draggable = True` on any drawable gives it exactly that gesture. A left press that
+reaches it unconsumed (its `on_click` returned a falsy value, or it has none) is consumed, so it
+takes the capture; while the button is held it follows the pointer, in its parent's coordinates,
+keeping the grabbed point under the pointer; the release ends the drag. A draggable drawable is
+never click-through. Your handlers still see everything: `on_click` gets the press and the release
+(the drop), and can veto the drag by returning `True` from the press; `on_move` runs after each
+move, so it can clamp. There are no bounds unless you add them. A child that consumes its own
+press keeps the press; a child that passes it lets the press bubble up, so a draggable panel is
+dragged by its title bar and still has working buttons.
+
+<!-- recipe: draggable -->
+```python
+scene = mcrfpy.Scene("draggable")
+panel = mcrfpy.Frame(pos=(100, 100), size=(200, 120), fill_color=(40, 40, 60))
+title = mcrfpy.Caption(text="Drag me", pos=(8, 4))
+close = mcrfpy.Frame(pos=(176, 4), size=(16, 16), fill_color=(160, 60, 60))
+panel.children.append(title)
+panel.children.append(close)
+scene.children.append(panel)
+mcrfpy.current_scene = scene
+panel.draggable = True
+closed = []
+close.on_click = lambda pos, button, action: closed.append(action) or True   # a button: consumes
+
+
+def keep_on_screen(pos):
+    panel.x = min(max(panel.x, 0), 1024 - panel.w)
+    panel.y = min(max(panel.y, 0), 768 - panel.h)
+
+
+panel.on_move = keep_on_screen
 ```
 
 A release the window never receives is delivered to the holder at the last known position, on

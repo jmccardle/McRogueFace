@@ -91,6 +91,16 @@ public:
     // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.
     // Must not return with a Python error set.
     virtual mcrf::InputResult onInput(const mcrf::InputEvent& ev);
+    // #730 (plan 6.1): drag with the left button. A draggable drawable is click-opaque (its
+    // interest has MouseButton and MouseMove); a left press that reaches it unconsumed (its
+    // on_click passed, or it has none) is consumed, so it captures the mouse (#590); captured
+    // motion moves it by the pointer delta in its parent's space (the grabbed point stays under
+    // the pointer, rotation included), before on_move runs (a game clamps there); the left
+    // release ends it. No bounds. Under the engine overlay a move calls markHoverDirty().
+    // Overrides of onInput that end in UIDrawable::onInput get it for free.
+    bool draggable() const { return draggable_; }
+    void setDraggable(bool on);                   // off ends a drag in progress
+    bool dragging() const { return dragging_; }
     // #730: the children the hit-test descends into, in draw order (sorted by z_index first if
     // that is pending, as render() would), or null for a drawable that has none.
     virtual std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() { return nullptr; }
@@ -533,6 +543,11 @@ protected:
     // value is the consume signal (mcrf::InputResult). MouseButton goes to on_click, Scroll to
     // on_scroll(pos, delta); Enter/Exit/Move returns are not read.
     mcrf::InputResult pythonInput(const mcrf::InputEvent& ev);
+    // #730: the drag gesture (see draggable()). `python` is pythonInput's result for a press.
+    mcrf::InputResult dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python);
+    bool draggable_ = false;
+    bool dragging_ = false;
+    sf::Vector2f drag_grab_{};                    // the grabbed point, in local space
 
 private:
     // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`

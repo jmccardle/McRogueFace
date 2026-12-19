@@ -1,3 +1,4 @@
+#include "WidgetClock.h"  // #730
 #include "GameEngine.h"
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
@@ -668,6 +669,8 @@ void GameEngine::doFrame()
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
     TerminalLayer::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    // #730: the native widgets' presentation timing (tooltip delay), on the same clock
+    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
 
     // Update Python scenes
     {
@@ -1540,10 +1543,12 @@ void GameEngine::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev,
     const mcrf::InputRoot* root = mcrf::rootOf(stack, holder);
     mcrf::InputRoot detached;
     detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
-    const mcrf::InputEvent e = mcrf::inRootSpace(root ? *root : detached, ev);
+    mcrf::InputEvent e = mcrf::inRootSpace(root ? *root : detached, ev);
     sf::Vector2f local = e.pos;
     bool over = false;
-    if (root && root->visible && mcrf::globalToLocal(*root, holder, e.pos, local)) {
+    // #730: located whether or not its root is shown (a drag reads `local`); `over` needs it shown.
+    e.located = root && mcrf::globalToLocal(*root, holder, e.pos, local);
+    if (e.located && root->visible) {
         const mcrf::HitPath path = mcrf::hitTest(*root, e.pos, mcrf::HitClass::Click);
         over = !path.empty() && path.back().node.get() == &holder;
     }
@@ -1692,7 +1697,8 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
         e = mcrf::inRootSpace(root ? *root : detached, ev);
         local = e.pos;
-        return root && mcrf::globalToLocal(*root, d, e.pos, local);
+        e.located = root && mcrf::globalToLocal(*root, d, e.pos, local);   // #730
+        return e.located;
     };
     auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, sf::Vector2f local, bool on_path) {
         mcrf::InputEvent e = base;
@@ -2111,6 +2117,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     testTimers(simulation_time);
     if (McRFPy_API::exitPending()) return actual_dt;
     TerminalLayer::tickAll(simulation_time);  // #550: terminal blink phases, deterministic under step()
+    mcrf::WidgetClock::tickAll(simulation_time);  // #730: widget presentation timing
 
     // Python Scene.update(dt) hook -- the originally-filed omission
     {
