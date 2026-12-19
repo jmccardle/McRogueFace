@@ -199,6 +199,24 @@ public:
     bool camera_is_default = false;
     void applyDefaultCamera();  // cell (0,0) at the widget top-left for the current zoom/size
 
+    // ---- C++ construction (#730, audit A5) ------------------------------------------------
+    // What the Python initializer and the grid_data setter do, for engine code that builds a
+    // view with no Python object (a native widget's private grid):
+    //   auto view = std::make_shared<UIGridView>();
+    //   UIGridView::bind(view, data);        // the map it draws
+    //   view->sizeToMap();                   // or resize(w, h)
+    //   view->setDefaultCamera();            // cell (0, 0) at the top left (#169), following zoom (#530)
+    //   view->ensureRenderTextureSize();
+    // bind() moves the view from its old map's view registry (#359) to `data`'s (null: none), so
+    // the map's invalidation reaches this view and its ancestors (#427/#446). It drops a cached
+    // internal-Grid wrapper only if one exists (it never creates a Python object).
+    static void bind(const std::shared_ptr<UIGridView>& view, std::shared_ptr<GridData> data);
+    // Show the whole map at the render cell size, and keep showing it when that changes (#453).
+    void sizeToMap();
+    // Cell (0, 0) at the top left for the current size and zoom, kept so by later size/zoom
+    // changes until the camera is set explicitly (#169, #530, #532).
+    void setDefaultCamera();
+
     // =========================================================================
     // Python API
     // =========================================================================

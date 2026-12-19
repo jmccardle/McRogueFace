@@ -204,6 +204,35 @@ bool UIGridView::warnTextureConflict()
     return PyErr_WarnEx(McRFPy_API::texture_warning, msg.str().c_str(), 1) == 0;
 }
 
+void UIGridView::bind(const std::shared_ptr<UIGridView>& view, std::shared_ptr<GridData> data)
+{
+    if (!view) return;
+    // #348: the persistent internal-Grid wrapper tracks the current map. Touched only if it exists.
+    if (view->cached_grid_wrapper && mcrf::python_alive()) Py_CLEAR(view->cached_grid_wrapper);
+    // #359: unregisterView matches by identity, so this is safe when other views share the old map.
+    if (view->grid_data && view->grid_data != data) view->grid_data->unregisterView(view.get());
+    view->grid_data = data;
+    // register on what was passed, not on the member (#558: the member can be cleared by a
+    // finalizer that a dropped map ran)
+    if (data) data->registerView(view);
+}
+
+void UIGridView::sizeToMap()
+{
+    const sf::Vector2i cell = cellSize();
+    const float w = grid_data ? grid_data->grid_w * static_cast<float>(cell.x) : 0.f;
+    const float h = grid_data ? grid_data->grid_h * static_cast<float>(cell.y) : 0.f;
+    size_follows_map = true;
+    applySize(w, h);
+}
+
+void UIGridView::setDefaultCamera()
+{
+    camera_is_default = true;
+    applyDefaultCamera();
+    markDirty();
+}
+
 void UIGridView::applyDefaultCamera()
 {
     // Cell (0, 0) at the top left, as at construction (#169). Depends on zoom (#530).
@@ -1154,8 +1183,7 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     // #359 - Register with the map so data-layer mutations invalidate THIS view's
     // cache and push dirt up ITS ancestor chain. Registration order matters: the
     // creating view is views.front().
-    self->data->grid_data = grid_data;  // (see above)
-    grid_data->registerView(self->data);
+    UIGridView::bind(self->data, grid_data);  // (see above)
 
     // Never reset weakreflist here: tp_new zero-fills it, and a re-run __init__ would
     // orphan the wrapper cache's weak reference (a use-after-free, #468).
@@ -1313,8 +1341,7 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
         // a local copy: dropping the old map in the assignment can run a finalizer (user code)
         // that clears grid_data again; register on what was assigned, not on the member (#558)
         const std::shared_ptr<GridData> assigned = pygrid->data;
-        self->data->grid_data = assigned;
-        if (assigned) assigned->registerView(self->data);
+        UIGridView::bind(self->data, assigned);
         return 0;
     }
     // A Grid/GridView: share the map it is looking at.
@@ -1322,11 +1349,10 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
         PyUIGridViewObject* pyview = (PyUIGridViewObject*)value;
         if (pyview->data->grid_data) {
             const std::shared_ptr<GridData> assigned = pyview->data->grid_data;
-            self->data->grid_data = assigned;
             // #359: register self alongside the original owner (and any other
             // secondary views) -- does not disturb primaryView() identity,
             // which stays views.front() (the original creator).
-            assigned->registerView(self->data);
+            UIGridView::bind(self->data, assigned);
             return 0;
         }
         self->data->grid_data = nullptr;
