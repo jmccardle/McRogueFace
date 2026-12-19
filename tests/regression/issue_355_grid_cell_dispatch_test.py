@@ -9,12 +9,13 @@ hovered_cell never fired for any user-reachable Grid.
 Input now lives on UIGridView (the object that owns the camera), dispatched via
 the UIDrawable::dispatchCellClick / updateHover virtuals.
 
-automation.click()/moveTo() reach PyScene::do_mouse_input / do_mouse_hover
-synchronously in headless mode, so no mcrfpy.step() is needed for dispatch.
+automation.click()/moveTo() reach the input router (PyScene::routeButton / routeHover, #730;
+do_mouse_input / do_mouse_hover and click_at before it) synchronously in headless mode, so no
+mcrfpy.step() is needed for dispatch.
 
 NOT covered (deliberately): entity clicks. UIEntity exposes no on_click/sprite
 binding, so entity->sprite.click_callable is unreachable from Python. The entity
-branch of UIGridView::click_at is implemented but dead until that binding exists.
+branch of UIGridView::click_at was implemented but dead (both removed in #730).
 """
 import sys
 import mcrfpy
@@ -222,7 +223,7 @@ def case_g_child_hover():
     grid.children could receive on_click but never on_enter/on_exit/on_move, and
     its .hovered flag was stuck False -- callbacks that exist on the API surface
     but can never fire. The hover walk now descends through the view's camera
-    (grid-world pixel coords), the same transform click_at uses.
+    (grid-world pixel coords), the same transform clicks use (one hit-test since #730).
     """
     scene = mcrfpy.Scene("g_child_hover")
     scene.activate()

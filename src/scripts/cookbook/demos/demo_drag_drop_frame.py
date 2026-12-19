@@ -47,23 +47,27 @@ class DraggableFrame(mcrfpy.Frame):
             action: mcrfpy.InputState enum (PRESSED, RELEASED)
         """
         if button != mcrfpy.MouseButton.LEFT:
-            return
+            return None
 
         if action == mcrfpy.InputState.PRESSED:
-            # Begin dragging - calculate offset from frame origin. The press captures
-            # the mouse: on_move and the release reach this frame wherever they happen.
+            # Begin dragging - calculate offset from frame origin. Returning True consumes
+            # the press, which captures the mouse: on_move and the release reach this frame
+            # wherever they happen.
             self.dragging = True
             self.drag_offset = (pos.x - self.x, pos.y - self.y)
             # Above everything dragged before it (children are drawn in z_index order,
             # and append() numbers them 0, 10, 20, ...)
             DraggableFrame.top_z += 1
             self.z_index = DraggableFrame.top_z
+            return True
         elif action == mcrfpy.InputState.RELEASED:
             if self.dragging:
                 self.dragging = False
                 # Notify demo of drop
                 if hasattr(self, 'on_drop_callback'):
                     self.on_drop_callback(self)
+                return True
+        return None
 
     def on_move(self, pos):
         """Handle mouse movement for dragging.

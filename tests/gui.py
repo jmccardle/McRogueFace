@@ -55,6 +55,7 @@ class Draggable(mcrfpy.Frame):
         else:
             self.dragging = False
             self.on_move = None
+        return True   # consumed: the press captures the mouse, so the release ends the drag (#730)
 
     def update_pos(self, *args):
         cursor_pos = args[0]

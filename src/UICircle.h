@@ -45,7 +45,6 @@ public:
 
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
-    UIDrawable* click_at(sf::Vector2f point) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
@@ -64,8 +63,12 @@ public:
     float getOutline() const { return outline_thickness; }
     void setOutline(float t);
 
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the centre (pos); the shape is the disc of
+    // radius + outline
+    sf::FloatRect localBounds() const override;
+    bool containsLocal(sf::Vector2f local) const override;
+    sf::FloatRect layoutBounds() const override;   // the square around pos
+    sf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
 
@@ -117,6 +120,8 @@ namespace mcrfpydef {
                 obj->data->on_enter_unregister();
                 obj->data->on_exit_unregister();
                 obj->data->on_move_unregister();
+                obj->data->on_scroll_unregister();
+                obj->data->focus_hooks_unregister();
             }
             obj->data.reset();
             Py_TYPE(self)->tp_free(self);

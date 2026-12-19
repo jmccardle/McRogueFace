@@ -175,15 +175,7 @@ PyObjectsEnum Viewport3D::derived_type() {
     return PyObjectsEnum::UIVIEWPORT3D;
 }
 
-UIDrawable* Viewport3D::click_at(sf::Vector2f point) {
-    sf::FloatRect bounds = get_bounds();
-    if (bounds.contains(point)) {
-        return this;
-    }
-    return nullptr;
-}
-
-sf::FloatRect Viewport3D::get_bounds() const {
+sf::FloatRect Viewport3D::layoutBounds() const {
     return sf::FloatRect(position.x, position.y, size_.x, size_.y);
 }
 

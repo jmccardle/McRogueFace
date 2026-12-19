@@ -1,4 +1,5 @@
 #include "UICaption.h"
+#include "InputDocs.h"
 #include <algorithm>
 #include <cmath>
 #include "PyWrap.h"
@@ -29,19 +30,6 @@ UICaption::UICaption()
     text.setFillColor(sf::Color::White);
     text.setOutlineColor(sf::Color::Black);
     text.setOutlineThickness(0.0f);
-}
-
-UIDrawable* UICaption::click_at(sf::Vector2f point)
-{
-    // #184: Also check for Python subclass (might have on_click method)
-    if (!click_callable && !is_python_subclass) return nullptr;
-
-    // #478: hit-test the text where it is drawn: the text's own transform carries
-    // position, rotation, origin and the baseline shift. Text that can't be placed
-    // isn't drawn, so it can't be clicked.
-    if (!syncTextLayout()) return nullptr;
-    const sf::Vector2f localPoint = text.getInverseTransform().transformPoint(point);
-    return text.getLocalBounds().contains(localPoint) ? this : nullptr;
 }
 
 void UICaption::setFont(std::shared_ptr<PyFont> font)
@@ -84,10 +72,10 @@ bool UICaption::syncTextLayout()
 {
     float dy;
     if (!baselineShift(dy)) return false;
-    // sf::Transformable maps local p to position + R(p - origin): moving the glyphs by
-    // dy in local space (before rotation) is origin - dy.
-    text.setOrigin(origin.x, origin.y - dy);
-    text.setRotation(rotation);
+    // sf::Transformable maps glyph p to position + (p - origin): moving the glyphs by dy
+    // is origin -dy. #692: origin and rotation are applied at draw time (drawTransform).
+    text.setOrigin(0.0f, -dy);
+    text.setRotation(0.0f);
     return true;
 }
 
@@ -111,7 +99,7 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
     color.a = static_cast<sf::Uint8>(original_alpha * opacity);
     text.setFillColor(color);
 
-    // Apply rotation, origin and the baseline (#478). Text that can't be placed is not
+    // The baseline (#478; origin and rotation come from drawTransform). Text that can't be placed is not
     // drawn at a guessed position; say so once.
     if (!syncTextLayout()) {
         if (!layout_warned) {
@@ -128,24 +116,28 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
     if (shader && shader->shader) {
         // Get the text bounds for rendering
         auto bounds = text.getGlobalBounds();
-        sf::Vector2f screen_pos = offset + position;
 
         // Get or create intermediate texture
         auto& intermediate = GameEngine::getShaderIntermediate();
         intermediate.clear(sf::Color::Transparent);
 
-        // Render text at origin in intermediate texture
+        // #692 (Review S8): the intermediate holds the text in its local space, moved by a
+        // whole-pixel `shift` so that ink above or left of pos (a BASELINE caption's glyphs)
+        // is not cut off, and is placed with the same transform as the plain path.
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
         // applied once, as the shader's gl_Color = (o, o, o, o).
+        const sf::FloatRect ink = localBounds();
+        const sf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
+                                 std::max(0.0f, -std::floor(ink.top)));
         sf::Text temp_text = text;
         temp_text.setFillColor(sf::Color(color.r, color.g, color.b, original_alpha));
-        temp_text.setPosition(0, 0);  // Render at origin of intermediate texture
+        temp_text.setPosition(shift);
         intermediate.draw(temp_text);
         intermediate.display();
 
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
-        result_sprite.setPosition(screen_pos);
+        result_sprite.setPosition(-shift);
         const auto o = static_cast<sf::Uint8>(255 * opacity);
         result_sprite.setColor(sf::Color(o, o, o, o));
 
@@ -159,14 +151,13 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        sf::RenderStates states(shader->shader.get());
+        sf::RenderStates states(sf::Transform().translate(offset) * localToParent());
+        states.shader = shader->shader.get();
         states.blendMode = kPremultipliedBlend;
         target.draw(result_sprite, states);
     } else {
         // Standard rendering path (no shader)
-        text.move(offset);
-        target.draw(text);
-        text.move(-offset);
+        target.draw(text, drawTransform(offset));
     }
 
     // Restore original alpha
@@ -179,10 +170,21 @@ PyObjectsEnum UICaption::derived_type()
     return PyObjectsEnum::UICAPTION;
 }
 
-// Phase 1 implementations
-sf::FloatRect UICaption::get_bounds() const
+sf::FloatRect UICaption::localBounds() const
 {
-    return text.getGlobalBounds();
+    float dy;
+    if (!baselineShift(dy)) return sf::FloatRect(0.f, 0.f, 0.f, 0.f);  // not drawn
+    sf::FloatRect ink = text.getLocalBounds();
+    ink.top += dy;
+    return ink;
+}
+
+sf::FloatRect UICaption::layoutBounds() const
+{
+    sf::FloatRect ink = localBounds();
+    ink.left += position.x;
+    ink.top += position.y;
+    return ink;
 }
 
 void UICaption::move(float dx, float dy)
@@ -460,7 +462,10 @@ PyObject* UICaption::get_baseline_y(PyUICaptionObject* self, void* closure)
 #else
     const float local = static_cast<float>(self->data->text.getCharacterSize());
 #endif
-    return PyFloat_FromDouble(self->data->text.getTransform().transformPoint(0.0f, local).y);
+    // #692: text-local -> caption-local (the baseline shift) -> parent (origin, rotation)
+    const sf::Vector2f in_caption = self->data->text.getTransform().transformPoint(0.0f, local)
+                                    - self->data->position;
+    return PyFloat_FromDouble(self->data->localToParentPoint(in_caption).y);
 }
 
 PyObject* UICaption::get_baseline(PyUICaptionObject* self, void* closure)
@@ -537,7 +542,7 @@ PyGetSetDef UICaption::getsetters[] = {
      MCRF_PROPERTY(baseline_y,
          "Y of the first line's baseline where the text starts, in parent coordinates "
          "(float, read-only): y + ascent for TOP, y for BASELINE, y + font_size for EM_TOP "
-         "(less origin.y, and rotated with the text). Raises like ascent."
+         "(rotated with the text about pos + origin). Raises like ascent."
      ), NULL},
     {"baseline", (getter)UICaption::get_baseline, (setter)UICaption::set_baseline,
      MCRF_PROPERTY(baseline,
@@ -573,10 +578,7 @@ PyGetSetDef UICaption::getsetters[] = {
      MCRF_PROPERTY(font_size, "Font size in pixels (int), 0 to 2048. Raises ValueError outside that range."),
      (void*)5},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click,
-         "Callable executed when object is clicked. "
-         "Function receives (pos: Vector, button: MouseButton, action: InputState)."
-     ), (void*)PyObjectsEnum::UICAPTION},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK), (void*)PyObjectsEnum::UICAPTION},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index,
          "Z-order for rendering (lower values rendered first). "

@@ -50,6 +50,7 @@ def rec(tag):
     return lambda *a: log.append((tag, (round(a[0].x), round(a[0].y))) + tuple(str(x) for x in a[1:]))
 f.on_click = rec("click"); f.on_enter = rec("enter"); f.on_move = rec("move"); f.on_exit = rec("exit")
 g.on_click = rec("g.click"); g.on_enter = rec("g.enter")
+f.on_scroll = lambda p, d: log.append(("scroll", (round(p.x), round(p.y)), (d.x, d.y)))   # #730
 scene.children.append(f); scene.children.append(g)
 out = {"headless": mcrfpy.config.headless, "window": tuple(win.resolution)}
 def take(name):
@@ -110,7 +111,7 @@ def run(label, windowed, res=None, mode=None):
                       ("click", (70, 80), "LEFT", "RELEASED")])
     eq("rightClick", [("move", (90, 100)), ("click", (90, 100), "RIGHT", "PRESSED"),
                       ("click", (90, 100), "RIGHT", "RELEASED")])
-    eq("scroll", [("move", (110, 120)), ("click", (110, 120), "SCROLL_UP", "PRESSED")])
+    eq("scroll", [("move", (110, 120)), ("scroll", (110, 120), (0.0, 2.0))])
     eq("moveRel", [("move", (105, 95))])
     eq("position_after_moveRel", (105, 95))
     eq("dragTo", [("click", (105, 95), "LEFT", "PRESSED"), ("move", (150, 130)),

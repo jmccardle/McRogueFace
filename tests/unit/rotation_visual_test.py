@@ -78,12 +78,12 @@ ui.append(line1)
 
 line2 = mcrfpy.Line(start=(250, 500), end=(300, 500), thickness=3, color=mcrfpy.Color(255, 200, 200))
 line2.rotation = 45.0
-line2.origin = (125, 500)  # Rotate around line center
+line2.origin = (0, 0)  # #692: origin is local to pos, a Line's midpoint: rotate around the center
 ui.append(line2)
 
 line3 = mcrfpy.Line(start=(400, 500), end=(450, 500), thickness=3, color=mcrfpy.Color(200, 255, 200))
 line3.rotation = -45.0
-line3.origin = (200, 500)
+line3.origin = (-25, 0)  # around its start point (400, 500)
 ui.append(line3)
 
 # Label for row 4

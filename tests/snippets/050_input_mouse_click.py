@@ -35,6 +35,7 @@ def on_click(pos, button_type, action):
         click_count += 1
         status.text = f"Clicks: {click_count}"
         button.fill_color = mcrfpy.Color(150, 150, 255)
+        return True   # handled: the release comes back here, wherever it happens
     elif action == mcrfpy.InputState.RELEASED:
         button.fill_color = mcrfpy.Color(100, 100, 200)
 

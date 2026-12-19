@@ -1,4 +1,5 @@
 #include "UISprite.h"
+#include "InputDocs.h"
 #include "Display.h"
 #include "PyWrap.h"
 #include "GameEngine.h"
@@ -13,41 +14,6 @@
 #include "PyUniformCollection.h"  // #106: Uniform collection support
 #include "McRFPy_Doc.h"
 // UIDrawable methods now in UIBase.h
-
-UIDrawable* UISprite::click_at(sf::Vector2f point)
-{
-    // #184: Also check for Python subclass (might have on_click method)
-    if (!click_callable && !is_python_subclass) return nullptr;
-
-    // Get sprite dimensions from local bounds
-    sf::FloatRect localBounds = sprite.getLocalBounds();
-    float w = localBounds.width * sprite.getScale().x;
-    float h = localBounds.height * sprite.getScale().y;
-
-    // Transform click point to local coordinates accounting for rotation
-    sf::Vector2f localPoint;
-    if (rotation != 0.0f) {
-        // Build transform: translate to position, then rotate around origin
-        sf::Transform transform;
-        transform.translate(position);
-        transform.translate(origin);
-        transform.rotate(rotation);
-        transform.translate(-origin);
-
-        // Apply inverse transform to get local coordinates
-        sf::Transform inverse = transform.getInverse();
-        localPoint = inverse.transformPoint(point);
-    } else {
-        // No rotation - simple subtraction
-        localPoint = point - position;
-    }
-
-    // Check if local point is within bounds (0,0 to w,h in local space)
-    if (localPoint.x >= 0 && localPoint.y >= 0 && localPoint.x < w && localPoint.y < h) {
-        return this;
-    }
-    return nullptr;
-}
 
 UISprite::UISprite() 
 : sprite_index(0), ptex(nullptr)
@@ -121,15 +87,15 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
     color.a = static_cast<sf::Uint8>(original_alpha * opacity);
     sprite.setColor(color);
 
-    // Apply rotation and origin
-    sprite.setOrigin(origin);
-    sprite.setRotation(rotation);
+    // #692: `sprite` holds the layout placement (position and scale, never origin or
+    // rotation); drawTransform() adds the rotation about the origin.
+    sprite.setOrigin(0, 0);
+    sprite.setRotation(0);
 
     // #106: Shader rendering path
     if (shader && shader->shader) {
         // Get the sprite bounds for rendering
         auto bounds = sprite.getGlobalBounds();
-        sf::Vector2f screen_pos = offset + position;
 
         // Get or create intermediate texture
         auto& intermediate = GameEngine::getShaderIntermediate();
@@ -138,6 +104,8 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
         // Render sprite at origin in intermediate texture
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
         // applied once, as the shader's gl_Color = (o, o, o, o).
+        // #692 (Review S8): the intermediate holds the sprite in its local space (top-left at
+        // (0, 0)) and is placed with the same transform as the plain path.
         sf::Sprite temp_sprite = sprite;
         temp_sprite.setColor(sf::Color(color.r, color.g, color.b, original_alpha));
         temp_sprite.setPosition(0, 0);  // Render at origin of intermediate texture
@@ -146,7 +114,6 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
 
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
-        result_sprite.setPosition(screen_pos);
         const auto o = static_cast<sf::Uint8>(255 * opacity);
         result_sprite.setColor(sf::Color(o, o, o, o));
 
@@ -160,14 +127,13 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        sf::RenderStates states(shader->shader.get());
+        sf::RenderStates states(sf::Transform().translate(offset) * localToParent());
+        states.shader = shader->shader.get();
         states.blendMode = kPremultipliedBlend;
         target.draw(result_sprite, states);
     } else {
         // Standard rendering path (no shader)
-        sprite.move(offset);
-        target.draw(sprite);
-        sprite.move(-offset);
+        target.draw(sprite, drawTransform(offset));
     }
 
     // Restore original alpha
@@ -248,10 +214,18 @@ PyObjectsEnum UISprite::derived_type()
     return PyObjectsEnum::UISPRITE;
 }
 
-// Phase 1 implementations
-sf::FloatRect UISprite::get_bounds() const
+sf::FloatRect UISprite::localBounds() const
 {
-    return sprite.getGlobalBounds();
+    const sf::FloatRect lb = sprite.getLocalBounds();
+    const sf::Vector2f s = sprite.getScale();
+    return sf::FloatRect(0.f, 0.f, lb.width * s.x, lb.height * s.y);
+}
+
+// The unrotated box at pos. Computed, not read from `sprite`, so it never depends on a draw.
+sf::FloatRect UISprite::layoutBounds() const
+{
+    const sf::FloatRect lb = localBounds();
+    return sf::FloatRect(position.x, position.y, lb.width, lb.height);
 }
 
 void UISprite::move(float dx, float dy)
@@ -448,10 +422,7 @@ PyGetSetDef UISprite::getsetters[] = {
      MCRF_PROPERTY(texture, "Texture object (Texture). The texture atlas from which sprites are drawn."),
      NULL},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click,
-         "Callable executed when object is clicked. "
-         "Function receives (pos: Vector, button: MouseButton, action: InputState)."
-     ), (void*)PyObjectsEnum::UISPRITE},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK), (void*)PyObjectsEnum::UISPRITE},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index,
          "Z-order for rendering (lower values rendered first). "
@@ -561,7 +532,7 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
             }
 
             // Get bounds and create render texture
-            auto bounds = pyframe->data->get_bounds();
+            auto bounds = pyframe->data->layoutBounds();
             if (bounds.width <= 0 || bounds.height <= 0) {
                 PyErr_SetString(PyExc_ValueError, "snapshot Frame must have positive size");
                 return -1;

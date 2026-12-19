@@ -108,7 +108,8 @@ class GridDragDropDemo:
         self.color_layer = mcrfpy.ColorLayer(name="highlight", z_index=-1)
         self.grid.add_layer(self.color_layer)
 
-        # Cell callbacks get the cell; on_click gets every release, wherever it happens
+        # Cell callbacks get the cell. A press on_cell_click consumes (returns True) captures
+        # the mouse for the grid, so on_click gets the release wherever it happens.
         self.grid.on_cell_click = self._on_cell_click
         self.grid.on_cell_enter = self._on_cell_enter
         self.grid.on_click = self._on_grid_click
@@ -160,15 +161,16 @@ class GridDragDropDemo:
         return None
 
     def _on_cell_click(self, cell_pos, button, action):
-        """Handle a press or release on a cell: drag start/end."""
+        """Handle a press or release on a cell: drag start/end. True = handled (consumed)."""
         x, y = int(cell_pos.x), int(cell_pos.y)
 
         if button == mcrfpy.MouseButton.RIGHT:
             if action == mcrfpy.InputState.PRESSED and self.dragging_entity:
                 self._cancel_drag("Drag cancelled")
-            return
+                return True
+            return None
         if button != mcrfpy.MouseButton.LEFT:
-            return
+            return None
 
         if action == mcrfpy.InputState.PRESSED:
             # Start drag if there's an entity here
@@ -181,6 +183,7 @@ class GridDragDropDemo:
 
                 # Highlight start cell yellow
                 self.color_layer.set((x, y), self.START_COLOR)
+                return True   # the press captures the mouse: the drop arrives here or on_click
 
         elif action == mcrfpy.InputState.RELEASED:
             if self.dragging_entity:
@@ -198,12 +201,15 @@ class GridDragDropDemo:
                     self.dragging_entity.grid_pos = target_cell
                     self._end_drag()
                     self._set_status(f"Moved to ({x}, {y})", (100, 255, 100))
+                return True
+        return None
 
     def _on_grid_click(self, pos, button, action):
         """Handle a release outside the grid.
 
-        The press captured the mouse for the grid, so the release arrives here wherever
-        it happens; outside the grid there is no cell, and no on_cell_click.
+        The press on_cell_click consumed captured the mouse for the grid, so the release
+        arrives here wherever it happens; outside the grid there is no cell, and no
+        on_cell_click.
         """
         if (button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.RELEASED
                 and self.dragging_entity and not self._inside_grid(pos)):

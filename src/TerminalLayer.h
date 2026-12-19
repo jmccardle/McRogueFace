@@ -92,6 +92,9 @@ public:
     void encodeKey(int ghostty_key, int action, unsigned mods, const std::string& utf8, uint32_t unshifted);
     // `action`: 0 press, 1 release, 2 motion. `button`: GhosttyMouseButton, 0 = none.
     void encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods);
+    // #730: a wheel turn of `dx`, `dy` notches (+y up, +x right): one wheel press (buttons 4-7)
+    // per whole notch, each axis's fraction kept for the next turn.
+    void encodeWheel(float cell_x, float cell_y, double dx, double dy, unsigned mods);
     void encodeFocus(bool gained);
 
     // #564: key() and text() wired straight to on_key / on_text, without sending a keystroke
@@ -258,6 +261,7 @@ private:
     int cursor_x_ = 0, cursor_y_ = 0, cursor_style_ = 1;
 
     unsigned mouse_buttons_down_ = 0;
+    double wheel_rem_x_ = 0.0, wheel_rem_y_ = 0.0;   // #730: fractions of a notch not yet sent
     unsigned swallowed_buttons_ = 0;   // buttons whose press was swallowed while scrolled back (#573)
 
     PendingKey pending_key_{};          // #564

@@ -1,4 +1,5 @@
 #include "UILine.h"
+#include "InputDocs.h"
 #include "PyWrap.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -12,6 +13,7 @@
 #include "PyGridData.h"           // parent= kwarg: Grid/GridView parent type
 #include "PySceneObject.h"    // parent= kwarg: Scene parent type
 #include <cmath>
+#include <algorithm>
 
 UILine::UILine()
     : start_pos(0.0f, 0.0f),
@@ -133,99 +135,78 @@ void UILine::render(sf::Vector2f offset, sf::RenderTarget& target) {
     sf::ConvexShape line_shape(4);
     // Vertices are: 0=start+perp, 1=start-perp, 2=end+perp, 3=end-perp
     // ConvexShape needs points in clockwise/counter-clockwise order
-    line_shape.setPoint(0, vertices[0].position + offset);  // start + perp
-    line_shape.setPoint(1, vertices[2].position + offset);  // end + perp
-    line_shape.setPoint(2, vertices[3].position + offset);  // end - perp
-    line_shape.setPoint(3, vertices[1].position + offset);  // start - perp
+    // #692 (Review B2): the points stay in unrotated parent coordinates and drawTransform()
+    // turns them about pos + origin; the parent offset is applied outside the rotation.
+    line_shape.setPoint(0, vertices[0].position);  // start + perp
+    line_shape.setPoint(1, vertices[2].position);  // end + perp
+    line_shape.setPoint(2, vertices[3].position);  // end - perp
+    line_shape.setPoint(3, vertices[1].position);  // start - perp
     line_shape.setFillColor(render_color);
     line_shape.setOutlineThickness(0);
 
-    // Apply rotation around origin
-    line_shape.setOrigin(origin);
-    line_shape.setRotation(rotation);
-
-    target.draw(line_shape);
-}
-
-UIDrawable* UILine::click_at(sf::Vector2f point) {
-    // #184: Also check for Python subclass (might have on_click method)
-    if (!click_callable && !is_python_subclass) return nullptr;
-
-    // Transform click point to local coordinates accounting for rotation
-    sf::Vector2f localPoint;
-    if (rotation != 0.0f) {
-        // Build transform: rotate around origin
-        sf::Transform transform;
-        transform.translate(origin);
-        transform.rotate(rotation);
-        transform.translate(-origin);
-
-        // Apply inverse transform to get local coordinates
-        sf::Transform inverse = transform.getInverse();
-        localPoint = inverse.transformPoint(point);
-    } else {
-        localPoint = point;
-    }
-
-    // Check if point is close enough to the line
-    // Using a simple bounding box check plus distance-to-line calculation
-    sf::FloatRect bounds = get_bounds();
-    bounds.left -= thickness;
-    bounds.top -= thickness;
-    bounds.width += thickness * 2;
-    bounds.height += thickness * 2;
-
-    // For rotated lines, skip the bounds check (it's an optimization, not required)
-    if (rotation == 0.0f && !bounds.contains(localPoint)) return nullptr;
-
-    // Calculate distance from point to line segment
-    sf::Vector2f line_vec = end_pos - start_pos;
-    sf::Vector2f point_vec = localPoint - start_pos;
-
-    float line_len_sq = line_vec.x * line_vec.x + line_vec.y * line_vec.y;
-    float t = 0.0f;
-
-    if (line_len_sq > 0.0001f) {
-        t = std::max(0.0f, std::min(1.0f,
-            (point_vec.x * line_vec.x + point_vec.y * line_vec.y) / line_len_sq));
-    }
-
-    sf::Vector2f closest = start_pos + t * line_vec;
-    sf::Vector2f diff = localPoint - closest;
-    float distance = std::sqrt(diff.x * diff.x + diff.y * diff.y);
-
-    // Click is valid if within thickness + some margin
-    if (distance <= thickness / 2.0f + 2.0f) {
-        return this;
-    }
-
-    return nullptr;
+    target.draw(line_shape, drawTransform(offset));
 }
 
 PyObjectsEnum UILine::derived_type() {
     return PyObjectsEnum::UILINE;
 }
 
-// #668: the box the drawn quad covers (the endpoints widened by thickness/2 across the
-// line, the same corners updateVertices() builds), in the parent's coordinates. It used
-// to be the endpoints' box alone, so an axis-aligned line had zero height and no point
-// on it was inside its own bounds.
-sf::FloatRect UILine::get_bounds() const {
-    const sf::Vector2f direction = end_pos - start_pos;
+void UILine::localQuad(sf::Vector2f out[4]) const {
+    const sf::Vector2f a = start_pos - position, b = end_pos - position;
+    const sf::Vector2f direction = b - a;
     const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
     const float half = thickness / 2.0f;
-    sf::Vector2f across;  // half the quad's extent on each axis, beyond the endpoints
-    if (length < 0.0001f) {
-        across = {half, half};  // zero-length: updateVertices draws a square dot
-    } else {
-        across = {std::abs(direction.y / length) * half, std::abs(direction.x / length) * half};
+    if (length < 0.0001f) {   // zero-length: updateVertices draws a square dot at start
+        out[0] = a + sf::Vector2f(-half, -half);
+        out[1] = a + sf::Vector2f(half, -half);
+        out[2] = a + sf::Vector2f(half, half);
+        out[3] = a + sf::Vector2f(-half, half);
+        return;
     }
-    const float min_x = std::min(start_pos.x, end_pos.x) - across.x;
-    const float min_y = std::min(start_pos.y, end_pos.y) - across.y;
-    const float max_x = std::max(start_pos.x, end_pos.x) + across.x;
-    const float max_y = std::max(start_pos.y, end_pos.y) + across.y;
+    const sf::Vector2f perp = sf::Vector2f(-direction.y, direction.x) * (half / length);
+    out[0] = a + perp;
+    out[1] = b + perp;
+    out[2] = b - perp;
+    out[3] = a - perp;
+}
 
-    return sf::FloatRect(min_x, min_y, max_x - min_x, max_y - min_y);
+// #668: the box the drawn quad covers (the endpoints widened by thickness/2 across the
+// line, the same corners updateVertices() builds), in local space.
+sf::FloatRect UILine::localBounds() const {
+    sf::Vector2f q[4];
+    localQuad(q);
+    sf::Vector2f lo = q[0], hi = q[0];
+    for (int i = 1; i < 4; ++i) {
+        lo.x = std::min(lo.x, q[i].x); lo.y = std::min(lo.y, q[i].y);
+        hi.x = std::max(hi.x, q[i].x); hi.y = std::max(hi.y, q[i].y);
+    }
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
+
+bool UILine::containsLocal(sf::Vector2f local) const {
+    const sf::Vector2f a = start_pos - position, b = end_pos - position;
+    const sf::Vector2f direction = b - a;
+    const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    const float half = thickness / 2.0f;
+    const sf::Vector2f d = local - a;
+    if (length < 0.0001f) return std::abs(d.x) <= half && std::abs(d.y) <= half;
+    const sf::Vector2f u = direction / length;
+    const float along = d.x * u.x + d.y * u.y;
+    const float across = -d.x * u.y + d.y * u.x;
+    return along >= 0.0f && along <= length && std::abs(across) <= half;
+}
+
+sf::FloatRect UILine::layoutBounds() const {
+    sf::FloatRect b = localBounds();
+    b.left += position.x;
+    b.top += position.y;
+    return b;
+}
+
+sf::FloatRect UILine::drawnBounds() const {
+    sf::Vector2f q[4];
+    localQuad(q);
+    return boundsOfLocalPoints(q, 4);
 }
 
 void UILine::move(float dx, float dy) {
@@ -411,7 +392,7 @@ PyGetSetDef UILine::getsetters[] = {
     {"thickness", (getter)UILine::get_thickness, (setter)UILine::set_thickness,
      MCRF_PROPERTY(thickness, "Line thickness in pixels."), NULL},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click, "Callable executed when line is clicked. Function receives (pos: Vector, button: MouseButton, action: InputState)."),
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK),
      (void*)PyObjectsEnum::UILINE},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index, "Z-order for rendering (lower values rendered first)."),

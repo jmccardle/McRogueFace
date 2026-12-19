@@ -110,13 +110,28 @@ print(f"  a9.name = '{a9.name}'")
 
 # Test 7: Test bounds
 # NOTE: get_bounds() was replaced by the .bounds / .global_bounds properties.
-# Each returns (offset: Vector, size: Vector); an arc's extent is the circle that
-# contains it, so size == 2 * (radius + thickness/2) on both axes.
+# Each returns (offset: Vector, size: Vector). #692: an arc's bounds are the box of what
+# is drawn -- its annulus sector, not the whole circle it lies on.
+import math
+
+
+def sector_box(cx, cy, r, t, a0, a1):
+    inner, outer = max(0.0, r - t / 2), r + t / 2
+    pts = [(cx + rr * math.cos(math.radians(a)), cy + rr * math.sin(math.radians(a)))
+           for a in (a0, a1) for rr in (inner, outer)]
+    k = math.ceil(a0 / 90) * 90
+    while k <= a1:
+        pts.append((cx + outer * math.cos(math.radians(k)), cy + outer * math.sin(math.radians(k))))
+        k += 90
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+
 print("\nTest 7: Testing bounds...")
 offset, size = a1.bounds
-expected_extent = 2 * (a1.radius + a1.thickness / 2)
-assert size.x == expected_extent, f"Expected bounds width {expected_extent}, got {size.x}"
-assert size.y == expected_extent, f"Expected bounds height {expected_extent}, got {size.y}"
+ex, ey, ew, eh = sector_box(a1.center.x, a1.center.y, a1.radius, a1.thickness, a1.start_angle, a1.end_angle)
+assert abs(offset.x - ex) < 0.01 and abs(offset.y - ey) < 0.01, f"Expected bounds at ({ex}, {ey}), got {offset}"
+assert abs(size.x - ew) < 0.01 and abs(size.y - eh) < 0.01, f"Expected bounds size ({ew}, {eh}), got {size}"
 print(f"  a1.bounds = ({offset}, {size})")
 
 g_offset, g_size = a1.global_bounds
@@ -131,11 +146,10 @@ a1.move(10, 10)
 new_center = (a1.center.x, a1.center.y)
 assert new_center == (old_center[0] + 10, old_center[1] + 10), \
     f"Expected move to offset center by (10, 10): {old_center} -> {new_center}"
-# global_bounds tracks the moved arc: unparented it IS bounds, the box around the
-# center (#668; it used to start at the center)
-outer = a1.radius + a1.thickness / 2
-assert a1.global_bounds[0].x == new_center[0] - outer, \
-    f"global_bounds should start at center x - {outer} = {new_center[0] - outer}, got {a1.global_bounds[0].x}"
+# global_bounds tracks the moved arc: unparented it IS bounds, moved with the center
+# (#668; it used to start at the center)
+assert abs(a1.global_bounds[0].x - (offset.x + 10)) < 0.01, \
+    f"global_bounds should move with the arc to x {offset.x + 10}, got {a1.global_bounds[0].x}"
 assert tuple(a1.global_bounds[0]) == tuple(a1.bounds[0]), \
     f"unparented global_bounds {a1.global_bounds} != bounds {a1.bounds}"
 print(f"  a1 moved from {old_center} to {new_center}")

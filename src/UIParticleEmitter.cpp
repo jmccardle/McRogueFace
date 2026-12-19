@@ -191,7 +191,7 @@ void UIParticleEmitter::render(sf::Vector2f offset, sf::RenderTarget& target) {
     target.draw(verts.data(), verts.size(), sf::Triangles, states);
 }
 
-sf::FloatRect UIParticleEmitter::get_bounds() const {
+sf::FloatRect UIParticleEmitter::layoutBounds() const {
     if (px.empty()) return sf::FloatRect(position.x, position.y, 0, 0);
     const float half = std::max(size_start, size_end) * 0.5f;
     float x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
@@ -200,6 +200,13 @@ sf::FloatRect UIParticleEmitter::get_bounds() const {
         y0 = std::min(y0, py[i]); y1 = std::max(y1, py[i]);
     }
     return sf::FloatRect(x0 - half, y0 - half, (x1 - x0) + 2 * half, (y1 - y0) + 2 * half);
+}
+
+sf::FloatRect UIParticleEmitter::localBounds() const {
+    sf::FloatRect b = layoutBounds();
+    b.left -= position.x;
+    b.top -= position.y;
+    return b;
 }
 
 // Animatable scalars beyond the shared ones (x, y, pos, opacity, z_index).

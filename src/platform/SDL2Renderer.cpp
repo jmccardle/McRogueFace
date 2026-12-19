@@ -934,22 +934,26 @@ bool translateSDLEvent(const void* sdlEventPtr, void* sfEventPtr) {
         case SDL_MOUSEWHEEL: {
             // #548: a scroll with both components is two events, vertical first. SDL's
             // wheel.x is positive to the right; the engine (SFML) convention is positive =
-            // left, so it is negated. An all-zero wheel event carries nothing.
-            if (sdlEvent.wheel.x == 0 && sdlEvent.wheel.y == 0) return false;
+            // left, so it is negated. #730 (review S10): the precise (float) deltas, so a
+            // touchpad's fractions of a notch reach on_scroll as they do on desktop SFML.
+            // An all-zero wheel event carries nothing.
+            const float wy = sdlEvent.wheel.preciseY;
+            const float wx = sdlEvent.wheel.preciseX;
+            if (wx == 0.f && wy == 0.f) return false;
             int mx, my;
             SDL_GetMouseState(&mx, &my);
             sfEvent.type = Event::MouseWheelScrolled;
             sfEvent.mouseWheelScroll.x = mx;
             sfEvent.mouseWheelScroll.y = my;
-            if (sdlEvent.wheel.y != 0) {
+            if (wy != 0.f) {
                 sfEvent.mouseWheelScroll.wheel = Mouse::VerticalWheel;
-                sfEvent.mouseWheelScroll.delta = sdlEvent.wheel.y;
-                if (sdlEvent.wheel.x != 0) {
-                    g_pendingWheel = {true, -static_cast<float>(sdlEvent.wheel.x), mx, my};
+                sfEvent.mouseWheelScroll.delta = wy;
+                if (wx != 0.f) {
+                    g_pendingWheel = {true, -wx, mx, my};
                 }
             } else {
                 sfEvent.mouseWheelScroll.wheel = Mouse::HorizontalWheel;
-                sfEvent.mouseWheelScroll.delta = -static_cast<float>(sdlEvent.wheel.x);
+                sfEvent.mouseWheelScroll.delta = -wx;
             }
             return true;
         }

@@ -12,198 +12,13 @@
 #include "PyVector.h"           // For direct PyVectorType reference
 #include "PyMouseButton.h"      // For MouseButton enum
 #include "PyInputState.h"       // For InputState enum
+#include "InputRouter.h"        // #730
 #include <algorithm>
-#include <functional>
-
-// ============================================================================
-// #184: Helper functions for calling Python subclass methods
-// ============================================================================
-
-// Try to call a Python method on a UIDrawable subclass
-// Returns true if a method was found and called, false otherwise
-// Signature matches property callbacks: (Vector, MouseButton, InputState)
-static bool tryCallPythonMethod(UIDrawable* drawable, const char* method_name,
-                                 sf::Vector2f mousepos, const char* button, const char* action) {
-    if (!drawable->is_python_subclass) return false;
-
-    PyObject* pyObj = mcrf::live_wrapper(drawable->serial_number);
-    if (!pyObj) return false;
-
-    // Check and refresh cache if needed
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
-    if (!drawable->isCallbackCacheValid(type)) {
-        drawable->refreshCallbackCache(pyObj);
-    }
-
-    // Check if this method exists in the cache
-    bool has_method = false;
-    if (strcmp(method_name, "on_click") == 0) {
-        has_method = drawable->callback_cache.has_on_click;
-    } else if (strcmp(method_name, "on_enter") == 0) {
-        has_method = drawable->callback_cache.has_on_enter;
-    } else if (strcmp(method_name, "on_exit") == 0) {
-        has_method = drawable->callback_cache.has_on_exit;
-    } else if (strcmp(method_name, "on_move") == 0) {
-        has_method = drawable->callback_cache.has_on_move;
-    }
-
-    if (!has_method) {
-        Py_DECREF(pyObj);
-        return false;
-    }
-
-    // Get the method
-    PyObject* method = PyObject_GetAttrString(pyObj, method_name);
-    bool called = false;
-
-    if (method && PyCallable_Check(method) && method != Py_None) {
-        // Create Vector object for position (matches property callback signature)
-        PyObject* pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", mousepos.x, mousepos.y);
-        if (!pos) {
-            PyErr_Print();
-            PyErr_Clear();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // (#231, #232, #428) The shared conversions. Hover events take the overload
-        // below, so only real button names arrive here; anything else is reported.
-        PyObject* button_enum = PyMouseButton::from_action_name(button);
-        PyObject* action_enum = button_enum ? PyInputState::from_action_type(action) : nullptr;
-        if (!action_enum) {
-            Py_DECREF(pos);
-            Py_XDECREF(button_enum);
-            std::cerr << "on_click not called:" << std::endl;
-            PyErr_Print();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // Call with (Vector, MouseButton, InputState) signature
-        PyObject* args = Py_BuildValue("(OOO)", pos, button_enum, action_enum);
-        Py_DECREF(pos);
-        Py_DECREF(button_enum);
-        Py_DECREF(action_enum);
-
-        PyObject* result = PyObject_Call(method, args, NULL);
-        Py_DECREF(args);
-
-        if (result) {
-            Py_DECREF(result);
-            called = true;
-        } else {
-            mcrf::print_callback_exception();
-        }
-    }
-
-    PyErr_Clear();
-    Py_XDECREF(method);
-    Py_DECREF(pyObj);
-
-    return called;
-}
-
-// #230: Overload for hover events that take only position (no button/action)
-static bool tryCallPythonMethod(UIDrawable* drawable, const char* method_name,
-                                 sf::Vector2f mousepos) {
-    if (!drawable->is_python_subclass) return false;
-
-    PyObject* pyObj = mcrf::live_wrapper(drawable->serial_number);
-    if (!pyObj) return false;
-
-    // Check and refresh cache if needed
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
-    if (!drawable->isCallbackCacheValid(type)) {
-        drawable->refreshCallbackCache(pyObj);
-    }
-
-    // Check if this method exists in the cache
-    bool has_method = false;
-    if (strcmp(method_name, "on_enter") == 0) {
-        has_method = drawable->callback_cache.has_on_enter;
-    } else if (strcmp(method_name, "on_exit") == 0) {
-        has_method = drawable->callback_cache.has_on_exit;
-    } else if (strcmp(method_name, "on_move") == 0) {
-        has_method = drawable->callback_cache.has_on_move;
-    }
-
-    if (!has_method) {
-        Py_DECREF(pyObj);
-        return false;
-    }
-
-    // Get the method
-    PyObject* method = PyObject_GetAttrString(pyObj, method_name);
-    bool called = false;
-
-    if (method && PyCallable_Check(method) && method != Py_None) {
-        // Create Vector object for position
-        PyObject* pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", mousepos.x, mousepos.y);
-        if (!pos) {
-            PyErr_Print();   // building the argument failed: engine error, not user code
-            PyErr_Clear();
-            Py_XDECREF(method);
-            Py_DECREF(pyObj);
-            return false;
-        }
-
-        // #230: Call with just (Vector) signature for hover events
-        PyObject* args = Py_BuildValue("(O)", pos);
-        Py_DECREF(pos);
-
-        PyObject* result = PyObject_Call(method, args, NULL);
-        Py_DECREF(args);
-
-        if (result) {
-            Py_DECREF(result);
-            called = true;
-        } else {
-            mcrf::print_callback_exception();
-        }
-    }
-
-    PyErr_Clear();
-    Py_XDECREF(method);
-    Py_DECREF(pyObj);
-
-    return called;
-}
-
-// Check if a UIDrawable can potentially handle an event
-// (has either a callable property OR is a Python subclass that might have a method)
-static bool canHandleEvent(UIDrawable* drawable, const char* event_type) {
-    // Check for property-assigned callable first
-    if (strcmp(event_type, "click") == 0) {
-        if (drawable->click_callable && !drawable->click_callable->isNone()) return true;
-    } else if (strcmp(event_type, "enter") == 0) {
-        if (drawable->on_enter_callable && !drawable->on_enter_callable->isNone()) return true;
-    } else if (strcmp(event_type, "exit") == 0) {
-        if (drawable->on_exit_callable && !drawable->on_exit_callable->isNone()) return true;
-    } else if (strcmp(event_type, "move") == 0) {
-        if (drawable->on_move_callable && !drawable->on_move_callable->isNone()) return true;
-    }
-
-    // If it's a Python subclass, it might have a method
-    return drawable->is_python_subclass;
-}
-
-// ============================================================================
 
 PyScene::PyScene(GameEngine* g) : Scene(g)
 {
-    // mouse events
-    registerAction(ActionCode::MOUSEBUTTON + sf::Mouse::Left, "left");
-    registerAction(ActionCode::MOUSEBUTTON + sf::Mouse::Right, "right");
-    registerAction(ActionCode::MOUSEBUTTON + sf::Mouse::Middle, "middle");
-    registerAction(ActionCode::MOUSEBUTTON + sf::Mouse::XButton1, "x1");  // #428: MouseButton.X1
-    registerAction(ActionCode::MOUSEBUTTON + sf::Mouse::XButton2, "x2");  // existed but never fired
-    registerAction(ActionCode::MOUSEWHEEL + ActionCode::WHEEL_DEL, "wheel_up");
-    registerAction(ActionCode::MOUSEWHEEL + ActionCode::WHEEL_NEG + ActionCode::WHEEL_DEL, "wheel_down");
-    // #548: horizontal wheel (sf::Mouse::HorizontalWheel = 1 -> WHEEL_NUM bit). Delta > 0 is left.
-    registerAction(ActionCode::MOUSEWHEEL + ActionCode::WHEEL_NUM + ActionCode::WHEEL_DEL, "wheel_left");
-    registerAction(ActionCode::MOUSEWHEEL + ActionCode::WHEEL_NUM + ActionCode::WHEEL_NEG + ActionCode::WHEEL_DEL, "wheel_right");
+    // #730: mouse buttons and the wheel no longer go through actions: GameEngine::processEvent
+    // hands their InputEvent to routeButton() / routeScroll().
 
     // console (` / ~ key) - don't hard code.
     //registerAction(ActionCode::KEY + sf::Keyboard::Grave, "debug_menu");
@@ -213,304 +28,351 @@ void PyScene::update()
 {
 }
 
-// A click resolved to `target` (click_at): its on_click (property, else subclass method), then
-// its cells (#355). True when the target took it, which ends the search for a target.
-static bool deliver_click(UIDrawable* target, sf::Vector2f mousepos,
-                          const std::string& button, const std::string& type)
+mcrf::InputRoot PyScene::inputRoot()
 {
-    // #184: Try property-assigned callable first (fast path)
-    if (target->click_callable && !target->click_callable->isNone()) {
-        target->click_callable->call(mousepos, button, type);
-        target->dispatchCellClick(button, type);     // #355 (no-op unless grid view)
-        return true;
-    }
-    // #184: Try Python subclass method
-    if (tryCallPythonMethod(target, "on_click", mousepos, button.c_str(), type.c_str())) {
-        target->dispatchCellClick(button, type);     // #355
-        return true;
-    }
-    // #355: cell click fires even without a whole-grid on_click handler
-    if (target->dispatchCellClick(button, type)) return true;
-    // Element claimed the click but had no handler - still stop propagation
-    // (This maintains consistent behavior for subclasses that don't define on_click)
-    return target->is_python_subclass;
+    UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);   // the order render() draws in
+    return mcrf::InputRoot{ui_elements, position};
 }
 
-// #590: the owning pointer of a drawable click_at() resolved (a raw pointer into the tree under
-// `top`): `top` itself, or its parent's child. Null for a target no collection owns (an entity's
-// sprite, which cannot take clicks from Python today): such a target captures nothing.
-static std::shared_ptr<UIDrawable> owning_handle(UIDrawable* target, const std::shared_ptr<UIDrawable>& top)
+void PyScene::routeButton(const mcrf::InputEvent& ev)
 {
-    if (target == top.get()) return top;
-    auto parent = target->getParent();
-    if (!parent) return nullptr;
-    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> children;
-    if (parent->derived_type() == PyObjectsEnum::UIFRAME)
-        children = static_cast<UIFrame*>(parent.get())->children;
-    else if (parent->derived_type() == PyObjectsEnum::UIGRIDVIEW)
-        children = static_cast<UIGridView*>(parent.get())->children;
-    if (!children) return nullptr;
-    for (const auto& child : *children)
-        if (child.get() == target) return child;
-    return nullptr;
-}
-
-// #590: the mouse buttons a capture holds (sf::Mouse::Button order); the wheel is never captured.
-static int capture_button(const std::string& name)
-{
-    if (name == "left") return sf::Mouse::Left;
-    if (name == "right") return sf::Mouse::Right;
-    if (name == "middle") return sf::Mouse::Middle;
-    if (name == "x1") return sf::Mouse::XButton1;
-    if (name == "x2") return sf::Mouse::XButton2;
-    return -1;
-}
-
-void PyScene::do_mouse_input(std::string button, std::string type)
-{
-    // #601: the position of the event being dispatched, in game coordinates (set by
-    // GameEngine::processEvent). Asking the hardware cursor here put every injected click
-    // wherever the real cursor happened to be.
-    const sf::Vector2f mousepos = game->pointerPosition();
-
-    // Only sort if z_index values have changed
-    if (ui_elements_need_sort) {
-        // Sort in ascending order (same as render)
-        std::stable_sort(ui_elements->begin(), ui_elements->end(),
-            [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
-        ui_elements_need_sort = false;
-    }
+    auto& capture = game->windowInput(ev.window).capture;
+    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool press = button && ev.state == mcrf::KeyState::Pressed;
+    const unsigned bit = button ? 1u << ev.button : 0u;
 
     // #590: while a drawable holds the mouse capture, every button event is its own, wherever
-    // the pointer is. Its last captured button's release ends the capture.
-    const int b = capture_button(button);
-    auto& capture = game->mouse_capture;
-    if (b >= 0 && capture.buttons) {
+    // the pointer is. Its last captured button's release ends it.
+    if (button && capture.buttons) {
         auto holder = capture.holder.lock();
-        if (holder || type != "start") {
-            if (type == "start") capture.buttons |= 1u << b;
-            else capture.buttons &= ~(1u << b);
-            if (!capture.buttons) capture.holder.reset();
+        if (holder || !press) {
+            if (press) capture.buttons |= bit;
+            else capture.buttons &= ~bit;
+            if (!capture.buttons) capture = mcrf::WindowInput::Capture{};
             // A holder that no longer exists: the releases of its buttons go to nobody.
-            if (holder) deliver_captured(holder.get(), button, type);
+            if (holder) deliverCaptured(*holder, ev);
+            // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
+            // part of the holder's gesture: it does not move the focus.
+            if (press && !McRFPy_API::exitPending()) validFocus();
             return;
         }
-        capture = GameEngine::MouseCapture{};   // a press, and the holder is gone: a fresh click
+        capture = mcrf::WindowInput::Capture{};   // a press, and the holder is gone: a fresh click
     }
-    
-    // Check elements in reverse z-order (highest z_index first, top to bottom)
-    // Use reverse iterators to go from end to beginning
-    for (auto it = ui_elements->rbegin(); it != ui_elements->rend(); ++it) {
-        const auto& element = *it;
-        if (!element->visible) continue;
 
-        if (auto target = element->click_at(sf::Vector2f(mousepos))) {
-            // #590: a press the target takes captures the mouse for it. Set before its handler
-            // runs, so whatever that handler does (an injected release included) finds it.
-            // A target taking it through its cells alone is known only afterwards.
-            const bool takes = (target->click_callable && !target->click_callable->isNone()) ||
-                               target->is_python_subclass;
-            auto capture_for = [&] {
-                if (b < 0 || type != "start") return;
-                if (auto handle = owning_handle(target, element)) {
-                    capture.holder = handle;
-                    capture.buttons = 1u << b;
-                }
-            };
-            if (takes) capture_for();
-            if (deliver_click(target, mousepos, button, type)) {
-                if (!takes) capture_for();
-                return; // Stop after first handler
-            }
-        }
+    // #730 (plan row 23): an invisible scene is not drawn, so it takes no pointer input.
+    if (!visible) {
+        if (press) validFocus();   // plan 5 (S6): every press checks the focus
+        return;
     }
+    const mcrf::InputRoot root = inputRoot();
+    const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Click);
+
+    // #730 (plan 5, decision Q5): a press focuses the deepest drawable on its Click path that
+    // handles a click AND keys or text, else nothing, before the press is dispatched. A
+    // drawable with no click handler is never focused by clicking, even as an ancestor.
+    if (press) {
+        std::shared_ptr<UIDrawable> focusable;
+        for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
+            if (takesFocusByClick(*it->node)) focusable = it->node;
+        setFocus(focusable);
+        if (McRFPy_API::exitPending()) return;               // #557 (plan 7)
+        if (game->currentScene() != this) return;            // a focus callback left this scene
+    }
+    if (path.empty()) return;
+
+    // The target, then each ancestor, until one consumes it (plan 3.3). A press is captured by
+    // the node that consumes it (4.5): the capture is set on each node before its handler runs,
+    // so whatever the handler does (an injected release included) finds it, and it stays only if
+    // the handler consumed the press. The outer dispatch touches it only while it is its own
+    // (tagged with this press's serial): a nested event may have ended or replaced it (S2).
+    bool own_capture = press;
+    const mcrf::InputResult result = mcrf::bubble(root, path, ev, true,
+        [&](const mcrf::HitNode& hop) {
+            if (own_capture) capture = mcrf::WindowInput::Capture{hop.node, bit, ev.serial};
+        },
+        [&](const mcrf::HitNode& hop, mcrf::InputResult r) {
+            if (!own_capture) return;
+            if (capture.serial != ev.serial || capture.holder.lock() != hop.node) own_capture = false;
+            else if (r != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
+        });
+    // Nobody consumed it (or a handler raised): no capture (4.5, 7).
+    if (own_capture && result != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
 }
 
-void PyScene::deliver_captured(UIDrawable* holder, const std::string& button, const std::string& type)
+void PyScene::routeScroll(const mcrf::InputEvent& ev)
 {
-    const sf::Vector2f mousepos = game->pointerPosition();
-    if (ui_elements_need_sort) {   // hit-test in the order do_mouse_input does
-        std::stable_sort(ui_elements->begin(), ui_elements->end(),
-            [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
-        ui_elements_need_sort = false;
+    // Wherever the pointer is, whatever holds the capture (plan 4.5: the wheel is never captured).
+    if (!visible) return;   // plan row 23: an invisible scene takes no pointer input
+    const mcrf::InputRoot root = inputRoot();
+    const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Scroll);
+    // The target, then each ancestor, until one consumes it (plan 3.3).
+    mcrf::bubble(root, path, ev, true);
+}
+
+void PyScene::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev)
+{
+    // The holder is the target. `over`: a click here would reach the holder itself (it is the
+    // target of the click hit path), which is when a grid reports the cell under the pointer.
+    const mcrf::InputRoot root = inputRoot();
+    sf::Vector2f local = ev.pos;
+    bool over = false;
+    if (visible && mcrf::globalToLocal(root, holder, ev.pos, local)) {
+        const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Click);
+        over = !path.empty() && path.back().node.get() == &holder;
     }
-    // Over the holder: the click a press here would make, cells included.
-    for (auto it = ui_elements->rbegin(); it != ui_elements->rend(); ++it) {
-        const auto& element = *it;
-        if (!element->visible) continue;
-        if (auto target = element->click_at(mousepos)) {
-            if (target == holder) {
-                deliver_click(target, mousepos, button, type);
-                return;
-            }
-            if ((target->click_callable && !target->click_callable->isNone()) || target->is_python_subclass)
-                break;   // something else is on top here
-        }
+    mcrf::deliver(holder, ev, local, &holder, over);
+}
+
+// ============================================================================
+// #730 (plan 5): keyboard focus
+// ============================================================================
+
+bool PyScene::inScene(const UIDrawable& d)
+{
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = d.getParent(); p; p = p->getParent()) top = p;
+    const UIDrawable& t = top ? *top : d;
+    if (t.parent_scene.lock().get() != this) return false;
+    for (const auto& e : *ui_elements)
+        if (e.get() == &t) return true;
+    return false;
+}
+
+bool PyScene::focusable(const UIDrawable& d)
+{
+    if (!d.visible) return false;
+    for (auto p = d.getParent(); p; p = p->getParent())
+        if (!p->visible) return false;
+    return inScene(d);
+}
+
+bool PyScene::takesFocusByClick(const UIDrawable& d)
+{
+    using mcrf::InputKind; using mcrf::inputBit;
+    const unsigned interest = d.inputInterest();
+    return (interest & inputBit(InputKind::MouseButton)) &&
+           (interest & (inputBit(InputKind::Key) | inputBit(InputKind::Text)));
+}
+
+namespace {
+void sendFocus(GameEngine* game, UIDrawable& d, mcrf::InputKind kind)
+{
+    auto& in = game->windowInput(0);
+    mcrf::InputEvent ev;
+    ev.kind = kind;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;
+    ev.mods = in.mods;
+    ev.pos = ev.local = in.pointer;
+    ev.buttons_down = in.buttons_down;
+    mcrf::deliver(d, ev, ev.pos, &d, true);
+}
+}  // namespace
+
+void PyScene::setFocus(std::shared_ptr<UIDrawable> d)
+{
+    auto old = focus.lock();
+    if (old == d) {
+        if (!d) { focus.reset(); focus_notified = false; }   // an expired focus: owed nothing
+        return;
     }
-    // Elsewhere: on_click only (a cell callback reports cells, and there is none here).
-    if (holder->click_callable && !holder->click_callable->isNone()) {
-        holder->click_callable->call(mousepos, button, type);
-    } else {
-        tryCallPythonMethod(holder, "on_click", mousepos, button.c_str(), type.c_str());
-    }
+    const bool owed = old && focus_notified;
+    focus = d;
+    focus_notified = false;
+    const uint64_t serial = ++focus_serial;
+    if (owed) sendFocus(game, *old, mcrf::InputKind::FocusOut);
+    if (McRFPy_API::exitPending() || focus_serial != serial || !d) return;   // #557; overtaken
+    if (game->currentScene() != this) return;   // remembered; resumeFocus() delivers it
+    focus_notified = true;
+    sendFocus(game, *d, mcrf::InputKind::FocusIn);
+}
+
+void PyScene::suspendFocus()
+{
+    auto f = focus.lock();
+    if (!f || !focus_notified) return;
+    focus_notified = false;
+    ++focus_serial;
+    sendFocus(game, *f, mcrf::InputKind::FocusOut);
+}
+
+void PyScene::resumeFocus()
+{
+    if (game->currentScene() != this || focus_notified) return;
+    auto f = focus.lock();
+    if (!f || !focusable(*f)) return;   // removed or hidden while away: cleared lazily
+    focus_notified = true;
+    ++focus_serial;
+    sendFocus(game, *f, mcrf::InputKind::FocusIn);
+}
+
+std::shared_ptr<UIDrawable> PyScene::validFocus()
+{
+    auto f = focus.lock();
+    if (f && focusable(*f)) return f;
+    setFocus(nullptr);
+    f = focus.lock();   // an on_unfocus may have focused something else
+    return f && focusable(*f) ? f : nullptr;
+}
+
+void PyScene::routeFocusChain(const mcrf::InputEvent& ev)
+{
+    auto f = validFocus();
+    if (!f || McRFPy_API::exitPending() || game->currentScene() != this) return;
+    mcrf::HitPath path;   // root first: the scene's drawable down to the focused one
+    for (auto n = f; n; n = n->getParent()) path.push_back({n, ev.pos});
+    std::reverse(path.begin(), path.end());
+    mcrf::bubble(inputRoot(), path, ev, true);
 }
 
 void PyScene::doAction(std::string name, std::string type)
 {
-    if (name.compare("left") == 0 || name.compare("right") == 0 || name.compare("middle") == 0 ||
-        name.compare("x1") == 0 || name.compare("x2") == 0 ||
-        name.compare("wheel_up") == 0 || name.compare("wheel_down") == 0 ||
-        name.compare("wheel_left") == 0 || name.compare("wheel_right") == 0) {
-        do_mouse_input(name, type);
-    }
-    else if ACTIONONCE("debug_menu") {
+    if ACTIONONCE("debug_menu") {
         McRFPy_API::REPL();
     }
 }
 
-// #140 - Mouse enter/exit tracking
-void PyScene::do_mouse_hover(sf::Vector2f mousepos)
+// #730 (plan 4.4): hover from the one hit-test.
+void PyScene::routeHover(const mcrf::InputEvent& ev)
 {
-    // Game coordinates: GameEngine::processEvent mapped a real event's window pixels (#601).
-    last_mouse_pos = mousepos;
-    // #590: the capture's holder gets every motion, wherever the pointer is. Held for the walk,
-    // which then skips the holder's own on_move (it gets it once, here, after the walk).
-    auto holder = game->mouseCaptureHolder();
-    dispatch_hover(mousepos, true, holder.get());
-    if (!holder || McRFPy_API::exitPending()) return;
-    if (holder->on_move_callable && !holder->on_move_callable->isNone()) {
-        holder->on_move_callable->call(mousepos);
-    } else if (holder->is_python_subclass) {
-        tryCallPythonMethod(holder.get(), "on_move", mousepos);
+    game->windowInput(ev.window).hover_pos = ev.pos;   // #363: what a window leave reports
+    hoverTo(ev, true);
+}
+
+void PyScene::clearHover(mcrf::WindowId window, sf::Vector2f pos)
+{
+    auto& in = game->windowInput(window);
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseExit;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
+    ev.mods = in.mods;
+    ev.pos = ev.local = pos;
+    ev.buttons_down = in.buttons_down;
+    hoverTo(ev, false);
+}
+
+namespace {
+unsigned depthOf(const UIDrawable& d)
+{
+    unsigned n = 0;
+    for (auto p = d.getParent(); p; p = p->getParent()) ++n;
+    return n;
+}
+}  // namespace
+
+void PyScene::hoverTo(const mcrf::InputEvent& ev, bool over)
+{
+    using mcrf::InputKind;
+    auto& in = game->windowInput(ev.window);
+    const mcrf::InputRoot root = inputRoot();
+
+    // The new hovered set: the hover path (root first), then the passive set. An invisible
+    // scene is not drawn, so it hovers nothing (row 23).
+    mcrf::HitPath path, passive;
+    if (over && visible) path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Hover, &passive);
+    UIDrawable* target = path.empty() ? nullptr : path.back().node.get();
+    struct Now { std::shared_ptr<UIDrawable> node; unsigned depth; };
+    std::vector<Now> now;
+    now.reserve(path.size() + passive.size());
+    for (const auto& hop : path) now.push_back({hop.node, depthOf(*hop.node)});
+    for (const auto& hop : passive) now.push_back({hop.node, depthOf(*hop.node)});
+    auto in_now = [&](const UIDrawable* d) {
+        for (const auto& n : now) if (n.node.get() == d) return true;
+        return false;
+    };
+
+    // State first, callbacks second (review S2): the new state and every `hovered` bit are
+    // committed before any callback runs, so a nested event (an injected motion, a scene switch)
+    // diffs against it. `left` holds the drawables owed an exit; the dispatch keeps them alive.
+    std::vector<Now> left;
+    std::vector<mcrf::WindowInput::Hovered> next;
+    next.reserve(now.size());
+    for (const auto& h : in.hover) {
+        auto n = h.node.lock();
+        if (!n) continue;
+        if (in_now(n.get())) continue;
+        n->hovered = false;
+        if (h.notified) left.push_back({n, h.depth});
     }
-}
+    std::vector<Now> entered;
+    for (const auto& n : now) {
+        bool notified = false;
+        for (const auto& h : in.hover)
+            if (h.node.lock() == n.node) { notified = h.notified; break; }
+        if (!notified) entered.push_back(n);   // owed its enter (a nested event may have kept one owed)
+        n.node->hovered = true;
+        next.push_back({n.node, n.depth, notified});
+    }
+    in.hover = std::move(next);
+    in.hover_serial = ev.serial;
+    std::stable_sort(left.begin(), left.end(), [](const Now& a, const Now& b) { return a.depth > b.depth; });
+    std::stable_sort(entered.begin(), entered.end(), [](const Now& a, const Now& b) { return a.depth < b.depth; });
 
-// #363 - The cursor left the window. sf::Event::MouseLeft carries no coordinates,
-// and no further MouseMoved will arrive, so without this every drawable the mouse
-// was over stays hovered forever: on_exit / on_cell_exit never fire and
-// grid.hovered_cell keeps reporting a cell the cursor is nowhere near.
-//
-// This is the ordinary hover walk with hit_allowed=false at the root, which is
-// exactly "the mouse is over nothing": every hovered drawable takes its normal exit
-// path and none can enter. Exit callbacks get the last known cursor position -- the
-// same convention the DOM's mouseleave uses; there is no more recent position to
-// report, and inventing one would be a lie.
-void PyScene::do_mouse_leave()
-{
-    dispatch_hover(last_mouse_pos, false);
-}
-
-void PyScene::dispatch_hover(sf::Vector2f mousepos, bool in_window, const UIDrawable* captured)
-{
-    // Helper function to process hover for a single drawable and its children.
-    //
-    // `point` is in the drawable's PARENT-local coordinate space -- the same
-    // convention click_at() uses. At the top level that is the global/scene space
-    // (identical to the old contains_point() behavior, since global position is
-    // just the sum of ancestor positions). Descending into a Frame subtracts the
-    // frame's position; descending into a Grid applies the view's camera
-    // (localToGridWorld), which is what makes grid children hoverable at all (#355).
-    //
-    // `hit_allowed` is false while walking the children of a grid the mouse is NOT
-    // over: the camera transform is affine, so an outside point still maps to some
-    // grid-world coordinate, which could land on an off-screen child. Those subtrees
-    // must only ever fire exits, never enters.
-    //
-    // #729: hover callbacks run DURING the walk and may change the very children vector
-    // being walked (a tooltip appended in on_enter, removed in on_exit). Walking the live
-    // vector was undefined behaviour: a removed child whose last reference went away was
-    // freed under the walk (SIGILL, __cxa_pure_virtual), and an append could reallocate the
-    // vector under the iterator. So every level walks a snapshot of its shared_ptrs, which
-    // keeps each child alive until the walk is done, and skips a child that a callback
-    // earlier in the walk took out of that collection (it is no longer under this parent, so
-    // it gets no events from it). The check is O(1) while nothing changed.
-    using Children = std::vector<std::shared_ptr<UIDrawable>>;
-    std::function<void(UIDrawable*, sf::Vector2f, bool)> processHover;
-    auto walkChildren = [&](const std::shared_ptr<Children>& live, sf::Vector2f point, bool hit_allowed) {
-        if (!live) return;
-        const Children snapshot = *live;
-        for (size_t i = 0; i < snapshot.size(); ++i) {
-            if (McRFPy_API::exitPending()) return;  // #557
-            const auto& child = snapshot[i];
-            const bool attached = (i < live->size() && (*live)[i] == child) ||
-                                  std::find(live->begin(), live->end(), child) != live->end();
-            if (attached) processHover(child.get(), point, hit_allowed);
-        }
+    auto handles = [](UIDrawable& d, InputKind k) {
+        return ((d.inputInterest() | d.inputTracks()) & mcrf::inputBit(k)) != 0;
     };
-    processHover = [&](UIDrawable* drawable, sf::Vector2f point, bool hit_allowed) {
-        if (!drawable || !drawable->visible) return;
-        if (McRFPy_API::exitPending()) return;  // #557: a hover callback asked to exit
-
-        // #689: hover tests get_bounds() itself -- the rect `bounds` reports, in the
-        // parent-local space `point` is in (global_bounds is the same rect moved by the
-        // parent chain, #668). Never re-anchor it at `position`: a Circle's or Arc's pos
-        // is its centre, a Line's its midpoint, and a Caption's ink starts past its pos.
-        bool is_inside = hit_allowed && drawable->get_bounds().contains(point);
-        bool was_hovered = drawable->hovered;
-
-        if (is_inside && !was_hovered) {
-            // Mouse entered
-            drawable->hovered = true;
-            // #184: Try property-assigned callable first, then Python subclass method
-            // #230: Hover callbacks now take only (pos)
-            if (drawable->on_enter_callable && !drawable->on_enter_callable->isNone()) {
-                drawable->on_enter_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_enter", mousepos);
-            }
-        } else if (!is_inside && was_hovered) {
-            // Mouse exited
-            drawable->hovered = false;
-            // #184: Try property-assigned callable first, then Python subclass method
-            // #230: Hover callbacks now take only (pos)
-            if (drawable->on_exit_callable && !drawable->on_exit_callable->isNone()) {
-                drawable->on_exit_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_exit", mousepos);
-            }
-        }
-
-        // #141 - Fire on_move if mouse is inside and has a move/on_move callback
-        // #184: Try property-assigned callable first, then Python subclass method
-        // #230: Hover callbacks now take only (pos)
-        // Check is_python_subclass before function call to avoid overhead on hot path
-        if (is_inside && drawable != captured) {   // #590: the capture's holder gets it after the walk
-            if (drawable->on_move_callable && !drawable->on_move_callable->isNone()) {
-                drawable->on_move_callable->call(mousepos);
-            } else if (drawable->is_python_subclass) {
-                tryCallPythonMethod(drawable, "on_move", mousepos);
-            }
-        }
-
-        // #355 - cell enter/exit (no-op for non-grid drawables)
-        drawable->updateHover(point, hit_allowed);
-
-        // Process children for Frame elements (children are positioned relative
-        // to the frame's own position).
-        if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
-            auto frame = static_cast<UIFrame*>(drawable);
-            walkChildren(frame->children, point - frame->position, hit_allowed);
-        }
-        // #355 - Grid overlay children live in GRID-WORLD PIXEL coordinates, so the
-        // mouse point must go through the view's camera exactly as UIGridView::click_at
-        // does. Children are always visited (even when the mouse is outside the view)
-        // so a child that was hovered still receives its on_exit.
-        else if (drawable->derived_type() == PyObjectsEnum::UIGRIDVIEW) {
-            auto view = static_cast<UIGridView*>(drawable);
-            if (view->children) {
-                sf::Vector2f local = point - view->box.getPosition();
-                sf::Vector2f grid_world = view->localToGridWorld(local);
-                bool inside_view = hit_allowed &&
-                    sf::FloatRect(sf::Vector2f(0.f, 0.f), view->box.getSize()).contains(local);
-                walkChildren(view->children, grid_world, inside_view);
-            }
-        }
+    auto send = [&](UIDrawable& d, InputKind k, sf::Vector2f local, bool on_path) {
+        mcrf::InputEvent e = ev;
+        e.kind = k;
+        mcrf::deliver(d, e, local, target, on_path);
+    };
+    // The entry of `d` in the CURRENT state (a nested event may have replaced it), or null.
+    auto entry = [&](const UIDrawable* d) -> mcrf::WindowInput::Hovered* {
+        for (auto& h : in.hover) if (h.node.lock().get() == d) return &h;
+        return nullptr;
     };
 
-    // Process all top-level UI elements. in_window is false only on the #363
-    // mouse-left-the-window path, where it propagates down as hit_allowed=false and
-    // turns the whole walk into a pure exit sweep.
-    walkChildren(ui_elements, mousepos, in_window);
+    // 1. Exits, deepest first, to every drawable that left and was entered, attached or not
+    //    (row 20: removed or hidden while hovered). Owed whatever a nested event did since.
+    for (const auto& l : left) {
+        if (McRFPy_API::exitPending()) return;   // #557
+        if (!handles(*l.node, InputKind::MouseExit)) continue;
+        sf::Vector2f local = ev.pos;
+        mcrf::globalToLocal(root, *l.node, ev.pos, local);
+        send(*l.node, InputKind::MouseExit, local, false);
+    }
+
+    // 2. Enters, outermost first, to the drawables that came and are still hovered (a nested
+    //    event may have exited them already: then they are owed nothing) and still attached
+    //    (S3). One detached by an earlier callback gets nothing and is no longer hovered.
+    for (const auto& n : entered) {
+        if (McRFPy_API::exitPending()) return;
+        auto* h = entry(n.node.get());
+        if (!h || h->notified) continue;
+        sf::Vector2f local;
+        if (!mcrf::globalToLocal(root, *n.node, ev.pos, local)) {
+            n.node->hovered = false;
+            in.hover.erase(in.hover.begin() + (h - in.hover.data()));
+            continue;
+        }
+        h->notified = true;
+        if (handles(*n.node, InputKind::MouseEnter)) send(*n.node, InputKind::MouseEnter, local, true);
+    }
+
+    // 3. Moves, outermost first, to every hovered drawable, unless a nested event has replaced
+    //    this state (its own moves are the current ones). The capture's holder gets its move
+    //    once, below, wherever the pointer is (#590).
+    if (!over) return;
+    auto holder = game->mouseCaptureHolder();
+    std::vector<Now> moved = now;
+    std::stable_sort(moved.begin(), moved.end(), [](const Now& a, const Now& b) { return a.depth < b.depth; });
+    for (const auto& n : moved) {
+        if (McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+        if (n.node == holder || !handles(*n.node, InputKind::MouseMove)) continue;
+        auto* h = entry(n.node.get());
+        sf::Vector2f local;
+        if (!h || !h->notified || !mcrf::globalToLocal(root, *n.node, ev.pos, local)) continue;
+        send(*n.node, InputKind::MouseMove, local, true);
+    }
+    if (!holder || McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
+    // `over`: the holder is hovered, so a grid holder reports the cell under the pointer.
+    sf::Vector2f local = ev.pos;
+    const bool attached = mcrf::globalToLocal(root, *holder, ev.pos, local);
+    const auto* h = entry(holder.get());
+    mcrf::InputEvent e = ev;
+    e.kind = InputKind::MouseMove;
+    mcrf::deliver(*holder, e, local, holder.get(), attached && h && h->notified);
 }
 
 void PyScene::render()
@@ -523,13 +385,7 @@ void PyScene::render()
     game->getRenderTarget().clear();
 
     // Only sort if z_index values have changed
-    if (ui_elements_need_sort) {
-        std::stable_sort(ui_elements->begin(), ui_elements->end(),
-            [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
-                return a->z_index < b->z_index;
-            });
-        ui_elements_need_sort = false;
-    }
+    UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);
 
     // Render in sorted order with scene-level transformations
     for (auto e: *ui_elements)

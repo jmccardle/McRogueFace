@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "PyCallable.h"
+#include "InputEvent.h"
 #include "PyTexture.h"
 #include "PyColor.h"
 #include "PyWrap.h"
@@ -50,32 +51,80 @@ public:
     virtual void render(sf::Vector2f, sf::RenderTarget&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
-    // Mouse input handling - callable objects for click, enter, exit, move events
-    std::unique_ptr<PyClickCallable> click_callable;
-    std::unique_ptr<PyHoverCallable> on_enter_callable;   // #140, #230 - position-only
-    std::unique_ptr<PyHoverCallable> on_exit_callable;    // #140, #230 - position-only
-    std::unique_ptr<PyHoverCallable> on_move_callable;    // #141, #230 - position-only
+    // #730: the input callables assigned through the properties (on_click, on_enter, ...), in one
+    // lazily allocated block: most drawables have none. Reported by traverseOwned()/clearOwned()
+    // (#441). A held callable is never None: assigning None drops it.
+    struct InputHooks {
+        std::unique_ptr<PyClickCallable> click;
+        std::unique_ptr<PyHoverCallable> enter;   // #140, #230 - position-only
+        std::unique_ptr<PyHoverCallable> exit;    // #140, #230 - position-only
+        std::unique_ptr<PyHoverCallable> move;    // #141, #230 - position-only
+        std::unique_ptr<PyCallable> scroll;       // #730 - on_scroll(pos, delta)
+        std::unique_ptr<PyCallable> key;          // #730 - on_key(key, action), focus chain
+        std::unique_ptr<PyCallable> text;         // #730 - on_text(text), focus chain
+        std::unique_ptr<PyCallable> focus;        // #730 - on_focus()
+        std::unique_ptr<PyCallable> unfocus;      // #730 - on_unfocus()
+        InputHooks() = default;
+        InputHooks(const InputHooks& other);      // deep copy (UIDrawable's copy semantics)
+    };
+    std::unique_ptr<InputHooks> input_hooks;
+    InputHooks& hooks();                          // allocates the block on first use
+    PyClickCallable* clickCallable() const { return input_hooks ? input_hooks->click.get() : nullptr; }
+    PyHoverCallable* enterCallable() const { return input_hooks ? input_hooks->enter.get() : nullptr; }
+    PyHoverCallable* exitCallable() const { return input_hooks ? input_hooks->exit.get() : nullptr; }
+    PyHoverCallable* moveCallable() const { return input_hooks ? input_hooks->move.get() : nullptr; }
+    PyCallable* scrollCallable() const { return input_hooks ? input_hooks->scroll.get() : nullptr; }
+    PyCallable* keyCallable() const { return input_hooks ? input_hooks->key.get() : nullptr; }
+    PyCallable* textCallable() const { return input_hooks ? input_hooks->text.get() : nullptr; }
+    PyCallable* focusCallable() const { return input_hooks ? input_hooks->focus.get() : nullptr; }
+    PyCallable* unfocusCallable() const { return input_hooks ? input_hooks->unfocus.get() : nullptr; }
 
-    virtual UIDrawable* click_at(sf::Vector2f point) = 0;
+    // #730: the kinds of input this drawable HANDLES now, one mcrf::inputBit per InputKind: a
+    // property callable is set, or its Python subclass defines the method (class MRO or instance
+    // __dict__, pythonHandlers()). Handling a kind is what makes a drawable a target for it
+    // (InputRouter's hit-test: per-kind opacity). Runs no Python code. Overrides OR in their own.
+    virtual unsigned inputInterest() const;
+    // Kinds this drawable observes natively without being a target for them (Grid: hover).
+    virtual unsigned inputTracks() const { return 0; }
+    // #730: receive one event the router delivers (ev.local is in this drawable's local space,
+    // ev.target is the deepest node of the path, ev.over is false for a captured event made
+    // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.
+    // Must not return with a Python error set.
+    virtual mcrf::InputResult onInput(const mcrf::InputEvent& ev);
+    // #730: the children the hit-test descends into, in draw order (sorted by z_index first if
+    // that is pending, as render() would), or null for a drawable that has none.
+    virtual std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() { return nullptr; }
+    // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
+    // and clear it: the order render() draws, and the hit-test tests, them in.
+    static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);
+
+    // #730: the Python handler names, one bit each, as pythonHandlers() reports them.
+    enum Handler : unsigned {
+        H_ON_CLICK = 1u << 0, H_ON_ENTER = 1u << 1, H_ON_EXIT = 1u << 2, H_ON_MOVE = 1u << 3,
+        H_ON_CELL_CLICK = 1u << 4, H_ON_CELL_ENTER = 1u << 5, H_ON_CELL_EXIT = 1u << 6,
+        H_ON_SCROLL = 1u << 7,
+        H_ON_KEY = 1u << 8, H_ON_TEXT = 1u << 9, H_ON_FOCUS = 1u << 10, H_ON_UNFOCUS = 1u << 11,
+    };
+    static constexpr int kHandlerCount = 12;
+    static const char* handlerName(int i);        // the attribute name of bit (1 << i)
+    // The handler methods its Python subclass gives this drawable now: looked up as attribute
+    // lookup would find them (the first class in the MRO that has the name, unless the instance
+    // __dict__ shadows a non-data attribute there), without running any Python code. 0 for a
+    // drawable whose wrapper is not a Python subclass. The class part is cached per drawable,
+    // keyed by the wrapper's type, its version tag and the handler epoch; the instance
+    // __dict__ is read every time.
+    unsigned pythonHandlers() const;
+    // The metaclass hook (McRFPy_API.cpp) calls this when a handler name or __bases__ changes on
+    // any drawable class: every cached class lookup, subclasses' included, is redone.
+    static void handlerClassesChanged() { ++handler_epoch; }
+    static bool isHandlerName(const char* name);
+    // Call the subclass method `name` with `args` (a borrowed tuple). Fetched at call time.
+    // `what` names it in the error report (nullptr: the generic callback report). Pass when no
+    // callable method is found; otherwise the handler's result under the one return rule.
+    mcrf::InputResult callPythonMethod(const char* name, PyObject* args, const char* what = nullptr);
+
     void click_register(PyObject*);
     void click_unregister();
-
-    // #355 - Grid cell input. Defaults are inert: no caller may switch on grid-ness.
-    //
-    // dispatchCellClick: called by PyScene after click_at() resolved this drawable as
-    // the click target. Takes no point: click_at() already resolved the cell in the
-    // coordinate space of the hit (parent-local), which PyScene does not have.
-    // Returns true if a cell callback consumed the click.
-    virtual bool dispatchCellClick(const std::string& button, const std::string& action)
-    { (void)button; (void)action; return false; }
-
-    // updateHover: called by PyScene::do_mouse_hover for every drawable, with the
-    // mouse position in this drawable's PARENT-local coordinate space (the same
-    // convention click_at() uses; at the top level that is global space).
-    // hit_allowed is false when an ancestor already determined the mouse cannot be
-    // over this subtree -- such a call may only clear hover state, never set it.
-    virtual void updateHover(sf::Vector2f point, bool hit_allowed)
-    { (void)point; (void)hit_allowed; }
 
     // asGridData: non-null only for drawables that own or view grid data.
     // (#357 find/findAll and #358 ImGuiSceneExplorer will use this same primitive.)
@@ -90,8 +139,13 @@ public:
     // #141 - Mouse move callback
     void on_move_register(PyObject*);
     void on_move_unregister();
+    // #730 - the wheel: on_scroll(pos: Vector, delta: Vector)
+    void on_scroll_register(PyObject*);
+    void on_scroll_unregister();
+    // #730 - keyboard focus: on_key, on_text, on_focus, on_unfocus (all four dropped at once)
+    void focus_hooks_unregister();
 
-    // #140 - Hovered state (set by GameEngine)
+    // #140, #730: on the window's hover path or in its passive set (PyScene::routeHover)
     bool hovered = false;
 
     UIDrawable();
@@ -116,6 +170,24 @@ public:
     // #141 - Python API for on_move callback
     static PyObject* get_on_move(PyObject* self, void* closure);
     static int set_on_move(PyObject* self, PyObject* value, void* closure);
+    // #730 - Python API for on_scroll callback
+    static PyObject* get_on_scroll(PyObject* self, void* closure);
+    static int set_on_scroll(PyObject* self, PyObject* value, void* closure);
+    // #730 - keyboard focus: on_key, on_text, on_focus, on_unfocus (closure: the type enum)
+    static PyObject* get_on_key(PyObject* self, void* closure);
+    static int set_on_key(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_text(PyObject* self, void* closure);
+    static int set_on_text(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_focus(PyObject* self, void* closure);
+    static int set_on_focus(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_unfocus(PyObject* self, void* closure);
+    static int set_on_unfocus(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_focused(PyObject* self, void* closure);
+    // #730 - drawable.focus() / drawable.unfocus() (UIDRAWABLE_METHODS)
+    static PyObject* py_focus(const std::shared_ptr<UIDrawable>& self);
+    static PyObject* py_unfocus(const std::shared_ptr<UIDrawable>& self);
+    // #730: the scene this drawable is in (through its top ancestor's scene link), or null.
+    std::shared_ptr<Scene> owningScene() const;
     static PyObject* get_int(PyObject* self, void* closure);
     static int set_int(PyObject* self, PyObject* value, void* closure);
     static PyObject* get_name(PyObject* self, void* closure);
@@ -325,13 +397,41 @@ public:
     bool visible = true;      // #87 - visibility flag
     float opacity = 1.0f;     // #88 - opacity (0.0 = transparent, 1.0 = opaque)
     
-    // New virtual methods for Phase 1
-    virtual sf::FloatRect get_bounds() const = 0;  // #89 - get bounding box
+    // Geometry (#692, #730). ONE convention for every drawable: a local space whose (0, 0) is
+    // `position` while unrotated (top-left; a Circle's or Arc's centre, a Line's midpoint), and
+    //     parent = position + origin + R(rotation) * (local - origin)
+    // `origin` is a point in local space, in drawn pixels, and only the rotation pivot: with
+    // rotation 0 it has no effect. render(), the click and hover tests and `bounds` all derive
+    // from localToParent(); no type keeps transform code of its own.
+    sf::Transform localToParent() const;
+    sf::Vector2f localToParentPoint(sf::Vector2f local) const;   // localToParent() applied to one point
+    sf::Vector2f parentToLocal(sf::Vector2f p) const;             // its inverse
+    // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
+    sf::FloatRect boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const;
+    // What is drawn, in local space.
+    virtual sf::FloatRect localBounds() const = 0;
+    // The hit shape, in local space (default: localBounds()).
+    virtual bool containsLocal(sf::Vector2f local) const { return localBounds().contains(local); }
+    // The size API (#89, Review B1): the unrotated box in parent space, independent of origin
+    // and rotation. w / h / size, alignment, animation and grid_size read it.
+    virtual sf::FloatRect layoutBounds() const = 0;
+    // The axis-aligned box of what is drawn, in parent space: `bounds`. The default transforms
+    // localBounds(); shapes that are not boxes (Circle, Arc, Line) give their exact box.
+    virtual sf::FloatRect drawnBounds() const;
+    // Children: the space children are placed in, from a point in this drawable's local space,
+    // and whether they are clipped to localBounds().
+    virtual sf::Vector2f localToChildren(sf::Vector2f local) const { return local; }
+    virtual bool clipsChildren() const { return false; }
+    // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
+    // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
+    // origin or rotation: translate(offset) * localToParent() * translate(-position).
+    sf::Transform drawTransform(sf::Vector2f offset) const;
+
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
 
     // Hit testing (#138)
-    sf::FloatRect get_global_bounds() const;       // Bounds in screen coordinates
+    sf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
     bool contains_point(float x, float y) const;   // Hit test using global bounds
     
     // Called when position changes to allow derived classes to sync
@@ -424,28 +524,28 @@ public:
     // Enables subclass method overrides like: class MyFrame(Frame): def on_click(self, ...): ...
     bool is_python_subclass = false;
 
-    // Callback method cache - avoids repeated Python lookups
-    struct CallbackCache {
-        uint32_t generation = 0;          // Class generation when cache was populated
-        bool valid = false;               // Whether cache has been populated
-        bool has_on_click = false;
-        bool has_on_enter = false;
-        bool has_on_exit = false;
-        bool has_on_move = false;
+protected:
+    // The kinds the property callables and the on_click/on_enter/on_exit/on_move/on_scroll bits of
+    // `methods` (pythonHandlers()) give. inputInterest() is this of pythonHandlers().
+    unsigned drawableInterest(unsigned methods) const;
+    // #730: deliver one event to Python: the property callable, else the subclass method, with
+    // the arguments built from the event's enums (signatures unchanged). The handler's return
+    // value is the consume signal (mcrf::InputResult). MouseButton goes to on_click, Scroll to
+    // on_scroll(pos, delta); Enter/Exit/Move returns are not read.
+    mcrf::InputResult pythonInput(const mcrf::InputEvent& ev);
+
+private:
+    // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`
+    // is only compared, never dereferenced: it holds no reference.
+    struct HandlerCache {
+        const void* type = nullptr;
+        uint64_t epoch = 0;
+        unsigned tag = 0;          // the type's tp_version_tag when computed (0: never valid)
+        unsigned methods = 0;      // found as a non-None callable or descriptor in a Python class
+        unsigned shadowable = 0;   // found as a non-data attribute: the instance __dict__ wins
     };
-    CallbackCache callback_cache;
-
-    // Check if callback cache is still valid (compares against class generation)
-    bool isCallbackCacheValid(PyObject* type) const;
-
-    // Refresh the callback cache by checking for methods on the Python object
-    void refreshCallbackCache(PyObject* pyObj);
-
-    // Get the current callback generation for a type
-    static uint32_t getCallbackGeneration(PyObject* type);
-
-    // Increment callback generation for a type (called when on_* attributes change)
-    static void incrementCallbackGeneration(PyObject* type);
+    mutable HandlerCache handler_cache;
+    static inline uint64_t handler_epoch = 1;
 
 protected:
     // RenderTexture support (opt-in)

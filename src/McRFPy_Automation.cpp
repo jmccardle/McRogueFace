@@ -135,8 +135,7 @@ void McRFPy_Automation::injectWindowEvent(sf::Event::EventType type) {
 
     sf::Event event;
     event.type = type;
-    engine->noteKeyModifiers(event);  // #549: LostFocus forgets held keys, as sUserInput does
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730: the window's own front door
 }
 
 // Inject mouse event into the game engine
@@ -144,7 +143,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
     auto engine = getGameEngine();
     if (!engine) return;
 
-    // x, y are game coordinates (#601): processEvent(injected) uses them as they are, and
+    // x, y are game coordinates (#601): routeEvent(injected) uses them as they are, and
     // they become the engine's pointer position.
     sf::Event event;
     event.type = type;
@@ -170,7 +169,7 @@ void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y
             break;
     }
 
-    engine->processEvent(event, /*injected=*/true);
+    engine->routeEvent(event, /*injected=*/true);  // #730
 }
 
 // Inject keyboard event into the game engine
@@ -183,23 +182,21 @@ void McRFPy_Automation::injectKeyEvent(sf::Event::EventType type, sf::Keyboard::
 
     if (type == sf::Event::KeyPressed || type == sf::Event::KeyReleased) {
         // #497: a synthesized event never touches the hardware, so its modifiers are the
-        // injected modifier keys that are held, in the order they were injected. As with
-        // a real keyboard, the modifier's own press already counts and its release does not.
-        static bool held[sf::Keyboard::KeyCount] = {};
-        if (key >= 0 && key < sf::Keyboard::KeyCount)
-            held[key] = (type == sf::Event::KeyPressed);
+        // modifier keys the window's key stream holds (#730: the engine's held set, which a
+        // focus loss forgets). As with a real keyboard, the modifier's own press already
+        // counts and its release does not.
+        const auto& keys_held = engine->windowInput().keys_held;
+        auto held = [&](sf::Keyboard::Key k) {
+            return k == key ? type == sf::Event::KeyPressed : static_cast<bool>(keys_held[k]);
+        };
         event.key.code = key;
-        event.key.shift = held[sf::Keyboard::LShift] || held[sf::Keyboard::RShift];
-        event.key.control = held[sf::Keyboard::LControl] || held[sf::Keyboard::RControl];
-        event.key.alt = held[sf::Keyboard::LAlt] || held[sf::Keyboard::RAlt];
-        event.key.system = held[sf::Keyboard::LSystem] || held[sf::Keyboard::RSystem];
+        event.key.shift = held(sf::Keyboard::LShift) || held(sf::Keyboard::RShift);
+        event.key.control = held(sf::Keyboard::LControl) || held(sf::Keyboard::RControl);
+        event.key.alt = held(sf::Keyboard::LAlt) || held(sf::Keyboard::RAlt);
+        event.key.system = held(sf::Keyboard::LSystem) || held(sf::Keyboard::RSystem);
     }
 
-    engine->noteKeyModifiers(event);
-    const bool dev = engine->filterDevInput(event);  // #496: same front door as a window event
-    engine->noteGameKey(event, !dev);                // #613
-    if (dev) return;
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730; dev hotkeys filtered as for a window (#496)
 }
 
 // #495 - Inject a typed code point (sf::Event::TextEntered -> scene.on_text).
@@ -210,8 +207,7 @@ void McRFPy_Automation::injectTextEvent(uint32_t codepoint) {
     sf::Event event;
     event.type = sf::Event::TextEntered;
     event.text.unicode = codepoint;
-    if (engine->filterDevInput(event)) return;  // #496: the console owns the keyboard while open
-    engine->processEvent(event);
+    engine->routeEvent(event, /*injected=*/true);  // #730; the console owns the keyboard while open (#496)
 }
 
 // #495 - Text is what on_text receives: a Unicode scalar that is not a control character
@@ -705,8 +701,11 @@ PyObject* McRFPy_Automation::_scroll(PyObject* self, PyObject* args, PyObject* k
     injectMouseEvent(sf::Event::MouseMoved, x, y);
 
     // Inject scroll event (#317: forward the resolved x/y position; clicks is
-    // the scroll delta, passed via its own argument).
-    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, sf::Mouse::Left, static_cast<float>(clicks), horizontal != 0);
+    // the scroll delta, passed via its own argument). #730: on_scroll's delta is (0, clicks), or
+    // (clicks, 0) horizontally: positive is right. The raw event carries the backends' horizontal
+    // convention (positive = left, as SFML's), which GameEngine::processEvent negates.
+    const float raw = static_cast<float>(horizontal ? -clicks : clicks);
+    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, sf::Mouse::Left, raw, horizontal != 0);
 
     return exitOrNone();
 }
@@ -1052,13 +1051,15 @@ static PyMethodDef automationMethods[] = {
     {"scroll", (PyCFunction)McRFPy_Automation::_scroll, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(automation, scroll,
          MCRF_SIG("(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False)", "None"),
-         MCRF_DESC("Scroll the mouse wheel at the specified position."),
+         MCRF_DESC("Turn the mouse wheel at the specified position: one wheel event, which on_scroll(pos, delta) receives with delta = (0, clicks), or (clicks, 0) with horizontal=True."),
          MCRF_ARGS_START
-         MCRF_ARG("clicks", "Number of scroll steps (positive = up, negative = down)")
+         MCRF_ARG("clicks", "Notches to turn: vertically positive = up, negative = down; horizontally positive = right, negative = left")
          MCRF_ARG("pos", "Position as (x, y) tuple, [x, y] list, Vector, or None for current position")
-         MCRF_ARG("horizontal", "Scroll the horizontal wheel instead (positive = left -> SCROLL_LEFT, negative = right -> SCROLL_RIGHT)")
+         MCRF_ARG("horizontal", "Turn the horizontal wheel instead (delta.x = clicks)")
          MCRF_NOTE("Like click(pos), a pos moves the simulated mouse there first (firing hover "
-                   "enter/exit), then scrolls; the widget under pos receives the scroll.")
+                   "enter/exit), then scrolls; the drawable under pos that handles on_scroll receives it, "
+                   "then its ancestors until one returns a truthy value.")
+         MCRF_LINK("docs/input.md", "Input guide: the event model")
      )},
     {"mouseDown", (PyCFunction)McRFPy_Automation::_mouseDown, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(automation, mouseDown,

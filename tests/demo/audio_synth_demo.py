@@ -111,9 +111,8 @@ def _cap(parent, x, y, text, size=11, color=None):
 def _btn(parent, x, y, w, h, label, cb, color=None, fsize=11):
     """Clickable button frame with centered text.
 
-    Caption is a child of the Frame but has NO on_click handler.
-    This way, Caption returns nullptr from click_at(), letting the
-    click fall through to the parent Frame's handler.
+    Caption is a child of the Frame but has NO on_click handler, so it
+    is transparent to clicks and the Frame's handler gets them (#730).
     """
     f = mcrfpy.Frame(pos=(x, y), size=(w, h),
                      fill_color=color or C_BTN,
@@ -129,8 +128,8 @@ def _btn(parent, x, y, w, h, label, cb, color=None, fsize=11):
         if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.PRESSED:
             cb()
     f.on_click = click
-    # Do NOT set c.on_click - Caption children consume click events
-    # and prevent the parent Frame's handler from firing.
+    # A c.on_click would run first; the click reaches the Frame only if
+    # that handler returns a falsy value (#730).
     return f, c
 
 
@@ -166,8 +165,8 @@ class Slider:
         self.vcap.font_size = 10
         parent.children.append(self.vcap)
 
+        # The fill has no handler of its own: a click on it bubbles to the track (#730).
         self.track.on_click = self._click
-        self.fill.on_click = self._click
 
     def _pct(self, v):
         r = self.hi - self.lo

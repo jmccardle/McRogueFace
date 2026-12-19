@@ -167,6 +167,8 @@ STEALING_SINKS = {
     "Py_SETREF": 1, "Py_XSETREF": 1,
     # PyWrap.h helpers
     "mcrf::dict_steal": 2, "dict_steal": 2, "mcrf::PyRef": "*", "PyRef": "*",
+    # InputRouter.h: a handler's return value, read under the one return rule and released (#730)
+    "mcrf::input_result": 0, "input_result": 0,
 }
 # Format-string APIs steal an argument only for an "N" code; we accept any call whose
 # format literal contains N rather than matching codes to argument positions.

@@ -235,10 +235,6 @@ submodule clipboard
   LEFT = 0
   MIDDLE = 2
   RIGHT = 1
-  SCROLL_DOWN = 11
-  SCROLL_LEFT = 12
-  SCROLL_RIGHT = 13
-  SCROLL_UP = 10
   X1 = 3
   X2 = 4
 [Perspective]
@@ -280,6 +276,7 @@ submodule clipboard
   prop center: Vector (rw)
   prop color: Color (rw)
   prop end_angle: float (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_pos: Vector (rw)
@@ -291,7 +288,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -307,9 +309,11 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [BSP]
   prop adjacency: Any (ro)
   prop bounds: Any (ro)
@@ -333,6 +337,7 @@ submodule clipboard
   prop bounds: tuple (ro)
   prop descent: float (ro)
   prop fill_color: Color (rw)
+  prop focused: bool (ro)
   prop font: Font (ro)
   prop font_size: int (rw)
   prop global_bounds: tuple (ro)
@@ -348,7 +353,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -368,14 +378,17 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: Any (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Circle]
   prop align: Any (rw)
   prop bounds: tuple (ro)
   prop center: Vector (rw)
   prop fill_color: Color (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_pos: Vector (rw)
@@ -387,7 +400,12 @@ submodule clipboard
   prop on_click: Callable | None (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -403,9 +421,11 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Color]
   prop a: Any (rw)
   prop b: Any (rw)
@@ -551,6 +571,7 @@ submodule clipboard
   prop children: UICollection (ro)
   prop clip_children: bool (rw)
   prop fill_color: Color (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_pos: Vector (rw)
@@ -563,7 +584,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop outline: float (rw)
@@ -582,9 +608,11 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: Any (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Grid]
   prop align: Any (rw)
   prop bounds: tuple (ro)
@@ -595,6 +623,7 @@ submodule clipboard
   prop center_y: float (rw)
   prop children: UICollection (ro)
   prop fill_color: Color (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_data: Grid | None (rw)
@@ -610,7 +639,12 @@ submodule clipboard
   prop on_click: Callable | None (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -635,9 +669,11 @@ submodule clipboard
   prop zoom: float (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [GridData]
   prop cell_height: int (rw)
   prop cell_size: Vector (rw)
@@ -675,6 +711,7 @@ submodule clipboard
   prop center_y: float (rw)
   prop children: UICollection (ro)
   prop fill_color: Color (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_data: Grid | None (rw)
@@ -690,7 +727,12 @@ submodule clipboard
   prop on_click: Callable | None (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -715,9 +757,11 @@ submodule clipboard
   prop zoom: float (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [HeightMap]
   prop size: Any (ro)
   meth add :: add(other: HeightMap, *, pos=None, source_pos=None, size=None) -> HeightMap
@@ -766,6 +810,7 @@ submodule clipboard
   prop bounds: tuple (ro)
   prop color: Any (rw)
   prop end: Any (rw)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_pos: Vector (rw)
@@ -777,7 +822,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -792,9 +842,11 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: Any (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [MeshInstance]
   prop color: Color | None (rw)
   prop id: int (ro)
@@ -860,6 +912,7 @@ submodule clipboard
 [Scene]
   prop active: bool (ro)
   prop children: UICollection (ro)
+  prop focused: Drawable | None (rw)
   prop name: str (ro)
   prop on_key: Any (rw)
   prop on_text: Enter (rw)
@@ -909,6 +962,7 @@ submodule clipboard
 [Sprite]
   prop align: Any (rw)
   prop bounds: tuple (ro)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop grid_pos: Vector (rw)
@@ -920,7 +974,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop origin: Any (rw)
   prop parent: Any (rw)
@@ -940,9 +999,11 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: Any (rw)
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Texture]
   prop ascent: int (ro)
   prop box_tile: int (ro)
@@ -1152,6 +1213,7 @@ submodule clipboard
   prop color_end: Color (rw)
   prop color_start: Color (rw)
   prop emitting: bool (ro)
+  prop focused: bool (ro)
   prop global_bounds: tuple (ro)
   prop global_position: Any (ro)
   prop hovered: Any (ro)
@@ -1161,7 +1223,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop parent: Any (rw)
   prop particle_count: int (ro)
@@ -1181,12 +1248,14 @@ submodule clipboard
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
   meth burst :: burst(count: int) -> int
   meth clear :: clear() -> None
+  meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth particles :: particles() -> list[tuple[float, float, float, float, float, float]]
   meth realign :: realign() -> None
   meth resize :: resize(width, height) or (size) -> None
   meth start :: start() -> None
   meth stop :: stop() -> None
+  meth unfocus :: unfocus() -> None
 [PropertyBinding]
   prop is_valid: bool (ro)
   prop property: str (ro)
@@ -1239,7 +1308,8 @@ submodule clipboard
   meth print :: print(text: str, pos=None, fg=None, bg=None, bold=False, italic=False, underline=False, blink=False, inverse=False, strike=False, faint=False) -> None
   meth resize :: resize(cols: int, rows: int) -> None
   meth screen_text :: screen_text() -> str
-  meth scroll :: scroll(rows: int) -> None
+  meth scroll :: scroll(pos, delta, mods=None) -> None
+  meth scroll_history :: scroll_history(rows: int) -> None
   meth selected_text :: selected_text() -> str | None
   meth set :: set(pos, index: int | str) -> None
   meth text :: text(text: str) -> None
@@ -1286,6 +1356,7 @@ submodule clipboard
   prop enable_vertex_snap: bool (rw)
   prop entities: EntityCollection3D (ro)
   prop far_clip: float (rw)
+  prop focused: bool (ro)
   prop fog_color: Color (rw)
   prop fog_far: float (rw)
   prop fog_near: float (rw)
@@ -1302,7 +1373,12 @@ submodule clipboard
   prop on_click: Any (rw)
   prop on_enter: Any (rw)
   prop on_exit: Any (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
   prop on_move: Any (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)
@@ -1331,6 +1407,7 @@ submodule clipboard
   meth clear_voxel_nav_region :: clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None
   meth compute_fov :: compute_fov(pos: tuple[int, int] | Vector | Entity3D, radius: int = 0, light_walls: bool = True, algorithm: FOV | int = FOV.BASIC) -> None
   meth find_path :: find_path(start: tuple[int, int] | Vector | Entity3D, end: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41, heuristic: Heuristic | Callable | None = None, weight: float = 1.0) -> AStarPath | None
+  meth focus :: focus() -> None
   meth follow :: follow(entity: Entity3D, distance: float = 10.0, height: float = 5.0, smoothing: float = 1.0) -> None
   meth get_billboard :: get_billboard(index: int, /) -> Billboard
   meth get_dijkstra_map :: get_dijkstra_map(root: tuple[int, int] | Vector | Entity3D | None = None, diagonal_cost: float = 1.41, roots: list[tuple[int, int] | Vector] | None = None, radius: int | None = None, heuristic: Heuristic = Heuristic.OCTILE) -> DijkstraMap
@@ -1349,6 +1426,7 @@ submodule clipboard
   meth screen_to_world :: screen_to_world(x: float, y: float, y_plane: float = 0.0) -> tuple[float, float, float] | None
   meth set_grid_size :: set_grid_size(width: int, depth: int) -> None
   meth set_slope_cost :: set_slope_cost(max_slope: float = 0.5, cost_multiplier: float = 1.0) -> None
+  meth unfocus :: unfocus() -> None
   meth voxel_layer_count :: voxel_layer_count() -> int
 [VisibilityMask]
   prop algorithm: int | None (ro)

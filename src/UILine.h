@@ -47,7 +47,6 @@ public:
 
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
-    UIDrawable* click_at(sf::Vector2f point) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
@@ -65,8 +64,14 @@ public:
     float getThickness() const { return thickness; }
     void setThickness(float t) { thickness = t; vertices_dirty = true; }
 
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the midpoint (pos); the shape is the drawn quad,
+    // the segment widened by thickness / 2 on each side
+    sf::FloatRect localBounds() const override;
+    bool containsLocal(sf::Vector2f local) const override;
+    sf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
+    sf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
+    // The quad's corners (start+perp, end+perp, end-perp, start-perp), in local space
+    void localQuad(sf::Vector2f out[4]) const;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
@@ -117,6 +122,8 @@ namespace mcrfpydef {
                 obj->data->on_enter_unregister();
                 obj->data->on_exit_unregister();
                 obj->data->on_move_unregister();
+                obj->data->on_scroll_unregister();
+                obj->data->focus_hooks_unregister();
             }
             obj->data.reset();
             Py_TYPE(self)->tp_free(self);

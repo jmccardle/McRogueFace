@@ -25,8 +25,7 @@ class ViewportController:
         on_zoom_change: Optional callback(zoom_level) when zoom changes
 
     Note:
-        Scroll wheel events are delivered via on_click with MouseButton.SCROLL_UP
-        and MouseButton.SCROLL_DOWN (#231, #232).
+        The scroll wheel zooms through the grid's on_scroll(pos, delta) (#730).
     """
 
     def __init__(self, grid, scene,
@@ -54,10 +53,11 @@ class ViewportController:
         # Bind our handlers
         grid.on_click = self._on_click
         grid.on_move = self._on_move
+        grid.on_scroll = self._on_scroll
         scene.on_key = self._on_key
 
     def _on_click(self, pos, button, action):
-        """Handle drag start/end with middle mouse button, and scroll wheel zoom."""
+        """Handle drag start/end with the middle mouse button."""
         # Middle-click for panning
         if button == mcrfpy.MouseButton.MIDDLE:
             if action == mcrfpy.InputState.PRESSED:
@@ -66,19 +66,24 @@ class ViewportController:
                 self.drag_start_mouse = (pos.x, pos.y)
             elif action == mcrfpy.InputState.RELEASED:
                 self.dragging = False
-            return  # Don't chain middle-click to other handlers
+            # Consumed: the press captures the mouse, so the release ends the pan wherever it
+            # happens (#590, #730). Not chained to other handlers.
+            return True
 
-        # Scroll wheel for zooming (#231, #232 - scroll is now a click event)
-        if button == mcrfpy.MouseButton.SCROLL_UP:
-            self._zoom_in()
-            return
-        elif button == mcrfpy.MouseButton.SCROLL_DOWN:
-            self._zoom_out()
-            return
-
-        # Chain to original handler for other buttons
+        # Chain to original handler for other buttons (its return value is the consume signal)
         if self._original_on_click:
-            self._original_on_click(pos, button, action)
+            return self._original_on_click(pos, button, action)
+        return None
+
+    def _on_scroll(self, pos, delta):
+        """Zoom with the vertical wheel (#730: the wheel is on_scroll, not a click)."""
+        if delta.y > 0:
+            self._zoom_in()
+        elif delta.y < 0:
+            self._zoom_out()
+        else:
+            return None
+        return True
 
     def _on_move(self, pos):
         """Update center during drag."""
@@ -103,8 +108,7 @@ class ViewportController:
     def _on_key(self, key, action):
         """Handle keyboard input - chain to original handler.
 
-        Note: Scroll wheel zoom is now handled in _on_click via
-        MouseButton.SCROLL_UP/SCROLL_DOWN (#231, #232).
+        Note: Scroll wheel zoom is handled in _on_scroll (#730).
         """
         # Chain to original handler
         if self._original_on_key:

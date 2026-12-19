@@ -3,6 +3,7 @@
 #include "Python.h"
 #include <string>
 #include <memory>
+#include "InputEvent.h"
 
 // Forward declarations
 class PyScene;
@@ -40,8 +41,9 @@ public:
     // Lifecycle callbacks (called from C++)
     static void call_on_enter(PySceneObject* self);
     static void call_on_exit(PySceneObject* self);
-    static void call_on_key(PySceneObject* self, const std::string& key, const std::string& action);
-    static void call_on_text(PySceneObject* self, const std::string& utf8);  // #495
+    // #730: the handler's result (truthy consumes; mcrf::input_result)
+    static mcrf::InputResult call_on_key(PySceneObject* self, const mcrf::InputEvent& ev);
+    static mcrf::InputResult call_on_text(PySceneObject* self, const std::string& utf8);  // #495
     static void call_update(PySceneObject* self, float dt);
     static void call_on_resize(PySceneObject* self, sf::Vector2u new_size);
 
@@ -77,16 +79,18 @@ namespace mcrfpydef {
             "    name (str, read-only): Scene's unique identifier.\n"
             "    active (bool, read-only): Whether this scene is currently displayed.\n"
             "    children (UICollection, read-only): UI elements in this scene. Modify to add/remove elements.\n"
-            "    on_key (callable): Keyboard handler. Set on ANY scene, regardless of which is active!\n"
-            "    on_text (callable): Text-entry handler, called with (text: str) for typed characters.\n"
-            "    pos (Vector): Position offset for all UI elements.\n"
-            "    visible (bool): Whether the scene renders.\n"
+            "    on_key (callable): Keyboard handler, called with (key: Key, action: InputState) before\n"
+            "        the focused drawable; a truthy return consumes the key. Set on ANY scene.\n"
+            "    on_text (callable): Text-entry handler, called with (text: str), routed as on_key is.\n"
+            "    focused (Drawable | None): The drawable that keys and text go to after on_key / on_text.\n"
+            "    pos (Vector): Position offset for all UI elements (drawing and pointer input).\n"
+            "    visible (bool): Whether the scene renders and takes pointer input.\n"
             "    opacity (float): Scene transparency (0.0-1.0).\n\n"
             "Lifecycle Callbacks (override in subclass):\n"
             "    on_enter(): Called when scene becomes active via activate().\n"
             "    on_exit(): Called when scene is deactivated (another scene activates).\n"
-            "    on_key(key: str, action: str): Called for keyboard events (subclass method).\n"
-            "    on_text(text: str): Called with typed text (subclass method).\n"
+            "    on_key(key: Key, action: InputState): Keyboard events (subclass method); return truthy to consume.\n"
+            "    on_text(text: str): Typed text (subclass method); return truthy to consume.\n"
             "    update(dt: float): Called every frame with delta time in seconds.\n"
             "    on_resize(new_size: Vector): Called when window is resized.\n\n"
             "Example:\n"
@@ -100,7 +104,8 @@ namespace mcrfpydef {
             "        def on_enter(self):\n"
             "            print('Game started!')\n"
             "        def update(self, dt):\n"
-            "            self.player.move(dt)\n"
+            "            self.player.move(dt)\n\n"
+            "See also: Input guide: the event model (docs/input.md)\n"
         ),
         .tp_traverse = PySceneClass::traverse,
         .tp_clear = PySceneClass::clear,

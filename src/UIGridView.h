@@ -38,9 +38,14 @@ public:
 
     void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
     PyObjectsEnum derived_type() override final;
-    UIDrawable* click_at(sf::Vector2f point) override final;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
+    mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;                   // #730
 
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the box's top-left; children live in grid-world pixels
+    sf::FloatRect localBounds() const override;
+    sf::FloatRect layoutBounds() const override;
+    sf::Vector2f localToChildren(sf::Vector2f local) const override { return localToGridWorld(local); }
+    bool clipsChildren() const override { return true; }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     // resize() without clearing size_follows_map
@@ -106,25 +111,20 @@ public:
     std::unique_ptr<PyCellHoverCallable> on_cell_exit_callable;
     std::unique_ptr<PyClickCallable>     on_cell_click_callable;
     std::optional<sf::Vector2i> hovered_cell;       // Python-visible (read-only)
-    std::optional<sf::Vector2i> last_clicked_cell;  // C++ only: click_at -> dispatchCellClick
 
-    struct CellCallbackCache {
-        uint32_t generation = 0;
-        bool valid = false;
-        bool has_on_cell_click = false;
-        bool has_on_cell_enter = false;
-        bool has_on_cell_exit = false;
-    };
-    CellCallbackCache cell_callback_cache;
-
-    bool fireCellClick(sf::Vector2i cell, const std::string& button, const std::string& action);
+    mcrf::InputResult fireCellClick(sf::Vector2i cell, const mcrf::InputEvent& ev);
     bool fireCellEnter(sf::Vector2i cell);
     bool fireCellExit(sf::Vector2i cell);
-    void refreshCellCallbackCache(PyObject* pyObj);
 
-    // UIDrawable input virtuals (#355)
-    bool dispatchCellClick(const std::string& button, const std::string& action) override;
-    void updateHover(sf::Vector2f point, bool hit_allowed) override;
+    // #730: clicks when on_click or a cell-click handler exists; hover when a view or cell hover
+    // handler does (property or subclass method, UIDrawable::pythonHandlers). Hover is tracked
+    // natively (hovered_cell) whenever there is grid data, without making the view a target.
+    unsigned inputInterest() const override;
+    unsigned inputTracks() const override { return grid_data ? mcrf::kHoverKinds : 0u; }
+
+    // #730 (plan 3.4): the one place hovered_cell changes. It is assigned first, then the old
+    // cell's on_cell_exit and the new cell's on_cell_enter fire (row 18).
+    void setHoveredCell(std::optional<sf::Vector2i> cell);
     GridData* asGridData() override { return grid_data.get(); }
 
     // Cell math. local_point is relative to the widget's top-left.
@@ -150,7 +150,7 @@ public:
     sf::RenderTexture renderTexture;
     sf::Vector2u renderTextureSize{0, 0};
     void ensureRenderTextureSize();
-    void drawOutput(sf::RenderTarget& target);  // #563: the one composite, at opacity
+    void drawOutput(sf::RenderTarget& target, sf::Vector2f offset);  // #563: the one composite, at opacity
     std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 

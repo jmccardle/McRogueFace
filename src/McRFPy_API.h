@@ -8,6 +8,7 @@
 #include "PyFont.h"
 #include "PyTexture.h"
 #include "McRogueFaceConfig.h"
+#include "InputEvent.h"
 
 class GameEngine; // forward declared (circular members)
 
@@ -142,8 +143,9 @@ public:
     static void triggerSceneChange(const std::string& from_scene, const std::string& to_scene);
     static void updatePythonScenes(float dt);
     static void triggerResize(sf::Vector2u new_size);
-    static void triggerKeyEvent(const std::string& key, const std::string& action);
-    static void triggerTextEvent(const std::string& utf8);  // #495
+    // #730: the active scene's subclass on_key / on_text method; its result (truthy consumes)
+    static mcrf::InputResult triggerKeyEvent(const mcrf::InputEvent& ev);
+    static mcrf::InputResult triggerTextEvent(const std::string& utf8);  // #495
 
     // #151: Module-level scene property accessors
     static PyObject* api_get_current_scene();
