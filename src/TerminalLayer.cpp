@@ -1277,9 +1277,10 @@ void TerminalLayer::flushPendingKeys() {
         try {
             L->resolvePendingKey();
         } catch (const std::exception& e) {
+            // reportError() is the whole report (#569): print_callback_exception() decides
+            // whether the run fails. A latch here would fail it even for an exception the script
+            // caught from step().
             L->reportError(e);
-            if (!L->error_sink && McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception)
-                McRFPy_API::signalPythonException();
         }
         if (!L->pending_output.empty()) TerminalLayerAPI::flush_from_engine(L);
         if (McRFPy_API::exitPending()) {
