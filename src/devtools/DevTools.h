@@ -1,6 +1,6 @@
 #pragma once
 // #730 (plan-730-native-console §2): the developer tools of one window -- the console, the
-// code editor (and, later in this branch, the scene explorer) -- built natively on the
+// code editor and the scene explorer -- built natively on the
 // engine overlay out of the native widgets. Owned by GameEngine beside the window's overlay
 // (main_devtools, devTools(id)).
 //
@@ -30,6 +30,7 @@ namespace mcrf {
 class EngineOverlay;
 class ConsolePanel;
 class EditorPanel;
+class ExplorerPanel;
 
 class DevTools : public ClockClient {
 public:
@@ -40,6 +41,7 @@ public:
 
     // ---- hotkeys (D4) ----------------------------------------------------------------------
     void toggleConsole();
+    void toggleExplorer();
 
     // ---- showing and hiding ------------------------------------------------------------------
     // Show the console (building it on first use) and, with `focus`, focus its input line. False
@@ -63,6 +65,13 @@ public:
     void sendToEditor(const std::string& text);
     // The editor's ▶: the console shown (its focus unchanged), `src` run there.
     void runInConsole(const std::string& src);
+    // A line from another tool (the explorer's `_x = ...`), echoed in the console, shown.
+    void consoleNote(const std::string& line);
+
+    // The scene explorer: independent of the console. First geometry 350 x 60% at the right.
+    bool showExplorer(bool focus);
+    void hideExplorer();
+    bool explorerVisible() const;
 
     // ---- focus ------------------------------------------------------------------------------
     // Whether the overlay's focus is within a tool panel: "the developer tools own the keyboard"
@@ -83,9 +92,10 @@ public:
 
     ConsolePanel* console() const { return console_.get(); }
     EditorPanel* editor() const { return editor_.get(); }
+    ExplorerPanel* explorer() const { return explorer_.get(); }
     EngineOverlay& overlay() const { return overlay_; }
 
-    // ---- ClockClient: output other threads wrote ------------------------------------------
+    // ---- ClockClient: output other threads wrote; the explorer's refresh --------------------
     void tick(int now_ms) override;
 
     // #468: every panel dropped (called by GameEngine::releasePythonReferences).
@@ -104,6 +114,7 @@ private:
 
     std::shared_ptr<ConsolePanel> console_;
     std::shared_ptr<EditorPanel> editor_;
+    std::shared_ptr<ExplorerPanel> explorer_;
     bool editor_open_ = false;
     unsigned font_size_ = 0;
 };

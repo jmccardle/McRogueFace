@@ -759,7 +759,6 @@ void GameEngine::doFrame()
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
     // Render ImGui overlays (console and scene explorer) - SFML builds only
     if (imguiInitialized && !headless) {
-        sceneExplorer.render(*this);
         ImGui::SFML::Render(*window);
     }
 #endif
@@ -1829,12 +1828,10 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
             if (pressed) { main_devtools.toggleConsole(); in.hotkey_text_pending = true; }
             return true;  // the release is part of the same keystroke
         }
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key && imguiInitialized) {
-            if (pressed) { sceneExplorer.toggle(); in.hotkey_text_pending = true; }
+        if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
+            if (pressed) { main_devtools.toggleExplorer(); in.hotkey_text_pending = true; }
             return true;
         }
-#endif
     }
     return false;
 }

@@ -27,6 +27,8 @@
 #include "devtools/DevTools.h"
 #include "devtools/ConsolePanel.h"
 #include "devtools/EditorPanel.h"
+#include "devtools/ExplorerPanel.h"
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -441,7 +443,8 @@ PyObject* consoleState(PyObject*, PyObject*)
     // Every title-bar button of a tool, as "<tool>:<icon>": its rect in window pixels.
     mcrf::PyRef buttons(PyDict_New());
     if (!buttons) return nullptr;
-    const std::pair<const char*, UIPanel*> panels[] = {{"console", tools.console()}, {"editor", tools.editor()}};
+    const std::pair<const char*, UIPanel*> panels[] = {
+        {"console", tools.console()}, {"editor", tools.editor()}, {"explorer", tools.explorer()}};
     for (const auto& [tool, panel] : panels) {
         if (!panel) continue;
         if (auto parts = panel->inputChildren())
@@ -476,12 +479,61 @@ PyObject* consoleState(PyObject*, PyObject*)
                                            e->title.c_str(), "pos", e->position.x, e->position.y, "size", es.x, es.y));
         if (!editor) return nullptr;
     }
-    int wrappers = panelWrapperCount(tools.console()) + panelWrapperCount(tools.editor());
+    mcrf::PyRef explorer(Py_NewRef(Py_None));
+    if (auto* x = tools.explorer()) {
+        auto& tree = *x->tree();
+        const int view_rows = tree.visibleRowCount();   // before anything below re-reads the model
+        auto& model = *x->model();
+        mcrf::PyRef rows(PyList_New(0));
+        if (!rows) return nullptr;
+        // The rows as the view shows them: the model walked through the view's expansion.
+        std::function<bool(mcrf::TreeKey, int)> walk = [&](mcrf::TreeKey key, int depth) {
+            std::vector<mcrf::TreeKey> kids;
+            model.children(key, kids);
+            for (mcrf::TreeKey k : kids) {
+                const mcrf::TreeRow r = model.row(k);
+                mcrf::PyRef row(Py_BuildValue("(issOO)", depth, r.label.c_str(), r.detail.c_str(),
+                                              r.checked ? (*r.checked ? Py_True : Py_False) : Py_None,
+                                              tree.isSelected(k) ? Py_True : Py_False));
+                if (!row || PyList_Append(rows.get(), row.get()) < 0) return false;
+                if (tree.isExpanded(k) && !walk(k, depth + 1)) return false;
+            }
+            return true;
+        };
+        if (!walk(0, 0)) return nullptr;
+        const std::string detail = x->detail()->text();
+        const sf::FloatRect tr = tree.layoutBounds();
+        {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
+            sf::RenderTexture rt;
+            if (!rt.create(static_cast<unsigned>(tr.left + tr.width) + 1, static_cast<unsigned>(tr.top + tr.height) + 1)) {
+                PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_state: no render target");
+                return nullptr;
+            }
+            tree.render({0.f, 0.f}, rt);
+        }
+        TerminalLayer* term = tree.surface().term();
+        const std::string screen = term ? term->screenText() : std::string();
+        auto content = x->content();
+        const sf::Vector2f es = x->expandedSize();
+        explorer = mcrf::PyRef(Py_BuildValue(
+            "{s:s#,s:i,s:(ii),s:O,s:O,s:s,s:s#,s:O,s:O,s:(ffff),s:(ff),s:(ff),s:i}", "screen", screen.data(),
+            (Py_ssize_t)screen.size(), "view_rows", view_rows, "cell", tree.cellSize().x, tree.cellSize().y, "visible",
+            tools.explorerVisible() ? Py_True : Py_False, "focused", tools.focusWithin(x) ? Py_True : Py_False,
+            "title", x->title.c_str(), "detail", detail.data(), (Py_ssize_t)detail.size(), "auto",
+            x->autoRefresh() ? Py_True : Py_False, "rows", rows.get(), "tree_rect",
+            x->position.x + content->position.x + tr.left, x->position.y + content->position.y + tr.top, tr.width,
+            tr.height, "pos", x->position.x, x->position.y, "size", es.x, es.y, "row_height", tree.cellSize().y));
+        if (!explorer) return nullptr;
+    }
+    int wrappers = panelWrapperCount(tools.console()) + panelWrapperCount(tools.editor()) +
+                   panelWrapperCount(tools.explorer());
+    if (auto* x = tools.explorer())
+        for (const auto& w : x->widgets()) wrappers += liveWrapper(w.get());
     if (auto* c = tools.console())
         for (const auto& w : c->widgets()) wrappers += liveWrapper(w.get());
     if (auto* e = tools.editor())
         for (const auto& w : e->widgets()) wrappers += liveWrapper(w.get());
-    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "editor", editor.get(), "buttons", buttons.get(), "enabled",
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "explorer", explorer.get(), "editor", editor.get(), "buttons", buttons.get(), "enabled",
                          McRFPy_API::game->devToolsEnabled() ? Py_True : Py_False, "owns_focus",
                          tools.ownsFocus() ? Py_True : Py_False, "font_size", tools.effectiveFontSize(), "ticking",
                          tools.ticking() ? Py_True : Py_False, "wrappers", wrappers, "console", console.get());

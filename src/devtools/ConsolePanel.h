@@ -50,6 +50,8 @@ public:
     bool runSource(const std::string& src, const char* filename);
     // Pending output (this run's, other threads') into the log.
     void drain();
+    // A line from another tool, in the echo colour, the log at the bottom.
+    void note(const std::string& line);
     // Append to the log; a fault of the log goes to stderr (N3).
     void writeLog(const std::string& bytes);
     void clearLog();
@@ -82,7 +84,7 @@ private:
     DevTools& tools_;
     std::weak_ptr<ConsolePanel> self_console_;
     std::shared_ptr<UITextArea> log_, input_;
-    std::shared_ptr<UIButton> smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, editor_btn_, send_btn_;
+    std::shared_ptr<UIButton> smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, editor_btn_, send_btn_, explorer_btn_;
     std::shared_ptr<ConsoleChannel> channel_;
     std::vector<std::string> block_;   // the lines of an incomplete statement
     std::string prompt_ = ">>> ";

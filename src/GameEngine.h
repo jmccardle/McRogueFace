@@ -15,10 +15,6 @@
 #include "InputEvent.h"
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
-// ImGui is only available for SFML builds (not headless, not SDL2)
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "ImGuiSceneExplorer.h"
-#endif
 #include <optional>
 #include <memory>
 #include <sstream>
@@ -349,7 +345,6 @@ private:
 
 // ImGui is only available for SFML builds
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    ImGuiSceneExplorer sceneExplorer;
     bool imguiInitialized = false;
 #endif
 

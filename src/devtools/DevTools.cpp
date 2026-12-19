@@ -3,6 +3,7 @@
 #include "devtools/DevTools.h"
 #include "devtools/ConsolePanel.h"
 #include "devtools/EditorPanel.h"
+#include "devtools/ExplorerPanel.h"
 #include "devtools/PyExec.h"
 #include "EngineOverlay.h"
 #include "GameEngine.h"
@@ -10,6 +11,7 @@
 #include "Theme.h"
 #include "UIFrame.h"
 #include "widgets/UITextArea.h"
+#include "widgets/UITreeView.h"
 #include "widgets/WidgetCommon.h"
 #include <algorithm>
 #include <cmath>
@@ -39,7 +41,7 @@ bool DevTools::focusWithin(const UIPanel* panel) const
 
 bool DevTools::ownsFocus() const
 {
-    return focusWithin(console_.get()) || focusWithin(editor_.get());
+    return focusWithin(console_.get()) || focusWithin(editor_.get()) || focusWithin(explorer_.get());
 }
 
 void DevTools::releaseFocus()
@@ -170,6 +172,56 @@ void DevTools::toggleConsole()
 void DevTools::hideAll()
 {
     hideConsole();   // the editor with it (still open: it comes back with the console)
+    hideExplorer();
+}
+
+// ---- the explorer ---------------------------------------------------------------------------------
+
+bool DevTools::explorerVisible() const
+{
+    return explorer_ && overlay_.contains(*explorer_);
+}
+
+bool DevTools::showExplorer(bool focus)
+{
+    if (!explorer_) {
+        const sf::FloatRect r = overlay_.root()->localBounds();
+        try {
+            explorer_ = ExplorerPanel::create(*this, {350.f, std::round(r.height * 0.6f)});
+        } catch (const std::exception& e) {
+            report(std::string("cannot open the explorer: ") + e.what());
+            return false;
+        }
+        explorer_->position = {std::max(0.f, r.width - 360.f), 10.f};
+    }
+    if (!explorerVisible()) {
+        overlay_.add(explorer_);
+        explorer_->refresh(false);   // on open (D6)
+    }
+    if (focus && explorer_->tree()) W::requestFocus(std::static_pointer_cast<UIDrawable>(explorer_->tree()));
+    updateTicking();
+    return true;
+}
+
+void DevTools::hideExplorer()
+{
+    if (!explorerVisible()) return;
+    if (focusWithin(explorer_.get())) releaseFocus();
+    overlay_.remove(explorer_);
+    updateTicking();
+}
+
+void DevTools::toggleExplorer()
+{
+    if (!explorerVisible()) showExplorer(true);
+    else if (!focusWithin(explorer_.get())) W::requestFocus(std::static_pointer_cast<UIDrawable>(explorer_->tree()));
+    else hideExplorer();
+}
+
+void DevTools::consoleNote(const std::string& line)
+{
+    if (!consoleVisible() && !showConsole(false)) return;
+    console_->note(line);
 }
 
 // ---- font ---------------------------------------------------------------------------------------
@@ -189,27 +241,31 @@ void DevTools::applyFont()
 {
     if (console_) console_->applyFont(font_size_);
     if (editor_) editor_->applyFont(font_size_);
+    if (explorer_) explorer_->applyFont(font_size_);
 }
 
 // ---- the clock ----------------------------------------------------------------------------------
 
 void DevTools::updateTicking()
 {
-    if (consoleVisible()) startTicking();
+    if (consoleVisible() || explorerVisible()) startTicking();
     else stopTicking();
 }
 
-void DevTools::tick(int)
+void DevTools::tick(int now_ms)
 {
     // Output written since the last run (a background thread, a stream someone kept).
     if (console_ && !console_->channel()->empty()) console_->drain();
+    if (explorerVisible()) explorer_->tick(now_ms);
 }
 
 void DevTools::release()
 {
     stopTicking();
+    if (explorer_) overlay_.remove(explorer_);
     if (editor_) overlay_.remove(editor_);
     if (console_) overlay_.remove(console_);
+    explorer_.reset();
     editor_.reset();
     console_.reset();
 }

@@ -43,6 +43,10 @@ public:
 
     // For the explorer: the scene name of a scene row ("" for other rows).
     std::string sceneName(TreeKey key) const;
+    // For the explorer's activation (D7): the object of a drawable / entity row (null for any
+    // other row, or one whose object is gone). The model itself never wraps them.
+    std::shared_ptr<UIDrawable> drawableAt(TreeKey key) const;
+    std::shared_ptr<UIEntity> entityAt(TreeKey key) const;
     // Public for the explorer (step 4) and tests: a drawable's type name ("Frame", ...).
     static const char* typeName(const UIDrawable& d);
 
