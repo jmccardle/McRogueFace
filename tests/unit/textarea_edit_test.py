@@ -306,14 +306,26 @@ check(ta.text == "tab\there\nwindows", f"\\r\\n becomes \\n, tabs stay: {ta.text
 # ---- a cycle through on_change / on_submit is collected (#441) --------------------------------
 import gc  # noqa: E402
 import weakref  # noqa: E402
-for cls in (mcrfpy.TextArea, mcrfpy.TextInput):
-    t = cls()
-    t.on_change = lambda: t.text
-    t.on_submit = lambda s: t
-    r = weakref.ref(t)
-    del t
+def collected(build):
+    """build() makes a cycle that runs through C++ (a callback closing over its own widget,
+    built in a function so the closure holds a cell, not a global) and returns a weakref to
+    a member. Only the cycle collector can free it."""
+    r = build()
     gc.collect()
-    check(r() is None, f"a {cls.__name__} in a cycle through its callbacks is collected")
+    return r() is None
+
+
+def text_cycle(cls, attr):
+    def build():
+        t = cls()
+        setattr(t, attr, lambda *a: t)
+        return weakref.ref(t)
+    return build
+
+
+for cls in (mcrfpy.TextArea, mcrfpy.TextInput):
+    for attr in ("on_change", "on_submit"):
+        check(collected(text_cycle(cls, attr)), f"a {cls.__name__} in a cycle through {attr} is collected")
 
 theme.update(saved)
 if errors:

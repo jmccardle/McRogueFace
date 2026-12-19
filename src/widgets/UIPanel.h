@@ -93,7 +93,7 @@ public:
     void setMinimized(bool on, bool notify = true);
     sf::Vector2f expandedSize() const { return expanded_; }
     float titleHeight();                        // from the theme's font and padding
-    const std::shared_ptr<UIFrame>& content() const { return content_; }
+    std::shared_ptr<UIFrame> content() const { return content_.lock(); }
 
     // The drawable a click on the panel sends keys to (a descendant). Not owned.
     std::shared_ptr<UIDrawable> focusTarget() const { return focus_target_.lock(); }
@@ -102,7 +102,7 @@ public:
     // The caller's title-bar buttons (left of minimize/close), in order. Each moves in: it
     // leaves its old parent first (#442). Throws std::logic_error when one cannot be adopted
     // (Python callers check canAdopt for every button before calling, so nothing moves then).
-    const std::vector<std::shared_ptr<UIButton>>& buttons() const { return buttons_; }
+    std::vector<std::shared_ptr<UIButton>> buttons() const;
     void setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons);
 
     bool focusWithin() const;                   // the root's focus is the panel or below
@@ -133,11 +133,16 @@ private:
     bool closable_ = true, minimizable_ = true, minimized_ = false;
     bool content_was_visible_ = true;
     std::vector<bool> buttons_were_visible_;
-    std::shared_ptr<UIFrame> content_;
-    std::shared_ptr<UIButton> min_btn_, close_btn_;
-    std::vector<std::shared_ptr<UIButton>> buttons_;
+    // Ownership (#441): every part has ONE strong owner, so a part's wrapper can prove it owns
+    // the part exclusively (mcrf::owns_exclusively) and report what the part holds (a content
+    // child's callbacks, a button's on_press) to the cycle collector. Shown parts are owned by
+    // parts_; minimize / close while not shown by parked_. The named members only point.
+    std::weak_ptr<UIFrame> content_;
+    std::weak_ptr<UIButton> min_btn_, close_btn_;
+    std::vector<std::weak_ptr<UIButton>> buttons_;
     // [content, caller's buttons..., minimize, close]: draw and hit-test order.
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> parts_;
+    std::vector<std::shared_ptr<UIButton>> parked_;   // minimize / close while not shown
     std::weak_ptr<UIDrawable> focus_target_;
     uint64_t laid_gen_ = 0;
     float title_h_ = 0.f;

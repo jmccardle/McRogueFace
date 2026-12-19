@@ -209,16 +209,55 @@ sc.children.append(c)
 check(q.content is None and c.parent is not q, "content moved out of the panel: panel.content is None")
 sc.children.remove(c)
 
-# ---- a cycle through its callbacks is collected (#441) ---------------------------------------
-c = mcrfpy.Panel(title="x")
-c.on_close = lambda: c
-c.on_minimize = lambda m: c
-c.content.children.append(mcrfpy.Frame())
-c.content.children[0].on_click = lambda *a: c
-r = weakref.ref(c)
-del c
-gc.collect()
-check(r() is None, "a Panel in a cycle through its callbacks and content is collected")
+# ---- cycles through C++ are collected (#441) --------------------------------------------------
+
+
+def collected(build):
+    """build() makes a cycle that runs through C++ (a callback closing over its own widget,
+    built in a function so the closure holds a cell, not a global) and returns a weakref to
+    a member. Only the cycle collector can free it."""
+    r = build()
+    gc.collect()
+    return r() is None
+
+
+def panel_callbacks():
+    c = mcrfpy.Panel(title="x")
+    c.on_close = lambda: c
+    c.on_minimize = lambda m: c
+    return weakref.ref(c)
+
+
+def panel_content_child():
+    c = mcrfpy.Panel(title="x")
+    f = mcrfpy.Frame()
+    c.content.children.append(f)
+    f.on_click = lambda *a: c
+    return weakref.ref(c)
+
+
+def panel_button():
+    c = mcrfpy.Panel(title="x")
+    b = mcrfpy.Button(icon="x")
+    b.on_press = lambda: c
+    c.buttons = (b,)
+    return weakref.ref(c)
+
+
+def panel_through_scene():
+    c = mcrfpy.Panel(title="x")
+    f = mcrfpy.Frame()
+    c.content.children.append(f)
+    f.on_click = lambda *a: c
+    sc.children.append(c)
+    sc.children.remove(c)
+    return weakref.ref(c)
+
+
+check(collected(panel_callbacks), "a Panel in a cycle through on_close / on_minimize is collected")
+check(collected(panel_content_child), "a Panel in a cycle through a content child's callback is collected")
+check(collected(panel_button), "a Panel in a cycle through a title-bar button's on_press is collected")
+check(collected(panel_through_scene), "and after a scene held and released it")
 
 theme.update(saved)
 if errors:

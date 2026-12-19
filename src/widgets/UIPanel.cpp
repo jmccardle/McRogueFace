@@ -44,29 +44,35 @@ std::shared_ptr<UIPanel> UIPanel::create(sf::Vector2f size, const std::string& t
 
 void UIPanel::build(const std::shared_ptr<UIPanel>& self)
 {
-    if (content_) throw std::logic_error("Panel: already built");
+    if (!self_.expired() || !parts_->empty() || !parked_.empty()) throw std::logic_error("Panel: already built");
     if (self.get() != this) throw std::logic_error("Panel::build: `self` is another panel");
     self_ = self;
-    content_ = std::make_shared<UIFrame>();
-    content_->box.setFillColor(sf::Color::Transparent);   // the panel's own background shows
-    content_->box.setOutlineThickness(0.f);
-    content_->clip_children = true;
-    min_btn_ = std::make_shared<UIButton>();
-    min_btn_->icon = W::encode(std::u32string(1, mcrf::icons::minimize));
-    min_btn_->toggled_icon = W::encode(std::u32string(1, mcrf::icons::restore));
-    min_btn_->toggle = true;
-    close_btn_ = std::make_shared<UIButton>();
-    close_btn_->icon = W::encode(std::u32string(1, mcrf::icons::close));
+    auto content = std::make_shared<UIFrame>();
+    content->box.setFillColor(sf::Color::Transparent);   // the panel's own background shows
+    content->box.setOutlineThickness(0.f);
+    content->clip_children = true;
+    auto min_btn = std::make_shared<UIButton>();
+    min_btn->icon = W::encode(std::u32string(1, mcrf::icons::minimize));
+    min_btn->toggled_icon = W::encode(std::u32string(1, mcrf::icons::restore));
+    min_btn->toggle = true;
+    auto close_btn = std::make_shared<UIButton>();
+    close_btn->icon = W::encode(std::u32string(1, mcrf::icons::close));
     std::weak_ptr<UIPanel> weak = self;
-    min_btn_->toggle_hook = [weak](bool on) {
+    min_btn->toggle_hook = [weak](bool on) {
         if (auto p = weak.lock()) p->setMinimized(on);
     };
-    close_btn_->press_hook = [weak]() {
+    close_btn->press_hook = [weak]() {
         if (auto p = weak.lock()) p->close();
     };
+    content_ = content;
+    min_btn_ = min_btn;
+    close_btn_ = close_btn;
+    // The owners until rebuildParts() hands them to parts_ / parked_ below.
+    parked_ = {min_btn, close_btn};
+    parts_->push_back(content);
     for (const std::shared_ptr<UIDrawable>& part :
-         {std::static_pointer_cast<UIDrawable>(content_), std::static_pointer_cast<UIDrawable>(min_btn_),
-          std::static_pointer_cast<UIDrawable>(close_btn_)}) {
+         {std::static_pointer_cast<UIDrawable>(content), std::static_pointer_cast<UIDrawable>(min_btn),
+          std::static_pointer_cast<UIDrawable>(close_btn)}) {
         // A fresh part cannot be an ancestor of the panel; checked as every parent link is (#442).
         if (!UIDrawable::canAdopt(self, part.get())) {
             PyErr_Clear();
@@ -111,13 +117,33 @@ void UIPanel::resize(float w, float h)
     layout();
 }
 
+std::vector<std::shared_ptr<UIButton>> UIPanel::buttons() const
+{
+    std::vector<std::shared_ptr<UIButton>> out;
+    out.reserve(buttons_.size());
+    for (const auto& w : buttons_)
+        if (auto b = w.lock()) out.push_back(std::move(b));
+    return out;
+}
+
 void UIPanel::rebuildParts()
 {
+    // Strong for the rebuild, then each part has one owner again: parts_ or parked_.
+    const auto content = content_.lock();
+    const auto buttons = this->buttons();
+    const auto min_btn = min_btn_.lock(), close_btn = close_btn_.lock();
     parts_->clear();
-    if (content_) parts_->push_back(content_);
-    for (const auto& b : buttons_) parts_->push_back(b);
-    if (minimizable_) parts_->push_back(min_btn_);
-    if (closable_) parts_->push_back(close_btn_);
+    parked_.clear();
+    if (content) parts_->push_back(content);
+    for (const auto& b : buttons) parts_->push_back(b);
+    if (min_btn) {
+        if (minimizable_) parts_->push_back(min_btn);
+        else parked_.push_back(min_btn);
+    }
+    if (close_btn) {
+        if (closable_) parts_->push_back(close_btn);
+        else parked_.push_back(close_btn);
+    }
 }
 
 void UIPanel::layout()
@@ -136,16 +162,17 @@ void UIPanel::layout()
         x -= r.width;
         b.assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     };
-    if (closable_) place(*close_btn_);
-    if (minimizable_) place(*min_btn_);
-    for (auto it = buttons_.rbegin(); it != buttons_.rend(); ++it) {
+    if (auto b = close_btn_.lock(); b && closable_) place(*b);
+    if (auto b = min_btn_.lock(); b && minimizable_) place(*b);
+    const auto buttons = this->buttons();
+    for (auto it = buttons.rbegin(); it != buttons.rend(); ++it) {
         const sf::FloatRect r = (*it)->layoutBounds();
         x -= r.width;
         (*it)->assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     }
-    if (content_) {
-        content_->assignPosition({0.f, title_h_});
-        content_->resize(expanded_.x, std::max(0.f, expanded_.y - title_h_));
+    if (auto content = content_.lock()) {
+        content->assignPosition({0.f, title_h_});
+        content->resize(expanded_.x, std::max(0.f, expanded_.y - title_h_));
     }
     markDirty();
     if (auto* game = McRFPy_API::game) {
@@ -209,8 +236,9 @@ void UIPanel::render(sf::Vector2f offset, sf::RenderTarget& target)
             title_text_.setCharacterSize(W::effectiveFontSize(font_choice, t));
             title_text_.setFillColor(W::faded(focused ? t.title_text_focused : t.title_text, opacity));
             float right = expanded_.x;
+            const auto content = content_.lock();
             for (const auto& part : *parts_)
-                if (part != content_ && part->visible) right = std::min(right, part->position.x);
+                if (part != content && part->visible) right = std::min(right, part->position.x);
             fitTitle(title_text_, title, std::max(0.f, right - 2.f * t.padding));
             const float line = font->font.getLineSpacing(title_text_.getCharacterSize());
             title_text_.setPosition(std::round(at.x + t.padding), std::round(at.y + (title_h_ - line) / 2.f));
@@ -250,21 +278,23 @@ void UIPanel::setMinimized(bool on, bool notify)
 {
     if (on == minimized_) return;
     minimized_ = on;
-    min_btn_->toggled = on;
+    if (auto b = min_btn_.lock()) b->toggled = on;
+    const auto content = content_.lock();
+    const auto buttons = this->buttons();
     if (on) {
-        if (content_) {
-            content_was_visible_ = content_->visible;
-            content_->visible = false;
+        if (content) {
+            content_was_visible_ = content->visible;
+            content->visible = false;
         }
         buttons_were_visible_.clear();
-        for (const auto& b : buttons_) {
+        for (const auto& b : buttons) {
             buttons_were_visible_.push_back(b->visible);
             b->visible = false;
         }
     } else {
-        if (content_) content_->visible = content_was_visible_;
-        for (size_t i = 0; i < buttons_.size() && i < buttons_were_visible_.size(); ++i)
-            buttons_[i]->visible = buttons_were_visible_[i];
+        if (content) content->visible = content_was_visible_;
+        for (size_t i = 0; i < buttons.size() && i < buttons_were_visible_.size(); ++i)
+            buttons[i]->visible = buttons_were_visible_[i];
         buttons_were_visible_.clear();
     }
     layout();
@@ -345,11 +375,12 @@ void UIPanel::setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons)
     auto self = self_.lock();
     if (!self) throw std::logic_error("Panel: not built");
     // The old ones that are not kept leave (releaseChild drops them from buttons_).
-    const auto old = buttons_;
+    const auto old = this->buttons();
     for (const auto& o : old)
         if (std::find(buttons.begin(), buttons.end(), o) == buttons.end()) o->removeFromParent();
+    const auto kept = this->buttons();
     for (const auto& b : buttons) {
-        if (b->getParent().get() == this && std::find(buttons_.begin(), buttons_.end(), b) != buttons_.end()) continue;
+        if (b->getParent().get() == this && std::find(kept.begin(), kept.end(), b) != kept.end()) continue;
         if (!UIDrawable::canAdopt(self, b.get())) {   // #442 (callers check first; a Button has no children)
             PyErr_Clear();
             throw std::logic_error("Panel: a button cannot contain the panel");
@@ -357,10 +388,10 @@ void UIPanel::setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons)
         b->removeFromParent();
         b->setParent(self);
     }
-    buttons_ = buttons;
+    buttons_.assign(buttons.begin(), buttons.end());
     if (minimized_) {
         buttons_were_visible_.clear();
-        for (const auto& b : buttons_) {
+        for (const auto& b : buttons) {
             buttons_were_visible_.push_back(b->visible);
             b->visible = false;
         }
@@ -371,14 +402,16 @@ void UIPanel::setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons)
 
 void UIPanel::releaseChild(UIDrawable* child)
 {
-    if (content_ && child == content_.get()) {
-        if (minimized_) content_->visible = content_was_visible_;
+    // The caller of removeFromParent() holds `child`, so it outlives the rebuild below.
+    if (auto content = content_.lock(); content && child == content.get()) {
+        if (minimized_) content->visible = content_was_visible_;
         content_.reset();
     }
     for (size_t i = 0; i < buttons_.size(); ++i) {
-        if (buttons_[i].get() != child) continue;
+        auto b = buttons_[i].lock();
+        if (b.get() != child) continue;
         if (minimized_ && i < buttons_were_visible_.size()) {
-            buttons_[i]->visible = buttons_were_visible_[i];
+            b->visible = buttons_were_visible_[i];
             buttons_were_visible_.erase(buttons_were_visible_.begin() + static_cast<long>(i));
         }
         buttons_.erase(buttons_.begin() + static_cast<long>(i));

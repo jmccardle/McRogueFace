@@ -154,14 +154,41 @@ img = shot()
 check(px(img, *CORNER) == (200, 0, 0) and b.theme is own, "theme= is used instead of mcrfpy.theme")
 b.theme = None
 
-# ---- a cycle through its callbacks is collected (#441) ---------------------------------------
-c = mcrfpy.Button(icon="x")
-c.on_press = lambda: c
-c.on_toggle = lambda on: c
-r = weakref.ref(c)
-del c
-gc.collect()
-check(r() is None, "a Button in a cycle through on_press/on_toggle is collected")
+# ---- cycles through C++ are collected (#441) --------------------------------------------------
+
+
+def collected(build):
+    """build() makes a cycle that runs through C++ (a callback closing over its own widget,
+    built in a function so the closure holds a cell, not a global) and returns a weakref to
+    a member. Only the cycle collector can free it."""
+    r = build()
+    gc.collect()
+    return r() is None
+
+
+def button_press():
+    c = mcrfpy.Button(icon="x")
+    c.on_press = lambda: c
+    return weakref.ref(c)
+
+
+def button_toggle():
+    c = mcrfpy.Button(icon="x", toggle=True)
+    c.on_toggle = lambda on: c
+    return weakref.ref(c)
+
+
+def button_in_frame():
+    fr = mcrfpy.Frame()
+    b = mcrfpy.Button(icon="x")
+    b.on_press = lambda: fr
+    fr.children.append(b)
+    return weakref.ref(fr)
+
+
+check(collected(button_press), "a Button in a cycle through on_press is collected")
+check(collected(button_toggle), "a Button in a cycle through on_toggle is collected")
+check(collected(button_in_frame), "a Frame holding a Button whose on_press refers to the Frame is collected")
 
 theme.update(saved)
 if errors:

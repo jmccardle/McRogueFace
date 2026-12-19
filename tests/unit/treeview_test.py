@@ -275,13 +275,34 @@ tv.root.children.append(s)
 del s
 gc.collect()
 check(type(tv.root.children[0]) is Sub and tv.root.children[0].extra == 5, "a subclass node survives in the view's tree")
-cyc = mcrfpy.TreeView(size=(50, 50), root=TN("r"))
-cyc.on_select = lambda n: cyc
-cyc.root.data = cyc
-w = weakref.ref(cyc)
-del cyc
-gc.collect()
-check(w() is None, "a TreeView in a cycle through its callbacks and its nodes' data is collected")
+
+
+def collected(build):
+    """build() makes a cycle that runs through C++ (a callback closing over its own widget,
+    built in a function so the closure holds a cell, not a global) and returns a weakref to
+    a member. Only the cycle collector can free it."""
+    r = build()
+    gc.collect()
+    return r() is None
+
+
+def tree_callback(attr):
+    def build():
+        t = mcrfpy.TreeView(size=(50, 50), root=TN("r"))
+        setattr(t, attr, lambda *a: t)
+        return weakref.ref(t)
+    return build
+
+
+def tree_node_data():
+    t = mcrfpy.TreeView(size=(50, 50), root=TN("r", children=[TN("c")]))
+    t.root.children[0].data = t
+    return weakref.ref(t)
+
+
+for attr in ("on_select", "on_activate", "on_expand", "on_collapse", "on_check"):
+    check(collected(tree_callback(attr)), f"a TreeView in a cycle through {attr} is collected")
+check(collected(tree_node_data), "a TreeView in a cycle through a node's data is collected")
 
 theme.update(saved)
 if errors:

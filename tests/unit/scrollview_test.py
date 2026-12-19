@@ -167,12 +167,31 @@ except ValueError:
 # ---- constructor scroll, cycles --------------------------------------------------------------
 v2 = mcrfpy.ScrollView(size=(50, 50), scroll=(0, 10), children=[mcrfpy.Frame(size=(50, 200))])
 check(tuple(v2.scroll) == (0, 10), f"scroll= in the constructor (after children): {tuple(v2.scroll)}")
-c = mcrfpy.ScrollView(size=(10, 10))
-c.on_scroll = lambda *a: c
-r = weakref.ref(c)
-del c
-gc.collect()
-check(r() is None, "a ScrollView in a cycle is collected")
+def collected(build):
+    """build() makes a cycle that runs through C++ (a callback closing over its own widget,
+    built in a function so the closure holds a cell, not a global) and returns a weakref to
+    a member. Only the cycle collector can free it."""
+    r = build()
+    gc.collect()
+    return r() is None
+
+
+def scrollview_own():
+    c = mcrfpy.ScrollView(size=(10, 10))
+    c.on_scroll = lambda *a: c
+    return weakref.ref(c)
+
+
+def scrollview_child():
+    sv = mcrfpy.ScrollView(size=(10, 10))
+    f = mcrfpy.Frame()
+    sv.children.append(f)
+    f.on_click = lambda *a: sv
+    return weakref.ref(sv)
+
+
+check(collected(scrollview_own), "a ScrollView in a cycle through its on_scroll is collected")
+check(collected(scrollview_child), "a ScrollView in a cycle through a child's callback is collected")
 
 theme.update(saved)
 if errors:
