@@ -101,6 +101,9 @@ void ConsolePanel::buildParts()
     colour_btn_->toggled = !colour_;
     copy_btn_ = makeButton(icon(icons::copy), "Copy the selection, or all output");
     clear_btn_ = makeButton(icon(icons::clear), "Clear the output");
+    editor_btn_ = makeButton(icon(icons::edit), "Code editor");
+    editor_btn_->toggle = true;
+    send_btn_ = makeButton(icon(icons::edit) + icon(0x2192), "Send the selection, or all output, to the editor");
     DevTools* tools = &tools_;
     smaller_->press_hook = [tools]() {
         tools->setFontSize(static_cast<unsigned>(std::max(8, static_cast<int>(tools->effectiveFontSize()) - 2)));
@@ -115,7 +118,18 @@ void ConsolePanel::buildParts()
     clear_btn_->press_hook = [weak]() {
         if (auto p = weak.lock()) p->clearLog();
     };
-    setButtons({smaller_, larger_, colour_btn_, copy_btn_, clear_btn_});
+    editor_btn_->toggle_hook = [tools](bool open) {
+        if (open) tools->showEditor(true);
+        else tools->hideEditor();
+    };
+    send_btn_->press_hook = [weak, tools]() {
+        auto p = weak.lock();
+        if (!p || !p->log_) return;
+        std::string text;
+        if (!p->log_->selectedText(text)) text = p->log_->logText();
+        tools->sendToEditor(text);
+    };
+    setButtons({smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, send_btn_, editor_btn_});
     close_hook = [tools]() {
         tools->hideConsole();
         return true;   // handled: hidden through the tools (kept, with its log and history)
@@ -130,7 +144,7 @@ void ConsolePanel::buildParts()
 
 std::vector<std::shared_ptr<UIDrawable>> ConsolePanel::widgets() const
 {
-    return {log_, input_, smaller_, larger_, colour_btn_, copy_btn_, clear_btn_};
+    return {log_, input_, smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, editor_btn_, send_btn_};
 }
 
 // ---- layout ---------------------------------------------------------------------------------
@@ -175,7 +189,7 @@ void ConsolePanel::applyFont(unsigned px)
         w->font_choice.size = px;
         w->fontChanged();
     }
-    for (const auto& b : {smaller_, larger_, colour_btn_, copy_btn_, clear_btn_}) {
+    for (const auto& b : {smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, editor_btn_, send_btn_}) {
         if (!b) continue;
         b->font_choice.size = px;
         b->fitSize();
@@ -306,6 +320,12 @@ void ConsolePanel::copyLog()
     std::string err;
     if (mcrf::clipboard::set(text, &err) != mcrf::clipboard::Status::Ok)
         DevTools::report("console copy: the clipboard refused" + (err.empty() ? std::string() : ": " + err));
+}
+
+void ConsolePanel::setEditorToggled(bool open)
+{
+    if (editor_btn_) editor_btn_->toggled = open;
+    markDirty();
 }
 
 void ConsolePanel::setColour(bool on)

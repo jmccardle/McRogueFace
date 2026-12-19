@@ -26,6 +26,7 @@
 #include "devtools/PyExec.h"
 #include "devtools/DevTools.h"
 #include "devtools/ConsolePanel.h"
+#include "devtools/EditorPanel.h"
 #include <iostream>
 #include <memory>
 #include <string>
@@ -437,10 +438,11 @@ PyObject* consoleState(PyObject*, PyObject*)
             c->input()->position.x, c->input()->position.y));
         if (!console) return nullptr;
     }
-    // Every title-bar button of a tool, by icon: its rect in window pixels.
+    // Every title-bar button of a tool, as "<tool>:<icon>": its rect in window pixels.
     mcrf::PyRef buttons(PyDict_New());
     if (!buttons) return nullptr;
-    for (UIPanel* panel : {static_cast<UIPanel*>(tools.console())}) {
+    const std::pair<const char*, UIPanel*> panels[] = {{"console", tools.console()}, {"editor", tools.editor()}};
+    for (const auto& [tool, panel] : panels) {
         if (!panel) continue;
         if (auto parts = panel->inputChildren())
             for (const auto& part : *parts) {
@@ -449,7 +451,8 @@ PyObject* consoleState(PyObject*, PyObject*)
                 const sf::FloatRect r = b->layoutBounds();
                 mcrf::PyRef rect(Py_BuildValue("(ffff)", panel->position.x + r.left, panel->position.y + r.top,
                                                r.width, r.height));
-                if (!rect || PyDict_SetItemString(buttons.get(), b->icon.c_str(), rect.get()) < 0) return nullptr;
+                const std::string key = std::string(tool) + ":" + b->icon;
+                if (!rect || PyDict_SetItemString(buttons.get(), key.c_str(), rect.get()) < 0) return nullptr;
             }
     }
     if (auto* c = tools.console(); c && console.get() != Py_None) {
@@ -461,10 +464,24 @@ PyObject* consoleState(PyObject*, PyObject*)
                                        c->position.y + content->position.y + lr.top, lr.width, lr.height));
         if (!rect || PyDict_SetItemString(console.get(), "log_rect", rect.get()) < 0) return nullptr;
     }
-    int wrappers = panelWrapperCount(tools.console());
+    mcrf::PyRef editor(Py_NewRef(Py_None));
+    if (auto* e = tools.editor()) {
+        const std::string text = e->editor()->text();
+        const sf::Vector2f es = e->expandedSize();
+        editor = mcrf::PyRef(Py_BuildValue("{s:O,s:O,s:O,s:s#,s:s,s:s,s:(ff),s:(ff)}", "visible",
+                                           tools.editorVisible() ? Py_True : Py_False, "open",
+                                           tools.editorOpen() ? Py_True : Py_False, "focused",
+                                           tools.focusWithin(e) ? Py_True : Py_False, "text", text.data(),
+                                           (Py_ssize_t)text.size(), "syntax", e->editor()->syntax().c_str(), "title",
+                                           e->title.c_str(), "pos", e->position.x, e->position.y, "size", es.x, es.y));
+        if (!editor) return nullptr;
+    }
+    int wrappers = panelWrapperCount(tools.console()) + panelWrapperCount(tools.editor());
     if (auto* c = tools.console())
         for (const auto& w : c->widgets()) wrappers += liveWrapper(w.get());
-    return Py_BuildValue("{s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "buttons", buttons.get(), "enabled",
+    if (auto* e = tools.editor())
+        for (const auto& w : e->widgets()) wrappers += liveWrapper(w.get());
+    return Py_BuildValue("{s:O,s:O,s:O,s:O,s:I,s:O,s:i,s:O}", "editor", editor.get(), "buttons", buttons.get(), "enabled",
                          McRFPy_API::game->devToolsEnabled() ? Py_True : Py_False, "owns_focus",
                          tools.ownsFocus() ? Py_True : Py_False, "font_size", tools.effectiveFontSize(), "ticking",
                          tools.ticking() ? Py_True : Py_False, "wrappers", wrappers, "console", console.get());

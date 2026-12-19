@@ -1,6 +1,6 @@
 #pragma once
-// #730 (plan-730-native-console §2): the developer tools of one window -- the console (and,
-// later in this branch, the code editor and the scene explorer) -- built natively on the
+// #730 (plan-730-native-console §2): the developer tools of one window -- the console, the
+// code editor (and, later in this branch, the scene explorer) -- built natively on the
 // engine overlay out of the native widgets. Owned by GameEngine beside the window's overlay
 // (main_devtools, devTools(id)).
 //
@@ -17,6 +17,7 @@
 //   - Overlay rules: no Timer, no Animation, no Python wrapper for any part; periodic work
 //     (draining output written by other threads) ticks on the WidgetClock. release() drops
 //     every panel before CPython finalizes (#468); between runs nothing holds Python.
+#include "Python.h"   // first, before any system header: it sets the feature macros
 #include "WidgetClock.h"
 #include <memory>
 #include <string>
@@ -28,6 +29,7 @@ namespace mcrf {
 
 class EngineOverlay;
 class ConsolePanel;
+class EditorPanel;
 
 class DevTools : public ClockClient {
 public:
@@ -48,6 +50,20 @@ public:
     void hideAll();
     bool consoleVisible() const;
 
+    // The code editor: drawn only while the console is. show/hide/toggle set whether it is
+    // open (the console's ✎); showing the console brings an open editor back, hiding the
+    // console hides it (still open). showEditor shows the console too, unfocused.
+    bool showEditor(bool focus);
+    void hideEditor();
+    void toggleEditor();
+    bool editorVisible() const;
+    bool editorOpen() const { return editor_open_; }
+    // The console's send-to-editor: `text` replaces the editor's (one undoable edit), the
+    // editor opens and takes the focus.
+    void sendToEditor(const std::string& text);
+    // The editor's ▶: the console shown (its focus unchanged), `src` run there.
+    void runInConsole(const std::string& src);
+
     // ---- focus ------------------------------------------------------------------------------
     // Whether the overlay's focus is within a tool panel: "the developer tools own the keyboard"
     // (#613: nothing is held for the game then).
@@ -66,6 +82,7 @@ public:
     unsigned effectiveFontSize() const;
 
     ConsolePanel* console() const { return console_.get(); }
+    EditorPanel* editor() const { return editor_.get(); }
     EngineOverlay& overlay() const { return overlay_; }
 
     // ---- ClockClient: output other threads wrote ------------------------------------------
@@ -82,7 +99,12 @@ private:
     void applyFont();
 
     EngineOverlay& overlay_;
+    bool buildEditor();
+    void syncEditorButton();
+
     std::shared_ptr<ConsolePanel> console_;
+    std::shared_ptr<EditorPanel> editor_;
+    bool editor_open_ = false;
     unsigned font_size_ = 0;
 };
 

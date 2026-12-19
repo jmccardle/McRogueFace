@@ -56,6 +56,8 @@ public:
     // Copy the log's selection, else all of its text, to the clipboard.
     void copyLog();
     void setColour(bool on);
+    // The ✎ button's state, set by DevTools when the editor opens or closes.
+    void setEditorToggled(bool open);
     bool colour() const { return colour_; }
     // Font size changed (DevTools::setFontSize; 0: the theme's): every widget and the layout follow.
     void applyFont(unsigned px);
@@ -80,7 +82,7 @@ private:
     DevTools& tools_;
     std::weak_ptr<ConsolePanel> self_console_;
     std::shared_ptr<UITextArea> log_, input_;
-    std::shared_ptr<UIButton> smaller_, larger_, colour_btn_, copy_btn_, clear_btn_;
+    std::shared_ptr<UIButton> smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, editor_btn_, send_btn_;
     std::shared_ptr<ConsoleChannel> channel_;
     std::vector<std::string> block_;   // the lines of an incomplete statement
     std::string prompt_ = ">>> ";

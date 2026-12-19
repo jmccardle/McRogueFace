@@ -2,6 +2,7 @@
 #include "Python.h"   // first: it sets the feature macros
 #include "devtools/DevTools.h"
 #include "devtools/ConsolePanel.h"
+#include "devtools/EditorPanel.h"
 #include "devtools/PyExec.h"
 #include "EngineOverlay.h"
 #include "GameEngine.h"
@@ -38,7 +39,7 @@ bool DevTools::focusWithin(const UIPanel* panel) const
 
 bool DevTools::ownsFocus() const
 {
-    return focusWithin(console_.get());
+    return focusWithin(console_.get()) || focusWithin(editor_.get());
 }
 
 void DevTools::releaseFocus()
@@ -72,6 +73,7 @@ bool DevTools::showConsole(bool focus)
         overlay_.add(console_);
         console_->drain();
     }
+    if (editor_open_ && !editorVisible() && buildEditor()) overlay_.add(editor_);   // row 60
     if (focus && console_->input()) W::requestFocus(console_->input());
     updateTicking();
     return true;
@@ -80,9 +82,78 @@ bool DevTools::showConsole(bool focus)
 void DevTools::hideConsole()
 {
     if (!consoleVisible()) return;
+    if (editorVisible()) {   // hidden with the console, still open
+        if (focusWithin(editor_.get())) releaseFocus();
+        overlay_.remove(editor_);
+    }
     if (focusWithin(console_.get())) releaseFocus();
     overlay_.remove(console_);
     updateTicking();
+}
+
+// ---- the editor -----------------------------------------------------------------------------------
+
+bool DevTools::buildEditor()
+{
+    if (editor_) return true;
+    const sf::FloatRect r = overlay_.root()->localBounds();
+    try {
+        editor_ = EditorPanel::create(*this, {std::round(r.width * 0.6f), std::round(r.height * 0.4f)});
+    } catch (const std::exception& e) {
+        report(std::string("cannot open the editor: ") + e.what());
+        return false;
+    }
+    editor_->position = {std::round(r.width * 0.2f), std::round(r.height * 0.45f)};
+    return true;
+}
+
+bool DevTools::editorVisible() const
+{
+    return editor_ && overlay_.contains(*editor_);
+}
+
+bool DevTools::showEditor(bool focus)
+{
+    if (!consoleVisible() && !showConsole(false)) return false;
+    if (!buildEditor()) return false;
+    editor_open_ = true;
+    if (!editorVisible()) overlay_.add(editor_);
+    if (focus && editor_->editor()) W::requestFocus(editor_->editor());
+    syncEditorButton();
+    return true;
+}
+
+void DevTools::hideEditor()
+{
+    editor_open_ = false;
+    if (editorVisible()) {
+        if (focusWithin(editor_.get())) releaseFocus();
+        overlay_.remove(editor_);
+    }
+    syncEditorButton();
+}
+
+void DevTools::toggleEditor()
+{
+    if (editorVisible()) hideEditor();
+    else showEditor(true);
+}
+
+void DevTools::syncEditorButton()
+{
+    if (console_) console_->setEditorToggled(editor_open_);
+}
+
+void DevTools::sendToEditor(const std::string& text)
+{
+    if (!showEditor(true)) return;
+    editor_->replaceText(text);
+}
+
+void DevTools::runInConsole(const std::string& src)
+{
+    if (!consoleVisible() && !showConsole(false)) return;
+    console_->runSource(src, "<editor>");
 }
 
 void DevTools::toggleConsole()
@@ -98,7 +169,7 @@ void DevTools::toggleConsole()
 
 void DevTools::hideAll()
 {
-    hideConsole();
+    hideConsole();   // the editor with it (still open: it comes back with the console)
 }
 
 // ---- font ---------------------------------------------------------------------------------------
@@ -117,6 +188,7 @@ void DevTools::setFontSize(unsigned px)
 void DevTools::applyFont()
 {
     if (console_) console_->applyFont(font_size_);
+    if (editor_) editor_->applyFont(font_size_);
 }
 
 // ---- the clock ----------------------------------------------------------------------------------
@@ -136,7 +208,9 @@ void DevTools::tick(int)
 void DevTools::release()
 {
     stopTicking();
+    if (editor_) overlay_.remove(editor_);
     if (console_) overlay_.remove(console_);
+    editor_.reset();
     console_.reset();
 }
 

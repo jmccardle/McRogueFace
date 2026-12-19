@@ -43,6 +43,8 @@ def click_rect(rect, dx=0.5, dy=0.5):
 
 
 scene = mcrfpy.Scene("t730_native")
+keys = []
+scene.on_key = lambda k, s: keys.append(k.name)
 mcrfpy.current_scene = scene
 mcrfpy.set_dev_console(True)
 check(st()["console"] is None, "nothing is built before the console is first opened")
@@ -110,26 +112,75 @@ def scenario(timer, runtime):
     # ---- font size buttons --------------------------------------------------------------------
     size0 = st()["font_size"]
     b = st()["buttons"]
-    click_rect(b["\u2295"])
+    click_rect(b["console:\u2295"])
     check(st()["font_size"] == size0 + 2 and con()["title"] == f"Console {size0 + 2}px",
           f"the larger button: {st()['font_size']} {con()['title']}")
     check(con()["focus"] == "input", "a title-bar button leaves the focus in the input")
-    click_rect(st()["buttons"]["\u2296"])
-    click_rect(st()["buttons"]["\u2296"])
+    click_rect(st()["buttons"]["console:\u2296"])
+    click_rect(st()["buttons"]["console:\u2296"])
     check(st()["font_size"] == size0 - 2, "the smaller button")
     for _ in range(20):
-        click_rect(st()["buttons"]["\u2296"])
+        click_rect(st()["buttons"]["console:\u2296"])
     check(st()["font_size"] == 8, f"clamped at 8: {st()['font_size']}")
     for _ in range(20):
-        click_rect(st()["buttons"]["\u2295"])
+        click_rect(st()["buttons"]["console:\u2295"])
     check(st()["font_size"] == 32, f"clamped at 32: {st()['font_size']}")
     # ---- colour toggle -------------------------------------------------------------------------
-    click_rect(st()["buttons"]["\u25d0"])
+    click_rect(st()["buttons"]["console:\u25d0"])
     check(con()["colour"] is False, "the colour button turns the display plain")
-    click_rect(st()["buttons"]["\u25d0"])
+    click_rect(st()["buttons"]["console:\u25d0"])
     check(con()["colour"] is True, "and back")
+    # ---- the code editor ------------------------------------------------------------------------
+    click_rect(st()["buttons"]["console:\u270e"])
+    e = st()["editor"]
+    res = mcrfpy.window.resolution
+    W, H = res[0], res[1]
+    check(e["visible"] and e["focused"] and e["syntax"] == "python", f"the console's edit button opens the editor, focused, Python colours on: {e}")
+    check(e["pos"] == (round(W * 0.2), round(H * 0.45)) and e["size"] == (round(W * 0.6), round(H * 0.4)),
+          f"first geometry 20%/45%, 60% x 40%: {e['pos']} {e['size']}")
+    keys.clear()
+    tap("f5")
+    check(keys == [], f"the focused editor swallows F5: {keys}")
+    import __main__
+    automation.typewrite("w = 0\nw += 2")
+    automation.hotkey("ctrl", "enter")
+    log = con()["log"]
+    check(getattr(__main__, "w", None) == 2, f"Ctrl+Enter runs the text once: w == {getattr(__main__, 'w', None)}")
+    check(st()["editor"]["text"] == "w = 0\nw += 2", f"the text stays after a run: {st()['editor']['text']!r}")
+    check(">>> w = 0" in log and "... w += 2" in log, "the run is echoed line by line in the console")
+    check(con()["history"][-1] != "w += 2", "an editor run is not added to the input line's history")
+    click_rect(st()["buttons"]["editor:\u25b6"])
+    check(__main__.w == 2, "the run button runs it again (w = 0; w += 2)")
+    click_rect(st()["buttons"]["editor:\u00b6"])
+    check(st()["editor"]["syntax"] == "", "the syntax button turns colours off")
+    click_rect(st()["buttons"]["editor:\u00b6"])
+    check(st()["editor"]["syntax"] == "python", "and on")
+    before = st()["editor"]["text"]
+    click_rect(st()["buttons"]["editor:\u232b"])
+    check(st()["editor"]["text"] == "", "the clear button empties the editor")
+    automation.hotkey("ctrl", "z")
+    check(st()["editor"]["text"] == before, f"and Ctrl+Z brings the text back: {st()['editor']['text']!r}")
+    click_rect(st()["buttons"]["console:\u270e\u2192"])
+    e = st()["editor"]
+    check(e["text"] == con()["log"] and "w += 2" in e["text"] and e["focused"],
+          "the send button puts all of the log in the editor and focuses it")
+    automation.hotkey("ctrl", "z")
+    check(st()["editor"]["text"] == before, "the send is one undoable edit")
+    tap("escape")
+    check(not st()["owns_focus"] and st()["editor"]["visible"], "Esc in the editor releases the focus; it stays open")
+    grave()                          # focus the console
+    grave()                          # hide it: the editor goes too, still open
+    e = st()["editor"]
+    check(not e["visible"] and e["open"], f"hiding the console hides the editor (still open): {e['visible']} {e['open']}")
+    grave()
+    check(st()["editor"]["visible"] and con()["focus"] == "input", "showing the console brings the editor back")
+    click_rect(st()["buttons"]["editor:\u2715"])
+    e = st()["editor"]
+    check(not e["visible"] and not e["open"] and con()["visible"], "the editor's close button closes it alone")
+    W1 = st()["wrappers"]
+    check(W1 == 0, f"no editor part has a wrapper: {W1}")
     # ---- clear ---------------------------------------------------------------------------------
-    click_rect(st()["buttons"]["\u232b"])
+    click_rect(st()["buttons"]["console:\u232b"])
     check(con()["log"].strip() == "", f"the clear button empties the log: {con()['log'][:60]!r}")
     # ---- N3: a widget fault goes to the log and stderr, never fails the run --------------------
     hooks.console_fault("input")
@@ -139,7 +190,7 @@ def scenario(timer, runtime):
     tap("escape")
     check(not con()["focused"] and con()["visible"] and not st()["owns_focus"], "Esc: unfocused, still open")
     automation.typewrite("1\n")     # reaches the game, not the console
-    click_rect(st()["buttons"]["\u2715"])
+    click_rect(st()["buttons"]["console:\u2715"])
     c = con()
     check(not c["visible"] and "forced fault" in c["log"], "the close button hides it; the log is kept")
     check(st()["ticking"] is False, "nothing ticks while every tool is hidden")
