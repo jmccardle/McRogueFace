@@ -140,6 +140,37 @@ check(st["selected"] is not None and st["wrappers"] == before,
       f"it takes clicks and keys on the overlay, still without wrappers: {st}")
 probe.tree_remove()
 
+# ---- control characters in names are drawn as visible glyphs, never fed to the terminal --------
+# (#730 review: a drawable or scene name is any Python str; the TreeView paints rows as terminal
+# bytes, so an ESC in a name used to run as an escape sequence.) C0 controls and DEL draw as the
+# U+2400 control pictures, a C1 control as its 7-bit form (ESC picture + the final character).
+EVIL = "ev\x1b]2;pwned\x07il\x1b[2J\x9b31m\n\t\x7f"
+evil = mcrfpy.Frame(pos=(0, 0), size=(10, 10), name=EVIL)
+s1.children.append(evil)
+probe.tree_open(0.0, 0.0, 500.0, 500.0)
+shot()
+st = probe.tree_state()
+screen = st["screen"]
+line = next((ln for ln in screen.split("\n") if "ev" in ln and "il" in ln), "")
+check(line != "", f"the evil frame's row is on screen: {screen!r}")
+check(not any(ord(c) < 0x20 or 0x7F <= ord(c) < 0xA0 for c in screen.replace("\n", "")),
+      f"no control character reaches the terminal's cells: {line!r}")
+check("ev\u241b]2;pwned\u2407il\u241b[2J\u241b[31m\u240a\u2409\u2421" in line,
+      f"each control draws as its picture (C1 as ESC picture + final): {line!r}")
+check("pwned" not in st["title"], f"an OSC in a name does not set the terminal title: {st['title']!r}")
+check(evil.name == EVIL, "the stored name is unchanged")
+probe.tree_remove()
+s1.children.remove(evil)
+
+# the same in a TextInput's placeholder (painted the same way; the text itself refuses controls)
+ti = mcrfpy.TextInput(pos=(0, 0), size=(400, 40), placeholder="a\x1b[2Jb\x9bc")
+s1.children.append(ti)
+shot()
+st = probe.textarea_screen(ti)
+check("a\u241b[2Jb\u241b[c" in st["screen"], f"a placeholder draws its controls as pictures: {st['screen']!r}")
+check(ti.placeholder == "a\x1b[2Jb\x9bc", "the stored placeholder is unchanged")
+s1.children.remove(ti)
+
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")
     sys.exit(1)

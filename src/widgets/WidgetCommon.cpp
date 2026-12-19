@@ -57,6 +57,24 @@ int cellWidth(uint32_t cp)
     return w > 2 ? 2 : w;
 }
 
+int controlPicture(char32_t cp, char32_t (&out)[2])
+{
+    if (cp < 0x20) {
+        out[0] = 0x2400 + cp;
+        return 1;
+    }
+    if (cp == 0x7F) {
+        out[0] = 0x2421;
+        return 1;
+    }
+    if (cp >= 0x80 && cp < 0xA0) {
+        out[0] = 0x241B;
+        out[1] = cp - 0x40;
+        return 2;
+    }
+    return 0;
+}
+
 bool textOrBytes(PyObject* value, std::string& out, const char* what)
 {
     if (PyBytes_Check(value)) {

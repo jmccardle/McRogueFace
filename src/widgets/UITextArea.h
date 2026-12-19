@@ -71,6 +71,7 @@ public:
     // Build the parts. `self` is this widget's own shared_ptr (the parts' parent link). Once.
     void build(const std::shared_ptr<UITextArea>& self);
     bool built() const { return surface_.built(); }
+    const mcrf::widgets::Surface& surface() const { return surface_; }   // the cells (tests read them)
     Mode mode() const { return mode_; }
 
     // ---- UIDrawable --------------------------------------------------------------------

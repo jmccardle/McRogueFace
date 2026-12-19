@@ -365,8 +365,16 @@ void UITextArea::paint()
         if (show_placeholder && vrow == 0) {
             const std::u32string ph = mcrf::widgets::decode(placeholder);
             w.style(muted);
+            // The placeholder is any string (the text itself refuses controls): a tab is spacing,
+            // any other control draws as its picture (controlPicture), never as itself.
+            std::u32string shown;
             for (char32_t cp : ph) {
-                if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) continue;
+                char32_t pic[2];
+                const int n = cp == U'\t' ? 0 : mcrf::widgets::controlPicture(cp, pic);
+                if (n == 0) shown.push_back(cp);
+                else shown.append(pic, static_cast<size_t>(n));
+            }
+            for (char32_t cp : shown) {
                 const int nx = advanceX(x, cp);
                 if (nx > cols) break;
                 if (cp == U'\t') { for (int k = x; k < nx; ++k) w.codepoint(U' '); }

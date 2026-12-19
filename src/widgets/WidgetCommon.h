@@ -38,6 +38,14 @@ void appendUtf8(std::string& out, uint32_t cp);
 // libghostty-vt's own width tables, so layout and display agree.
 int cellWidth(uint32_t cp);
 
+// How a widget draws a control character it was handed as text (a name, a label, a placeholder):
+// a widget paints its cells as terminal bytes, so a raw control would run as one (an ESC starts an
+// escape sequence). A C0 control or DEL draws as its U+2400 control picture (ESC: U+241B), a C1
+// control (U+0080-U+009F) as its 7-bit form, the ESC picture followed by the final character
+// (U+009B CSI: U+241B '['). Returns how many code points it put in `out` (1 or 2), or 0 when `cp`
+// is not a control and draws as itself. Only the drawing changes: the stored text keeps it.
+int controlPicture(char32_t cp, char32_t (&out)[2]);
+
 // A Python str or bytes as UTF-8 bytes (bytes are taken as they are). False with a Python
 // error set otherwise.
 bool textOrBytes(PyObject* value, std::string& out, const char* what);

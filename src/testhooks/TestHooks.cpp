@@ -14,6 +14,7 @@
 #include "McRFPy_API.h"
 #include "PyWrap.h"
 #include "McRFPy_Doc.h"
+#include "TerminalLayer.h"
 #include "UIFrame.h"
 #include "widgets/SceneTreeModel.h"
 #include "widgets/UIButton.h"
@@ -284,7 +285,8 @@ PyObject* treeOpen(PyObject*, PyObject* args)
     Py_RETURN_NONE;
 }
 
-// tree_state -> {"rows": n, "selected_row": label or None, "wrappers": live wrappers}
+// tree_state -> {"rows": n, "selected": label or None, "wrappers": n, "screen": str, "title": str}
+// (draws the tree offscreen first)
 PyObject* treeState(PyObject*, PyObject*)
 {
     auto view = overlayTree().lock();
@@ -296,7 +298,39 @@ PyObject* treeState(PyObject*, PyObject*)
     const int rows = view->visibleRowCount();
     mcrf::PyRef sel(view->selected() ? PyUnicode_FromString(view->model()->row(view->selected()).label.c_str())
                                      : Py_NewRef(Py_None));
-    return Py_BuildValue("{s:i,s:O,s:n}", "rows", rows, "selected", sel.get(), "wrappers", (Py_ssize_t)wrappers);
+    {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
+        sf::RenderTexture rt;
+        const sf::FloatRect b = view->layoutBounds();
+        if (!rt.create(static_cast<unsigned>(b.left + b.width) + 1, static_cast<unsigned>(b.top + b.height) + 1)) {
+            PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
+            return nullptr;
+        }
+        view->render({0.f, 0.f}, rt);
+    }
+    TerminalLayer* term = view->surface().term();
+    const std::string screen = term ? term->screenText() : std::string();
+    const std::string title = term ? term->title() : std::string();
+    return Py_BuildValue("{s:i,s:O,s:n,s:s#,s:s#}", "rows", rows, "selected", sel.get(), "wrappers",
+                         (Py_ssize_t)wrappers, "screen", screen.data(), (Py_ssize_t)screen.size(), "title",
+                         title.data(), (Py_ssize_t)title.size());
+}
+
+// textarea_screen, widget -> {"screen": its cells' text, "title": its terminal's title}
+PyObject* textareaScreen(PyObject*, PyObject* obj)
+{
+    if (!PyObject_TypeCheck(obj, &mcrfpydef::PyUITextAreaType) && !PyObject_TypeCheck(obj, &mcrfpydef::PyUITextInputType)) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.textarea_screen: a TextArea or TextInput");
+        return nullptr;
+    }
+    auto& w = reinterpret_cast<PyUITextAreaObject*>(obj)->data;
+    TerminalLayer* term = w ? w->surface().term() : nullptr;
+    if (!term) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.textarea_screen: not laid out yet");
+        return nullptr;
+    }
+    const std::string screen = term->screenText(), title = term->title();
+    return Py_BuildValue("{s:s#,s:s#}", "screen", screen.data(), (Py_ssize_t)screen.size(), "title", title.data(),
+                         (Py_ssize_t)title.size());
 }
 
 PyObject* treeRemove(PyObject*, PyObject*)
@@ -327,10 +361,12 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, explorer_generation, MCRF_SIG("()", "int"), MCRF_DESC("The explorer model's generation (views rebuild when it moves)."))},
     {"treeview_model", treeviewModel, METH_O,
      MCRF_METHOD(_mcrf_testhooks, treeview_model, MCRF_SIG("(view: TreeView)", "dict"), MCRF_DESC("The entry count and generation of a Python TreeView's node model."))},
+    {"textarea_screen", textareaScreen, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, textarea_screen, MCRF_SIG("(widget: TextArea | TextInput)", "dict"), MCRF_DESC("The text of a TextArea's cells and its terminal's title."))},
     {"tree_open", treeOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native TreeView of the explorer model on the engine overlay."))},
     {"tree_state", treeState, METH_NOARGS,
-     MCRF_METHOD(_mcrf_testhooks, tree_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay tree's row count, selected label and the live wrapper count."))},
+     MCRF_METHOD(_mcrf_testhooks, tree_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay tree's row count, selected label, live wrapper count, its cells' text (screen) and its terminal's title."))},
     {"tree_remove", treeRemove, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay tree away."))},
     {nullptr, nullptr, 0, nullptr}};

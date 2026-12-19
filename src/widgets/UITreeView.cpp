@@ -349,7 +349,7 @@ void UITreeView::paint()
         int sx = 0;   // screen column reached
         int cur = -1;
         bool wrote_last = false;
-        auto put = [&](char32_t cp, const mcrf::TermStyle& st, int key) {
+        auto put1 = [&](char32_t cp, const mcrf::TermStyle& st, int key) {
             const int wd = W::cellWidth(cp);
             if (wd <= 0) {   // a combining mark goes with the glyph before it
                 if (wrote_last) w.codepoint(cp);
@@ -373,6 +373,13 @@ void UITreeView::paint()
                 sx = std::min(cols, x + wd - hs);
             }
             x += wd;
+        };
+        // Model text is any string: a control character draws as its picture, never as itself.
+        auto put = [&](char32_t cp, const mcrf::TermStyle& st, int key) {
+            char32_t pic[2];
+            const int n = W::controlPicture(cp, pic);
+            if (n == 0) return put1(cp, st, key);
+            for (int i = 0; i < n; ++i) put1(pic[i], st, key);
         };
         mcrf::TermStyle base;
         base.bg = bg;

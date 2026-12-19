@@ -114,6 +114,7 @@ public:
     int visibleRowCount();                     // every flattened row (rebuilt if needed)
     int pageRows() const;                      // rows on screen
     sf::Vector2i cellSize() const { return surface_.cellSize(); }
+    const mcrf::widgets::Surface& surface() const { return surface_; }   // the cells (tests read them)
     mcrf::TreeKey keyAt(sf::Vector2f local);   // the row under a local point (0: none)
     // Refresh the flattened rows now if the model or the expansion changed (render and input do).
     void sync();
