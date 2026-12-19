@@ -539,6 +539,35 @@ PyObject* consoleState(PyObject*, PyObject*)
                          tools.ticking() ? Py_True : Py_False, "wrappers", wrappers, "console", console.get());
 }
 
+// window_image, path -> None: what the window shows, saved as an image: the frame
+// automation.screenshot() captures (captureFrame), then the engine overlay drawn on top, as
+// doFrame draws it. The screenshot never has the overlay; this does.
+PyObject* windowImage(PyObject*, PyObject* arg)
+{
+    const char* path = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
+    if (!path || !McRFPy_API::game) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.window_image: a path (str), with an engine");
+        return nullptr;
+    }
+    sf::Image frame;
+    if (!McRFPy_API::game->captureFrame(frame)) return nullptr;
+    sf::Texture tex;
+    sf::RenderTexture rt;
+    if (!tex.loadFromImage(frame) || !rt.create(frame.getSize().x, frame.getSize().y)) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
+        return nullptr;
+    }
+    rt.clear(sf::Color::Transparent);
+    rt.draw(sf::Sprite(tex));
+    McRFPy_API::game->overlay().draw(rt);
+    rt.display();
+    if (!rt.getTexture().copyToImage().saveToFile(path)) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s", path);
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 // console_fault, widget ("input" | "log") -> None: a terminal fault of that console widget, as
 // libghostty-vt would report one (decision N3: reported, never fatal).
 PyObject* consoleFault(PyObject*, PyObject* arg)
@@ -591,6 +620,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_exec, MCRF_SIG("(src: str, mode: str, colour: bool = False)", "dict"), MCRF_DESC("Run src through the developer tools' executor (mcrf::PyExec) as '<console>'; its result and output."))},
     {"console_state", consoleState, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, console_state, MCRF_SIG("()", "dict"), MCRF_DESC("The developer tools' state: enabled, focus, font size, live wrappers of their parts, and the console's log, input, block, prompt and history."))},
+    {"window_image", windowImage, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, window_image, MCRF_SIG("(path: str)", "None"), MCRF_DESC("Save what the window shows: the captured frame with the engine overlay drawn on top."))},
     {"console_fault", consoleFault, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {nullptr, nullptr, 0, nullptr}};

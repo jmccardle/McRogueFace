@@ -52,9 +52,27 @@ timers_before = len(mcrfpy.timers)
 results = {}
 
 
+import os
+import tempfile
+
+shot_dir = tempfile.mkdtemp(prefix="native730_", dir=os.getcwd())
+
+
+def png(name):
+    with open(os.path.join(shot_dir, name), "rb") as fh:
+        return fh.read()
+
+
 def scenario(timer, runtime):
     timer.stop()
+    hooks.window_image(os.path.join(shot_dir, "win_closed.png"))
+    automation.screenshot(os.path.join(shot_dir, "shot_closed.png"))
     grave()
+    hooks.window_image(os.path.join(shot_dir, "win_open.png"))
+    automation.screenshot(os.path.join(shot_dir, "shot_open.png"))
+    check(png("win_closed.png") == png("shot_closed.png"), "window_image is the screenshot while no tool is open")
+    check(png("shot_open.png") == png("shot_closed.png"), "the screenshot does not have the console")
+    check(png("win_open.png") != png("win_closed.png"), "the window does (window_image differs with the console open)")
     c = con()
     check(c["visible"] and c["focused"] and c["focus"] == "input", f"the hotkey opens it, input focused: {c['focus']}")
     check(c["log"].startswith("McRogueFace ") and "Python 3." in c["log"].splitlines()[0],
