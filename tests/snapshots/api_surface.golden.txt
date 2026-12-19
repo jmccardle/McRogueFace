@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (39) ===
+=== FROZEN TYPES (40) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -967,6 +967,61 @@ submodule clipboard
   meth get :: get(pos: tuple[float, ...]) -> float
   meth sample :: sample(size: tuple[int, int], world_origin: tuple[float, float] = (0.0, 0.0), world_size: tuple[float, float] = None, mode: str = 'fbm', octaves: int = 4) -> HeightMap
   meth turbulence :: turbulence(pos: tuple[float, ...], octaves: int = 4) -> float
+[Panel]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop buttons: Any (rw)
+  prop closable: bool (rw)
+  prop content: Frame (ro)
+  prop draggable: bool (rw)
+  prop expanded_size: Vector (rw)
+  prop focus_target: Drawable | None (rw)
+  prop focus_within: bool (ro)
+  prop focused: bool (ro)
+  prop font: Font | None (rw)
+  prop font_size: int | None (rw)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop h: float (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop margin: float (rw)
+  prop minimizable: bool (rw)
+  prop minimized: bool (rw)
+  prop name: str (rw)
+  prop on_click: Callable | None (rw)
+  prop on_close: callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_minimize: callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop pos: Vector (rw)
+  prop raise_on_press: bool (rw)
+  prop size: Any (rw)
+  prop theme: Theme | None (rw)
+  prop title: str (rw)
+  prop title_height: float (ro)
+  prop vert_margin: float (rw)
+  prop visible: bool (rw)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth bring_to_front :: bring_to_front() -> None
+  meth close :: close() -> None
+  meth focus :: focus() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Scene]
   prop active: bool (ro)
   prop children: UICollection (ro)

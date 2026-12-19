@@ -24,6 +24,24 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIFrame::inputChildren
     return children;
 }
 
+void UIFrame::addChild(const std::shared_ptr<UIFrame>& frame, const std::shared_ptr<UIDrawable>& d)
+{
+    if (!frame || !d) throw std::logic_error("Frame::addChild: null drawable");
+    if (!UIDrawable::canAdopt(frame, d.get())) {
+        PyErr_Clear();
+        throw std::logic_error("Frame::addChild: a frame cannot contain itself or an ancestor");
+    }
+    d->removeFromParent();
+    auto& kids = *frame->children;
+    const bool was_empty = kids.empty();
+    if (!d->z_index_explicit) d->z_index = frame->children_z.next_auto(kids);   // #552
+    kids.push_back(d);
+    d->setParent(frame);
+    frame->children_z.added(d->z_index, was_empty);
+    frame->children_need_sort = true;
+    frame->markContentDirty();
+}
+
 UIFrame::UIFrame()
 : outline(0)
 {

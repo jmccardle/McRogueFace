@@ -5,12 +5,14 @@
 #include "Common.h"
 #include "Python.h"
 #include "InputEvent.h"
+#include "PyCallable.h"
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 
 class PyFont;
+class UIDrawable;
 namespace mcrf { struct Theme; }
 
 namespace mcrf {
@@ -70,6 +72,28 @@ inline sf::Color faded(sf::Color c, float opacity)
 // Call a Python callback whose return value is not read (on_change, on_toggle, on_press). A
 // raise is reported as a callback error (#569). `args` may be null (no arguments).
 void callIgnoringResult(PyObject* callable, PyObject* args, const char* what);
+
+// Small Python property helpers shared by the widgets (each false/-1 with a Python error set).
+bool refuseDelete(PyObject* value, const char* name);          // true (and AttributeError) on del
+bool pyBool(PyObject* value, bool& out, const char* name);    // exactly a bool
+PyObject* pyStr(const std::string& utf8);                      // new reference
+// A one-line label: a str with no control characters.
+bool pyLabel(PyObject* value, std::string& out, const char* name);
+// A callable property: None clears it.
+bool setCallable(std::unique_ptr<PyCallable>& c, PyObject* value, const char* name);
+PyObject* getCallable(const std::unique_ptr<PyCallable>& c);   // new reference (None if unset)
+
+// Focus helpers (plan-730 §6.3). The focus of the root `d` is under: the engine overlay's when
+// it is overlay content, else its scene's. Read without validating (no Python runs): what a
+// widget draws with.
+std::shared_ptr<UIDrawable> rootFocus(const UIDrawable& d);
+// Whether the root's focus is `d` or a descendant of it.
+bool focusWithin(const UIDrawable& d);
+// Move the focus of the root `d` is under to `d` (the overlay's setFocus, else the scene's).
+// False (and nothing happens) when `d` is under no root or is hidden. Runs focus callbacks.
+bool requestFocus(const std::shared_ptr<UIDrawable>& d);
+// Whether `d` is `ancestor` or below it (parent links only).
+bool isWithin(const UIDrawable& d, const UIDrawable& ancestor);
 
 }  // namespace widgets
 }  // namespace mcrf

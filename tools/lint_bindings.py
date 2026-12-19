@@ -124,7 +124,8 @@ TYPE_CLASS = {
     "PyThemeType": "identity",
     "PyUITextAreaType": "identity",  # #730: widgets
     "PyUITextInputType": "identity",
-    "PyUIButtonType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
+    "PyUIButtonType": "identity",
+    "PyUIPanelType": "identity",  # #730: mutable, shared by widgets (mcrfpy.theme)
     "PyUIEntityCollectionType": "identity", "PyUICollectionType": "identity",
     "PyDijkstraMapType": "identity",
     # 3D

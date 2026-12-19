@@ -48,6 +48,11 @@ public:
     void move(sf::Vector2f);
     PyObjectsEnum derived_type() override final;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
+    // #730: C++ owners (the native widgets, the overlay's content) add a child as
+    // frame.children.append() does: `d` leaves its old parent (#442), gets the next free z_index
+    // if it has none (#552), goes last. Throws std::logic_error if `d` is `frame` or an
+    // ancestor of it.
+    static void addChild(const std::shared_ptr<UIFrame>& frame, const std::shared_ptr<UIDrawable>& d);
     
     // Geometry (#692): local (0, 0) is the top-left of the box
     sf::FloatRect localBounds() const override;            // the box (outline not counted)

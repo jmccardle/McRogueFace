@@ -303,6 +303,7 @@ const char* ImGuiSceneExplorer::getTypeName(UIDrawable* drawable) {
         case PyObjectsEnum::UITEXTAREA:   return "TextArea";
         case PyObjectsEnum::UITEXTINPUT:  return "TextInput";
         case PyObjectsEnum::UIBUTTON:     return "Button";
+        case PyObjectsEnum::UIPANEL:      return "Panel";
         case PyObjectsEnum::UINATIVE:     return "(native)";
         case PyObjectsEnum::UIVIEWPORT3D: return "Viewport3D";
         default:                          return "Unknown";

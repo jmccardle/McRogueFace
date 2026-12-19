@@ -119,6 +119,8 @@
 #include "UIArc.h"
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
+#include "widgets/NativeProbe.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
 #include "Resources.h"
@@ -740,6 +742,13 @@ static PyMethodDef mcrfpyMethods[] = {
                    "The algorithm ensures minimal grid traversal between two points.")
      )},
 
+    {"_native_probe", mcrf::widgets::native_probe, METH_VARARGS,
+     MCRF_METHOD(mcrfpy, _native_probe,
+         MCRF_SIG("(action: str, *args)", "object"),
+         MCRF_DESC("Testing hook (#730), not API: drives native widgets Python cannot reach (engine-overlay "
+                   "content, the native scene-explorer model) and returns plain values."),
+         MCRF_RETURNS("object: depends on the action")
+     )},
     {"_sync_storage", mcrfpy_sync_storage, METH_NOARGS,
      MCRF_METHOD(mcrfpy, _sync_storage,
          MCRF_SIG("()", "None"),
@@ -1044,6 +1053,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUITextAreaType,  // #730
         &mcrfpydef::PyUITextInputType,
         &mcrfpydef::PyUIButtonType,
+        &mcrfpydef::PyUIPanelType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1067,6 +1077,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUITextAreaType,  // #730: widgets
         &mcrfpydef::PyUITextInputType,
         &mcrfpydef::PyUIButtonType,
+        &mcrfpydef::PyUIPanelType,
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,

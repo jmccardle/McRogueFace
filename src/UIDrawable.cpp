@@ -13,6 +13,7 @@
 #include "UIArc.h"
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -58,6 +59,8 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyUITextAreaObject*)self)->data;
         case PyObjectsEnum::UIBUTTON:
             return ((PyUIButtonObject*)self)->data;
+        case PyObjectsEnum::UIPANEL:
+            return ((PyUIPanelObject*)self)->data;
         default:
             PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
@@ -1068,6 +1071,9 @@ void UIDrawable::removeFromParent() {
             view->children_need_sort = true;
         }
     }
+    else {
+        p->releaseChild(this);   // #730: a widget's own child (a Panel's content or button)
+    }
 
     parent.reset();
     updatePyIdentityPin();
@@ -1429,6 +1435,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UITEXTAREA, PyUITextAreaObject, PyUITextAreaType, UITextArea, o->weakreflist = NULL;)
         MCRF_WRAP(UITEXTINPUT, PyUITextAreaObject, PyUITextInputType, UITextArea, o->weakreflist = NULL;)
         MCRF_WRAP(UIBUTTON, PyUIButtonObject, PyUIButtonType, UIButton, o->weakreflist = NULL;)
+        MCRF_WRAP(UIPANEL, PyUIPanelObject, PyUIPanelType, UIPanel, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
             return nullptr;
@@ -2296,6 +2303,7 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextAreaType)) objtype = PyObjectsEnum::UITEXTAREA;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextInputType)) objtype = PyObjectsEnum::UITEXTINPUT;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIButtonType)) objtype = PyObjectsEnum::UIBUTTON;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIPanelType)) objtype = PyObjectsEnum::UIPANEL;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

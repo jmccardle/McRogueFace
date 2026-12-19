@@ -44,6 +44,7 @@ enum PyObjectsEnum : int
     UITEXTAREA,  // #730: TextArea (log and document modes)
     UITEXTINPUT, // #730: TextInput (UITextArea in input mode)
     UIBUTTON,    // #730: Button
+    UIPANEL,     // #730: Panel
     UINATIVE,    // #730: engine-owned native drawables (mcrf::Tooltip): never wrapped (to_python refuses)
 };
 
@@ -111,6 +112,10 @@ public:
     // #730: the children the hit-test descends into, in draw order (sorted by z_index first if
     // that is pending, as render() would), or null for a drawable that has none.
     virtual std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() { return nullptr; }
+    // #730: `child`, whose parent is this drawable, is leaving it (removeFromParent). An owner
+    // that keeps such children outside a Frame's or GridView's children vector (a Panel's
+    // content and title-bar buttons) drops it here. Called before the parent link is cleared.
+    virtual void releaseChild(UIDrawable* child) {}
     // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
     // and clear it: the order render() draws, and the hit-test tests, them in.
     static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);

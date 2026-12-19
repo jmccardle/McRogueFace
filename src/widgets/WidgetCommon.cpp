@@ -1,4 +1,8 @@
 #include "widgets/WidgetCommon.h"
+#include "EngineOverlay.h"
+#include "GameEngine.h"
+#include "PyScene.h"
+#include "UIDrawable.h"
 #include "McRFPy_API.h"
 #include "PyFont.h"
 #include "PyWrap.h"
@@ -150,6 +154,104 @@ void callIgnoringResult(PyObject* callable, PyObject* args, const char* what)
     PyRef cb(Py_NewRef(callable));   // the callback may replace itself
     PyRef r(args ? PyObject_CallObject(cb.get(), args) : PyObject_CallNoArgs(cb.get()));
     if (!r) mcrf::print_callback_error(what);
+}
+
+bool refuseDelete(PyObject* value, const char* name)
+{
+    if (value) return false;
+    PyErr_Format(PyExc_AttributeError, "cannot delete %s", name);
+    return true;
+}
+
+bool pyBool(PyObject* value, bool& out, const char* name)
+{
+    if (!PyBool_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a bool, not %.200s", name, Py_TYPE(value)->tp_name);
+        return false;
+    }
+    out = value == Py_True;
+    return true;
+}
+
+PyObject* pyStr(const std::string& utf8)
+{
+    return PyUnicode_DecodeUTF8(utf8.data(), static_cast<Py_ssize_t>(utf8.size()), "replace");
+}
+
+bool pyLabel(PyObject* value, std::string& out, const char* name)
+{
+    std::string s;
+    if (!pyString(value, s, name)) return false;
+    for (char32_t c : decode(s)) {
+        if (c < 0x20 || (c >= 0x7F && c < 0xA0)) {
+            PyErr_Format(PyExc_ValueError, "%s is one line with no control characters", name);
+            return false;
+        }
+    }
+    out = std::move(s);   // only a valid label replaces the old one
+    return true;
+}
+
+bool setCallable(std::unique_ptr<PyCallable>& c, PyObject* value, const char* name)
+{
+    if (value == Py_None) {
+        c.reset();
+        return true;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be callable or None", name);
+        return false;
+    }
+    c = std::make_unique<PyCallable>(value);
+    return true;
+}
+
+PyObject* getCallable(const std::unique_ptr<PyCallable>& c)
+{
+    if (c && !c->isNone()) return Py_NewRef(c->borrow());
+    Py_RETURN_NONE;
+}
+
+bool isWithin(const UIDrawable& d, const UIDrawable& ancestor)
+{
+    if (&d == &ancestor) return true;
+    for (auto p = d.getParent(); p; p = p->getParent())
+        if (p.get() == &ancestor) return true;
+    return false;
+}
+
+std::shared_ptr<UIDrawable> rootFocus(const UIDrawable& d)
+{
+    if (auto* game = McRFPy_API::game) {
+        auto& overlay = game->overlay();
+        if (overlay.contains(d)) return overlay.focus();
+    }
+    auto scene = d.owningScene();
+    return scene ? scene->focus.lock() : nullptr;
+}
+
+bool focusWithin(const UIDrawable& d)
+{
+    auto f = rootFocus(d);
+    return f && isWithin(*f, d);
+}
+
+bool requestFocus(const std::shared_ptr<UIDrawable>& d)
+{
+    if (!d) return false;
+    auto* game = McRFPy_API::game;
+    if (!game) return false;
+    auto& overlay = game->overlay();
+    if (overlay.contains(*d)) {
+        if (!overlay.focusable(*d)) return false;
+        overlay.setFocus(game->windowInput(0), d);
+        return true;
+    }
+    auto scene = d->owningScene();
+    auto* pyscene = scene ? dynamic_cast<PyScene*>(scene.get()) : nullptr;
+    if (!pyscene || !pyscene->focusable(*d)) return false;
+    pyscene->setFocus(d);
+    return true;
 }
 
 }  // namespace widgets

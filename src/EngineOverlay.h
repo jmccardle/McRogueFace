@@ -66,6 +66,8 @@ public:
     // (if it was given its FocusIn), then the new one's FocusIn, unless a callback moved the
     // focus again or an exit is pending (#557).
     void setFocus(WindowInput& in, std::shared_ptr<UIDrawable> d);
+    // The focus as it stands, not validated (no handler runs): what a widget draws with.
+    std::shared_ptr<UIDrawable> focus() const { return focus_.lock(); }
     // The focus, after ending it (with FocusOut) if it is no longer focusable. Null when none.
     std::shared_ptr<UIDrawable> validFocus(WindowInput& in);
     // A key or text event: to the focused drawable, then each ancestor, until one consumes it

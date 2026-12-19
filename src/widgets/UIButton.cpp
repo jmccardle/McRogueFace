@@ -365,14 +365,7 @@ PyObject* str_of(const std::string& s)
 // A label: one line of text with no control characters.
 bool to_label(PyObject* value, std::string& out, const char* name)
 {
-    if (!mcrf::widgets::pyString(value, out, name)) return false;
-    for (char32_t c : mcrf::widgets::decode(out)) {
-        if (c < 0x20 || (c >= 0x7F && c < 0xA0)) {
-            PyErr_Format(PyExc_ValueError, "%s is one line with no control characters", name);
-            return false;
-        }
-    }
-    return true;
+    return mcrf::widgets::pyLabel(value, out, name);   // a rejected label leaves the old one
 }
 
 bool to_optional_label(PyObject* value, std::optional<std::string>& out, const char* name)
