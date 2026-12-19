@@ -662,6 +662,8 @@ void GameEngine::doFrame()
     // #557: a callback that raises SystemExit stops the frame's dispatch; the frame
     // returns, and the loop exits at the top (see run()).
     currentScene()->update();
+    refreshOverlayHover();   // #730: overlay content changed under a still pointer
+    if (McRFPy_API::exitPending()) return;
     testTimers(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
@@ -1238,6 +1240,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
         in.pointer_px = injected ? gameToWindowCoords(p) : p;
+        in.pointer_in_window = true;
     };
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
@@ -1359,6 +1362,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         // it: the motion and the release made outside are what capture is for.)
         if (event.type == sf::Event::LostFocus && in.capture.buttons &&
             !releaseCapturedButtons(in.capture.buttons)) return;
+        in.pointer_in_window = false;   // #730: no refresh until a motion places it again
         clearHover(in, in.hover_pos, in.hover_px);   // exits report the last hover position (#730: overlay's too)
         if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
         return;
@@ -1559,6 +1563,32 @@ void GameEngine::routeHover(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     in.hover_pos = ev.pos;   // #363: what a window leave reports
     in.hover_px = ev.pixel;
+    hoverAt(in, ev, true);
+}
+
+void GameEngine::refreshOverlayHover()
+{
+    if (!main_overlay.takeHoverDirty()) return;
+    auto& in = main_input;
+    if (!in.pointer_in_window) return;   // the next motion into the window hit-tests anew
+    const sf::Vector2u size = renderSize();
+    if (in.pointer_px.x < 0.f || in.pointer_px.y < 0.f ||
+        in.pointer_px.x >= static_cast<float>(size.x) || in.pointer_px.y >= static_cast<float>(size.y)) return;
+    mcrf::InputEvent ev;
+    ev.kind = mcrf::InputKind::MouseMove;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
+    ev.mods = in.mods;
+    ev.pos = ev.local = in.pointer;
+    ev.pixel = in.pointer_px;
+    ev.buttons_down = in.buttons_down;
+    in.hover_pos = ev.pos;
+    in.hover_px = ev.pixel;
+    hoverAt(in, ev, false);   // the pointer did not move: enters and exits only
+}
+
+void GameEngine::hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool moves)
+{
     const auto stack = inputStack();
     // The hover path: the overlay's if it has one (it covers the scene), else the scene's. The
     // passive sets (transparent drawables containing the point, reached before the target)
@@ -1575,7 +1605,7 @@ void GameEngine::routeHover(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     for (const auto& hop : passive) now.push_back({hop.node, depthOf(*hop.node), true});
     for (const auto& hop : scene_passive) now.push_back({hop.node, depthOf(*hop.node), false});
     UIDrawable* target = path.empty() ? nullptr : path.back().node.get();
-    hoverDiff(in, ev, std::move(now), target, true);
+    hoverDiff(in, ev, std::move(now), target, moves);
 }
 
 void GameEngine::clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel)
@@ -2071,6 +2101,8 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
 
     // C++ scene update
     currentScene()->update();
+    refreshOverlayHover();   // #730: overlay content changed under a still pointer
+    if (McRFPy_API::exitPending()) return actual_dt;
 
     // Timers run on simulation_time (not runtime): step() is the deterministic headless
     // clock, which is the whole point of driving time explicitly from a test.

@@ -558,6 +558,13 @@ private:
     // the scene's; the passive sets follow it (overlay's, then the scene's). Diffed against
     // the window's hover state (hoverDiff).
     void routeHover(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
+    // The hover hit-test and diff of routeHover at `ev`; `moves`: a motion (MouseMove to every
+    // hovered drawable and the capture's holder).
+    void hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool moves);
+    // #730: once per frame (doFrame, runSimFrame), before the timers: if the engine overlay's
+    // content changed under a still pointer (EngineOverlay::takeHoverDirty) and the pointer is
+    // in the window, re-run the hover diff at its last position, without moves.
+    void refreshOverlayHover();
     // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
     // diff, against nothing; exits report `pos` / `pixel`.
     void clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel);

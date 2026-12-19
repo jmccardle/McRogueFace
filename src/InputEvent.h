@@ -73,6 +73,9 @@ struct WindowInput {
     sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);
                                        // a window leave reports it to the exit callbacks
     sf::Vector2f hover_px{0.f, 0.f};   // #730: the same point in window pixels
+    // #730: a pointer event (real or injected) has placed the pointer in the window, and it has
+    // not left it or lost the focus since: `pointer` is where it still is.
+    bool pointer_in_window = false;
 
     // #730 (plan 4.4): what the pointer hovers, as of the last hover event: the hover hit path
     // and the passive set (transparent drawables containing the point, reached before the

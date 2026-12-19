@@ -44,6 +44,13 @@ public:
     void remove(const std::shared_ptr<UIDrawable>& d);
     // Whether `d` is attached under the root.
     bool contains(const UIDrawable& d) const;
+    // Hover is hit-tested on pointer motion, so content that appears, disappears or moves under
+    // a still pointer must say so: add() and remove() do, and content that changes its own
+    // visibility or geometry calls markHoverDirty(). The engine then re-runs the hover diff at
+    // the last pointer position once, at the start of the next frame
+    // (GameEngine::refreshOverlayHover). takeHoverDirty() reads and clears the mark.
+    void markHoverDirty() { hover_dirty_ = true; }
+    bool takeHoverDirty() { const bool d = hover_dirty_; hover_dirty_ = false; return d; }
     // The overlay as the router's root: the root frame alone, in window pixels. The root has no
     // handlers, so it is never a target; it is the outermost ancestor on every overlay path.
     InputRoot inputRoot() const;
@@ -81,6 +88,7 @@ private:
     std::weak_ptr<UIDrawable> focus_;
     bool focus_notified_ = false;   // as Scene::focus_notified: owed a FocusOut
     uint64_t focus_serial_ = 0;     // focus changes: one a nested change overtook stops there
+    bool hover_dirty_ = false;
 };
 
 }  // namespace mcrf

@@ -38,12 +38,14 @@ void EngineOverlay::add(const std::shared_ptr<UIDrawable>& d)
     d->setParent(root_);
     root_->children_z.added(d->z_index, was_empty);
     root_->children_need_sort = true;
+    markHoverDirty();
 }
 
 void EngineOverlay::remove(const std::shared_ptr<UIDrawable>& d)
 {
     if (!d || d->getParent() != root_) return;
     d->removeFromParent();
+    markHoverDirty();
 }
 
 bool EngineOverlay::contains(const UIDrawable& d) const
