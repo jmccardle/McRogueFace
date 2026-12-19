@@ -41,13 +41,20 @@ public:
     sf::Vector2u opacity_group_size{0, 0};
     bool opacity_group_warned = false;
 
-    void render(sf::Vector2f, sf::RenderTarget&) override final;
+    void render(sf::Vector2f, sf::RenderTarget&) override;   // #730: a ScrollView adds its scrollbars
     // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
     bool renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
                             sf::Uint8 fill_alpha, sf::Uint8 outline_alpha);
     void move(sf::Vector2f);
-    PyObjectsEnum derived_type() override final;
+    PyObjectsEnum derived_type() override;
+    // #730: where the children's space starts in local space (a ScrollView: minus its scroll).
+    virtual sf::Vector2f childrenOffset() const { return {0.f, 0.f}; }
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
+    // #730: C++ owners (the native widgets, the overlay's content) add a child as
+    // frame.children.append() does: `d` leaves its old parent (#442), gets the next free z_index
+    // if it has none (#552), goes last. Throws std::logic_error if `d` is `frame` or an
+    // ancestor of it.
+    static void addChild(const std::shared_ptr<UIFrame>& frame, const std::shared_ptr<UIDrawable>& d);
     
     // Geometry (#692): local (0, 0) is the top-left of the box
     sf::FloatRect localBounds() const override;            // the box (outline not counted)
@@ -57,6 +64,7 @@ public:
     // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
     bool rendersToTexture() const;
     sf::Vector2f localToChildren(sf::Vector2f local) const override;
+    sf::Vector2f childrenToLocal(sf::Vector2f c) const override;
     bool clipsChildren() const override { return rendersToTexture(); }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;

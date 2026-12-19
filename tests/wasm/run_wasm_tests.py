@@ -557,6 +557,71 @@ def _viewport3d_pixels(page):
     return _expect(not bad, "; ".join(bad) or "mesh, entity and billboard drawn and composited on WebGL")
 
 
+# #730 widgets on WebGL: a Button, a TextInput and a TextArea over a blue Frame, driven by
+# real browser mouse and keyboard events. Each widget must draw (pixels other than the
+# backdrop inside its box, and more than one colour: box plus glyphs), a click must press the
+# Button, and a click then keys must edit each text widget (End / Ctrl+End, then typing).
+WIDGETS_SCENE_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('widgets_web')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768),"
+    " fill_color=mcrfpy.Color(0, 0, 255)))\n"
+    "presses = []\n"
+    "btn = mcrfpy.Button(pos=(100, 100), size=(120, 40), icon='\\u25b6',"
+    " on_press=lambda: presses.append(1))\n"
+    "ti = mcrfpy.TextInput(pos=(100, 200), size=(300, 30), text='hello')\n"
+    "ta = mcrfpy.TextArea(pos=(100, 300), size=(400, 150), text='line one\\nline two')\n"
+    "sc.children.extend([btn, ti, ta])\n"
+    "mcrfpy.current_scene = sc\n"
+)
+WIDGET_BOXES = {"Button": (100, 100, 120, 40), "TextInput": (100, 200, 300, 30),
+                "TextArea": (100, 300, 400, 150)}
+
+
+def t_widgets(page):
+    return with_scene_viewport(page, lambda: _widgets(page))
+
+
+def _widgets(page):
+    out = rp(page, WIDGETS_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the widget scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    bad = []
+    for name, (x, y, w, h) in WIDGET_BOXES.items():
+        colours = {img.getpixel((px, py))[:3] for px in range(x + 2, x + w - 2, 2)
+                   for py in range(y + 2, y + h - 2, 2)}
+        if colours <= {(0, 0, 255)} or len(colours - {(0, 0, 255)}) < 2:
+            bad.append(f"{name} at {(x, y, w, h)} drew {len(colours)} colour(s): {sorted(colours)[:4]}")
+    if bad:
+        return _expect(False, "; ".join(bad))
+    # Mouse coordinates are page coordinates: pin the canvas, 1:1, at the page origin.
+    old_css = page.evaluate("""() => {
+        const c = Module.canvas, old = c.style.cssText;
+        c.style.cssText = `position: fixed; left: 0; top: 0; z-index: 2147483647;
+            width: ${c.width}px; height: ${c.height}px; margin: 0; padding: 0; border: 0`;
+        return old;
+    }""")
+    try:
+        page.mouse.click(160, 120)
+        _wait_frames(page, 2)
+        page.mouse.click(150, 215)
+        _wait_frames(page, 2)
+        page.keyboard.press("End")
+        page.keyboard.type("xy")
+        _wait_frames(page, 2)
+        page.mouse.click(200, 320)
+        _wait_frames(page, 2)
+        page.keyboard.press("Control+End")
+        page.keyboard.type("!")
+        _wait_frames(page, 2)
+    finally:
+        page.evaluate("(css) => { Module.canvas.style.cssText = css; }", old_css)
+    out = rp(page, "print(repr((len(presses), ti.text, ta.text, sc.focused is ta)))").strip()
+    want = repr((1, "helloxy", "line one\nline two!", True))
+    return _expect(out == want, f"presses, TextInput, TextArea, focus -> {out} (want {want})")
+
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -575,6 +640,7 @@ TESTS = [
     ("layer_alpha_pixels", t_layer_alpha_pixels),
     ("terminal_layer", t_terminal_layer),
     ("viewport3d_pixels", t_viewport3d_pixels),
+    ("widgets", t_widgets),
 ]
 
 

@@ -1,5 +1,6 @@
 // GridData.cpp - Pure data layer implementation (#252)
 #include "GridData.h"
+#include <stdexcept>
 #include "UIEntity.h"
 #include "PyTexture.h"
 #include "UIGridView.h"        // #313/#359 - markDirty notifies registered views
@@ -116,6 +117,9 @@ void GridData::cellSizeChanged(sf::Vector2i old)
 bool GridData::ensureTextureForDrawing()
 {
     if (ptex) return true;
+    if (native_owner)
+        throw std::logic_error("GridData: a natively owned grid is being drawn with no texture "
+                               "(engine bug: native owners construct it with its atlas)");
     // #454: called only when nothing in the lookup order has a texture (UIGridView::render).
     auto texture = McRFPy_API::defaultTexture();
     if (!texture) return false;

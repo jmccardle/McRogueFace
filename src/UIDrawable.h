@@ -40,8 +40,18 @@ enum PyObjectsEnum : int
     UIARC,
     UIPARTICLEEMITTER,  // #107
     UIVIEWPORT3D,
-    UIGRIDVIEW  // #252: rendering view for GridData
+    UIGRIDVIEW,  // #252: rendering view for GridData
+    UITEXTAREA,  // #730: TextArea (log and document modes)
+    UITEXTINPUT, // #730: TextInput (UITextArea in input mode)
+    UIBUTTON,    // #730: Button
+    UIPANEL,     // #730: Panel
+    UINATIVE,    // #730: engine-owned native drawables (mcrf::Tooltip): never wrapped (to_python refuses)
+    UISCROLLVIEW,  // #730: ScrollView (a UIFrame subclass; Python: a Frame subtype)
+    UITREEVIEW,    // #730: TreeView
 };
+
+// #730: the kinds whose C++ class is UIFrame or derives from it (children, children_z, ...).
+inline bool isFrameKind(PyObjectsEnum t) { return t == PyObjectsEnum::UIFRAME || t == PyObjectsEnum::UISCROLLVIEW; }
 
 class UIDrawable
 {
@@ -86,14 +96,41 @@ public:
     virtual unsigned inputInterest() const;
     // Kinds this drawable observes natively without being a target for them (Grid: hover).
     virtual unsigned inputTracks() const { return 0; }
+    // #730 (plan-730 §1.2): a press whose target is this drawable leaves the keyboard focus where
+    // it is (a Button: clicking a toolbar button keeps typing in the text field).
+    virtual bool keepsFocusOnPress() const { return false; }
+    // #730: a mouse-button press whose hit path runs through this drawable (it or a descendant
+    // is under the pointer), told before the press is dispatched, whoever then consumes it. An
+    // observation, not an event: C++ only (never Python), it cannot consume, and it must not
+    // change the tree's membership. A Panel raises itself here, so a press its content takes
+    // still brings it to the front.
+    virtual void pressWithin(const mcrf::InputEvent& ev) { (void)ev; }
     // #730: receive one event the router delivers (ev.local is in this drawable's local space,
     // ev.target is the deepest node of the path, ev.over is false for a captured event made
     // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.
     // Must not return with a Python error set.
     virtual mcrf::InputResult onInput(const mcrf::InputEvent& ev);
+    // #730 (plan 6.1): drag with the left button. A draggable drawable is click-opaque (its
+    // interest has MouseButton and MouseMove); a left press that reaches it unconsumed (its
+    // on_click passed, or it has none) is consumed, so it captures the mouse (#590); captured
+    // motion moves it by the pointer delta in its parent's space (the grabbed point stays under
+    // the pointer, rotation included), before on_move runs (a game clamps there); the left
+    // release ends it. No bounds. Under the engine overlay a move calls markHoverDirty().
+    // Overrides of onInput that end in UIDrawable::onInput get it for free.
+    bool draggable() const { return draggable_; }
+    void setDraggable(bool on);                   // off ends a drag in progress
+    bool dragging() const { return dragging_; }
     // #730: the children the hit-test descends into, in draw order (sorted by z_index first if
     // that is pending, as render() would), or null for a drawable that has none.
     virtual std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() { return nullptr; }
+    // #730: `child`, whose parent is this drawable, is leaving it (removeFromParent). An owner
+    // that keeps such children outside a Frame's or GridView's children vector (a Panel's
+    // content and title-bar buttons) drops it here. Called before the parent link is cleared.
+    virtual void releaseChild(UIDrawable* child) {}
+    // #730: whether the hit-test descends into the children at `local` (this drawable's local
+    // space). False keeps them from a region the drawable handles itself (a ScrollView's
+    // scrollbars): there the drawable is tested as if it had no children.
+    virtual bool childrenHitAt(sf::Vector2f local) const { return true; }
     // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
     // and clear it: the order render() draws, and the hit-test tests, them in.
     static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);
@@ -343,8 +380,22 @@ public:
     static void clearChildren(const std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>>& children,
                               const UIDrawable* owner, const Scene* scene);
 
-    // Get the global (screen) position by walking up the parent chain (#102)
+    // Get the global (game) position of `pos`: the parent chain's transform, as drawn and
+    // hit-tested (#102, #730: rotation/origin, a ScrollView's scroll, a Grid's camera, scene.pos).
     sf::Vector2f get_global_position() const;
+
+    // #730: coordinate spaces, ONE implementation for the click test's chain (mcrf::globalToLocal),
+    // Python's to_local / to_global, global_position / global_bounds and TreeView.node_at.
+    // Game coordinates: what on_click's pos is in (the scene's space, scene.pos included).
+    // Root space: the space of the root's members (game coordinates less the scene's pos; window
+    // pixels under the engine overlay). Local space: ev.local's (see localToParentPoint).
+    sf::Vector2f rootToLocal(sf::Vector2f p) const;      // root space -> local
+    sf::Vector2f localToRoot(sf::Vector2f local) const;  // local -> root space
+    sf::Vector2f sceneOffset() const;                    // the pos of the scene holding it (else 0)
+    sf::Vector2f globalToLocal(sf::Vector2f game) const { return rootToLocal(game - sceneOffset()); }
+    sf::Vector2f localToGlobal(sf::Vector2f local) const { return localToRoot(local) + sceneOffset(); }
+    // A point in this drawable's PARENT space (where `position` is) in game coordinates.
+    sf::Vector2f parentSpaceToGlobal(sf::Vector2f p) const;
 
     // #369: the single cache-aware C++ -> Python wrapper conversion for drawables.
     // Returns the live wrapper for this drawable if one exists (preserving object
@@ -421,6 +472,7 @@ public:
     // Children: the space children are placed in, from a point in this drawable's local space,
     // and whether they are clipped to localBounds().
     virtual sf::Vector2f localToChildren(sf::Vector2f local) const { return local; }
+    virtual sf::Vector2f childrenToLocal(sf::Vector2f c) const { return c; }   // its exact inverse
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
     // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
@@ -533,6 +585,23 @@ protected:
     // value is the consume signal (mcrf::InputResult). MouseButton goes to on_click, Scroll to
     // on_scroll(pos, delta); Enter/Exit/Move returns are not read.
     mcrf::InputResult pythonInput(const mcrf::InputEvent& ev);
+    // #730: the drag gesture (see draggable()). `python` is pythonInput's result for a press.
+    mcrf::InputResult dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python);
+    // #730: for widgets that override onInput, so `draggable` works on them too. The rule: a
+    // left press the widget acts on keeps its action; one it does not act on (its Python
+    // handler passed too) starts the drag. inDrag(): this event is the drag's motion or its
+    // left release: hand it to UIDrawable::onInput (it moves before on_move runs).
+    // startDrag(): from a left press the widget does not act on; Consumed if the drag began,
+    // else Pass (not draggable, or the drawable cannot be located).
+    bool inDrag(const mcrf::InputEvent& ev) const {
+        return dragging_ && (ev.kind == mcrf::InputKind::MouseMove ||
+                             (ev.kind == mcrf::InputKind::MouseButton && ev.button == sf::Mouse::Left &&
+                              ev.state == mcrf::KeyState::Released));
+    }
+    mcrf::InputResult startDrag(const mcrf::InputEvent& ev) { return dragInput(ev, mcrf::InputResult::Pass); }
+    bool draggable_ = false;
+    bool dragging_ = false;
+    sf::Vector2f drag_grab_{};                    // the grabbed point, in local space
 
 private:
     // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`

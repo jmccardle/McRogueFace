@@ -12,6 +12,10 @@
 #include "UICircle.h"
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
+#include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
 #include "3d/Viewport3D.h"
 #include "McRFPy_API.h"
 #include "PythonObjectCache.h"
@@ -49,7 +53,7 @@ static ChildZ* collection_z(PyUICollectionObject* self) {
     if (auto scene = self->scene.lock()) return &scene->ui_elements_z;
     auto owner = self->owner.lock();
     if (!owner) return nullptr;
-    if (owner->derived_type() == PyObjectsEnum::UIFRAME) return &std::static_pointer_cast<UIFrame>(owner)->children_z;
+    if (isFrameKind(owner->derived_type())) return &std::static_pointer_cast<UIFrame>(owner)->children_z;
     if (owner->derived_type() == PyObjectsEnum::UIGRIDVIEW) return &std::static_pointer_cast<UIGridView>(owner)->children_z;
     return nullptr;
 }
@@ -98,6 +102,14 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
         return ((PyUIParticleEmitterObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyViewport3DType))
         return ((PyViewport3DObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUITextAreaType) || PyObject_TypeCheck(o, &PyUITextInputType))
+        return ((PyUITextAreaObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUIButtonType))
+        return ((PyUIButtonObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUIPanelType))
+        return ((PyUIPanelObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUITreeViewType))
+        return ((PyUITreeViewObject*)o)->data;
     return nullptr;
 }
 
@@ -1070,7 +1082,7 @@ PyObject* UICollection::find(PyUICollectionObject* self, PyObject* args, PyObjec
             }
 
             // Recursive search into Frame children
-            if (recursive && drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+            if (recursive && isFrameKind(drawable->derived_type())) {
                 auto frame = std::static_pointer_cast<UIFrame>(drawable);
                 // #430: recurse through the child Frame's own children collection
                 // (cached on its children_serial, so this is `frame.children`).
@@ -1106,7 +1118,7 @@ PyObject* UICollection::find(PyUICollectionObject* self, PyObject* args, PyObjec
             }
 
             // Recursive search into Frame children
-            if (recursive && drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+            if (recursive && isFrameKind(drawable->derived_type())) {
                 auto frame = std::static_pointer_cast<UIFrame>(drawable);
                 // #430: the child Frame's own (cached) children collection.
                 PyUICollectionObject* child_coll = (PyUICollectionObject*)UICollection::pyobject_for(
@@ -1219,7 +1231,7 @@ PyObject* UICollection::repr(PyUICollectionObject* self)
 	        // since #252, so grids were tallied as "other".
 	        if (item->asGridData()) { grid_count++; continue; }
 	        switch(item->derived_type()) {
-	            case PyObjectsEnum::UIFRAME: frame_count++; break;
+	            case PyObjectsEnum::UIFRAME: case PyObjectsEnum::UISCROLLVIEW: frame_count++; break;
 	            case PyObjectsEnum::UICAPTION: caption_count++; break;
 	            case PyObjectsEnum::UISPRITE: sprite_count++; break;
 	            default: other_count++; break;

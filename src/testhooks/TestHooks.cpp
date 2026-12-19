@@ -1,0 +1,384 @@
+// #730: _mcrf_testhooks, the testing hooks for the native widget paths Python cannot reach:
+// widgets owned by the engine overlay (which is invisible to Python by construction) and the
+// native scene-explorer model. They build and inspect native objects in C++ and return plain
+// Python values (dicts, lists, str): they never make a Python wrapper for an engine object, so a
+// test can also check that the native paths make none.
+//
+// Compiled only with -DMCRF_TEST_HOOKS=ON (CMakeLists.txt), as a builtin module of its own: never
+// part of mcrfpy, never in a release or package (runtime.check_no_test_hooks refuses a binary that
+// carries this module's name). Tests that import it run only on such a build (tests/run_tests.py).
+#include "testhooks/TestHooks.h"
+#ifdef MCRF_TEST_HOOKS   // (the fuzz harness shares the source list, without the define)
+#include "EngineOverlay.h"
+#include "GameEngine.h"
+#include "McRFPy_API.h"
+#include "PyWrap.h"
+#include "McRFPy_Doc.h"
+#include "TerminalLayer.h"
+#include "UIFrame.h"
+#include "widgets/SceneTreeModel.h"
+#include "widgets/UIButton.h"
+#include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
+#include "widgets/TreeNode.h"
+#include "widgets/UITextArea.h"
+#include "widgets/WidgetCommon.h"
+#include <iostream>
+#include <memory>
+#include <string>
+
+namespace {
+
+// Weak: the overlay owns what the probe opened (the probe holds nothing at exit).
+struct OverlayPanel {
+    std::weak_ptr<UIPanel> panel;
+    std::weak_ptr<UITextArea> target;
+};
+OverlayPanel& overlayPanel()
+{
+    static OverlayPanel s;
+    return s;
+}
+
+mcrf::EngineOverlay* overlayOrRaise()
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no engine");
+        return nullptr;
+    }
+    return &McRFPy_API::game->overlay();
+}
+
+int liveWrapper(const UIDrawable* d)
+{
+    if (!d || d->serial_number == 0) return 0;
+    mcrf::PyRef w(mcrf::live_wrapper(d->serial_number));
+    return w ? 1 : 0;
+}
+
+PyObject* panelOpen(PyObject*, PyObject* args)
+{
+    float x, y, w, h;
+    if (!PyArg_ParseTuple(args, "ffff", &x, &y, &w, &h)) return nullptr;
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    try {
+        auto panel = UIPanel::create({w, h}, "native");
+        panel->position = {x, y};
+        auto target = UITextArea::create(UITextArea::Mode::Document, {w - 20.f, h - panel->titleHeight() - 20.f});
+        target->position = {10.f, 10.f};
+        // N3: an overlay widget's terminal faults are reported, never fail the run.
+        target->setErrorSink([](const std::string& msg) { std::cerr << "overlay TextArea: " << msg << std::endl; });
+        UIFrame::addChild(panel->content(), target);
+        panel->setFocusTarget(target);
+        overlay->add(panel);
+        overlayPanel() = {panel, target};
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks: %s", e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* panelState(PyObject*, PyObject*)
+{
+    auto panel = overlayPanel().panel.lock();
+    auto target = overlayPanel().target.lock();
+    if (!panel || !target) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no overlay panel open");
+        return nullptr;
+    }
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    PyObject* d = PyDict_New();
+    if (!d) return nullptr;
+    bool ok = true;
+    ok &= mcrf::dict_steal(d, "x", PyFloat_FromDouble(panel->position.x)) == 0;
+    ok &= mcrf::dict_steal(d, "y", PyFloat_FromDouble(panel->position.y)) == 0;
+    ok &= mcrf::dict_steal(d, "h", PyFloat_FromDouble(panel->layoutBounds().height)) == 0;
+    ok &= mcrf::dict_steal(d, "title_height", PyFloat_FromDouble(panel->titleHeight())) == 0;
+    ok &= mcrf::dict_steal(d, "visible", PyBool_FromLong(panel->visible)) == 0;
+    ok &= mcrf::dict_steal(d, "minimized", PyBool_FromLong(panel->minimized())) == 0;
+    ok &= mcrf::dict_steal(d, "focus_within", PyBool_FromLong(panel->focusWithin())) == 0;
+    ok &= mcrf::dict_steal(d, "target_focused", PyBool_FromLong(overlay->focus() == target)) == 0;
+    ok &= mcrf::dict_steal(d, "target_text", mcrf::widgets::pyStr(target->text())) == 0;
+    if (!ok) {
+        Py_DECREF(d);
+        return nullptr;
+    }
+    return d;
+}
+
+PyObject* panelWrappers(PyObject*, PyObject*)
+{
+    auto panel = overlayPanel().panel.lock();
+    if (!panel) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no overlay panel open");
+        return nullptr;
+    }
+    int n = liveWrapper(panel.get()) + liveWrapper(overlayPanel().target.lock().get());
+    if (auto parts = panel->inputChildren())
+        for (const auto& p : *parts) n += liveWrapper(p.get());
+    return PyLong_FromLong(n);
+}
+
+PyObject* panelRemove(PyObject*, PyObject*)
+{
+    auto panel = overlayPanel().panel.lock();
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    if (panel) overlay->remove(panel);
+    overlayPanel() = {};
+    Py_RETURN_NONE;
+}
+
+// ---- the native scene explorer's model ------------------------------------------------------
+
+mcrf::SceneTreeModel& explorer()
+{
+    static mcrf::SceneTreeModel model;   // holds no Python object: safe to destroy at exit
+    return model;
+}
+
+// Every row, depth first, every item expanded.
+void explorerWalk(mcrf::TreeKey key, int depth, std::vector<std::pair<mcrf::TreeKey, int>>& out)
+{
+    std::vector<mcrf::TreeKey> kids;
+    explorer().children(key, kids);
+    for (auto k : kids) {
+        out.emplace_back(k, depth);
+        explorerWalk(k, depth + 1, out);
+    }
+}
+
+const char* backingName(mcrf::Backing b)
+{
+    switch (b) {
+        case mcrf::Backing::Python: return "python";
+        case mcrf::Backing::CppOnly: return "cpp";
+        default: return "none";
+    }
+}
+
+// explorer_rows -> {"rows": [(depth, label, detail, backing, checked, emphasized), ...],
+//                   "wrappers_before": n, "wrappers_after": n}
+PyObject* explorerRows(PyObject*, PyObject*)
+{
+    const size_t before = mcrf::live_wrappers().size();
+    explorer().refresh();
+    std::vector<std::pair<mcrf::TreeKey, int>> keys;
+    explorerWalk(0, 0, keys);
+    std::vector<mcrf::TreeRow> rows;
+    rows.reserve(keys.size());
+    for (auto& [k, depth] : keys) rows.push_back(explorer().row(k));
+    const size_t after = mcrf::live_wrappers().size();   // before any Python object is made here
+    mcrf::PyRef list(PyList_New(0));
+    if (!list) return nullptr;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const auto& r = rows[i];
+        mcrf::PyRef checked(r.checked ? PyBool_FromLong(*r.checked) : Py_NewRef(Py_None));
+        mcrf::PyRef t(Py_BuildValue("(issssOO)", keys[i].second, r.label.c_str(), r.detail.c_str(),
+                                    backingName(r.backing), r.icon.c_str(), checked.get(),
+                                    r.emphasized ? Py_True : Py_False));
+        if (!t || PyList_Append(list.get(), t.get()) < 0) return nullptr;
+    }
+    mcrf::PyRef d(PyDict_New());
+    if (!d || mcrf::dict_steal(d.get(), "rows", list.release()) < 0 ||
+        mcrf::dict_steal(d.get(), "wrappers_before", PyLong_FromSize_t(before)) < 0 ||
+        mcrf::dict_steal(d.get(), "wrappers_after", PyLong_FromSize_t(after)) < 0)
+        return nullptr;
+    return d.release();
+}
+
+// The key of row `index` of the last walk order (re-walked: the model's keys are stable).
+bool explorerKey(Py_ssize_t index, mcrf::TreeKey& key)
+{
+    std::vector<std::pair<mcrf::TreeKey, int>> keys;
+    explorerWalk(0, 0, keys);
+    if (index < 0 || static_cast<size_t>(index) >= keys.size()) {
+        PyErr_SetString(PyExc_IndexError, "_mcrf_testhooks: explorer row out of range");
+        return false;
+    }
+    key = keys[static_cast<size_t>(index)].first;
+    return true;
+}
+
+// explorer_describe, index -> (describe text, wrappers before, wrappers after)
+PyObject* explorerDescribe(PyObject*, PyObject* args)
+{
+    Py_ssize_t index;
+    if (!PyArg_ParseTuple(args, "n", &index)) return nullptr;
+    mcrf::TreeKey key;
+    if (!explorerKey(index, key)) return nullptr;
+    const size_t before = mcrf::live_wrappers().size();
+    const std::string text = explorer().describe(key);
+    const size_t after = mcrf::live_wrappers().size();
+    return Py_BuildValue("(snn)", text.c_str(), (Py_ssize_t)before, (Py_ssize_t)after);
+}
+
+// explorer_check, index, bool -> bool (the model took it)
+PyObject* explorerCheck(PyObject*, PyObject* args)
+{
+    Py_ssize_t index;
+    int on;
+    if (!PyArg_ParseTuple(args, "np", &index, &on)) return nullptr;
+    mcrf::TreeKey key;
+    if (!explorerKey(index, key)) return nullptr;
+    return PyBool_FromLong(explorer().setChecked(key, on != 0));
+}
+
+PyObject* explorerGeneration(PyObject*, PyObject*)
+{
+    return PyLong_FromUnsignedLongLong(explorer().generation());
+}
+
+// treeview_model, view -> {"entries": keys the view's NodeTreeModel holds, "generation": g}
+PyObject* treeviewModel(PyObject*, PyObject* view)
+{
+    if (!PyObject_TypeCheck(view, &mcrfpydef::PyUITreeViewType)) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.treeview_model: a TreeView");
+        return nullptr;
+    }
+    auto& v = reinterpret_cast<PyUITreeViewObject*>(view)->data;
+    mcrf::NodeTreeModel* m = v ? v->nodeModel() : nullptr;
+    if (!m) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.treeview_model: no node model");
+        return nullptr;
+    }
+    return Py_BuildValue("{s:n,s:K}", "entries", (Py_ssize_t)m->entryCount(), "generation",
+                         (unsigned long long)m->generation());
+}
+
+// ---- a native TreeView over the explorer model, on the overlay ---------------------------------
+
+std::weak_ptr<UITreeView>& overlayTree()
+{
+    static std::weak_ptr<UITreeView> s;
+    return s;
+}
+
+// tree_open, x, y, w, h -> None: a TreeView of a SceneTreeModel (every scene expanded).
+PyObject* treeOpen(PyObject*, PyObject* args)
+{
+    float x, y, w, h;
+    if (!PyArg_ParseTuple(args, "ffff", &x, &y, &w, &h)) return nullptr;
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    try {
+        auto model = std::make_shared<mcrf::SceneTreeModel>();
+        auto view = UITreeView::create({w, h}, model);
+        // The explorer's wiring: the view reports a check-box toggle, the inspector acts on it.
+        std::weak_ptr<mcrf::SceneTreeModel> inspector = model;
+        view->check_hook = [inspector](mcrf::TreeKey key, bool on) {
+            if (auto m = inspector.lock()) m->setChecked(key, on);
+        };
+        view->position = {x, y};
+        std::vector<mcrf::TreeKey> scenes;
+        model->children(0, scenes);
+        for (auto k : scenes) view->expand(k);
+        overlay->add(view);
+        overlayTree() = view;
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks: %s", e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// tree_state -> {"rows": n, "selected": label or None, "wrappers": n, "screen": str, "title": str}
+// (draws the tree offscreen first)
+PyObject* treeState(PyObject*, PyObject*)
+{
+    auto view = overlayTree().lock();
+    if (!view) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks: no overlay tree open");
+        return nullptr;
+    }
+    const size_t wrappers = mcrf::live_wrappers().size();
+    const int rows = view->visibleRowCount();
+    mcrf::PyRef sel(view->selected() ? PyUnicode_FromString(view->model()->row(view->selected()).label.c_str())
+                                     : Py_NewRef(Py_None));
+    {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
+        sf::RenderTexture rt;
+        const sf::FloatRect b = view->layoutBounds();
+        if (!rt.create(static_cast<unsigned>(b.left + b.width) + 1, static_cast<unsigned>(b.top + b.height) + 1)) {
+            PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
+            return nullptr;
+        }
+        view->render({0.f, 0.f}, rt);
+    }
+    TerminalLayer* term = view->surface().term();
+    const std::string screen = term ? term->screenText() : std::string();
+    const std::string title = term ? term->title() : std::string();
+    return Py_BuildValue("{s:i,s:O,s:n,s:s#,s:s#}", "rows", rows, "selected", sel.get(), "wrappers",
+                         (Py_ssize_t)wrappers, "screen", screen.data(), (Py_ssize_t)screen.size(), "title",
+                         title.data(), (Py_ssize_t)title.size());
+}
+
+// textarea_screen, widget -> {"screen": its cells' text, "title": its terminal's title}
+PyObject* textareaScreen(PyObject*, PyObject* obj)
+{
+    if (!PyObject_TypeCheck(obj, &mcrfpydef::PyUITextAreaType) && !PyObject_TypeCheck(obj, &mcrfpydef::PyUITextInputType)) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.textarea_screen: a TextArea or TextInput");
+        return nullptr;
+    }
+    auto& w = reinterpret_cast<PyUITextAreaObject*>(obj)->data;
+    TerminalLayer* term = w ? w->surface().term() : nullptr;
+    if (!term) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.textarea_screen: not laid out yet");
+        return nullptr;
+    }
+    const std::string screen = term->screenText(), title = term->title();
+    return Py_BuildValue("{s:s#,s:s#}", "screen", screen.data(), (Py_ssize_t)screen.size(), "title", title.data(),
+                         (Py_ssize_t)title.size());
+}
+
+PyObject* treeRemove(PyObject*, PyObject*)
+{
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    if (auto view = overlayTree().lock()) overlay->remove(view);
+    overlayTree().reset();
+    Py_RETURN_NONE;
+}
+
+PyMethodDef methods[] = {
+    {"panel_open", panelOpen, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
+    {"panel_state", panelState, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, panel_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay panel's position, size, visibility, minimized and focus state, and its TextArea's text."))},
+    {"panel_wrappers", panelWrappers, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, panel_wrappers, MCRF_SIG("()", "int"), MCRF_DESC("How many live Python wrappers the overlay panel and its parts have."))},
+    {"panel_remove", panelRemove, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, panel_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay panel away."))},
+    {"explorer_rows", explorerRows, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, explorer_rows, MCRF_SIG("()", "dict"), MCRF_DESC("Every row of the native explorer model, depth first, with the live wrapper count before and after."))},
+    {"explorer_describe", explorerDescribe, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, explorer_describe, MCRF_SIG("(row: int)", "tuple[str, int, int]"), MCRF_DESC("The explorer's describe() text for a row, with the live wrapper count before and after."))},
+    {"explorer_check", explorerCheck, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, explorer_check, MCRF_SIG("(row: int, on: bool)", "bool"), MCRF_DESC("Toggle a row's check box; True if the model took it."))},
+    {"explorer_generation", explorerGeneration, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, explorer_generation, MCRF_SIG("()", "int"), MCRF_DESC("The explorer model's generation (views rebuild when it moves)."))},
+    {"treeview_model", treeviewModel, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, treeview_model, MCRF_SIG("(view: TreeView)", "dict"), MCRF_DESC("The entry count and generation of a Python TreeView's node model."))},
+    {"textarea_screen", textareaScreen, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, textarea_screen, MCRF_SIG("(widget: TextArea | TextInput)", "dict"), MCRF_DESC("The text of a TextArea's cells and its terminal's title."))},
+    {"tree_open", treeOpen, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, tree_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native TreeView of the explorer model on the engine overlay."))},
+    {"tree_state", treeState, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, tree_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay tree's row count, selected label, live wrapper count, its cells' text (screen) and its terminal's title."))},
+    {"tree_remove", treeRemove, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, tree_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay tree away."))},
+    {nullptr, nullptr, 0, nullptr}};
+
+PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,
+                      "Testing hooks (#730): only in a build configured with -DMCRF_TEST_HOOKS=ON.",
+                      -1, methods, nullptr, nullptr, nullptr, nullptr};
+
+}  // namespace
+
+PyObject* mcrf::testhooks::PyInit()
+{
+    return PyModule_Create(&module);
+}
+#endif  // MCRF_TEST_HOOKS

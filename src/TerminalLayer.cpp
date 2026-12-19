@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
+#include <optional>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
@@ -13,6 +15,8 @@
 #include <utility>
 
 #include "EastAsianWide.h"
+#include "FontAtlas.h"
+#include "TerminalWriter.h"
 #include "GameEngine.h"
 #include "GridData.h"
 #include "McRFPy_API.h"
@@ -275,9 +279,8 @@ void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
         resizeTerminal(new_grid_x, new_grid_y);
     } catch (const std::exception& e) {
         // resize() is reached from grid setters that cannot fail, so this is reported like a
-        // failing engine callback; the layer then reports the size mismatch when drawn.
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        // failing engine callback (error_sink); the layer then reports the size mismatch when drawn.
+        reportError(e);
     }
     // A resize can produce output (an in-band size report, mode 2048). No Python caller
     // gets it from here, so it is delivered the way an engine callback is (last: the
@@ -635,6 +638,14 @@ void TerminalLayer::sync(bool notify) {
                         default_bg = true;
                     }
                 }
+                // #730 (A8): ignore_colors draws every cell in the default colours; the cell keeps
+                // its own (the emulator's), so turning it off restores them. Attributes (inverse,
+                // faint, the selection below) still apply, to the defaults.
+                if (ignore_colors_) {
+                    fg = default_fg_;
+                    bg = default_bg_;
+                    default_bg = true;
+                }
                 // Inverse: swap at fill time. The swapped-in background is a real colour, so it
                 // is always drawn. DECSCNM (the whole screen reversed) the library applies to the
                 // default colours it reports; the default background is then the foreground
@@ -647,7 +658,8 @@ void TerminalLayer::sync(bool notify) {
                 // The selection is drawn inverted, as SGR 7 is (so a selected inverse cell shows
                 // its normal colours). Applied after inverse, before faint.
                 if (x >= sel0 && x <= sel1) {
-                    std::swap(fg, bg);
+                    if (has_selection_bg_) bg = selection_bg_;   // #730: the widgets' theme colour
+                    else std::swap(fg, bg);
                     default_bg = false;
                     fl |= CF_SELECTED;
                 }
@@ -659,7 +671,7 @@ void TerminalLayer::sync(bool notify) {
                 }
                 // #565: SGR 58 colours the underline; without it the line is the text's colour.
                 sf::Color ulc = fg;
-                style_colour(style.underline_color, ulc);
+                if (!ignore_colors_) style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
                 if (tiles[i] != tile || fg_[i] != fg || bg_[i] != bg || flags_[i] != fl || ul_[i] != ulc) {
@@ -717,8 +729,7 @@ void TerminalLayer::prepareRead() {
     try {
         sync(true);
     } catch (const std::exception& e) {
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        reportError(e);
     }
 }
 
@@ -752,8 +763,7 @@ void TerminalLayer::tick(int now_ms) {
         try {
             endHold();
         } catch (const std::exception& e) {
-            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-            mcrf::print_callback_exception();
+            reportError(e);
         }
         needs_sync_ = true;
         notifyGrid();
@@ -797,7 +807,32 @@ void TerminalLayer::applyDefaultColours() {
                                          : GhosttyColorRgb{nominal_bg_.r, nominal_bg_.g, nominal_bg_.b};
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &fg), "ghostty_terminal_set(COLOR_FOREGROUND)");
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &bg), "ghostty_terminal_set(COLOR_BACKGROUND)");
-    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &fg), "ghostty_terminal_set(COLOR_CURSOR)");
+    GhosttyColorRgb cur = has_cursor_colour_ ? GhosttyColorRgb{cursor_nominal_.r, cursor_nominal_.g, cursor_nominal_.b} : fg;
+    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur), "ghostty_terminal_set(COLOR_CURSOR)");
+}
+
+void TerminalLayer::setCursorColour(const sf::Color* colour) {
+    has_cursor_colour_ = colour != nullptr;
+    if (colour) cursor_nominal_ = Rgb{colour->r, colour->g, colour->b};
+    if (term_) applyDefaultColours();
+    needs_sync_ = true;
+    markDirty();
+}
+
+void TerminalLayer::setForeground(const sf::Color& colour) {
+    nominal_fg_ = Rgb{colour.r, colour.g, colour.b};
+    if (term_) applyDefaultColours();
+    force_full_ = true;
+    needs_sync_ = true;
+    markDirty();
+}
+
+void TerminalLayer::setSelectionBackground(const sf::Color* colour) {
+    has_selection_bg_ = colour != nullptr;
+    selection_bg_ = colour ? *colour : sf::Color::Transparent;
+    force_full_ = true;
+    needs_sync_ = true;
+    markDirty();
 }
 
 void TerminalLayer::setBackground(const sf::Color* colour) {
@@ -1028,6 +1063,33 @@ bool TerminalLayer::selectedText(std::string& out) {
     const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
     if (r == GHOSTTY_NO_VALUE) return false;
     ck(r, "ghostty_terminal_get(SELECTION)");
+    formatSelection(&sel, out);
+    return true;
+}
+
+bool TerminalLayer::selectAll() {
+    if (!term_) return false;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_select_all(term_, &sel);
+    if (r == GHOSTTY_NO_VALUE) { clearSelection(); return false; }
+    ck(r, "ghostty_terminal_select_all");
+    installSelection(&sel);
+    return true;
+}
+
+std::string TerminalLayer::allText() {
+    std::string out;
+    if (!term_) return out;
+    GhosttySelection sel{};
+    const GhosttyResult r = ghostty_terminal_select_all(term_, &sel);
+    if (r == GHOSTTY_NO_VALUE) return out;
+    ck(r, "ghostty_terminal_select_all");
+    formatSelection(&sel, out);
+    return out;
+}
+
+void TerminalLayer::formatSelection(const void* selection, std::string& out) {
+    const GhosttySelection& sel = *static_cast<const GhosttySelection*>(selection);
     GhosttyFormatter f = nullptr;
     ck(ghostty_formatter_terminal_new(nullptr, &f, term_), "ghostty_formatter_terminal_new");
     struct Free { GhosttyFormatter f; ~Free() { ghostty_formatter_free(f); } } guard{f};
@@ -1039,7 +1101,6 @@ bool TerminalLayer::selectedText(std::string& out) {
     ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim), "ghostty_formatter_set(TRIM)");
     ck(ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &sel), "ghostty_formatter_set(SELECTION)");
     ck(ghostty_formatter_format(f, GhosttyWriter{&appendToString, &out}), "ghostty_formatter_format");
-    return true;
 }
 
 // Ghostty's rules (Surface.zig mouseButtonCallback), through its selection gesture:
@@ -1083,6 +1144,32 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
         drag_abandoned_ = false;
         select_completed = done && selectedText(select_completed_text);
     };
+
+    // #730: a Shift+left press with a selection present moved its end; motion keeps moving it,
+    // the left release completes it. A press of any button proves that release was lost: it
+    // completes the extension first, then is handled as usual (as is focus loss, endExtension()).
+    if (extending_) {
+        auto move_end = [&](float x, float y) {
+            GhosttySelection sel{};
+            const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+            if (r == GHOSTTY_NO_VALUE) return;
+            ck(r, "ghostty_terminal_get(SELECTION)");
+            ref_at(sel.end, x, y);
+            installSelection(&sel);
+        };
+        if (action == GHOSTTY_MOUSE_ACTION_MOTION) {
+            drag_px_ = px;
+            drag_py_ = py;
+            move_end(px, py);
+            return true;
+        }
+        if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
+            move_end(px, py);
+            endExtension();
+            return true;
+        }
+        if (action == GHOSTTY_MOUSE_ACTION_PRESS && !wheel) endExtension();
+    }
 
     if (selecting_) {
         // The program switched screens mid-drag: the gesture's anchor is on the other screen, so
@@ -1131,6 +1218,23 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     }
 
     if (wheel || button <= 0 || action != GHOSTTY_MOUSE_ACTION_PRESS) return false;
+    if (left && (mods & GHOSTTY_MODS_SHIFT)) {
+        // #730: Shift+press extends the selection there is (the non-timed alternative to the
+        // word/line clicks the widgets do not have); with none it starts one, as a press does.
+        GhosttySelection sel{};
+        const GhosttyResult r = ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_SELECTION, &sel);
+        if (r == GHOSTTY_SUCCESS) {
+            swallowed_buttons_ &= ~(1u << button);
+            mouse_buttons_down_ &= ~(1u << button);
+            ref_at(sel.end, px, py);
+            installSelection(&sel);
+            extending_ = true;
+            drag_px_ = px;
+            drag_py_ = py;
+            return true;
+        }
+        if (r != GHOSTTY_NO_VALUE) ck(r, "ghostty_terminal_get(SELECTION)");
+    }
     clearSelection();
     if (!left || (reporting && !(mods & GHOSTTY_MODS_SHIFT))) return false;
 
@@ -1235,10 +1339,8 @@ void TerminalLayer::resolvePendingKey() {
     encoded_keystroke_ = pending_key_.serial;
 }
 
-bool TerminalLayer::takeKeystrokeText(uint32_t cp) {
-    // #564/#730: the keystroke of the Text event being dispatched (0: none, or not a Text event)
-    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
-    const uint64_t serial = ev && ev->kind == mcrf::InputKind::Text ? ev->keystroke : 0;
+bool TerminalLayer::takeKeystrokeText(uint32_t cp, uint64_t serial) {
+    // #564/#730: `serial` is the keystroke of the Text event being dispatched (0: none)
     if (has_pending_key_) {
         if (serial != 0 && pending_key_.serial == serial) {
             has_pending_key_ = false;
@@ -1270,9 +1372,10 @@ void TerminalLayer::flushPendingKeys() {
         try {
             L->resolvePendingKey();
         } catch (const std::exception& e) {
-            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", L->name.c_str(), e.what());
-            mcrf::print_callback_exception();
-            if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+            // reportError() is the whole report (#569): print_callback_exception() decides
+            // whether the run fails. A latch here would fail it even for an exception the script
+            // caught from step().
+            L->reportError(e);
         }
         if (!L->pending_output.empty()) TerminalLayerAPI::flush_from_engine(L);
         if (McRFPy_API::exitPending()) {
@@ -1281,6 +1384,180 @@ void TerminalLayer::flushPendingKeys() {
             return;
         }
     }
+}
+
+// ---- input as C++ methods (#730, audit A2) --------------------------------------------
+
+namespace {
+// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
+// that type nothing).
+struct KeyEntry { int sf_key; int gkey; uint32_t text; };
+
+bool lookup_key_entry(sf::Keyboard::Key k, KeyEntry* out) {
+    static const KeyEntry table[] = {
+        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
+        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
+        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
+        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
+        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
+        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
+        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
+        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
+        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
+        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
+        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
+        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
+        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
+        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
+        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
+        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
+        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
+        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
+        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
+        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
+        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
+        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
+    };
+    const int kv = static_cast<int>(k);
+    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
+        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
+        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
+        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
+        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
+        return true;
+    }
+    for (const auto& e : table) {
+        if (e.sf_key == kv) { *out = e; return true; }
+    }
+    return false;
+}
+
+
+unsigned ghostty_mods(const mcrf::Modifiers& m) {
+    unsigned out = 0;
+    if (m.shift) out |= GHOSTTY_MODS_SHIFT;
+    if (m.ctrl) out |= GHOSTTY_MODS_CTRL;
+    if (m.alt) out |= GHOSTTY_MODS_ALT;
+    if (m.system) out |= GHOSTTY_MODS_SUPER;
+    return out;
+}
+}  // namespace
+
+bool TerminalLayer::hasKey(sf::Keyboard::Key key) {
+    KeyEntry e;
+    return key == sf::Keyboard::Unknown || lookup_key_entry(key, &e);
+}
+
+bool TerminalLayer::keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
+                             uint64_t keystroke) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    unsigned mods = ghostty_mods(m);
+    KeyEntry e{};
+    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
+    // text it types arrives through textInput().
+    const bool unknown = key == sf::Keyboard::Unknown;
+    // #598: the table covers every Key (0 to KeyCount - 1, on every backend): a miss is an engine bug.
+    if (!unknown && !lookup_key_entry(key, &e))
+        throw std::logic_error("TerminalLayer: Key " + std::to_string(static_cast<int>(key)) +
+                               " is missing from the terminal key table (engine bug)");
+    const int action = state == mcrf::KeyState::Released ? GHOSTTY_KEY_ACTION_RELEASE
+                     : state == mcrf::KeyState::Repeated ? GHOSTTY_KEY_ACTION_REPEAT
+                                                         : GHOSTTY_KEY_ACTION_PRESS;
+    // #564: a press or repeat of the live keystroke can be paired with its text.
+    const bool live = keystroke != 0 && action != GHOSTTY_KEY_ACTION_RELEASE;
+    const uint64_t serial = live ? keystroke : 0;
+    resolvePendingKey();   // a press still waiting for its text: none came
+    if (unknown) {
+        // nothing to encode
+    } else if (e.text) {
+        const unsigned flags = kittyKeyboardFlags();
+        const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
+        // A key that types a character sends it through textInput() (on_text); here it is
+        // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
+        // program asked the kitty protocol to report all keys as escape codes.
+        const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
+        if (combo || report_all) {
+            if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
+            if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
+                // Its bytes depend on the text this keystroke types: wait for it.
+                holdKey(PendingKey{e.gkey, action, mods, e.text, serial});
+                registerPendingKey(shared_from_this());
+            } else {
+                std::string t;
+                appendUtf8(t, e.text);
+                encodeKey(e.gkey, action, mods, t, e.text);
+                if (live) markKeystrokeEncoded(serial);
+            }
+        }
+    } else {
+        encodeKey(e.gkey, action, mods, std::string(), 0);
+        if (live) markKeystrokeEncoded(serial);
+    }
+    return flushOutput();
+}
+
+bool TerminalLayer::textInput(const std::u32string& text, uint64_t keystroke) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    for (char32_t cp : text) {
+        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "U+%04X", static_cast<unsigned>(cp));
+            throw std::invalid_argument(std::string("text() takes printable text; ") + buf + " is a key (use key())");
+        }
+        if ((cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+            throw std::invalid_argument("text() cannot send a lone surrogate");
+    }
+    for (char32_t cp : text) {
+        // #564: the text of a keystroke keyInput() already sent is not sent again.
+        if (takeKeystrokeText(static_cast<uint32_t>(cp), keystroke)) continue;
+        std::string t;
+        appendUtf8(t, static_cast<uint32_t>(cp));
+        // No key identity: text from an input method or a layout we know nothing about.
+        encodeKey(GHOSTTY_KEY_UNIDENTIFIED, GHOSTTY_KEY_ACTION_PRESS, 0, t, static_cast<uint32_t>(cp));
+    }
+    return flushOutput();
+}
+
+bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button,
+                               MouseAction maction, const mcrf::Modifiers& m) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    int gbutton = 0;
+    if (button) {
+        switch (*button) {
+            case sf::Mouse::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
+            case sf::Mouse::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
+            case sf::Mouse::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
+            case sf::Mouse::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
+            case sf::Mouse::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
+            default: throw std::invalid_argument("unknown MouseButton");
+        }
+    }
+    // #596: a press or release is of a button; with no button it is motion only.
+    if (!button && maction != MouseAction::Motion)
+        throw std::invalid_argument("a mouse press or release needs a button (button=None with state=None is motion)");
+    const int action = maction == MouseAction::Press ? GHOSTTY_MOUSE_ACTION_PRESS
+                     : maction == MouseAction::Release ? GHOSTTY_MOUSE_ACTION_RELEASE
+                                                       : GHOSTTY_MOUSE_ACTION_MOTION;
+    encodeMouse(cell_x, cell_y, gbutton, action, ghostty_mods(m));
+    // The completed selection is taken even if delivering the output fails. Its text was read
+    // when the drag completed: a press that ended a drag whose release was lost (#590) has
+    // cleared the selection since.
+    if (!flushOutput()) {
+        select_completed = false;
+        select_completed_text.clear();
+        return false;
+    }
+    // A completed selection (#577) is delivered after the event was handled.
+    return deliverCompletedSelection();
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
@@ -1349,8 +1626,15 @@ void TerminalLayer::encodeWheel(float cell_x, float cell_y, double dx, double dy
         encodeMouse(cell_x, cell_y, hbutton, GHOSTTY_MOUSE_ACTION_PRESS, mods);
 }
 
+void TerminalLayer::endExtension() {
+    if (!extending_) return;
+    extending_ = false;
+    select_completed = selectedText(select_completed_text);
+}
+
 void TerminalLayer::encodeFocus(bool gained) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    if (!gained) endExtension();   // #730: a release lost with the focus
     if (!modeEnabled(1004, false)) return;   // focus reporting off: nothing to send
     uint8_t buf[16];
     size_t n = 0;
@@ -1393,6 +1677,81 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     snapToLive();   // accepted pasted text is typed input (#573)
     clearSelection();   // (#577)
     return r;
+}
+
+// =============================================================================
+// Sinks (#730, audit A1/A4)
+// =============================================================================
+
+void TerminalLayer::setIgnoreColors(bool on) {
+    if (on == ignore_colors_) return;
+    ignore_colors_ = on;
+    force_full_ = true;   // every cell is re-resolved at the next sync
+    needs_sync_ = true;
+    notifyGrid();
+}
+
+void TerminalLayer::reportError(const std::exception& e) {
+    if (error_sink) {
+        try {
+            error_sink(std::string("TerminalLayer '") + name + "': " + e.what());
+        } catch (...) {
+            // An error sink that fails has nowhere left to report to; it must not unwind
+            // through the frame loop.
+        }
+        return;
+    }
+    PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
+    mcrf::print_callback_exception();
+}
+
+bool TerminalLayer::flushOutput() {
+    if (flushing) return true;
+    flushing = true;
+    bool ok = true;
+    while (!pending_output.empty()) {
+        std::string chunk;
+        chunk.swap(pending_output);
+        if (PyObject* cb = on_output) {
+            Py_INCREF(cb);   // the callback may replace on_output
+            PyObject* data = PyBytes_FromStringAndSize(chunk.data(), static_cast<Py_ssize_t>(chunk.size()));
+            PyObject* r = data ? PyObject_CallOneArg(cb, data) : nullptr;
+            Py_XDECREF(data);
+            Py_DECREF(cb);
+            if (!r) { ok = false; break; }
+            Py_DECREF(r);
+        } else if (output_sink) {
+            try {
+                output_sink(chunk);
+            } catch (const std::exception& e) {
+                reportError(e);
+            }
+        }
+        // no destination: replies to write() are dropped (documented); input raises first (#572)
+    }
+    flushing = false;
+    return ok;
+}
+
+bool TerminalLayer::deliverCompletedSelection() {
+    if (!select_completed) return true;
+    select_completed = false;
+    const std::string text = std::exchange(select_completed_text, std::string());
+    if (on_select) {
+        mcrf::PyRef cb(Py_NewRef(on_select));   // the callback may replace on_select
+        mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
+        if (!arg) return false;
+        mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
+        return static_cast<bool>(r);
+    }
+    if (select_sink) {
+        try {
+            select_sink(text);
+        } catch (const std::exception& e) {
+            reportError(e);
+        }
+    }
+    return true;
 }
 
 // =============================================================================
@@ -1623,10 +1982,8 @@ void TerminalLayer::render(sf::RenderTarget& target,
     try {
         sync(false);
     } catch (const std::exception& e) {
-        // Inside the render pass there is no Python caller to raise to: report it the
-        // way a failing engine callback is reported.
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        // Inside the render pass there is no Python caller to raise to: error_sink.
+        reportError(e);
         return;
     }
     if (!visible || !texture || !texture->font_atlas) return;
@@ -1701,36 +2058,13 @@ bool require_size(const std::shared_ptr<TerminalLayer>& L) {
 // Input (key/text/mouse/paste/focus) is emit-only: it goes out through on_output, so with none
 // it would vanish. Checked before encoding, so the error does not depend on the event (#572).
 bool require_output(const std::shared_ptr<TerminalLayer>& L) {
-    if (L->on_output) return true;
+    if (L->hasOutputDestination()) return true;
     PyErr_SetString(PyExc_RuntimeError, "on_output is None: TerminalLayer input has nowhere to go");
     return false;
 }
 
-// Deliver pending output to on_output, in order. Re-entrant: a write() from inside the
-// callback only queues its replies, and this loop hands them over after the callback
-// returns. Holds the callable for the length of each call (the callback may replace it).
-// Returns false with the callback's exception set; output queued during that failed call
-// stays queued for the next delivery.
-bool flush(const std::shared_ptr<TerminalLayer>& L) {
-    if (L->flushing) return true;
-    L->flushing = true;
-    bool ok = true;
-    while (!L->pending_output.empty()) {
-        std::string chunk;
-        chunk.swap(L->pending_output);
-        PyObject* cb = L->on_output;
-        if (!cb) continue;   // no on_output: replies to write() are dropped (documented); input raises first (#572)
-        Py_INCREF(cb);
-        PyObject* data = PyBytes_FromStringAndSize(chunk.data(), static_cast<Py_ssize_t>(chunk.size()));
-        PyObject* r = data ? PyObject_CallOneArg(cb, data) : nullptr;
-        Py_XDECREF(data);
-        Py_DECREF(cb);
-        if (!r) { ok = false; break; }
-        Py_DECREF(r);
-    }
-    L->flushing = false;
-    return ok;
-}
+// Deliver pending output (TerminalLayer::flushOutput). False with on_output's exception set.
+bool flush(const std::shared_ptr<TerminalLayer>& L) { return L->flushOutput(); }
 
 // Layer input (see TerminalLayer::submit), then deliver whatever the terminal answered.
 bool submit_and_flush(const std::shared_ptr<TerminalLayer>& L, const std::string& body, bool placed) {
@@ -1834,15 +2168,18 @@ bool glyph_of(const std::shared_ptr<TerminalLayer>& L, long long index, uint32_t
 // Wrap terminal input written by the layer (not by the program) so that it lands at
 
 
+// The placed-write pieces the helpers use, built by mcrf::TerminalWriter (#730, audit A7).
 std::string cup(int x, int y) {
-    return "\x1b[" + std::to_string(y + 1) + ";" + std::to_string(x + 1) + "H";
+    return mcrf::TerminalWriter().at(x, y).take();
 }
 
-std::string face_sgr(int face) {
-    if (face == FontAtlasData::BOLD) return "\x1b[0;1m";
-    if (face == FontAtlasData::ITALIC) return "\x1b[0;3m";
-    return "\x1b[0m";
+mcrf::TermStyle face_style(int face) {
+    mcrf::TermStyle st;
+    st.bold = face == FontAtlasData::BOLD;
+    st.italic = face == FontAtlasData::ITALIC;
+    return st;
 }
+
 
 // #597: what set / fill / fill_rect / layer[x, y] = write into a cell: a tile index of the
 // layer's texture (its glyph's character and face), or a one-character str, written as that
@@ -1917,19 +2254,15 @@ bool fill_through_terminal(const std::shared_ptr<TerminalLayer>& L, int x1, int 
     const int w = x2 - x1;
     // A wide glyph fills the rectangle in pairs of cells; an odd last column is blanked.
     const bool odd_tail = wide && (w % 2) != 0;
-    std::string glyph;
-    utf8_append(glyph, cp);
     const int count = wide ? w / 2 : w;
-    std::string seq = face_sgr(face);
+    mcrf::TerminalWriter tw;
+    tw.style(face_style(face));
     for (int y = y1; y < y2; ++y) {
-        seq += cup(x1, y);
-        if (count > 0) {
-            seq += glyph;
-            if (count > 1) seq += "\x1b[" + std::to_string(count - 1) + "b";   // REP
-        }
-        if (odd_tail) seq += cup(x2 - 1, y) + "\x1b[0m " + face_sgr(face);
+        tw.at(x1, y);
+        if (count > 0) tw.codepoint(cp).repeat(count - 1);
+        if (odd_tail) tw.at(x2 - 1, y).reset().codepoint(' ').style(face_style(face));
     }
-    return submit_and_flush(L, seq, true);
+    return submit_and_flush(L, tw.str(), true);
 }
 
 bool check_cell(const std::shared_ptr<TerminalLayer>& L, int x, int y) {
@@ -2039,61 +2372,9 @@ bool parse_state(PyObject* obj, int* out) {
     return true;
 }
 
-// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
-// that type nothing).
-struct KeyEntry { int sf_key; int gkey; uint32_t text; };
-
-bool lookup_key(sf::Keyboard::Key k, KeyEntry* out) {
-    static const KeyEntry table[] = {
-        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
-        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
-        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
-        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
-        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
-        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
-        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
-        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
-        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
-        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
-        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
-        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
-        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
-        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
-        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
-        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
-        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
-        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
-        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
-        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
-        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
-        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
-    };
-    const int kv = static_cast<int>(k);
-    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
-        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
-        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
-        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
-        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
-        return true;
-    }
-    for (const auto& e : table) {
-        if (e.sf_key == kv) { *out = e; return true; }
-    }
-    return false;
-}
-
-// One SGR parameter group for print()'s fg=/bg=: an int 0-255 is a palette index,
-// anything a Color accepts is truecolor. Terminal colours are opaque.
-bool colour_sgr(PyObject* value, bool fg, std::string& out) {
+// print()'s fg=/bg=: an int 0-255 is a palette index, anything a Color accepts is truecolor.
+// Terminal colours are opaque.
+bool parse_term_colour(PyObject* value, mcrf::TermColor& out) {
     if (PyLong_Check(value) && !PyBool_Check(value)) {
         long n = PyLong_AsLong(value);
         if (n == -1 && PyErr_Occurred()) return false;
@@ -2101,8 +2382,7 @@ bool colour_sgr(PyObject* value, bool fg, std::string& out) {
             PyErr_Format(PyExc_ValueError, "palette index must be 0-255 (got %ld)", n);
             return false;
         }
-        out += fg ? ";38;5;" : ";48;5;";
-        out += std::to_string(n);
+        out = mcrf::TermColor::palette(static_cast<uint8_t>(n));
         return true;
     }
     sf::Color c;
@@ -2111,8 +2391,7 @@ bool colour_sgr(PyObject* value, bool fg, std::string& out) {
         PyErr_Format(PyExc_ValueError, "terminal colours are opaque (got alpha %d)", c.a);
         return false;
     }
-    out += fg ? ";38;2;" : ";48;2;";
-    out += std::to_string(c.r) + ";" + std::to_string(c.g) + ";" + std::to_string(c.b);
+    out = mcrf::TermColor::fromRgb(c);
     return true;
 }
 
@@ -2128,6 +2407,10 @@ bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, PyObjec
 }
 
 void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer) {
+    if (!layer->on_output) {
+        layer->flushOutput();   // native sink (or nowhere): no Python involved
+        return;
+    }
     // Keep any exception the caller has pending: this delivery is not part of it.
     PyObject *t, *v, *tb;
     PyErr_Fetch(&t, &v, &tb);
@@ -2165,6 +2448,15 @@ static PyObject* TL_write(PyObject* self, PyObject* arg) {
     Py_RETURN_NONE;
 }
 
+static mcrf::Modifiers modifiers_of(unsigned gmods) {
+    mcrf::Modifiers m;
+    m.shift = gmods & GHOSTTY_MODS_SHIFT;
+    m.ctrl = gmods & GHOSTTY_MODS_CTRL;
+    m.alt = gmods & GHOSTTY_MODS_ALT;
+    m.system = gmods & GHOSTTY_MODS_SUPER;
+    return m;
+}
+
 static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"key", "state", "mods", NULL};
     PyObject *key_obj, *state_obj = nullptr, *mods_obj = nullptr;
@@ -2178,58 +2470,27 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
-    KeyEntry e;
-    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
-    // text it types arrives through text(), so on_key = term.key needs no filter for it.
-    const bool unknown = key == sf::Keyboard::Unknown;
-    // #598: the table covers every Key (0 to KeyCount - 1, on every backend), so a miss is an
-    // engine bug, not a user error: SystemError, and nothing is documented for it.
-    if (!unknown && !lookup_key(key, &e)) {
+    // #598: the table covers every Key, so a miss is an engine bug, not a user error: SystemError,
+    // and nothing is documented for it.
+    if (!TerminalLayer::hasKey(key)) {
         PyErr_Format(PyExc_SystemError, "TerminalLayer: Key %d is missing from the terminal key table (engine bug)",
                      static_cast<int>(key));
         return nullptr;
     }
-    const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
-                                                                            : GHOSTTY_KEY_ACTION_PRESS;
+    const mcrf::KeyState ks = state == 1 ? mcrf::KeyState::Released : state == 2 ? mcrf::KeyState::Repeated
+                                                                                : mcrf::KeyState::Pressed;
     // #564: the keystroke this call is for, when it is on_key's own event (mods from the event).
     const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
     const bool live = (!mods_obj || mods_obj == Py_None) && ev &&
-                      ev->kind == mcrf::InputKind::Key && ev->state != mcrf::KeyState::Released &&
-                      action != GHOSTTY_KEY_ACTION_RELEASE;
-    const uint64_t serial = live ? ev->keystroke : 0;
+                      ev->kind == mcrf::InputKind::Key && ev->state != mcrf::KeyState::Released;
+    bool ok = false;
     try {
-        L->resolvePendingKey();   // a press still waiting for its text: none came
-        if (unknown) {
-            // nothing to encode
-        } else if (e.text) {
-            const unsigned flags = L->kittyKeyboardFlags();
-            const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
-            // A key that types a character sends it through text() (on_text); here it is
-            // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
-            // program asked the kitty protocol to report all keys as escape codes.
-            const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
-            if (combo || report_all) {
-                if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
-                if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
-                    // Its bytes depend on the text this keystroke types: wait for it.
-                    L->holdKey(TerminalLayer::PendingKey{e.gkey, action, mods, e.text, serial});
-                    registerPendingKey(L);
-                } else {
-                    std::string t;
-                    utf8_append(t, e.text);
-                    L->encodeKey(e.gkey, action, mods, t, e.text);
-                    if (live) L->markKeystrokeEncoded(serial);
-                }
-            }
-        } else {
-            L->encodeKey(e.gkey, action, mods, std::string(), 0);
-            if (live) L->markKeystrokeEncoded(serial);
-        }
+        ok = L->keyInput(key, ks, modifiers_of(mods), live ? ev->keystroke : 0);
     } catch (const std::exception& ex) {
         raise_from(ex);
         return nullptr;
     }
-    if (!flush(L)) return nullptr;
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2241,33 +2502,20 @@ static PyObject* TL_text(PyObject* self, PyObject* arg) {
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
     const Py_ssize_t n = PyUnicode_GET_LENGTH(arg);
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
-        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
-            PyErr_Format(PyExc_ValueError, "text() takes printable text; U+%04X is a key (use key())",
-                         static_cast<unsigned>(cp));
-            return nullptr;
-        }
-        if (cp >= 0xD800 && cp <= 0xDFFF) {
-            PyErr_SetString(PyExc_ValueError, "text() cannot send a lone surrogate");
-            return nullptr;
-        }
-    }
+    std::u32string text;
+    text.reserve(static_cast<size_t>(n));
+    for (Py_ssize_t i = 0; i < n; ++i) text.push_back(static_cast<char32_t>(PyUnicode_READ_CHAR(arg, i)));
+    // #564/#730: the keystroke of the Text event being dispatched (0: none, or not a Text event)
+    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
+    const uint64_t serial = ev && ev->kind == mcrf::InputKind::Text ? ev->keystroke : 0;
+    bool ok = false;
     try {
-        for (Py_ssize_t i = 0; i < n; ++i) {
-            const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
-            // #564: the text of a keystroke key() already sent is not sent again.
-            if (L->takeKeystrokeText(cp)) continue;
-            std::string t;
-            utf8_append(t, cp);
-            // No key identity: text from an input method or a layout we know nothing about.
-            L->encodeKey(GHOSTTY_KEY_UNIDENTIFIED, GHOSTTY_KEY_ACTION_PRESS, 0, t, cp);
-        }
+        ok = L->textInput(text, serial);
     } catch (const std::exception& e) {
         raise_from(e);
         return nullptr;
     }
-    if (!flush(L)) return nullptr;
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2279,7 +2527,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    int button = 0;
+    std::optional<sf::Mouse::Button> button;
     if (button_obj && button_obj != Py_None) {
         // The MouseButton value as an int (the wheel is scroll(), #730).
         long b = -1;
@@ -2294,18 +2542,14 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_TypeError, "button must be a MouseButton or None");
             return nullptr;
         }
-        switch (b) {
-            case sf::Mouse::Left: button = GHOSTTY_MOUSE_BUTTON_LEFT; break;
-            case sf::Mouse::Right: button = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
-            case sf::Mouse::Middle: button = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
-            case sf::Mouse::XButton1: button = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
-            case sf::Mouse::XButton2: button = GHOSTTY_MOUSE_BUTTON_NINE; break;
-            default:
-                PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
-                return nullptr;
+        if (b != sf::Mouse::Left && b != sf::Mouse::Right && b != sf::Mouse::Middle &&
+            b != sf::Mouse::XButton1 && b != sf::Mouse::XButton2) {
+            PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
+            return nullptr;
         }
+        button = static_cast<sf::Mouse::Button>(b);
     }
-    int action = GHOSTTY_MOUSE_ACTION_MOTION;
+    TerminalLayer::MouseAction action = TerminalLayer::MouseAction::Motion;
     if (state_obj && state_obj != Py_None) {
         int st = 0;
         if (!parse_state(state_obj, &st)) return nullptr;
@@ -2313,10 +2557,10 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_ValueError, "a mouse button has no REPEATED state");
             return nullptr;
         }
-        action = st == 0 ? GHOSTTY_MOUSE_ACTION_PRESS : GHOSTTY_MOUSE_ACTION_RELEASE;
+        action = st == 0 ? TerminalLayer::MouseAction::Press : TerminalLayer::MouseAction::Release;
     }
     // #596: a press or release is of a button; button=None is motion only.
-    if (button == 0 && action != GHOSTTY_MOUSE_ACTION_MOTION) {
+    if (!button && action != TerminalLayer::MouseAction::Motion) {
         PyErr_SetString(PyExc_ValueError,
                         "a mouse press or release needs a button (button=None with state=None is motion)");
         return nullptr;
@@ -2325,25 +2569,14 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
+    bool ok = false;
     try {
-        L->encodeMouse(x, y, button, action, mods);
+        ok = L->mouseInput(x, y, button, action, modifiers_of(mods));
     } catch (const std::exception& e) {
         raise_from(e);
         return nullptr;
     }
-    // Taken even if flush fails. The text was read when the drag completed: a press that ended a
-    // drag whose release was lost (#590) has cleared the selection since.
-    const bool completed = std::exchange(L->select_completed, false);
-    const std::string text = std::exchange(L->select_completed_text, std::string());
-    if (!flush(L)) return nullptr;
-    // A completed selection (#577): on_select gets its text, after the event was handled.
-    if (completed && L->on_select) {
-        mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
-        mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
-        if (!arg) return nullptr;
-        mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
-        if (!r) return nullptr;
-    }
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2414,6 +2647,7 @@ static PyObject* TL_focus(PyObject* self, PyObject* arg) {
         return nullptr;
     }
     if (!flush(L)) return nullptr;
+    if (!L->deliverCompletedSelection()) return nullptr;   // focus loss completes an extension
     Py_RETURN_NONE;
 }
 
@@ -2439,17 +2673,12 @@ static PyObject* TL_print(PyObject* self, PyObject* args, PyObject* kwds) {
     int px = 0, py = 0;
     const bool has_pos = pos_obj && pos_obj != Py_None;
     if (has_pos && !PyPosition_FromObjectInt(pos_obj, &px, &py, "pos")) return nullptr;
-    std::string sgr = "\x1b[0";
-    if (bold) sgr += ";1";
-    if (faint) sgr += ";2";
-    if (italic) sgr += ";3";
-    if (underline) sgr += ";4";
-    if (blink) sgr += ";5";
-    if (inverse) sgr += ";7";
-    if (strike) sgr += ";9";
-    if (fg_obj && fg_obj != Py_None && !colour_sgr(fg_obj, true, sgr)) return nullptr;
-    if (bg_obj && bg_obj != Py_None && !colour_sgr(bg_obj, false, sgr)) return nullptr;
-    sgr += "m";
+    mcrf::TermStyle style;
+    style.bold = bold; style.faint = faint; style.italic = italic; style.underline = underline;
+    style.blink = blink; style.inverse = inverse; style.strike = strike;
+    if (fg_obj && fg_obj != Py_None && !parse_term_colour(fg_obj, style.fg)) return nullptr;
+    if (bg_obj && bg_obj != Py_None && !parse_term_colour(bg_obj, style.bg)) return nullptr;
+    const std::string sgr = mcrf::TerminalWriter().style(style).take();
     // Text only: printable characters, "\n" and "\t". Anything else would be a control
     // sequence (a title change, a mode switch, a query whose reply the program would read as
     // input); write() is the path for raw bytes.
@@ -2555,7 +2784,9 @@ static PyObject* TL_clear_line(PyObject* self, PyObject* args, PyObject* kwds) {
         PyErr_Format(PyExc_IndexError, "line %ld is outside 0..%d", y, L->grid_y - 1);
         return nullptr;
     }
-    const std::string seq = (has_y ? cup(0, static_cast<int>(y)) : std::string()) + "\x1b[0m\x1b[2K";
+    mcrf::TerminalWriter tw;
+    if (has_y) tw.at(0, static_cast<int>(y));
+    const std::string seq = tw.reset().eraseLine().take();
     if (!submit_and_flush(L, seq, true)) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2720,14 +2951,13 @@ static PyObject* TL_apply(PyObject* self, PyObject* args, PyObject* kwds) {
     }
     // One placement for every changed cell, applied in one go: an on_output exception afterwards
     // cannot leave it half done.
-    std::string body;
+    mcrf::TerminalWriter tw;
     for (const auto& c : cells) {
         uint32_t cp; int face; bool wide;
         glyph_of(L, wanted[static_cast<size_t>(c.second) * L->grid_x + c.first], &cp, &face, &wide);
-        body += cup(c.first, c.second) + face_sgr(face);
-        utf8_append(body, cp);
+        tw.at(c.first, c.second).style(face_style(face)).codepoint(cp);
     }
-    if (!cells.empty() && !submit_and_flush(L, body, true)) { Py_DECREF(r); return nullptr; }
+    if (!cells.empty() && !submit_and_flush(L, tw.str(), true)) { Py_DECREF(r); return nullptr; }
     return r;
 }
 
@@ -2893,6 +3123,22 @@ static int TL_set_show_cursor(PyObject* self, PyObject* value, void*) {
     return 0;
 }
 
+static PyObject* TL_get_ignore_colors(PyObject* self, void*) {
+    auto L = layer_of(self);
+    if (!L) return nullptr;
+    return PyBool_FromLong(L->ignoreColors());
+}
+
+static int TL_set_ignore_colors(PyObject* self, PyObject* value, void*) {
+    auto L = layer_of(self);
+    if (!L) return -1;
+    if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete ignore_colors"); return -1; }
+    int v = PyObject_IsTrue(value);
+    if (v < 0) return -1;
+    L->setIgnoreColors(v != 0);
+    return 0;
+}
+
 static PyObject* TL_get_scroll_on_input(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L) return nullptr;
@@ -3055,42 +3301,23 @@ static void raise_with_cause(const char* msg) {
 
 // The atlas a TerminalLayer gets when it is given none: mcrfpy.default_font at 16 px with
 // Texture.from_font's default codepoints. Shared by every layer that uses it while one is
-// alive (the cache holds it weakly, so nothing outlives the layers); a new default_font
-// gets a new atlas.
+// alive (mcrf::sharedFontAtlas holds it weakly, so nothing outlives the layers); a new
+// default_font gets a new atlas. Built in C++ (#730, audit A3): no Python object is made.
 static bool default_atlas(std::shared_ptr<PyTexture>* out) {
-    static std::weak_ptr<PyTexture> cached;
-    static std::weak_ptr<PyFont> cached_font;
-    PyObject* mod = PyImport_ImportModule("mcrfpy");
-    if (!mod) return false;
-    PyObject* font = PyObject_GetAttrString(mod, "default_font");
-    Py_DECREF(mod);
+    std::shared_ptr<PyFont> font = McRFPy_API::defaultFontOrRaise();
     if (!font) {
         raise_with_cause("TerminalLayer: no texture= given, and the engine's default font "
                          "(mcrfpy.default_font) is not available; pass a Texture.from_font atlas");
         return false;
     }
-    if (!PyObject_TypeCheck(font, &mcrfpydef::PyFontType)) {
-        Py_DECREF(font);
-        PyErr_SetString(PyExc_RuntimeError, "TerminalLayer: no texture= given and mcrfpy.default_font is not a Font");
-        return false;
-    }
-    std::shared_ptr<PyFont> font_ptr = reinterpret_cast<PyFontObject*>(font)->data;
-    if (auto hit = cached.lock(); hit && cached_font.lock() == font_ptr) {
-        Py_DECREF(font);
-        *out = hit;
-        return true;
-    }
-    PyObject* tex = PyObject_CallMethod(reinterpret_cast<PyObject*>(&mcrfpydef::PyTextureType), "from_font", "Oi", font, 16);
-    Py_DECREF(font);
-    if (!tex) {
+    try {
+        *out = mcrf::sharedFontAtlas(font, 16, mcrf::AtlasCharset::FromFontDefault);
+    } catch (const std::exception& e) {
+        raise_from(e);
         raise_with_cause("TerminalLayer: no texture= given, and the default atlas could not be built "
                          "from mcrfpy.default_font; pass a Texture.from_font atlas");
         return false;
     }
-    *out = reinterpret_cast<PyTextureObject*>(tex)->data;
-    Py_DECREF(tex);
-    cached = *out;
-    cached_font = font_ptr;
     return true;
 }
 
@@ -3535,6 +3762,8 @@ static PyGetSetDef TL_getsetters[] = {
      MCRF_PROPERTY(mouse_tracking, "Whether the program asked for mouse events with mode 1000, 1002 or 1003 (bool, read-only). If so, forward the wheel with mouse(). X10 (mode 9) is deliberately excluded, because ghostty does not report the wheel in X10."), NULL},
     {"alternate_scroll", TL_get_alternate_scroll, NULL,
      MCRF_PROPERTY(alternate_scroll, "Whether alternate scroll, mode 1007, is on (bool, read-only). It is True by default (ghostty's default) until the program turns it off: on the alternate screen the wheel should then send Up/Down keys."), NULL},
+    {"ignore_colors", TL_get_ignore_colors, TL_set_ignore_colors,
+     MCRF_PROPERTY(ignore_colors, "Draw every cell in the default colours (bool). Default False. The cells keep their own colours (SGR, palette and truecolour), so setting it back to False restores them, output written meanwhile included. Attributes still apply: inverse and the selection swap the default colours, faint dims the default foreground."), NULL},
     {"show_cursor", TL_get_show_cursor, TL_set_show_cursor,
      MCRF_PROPERTY(show_cursor, "Whether the layer draws the cursor at all (bool). Default True."), NULL},
     {"palette", TL_get_palette, TL_set_palette,

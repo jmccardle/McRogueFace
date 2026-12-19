@@ -32,6 +32,10 @@ option(MCRF_FREE_THREADED_PYTHON "Link against free-threaded CPython (python3.Xt
 option(MCRF_WASM_DEBUG "Build WASM with DWARF debug info and source maps" OFF)
 option(MCRF_FUZZER "Build with libFuzzer coverage instrumentation for atheris" OFF)
 option(MCRF_PROFILE "Profiling build for perf/Callgrind (use with RelWithDebInfo; forces MCRF_FRAME_POINTERS)" OFF)
+# #730: the _mcrf_testhooks builtin module (src/testhooks/), which drives native-only widget paths
+# for tests. Debug and sanitizer builds turn it on (Makefile); a release or package never carries
+# it (runtime.check_no_test_hooks refuses such a binary), and mcrfpy is identical either way.
+option(MCRF_TEST_HOOKS "Build the _mcrf_testhooks module for tests (never for release)" OFF)
 option(MCRF_FRAME_POINTERS "Keep the frame-pointer chain so perf/eBPF/gdb can unwind engine <-> Python stacks (PEP 831)" ON)
 
 # Validate mutually exclusive sanitizers
@@ -209,6 +213,9 @@ endif()
 
 # Collect all the source files
 file(GLOB_RECURSE SOURCES "src/*.cpp")
+if(NOT MCRF_TEST_HOOKS)
+    list(FILTER SOURCES EXCLUDE REGEX "/src/testhooks/")
+endif()
 
 # Add ImGui sources to the build (only if using SFML)
 if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
@@ -423,6 +430,10 @@ add_executable(mcrogueface ${SOURCES})
 # We ALWAYS need this because libtcod headers expect SDL3, not SDL2
 # Our SDL2 backend is separate from libtcod's SDL3 renderer
 target_compile_definitions(mcrogueface PRIVATE NO_SDL)
+if(MCRF_TEST_HOOKS)
+    message(STATUS "MCRF_TEST_HOOKS=ON: building the _mcrf_testhooks module (tests only)")
+    target_compile_definitions(mcrogueface PRIVATE MCRF_TEST_HOOKS)
+endif()
 
 # Sanitizer instrumentation — applied to mcrogueface target only (not imported libs)
 if(MCRF_SANITIZE_ADDRESS)

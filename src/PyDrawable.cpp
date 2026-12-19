@@ -4,6 +4,7 @@
 #include "McRFPy_Doc.h"
 #include "PyPositionHelper.h"
 #include "PyWrap.h"
+#include "UIBase.h"  // #730: draggable
 
 // Click property getter
 static PyObject* PyDrawable_get_click(PyDrawableObject* self, void* closure)
@@ -111,6 +112,9 @@ static PyGetSetDef PyDrawable_getsetters[] = {
          "Opacity level (0.0 = transparent, 1.0 = opaque). "
          "Automatically clamped to valid range [0.0, 1.0]."
      ), NULL},
+    {"draggable", (getter)UIDrawable_get_draggable<PyDrawableObject>,
+     (setter)UIDrawable_set_draggable<PyDrawableObject>,
+     MCRF_PROPERTY(draggable, MCRF_DOC_DRAGGABLE), NULL},
     {NULL}  // Sentinel
 };
 

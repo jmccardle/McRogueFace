@@ -145,8 +145,8 @@ def _same(obj, others):
 class EngineState:
     """The engine-wide settings an entry may change, captured so they can be put back."""
 
-    # Every writable attribute of mcrfpy.window, of the mcrfpy module and of mcrfpy.mouse is
-    # either here (put back by restore()) or in UNTRACKED with the reason it is not:
+    # Every writable attribute of mcrfpy.window, of the mcrfpy module, of mcrfpy.mouse and of
+    # mcrfpy.theme is either here (put back by restore()) or in UNTRACKED with the reason it is not:
     # tests/integration/cookbook_launcher_test.py enumerates them, so a new engine setting
     # forces a decision. (Functions that change state are in MUTATORS.)
     WINDOW = ("title", "framerate_limit", "game_resolution", "scaling_mode", "vsync", "fullscreen",
@@ -155,6 +155,18 @@ class EngineState:
     MODULE = ("default_transition", "default_transition_duration", "default_fov",
               "default_font", "default_texture", "default_text_baseline")
     MOUSE = ("visible", "grabbed")
+    # #730: the global widget theme, every field (captured with copy(), restored with update())
+    THEME = ("text", "text_muted", "error", "accent", "selection_bg", "caret", "caret_blink",
+             "panel_bg", "panel_outline", "panel_outline_focused", "outline_thickness", "padding",
+             "title_bg", "title_bg_focused", "title_text", "title_text_focused",
+             "input_bg", "input_bg_focused", "input_outline", "input_outline_focused",
+             "button_bg", "button_bg_hover", "button_bg_pressed", "button_bg_toggled",
+             "button_icon", "button_icon_toggled", "tooltip_bg", "tooltip_text", "tooltip_delay",
+             "scrollbar", "scrollbar_thumb", "tree_row_selected_bg",
+             "tree_row_selected_bg_unfocused", "tree_row_hover_bg", "tree_expander", "tree_guide",
+             "tree_python_marker", "ansi", "syntax_keyword", "syntax_keyword_constant",
+             "syntax_soft_keyword", "syntax_builtin", "syntax_definition", "syntax_string",
+             "syntax_number", "syntax_comment", "syntax_op", "syntax_prompt", "font", "font_size")
     UNTRACKED = {
         ("mcrfpy", "current_scene"): "back() makes the menu current itself",
     }
@@ -169,6 +181,7 @@ class EngineState:
         self.window = {n: getattr(mcrfpy.window, n) for n in self.WINDOW}
         self.module = {n: getattr(mcrfpy, n) for n in self.MODULE}
         self.mouse = {n: getattr(mcrfpy.mouse, n) for n in self.MOUSE}
+        self.theme = mcrfpy.theme.copy()
         self.seed = mcrfpy.get_random_seed()
         self.modules = set(sys.modules)
         self.exit_on_exception = mcrfpy.config.exit_on_exception
@@ -183,6 +196,9 @@ class EngineState:
             for name, value in saved.items():
                 if getattr(owner, name) != value:
                     setattr(owner, name, value)
+        # The theme as a whole (update() is one change), and only if a field differs.
+        if any(getattr(mcrfpy.theme, n) != getattr(self.theme, n) for n in self.THEME):
+            mcrfpy.theme.update(self.theme)
         if mcrfpy.get_random_seed() != self.seed:
             mcrfpy.set_random_seed(self.seed)
         # What the entry imported from its own directory (cookbook_widgets, a sibling) is

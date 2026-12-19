@@ -45,6 +45,8 @@ struct InputEvent {
     sf::Vector2f pos;            // game coordinates (what Python receives)
     sf::Vector2f pixel;          // #730: the same point in window pixels (the engine overlay's space)
     sf::Vector2f local;          // pos in the receiver's local space; rewritten per delivery
+    bool      located = true;    // #730: false when the receiver could not be located under a root
+                                 // (removed, or its chain detached): `local` is then just `pos`
     bool      over = true;       // receiver is on the current hit path (false: capture, elsewhere)
     unsigned  buttons_down = 0;  // bit per sf::Mouse::Button held, this event's own change included
     sf::Mouse::Button button = sf::Mouse::Left;   // MouseButton

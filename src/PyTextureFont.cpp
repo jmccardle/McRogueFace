@@ -8,6 +8,7 @@
 // rasteriser and raises.
 #include "PyTexture.h"
 #include "PyTextureFont.h"
+#include "FontAtlas.h"
 #include "PyFont.h"
 #include "EastAsianWide.h"
 #include "Display.h"
@@ -16,6 +17,10 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <cstdarg>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
 
 #if !defined(MCRF_HEADLESS)
 #include <ft2build.h>
@@ -27,6 +32,21 @@
 namespace {
 
 constexpr uint32_t MAX_CODEPOINT = 0x10FFFF;
+
+// printf into a std::string (for exception messages).
+std::string strf(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = std::vsnprintf(nullptr, 0, fmt, ap);
+    va_end(ap);
+    std::string out(n > 0 ? (size_t)n : 0, '\0');
+    if (n > 0) std::vsnprintf(out.data(), (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    return out;
+}
 
 // Wide in a terminal cell (generated table, libghostty-vt's width rule; #550): these glyphs
 // take two cells, a left and a right tile.
@@ -150,36 +170,24 @@ struct Rasteriser {
     const char* label = "";
     unsigned size = 0;
 
-    bool select()
+    void select()
     {
-        if (FT_Set_Pixel_Sizes(face, 0, size) != 0) {
-            PyErr_Format(PyExc_ValueError, "%s font has no %u px size", label, size);
-            return false;
-        }
-        return true;
+        if (FT_Set_Pixel_Sizes(face, 0, size) != 0)
+            throw std::invalid_argument(strf("%s font has no %u px size", label, size));
     }
 };
 
-bool open_rasteriser(Rasteriser& r, PyObject* font_obj, const char* label, unsigned size)
+void open_rasteriser(Rasteriser& r, const std::shared_ptr<PyFont>& pf, const char* label, unsigned size)
 {
-    if (!PyObject_TypeCheck(font_obj, &mcrfpydef::PyFontType)) {
-        PyErr_Format(PyExc_TypeError, "%s must be a Font, not %.100s", label, Py_TYPE(font_obj)->tp_name);
-        return false;
-    }
-    auto& pf = ((PyFontObject*)font_obj)->data;
-    if (!pf || !pf->loaded()) {
-        PyErr_Format(PyExc_ValueError, "%s font did not load", label);
-        return false;
-    }
+    if (!pf || !pf->loaded())
+        throw std::invalid_argument(strf("%s font did not load", label));
     r.font = pf.get();
     r.face = static_cast<FT_Face>(pf->ftFace());
-    if (!r.face) {
-        PyErr_Format(PyExc_RuntimeError, "%s font has no FreeType face to rasterise from", label);
-        return false;
-    }
+    if (!r.face)
+        throw std::runtime_error(strf("%s font has no FreeType face to rasterise from", label));
     r.label = label;
     r.size = size;
-    return r.select();
+    r.select();
 }
 
 // A glyph rendered to 8-bit coverage in a canvas of `cells` cells.
@@ -201,15 +209,14 @@ bool is_cell_filling_codepoint(uint32_t cp)
 // its ascender..descender -- fills the canvas exactly (w x h, the baseline `baseline` px from
 // the top). Box glyphs are drawn against that design cell, many overshooting it slightly so that
 // neighbours overlap; the overshoot falls outside the canvas and is cropped, which is what makes
-// the edges full and the tiles join. False with a Python error on failure.
-bool load_glyph_bitmap(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, int w, int h, bool fill_cell,
+// the edges full and the tiles join. Throws std::invalid_argument on failure.
+void load_glyph_bitmap(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, int w, int h, bool fill_cell,
                        bool* stretched)
 {
     *stretched = false;
     if (fill_cell) {
         if (FT_Load_Glyph(r.face, gi, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0) {
-            PyErr_Format(PyExc_ValueError, "%s font: could not load U+%04X", r.label, cp);
-            return false;
+            throw std::invalid_argument(strf("%s font: could not load U+%04X", r.label, cp));
         }
         FT_GlyphSlot g = r.face->glyph;
         if (g->format == FT_GLYPH_FORMAT_OUTLINE) {
@@ -220,8 +227,7 @@ bool load_glyph_bitmap(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, int
             if (adv <= 0) adv = r.face->max_advance_width * x_scale;
             double asc = r.face->ascender * y_scale, desc = r.face->descender * y_scale;  // desc < 0
             if (adv <= 0 || asc - desc <= 0) {
-                PyErr_Format(PyExc_ValueError, "%s font: no design cell to fit U+%04X to", r.label, cp);
-                return false;
+                throw std::invalid_argument(strf("%s font: no design cell to fit U+%04X to", r.label, cp));
             }
             double sx = w / adv, sy = h / (asc - desc);
             FT_Matrix mx;
@@ -234,20 +240,17 @@ bool load_glyph_bitmap(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, int
             double dy = -(double)(h - baseline) - desc * sy;
             FT_Outline_Translate(&g->outline, 0, (FT_Pos)std::lround(dy * 64.0));
             if (FT_Render_Glyph(g, FT_RENDER_MODE_NORMAL) != 0) {
-                PyErr_Format(PyExc_ValueError, "%s font: could not rasterise U+%04X", r.label, cp);
-                return false;
+                throw std::invalid_argument(strf("%s font: could not rasterise U+%04X", r.label, cp));
             }
             *stretched = true;
-            return true;
+            return;
         }
         // A bitmap-only glyph has no outline to stretch: it is drawn at its own size below, and
         // anything outside the cell is reported as for any glyph.
     }
     if (FT_Load_Glyph(r.face, gi, FT_LOAD_RENDER) != 0) {
-        PyErr_Format(PyExc_ValueError, "%s font: could not rasterise U+%04X", r.label, cp);
-        return false;
+        throw std::invalid_argument(strf("%s font: could not rasterise U+%04X", r.label, cp));
     }
-    return true;
 }
 
 // A pixel outside the cell makes the glyph "clipped" only when the glyph covers at least half of
@@ -259,26 +262,23 @@ constexpr uint8_t CLIP_COVERAGE = 128;
 
 // Renders cp (glyph index gi) with its origin at (0, baseline) into the canvas (one cell, or two
 // for a wide glyph). Sets *clipped when a pixel of at least CLIP_COVERAGE falls outside the canvas,
-// except for a glyph stretched to the cell, whose overshoot is cropped by design. False with a
-// Python error on failure.
-bool render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& cv, bool* clipped)
+// except for a glyph stretched to the cell, whose overshoot is cropped by design. Throws
+// std::invalid_argument on failure.
+void render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& cv, bool* clipped)
 {
     bool stretched = false;
-    if (!load_glyph_bitmap(r, cp, gi, baseline, cv.w, cv.h, is_cell_filling_codepoint(cp), &stretched))
-        return false;
+    load_glyph_bitmap(r, cp, gi, baseline, cv.w, cv.h, is_cell_filling_codepoint(cp), &stretched);
     FT_GlyphSlot g = r.face->glyph;
     FT_Bitmap& bm = g->bitmap;
     if (bm.pixel_mode != FT_PIXEL_MODE_GRAY && bm.pixel_mode != FT_PIXEL_MODE_MONO) {
-        if (bm.width == 0 || bm.rows == 0) return true;
-        PyErr_Format(PyExc_ValueError,
+        if (bm.width == 0 || bm.rows == 0) return;
+        throw std::invalid_argument(strf(
             "%s font: U+%04X has a colour/unsupported bitmap format (pixel mode %d); "
             "from_font builds white-on-transparent glyphs from outline or gray/mono bitmaps",
-            r.label, cp, (int)bm.pixel_mode);
-        return false;
+            r.label, cp, (int)bm.pixel_mode));
     }
     if (bm.pitch < 0) {
-        PyErr_Format(PyExc_ValueError, "%s font: U+%04X bitmap is bottom-up", r.label, cp);
-        return false;
+        throw std::invalid_argument(strf("%s font: U+%04X bitmap is bottom-up", r.label, cp));
     }
     *clipped = false;
     for (unsigned row = 0; row < bm.rows; row++) {
@@ -296,7 +296,6 @@ bool render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& 
             cv.a[(size_t)y * cv.w + x] = v;
         }
     }
-    return true;
 }
 
 #endif  // !MCRF_HEADLESS
@@ -309,85 +308,61 @@ const char* face_name(FontAtlasData::Face f)
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Texture.from_font
+// mcrf::buildFontAtlas (#730, audit A3): Texture.from_font without Python
 // ---------------------------------------------------------------------------
-std::shared_ptr<PyTexture> PyTexture::from_font_atlas(const sf::Image& img, std::unique_ptr<FontAtlasData> data,
-                                                      const std::string& name)
+namespace mcrf {
+
+std::set<uint32_t> fromFontDefaultCodepoints()
 {
-    auto ptex = PyTexture::from_image(img, data->cell_w, data->cell_h, name);
-    if (!ptex) return nullptr;
-    ptex->font_atlas = std::move(data);
-    return ptex;
+    std::set<uint32_t> cps;
+    for (uint32_t c = 0x20; c <= 0x7E; c++) cps.insert(c);
+    for (uint32_t c = 0x2500; c <= 0x257F; c++) cps.insert(c);
+    return cps;
 }
 
-PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
+std::set<uint32_t> widgetCodepoints()
 {
-    if (!mcrf::require_display_py("Texture.from_font()")) return NULL;  // #451: the atlas is a GL texture
-    static const char* keywords[] = {"font", "size", "codepoints", "cell", "bold", "italic", nullptr};
-    PyObject *font_obj, *cp_spec = nullptr, *cell_obj = nullptr, *bold_obj = nullptr, *italic_obj = nullptr;
-    int size;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Oi|OOOO", const_cast<char**>(keywords),
-            &font_obj, &size, &cp_spec, &cell_obj, &bold_obj, &italic_obj))
-        return NULL;
+    std::set<uint32_t> cps = fromFontDefaultCodepoints();
+    static const uint32_t ranges[][2] = {
+        {0x00A0, 0x00FF},   // Latin-1 Supplement
+        {0x0100, 0x017F},   // Latin Extended-A
+        {0x2000, 0x206F},   // General Punctuation
+        {0x2190, 0x21FF},   // Arrows
+        {0x2200, 0x22FF},   // Mathematical Operators
+        {0x2300, 0x23FF},   // Miscellaneous Technical
+        {0x2580, 0x259F},   // Block Elements
+        {0x25A0, 0x25FF},   // Geometric Shapes
+        {0x2600, 0x26FF},   // Miscellaneous Symbols
+        {0x2700, 0x27BF},   // Dingbats
+    };
+    for (const auto& r : ranges)
+        for (uint32_t c = r[0]; c <= r[1]; c++) cps.insert(c);
+    return cps;
+}
+
+std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
+{
+    mcrf::require_display("Texture.from_font()");  // #451: the atlas is a GL texture
 #if defined(MCRF_HEADLESS)
-    PyErr_SetString(PyExc_RuntimeError, "Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
-    return NULL;
+    throw std::runtime_error("Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
 #else
-    if (size < 1 || size > 2048) {
-        PyErr_Format(PyExc_ValueError, "size must be between 1 and 2048 pixels, got %d", size);
-        return NULL;
-    }
-
-    std::set<uint32_t> codepoints;
-    if (!cp_spec || cp_spec == Py_None) {
-        for (uint32_t c = 0x20; c <= 0x7E; c++) codepoints.insert(c);
-        for (uint32_t c = 0x2500; c <= 0x257F; c++) codepoints.insert(c);
-    } else if (!parse_codepoints(cp_spec, codepoints)) {
-        return NULL;
-    }
-
-    int req_cell_w = 0, req_cell_h = 0;
-    if (cell_obj && cell_obj != Py_None) {
-        if (!(PyTuple_Check(cell_obj) || PyList_Check(cell_obj)) || PySequence_Size(cell_obj) != 2) {
-            PyErr_SetString(PyExc_TypeError, "cell must be a (width, height) tuple of ints");
-            return NULL;
-        }
-        PyObject* cw_o = PySequence_GetItem(cell_obj, 0);
-        PyObject* ch_o = PySequence_GetItem(cell_obj, 1);
-        bool good = cw_o && ch_o && PyLong_Check(cw_o) && PyLong_Check(ch_o) &&
-                    !PyBool_Check(cw_o) && !PyBool_Check(ch_o);
-        long lw = 0, lh = 0;
-        int ovw = 0, ovh = 0;
-        if (good) {
-            lw = PyLong_AsLongAndOverflow(cw_o, &ovw);
-            if (lw == -1 && PyErr_Occurred()) good = false;
-            else {
-                lh = PyLong_AsLongAndOverflow(ch_o, &ovh);
-                if (lh == -1 && PyErr_Occurred()) good = false;
-            }
-        }
-        Py_XDECREF(cw_o); Py_XDECREF(ch_o);
-        if (!good) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "cell must be a (width, height) tuple of ints");
-            return NULL;
-        }
-        if (ovw || ovh || lw < 1 || lh < 1 || lw > 1024 || lh > 1024) {
-            PyErr_SetString(PyExc_ValueError, "cell must be between 1x1 and 1024x1024 pixels");
-            return NULL;
-        }
-        req_cell_w = (int)lw;
-        req_cell_h = (int)lh;
-    }
+    const unsigned size = req.size;
+    if (size < 1 || size > 2048)
+        throw std::invalid_argument(strf("size must be between 1 and 2048 pixels, got %u", size));
+    if (req.cell_w < 0 || req.cell_h < 0 || req.cell_w > 1024 || req.cell_h > 1024 ||
+        ((req.cell_w == 0) != (req.cell_h == 0)))
+        throw std::invalid_argument("cell must be between 1x1 and 1024x1024 pixels");
+    const std::set<uint32_t> codepoints = req.codepoints.empty() ? fromFontDefaultCodepoints() : req.codepoints;
 
     Rasteriser faces[3];
     bool have[3] = {true, false, false};
-    if (!open_rasteriser(faces[FontAtlasData::REGULAR], font_obj, "font", size)) return NULL;
-    if (bold_obj && bold_obj != Py_None) {
-        if (!open_rasteriser(faces[FontAtlasData::BOLD], bold_obj, "bold", size)) return NULL;
+    open_rasteriser(faces[FontAtlasData::REGULAR], req.regular, "font", size);
+    if (req.bold) {
+        open_rasteriser(faces[FontAtlasData::BOLD], req.bold, "bold", size);
         have[FontAtlasData::BOLD] = true;
     }
-    if (italic_obj && italic_obj != Py_None) {
-        if (!open_rasteriser(faces[FontAtlasData::ITALIC], italic_obj, "italic", size)) return NULL;
+    if (req.italic) {
+        open_rasteriser(faces[FontAtlasData::ITALIC], req.italic, "italic", size);
         have[FontAtlasData::ITALIC] = true;
     }
     Rasteriser& reg = faces[FontAtlasData::REGULAR];
@@ -404,10 +379,9 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         if (!e.gi[0]) {
             data->missing.push_back(cp);
         } else {
-            if (!reg.select()) return NULL;
+            reg.select();
             if (FT_Load_Glyph(reg.face, e.gi[0], FT_LOAD_DEFAULT) != 0) {
-                PyErr_Format(PyExc_ValueError, "font: could not measure U+%04X", cp);
-                return NULL;
+                throw std::invalid_argument(strf("font: could not measure U+%04X", cp));
             }
             // unhinted: hinting rounds the advance to whole pixels, often down (#578)
             double adv = reg.face->glyph->linearHoriAdvance / 65536.0;
@@ -421,26 +395,25 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         bool any = false;
         for (auto& e : entries) any = any || e.gi[0] || e.gi[1] || e.gi[2];
         if (!any) {
-            PyErr_SetString(PyExc_ValueError, "none of the requested codepoints are in any of the fonts");
-            return NULL;
+            throw std::invalid_argument("none of the requested codepoints are in any of the fonts");
         }
     }
 
     // Cell (#578): ascent + descent tall, so that every glyph between the font's ascender and
     // descender fits, by the ceiling of the widest (single-cell, unhinted) advance, unless given.
     // Not the line height: FreeType rounds that separately and it can be less than the two.
-    if (!reg.select()) return NULL;
+    reg.select();
     PyFont::Metrics m;
-    if (!reg.font->metricsOrRaise((unsigned)size, m)) return NULL;
-    if (!reg.select()) return NULL;  // metrics() leaves the face at its own size; be explicit
+    if (!reg.font->metrics((unsigned)size, m))
+        throw std::invalid_argument(strf("font '%s' has no metrics at size %u", reg.font->sourcePath().c_str(), size));
+    reg.select();  // metrics() leaves the face at its own size; be explicit
     double adv_for_cell = max_adv > 0 ? max_adv : max_wide_adv / 2.0;
-    if (adv_for_cell <= 0 && !req_cell_w) {
-        PyErr_SetString(PyExc_ValueError, "no requested codepoint is in the font, so there is no advance to size the cell from; pass cell=");
-        return NULL;
+    if (adv_for_cell <= 0 && !req.cell_w) {
+        throw std::invalid_argument("no requested codepoint is in the font, so there is no advance to size the cell from; pass cell=");
     }
-    int cw = req_cell_w ? req_cell_w : (int)std::ceil(adv_for_cell);
+    int cw = req.cell_w ? req.cell_w : (int)std::ceil(adv_for_cell);
     int asc_px = (int)std::ceil(m.ascent), desc_px = (int)std::ceil(m.descent);
-    int ch = req_cell_h ? req_cell_h : asc_px + desc_px;
+    int ch = req.cell_h ? req.cell_h : asc_px + desc_px;
     if (cw < 1) cw = 1;
     if (ch < 1) ch = 1;
     data->cell_w = cw;
@@ -453,8 +426,7 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     {
         FT_Face face = reg.face;
         if (!FT_IS_SCALABLE(face)) {
-            PyErr_SetString(PyExc_ValueError, "font is not scalable: no line metrics");
-            return NULL;
+            throw std::invalid_argument("font is not scalable: no line metrics");
         }
         double y_scale = face->size->metrics.y_scale / 65536.0 / 64.0;  // font units -> px
         double ul_pos = face->underline_position * y_scale;
@@ -463,9 +435,7 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         data->underline_position = (int)std::lround(baseline - ul_pos - ul_th / 2.0);
         TT_OS2* os2 = static_cast<TT_OS2*>(FT_Get_Sfnt_Table(face, FT_SFNT_OS2));
         if (!os2) {
-            PyErr_SetString(PyExc_ValueError,
-                "font has no OS/2 table, so it has no strike-through metrics");
-            return NULL;
+            throw std::invalid_argument("font has no OS/2 table, so it has no strike-through metrics");
         }
         data->strikethrough_thickness = std::max(1, (int)std::lround(os2->yStrikeoutSize * y_scale));
         data->strikethrough_position = (int)std::lround(baseline - os2->yStrikeoutPosition * y_scale);
@@ -508,10 +478,9 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     cols = std::min(cols, std::max(1, (int)(max_tex / cw)));
     int rows = (int)((n + cols - 1) / cols);
     if ((unsigned)cols * cw > max_tex || (unsigned)rows * ch > max_tex) {
-        PyErr_Format(PyExc_ValueError,
+        throw std::invalid_argument(strf(
             "%zu tiles of %dx%d px do not fit in a texture of at most %ux%u; request fewer codepoints or a smaller size",
-            n, cw, ch, max_tex, max_tex);
-        return NULL;
+            n, cw, ch, max_tex, max_tex));
     }
     data->tiles.resize((size_t)cols * rows);  // padding tiles stay UNUSED
 
@@ -531,11 +500,11 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     for (auto& p : placed) {
         const Entry& e = entries[p.entry];
         Rasteriser& r = faces[p.face];
-        if (!r.select()) return NULL;
+        r.select();
         int ncells = e.wide ? 2 : 1;
         Canvas cv(cw * ncells, ch);
         bool clip = false;
-        if (!render_glyph(r, e.cp, e.gi[p.face], baseline, cv, &clip)) return NULL;
+        render_glyph(r, e.cp, e.gi[p.face], baseline, cv, &clip);
         if (clip) {
             if (p.face == FontAtlasData::REGULAR) data->clipped.push_back(e.cp);
             else data->variant_clipped.push_back({e.cp, p.face});
@@ -548,8 +517,132 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     std::string name = "<font:" + reg.font->sourcePath() + "@" + std::to_string(size) + ">";
-    auto ptex = PyTexture::from_font_atlas(img, std::move(data), name);
-    if (!ptex) return NULL;
+    auto ptex = PyTexture::fromImageOrThrow(img, data->cell_w, data->cell_h, name);
+    ptex->font_atlas = std::move(data);
+    return ptex;
+#endif
+}
+
+
+namespace {
+struct SharedAtlasEntry {
+    std::weak_ptr<PyFont> font;
+    const PyFont* font_raw;
+    unsigned size;
+    AtlasCharset charset;
+    std::weak_ptr<PyTexture> atlas;
+};
+std::vector<SharedAtlasEntry>& sharedAtlasCache()
+{
+    static std::vector<SharedAtlasEntry> cache;
+    return cache;
+}
+}  // namespace
+
+std::shared_ptr<PyTexture> sharedFontAtlas(const std::shared_ptr<PyFont>& font, unsigned size, AtlasCharset charset)
+{
+    if (!font) throw std::invalid_argument("font did not load");
+    auto& cache = sharedAtlasCache();
+    cache.erase(std::remove_if(cache.begin(), cache.end(),
+                               [](const SharedAtlasEntry& e) { return e.atlas.expired() || e.font.expired(); }),
+                cache.end());
+    for (auto& e : cache) {
+        if (e.font_raw == font.get() && e.size == size && e.charset == charset) {
+            if (auto hit = e.atlas.lock()) return hit;
+        }
+    }
+    FontAtlasRequest req;
+    req.regular = font;
+    req.size = size;
+    req.codepoints = charset == AtlasCharset::Widget ? widgetCodepoints() : fromFontDefaultCodepoints();
+    auto atlas = buildFontAtlas(req);
+    cache.push_back({font, font.get(), size, charset, atlas});
+    return atlas;
+}
+
+}  // namespace mcrf
+
+// ---------------------------------------------------------------------------
+// Texture.from_font
+// ---------------------------------------------------------------------------
+PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
+{
+    if (!mcrf::require_display_py("Texture.from_font()")) return NULL;  // #451: the atlas is a GL texture
+    static const char* keywords[] = {"font", "size", "codepoints", "cell", "bold", "italic", nullptr};
+    PyObject *font_obj, *cp_spec = nullptr, *cell_obj = nullptr, *bold_obj = nullptr, *italic_obj = nullptr;
+    int size;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Oi|OOOO", const_cast<char**>(keywords),
+            &font_obj, &size, &cp_spec, &cell_obj, &bold_obj, &italic_obj))
+        return NULL;
+#if defined(MCRF_HEADLESS)
+    PyErr_SetString(PyExc_RuntimeError, "Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
+    return NULL;
+#else
+    if (size < 1 || size > 2048) {
+        PyErr_Format(PyExc_ValueError, "size must be between 1 and 2048 pixels, got %d", size);
+        return NULL;
+    }
+
+    mcrf::FontAtlasRequest req;
+    req.size = (unsigned)size;
+    if (cp_spec && cp_spec != Py_None && !parse_codepoints(cp_spec, req.codepoints)) {
+        return NULL;
+    }
+
+    if (cell_obj && cell_obj != Py_None) {
+        if (!(PyTuple_Check(cell_obj) || PyList_Check(cell_obj)) || PySequence_Size(cell_obj) != 2) {
+            PyErr_SetString(PyExc_TypeError, "cell must be a (width, height) tuple of ints");
+            return NULL;
+        }
+        PyObject* cw_o = PySequence_GetItem(cell_obj, 0);
+        PyObject* ch_o = PySequence_GetItem(cell_obj, 1);
+        bool good = cw_o && ch_o && PyLong_Check(cw_o) && PyLong_Check(ch_o) &&
+                    !PyBool_Check(cw_o) && !PyBool_Check(ch_o);
+        long lw = 0, lh = 0;
+        int ovw = 0, ovh = 0;
+        if (good) {
+            lw = PyLong_AsLongAndOverflow(cw_o, &ovw);
+            if (lw == -1 && PyErr_Occurred()) good = false;
+            else {
+                lh = PyLong_AsLongAndOverflow(ch_o, &ovh);
+                if (lh == -1 && PyErr_Occurred()) good = false;
+            }
+        }
+        Py_XDECREF(cw_o); Py_XDECREF(ch_o);
+        if (!good) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "cell must be a (width, height) tuple of ints");
+            return NULL;
+        }
+        if (ovw || ovh || lw < 1 || lh < 1 || lw > 1024 || lh > 1024) {
+            PyErr_SetString(PyExc_ValueError, "cell must be between 1x1 and 1024x1024 pixels");
+            return NULL;
+        }
+        req.cell_w = (int)lw;
+        req.cell_h = (int)lh;
+    }
+
+
+    // The faces: Font objects here; whether they loaded is the builder's check.
+    struct { PyObject* obj; const char* label; std::shared_ptr<PyFont>* slot; } faces[] = {
+        {font_obj, "font", &req.regular}, {bold_obj, "bold", &req.bold}, {italic_obj, "italic", &req.italic}};
+    for (auto& f : faces) {
+        if (f.obj != font_obj && (!f.obj || f.obj == Py_None)) continue;
+        if (!PyObject_TypeCheck(f.obj, &mcrfpydef::PyFontType)) {
+            PyErr_Format(PyExc_TypeError, "%s must be a Font, not %.100s", f.label, Py_TYPE(f.obj)->tp_name);
+            return NULL;
+        }
+        *f.slot = ((PyFontObject*)f.obj)->data;
+    }
+    std::shared_ptr<PyTexture> ptex;
+    try {
+        ptex = mcrf::buildFontAtlas(req);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return NULL;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return NULL;
+    }
     return PyTexture::pyobject_for(ptex);
 #endif
 }

@@ -128,6 +128,7 @@ void ImGuiSceneExplorer::renderDrawableNode(std::shared_ptr<UIDrawable> drawable
 
     switch (drawable->derived_type()) {
         case PyObjectsEnum::UIFRAME:
+        case PyObjectsEnum::UISCROLLVIEW:
             frame = static_cast<UIFrame*>(drawable.get());
             hasChildren = frame->children && !frame->children->empty();
             break;
@@ -300,6 +301,13 @@ const char* ImGuiSceneExplorer::getTypeName(UIDrawable* drawable) {
         case PyObjectsEnum::UICIRCLE:     return "Circle";
         case PyObjectsEnum::UIARC:        return "Arc";
         case PyObjectsEnum::UIPARTICLEEMITTER: return "ParticleEmitter";
+        case PyObjectsEnum::UITEXTAREA:   return "TextArea";
+        case PyObjectsEnum::UITEXTINPUT:  return "TextInput";
+        case PyObjectsEnum::UIBUTTON:     return "Button";
+        case PyObjectsEnum::UIPANEL:      return "Panel";
+        case PyObjectsEnum::UISCROLLVIEW: return "ScrollView";
+        case PyObjectsEnum::UITREEVIEW:   return "TreeView";
+        case PyObjectsEnum::UINATIVE:     return "(native)";
         case PyObjectsEnum::UIVIEWPORT3D: return "Viewport3D";
         default:                          return "Unknown";
     }

@@ -790,6 +790,9 @@ public:
     bool loadFromFile(const std::string& filename);  // Implemented in SDL2Renderer.cpp
     bool loadFromMemory(const void* data, size_t sizeInBytes);  // Implemented in SDL2Renderer.cpp
     const Info& getInfo() const { static Info info; return info; }
+    // SFML 2.6 semantics: the face's line height (FreeType size->metrics.height, 26.6)
+    // at `characterSize` pixels; 0 if no face is loaded or the size cannot be set.
+    float getLineSpacing(unsigned int characterSize) const;  // Implemented in SDL2Renderer.cpp
 
     // SDL2-specific: Access font data
     const unsigned char* getData() const { return fontData_.data(); }

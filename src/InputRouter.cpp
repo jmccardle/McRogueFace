@@ -28,7 +28,7 @@ bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, 
         const sf::Vector2f local = child->parentToLocal(p);
         const bool inside = child->containsLocal(local);
         // A child drawn outside an unclipped parent is still where it is drawn (plan row 9).
-        if (inside || !child->clipsChildren()) {
+        if ((inside || !child->clipsChildren()) && child->childrenHitAt(local)) {
             if (auto grand = child->inputChildren()) {
                 if (descend(*grand, child->localToChildren(local), mask, rev, passive)) {
                     rev.push_back({child, local});
@@ -86,15 +86,10 @@ const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& n
 
 bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
 {
-    // The chain from the root member down to `node`.
-    std::vector<std::shared_ptr<UIDrawable>> up;
-    for (auto p = node.getParent(); p; p = p->getParent()) up.push_back(p);
-    const UIDrawable* top = up.empty() ? &node : up.back().get();
-    if (!stillLinked(root, nullptr, *top)) return false;
-    sf::Vector2f p = pos - root.offset;
-    for (auto it = up.rbegin(); it != up.rend(); ++it)
-        p = (*it)->localToChildren((*it)->parentToLocal(p));
-    out = node.parentToLocal(p);
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = node.getParent(); p; p = p->getParent()) top = p;
+    if (!stillLinked(root, nullptr, top ? *top : node)) return false;
+    out = node.rootToLocal(pos - root.offset);   // the one chain (UIDrawable::rootToLocal)
     return true;
 }
 
@@ -120,6 +115,10 @@ InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, c
                          const InputEvent& ev, bool press, unsigned bit)
 {
     const bool window_space = root.space == InputRoot::Space::Window;
+    if (press) {
+        // Every drawable on the path observes the press first (UIDrawable::pressWithin).
+        for (const HitNode& hop : path) hop.node->pressWithin(ev);
+    }
     bool own_capture = press;
     const InputResult result = bubble(root, path, ev, true,
         [&](const HitNode& hop) {

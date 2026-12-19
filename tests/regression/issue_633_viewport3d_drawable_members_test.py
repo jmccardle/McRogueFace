@@ -47,6 +47,13 @@ def make_all():
                                 pos=(30, 40), size=(80, 60)),
         "Viewport3D": mcrfpy.Viewport3D(pos=(30, 40), size=(80, 60)),
         "ParticleEmitter": mcrfpy.ParticleEmitter(pos=(30, 40), rate=0),   # #107
+        # #730 widgets
+        "Button": mcrfpy.Button(pos=(30, 40), size=(80, 60), icon="x"),
+        "ScrollView": mcrfpy.ScrollView(pos=(30, 40), size=(80, 60)),
+        "TreeView": mcrfpy.TreeView(pos=(30, 40), size=(80, 60), root=mcrfpy.TreeNode("r")),
+        "Panel": mcrfpy.Panel(pos=(30, 40), size=(80, 60), title="t"),
+        "TextArea": mcrfpy.TextArea(pos=(30, 40), size=(80, 60)),
+        "TextInput": mcrfpy.TextInput(pos=(30, 40), size=(80, 30)),
     }
 
 

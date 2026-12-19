@@ -13,7 +13,10 @@
 //
 // This header does not include the libghostty-vt headers.
 #include "GridLayers.h"
+#include "InputEvent.h"
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -95,7 +98,10 @@ public:
     // #730: a wheel turn of `dx`, `dy` notches (+y up, +x right): one wheel press (buttons 4-7)
     // per whole notch, each axis's fraction kept for the next turn.
     void encodeWheel(float cell_x, float cell_y, double dx, double dy, unsigned mods);
-    void encodeFocus(bool gained);
+    void encodeFocus(bool gained);   // losing it also ends a selection extension (endExtension)
+    // #730: complete a Shift+press selection extension still in progress (its left release was
+    // lost): select_completed is set for deliverCompletedSelection(). Nothing if none is.
+    void endExtension();
 
     // #564: key() and text() wired straight to on_key / on_text, without sending a keystroke
     // twice. A key() press that encodes a text key records its keystroke (the engine's
@@ -108,13 +114,34 @@ public:
     void markKeystrokeEncoded(uint64_t serial) { encoded_keystroke_ = serial; }
     // Encode a held-back press as its key alone (no text came). No-op with none held.
     void resolvePendingKey();
-    // The keystroke text `cp` (one code point, from on_text): true when it belongs to a
-    // keystroke key() has sent (dropped, or folded into the held-back press); false when it
-    // is to be sent as text. A held press of another keystroke is sent first.
-    bool takeKeystrokeText(uint32_t cp);
+    // The keystroke text `cp` (one code point, from on_text) of keystroke `serial` (the Text
+    // event's; 0: none): true when it belongs to a keystroke key() has sent (dropped, or folded
+    // into the held-back press); false when it is to be sent as text. A held press of another
+    // keystroke is sent first.
+    bool takeKeystrokeText(uint32_t cp, uint64_t serial);
     bool hasPendingKey() const { return has_pending_key_; }
     // Called by the engine once its input for a frame is dispatched (and before a frame).
     static void flushPendingKeys();
+    // ---- input as C++ methods (#730, audit A2) ------------------------------------------
+    // What the key()/text()/mouse() bindings do, for C++ callers with engine types. Each
+    // encodes for the program's modes and delivers the bytes (flushOutput). Throws
+    // std::invalid_argument / std::logic_error / std::runtime_error (the bindings raise
+    // ValueError / RuntimeError) when the input is invalid, the layer has no size, or the
+    // emulator fails; returns false only when the Python on_output (or on_select) raised.
+    // `keystroke`: the engine's Keystroke serial (InputEvent::keystroke) of the key or text
+    // event being handled, so a keystroke is not sent twice (#564); 0 when the input is not the
+    // live event (no pairing, no hold-back).
+    static bool hasKey(sf::Keyboard::Key key);   // in the key table (#598: every Key is)
+    bool keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
+    // Printable text only (no C0/C1 controls, no surrogates; checked before anything is sent).
+    bool textInput(const std::u32string& text, uint64_t keystroke);
+    // A mouse event at a cell position (fractional; outside the layer reports the nearest edge
+    // cell). No button: motion only (Press/Release need a button). Reports to the program if it
+    // turned mouse reporting on, else drives the selection; a completed selection is delivered
+    // (on_select / select_sink) after the output.
+    enum class MouseAction : uint8_t { Press, Release, Motion };
+    bool mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button, MouseAction action,
+                    const mcrf::Modifiers& mods);
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);
     bool modeEnabled(uint16_t mode, bool ansi) const;
@@ -141,9 +168,17 @@ public:
     // soft-wrapped rows joined, trailing blanks trimmed.
     bool selectedText(std::string& out);
     void clearSelection();
+    // #730: select everything selectable, screen and history (false: nothing to select).
+    bool selectAll();
+    // #730: the screen and the history as plain text, as selectedText() formats a selection of
+    // all of it ("" when there is nothing).
+    std::string allText();
+    // #730: a Shift+left press with a selection present extends that selection to the press
+    // cell (and a drag from there keeps extending it) instead of starting a new one. With mouse
+    // reporting on, Shift+press is already the selection override, so the same press extends.
     // Set by the event that completed a selection drag (its left release or, when that was lost,
-    // #590, the next left press), with the text read at that moment; on_select
-    // is called with it (by the binding) after the event has been handled. Taken by the caller.
+    // #590, the next left press), with the text read at that moment; delivered (on_select or
+    // the select sink) by deliverCompletedSelection() after the event has been handled.
     bool select_completed = false;
     std::string select_completed_text;
     PyObject* on_select = nullptr;   // strong ref, or nullptr
@@ -152,6 +187,16 @@ public:
     // default palette (an empty vector restores the built-in one).
     std::vector<sf::Color> palette() const;
     void setPalette(const std::vector<sf::Color>& colours);
+
+    // #730: the default foreground (also the cursor's default colour); the native widgets set
+    // it from theme.text. Cells with no colour of their own follow it.
+    void setForeground(const sf::Color& colour);
+    // #730: selected cells drawn on this background with their own foreground, instead of
+    // inverted (nullptr, the default: inverted, as SGR 7). The widgets use theme.selection_bg.
+    void setSelectionBackground(const sf::Color* colour);
+    // #730: the default cursor colour (nullptr: the default foreground, as before). A program's
+    // OSC 12 still overrides it.
+    void setCursorColour(const sf::Color* colour);
 
     // Default background: unset (nullptr) leaves default-background cells undrawn.
     bool hasBackground() const { return has_background_; }
@@ -171,6 +216,9 @@ public:
     bool cursorBlinking() const { return cursor_blinking_; }
     int cursorStyle() const { return cursor_style_; }         // GhosttyCursorStyle
     bool show_cursor = true;                                  // drawn by the layer at all
+    // #730 (A8): draw every cell in the default colours, keeping the cells' own (a toggle).
+    bool ignoreColors() const { return ignore_colors_; }
+    void setIgnoreColors(bool on);
     bool scroll_on_input = true;                              // input that sends bytes snaps the viewport to live (#573)
 
     // Cell attributes (stored beside `tiles`), for tests and the painter.
@@ -186,6 +234,35 @@ public:
     std::string pending_output;
     bool flushing = false;
     PyObject* on_output = nullptr;   // strong ref, or nullptr
+
+    // ---- sinks (#730, audit A1/A4) ----------------------------------------------------
+    // Where the layer's results go when its owner is C++ (the native widgets): program output
+    // (query replies, encoded input), the text of a completed selection, and engine-internal
+    // errors. The Python properties on_output / on_select are the other implementation of the
+    // first two: when one is set it is used and the native sink is not (a layer Python made has
+    // no native sinks, and a widget's layer is never handed to Python, so in practice a layer has
+    // one or the other). Native sinks must not throw; one that does is reported as an
+    // engine-internal error.
+    using OutputSink = std::function<void(const std::string& bytes)>;
+    using SelectSink = std::function<void(const std::string& text)>;
+    using ErrorSink = std::function<void(const std::string& message)>;
+    OutputSink output_sink;
+    SelectSink select_sink;
+    // Engine-internal failures (a libghostty error in a resize, a draw, a read, the blink
+    // clock, a held key). Empty: reported as today, as a failing engine callback is
+    // (mcrf::print_callback_exception, so it fails the run under exit_on_exception, #569). An
+    // owner that must not fail the run (overlay widgets, decision N3) installs its own.
+    ErrorSink error_sink;
+    bool hasOutputDestination() const { return on_output != nullptr || static_cast<bool>(output_sink); }
+    // Hand pending_output to on_output (or the output sink), in order. Re-entrant: output queued
+    // while a delivery runs is handed over after it returns. False only when the Python
+    // on_output raised (its exception is set; output queued during that call stays queued).
+    bool flushOutput();
+    // Hand a completed selection (select_completed) to on_select (or the select sink), and clear
+    // it. False only when the Python on_select raised (its exception is set).
+    bool deliverCompletedSelection();
+    // Report an engine-internal failure through error_sink (see above).
+    void reportError(const std::exception& e);
 
     // Debug counter: chunk textures this layer has repainted.
     uint64_t chunk_repaints = 0;
@@ -214,6 +291,7 @@ private:
     bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
                         bool reporting);
     void installSelection(const void* selection);   // const GhosttySelection*, or nullptr to clear
+    void formatSelection(const void* selection, std::string& out);   // const GhosttySelection*
     // True when a selection exists and its last cell has been pruned from the scrollback; the
     // emulator then moves its ends to the oldest retained cell, which is not what was selected.
     bool selectionPruned() const;
@@ -248,8 +326,14 @@ private:
     int hold_start_ms_ = 0;
 
     bool has_background_ = false;
+    bool has_selection_bg_ = false;
+    sf::Color selection_bg_ = sf::Color::Transparent;
+    bool extending_ = false;          // #730: a Shift+press is extending the selection (drag continues it)
+    bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours
+    bool has_cursor_colour_ = false;                          // #730: else the cursor is the fg
+    Rgb cursor_nominal_{255, 255, 255};
     sf::Color background_ = sf::Color::Transparent;
     sf::Color default_fg_ = sf::Color::White, default_bg_ = sf::Color::Black, cursor_colour_ = sf::Color::White;
 

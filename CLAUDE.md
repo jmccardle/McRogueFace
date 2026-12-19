@@ -192,6 +192,7 @@ make                    # Build for Linux (default target)
 make linux              # Same as above
 make run                # Build and run
 make clean              # Remove Linux build artifacts
+make hooks              # Release build with the test hooks (build-hooks/, never packaged)
 
 # Windows cross-compilation (requires MinGW-w64)
 make windows            # Release build for Windows
@@ -505,6 +506,7 @@ When developing features that must work in WebGL:
 | Text kerning | ✅ Full | ❌ Diverges | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
 | TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
+| Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
 | 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ⚠️ ES shaders exist; this batch unverified | desktop only: 3D unit/regression tests + `guide_3d_*`; web unverified |
 | Multi-window / free-threading / numpy | ⚠️ Planned | ❌ Desktop-only | n/a (#62 / #336 / #337) |
 
@@ -711,6 +713,15 @@ cd build && ./mcrogueface ../tests/demo/demo_main.py
 # Generate demo screenshots (headless)
 cd build && ./mcrogueface --headless --exec ../tests/demo/demo_main.py
 ```
+
+**Test hooks (#730).** Native-only paths (overlay widgets, the native explorer model) are driven
+through `_mcrf_testhooks` (`src/testhooks/`), a separate built-in module that exists only in a
+build configured with `-DMCRF_TEST_HOOKS=ON`: `make debug` / `asan` / `tsan` have it, `make hooks`
+is a Release build with it (`build-hooks/`; `make hooks-test` runs the suite on it). It is not in
+`mcrfpy`, and a default build has no trace of it. `run_tests.py` finds a test that imports it by
+its source and reports it as SKIP on a build without the hooks (FAIL with `--no-skip`), never a
+pass. `runtime.check_no_test_hooks` makes `package-engine`, `dist` and `web_archive()` refuse a
+hooks build. Never add a testing entry point to `mcrfpy` itself.
 
 ### Reading Tests as Examples
 
@@ -1289,6 +1300,15 @@ The input system (clicks, capture, hover, the wheel, keys, focus, origins) has a
 and `tests/integration/input_guide_recipes_test.py` runs it and drives it with `automation`
 (a fence with no marker or no driver fails); the focused-Grid wiring in `docs/terminal.md` is a
 recipe there too. The input properties' docstrings are written once, in `src/InputDocs.h`.
+
+The widgets (`Theme`, `Button`, `TextInput`, `TextArea`, `Panel`, `ScrollView`, `TreeView`,
+`TreeNode`, #730; C++ in `src/widgets/`, `src/Theme.h`) have a user guide, `docs/widgets.md`,
+under the same recipe-marker rule, run by `tests/integration/widgets_guide_recipes_test.py`.
+Their classes are in `STRICT_CLASSES` (`tests/unit/test_stubs.py`): type every new member's
+docstring. Text widgets and trees are a `TerminalLayer` in a private `GridView` (never handed to
+Python), so they build a font atlas and need a display; `mcrfpy.theme` is read live (restyle by
+`Theme::generation`); a widget's C++ hooks (`press_hook`, `select_hook`, ...) run only when the
+Python callback is unset, and the native explorer model never creates a wrapper for display.
 
 ### Documentation Macro System
 
