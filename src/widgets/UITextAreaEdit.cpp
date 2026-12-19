@@ -336,22 +336,18 @@ void UITextArea::scrollToLine(int line)
 
 void UITextArea::invalidatePaint()
 {
-    painted_.clear();
-    painted_cursor_.clear();
+    surface_.invalidate();
     paint_dirty_ = true;
     markDirty();
 }
 
 void UITextArea::paint()
 {
-    if (!term_ || mode_ == Mode::Log) return;
+    if (!term() || mode_ == Mode::Log) return;
     paint_dirty_ = false;
     relayout();
     const int cols = columns(), h = rows();
-    if (static_cast<int>(painted_.size()) != h) {
-        painted_.assign(static_cast<size_t>(h), std::string("\x01"));   // never equal to a real row
-        painted_cursor_.clear();
-    }
+    surface_.beginPaint();
     const bool wrapping = wrap_ && mode_ == Mode::Document;
     const int hs = wrapping ? 0 : hscroll_;
     const auto [sel_a, sel_b] = editor.selection();
@@ -361,7 +357,6 @@ void UITextArea::paint()
     muted.fg = mcrf::TermColor::palette(kMutedSlot);
     const bool show_placeholder = mode_ == Mode::Input && !placeholder.empty() &&
                                   editor.doc.lineCount() == 1 && editor.doc.line(0).empty();
-    std::string out;
     for (int r = 0; r < h; ++r) {
         mcrf::TerminalWriter w;
         w.at(0, r);
@@ -443,11 +438,7 @@ void UITextArea::paint()
             w.reset();
             w.eraseToEndOfLine();
         }
-        std::string bytes = w.take();
-        if (bytes != painted_[static_cast<size_t>(r)]) {
-            out += bytes;
-            painted_[static_cast<size_t>(r)] = std::move(bytes);
-        }
+        surface_.paintRow(r, w.take());
     }
     // The caret: the terminal's cursor, shown only when focused and editable.
     std::string cursor = "\x1b[?25l";
@@ -457,13 +448,7 @@ void UITextArea::paint()
         if (r >= 0 && r < h && x >= 0 && x < cols)
             cursor = "\x1b[" + std::to_string(r + 1) + ";" + std::to_string(x + 1) + "H\x1b[?25h";
     }
-    if (!out.empty() || cursor != painted_cursor_) {
-        out += "\x1b[0m";
-        out += cursor;
-        painted_cursor_ = cursor;
-        term_->feed(out);
-        term_->pending_output.clear();
-    }
+    surface_.endPaint(cursor);
 }
 
 // ---- submit and history --------------------------------------------------------------------

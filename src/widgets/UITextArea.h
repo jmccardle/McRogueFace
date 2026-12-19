@@ -29,6 +29,7 @@
 #include "UIBase.h"
 #include "PyDrawable.h"
 #include "widgets/PythonLexer.h"
+#include "widgets/Surface.h"
 #include "widgets/TextDocument.h"
 #include "widgets/WidgetCommon.h"
 #include <functional>
@@ -69,7 +70,7 @@ public:
     static std::shared_ptr<UITextArea> create(Mode mode, sf::Vector2f size, size_t scrollback = 10000);
     // Build the parts. `self` is this widget's own shared_ptr (the parts' parent link). Once.
     void build(const std::shared_ptr<UITextArea>& self);
-    bool built() const { return term_ != nullptr; }
+    bool built() const { return surface_.built(); }
     Mode mode() const { return mode_; }
 
     // ---- UIDrawable --------------------------------------------------------------------
@@ -228,8 +229,6 @@ private:
     int pref_x_ = -1;                          // Up/Down keep this column (-1: the caret's)
     bool mouse_selecting_ = false;
     bool paint_dirty_ = true;                  // the document, caret or view changed since paint()
-    std::vector<std::string> painted_;         // per screen row, the bytes last written
-    std::string painted_cursor_;
     bool in_change_ = false;                   // on_change is running (no nested call)
     int history_pos_ = -1;                     // -1: the draft (not browsing)
     std::u32string history_draft_;
@@ -238,10 +237,9 @@ private:
     sf::Vector2f size_{320.f, 200.f};   // TextInput: (240, one row) by default
     size_t scrollback_ = 10000;
     std::weak_ptr<UITextArea> self_;
-    std::shared_ptr<GridData> grid_;
-    std::shared_ptr<UIGridView> view_;
-    std::shared_ptr<TerminalLayer> term_;
-    std::shared_ptr<PyTexture> atlas_;
+    mcrf::widgets::Surface surface_;           // the cells (grid, view, terminal, atlas)
+    std::shared_ptr<PyTexture> atlas_;         // the theme font's atlas (the surface's after layout)
+    TerminalLayer* term() const { return surface_.term(); }
     std::shared_ptr<PyFont> styled_font_;
     unsigned styled_size_ = 0;
     uint64_t styled_gen_ = 0;

@@ -38,17 +38,10 @@ std::shared_ptr<UITextArea> UITextArea::create(Mode mode, sf::Vector2f size, siz
 
 void UITextArea::build(const std::shared_ptr<UITextArea>& self)
 {
-    if (term_) throw std::logic_error("TextArea: already built");
+    if (surface_.built()) throw std::logic_error("TextArea: already built");
     if (self.get() != this) throw std::logic_error("TextArea::build: `self` is another widget");
     self_ = self;
-    view_ = std::make_shared<UIGridView>();
-    view_->fill_color = sf::Color::Transparent;   // the widget's own background shows through
-    // A fresh view cannot be an ancestor of the widget; checked as every parent link is (#442).
-    if (!UIDrawable::canAdopt(self, view_.get())) {
-        PyErr_Clear();
-        throw std::logic_error("TextArea: its view cannot be its own ancestor");
-    }
-    view_->setParent(self);   // render invalidation walks up through the widget (#427/#446)
+    surface_.build(self);
     restyle();                // the atlas, the grid and the terminal
 }
 
@@ -62,8 +55,8 @@ const mcrf::Theme& UITextArea::theme() const
     return mcrf::themeOf(own_theme);
 }
 
-int UITextArea::columns() const { return grid_ ? grid_->grid_w : 0; }
-int UITextArea::rows() const { return grid_ ? grid_->grid_h : 0; }
+int UITextArea::columns() const { return surface_.columns(); }
+int UITextArea::rows() const { return surface_.rows(); }
 
 sf::Vector2i UITextArea::cellSize() const
 {
@@ -92,7 +85,7 @@ void UITextArea::restyle()
     const unsigned size = mcrf::widgets::effectiveFontSize(font_choice, t);
     if (!font) throw std::runtime_error("no font: mcrfpy.default_font could not be loaded");
     const bool font_moved = font != styled_font_ || size != styled_size_ || !atlas_;
-    if (!font_moved && t.generation == styled_gen_ && term_) return;
+    if (!font_moved && t.generation == styled_gen_ && term()) return;
     if (font_moved) {
         atlas_ = mcrf::sharedFontAtlas(font, size, mcrf::AtlasCharset::Widget);
         styled_font_ = font;
@@ -107,7 +100,7 @@ void UITextArea::restyle()
 void UITextArea::fontChanged()
 {
     styled_size_ = 0;   // forces the next restyle() to look the atlas up again
-    if (term_) restyle();
+    if (term()) restyle();
 }
 
 void UITextArea::rebuildGrid()
@@ -117,50 +110,28 @@ void UITextArea::rebuildGrid()
     const int cols = std::max(1, static_cast<int>(std::floor((size_.x - 2.f * pad) / cell.x)));
     const int rws = mode_ == Mode::Input
         ? 1 : std::max(1, static_cast<int>(std::floor((size_.y - 2.f * pad) / cell.y)));
-    if (!term_) {
-        term_ = std::make_shared<TerminalLayer>(0, cols, rws, atlas_, mode_ == Mode::Log ? scrollback_ : 0);
-        term_->scroll_on_input = false;
-        term_->show_cursor = mode_ != Mode::Log;   // a scrollback shows no cursor
-    } else {
-        if (grid_ && grid_->grid_w == cols && grid_->grid_h == rws && term_->texture == atlas_) return;
-        invalidatePaint();
-        if (grid_) grid_->removeLayer(term_);   // an attached layer is never resized
-        if (term_->texture != atlas_) {
-            term_->texture = atlas_;
-            term_->textureChanged();
-        }
-        if (term_->grid_x != cols || term_->grid_y != rws) term_->resizeTerminal(cols, rws);
-        term_->pending_output.clear();   // a size report has no program to go to
-    }
-    grid_ = std::make_shared<GridData>(cols, rws, atlas_);
-    grid_->native_owner = true;   // audit A6: the default-texture path must never run here
-    grid_->attachLayer(term_);
-    UIGridView::bind(view_, grid_);
-    view_->sizeToMap();
-    view_->setDefaultCamera();
-    view_->ensureRenderTextureSize();
+    mcrf::widgets::Surface::Options opts;
+    opts.scrollback = mode_ == Mode::Log ? scrollback_ : 0;
+    opts.show_cursor = mode_ != Mode::Log;   // a scrollback shows no cursor
+    if (!surface_.layout(atlas_, cols, rws, opts)) return;
+    paint_dirty_ = true;
     markDirty();
 }
 
 void UITextArea::applyTheme(const mcrf::Theme& t)
 {
-    term_->setForeground(t.text);
-    term_->setBackground(nullptr);   // default-background cells are not drawn: input_bg shows
-    term_->setSelectionBackground(&t.selection_bg);
-    term_->setPalette({});           // the built-in palette, then the theme's colours over it
-    std::vector<sf::Color> pal = term_->palette();
-    for (size_t i = 0; i < 16; ++i) pal[i] = t.ansi[i];
-    term_->setPalette(pal);
     if (mode_ == Mode::Log) {
-        term_->setIgnoreColors(!color_);
+        surface_.applyColours(t, {});
+        term()->setIgnoreColors(!color_);
     } else {
         const sf::Color syn[mcrf::text::kTagCount] = {
             t.syntax_keyword, t.syntax_keyword_constant, t.syntax_soft_keyword, t.syntax_builtin,
             t.syntax_definition, t.syntax_string, t.syntax_number, t.syntax_comment, t.syntax_op, t.syntax_prompt};
-        for (int i = 0; i < mcrf::text::kTagCount; ++i) pal[static_cast<size_t>(kSyntaxSlot + i)] = syn[i];
-        pal[kSelectionSlot] = t.selection_bg;
-        pal[kMutedSlot] = t.text_muted;
-        term_->setPalette(pal);
+        std::vector<std::pair<int, sf::Color>> slots;
+        for (int i = 0; i < mcrf::text::kTagCount; ++i) slots.emplace_back(kSyntaxSlot + i, syn[i]);
+        slots.emplace_back(kSelectionSlot, t.selection_bg);
+        slots.emplace_back(kMutedSlot, t.text_muted);
+        surface_.applyColours(t, slots);
         applySurfaceModes(t);
     }
     markDirty();
@@ -168,31 +139,27 @@ void UITextArea::applyTheme(const mcrf::Theme& t)
 
 void UITextArea::applySurfaceModes(const mcrf::Theme& t)
 {
-    term_->setCursorColour(&t.caret);
-    term_->setBlinkInterval(t.caret_blink);
-    // Autowrap off (a row never spills), the caret a bar (blinking unless caret_blink is 0).
-    term_->feed(std::string("\x1b[?7l") + (t.caret_blink > 0 ? "\x1b[5 q" : "\x1b[6 q"));
-    term_->pending_output.clear();
+    surface_.setPaintedModes(t);
     invalidatePaint();
 }
 
 void UITextArea::setColor(bool on)
 {
     color_ = on;
-    if (term_ && mode_ == Mode::Log) term_->setIgnoreColors(!on);
+    if (term() && mode_ == Mode::Log) term()->setIgnoreColors(!on);
     paint_dirty_ = true;
     markDirty();
 }
 
 void UITextArea::setErrorSink(std::function<void(const std::string&)> sink)
 {
-    if (term_) term_->error_sink = std::move(sink);
+    if (term()) term()->error_sink = std::move(sink);
 }
 
 void UITextArea::reportFailure(const std::exception& e)
 {
-    if (term_) {
-        term_->reportError(e);
+    if (term()) {
+        term()->reportError(e);
         return;
     }
     PyErr_Format(PyExc_RuntimeError, "TextArea: %s", e.what());
@@ -203,7 +170,7 @@ void UITextArea::resize(float w, float h)
 {
     size_ = {std::max(0.f, w), std::max(0.f, h)};
     auto_height_ = false;   // an explicit size is kept
-    if (!term_) return;
+    if (!term()) return;
     try {
         rebuildGrid();
     } catch (const std::exception& e) {
@@ -216,7 +183,7 @@ void UITextArea::resize(float w, float h)
 
 void UITextArea::render(sf::Vector2f offset, sf::RenderTarget& target)
 {
-    if (!visible || !term_) return;
+    if (!visible || !term()) return;
     try {
         restyle();
     } catch (const std::exception& e) {
@@ -238,10 +205,7 @@ void UITextArea::render(sf::Vector2f offset, sf::RenderTarget& target)
             return;
         }
     }
-    view_->position = contentOrigin();
-    view_->box.setPosition(view_->position);
-    view_->opacity = opacity;
-    view_->render(offset + position, target);
+    surface_.draw(contentOrigin(), opacity, offset + position, target);
 }
 
 // ---- log mode -----------------------------------------------------------------------------
@@ -256,32 +220,32 @@ void UITextArea::write(const std::string& bytes)
         out.push_back(c);
         last_was_cr_ = c == '\r';
     }
-    const long long off = term_->scrollOffset();
-    const size_t before = follow_tail ? 0 : term_->scrollbackRows();
-    term_->feed(out);
+    const long long off = term()->scrollOffset();
+    const size_t before = follow_tail ? 0 : term()->scrollbackRows();
+    term()->feed(out);
     if (!follow_tail && off == 0) {
-        const size_t after = term_->scrollbackRows();
-        if (after > before) term_->setScrollOffset(static_cast<long long>(after - before));
+        const size_t after = term()->scrollbackRows();
+        if (after > before) term()->setScrollOffset(static_cast<long long>(after - before));
     }
-    term_->pending_output.clear();   // replies to queries have no program to go to
+    term()->pending_output.clear();   // replies to queries have no program to go to
     markDirty();
 }
 
-long long UITextArea::scrollOffset() const { return term_ ? term_->scrollOffset() : 0; }
+long long UITextArea::scrollOffset() const { return term() ? term()->scrollOffset() : 0; }
 
 void UITextArea::setScrollOffset(long long rows_back)
 {
     if (mode_ != Mode::Log) throw std::logic_error("not a log TextArea");
-    term_->setScrollOffset(rows_back);
+    term()->setScrollOffset(rows_back);
     markDirty();
 }
 
-std::string UITextArea::logText() { return term_->allText(); }
+std::string UITextArea::logText() { return term()->allText(); }
 
 bool UITextArea::selectedText(std::string& out)
 {
     out.clear();
-    if (mode_ == Mode::Log) return term_->selectedText(out);
+    if (mode_ == Mode::Log) return term()->selectedText(out);
     if (!editor.hasSelection()) return false;
     out = mcrf::widgets::encode(editor.selectedText());
     return true;
@@ -290,7 +254,7 @@ bool UITextArea::selectedText(std::string& out)
 bool UITextArea::selectAll()
 {
     bool any = false;
-    if (mode_ == Mode::Log) any = term_->selectAll();
+    if (mode_ == Mode::Log) any = term()->selectAll();
     else {
         editor.selectAll();
         any = editor.hasSelection();
@@ -303,8 +267,8 @@ bool UITextArea::selectAll()
 void UITextArea::clearLog()
 {
     if (mode_ != Mode::Log) throw std::logic_error("not a log TextArea");
-    term_->clearSelection();
-    term_->feed(std::string("\x1b[0m\x1b[H\x1b[2J\x1b[3J"));
+    term()->clearSelection();
+    term()->feed(std::string("\x1b[0m\x1b[H\x1b[2J\x1b[3J"));
     last_was_cr_ = false;
     markDirty();
 }
@@ -332,14 +296,14 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
             const sf::Vector2f c = cellAt(ev.local);
             const auto action = ev.state == mcrf::KeyState::Pressed ? TerminalLayer::MouseAction::Press
                                                                     : TerminalLayer::MouseAction::Release;
-            term_->mouseInput(c.x, c.y, sf::Mouse::Left, action, ev.mods);
+            term()->mouseInput(c.x, c.y, sf::Mouse::Left, action, ev.mods);
             markDirty();
             return InputResult::Consumed;   // the press captures: the drag selects
         }
         case InputKind::MouseMove: {
             if (!(ev.buttons_down & (1u << sf::Mouse::Left))) return InputResult::Pass;
             const sf::Vector2f c = cellAt(ev.local);
-            term_->mouseInput(c.x, c.y, std::nullopt, TerminalLayer::MouseAction::Motion, ev.mods);
+            term()->mouseInput(c.x, c.y, std::nullopt, TerminalLayer::MouseAction::Motion, ev.mods);
             markDirty();
             return InputResult::Pass;
         }
@@ -349,9 +313,9 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
             const long long rows = static_cast<long long>(wheel_rem_);
             wheel_rem_ -= static_cast<double>(rows);
             if (rows == 0) return InputResult::Pass;
-            const long long before = term_->scrollOffset();
-            term_->scrollBy(rows);
-            if (term_->scrollOffset() == before) return InputResult::Pass;   // at an end: the wheel passes
+            const long long before = term()->scrollOffset();
+            term()->scrollBy(rows);
+            if (term()->scrollOffset() == before) return InputResult::Pass;   // at an end: the wheel passes
             markDirty();
             return InputResult::Consumed;
         }
@@ -367,9 +331,9 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
             }
             if (ev.key == sf::Keyboard::PageUp || ev.key == sf::Keyboard::PageDown) {
                 const long long page = std::max(1, rows() - 1);
-                const long long before = term_->scrollOffset();
-                term_->scrollBy(ev.key == sf::Keyboard::PageUp ? page : -page);
-                if (term_->scrollOffset() == before) return InputResult::Pass;
+                const long long before = term()->scrollOffset();
+                term()->scrollBy(ev.key == sf::Keyboard::PageUp ? page : -page);
+                if (term()->scrollOffset() == before) return InputResult::Pass;
                 markDirty();
                 return InputResult::Consumed;
             }
@@ -407,7 +371,7 @@ InputResult UITextArea::onInput(const mcrf::InputEvent& ev)
         return UIDrawable::onInput(ev);
     // The Python hooks run first: a truthy return means the widget does nothing with the event.
     const InputResult py = pythonInput(ev);
-    if (py != InputResult::Pass || McRFPy_API::exitPending() || !term_) return py;
+    if (py != InputResult::Pass || McRFPy_API::exitPending() || !term()) return py;
     try {
         switch (mode_) {
             case Mode::Log: return logInput(ev);
