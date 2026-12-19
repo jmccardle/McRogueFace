@@ -14,11 +14,6 @@
 #include "Timer.h"
 #include "BenchmarkLogger.h"
 #include "platform/GLContext.h"
-// ImGui is only available for SFML builds (not headless, not SDL2)
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include "imgui.h"
-#include "imgui-SFML.h"
-#endif
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -211,13 +206,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         if (!mcrf::gl::initGL()) {
             fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Initialize ImGui for the window (SFML builds only)
-        if (ImGui::SFML::Init(*window)) {
-            imguiInitialized = true;
-        }
-#endif
     }
 
     const sf::Vector2u size = renderSize();
@@ -338,20 +326,9 @@ void GameEngine::cleanup()
         McRFPy_API::game = nullptr;
     }
     
-    // Close window FIRST - ImGui-SFML requires window to be closed before Shutdown()
-    // because Shutdown() destroys sf::Cursor objects that the window may reference.
-    // See: modules/imgui-sfml/README.md - "Call ImGui::SFML::Shutdown() after window.close()"
     if (window && window->isOpen()) {
         window->close();
     }
-
-    // Shutdown ImGui AFTER window is closed to avoid X11 BadCursor errors
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (imguiInitialized) {
-        ImGui::SFML::Shutdown();
-        imguiInitialized = false;
-    }
-#endif
 }
 
 Scene* GameEngine::currentScene() { return scenes[scene].get(); }
@@ -696,13 +673,6 @@ void GameEngine::doFrame()
         if (McRFPy_API::exitPending()) return;
         TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // Update ImGui (SFML builds only)
-        if (imguiInitialized) {
-            ImGui::SFML::Update(*window, clock.getElapsedTime());
-        }
-#endif
     }
     if (!paused)
     {
@@ -752,16 +722,10 @@ void GameEngine::doFrame()
     }
 
     // #730: the engine overlay, in window pixels: after the scene, its transition and the
-    // profiler, before the ImGui console. Never in renderScene(), so no screenshot shows it;
+    // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
     // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
     if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // Render ImGui overlays (console and scene explorer) - SFML builds only
-    if (imguiInitialized && !headless) {
-        ImGui::SFML::Render(*window);
-    }
-#endif
 
     // Record work time before display (which may block for vsync/framerate limit)
     metrics.workTime = clock.getElapsedTime().asSeconds() * 1000.0f;
@@ -1197,7 +1161,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
         // The RELEASED of a key the engine overlay owns is the overlay's even when a dev tool
-        // (the ImGui console) also took it: the overlay is never left with half a key.
+        // (its hotkey) also took it: the overlay is never left with half a key.
         // processEvent hands it to routeOverlayKey, which keeps it from the game.
         if (event.type != sf::Event::KeyReleased) return;
         const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
@@ -1841,13 +1805,6 @@ void GameEngine::sUserInput()
     sf::Event event;
     while (window && window->pollEvent(event))
     {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-        // ImGui sees every window event first (SFML builds only); its state is what
-        // filterDevInput() asks about.
-        if (imguiInitialized) {
-            ImGui::SFML::ProcessEvent(*window, event);
-        }
-#endif
         routeEvent(event, /*injected=*/false);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
     }

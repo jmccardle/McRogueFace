@@ -343,11 +343,6 @@ private:
     int overlayUpdateCounter = 0;             // Only update overlay every N frames
     ProfilerOverlay* profilerOverlay = nullptr; // The actual overlay renderer
 
-// ImGui is only available for SFML builds
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    bool imguiInitialized = false;
-#endif
-
     // #219 - Thread synchronization for background Python threads
     FrameLock frameLock;
     std::thread::id main_thread_id;  // For detecting if lock() is called from main thread
@@ -651,8 +646,8 @@ public:
     // windowed: capture_target, never the window) and copies it into `out`, synchronously,
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
-    // passes and the window is not touched. Overlays (profiler, ImGui console, the engine
-    // overlay of #730) are not drawn.
+    // passes and the window is not touched. Overlays (profiler, the engine
+    // overlay of #730 and the developer tools on it) are not drawn.
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);

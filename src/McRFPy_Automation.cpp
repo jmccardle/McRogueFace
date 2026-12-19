@@ -949,7 +949,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_ARG("filename", "Path to the output image file (PNG, JPG, etc.)")
          MCRF_RETURNS("True if the file was saved successfully, False otherwise")
          MCRF_RAISES("RuntimeError", "If the game engine or render target is not initialized")
-         MCRF_NOTE("Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and ImGui console are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
+         MCRF_NOTE("Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and the developer tools (the engine overlay) are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
      )},
 
     {"position", McRFPy_Automation::_position, METH_NOARGS,

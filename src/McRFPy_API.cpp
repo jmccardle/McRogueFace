@@ -106,9 +106,6 @@
 #endif
 #include <sys/stat.h>  // mkdir
 #include <unordered_set>  // #359 - dedupe shared GridData during find/findAll walk
-// ImGui is only available for SFML builds
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#endif
 #include "BenchmarkLogger.h"
 #include "UI.h"
 #include "UICollection.h"  // #430: UICollection::pyobject_for (Scene.children)

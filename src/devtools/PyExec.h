@@ -4,7 +4,7 @@
 //
 //   - Compile once, run once: the input line compiles with codeop (an incomplete statement is
 //     reported as Incomplete, nothing runs); the editor and the web REPL compile as "eval", else
-//     as "exec". Nothing is executed twice (the ImGui console re-ran a raising expression).
+//     as "exec". Nothing is executed twice (the old ImGui console re-ran a raising expression).
 //   - Runs in __main__'s namespace; adds nothing to it. Expression values go through
 //     sys.displayhook (so `_` is set and a custom displayhook is honoured).
 //   - sys.stdout / sys.stderr are ConsoleStream objects for the run only, restored on every path

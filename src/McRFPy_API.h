@@ -93,7 +93,7 @@ public:
     // only where an exception does not fail the run (--continue-after-exceptions, -i).
     static bool executeScript(std::string, bool main_script = false);
     // The directory of the running engine binary (symlinks resolved). The engine's own
-    // resources (the ImGui console's font) are found here, whatever the working directory.
+    // resources (the engine font, mcrfpy.default_font) are found here, whatever the working directory.
     static std::filesystem::path executableDirectory();
     // Reads the script to run, as `python3 <path>` would (#580): a file, or a directory's
     // __main__.py. On success `path` names the file read and `from_directory` says it came

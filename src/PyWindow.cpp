@@ -660,9 +660,10 @@ PyGetSetDef PyWindow::getsetters[] = {
     {"console_key", (getter)get_console_key, (setter)set_console_key,
      MCRF_PROPERTY(console_key, "Key that toggles the developer console (Key, or None for no hotkey). "
          "Default Key.GRAVE. Takes effect immediately; while it is a dev hotkey neither its key "
-         "events nor the text it types reach on_key/on_text. Windowed desktop builds only: headless and web builds have no console, and the "
-         "key always reaches the game there. mcrfpy.set_dev_console(False) disables the console "
-         "and releases the key."), NULL},
+         "events nor the text it types reach on_key/on_text. The developer tools exist on every build "
+         "(desktop and web); they are enabled by default with a window and disabled under --headless, "
+         "where the key reaches the game. mcrfpy.set_dev_console(False) disables the tools and "
+         "releases the key; set_dev_console(True) enables them headless too."), NULL},
     {"explorer_key", (getter)get_explorer_key, (setter)set_explorer_key,
      MCRF_PROPERTY(explorer_key, "Key that toggles the scene explorer (Key, or None for no hotkey). "
          "Default Key.F4. Same rules as console_key; the tools cannot share a key."), NULL},
@@ -697,7 +698,7 @@ PyMethodDef PyWindow::methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("filename", "Optional path to save screenshot. If omitted, returns raw RGBA bytes.")
          MCRF_RETURNS("bytes | None: Raw RGBA pixel data if no filename given, otherwise None after saving")
-         MCRF_NOTE("Taken at the actual window resolution (headless: the game resolution). Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and ImGui console are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
+         MCRF_NOTE("Taken at the actual window resolution (headless: the game resolution). Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and the developer tools (the engine overlay) are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
      )},
     {NULL}
 };
