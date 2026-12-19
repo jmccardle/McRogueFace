@@ -1036,13 +1036,13 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     PyObject* parent = nullptr;
     static const char* kwlist[] = {
         "pos", "size", "title", "closable", "minimizable", "minimized", "focus_target", "buttons", "on_close",
-        "on_minimize", "raise_on_press", "resizable", "theme", "font", "font_size", "on_click", "visible", "opacity",
-        "z_index", "name", "align", "margin", "horiz_margin", "vert_margin", "parent", nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOOpdizOdddO", const_cast<char**>(kwlist), &pos_obj,
+        "on_minimize", "raise_on_press", "theme", "font", "font_size", "on_click", "visible", "opacity",
+        "z_index", "name", "align", "margin", "horiz_margin", "vert_margin", "parent", "resizable", nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddOO", const_cast<char**>(kwlist), &pos_obj,
                                      &size_obj, &title_obj, &closable_obj, &minimizable_obj, &minimized_obj,
-                                     &target_obj, &buttons_obj, &close_obj, &minimize_obj, &raise_obj, &resizable_obj, &theme_obj,
+                                     &target_obj, &buttons_obj, &close_obj, &minimize_obj, &raise_obj, &theme_obj,
                                      &font_obj, &font_size_obj, &click, &visible, &opacity, &z_index, &name, &align,
-                                     &margin, &horiz_margin, &vert_margin, &parent))
+                                     &margin, &horiz_margin, &vert_margin, &parent, &resizable_obj))
         return -1;
     if (!mcrf::require_finite(opacity, "opacity") || !mcrf::require_finite(margin, "margin") ||
         !mcrf::require_finite(horiz_margin, "horiz_margin") || !mcrf::require_finite(vert_margin, "vert_margin"))

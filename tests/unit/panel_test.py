@@ -240,6 +240,11 @@ r = mcrfpy.Panel(pos=(500, 300), size=(240, 160), title="Grip")
 rta = mcrfpy.TextArea(pos=(0, 0), size=(240, 160 - r.title_height), parent=r.content)   # covers the corner
 sc.children.append(r)
 check(r.resizable is False, "resizable is off by default")
+_th = mcrfpy.Theme()
+_pp = mcrfpy.Panel(None, None, "p", True, True, False, None, (), None, None, True, _th)
+check(_pp.theme is _th and _pp.resizable is False,
+      "positional arguments keep their places: the 12th is theme (resizable is keyword-only, last)")
+check(mcrfpy.Panel(resizable=True).resizable is True, "resizable= sets it")
 corner = (r.x + r.w - 3, r.y + r.h - 3)
 automation.mouseDown(corner)
 automation.moveTo((corner[0] + 40, corner[1] + 30))
