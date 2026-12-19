@@ -52,7 +52,7 @@ static ChildZ* collection_z(PyUICollectionObject* self) {
     if (auto scene = self->scene.lock()) return &scene->ui_elements_z;
     auto owner = self->owner.lock();
     if (!owner) return nullptr;
-    if (owner->derived_type() == PyObjectsEnum::UIFRAME) return &std::static_pointer_cast<UIFrame>(owner)->children_z;
+    if (isFrameKind(owner->derived_type())) return &std::static_pointer_cast<UIFrame>(owner)->children_z;
     if (owner->derived_type() == PyObjectsEnum::UIGRIDVIEW) return &std::static_pointer_cast<UIGridView>(owner)->children_z;
     return nullptr;
 }
@@ -1079,7 +1079,7 @@ PyObject* UICollection::find(PyUICollectionObject* self, PyObject* args, PyObjec
             }
 
             // Recursive search into Frame children
-            if (recursive && drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+            if (recursive && isFrameKind(drawable->derived_type())) {
                 auto frame = std::static_pointer_cast<UIFrame>(drawable);
                 // #430: recurse through the child Frame's own children collection
                 // (cached on its children_serial, so this is `frame.children`).
@@ -1115,7 +1115,7 @@ PyObject* UICollection::find(PyUICollectionObject* self, PyObject* args, PyObjec
             }
 
             // Recursive search into Frame children
-            if (recursive && drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+            if (recursive && isFrameKind(drawable->derived_type())) {
                 auto frame = std::static_pointer_cast<UIFrame>(drawable);
                 // #430: the child Frame's own (cached) children collection.
                 PyUICollectionObject* child_coll = (PyUICollectionObject*)UICollection::pyobject_for(
@@ -1228,7 +1228,7 @@ PyObject* UICollection::repr(PyUICollectionObject* self)
 	        // since #252, so grids were tallied as "other".
 	        if (item->asGridData()) { grid_count++; continue; }
 	        switch(item->derived_type()) {
-	            case PyObjectsEnum::UIFRAME: frame_count++; break;
+	            case PyObjectsEnum::UIFRAME: case PyObjectsEnum::UISCROLLVIEW: frame_count++; break;
 	            case PyObjectsEnum::UICAPTION: caption_count++; break;
 	            case PyObjectsEnum::UISPRITE: sprite_count++; break;
 	            default: other_count++; break;

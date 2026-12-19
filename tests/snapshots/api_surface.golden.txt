@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (40) ===
+=== FROZEN TYPES (41) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1037,6 +1037,62 @@ submodule clipboard
   meth realign :: realign() -> None
   meth register :: register() -> None
   meth unregister :: unregister() -> None
+[ScrollView]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop cache_subtree: bool (rw)
+  prop children: UICollection (ro)
+  prop clip_children: bool (ro)
+  prop content_size: Vector (ro)
+  prop draggable: bool (rw)
+  prop fill_color: Color (rw)
+  prop focused: bool (ro)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop grid_pos: Vector (rw)
+  prop grid_size: Vector (rw)
+  prop h: float (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop margin: float (rw)
+  prop max_scroll: Vector (ro)
+  prop name: str (rw)
+  prop on_click: Callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop origin: Vector (rw)
+  prop outline: float (rw)
+  prop outline_color: Color (rw)
+  prop parent: Any (rw)
+  prop pos: Vector (rw)
+  prop rotate_with_camera: bool (rw)
+  prop rotation: float (rw)
+  prop scroll: Vector (rw)
+  prop scrollbars: str (rw)
+  prop shader: Any (rw)
+  prop size: Any (rw)
+  prop uniforms: Any (ro)
+  prop vert_margin: float (rw)
+  prop viewport_size: Vector (ro)
+  prop visible: bool (rw)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: Any (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth scroll_to :: scroll_to(drawable: Drawable) -> None
+  meth unfocus :: unfocus() -> None
 [Sound]
   prop buffer: Any (ro)
   prop duration: Any (ro)

@@ -14,6 +14,7 @@
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
+#include "widgets/UIScrollView.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -37,6 +38,7 @@
 static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjectsEnum objtype) {
     switch (objtype) {
         case PyObjectsEnum::UIFRAME:
+        case PyObjectsEnum::UISCROLLVIEW:   // #730: a Frame subtype, same object layout
             return ((PyUIFrameObject*)self)->data;
         case PyObjectsEnum::UICAPTION:
             return ((PyUICaptionObject*)self)->data;
@@ -373,7 +375,7 @@ ChildZ* UIDrawable::ownerZ() const {
     if (auto scene = parent_scene.lock()) return &scene->ui_elements_z;
     auto p = parent.lock();
     if (!p) return nullptr;
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) return &std::static_pointer_cast<UIFrame>(p)->children_z;
+    if (isFrameKind(p->derived_type())) return &std::static_pointer_cast<UIFrame>(p)->children_z;
     if (p->derived_type() == PyObjectsEnum::UIGRIDVIEW) return &std::static_pointer_cast<UIGridView>(p)->children_z;
     return nullptr;
 }
@@ -393,7 +395,7 @@ void UIDrawable::markParentChildrenNeedSort() {
     }
     auto p = parent.lock();
     if (!p) return;
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) {
+    if (isFrameKind(p->derived_type())) {
         std::static_pointer_cast<UIFrame>(p)->children_need_sort = true;
     } else if (p->derived_type() == PyObjectsEnum::UIGRIDVIEW) {
         std::static_pointer_cast<UIGridView>(p)->children_need_sort = true;
@@ -1041,7 +1043,7 @@ void UIDrawable::removeFromParent() {
     if (!p) return;
 
     // Check if parent is a UIFrame or UIGrid (both have children vector)
-    if (p->derived_type() == PyObjectsEnum::UIFRAME) {
+    if (isFrameKind(p->derived_type())) {
         auto frame = std::static_pointer_cast<UIFrame>(p);
         auto& children = *frame->children;
 
@@ -1436,6 +1438,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UITEXTINPUT, PyUITextAreaObject, PyUITextInputType, UITextArea, o->weakreflist = NULL;)
         MCRF_WRAP(UIBUTTON, PyUIButtonObject, PyUIButtonType, UIButton, o->weakreflist = NULL;)
         MCRF_WRAP(UIPANEL, PyUIPanelObject, PyUIPanelType, UIPanel, o->weakreflist = NULL;)
+        MCRF_WRAP(UISCROLLVIEW, PyUIFrameObject, PyUIScrollViewType, UIFrame, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
             return nullptr;

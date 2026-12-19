@@ -28,7 +28,7 @@ bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, 
         const sf::Vector2f local = child->parentToLocal(p);
         const bool inside = child->containsLocal(local);
         // A child drawn outside an unclipped parent is still where it is drawn (plan row 9).
-        if (inside || !child->clipsChildren()) {
+        if ((inside || !child->clipsChildren()) && child->childrenHitAt(local)) {
             if (auto grand = child->inputChildren()) {
                 if (descend(*grand, child->localToChildren(local), mask, rev, passive)) {
                     rev.push_back({child, local});

@@ -120,6 +120,7 @@
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
+#include "widgets/UIScrollView.h"
 #include "widgets/NativeProbe.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
@@ -1054,6 +1055,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUITextInputType,
         &mcrfpydef::PyUIButtonType,
         &mcrfpydef::PyUIPanelType,
+        &mcrfpydef::PyUIScrollViewType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1078,6 +1080,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUITextInputType,
         &mcrfpydef::PyUIButtonType,
         &mcrfpydef::PyUIPanelType,
+        &mcrfpydef::PyUIScrollViewType,  // a Frame subtype: after Frame
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
@@ -2652,7 +2655,7 @@ static void find_in_collection(std::vector<std::shared_ptr<UIDrawable>>* collect
         }
         
         // Recursively search in Frame children
-        if (drawable->derived_type() == PyObjectsEnum::UIFRAME) {
+        if (isFrameKind(drawable->derived_type())) {
             auto frame = std::static_pointer_cast<UIFrame>(drawable);
             find_in_collection(frame->children.get(), pattern, find_all, results, visited_grids);
             if (!find_all && PyList_Size(results) > 0) {

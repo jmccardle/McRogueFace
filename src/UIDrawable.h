@@ -46,7 +46,11 @@ enum PyObjectsEnum : int
     UIBUTTON,    // #730: Button
     UIPANEL,     // #730: Panel
     UINATIVE,    // #730: engine-owned native drawables (mcrf::Tooltip): never wrapped (to_python refuses)
+    UISCROLLVIEW,  // #730: ScrollView (a UIFrame subclass; Python: a Frame subtype)
 };
+
+// #730: the kinds whose C++ class is UIFrame or derives from it (children, children_z, ...).
+inline bool isFrameKind(PyObjectsEnum t) { return t == PyObjectsEnum::UIFRAME || t == PyObjectsEnum::UISCROLLVIEW; }
 
 class UIDrawable
 {
@@ -116,6 +120,10 @@ public:
     // that keeps such children outside a Frame's or GridView's children vector (a Panel's
     // content and title-bar buttons) drops it here. Called before the parent link is cleared.
     virtual void releaseChild(UIDrawable* child) {}
+    // #730: whether the hit-test descends into the children at `local` (this drawable's local
+    // space). False keeps them from a region the drawable handles itself (a ScrollView's
+    // scrollbars): there the drawable is tested as if it had no children.
+    virtual bool childrenHitAt(sf::Vector2f local) const { return true; }
     // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
     // and clear it: the order render() draws, and the hit-test tests, them in.
     static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);
