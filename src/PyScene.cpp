@@ -31,7 +31,7 @@ void PyScene::update()
 mcrf::InputRoot PyScene::inputRoot()
 {
     UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);   // the order render() draws in
-    return mcrf::InputRoot{ui_elements, position};
+    return mcrf::InputRoot{ui_elements, position, mcrf::InputRoot::Space::Game};
 }
 
 void PyScene::routeButton(const mcrf::InputEvent& ev)
@@ -164,6 +164,7 @@ void sendFocus(GameEngine* game, UIDrawable& d, mcrf::InputKind kind)
     ev.serial = ++in.event_serial;
     ev.mods = in.mods;
     ev.pos = ev.local = in.pointer;
+    ev.pixel = in.pointer_px;
     ev.buttons_down = in.buttons_down;
     mcrf::deliver(d, ev, ev.pos, &d, true);
 }
@@ -235,11 +236,13 @@ void PyScene::doAction(std::string name, std::string type)
 // #730 (plan 4.4): hover from the one hit-test.
 void PyScene::routeHover(const mcrf::InputEvent& ev)
 {
-    game->windowInput(ev.window).hover_pos = ev.pos;   // #363: what a window leave reports
+    auto& in = game->windowInput(ev.window);
+    in.hover_pos = ev.pos;   // #363: what a window leave reports
+    in.hover_px = ev.pixel;
     hoverTo(ev, true);
 }
 
-void PyScene::clearHover(mcrf::WindowId window, sf::Vector2f pos)
+void PyScene::clearHover(mcrf::WindowId window, sf::Vector2f pos, sf::Vector2f pixel)
 {
     auto& in = game->windowInput(window);
     mcrf::InputEvent ev;
@@ -248,6 +251,7 @@ void PyScene::clearHover(mcrf::WindowId window, sf::Vector2f pos)
     ev.serial = ++in.event_serial;   // an event of its own: it replaces the hover state
     ev.mods = in.mods;
     ev.pos = ev.local = pos;
+    ev.pixel = pixel;
     ev.buttons_down = in.buttons_down;
     hoverTo(ev, false);
 }

@@ -565,6 +565,10 @@ public:
     ViewportMode getViewportMode() const { return viewportMode; }
     std::string getViewportModeString() const;
     sf::Vector2f windowToGameCoords(const sf::Vector2f& windowPos) const;
+    // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
+    // injects in game coordinates (#601). Written out like windowToGameCoords' fallback, from the
+    // render size, because the headless target has no mapCoordsToPixel.
+    sf::Vector2f gameToWindowCoords(const sf::Vector2f& gamePos) const;
 
     // Shader system (#106) - shared intermediate texture for shader rendering
     static sf::RenderTexture& getShaderIntermediate();

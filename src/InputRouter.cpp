@@ -67,6 +67,23 @@ bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawab
     return false;
 }
 
+InputEvent inRootSpace(const InputRoot& root, const InputEvent& ev)
+{
+    InputEvent e = ev;
+    if (root.space == InputRoot::Space::Window) e.pos = e.local = ev.pixel;
+    return e;
+}
+
+const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& node)
+{
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = node.getParent(); p; p = p->getParent()) top = p;
+    const UIDrawable& t = top ? *top : node;
+    for (const auto& root : stack)
+        if (stillLinked(root, nullptr, t)) return &root;
+    return nullptr;
+}
+
 bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
 {
     // The chain from the root member down to `node`.

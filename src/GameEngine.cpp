@@ -1151,9 +1151,12 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #601: the event's own position, in game coordinates, is where the pointer is: click
     // handlers hit-test there (never at the hardware cursor, which an injected event does
     // not move), and hover is hit-tested there. Automation sends game coordinates already.
+    // #730: the window-pixel position too (the engine overlay's space): a real event's own,
+    // an injected one's mapped back from game coordinates.
     auto notePointer = [&](int x, int y) {
         const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
+        in.pointer_px = injected ? gameToWindowCoords(p) : p;
     };
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
@@ -1221,6 +1224,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         ev.mods = in.mods;
         ev.injected = injected;
         ev.pos = in.pointer;
+        ev.pixel = in.pointer_px;
         ev.local = in.pointer;   // the root's space until a router delivers it (#730 step 4)
         ev.buttons_down = in.buttons_down;
     }
@@ -1274,7 +1278,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         if (event.type == sf::Event::LostFocus && in.capture.buttons &&
             !releaseCapturedButtons(in.capture.buttons)) return;
         if (auto* pyscene = dynamic_cast<PyScene*>(currentScene()))
-            pyscene->clearHover(in.id, in.hover_pos);   // exits report the last hover position
+            pyscene->clearHover(in.id, in.hover_pos, in.hover_px);   // exits report the last hover position
         if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
         return;
     }
@@ -1306,7 +1310,7 @@ void GameEngine::leaveSceneInput()
     auto* pyscene = dynamic_cast<PyScene*>(currentScene());
     if (!pyscene) return;
     auto& in = main_input;
-    pyscene->clearHover(in.id, in.pointer);
+    pyscene->clearHover(in.id, in.pointer, in.pointer_px);
     if (McRFPy_API::exitPending()) return;   // #557
     if (in.capture.buttons && !releaseCapturedButtons(in.capture.buttons)) return;
     // #730 (plan 5): the scene keeps its focus while it is not current, but its drawable stops
@@ -1339,6 +1343,7 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         ev.serial = ++in.event_serial;
         ev.mods = in.mods;
         ev.pos = ev.local = in.pointer;
+        ev.pixel = in.pointer_px;
         ev.buttons_down = in.buttons_down & ~bit;
         ev.button = static_cast<sf::Mouse::Button>(b);
         ev.state = mcrf::KeyState::Released;
@@ -1583,6 +1588,19 @@ sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const
     const sf::Vector2f normalized(-1.f + 2.f * (pixel.x - left) / width,
                                   1.f - 2.f * (pixel.y - top) / height);
     return gameView.getInverseTransform().transformPoint(normalized);
+}
+
+sf::Vector2f GameEngine::gameToWindowCoords(const sf::Vector2f& gamePos) const {
+    // sf::RenderTarget::mapCoordsToPixel, unrounded, with the viewport rounded as SFML does.
+    const sf::Vector2u size = renderSize();
+    const sf::FloatRect vp = gameView.getViewport();
+    const float left = static_cast<int>(0.5f + size.x * vp.left);
+    const float top = static_cast<int>(0.5f + size.y * vp.top);
+    const float width = static_cast<int>(0.5f + size.x * vp.width);
+    const float height = static_cast<int>(0.5f + size.y * vp.height);
+    const sf::Vector2f normalized = gameView.getTransform().transformPoint(gamePos);
+    return sf::Vector2f((normalized.x + 1.f) / 2.f * width + left,
+                        (-normalized.y + 1.f) / 2.f * height + top);
 }
 
 // #106 - Shader intermediate texture: shared texture for shader rendering

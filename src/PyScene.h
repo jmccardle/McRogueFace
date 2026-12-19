@@ -24,7 +24,7 @@ public:
     // #730: the pointer is over nothing of this scene: the window lost it (#363) or its focus
     // (#367), or this scene stops being current (review S9). The same diff, against nothing;
     // exits report `pos`.
-    void clearHover(mcrf::WindowId window, sf::Vector2f pos);
+    void clearHover(mcrf::WindowId window, sf::Vector2f pos, sf::Vector2f pixel);
 
     // #730: a mouse button event: to the mouse capture's holder (#590), else hit-tested
     // (HitClass::Click) and bubbled from the target up to the root until a handler consumes it;

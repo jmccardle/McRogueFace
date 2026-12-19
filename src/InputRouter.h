@@ -26,11 +26,24 @@ unsigned hitMask(HitClass cls);
 
 using Children = std::vector<std::shared_ptr<UIDrawable>>;
 
-// One root to hit-test: a scene's drawables, and the offset render() draws them at.
+// One root to hit-test: a scene's drawables, and the offset render() draws them at, or the
+// engine overlay's root (#730). `space` is the coordinate space the root is drawn in: a scene's
+// is game coordinates (InputEvent::pos), the overlay's window pixels (InputEvent::pixel).
 struct InputRoot {
+    enum class Space { Game, Window };
     std::shared_ptr<Children> children;
     sf::Vector2f offset{0.f, 0.f};
+    Space space = Space::Game;
 };
+
+// `ev`'s position in `root`'s space.
+inline sf::Vector2f pointIn(const InputRoot& root, const InputEvent& ev)
+{
+    return root.space == InputRoot::Space::Window ? ev.pixel : ev.pos;
+}
+// `ev` as `root`'s handlers see it: `pos` (and `local`, until a delivery sets it) in the
+// root's space. A scene's root sees the event unchanged.
+InputEvent inRootSpace(const InputRoot& root, const InputEvent& ev);
 
 struct HitNode {
     std::shared_ptr<UIDrawable> node;
@@ -51,6 +64,10 @@ bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f p
 
 // Whether `child` is still a child of `parent` (null: a member of `root`).
 bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawable& child);
+
+// #730: the root of `stack` that `node` is attached under (the one whose member is the node's
+// top ancestor), or null when it is under none of them (detached).
+const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& node);
 
 // #730 (plan 3.3): deliver `ev` along `path` (root first; back() is the target) from the target
 // up to the root, until a node consumes it or fails, an exit is pending (#557), or the link to

@@ -43,6 +43,7 @@ struct InputEvent {
     bool      injected = false;  // automation
     // pointer kinds
     sf::Vector2f pos;            // game coordinates (what Python receives)
+    sf::Vector2f pixel;          // #730: the same point in window pixels (the engine overlay's space)
     sf::Vector2f local;          // pos in the receiver's local space; rewritten per delivery
     bool      over = true;       // receiver is on the current hit path (false: capture, elsewhere)
     unsigned  buttons_down = 0;  // bit per sf::Mouse::Button held, this event's own change included
@@ -65,8 +66,10 @@ struct WindowInput {
     uint64_t scene_took_keystroke = 0;
 
     sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
+    sf::Vector2f pointer_px{0.f, 0.f};  // #730: the same point in window pixels
     sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);
                                        // a window leave reports it to the exit callbacks
+    sf::Vector2f hover_px{0.f, 0.f};   // #730: the same point in window pixels
 
     // #730 (plan 4.4): what the pointer hovers, as of the last hover event: the hover hit path
     // and the passive set (transparent drawables containing the point, reached before the
