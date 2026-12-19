@@ -337,7 +337,8 @@ Each scene has at most one focused drawable, `scene.focused`. It changes:
 - when the player presses a mouse button: the press focuses the deepest drawable under the
   pointer that has a click handler **and** `on_key` or `on_text`. A press anywhere else clears the
   focus. (A drawable that should take the focus but has nothing to do on a click gives itself an
-  `on_click` that returns `True`.);
+  `on_click` that returns `True`.) A press on a `Button` leaves the focus where it is, so clicking
+  a toolbar button keeps typing in the text field;
 - from code: `drawable.focus()`, `drawable.unfocus()`, `scene.focused = drawable` or `None`;
 - when the focused drawable is removed or hidden: the focus ends at the next key, press, or read
   of `focused`.

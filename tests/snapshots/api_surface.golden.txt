@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (38) ===
+=== FROZEN TYPES (39) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -330,6 +330,55 @@ submodule clipboard
   meth split_recursive :: split_recursive(depth: int, min_size: tuple[int, int], max_ratio: float = 1.5, seed: int | None = None) -> BSP
   meth to_heightmap :: to_heightmap(size: tuple[int, int] | None = None, select: str = 'leaves', shrink: int = 0, value: float = 1.0) -> HeightMap
   meth traverse :: traverse(order: Traversal = Traversal.LEVEL_ORDER) -> Iterator[BSPNode]
+[Button]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop draggable: bool (rw)
+  prop focused: bool (ro)
+  prop font: Font | None (rw)
+  prop font_size: int | None (rw)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop h: float (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop icon: str (rw)
+  prop margin: float (rw)
+  prop name: str (rw)
+  prop on_click: Callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_press: callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_toggle: callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop pos: Vector (rw)
+  prop pressed: bool (ro)
+  prop size: Any (rw)
+  prop theme: Theme | None (rw)
+  prop toggle: bool (rw)
+  prop toggled: bool (rw)
+  prop toggled_icon: str | None (rw)
+  prop tooltip: str | None (rw)
+  prop tooltip_shown: bool (ro)
+  prop vert_margin: float (rw)
+  prop visible: bool (rw)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth focus :: focus() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth unfocus :: unfocus() -> None
 [Caption]
   prop advance: float (ro)
   prop align: Any (rw)

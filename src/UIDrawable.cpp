@@ -12,6 +12,7 @@
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -55,6 +56,8 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
         case PyObjectsEnum::UITEXTAREA:
         case PyObjectsEnum::UITEXTINPUT:
             return ((PyUITextAreaObject*)self)->data;
+        case PyObjectsEnum::UIBUTTON:
+            return ((PyUIButtonObject*)self)->data;
         default:
             PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
@@ -1425,6 +1428,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UIVIEWPORT3D, PyViewport3DObject, PyViewport3DType, mcrf::Viewport3D, )
         MCRF_WRAP(UITEXTAREA, PyUITextAreaObject, PyUITextAreaType, UITextArea, o->weakreflist = NULL;)
         MCRF_WRAP(UITEXTINPUT, PyUITextAreaObject, PyUITextInputType, UITextArea, o->weakreflist = NULL;)
+        MCRF_WRAP(UIBUTTON, PyUIButtonObject, PyUIButtonType, UIButton, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
             return nullptr;
@@ -2291,6 +2295,7 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIParticleEmitterType)) objtype = PyObjectsEnum::UIPARTICLEEMITTER;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextAreaType)) objtype = PyObjectsEnum::UITEXTAREA;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextInputType)) objtype = PyObjectsEnum::UITEXTINPUT;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIButtonType)) objtype = PyObjectsEnum::UIBUTTON;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

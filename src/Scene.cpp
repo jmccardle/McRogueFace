@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include <algorithm>
 #include "UI.h"
 #include "PyWrap.h"
 
@@ -110,4 +111,19 @@ float Scene::getProperty(const std::string& name) const
     if (name == "opacity") return opacity;
     if (name == "visible") return visible ? 1.0f : 0.0f;
     return 0.0f;
+}
+
+// #730: the popup layer (see Scene.h).
+void Scene::addPopup(const std::shared_ptr<UIDrawable>& d)
+{
+    if (!d) return;
+    removePopup(d.get());
+    popups.push_back(d);
+}
+
+void Scene::removePopup(const UIDrawable* d)
+{
+    popups.erase(std::remove_if(popups.begin(), popups.end(),
+                                [d](const std::shared_ptr<UIDrawable>& p) { return p.get() == d; }),
+                 popups.end());
 }

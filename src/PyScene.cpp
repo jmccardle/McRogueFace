@@ -54,7 +54,8 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
     // #730 (plan 5, decision Q5): a press focuses the deepest drawable on its Click path that
     // handles a click AND keys or text, else nothing, before the press is dispatched. A
     // drawable with no click handler is never focused by clicking, even as an ancestor.
-    if (press) {
+    // A press on a drawable that keeps the focus (a Button) leaves it where it is.
+    if (press && !(!path.empty() && path.back().node->keepsFocusOnPress())) {
         std::shared_ptr<UIDrawable> focusable;
         for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
             if (takesFocusByClick(*it->node)) focusable = it->node;
@@ -213,6 +214,12 @@ void PyScene::render()
             }
         }
     }
+
+    // #730: the popup layer, above every element (a copy: a popup's render may not change the
+    // list, but nothing here should depend on that).
+    const auto popups_now = popups;
+    for (const auto& p : popups_now)
+        if (p && p->visible) p->render(position, game->getRenderTarget());
 
     // Display is handled by GameEngine
 }

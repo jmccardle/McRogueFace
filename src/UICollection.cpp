@@ -13,6 +13,7 @@
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
 #include "3d/Viewport3D.h"
 #include "McRFPy_API.h"
 #include "PythonObjectCache.h"
@@ -101,6 +102,8 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
         return ((PyViewport3DObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyUITextAreaType) || PyObject_TypeCheck(o, &PyUITextInputType))
         return ((PyUITextAreaObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUIButtonType))
+        return ((PyUIButtonObject*)o)->data;
     return nullptr;
 }
 

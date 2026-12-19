@@ -67,6 +67,14 @@ public:
     bool focus_notified = false;
     uint64_t focus_serial = 0;
 
+    // #730 (plan-730 §6.2, decision D3): the scene's popup layer. Engine-owned native drawables
+    // (a Button's tooltip) drawn after ui_elements, in game coordinates: in screenshots, not in
+    // children or find(), never hit-tested, never given a Python wrapper. Changed only through
+    // addPopup / removePopup.
+    std::vector<std::shared_ptr<UIDrawable>> popups;
+    void addPopup(const std::shared_ptr<UIDrawable>& d);
+    void removePopup(const UIDrawable* d);
+
     // #118: Scene-level UIDrawable-like properties for animations/transitions
     sf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
     bool visible = true;                 // Controls rendering of scene

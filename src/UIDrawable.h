@@ -43,6 +43,8 @@ enum PyObjectsEnum : int
     UIGRIDVIEW,  // #252: rendering view for GridData
     UITEXTAREA,  // #730: TextArea (log and document modes)
     UITEXTINPUT, // #730: TextInput (UITextArea in input mode)
+    UIBUTTON,    // #730: Button
+    UINATIVE,    // #730: engine-owned native drawables (mcrf::Tooltip): never wrapped (to_python refuses)
 };
 
 class UIDrawable
@@ -88,6 +90,9 @@ public:
     virtual unsigned inputInterest() const;
     // Kinds this drawable observes natively without being a target for them (Grid: hover).
     virtual unsigned inputTracks() const { return 0; }
+    // #730 (plan-730 §1.2): a press whose target is this drawable leaves the keyboard focus where
+    // it is (a Button: clicking a toolbar button keeps typing in the text field).
+    virtual bool keepsFocusOnPress() const { return false; }
     // #730: receive one event the router delivers (ev.local is in this drawable's local space,
     // ev.target is the deepest node of the path, ev.over is false for a captured event made
     // elsewhere). Consumed or Failed stops the bubble (mcrf::InputResult). Default: pythonInput.

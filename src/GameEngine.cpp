@@ -1501,7 +1501,8 @@ void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     if (!path.empty()) {
         // #730 (D3): a press on overlay content focuses its deepest drawable that handles a click
         // and keys or text, else nothing, before the press is dispatched (the scene's rule).
-        if (press) {
+        // A press on a drawable that keeps the focus (a Button) leaves it where it is.
+        if (press && !path.back().node->keepsFocusOnPress()) {
             std::shared_ptr<UIDrawable> focusable;
             for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
                 if (PyScene::takesFocusByClick(*it->node)) focusable = it->node;

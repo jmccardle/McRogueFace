@@ -118,6 +118,7 @@
 #include "UIParticleEmitter.h"
 #include "UIArc.h"
 #include "widgets/UITextArea.h"
+#include "widgets/UIButton.h"
 #include "TerminalLayer.h"
 #include "GridLayers.h"
 #include "Resources.h"
@@ -1042,6 +1043,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUIGridViewType,
         &mcrfpydef::PyUITextAreaType,  // #730
         &mcrfpydef::PyUITextInputType,
+        &mcrfpydef::PyUIButtonType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1064,6 +1066,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
         &mcrfpydef::PyUITextAreaType,  // #730: widgets
         &mcrfpydef::PyUITextInputType,
+        &mcrfpydef::PyUIButtonType,
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
