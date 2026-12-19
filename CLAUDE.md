@@ -627,7 +627,8 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   Esc handling only works when it runs on its own). The launcher's handler is the entry scene's
   `on_key`, which runs before the scene's focused drawable (#730), and it returns `True` for Esc
   and F1, so an entry's focused widget never sees them either; any other key returns the entry's
-  own `on_key` result. `EngineState` restores the writable
+  own `on_key` result. (A focused developer tool is above every scene: it takes Esc, F1 and
+  every other key before the launcher, `devtools_launcher_test.py`.) `EngineState` restores the writable
   attributes of `mcrfpy.window`, `mcrfpy` and `mcrfpy.mouse` (and the random seed); every
   one is either tracked or in `EngineState.UNTRACKED` with its reason, which the launcher
   test enforces, so a new engine setting forces a decision. Threads an entry started cannot be
