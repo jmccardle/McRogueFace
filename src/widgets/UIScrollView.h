@@ -26,6 +26,7 @@ public:
 
     // ---- UIFrame / UIDrawable ---------------------------------------------------------------
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void resize(float w, float h) override;     // clamps the scroll to the new viewport
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UISCROLLVIEW; }
     sf::Vector2f childrenOffset() const override { return -scroll_; }
     bool childrenHitAt(sf::Vector2f local) const override;

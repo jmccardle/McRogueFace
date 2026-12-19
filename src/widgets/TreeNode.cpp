@@ -477,11 +477,12 @@ bool commit_children(const std::shared_ptr<TreeNode>& parent, const std::vector<
     return true;
 }
 
-PyObject* children_view(const std::shared_ptr<TreeNode>& owner)
+PyObject* children_view(PyObject* node_wrapper)
 {
-    auto* v = PyObject_New(PyTreeNodeChildrenObject, &mcrfpydef::PyTreeNodeChildrenType);
+    auto* v = PyObject_GC_New(PyTreeNodeChildrenObject, &mcrfpydef::PyTreeNodeChildrenType);
     if (!v) return nullptr;
-    new (&v->owner) std::shared_ptr<TreeNode>(owner);
+    v->owner = Py_NewRef(node_wrapper);
+    PyObject_GC_Track((PyObject*)v);
     return (PyObject*)v;
 }
 
@@ -575,7 +576,7 @@ PyObject* get_parent(PyObject* self, void*)
 PyObject* get_children(PyObject* self, void*)
 {
     NODE_OR_FAIL(nullptr);
-    return children_view(((PyTreeNodeObject*)self)->data);
+    return children_view(self);
 }
 int set_children(PyObject* self, PyObject* v, void*)
 {
@@ -706,8 +707,11 @@ void dealloc(PyObject* self)
 
 namespace {
 
-TreeNode* owner_of(PyObject* self) { return ((PyTreeNodeChildrenObject*)self)->owner.get(); }
-const std::shared_ptr<TreeNode>& owner_ptr(PyObject* self) { return ((PyTreeNodeChildrenObject*)self)->owner; }
+const std::shared_ptr<TreeNode>& owner_ptr(PyObject* self)
+{
+    return ((PyTreeNodeObject*)((PyTreeNodeChildrenObject*)self)->owner)->data;
+}
+TreeNode* owner_of(PyObject* self) { return owner_ptr(self).get(); }
 
 bool norm_index(PyObject* self, Py_ssize_t& i, bool for_insert)
 {
@@ -912,9 +916,16 @@ PyObject* children_repr(PyObject* self)
     return PyUnicode_FromFormat("<TreeNodeChildren of '%s': %zd nodes>", owner_of(self)->text.c_str(), ch_len(self));
 }
 
+int children_traverse(PyObject* self, visitproc visit, void* arg)
+{
+    Py_VISIT(((PyTreeNodeChildrenObject*)self)->owner);
+    return 0;
+}
+
 void children_dealloc(PyObject* self)
 {
-    ((PyTreeNodeChildrenObject*)self)->owner.~shared_ptr<TreeNode>();
+    PyObject_GC_UnTrack(self);
+    Py_CLEAR(((PyTreeNodeChildrenObject*)self)->owner);
     Py_TYPE(self)->tp_free(self);
 }
 

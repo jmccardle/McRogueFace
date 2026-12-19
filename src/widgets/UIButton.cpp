@@ -222,7 +222,7 @@ void UIButton::activate()
         if (McRFPy_API::exitPending()) return;
     }
     if (on_press && !on_press->isNone()) {
-        mcrf::widgets::callIgnoringResult(on_press->borrow(), nullptr, "Button on_press");
+        mcrf::widgets::callIgnoringResult(on_press->borrow(), {}, "Button on_press");
     } else if (press_hook) {
         press_hook();
     }

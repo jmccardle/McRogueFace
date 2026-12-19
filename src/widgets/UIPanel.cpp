@@ -316,7 +316,7 @@ void UIPanel::setMinimized(bool on, bool notify)
 void UIPanel::minimizeChanged()
 {
     if (on_minimize && !on_minimize->isNone()) {
-        W::callIgnoringResult(on_minimize->borrow(), PyRef(PyTuple_Pack(1, minimized_ ? Py_True : Py_False)).get(),
+        W::callIgnoringResult(on_minimize->borrow(), {minimized_ ? Py_True : Py_False},
                               "Panel on_minimize");
     } else if (minimize_hook) {
         minimize_hook(minimized_);

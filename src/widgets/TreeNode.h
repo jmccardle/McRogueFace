@@ -162,10 +162,12 @@ typedef struct {
 } PyTreeNodeObject;
 
 // node.children: a list-like view onto one node's children (a value type: a new view per access,
-// always showing the node's current children).
+// always showing the node's current children). It holds the node's WRAPPER, not the node: a
+// Python reference the GC can follow (node.data = node.children is a cycle it collects), and no
+// second C++ owner that would stop the wrapper from reporting what the node holds (#441).
 typedef struct {
     PyObject_HEAD
-    std::shared_ptr<mcrf::TreeNode> owner;
+    PyObject* owner;   // a PyTreeNodeObject (strong)
 } PyTreeNodeChildrenObject;
 
 namespace mcrf {
@@ -184,6 +186,7 @@ namespace treenode_py {
     extern PyMethodDef methods[];
 
     void children_dealloc(PyObject* self);
+    int children_traverse(PyObject* self, visitproc visit, void* arg);
     extern PySequenceMethods children_as_sequence;
     extern PyMappingMethods children_as_mapping;
     extern PyMethodDef children_methods[];
@@ -243,12 +246,15 @@ namespace mcrfpydef {
         .tp_repr = mcrf::treenode_py::children_repr,
         .tp_as_sequence = &mcrf::treenode_py::children_as_sequence,
         .tp_as_mapping = &mcrf::treenode_py::children_as_mapping,
-        .tp_flags = Py_TPFLAGS_DEFAULT,
+        .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
             "A TreeNode's children (node.children): a list-like view. Supports len(), indexing\n"
             "(negative too), iteration, `in`, append(), extend(), insert(), remove(), pop(), clear(),\n"
             "index(), item assignment and deletion. Adding a node moves it from its old parent.\n"
         ),
+        // No tp_clear: the view only holds its node's wrapper, and the wrapper's tp_clear breaks
+        // a cycle through the node's data.
+        .tp_traverse = mcrf::treenode_py::children_traverse,
         .tp_methods = mcrf::treenode_py::children_methods,
     };
 }

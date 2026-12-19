@@ -145,14 +145,24 @@ void UIScrollView::dragThumbTo(const Layout& l, sf::Vector2f local)
     setScroll(s);
 }
 
+void UIScrollView::resize(float w, float h)
+{
+    UIFrame::resize(w, h);
+    setScroll(scroll_);   // the viewport changed: clamp (marks dirty if it moved)
+}
+
 void UIScrollView::render(sf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible) return;
     const Layout l = layoutNow();
+    // The scroll is clamped where it or the viewport changes (setScroll, resize, scrollbars). The
+    // content can also shrink under it (a child resized, moved or removed): that change already
+    // marked this view and its ancestors dirty on its way up, so here the clip texture only has to
+    // redraw at the clamped offset: this view's own flag, no walk up the tree during a draw.
     const sf::Vector2f clamped{std::clamp(scroll_.x, 0.f, l.max.x), std::clamp(scroll_.y, 0.f, l.max.y)};
-    if (clamped != scroll_) {   // the content shrank under the scroll
+    if (clamped != scroll_) {
         scroll_ = clamped;
-        markContentDirty();
+        render_dirty = true;
     }
     UIFrame::render(offset, target);
     const mcrf::Theme& t = *mcrf::theme();

@@ -166,11 +166,11 @@ bool fontSizeFromPython(PyObject* value, FontChoice& own)
     return true;
 }
 
-void callIgnoringResult(PyObject* callable, PyObject* args, const char* what)
+void callIgnoringResult(PyObject* callable, std::initializer_list<PyObject*> args, const char* what)
 {
     if (!callable) return;
     PyRef cb(Py_NewRef(callable));   // the callback may replace itself
-    PyRef r(args ? PyObject_CallObject(cb.get(), args) : PyObject_CallNoArgs(cb.get()));
+    PyRef r(PyObject_Vectorcall(cb.get(), const_cast<PyObject* const*>(args.begin()), args.size(), nullptr));
     if (!r) mcrf::print_callback_error(what);
 }
 

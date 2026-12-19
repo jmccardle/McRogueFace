@@ -98,7 +98,10 @@ public:
     // #730: a wheel turn of `dx`, `dy` notches (+y up, +x right): one wheel press (buttons 4-7)
     // per whole notch, each axis's fraction kept for the next turn.
     void encodeWheel(float cell_x, float cell_y, double dx, double dy, unsigned mods);
-    void encodeFocus(bool gained);
+    void encodeFocus(bool gained);   // losing it also ends a selection extension (endExtension)
+    // #730: complete a Shift+press selection extension still in progress (its left release was
+    // lost): select_completed is set for deliverCompletedSelection(). Nothing if none is.
+    void endExtension();
 
     // #564: key() and text() wired straight to on_key / on_text, without sending a keystroke
     // twice. A key() press that encodes a text key records its keystroke (the engine's

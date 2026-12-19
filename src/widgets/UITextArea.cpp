@@ -107,9 +107,11 @@ void UITextArea::rebuildGrid()
 {
     const sf::Vector2i cell = cellSize();
     const float pad = theme().padding;
-    const int cols = std::max(1, static_cast<int>(std::floor((size_.x - 2.f * pad) / cell.x)));
-    const int rws = mode_ == Mode::Input
-        ? 1 : std::max(1, static_cast<int>(std::floor((size_.y - 2.f * pad) / cell.y)));
+    int cols = 1, rws = 1;
+    const sf::Vector2f fit{size_.x, mode_ == Mode::Input ? 0.f : size_.y};   // Input: one row
+    if (!mcrf::widgets::Surface::fitCells(fit, cell, pad, cols, rws))
+        throw std::invalid_argument("the size needs more than 65535 columns or rows");
+    if (mode_ == Mode::Input) rws = 1;
     mcrf::widgets::Surface::Options opts;
     opts.scrollback = mode_ == Mode::Log ? scrollback_ : 0;
     opts.show_cursor = mode_ != Mode::Log;   // a scrollback shows no cursor
@@ -153,7 +155,8 @@ void UITextArea::setColor(bool on)
 
 void UITextArea::setErrorSink(std::function<void(const std::string&)> sink)
 {
-    if (term()) term()->error_sink = std::move(sink);
+    if (!term()) throw std::logic_error("UITextArea::setErrorSink before build(): there is no terminal yet");
+    term()->error_sink = std::move(sink);
 }
 
 void UITextArea::reportFailure(const std::exception& e)
@@ -166,15 +169,32 @@ void UITextArea::reportFailure(const std::exception& e)
     mcrf::print_callback_exception();
 }
 
+bool UITextArea::checkSize(sf::Vector2f s) const
+{
+    if (mode_ == Mode::Input) s.y = 0.f;   // one row, whatever the height
+    return mcrf::widgets::Surface::checkFits(s, cellSize(), theme().padding,
+                                             mode_ == Mode::Input ? "TextInput" : "TextArea");
+}
+
+bool UITextArea::checkFloatTarget(const std::string& name, float v) const
+{
+    if (name == "w") return checkSize({v, size_.y});
+    if (name == "h") return checkSize({size_.x, v});
+    return true;
+}
+
 void UITextArea::resize(float w, float h)
 {
     size_ = {std::max(0.f, w), std::max(0.f, h)};
     auto_height_ = false;   // an explicit size is kept
     if (!term()) return;
+    // Python's size setters and resize() refuse a size the terminal cannot have first
+    // (checkSize, ValueError); what still fails here (a C++ caller, an animation's overshoot, an
+    // allocation) is a widget failure, reported as render's are.
     try {
         rebuildGrid();
     } catch (const std::exception& e) {
-        reportFailure(e);   // a size setter cannot raise; the terminal's error report says why
+        reportFailure(e);
     }
     markDirty();
 }
@@ -361,6 +381,10 @@ InputResult UITextArea::onInput(const mcrf::InputEvent& ev)
     if (ev.kind == InputKind::FocusIn || ev.kind == InputKind::FocusOut) {
         focused_ = ev.kind == InputKind::FocusIn;
         mouse_selecting_ = false;
+        if (!focused_ && term()) {   // #730: a selection extension whose release is lost ends here
+            term()->endExtension();
+            if (!term()->deliverCompletedSelection()) mcrf::print_callback_error("TextArea on_select");
+        }
         editor.breakUndoGroup();
         paint_dirty_ = true;
         markDirty();

@@ -81,6 +81,9 @@ public:
     sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;
+    // A size the terminal cannot have (more than 65535 columns or rows) raises ValueError.
+    bool checkSize(sf::Vector2f s) const override;
+    bool checkFloatTarget(const std::string& name, float final_value) const override;
     unsigned sharedProperties() const override {
         return SHARED_POSITION | SHARED_SIZE | SHARED_OPACITY | SHARED_Z_INDEX;
     }
@@ -170,7 +173,8 @@ public:
     bool copy();
 
     // Engine-internal failures of the terminal (decision N3). Empty: today's policy (reported as
-    // a failing engine callback, #569). The overlay's widgets install their own.
+    // a failing engine callback, #569). The overlay's widgets install their own. Only once built
+    // (the sink lives on the terminal): before, it throws std::logic_error.
     void setErrorSink(std::function<void(const std::string&)> sink);
 
     // ---- Python API ----------------------------------------------------------------------

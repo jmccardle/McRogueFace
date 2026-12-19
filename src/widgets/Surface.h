@@ -42,6 +42,12 @@ public:
     // (re)made, which also forgets what was painted.
     bool layout(const std::shared_ptr<PyTexture>& atlas, int cols, int rows, const Options& opts);
 
+    // The cells a widget `size` pixels big gets inside `pad` on each side, at least 1 x 1. False
+    // (cols/rows untouched) when a terminal cannot have that many: at most 65535 each.
+    static bool fitCells(sf::Vector2f size, sf::Vector2i cell, float pad, int& cols, int& rows);
+    // checkSize() for a widget on a surface: fitCells(), else ValueError naming `what`.
+    static bool checkFits(sf::Vector2f size, sf::Vector2i cell, float pad, const char* what);
+
     int columns() const;
     int rows() const;
     sf::Vector2i cellSize() const;              // (1, 1) before the first layout

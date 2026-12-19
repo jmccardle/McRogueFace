@@ -253,6 +253,27 @@ img = shot()
 check(cell_px(img, ti.cursor, dx=0) != (255, 0, 0), "unfocused: no caret")
 
 theme.update(saved)
+# ---- a size the widget's terminal cannot have raises, and changes nothing (#730 review) ---------
+for _mk in (lambda: mcrfpy.TextArea(pos=(0, 0), size=(200, 100)),
+            lambda: mcrfpy.TextInput(pos=(0, 0), size=(200, 30)),
+            lambda: mcrfpy.TreeView(pos=(0, 0), size=(200, 100), root=mcrfpy.TreeNode("r"))):
+    _w = _mk()
+    _name = type(_w).__name__
+    for _how, _do in (("w =", lambda: setattr(_w, "w", 1e7)),
+                      ("size =", lambda: setattr(_w, "size", (1e7, 100))),
+                      ("resize()", lambda: _w.resize(1e7, 100)),
+                      ("animate(w)", lambda: _w.animate("w", 1e7, 1.0))):
+        try:
+            _do()
+            check(False, f"{_name}.{_how} with more than 65535 columns raises ValueError")
+        except ValueError:
+            check(tuple(_w.size)[0] == 200, f"{_name}.{_how}: ValueError, size unchanged")
+    _w.w = 300
+    check(_w.w == 300, f"{_name}: an ordinary size still works")
+_ti = mcrfpy.TextInput(pos=(0, 0), size=(200, 30))
+_ti.h = 1e7
+check(_ti.h == 1e7, "a TextInput is one row: any height is accepted")
+
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")
     sys.exit(1)

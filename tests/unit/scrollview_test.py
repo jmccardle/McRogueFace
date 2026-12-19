@@ -194,6 +194,30 @@ check(collected(scrollview_own), "a ScrollView in a cycle through its on_scroll 
 check(collected(scrollview_child), "a ScrollView in a cycle through a child's callback is collected")
 
 theme.update(saved)
+# ---- the scroll follows the content and the viewport (#730 review: clamped where they change) --
+host = mcrfpy.Frame(pos=(400, 300), size=(220, 170), fill_color=(0, 0, 0, 255), cache_subtree=True)
+sc.children.append(host)
+sv2 = mcrfpy.ScrollView(pos=(10, 10), size=(200, 150), fill_color=(0, 0, 0, 255), scrollbars="never")
+host.children.append(sv2)
+tall = mcrfpy.Frame(pos=(0, 0), size=(200, 600), fill_color=(0, 0, 200, 255))
+tall.children.append(mcrfpy.Frame(pos=(0, 0), size=(200, 20), fill_color=(250, 0, 0, 255)))   # the top
+sv2.children.append(tall)
+sv2.scroll = (0, 450)
+shot()
+tall.h = 300                     # the content shrinks under the scroll: max is now 150
+img = shot()
+check(tuple(sv2.scroll) == (0, 150), f"the scroll is clamped to the shrunk content: {tuple(sv2.scroll)}")
+check(px(img, 420, 315) == (0, 0, 200), f"drawn at the clamped offset (blue body): {px(img, 420, 315)}")
+tall.h = 100                     # shorter than the view: back to the top
+img = shot()
+check(tuple(sv2.scroll) == (0, 0) and px(img, 420, 315) == (250, 0, 0),
+      f"content shorter than the view: scroll 0, its top shown: {tuple(sv2.scroll)} {px(img, 420, 315)}")
+tall.h = 600
+sv2.scroll = (0, 450)
+sv2.h = 300                      # a taller viewport: max is 300
+check(tuple(sv2.scroll) == (0, 300), f"resizing the view clamps at once: {tuple(sv2.scroll)}")
+sc.children.remove(host)
+
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")
     sys.exit(1)

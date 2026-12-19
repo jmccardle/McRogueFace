@@ -1146,7 +1146,8 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
     };
 
     // #730: a Shift+left press with a selection present moved its end; motion keeps moving it,
-    // the left release completes it (a new press that follows a lost release completes it too).
+    // the left release completes it. A press of any button proves that release was lost: it
+    // completes the extension first, then is handled as usual (as is focus loss, endExtension()).
     if (extending_) {
         auto move_end = [&](float x, float y) {
             GhosttySelection sel{};
@@ -1162,13 +1163,12 @@ bool TerminalLayer::selectionMouse(float px, float py, uint32_t cw, uint32_t ch,
             move_end(px, py);
             return true;
         }
-        if (left && (action == GHOSTTY_MOUSE_ACTION_RELEASE || action == GHOSTTY_MOUSE_ACTION_PRESS)) {
-            const bool release = action == GHOSTTY_MOUSE_ACTION_RELEASE;
-            if (release) move_end(px, py);
-            extending_ = false;
-            select_completed = selectedText(select_completed_text);
-            if (release) return true;
+        if (left && action == GHOSTTY_MOUSE_ACTION_RELEASE) {
+            move_end(px, py);
+            endExtension();
+            return true;
         }
+        if (action == GHOSTTY_MOUSE_ACTION_PRESS && !wheel) endExtension();
     }
 
     if (selecting_) {
@@ -1626,8 +1626,15 @@ void TerminalLayer::encodeWheel(float cell_x, float cell_y, double dx, double dy
         encodeMouse(cell_x, cell_y, hbutton, GHOSTTY_MOUSE_ACTION_PRESS, mods);
 }
 
+void TerminalLayer::endExtension() {
+    if (!extending_) return;
+    extending_ = false;
+    select_completed = selectedText(select_completed_text);
+}
+
 void TerminalLayer::encodeFocus(bool gained) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    if (!gained) endExtension();   // #730: a release lost with the focus
     if (!modeEnabled(1004, false)) return;   // focus reporting off: nothing to send
     uint8_t buf[16];
     size_t n = 0;
@@ -2640,6 +2647,7 @@ static PyObject* TL_focus(PyObject* self, PyObject* arg) {
         return nullptr;
     }
     if (!flush(L)) return nullptr;
+    if (!L->deliverCompletedSelection()) return nullptr;   // focus loss completes an extension
     Py_RETURN_NONE;
 }
 

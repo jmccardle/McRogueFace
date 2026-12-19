@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "widgets/Surface.h"
 #include "GridData.h"
 #include "PyTexture.h"
@@ -28,6 +29,28 @@ int Surface::rows() const { return grid_ ? grid_->grid_h : 0; }
 sf::Vector2i Surface::cellSize() const
 {
     return atlas_ ? sf::Vector2i(atlas_->sprite_width, atlas_->sprite_height) : sf::Vector2i(1, 1);
+}
+
+bool Surface::fitCells(sf::Vector2f size, sf::Vector2i cell, float pad, int& cols, int& rows)
+{
+    constexpr double kMax = 65535.0;   // TerminalLayer's limit
+    const double c = std::max(1.0, std::floor((double(size.x) - 2.0 * pad) / std::max(1, cell.x)));
+    const double r = std::max(1.0, std::floor((double(size.y) - 2.0 * pad) / std::max(1, cell.y)));
+    if (!(c <= kMax) || !(r <= kMax)) return false;   // NaN fails too
+    cols = static_cast<int>(c);
+    rows = static_cast<int>(r);
+    return true;
+}
+
+bool Surface::checkFits(sf::Vector2f size, sf::Vector2i cell, float pad, const char* what)
+{
+    int c = 0, r = 0;
+    if (fitCells(size, cell, pad, c, r)) return true;
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "%s: size (%g, %g) needs more than 65535 columns or rows of %dx%d cells", what,
+                  double(size.x), double(size.y), cell.x, cell.y);
+    PyErr_SetString(PyExc_ValueError, buf);
+    return false;
 }
 
 bool Surface::layout(const std::shared_ptr<PyTexture>& atlas, int cols, int rws, const Options& opts)

@@ -150,6 +150,37 @@ del tree
 gc.collect()
 check(w2() is None, "a cycle through a child's data is collected")
 
+
+class Marker:
+    """Lives exactly as long as the C++ node holding it (a node's wrapper can die before it)."""
+
+
+def node_holding_its_children():
+    n = TN("self-view", children=[TN("k")])
+    m = Marker()
+    n.data = (n.children, m)     # the view refers to the node: a cycle through the view
+    return weakref.ref(m)
+
+
+w3 = node_holding_its_children()
+gc.collect()
+check(w3() is None, "a cycle through the node's own children view is collected")
+
+
+def child_holding_parent_view():
+    p = TN("p", children=[TN("c")])
+    m = Marker()
+    p.children[0].data = (p.children, m)   # a child's data holds its parent's view
+    return weakref.ref(m)
+
+
+w4 = child_holding_parent_view()
+gc.collect()
+check(w4() is None, "a cycle through a child's data holding the parent's children view is collected")
+v = TN("v", children=[TN("x")]).children
+gc.collect()
+check(len(v) == 1 and v[0].text == "x", "a children view keeps its node alive")
+
 if errors:
     print(f"FAIL: {len(errors)} failure(s)")
     sys.exit(1)

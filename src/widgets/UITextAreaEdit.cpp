@@ -86,7 +86,7 @@ void UITextArea::changed()
     if (in_change_) return;   // a change made by on_change itself does not call it again
     in_change_ = true;
     if (on_change && !on_change->isNone()) {
-        mcrf::widgets::callIgnoringResult(on_change->borrow(), nullptr, "TextArea on_change");
+        mcrf::widgets::callIgnoringResult(on_change->borrow(), {}, "TextArea on_change");
     } else if (change_hook) {
         change_hook();
     }

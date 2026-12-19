@@ -74,8 +74,9 @@ void UITreeView::restyle()
     }
     const sf::Vector2i cell(atlas_->sprite_width, atlas_->sprite_height);
     const float pad = t.padding;
-    const int cols = std::max(1, static_cast<int>(std::floor((size_.x - 2.f * pad) / cell.x)));
-    const int rws = std::max(1, static_cast<int>(std::floor((size_.y - 2.f * pad) / cell.y)));
+    int cols = 1, rws = 1;
+    if (!mcrf::widgets::Surface::fitCells(size_, cell, pad, cols, rws))
+        throw std::invalid_argument("the size needs more than 65535 columns or rows");
     surface_.layout(atlas_, cols, rws, mcrf::widgets::Surface::Options{0, false});
     surface_.applyColours(t, {{kSelectedSlot, focused_ ? t.tree_row_selected_bg : t.tree_row_selected_bg_unfocused},
                               {kHoverSlot, t.tree_row_hover_bg},
@@ -92,6 +93,18 @@ void UITreeView::fontChanged()
 {
     styled_size_ = 0;
     if (surface_.term()) restyle();
+}
+
+bool UITreeView::checkSize(sf::Vector2f s) const
+{
+    return mcrf::widgets::Surface::checkFits(s, cellSize(), theme().padding, "TreeView");
+}
+
+bool UITreeView::checkFloatTarget(const std::string& name, float v) const
+{
+    if (name == "w") return checkSize({v, size_.y});
+    if (name == "h") return checkSize({size_.x, v});
+    return true;
 }
 
 void UITreeView::resize(float w, float h)
@@ -477,7 +490,7 @@ void UITreeView::callSelect(TreeKey key)
             mcrf::print_callback_error("TreeView on_select");
             return;
         }
-        W::callIgnoringResult(on_select->borrow(), PyRef(PyTuple_Pack(1, node.get())).get(), "TreeView on_select");
+        W::callIgnoringResult(on_select->borrow(), {node.get()}, "TreeView on_select");
     } else if (select_hook) {
         select_hook(key);
     }
@@ -558,7 +571,7 @@ void UITreeView::callCollapse(TreeKey key)
             mcrf::print_callback_error("TreeView on_collapse");
             return;
         }
-        W::callIgnoringResult(on_collapse->borrow(), PyRef(PyTuple_Pack(1, node.get())).get(), "TreeView on_collapse");
+        W::callIgnoringResult(on_collapse->borrow(), {node.get()}, "TreeView on_collapse");
     } else if (collapse_hook) {
         collapse_hook(key);
     }
@@ -573,7 +586,7 @@ void UITreeView::callCheck(TreeKey key, bool checked)
             return;
         }
         W::callIgnoringResult(on_check->borrow(),
-                              PyRef(PyTuple_Pack(2, node.get(), checked ? Py_True : Py_False)).get(), "TreeView on_check");
+                              {node.get(), checked ? Py_True : Py_False}, "TreeView on_check");
     } else if (check_hook) {
         check_hook(key, checked);
     }

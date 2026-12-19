@@ -7,6 +7,7 @@
 #include "InputEvent.h"
 #include "PyCallable.h"
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -78,8 +79,9 @@ inline sf::Color faded(sf::Color c, float opacity)
 }
 
 // Call a Python callback whose return value is not read (on_change, on_toggle, on_press). A
-// raise is reported as a callback error (#569). `args` may be null (no arguments).
-void callIgnoringResult(PyObject* callable, PyObject* args, const char* what);
+// raise is reported as a callback error (#569). The arguments are borrowed references, none null,
+// passed by vectorcall: no argument tuple is built, so there is nothing that can fail to pack.
+void callIgnoringResult(PyObject* callable, std::initializer_list<PyObject*> args, const char* what);
 
 // Small Python property helpers shared by the widgets (each false/-1 with a Python error set).
 bool refuseDelete(PyObject* value, const char* name);          // true (and AttributeError) on del
