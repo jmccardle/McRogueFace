@@ -70,6 +70,10 @@ PyObject* PyMouseButton::create_enum_class(PyObject* module) {
     code << "class MouseButton(IntEnum):\n";
     code << "    \"\"\"Enum representing mouse buttons. The wheel is not a button: see on_scroll.\n";
     code << "    \n";
+    code << "    on_click and on_cell_click receive one of these. The 0.6 members SCROLL_UP,\n";
+    code << "    SCROLL_DOWN, SCROLL_LEFT and SCROLL_RIGHT were removed in #730: the wheel calls\n";
+    code << "    on_scroll(pos, delta) instead. See also: docs/input.md\n";
+    code << "    \n";
     code << "    Values:\n";
     code << "        LEFT: Left mouse button\n";
     code << "        RIGHT: Right mouse button\n";

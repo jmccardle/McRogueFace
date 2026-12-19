@@ -1059,6 +1059,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_NOTE("Like click(pos), a pos moves the simulated mouse there first (firing hover "
                    "enter/exit), then scrolls; the drawable under pos that handles on_scroll receives it, "
                    "then its ancestors until one returns a truthy value.")
+         MCRF_LINK("docs/input.md", "Input guide: the event model")
      )},
     {"mouseDown", (PyCFunction)McRFPy_Automation::_mouseDown, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(automation, mouseDown,

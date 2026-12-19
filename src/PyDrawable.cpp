@@ -1,4 +1,5 @@
 #include "PyDrawable.h"
+#include "InputDocs.h"
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
 #include "PyPositionHelper.h"
@@ -94,10 +95,7 @@ static int PyDrawable_set_opacity(PyDrawableObject* self, PyObject* value, void*
 // GetSetDef array for properties
 static PyGetSetDef PyDrawable_getsetters[] = {
     {"on_click", (getter)PyDrawable_get_click, (setter)PyDrawable_set_click,
-     MCRF_PROPERTY(on_click,
-         "Callable executed when object is clicked. "
-         "Function receives (pos: Vector, button: MouseButton, action: InputState)."
-     ), NULL},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK), NULL},
     {"z_index", (getter)PyDrawable_get_z_index, (setter)PyDrawable_set_z_index,
      MCRF_PROPERTY(z_index,
          "Z-order for rendering (lower values rendered first). "

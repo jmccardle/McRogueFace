@@ -1,6 +1,7 @@
 #pragma once
 #include "Python.h"
 #include "McRFPy_Doc.h"
+#include "InputDocs.h"
 #include "PyPositionHelper.h"
 #include "PyWrap.h"
 #include <memory>
@@ -153,9 +154,10 @@ static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
     {"focus", (PyCFunction)UIDrawable_focus<PyObjectType>, METH_NOARGS, \
      MCRF_METHOD(Drawable, focus, \
          MCRF_SIG("()", "None"), \
-         MCRF_DESC("Give this drawable its scene's keyboard focus: keys and text that the scene's on_key / on_text do not consume come here."), \
+         MCRF_DESC("Give this drawable its scene's keyboard focus: keys and text that the scene's on_key / on_text do not consume come to its on_key / on_text, then bubble to its ancestors."), \
          MCRF_RAISES("RuntimeError", "If the drawable is not in a scene, or it or an ancestor is hidden") \
-         MCRF_NOTE("The previously focused drawable's on_unfocus runs first, then this one's on_focus. A no-op if it is already focused.") \
+         MCRF_NOTE("The previously focused drawable's on_unfocus runs first, then this one's on_focus. A no-op if it is already focused. There is no Tab traversal: move the focus from your own on_key.") \
+         MCRF_INPUT_GUIDE \
      )}, \
     {"unfocus", (PyCFunction)UIDrawable_unfocus<PyObjectType>, METH_NOARGS, \
      MCRF_METHOD(Drawable, unfocus, \
@@ -261,7 +263,7 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     {"visible", (getter)UIDrawable_get_visible<PyObjectType>, (setter)UIDrawable_set_visible<PyObjectType>, \
      MCRF_PROPERTY(visible, \
          "Whether the object is visible (bool). " \
-         "Invisible objects are not rendered or clickable." \
+         "An invisible drawable and its children are not rendered and take no pointer input." \
      ), NULL}, \
     {"opacity", (getter)UIDrawable_get_opacity<PyObjectType>, (setter)UIDrawable_set_opacity<PyObjectType>, \
      MCRF_PROPERTY(opacity, \
@@ -300,62 +302,41 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \
-         "Callback for mouse enter events. " \
-         "Called with (pos: Vector) when mouse enters this element's bounds." \
+         MCRF_DOC_ON_ENTER \
      ), (void*)type_enum}, \
     {"on_exit", (getter)UIDrawable::get_on_exit, (setter)UIDrawable::set_on_exit, \
      MCRF_PROPERTY(on_exit, \
-         "Callback for mouse exit events. " \
-         "Called with (pos: Vector) when mouse leaves this element's bounds." \
+         MCRF_DOC_ON_EXIT \
      ), (void*)type_enum}, \
     {"hovered", (getter)UIDrawable::get_hovered, NULL, \
      MCRF_PROPERTY(hovered, \
-         "Whether mouse is currently over this element (read-only). " \
-         "Updated automatically by the engine during mouse movement." \
+         "Whether the pointer is hovering this drawable (bool, read-only): it is the topmost drawable under the " \
+         "pointer that has a hover handler, an ancestor of it, or a drawable without hover handlers above it " \
+         "that contains the pointer. Set before on_enter / on_exit run." \
      ), (void*)type_enum}, \
     {"on_move", (getter)UIDrawable::get_on_move, (setter)UIDrawable::set_on_move, \
      MCRF_PROPERTY(on_move, \
-         "Callback for mouse movement within bounds. " \
-         "Called with (pos: Vector) for each mouse movement while inside. " \
-         "Performance note: Called frequently during movement - keep handlers fast." \
+         MCRF_DOC_ON_MOVE \
      ), (void*)type_enum}, \
     {"on_scroll", (getter)UIDrawable::get_on_scroll, (setter)UIDrawable::set_on_scroll, \
      MCRF_PROPERTY(on_scroll, \
-         "Callback for the mouse wheel (Callable | None). " \
-         "Called with (pos: Vector, delta: Vector): pos in game coordinates, delta in wheel notches as floats, " \
-         "+y up and +x right, one axis per event (a diagonal turn is two events). " \
-         "Only a drawable with a scroll handler takes the wheel, so one with only on_click or hover handlers on top does not block it. " \
-         "Return a truthy value to consume the event; None or False passes it to the parent's on_scroll, and so on up. " \
-         "The wheel never captures the mouse and never moves hover: inside a Grid's on_scroll, hovered_cell is the cell under the pointer. " \
-         "A subclass may define on_scroll(self, pos, delta) instead." \
+         MCRF_DOC_ON_SCROLL \
      ), (void*)type_enum}, \
     {"on_key", (getter)UIDrawable::get_on_key, (setter)UIDrawable::set_on_key, \
      MCRF_PROPERTY(on_key, \
-         "Keyboard handler while focused (Callable | None). " \
-         "Called with (key: Key, action: InputState) for a key the scene's on_key did not consume, " \
-         "when this drawable is focused or is an ancestor of the focused drawable. " \
-         "Return a truthy value to consume the key; None or False passes it to the parent's on_key, and so on up. " \
-         "A drawable with on_key (or on_text) and on_click is focused by clicking it. " \
-         "A subclass may define on_key(self, key, action) instead." \
+         MCRF_DOC_ON_KEY \
      ), (void*)type_enum}, \
     {"on_text", (getter)UIDrawable::get_on_text, (setter)UIDrawable::set_on_text, \
      MCRF_PROPERTY(on_text, \
-         "Text-entry handler while focused (Callable | None). " \
-         "Called with (text: str) for typed text the scene's on_text did not consume, routed as on_key is. " \
-         "The text of a key the scene's on_key consumed is not delivered here. " \
-         "Return a truthy value to consume it. A subclass may define on_text(self, text) instead." \
+         MCRF_DOC_ON_TEXT \
      ), (void*)type_enum}, \
     {"on_focus", (getter)UIDrawable::get_on_focus, (setter)UIDrawable::set_on_focus, \
      MCRF_PROPERTY(on_focus, \
-         "Called with no arguments when this drawable gets its scene's keyboard focus, or its scene becomes current again while it holds it (Callable | None). " \
-         "Its return value is not read. A subclass may define on_focus(self) instead." \
+         MCRF_DOC_ON_FOCUS \
      ), (void*)type_enum}, \
     {"on_unfocus", (getter)UIDrawable::get_on_unfocus, (setter)UIDrawable::set_on_unfocus, \
      MCRF_PROPERTY(on_unfocus, \
-         "Called with no arguments when this drawable loses its scene's keyboard focus (Callable | None): " \
-         "another drawable is focused, unfocus() or a click elsewhere cleared it, its scene stopped being current (the scene remembers it), " \
-         "or it was removed or hidden (noticed at the next key, press, or read of focused). " \
-         "Its return value is not read. A subclass may define on_unfocus(self) instead." \
+         MCRF_DOC_ON_UNFOCUS \
      ), (void*)type_enum}, \
     {"focused", (getter)UIDrawable::get_focused, NULL, \
      MCRF_PROPERTY(focused, \
@@ -392,15 +373,16 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
 #define UIDRAWABLE_ROTATION_GETSETTERS(type_enum) \
     {"rotation", (getter)UIDrawable::get_rotation, (setter)UIDrawable::set_rotation, \
      MCRF_PROPERTY(rotation, \
-         "Rotation angle in degrees, clockwise about pos + origin. " \
-         "Rendering, clicks, hover and bounds all follow it. Animatable property." \
+         "Rotation angle in degrees (float), clockwise about pos + origin: a local point p is drawn at " \
+         "pos + origin + R(rotation)(p - origin). Rendering, clicks, hover, the wheel and bounds all follow it. Animatable." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
-         "Rotation pivot as Vector, in local drawn pixels from pos. pos is the unrotated " \
-         "top-left (a Circle's or Arc's centre, a Line's midpoint), and origin only says what " \
+         "Rotation pivot (Vector), in local drawn pixels from pos (a Sprite's are scaled pixels, like w and h). " \
+         "pos is the unrotated top-left (a Circle's or Arc's centre, a Line's midpoint), and origin only says what " \
          "the drawable turns about: with rotation 0 it moves nothing. Default (0,0) is pos; " \
          "set to (w/2, h/2) to rotate around the center." \
+         MCRF_INPUT_GUIDE \
      ), (void*)type_enum}, \
     {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \
      MCRF_PROPERTY(rotate_with_camera, \

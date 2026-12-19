@@ -3300,7 +3300,8 @@ static PyMethodDef TL_methods[] = {
          MCRF_SIG("(key: Key, state: InputState = InputState.PRESSED, mods=None)", "None"),
          MCRF_DESC("Encode a key event for the modes the program has set (application cursor keys, the Kitty keyboard protocol, ...) and send it through on_output. "
                    "Keys that type a character (letters, digits, punctuation, space) are sent only as Ctrl/Alt/Super combinations, or for every event when the program asked the Kitty protocol to report all keys; otherwise their text comes through text(), from on_text. "
-                   "scene.on_key = term.key with scene.on_text = term.text is the complete wiring: the text of a keystroke key() sent is not sent again, and Ctrl+Alt typing another character (AltGr) is sent as that text."),
+                   "scene.on_key = term.key with scene.on_text = term.text is the complete wiring: the text of a keystroke key() sent is not sent again, and Ctrl+Alt typing another character (AltGr) is sent as that text. "
+                   "So is grid.on_key = term.key with grid.on_text = term.text and grid.focus(), through the keyboard focus. Use one wiring, not both: key() returns None, so as scene.on_key it consumes nothing and the focused grid would send every key again."),
          MCRF_ARGS_START
          MCRF_ARG("key", "A Key, as on_key receives it. Key.UNKNOWN (a dead key, a key the backend cannot name) sends nothing")
          MCRF_ARG("state", "PRESSED, REPEATED or RELEASED (a release sends nothing unless the program asked for release events)")
@@ -3313,7 +3314,7 @@ static PyMethodDef TL_methods[] = {
     {"text", (PyCFunction)TL_text, METH_O,
      MCRF_METHOD(TerminalLayer, text,
          MCRF_SIG("(text: str)", "None"),
-         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode. Called from on_text, the text of a keystroke key() has already sent is dropped; text from any other source is always sent."),
+         MCRF_DESC("Send typed text (what on_text receives) to the program through on_output, encoded for its keyboard mode. Called from on_text (the scene's or a focused drawable's), the text of a keystroke key() has already sent is dropped; text from any other source is always sent. Returns None, so it never consumes the text."),
          MCRF_ARGS_START
          MCRF_ARG("text", "Printable text")
          MCRF_RAISES("RuntimeError", "on_output is None (checked first, whatever the event)")

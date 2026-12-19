@@ -1,4 +1,5 @@
 #include "PyMouse.h"
+#include "InputDocs.h"
 #include "McRFPy_API.h"
 #include "McRFPy_Automation.h"
 #include "GameEngine.h"
@@ -176,11 +177,12 @@ PyGetSetDef PyMouse::getsetters[] = {
      MCRF_PROPERTY(capture, "The drawable holding the mouse capture, or None (Drawable | None, read-only). "
          "A press that a drawable's handler consumes (on_click or, for a Grid, on_cell_click returning something truthy) "
          "captures the mouse for it; a press nobody consumes captures nothing. Until every button it took is released, "
-         "it receives every button press and release through on_click and every motion through on_move, wherever the pointer is "
+         "it alone receives every button press and release through on_click (they do not bubble to its ancestors) and every motion through on_move, wherever the pointer is "
          "(other drawables still get their hover callbacks; the wheel is not captured). "
          "A release made over it reaches its on_cell_click too, as any click does; one made elsewhere reaches on_click only. "
          "A release the window never receives is delivered to it, at the last known position, on the next press of that button "
-         "or when the window loses focus. Not the same as grabbed, which confines the cursor to the window."), NULL},
+         "or when the window loses focus. Making another scene current releases it (its holder gets the release). "
+         "Not the same as grabbed, which confines the cursor to the window." MCRF_INPUT_GUIDE), NULL},
 
     {NULL}
 };

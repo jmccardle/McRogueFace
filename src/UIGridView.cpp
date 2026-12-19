@@ -1,5 +1,6 @@
 // UIGridView.cpp - Rendering view for GridData (#252)
 #include "UIGridView.h"
+#include "InputDocs.h"
 #include <cfloat>
 #include "PyWrap.h"
 #include "UICollection.h"  // #430: UICollection::pyobject_for (GridView.children)
@@ -1971,7 +1972,7 @@ PyGetSetDef UIGridView::getsetters[] = {
     {"camera_rotation", (getter)UIGridView::get_float_member_gv, (setter)UIGridView::set_float_member_gv,
      MCRF_PROPERTY(camera_rotation, "Rotation of grid contents around camera center in degrees (float)."), (void*)7},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click, "Callable executed when object is clicked (Callable | None)."), (void*)PyObjectsEnum::UIGRIDVIEW},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK_GRID), (void*)PyObjectsEnum::UIGRIDVIEW},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index, "Z-order for rendering (int). Lower values are rendered first."), (void*)PyObjectsEnum::UIGRIDVIEW},
     {"name", (getter)UIDrawable::get_name, (setter)UIDrawable::set_name,
@@ -1983,13 +1984,13 @@ PyGetSetDef UIGridView::getsetters[] = {
     UIDRAWABLE_SHADER_GETSETTERS(PyObjectsEnum::UIGRIDVIEW),
     // #355 - cell input properties (moved from _GridData to the view)
     {"on_cell_enter", (getter)UIGridView::get_on_cell_enter, (setter)UIGridView::set_on_cell_enter,
-     MCRF_PROPERTY(on_cell_enter, "Callback when mouse enters a grid cell (Callable | None). Called with (cell_pos: Vector)."), NULL},
+     MCRF_PROPERTY(on_cell_enter, MCRF_DOC_ON_CELL_ENTER), NULL},
     {"on_cell_exit", (getter)UIGridView::get_on_cell_exit, (setter)UIGridView::set_on_cell_exit,
-     MCRF_PROPERTY(on_cell_exit, "Callback when mouse exits a grid cell (Callable | None). Called with (cell_pos: Vector)."), NULL},
+     MCRF_PROPERTY(on_cell_exit, MCRF_DOC_ON_CELL_EXIT), NULL},
     {"on_cell_click", (getter)UIGridView::get_on_cell_click, (setter)UIGridView::set_on_cell_click,
-     MCRF_PROPERTY(on_cell_click, "Callback when a grid cell is clicked (Callable | None). Called with (cell_pos: Vector, button: MouseButton, action: InputState)."), NULL},
+     MCRF_PROPERTY(on_cell_click, MCRF_DOC_ON_CELL_CLICK), NULL},
     {"hovered_cell", (getter)UIGridView::get_hovered_cell, NULL,
-     MCRF_PROPERTY(hovered_cell, "Currently hovered cell as (x, y) tuple, or None if not hovering (tuple | None, read-only)."), NULL},
+     MCRF_PROPERTY(hovered_cell, "The cell under the pointer as (x, y), or None (tuple | None, read-only). Kept current whether or not the view has cell handlers; None while something with a hover handler covers the grid. Current inside on_cell_enter/on_cell_exit and on_scroll."), NULL},
     // #355 - perspective moved from _GridData to the view: render() draws the FOV
     // overlay, so the view must own the state it gates on. Per-view, so two views
     // of one grid can follow different entities.

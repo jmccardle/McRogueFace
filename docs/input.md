@@ -1,0 +1,426 @@
+# Input: clicks, hover, the wheel, keys and focus
+
+This guide describes how McRogueFace delivers mouse and keyboard input to your drawables and
+scenes: which drawable an event reaches, in what order, and how a handler stops it. It applies
+from 0.7 (issue #730). Section 10 lists what changed from 0.6.
+
+Every code block in this guide runs: `tests/integration/input_guide_recipes_test.py` executes
+each one and then sends it real input events through `mcrfpy.automation`, the way a player
+would, and checks the result.
+
+| I want to | Read |
+|---|---|
+| make a button inside a panel | sections 1 and 2 |
+| drag something | section 3 |
+| click cells of a map | section 4 |
+| highlight what the mouse is over | section 5 |
+| zoom or scroll with the wheel | section 6 |
+| type into a text field | section 7 |
+| rotate a drawable | section 8 |
+| port a 0.6 game | section 10 |
+
+---
+
+## 1. The event model in one table
+
+| Event | Callback | Who gets it | Can a handler stop it? |
+|---|---|---|---|
+| mouse press, release | `on_click(pos, button, action)` | the topmost drawable under the pointer with a click handler, then each ancestor | yes: return a truthy value |
+| a press on a Grid cell | `on_cell_click(cell_pos, button, action)` | the Grid, before its own `on_click` | yes |
+| wheel | `on_scroll(pos, delta)` | the topmost drawable under the pointer with `on_scroll`, then each ancestor | yes |
+| pointer motion | `on_enter(pos)`, `on_exit(pos)`, `on_move(pos)`; `on_cell_enter`, `on_cell_exit` | the topmost drawable under the pointer with a hover handler, and its ancestors | no |
+| key | `scene.on_key(key, action)`, then `on_key(key, action)` | the scene, then the focused drawable, then each ancestor | yes |
+| typed text | `scene.on_text(text)`, then `on_text(text)` | as keys | yes |
+| focus change | `on_focus()`, `on_unfocus()` | the drawable gaining or losing the focus | no |
+
+`pos` is always in game (window) coordinates. A callback is a property (`frame.on_click = f`)
+or a method of a Python subclass (`def on_click(self, pos, button, action)`); an instance's
+property wins over its class's method.
+
+---
+
+## 2. The return rule
+
+**A handler that returns a truthy value consumes the event. `None` or `False` lets it go on.**
+This holds for `on_click`, `on_cell_click`, `on_scroll`, `on_key` and `on_text`, on drawables and
+on scenes. A handler that raises an exception also counts as consumed: an ancestor never handles
+an event its child failed on. Hover and focus callbacks cannot consume anything; their return
+value is not read.
+
+An event that is not consumed **bubbles**: it goes to the target's parent, then that drawable's
+parent, up to the scene. A drawable with no handler for the event is skipped.
+
+<!-- recipe: bubble -->
+```python
+scene = mcrfpy.Scene("menu")
+panel = mcrfpy.Frame(pos=(20, 20), size=(300, 200))
+button = mcrfpy.Frame(pos=(20, 20), size=(120, 40), fill_color=(60, 90, 160))
+panel.children.append(button)
+scene.children.append(panel)
+mcrfpy.current_scene = scene
+log = []
+
+
+def on_button(pos, btn, action):
+    if action == mcrfpy.InputState.PRESSED:
+        log.append("button")
+    return True                  # handled: the panel never sees a click on the button
+
+
+def on_panel(pos, btn, action):
+    if action == mcrfpy.InputState.PRESSED:
+        log.append("panel")      # returns None: the click would go on to the panel's parent
+
+
+button.on_click = on_button
+panel.on_click = on_panel
+```
+
+A click on the button logs `button`; a click on the panel beside it logs `panel`. Without
+`return True` in `on_button`, a click on the button would log both.
+
+A `lambda` returns its expression's value, which decides for you:
+`lambda pos, b, a: log.append(pos)` returns `None` (the event goes on), while
+`lambda pos, b, a: a == PRESSED and select()` returns `False` for every release and whatever
+`select()` returns for a press. Write a `def` when it matters.
+
+---
+
+## 3. Clicks and the mouse capture
+
+### Which drawable gets the click
+
+The engine hit-tests the scene from the top down, exactly as it draws:
+
+- a drawable is hit where it is drawn: its shape (a Circle's disc, a Line's thick segment, an
+  Arc's ring), its rotation and its `origin` included (section 8);
+- children are above their parent, and among siblings a higher `z_index` is above;
+- a drawable that is not `visible`, and everything inside it, takes no input;
+- children outside a Frame with `clip_children=True`, or outside a Grid, cannot be hit there;
+  children outside a Frame that does not clip can;
+- the scene's `pos` moves the hit-test as it moves the drawing, and a scene with
+  `visible = False` takes no pointer input.
+
+The click goes to the **topmost drawable that has a click handler** (`on_click`, or for a Grid
+`on_cell_click`). A drawable with no click handler is transparent to clicks, even if it is drawn
+on top. This is **per kind**: a drawable that has only hover handlers does not block clicks, and
+one that has only `on_click` does not block hover or the wheel. There is no "click-through"
+property: to let clicks through a drawable, give it no click handler; to block them, give it one
+that returns `True`.
+
+<!-- recipe: modal -->
+```python
+scene = mcrfpy.Scene("game")
+mcrfpy.current_scene = scene
+clicks = []
+board = mcrfpy.Frame(pos=(0, 0), size=(400, 300))
+board.on_click = lambda pos, button, action: clicks.append("board")
+scene.children.append(board)
+
+# A dialog over the board: the dim backdrop swallows every click, so the board
+# underneath cannot be clicked while the dialog is open.
+backdrop = mcrfpy.Frame(pos=(0, 0), size=(400, 300), fill_color=(0, 0, 0, 128))
+backdrop.on_click = lambda pos, button, action: True
+ok = mcrfpy.Frame(pos=(150, 120), size=(100, 40), parent=backdrop)
+ok.on_click = lambda pos, button, action: clicks.append("ok") or True
+scene.children.append(backdrop)
+```
+
+### The capture
+
+**A press that a handler consumes captures the mouse** for that drawable. Until every button it
+took is released, the press and release events go to it alone (they do not bubble), and every
+motion reaches its `on_move`, wherever the pointer is, off the drawable and off the window
+included. `mcrfpy.mouse.capture` is the drawable holding it, or `None`. A press that nobody
+consumes captures nothing, so its release is an ordinary click on whatever is under the pointer.
+
+A drag therefore returns `True` from the press:
+
+<!-- recipe: drag -->
+```python
+scene = mcrfpy.Scene("drag")
+token = mcrfpy.Frame(pos=(40, 40), size=(32, 32), fill_color=(200, 160, 40))
+scene.children.append(token)
+mcrfpy.current_scene = scene
+grab = None
+
+
+def on_click(pos, button, action):
+    global grab
+    if button != mcrfpy.MouseButton.LEFT:
+        return False
+    if action == mcrfpy.InputState.PRESSED:
+        grab = (pos.x - token.x, pos.y - token.y)
+        return True              # consumed: the token now has the mouse capture
+    grab = None                  # the release, wherever the pointer is
+    return True
+
+
+def on_move(pos):
+    if grab:
+        token.pos = (pos.x - grab[0], pos.y - grab[1])
+
+
+token.on_click = on_click
+token.on_move = on_move
+```
+
+A release the window never receives is delivered to the holder at the last known position, on
+the next press of that button or when the window loses focus. Making another scene current releases the capture: the holder gets the
+release of each button it held.
+
+---
+
+## 4. Grids
+
+A click on a cell of a Grid runs `on_cell_click(cell_pos, button, action)` first. The Grid's own
+`on_click` runs only if the cell handler returned a falsy value, and then the click bubbles to the
+Grid's ancestors as usual. A click that bubbles up from a child drawable of the Grid reaches
+`on_click` only. A consumed press, in either handler, captures the mouse for the Grid.
+
+<!-- recipe: grid_cells -->
+```python
+scene = mcrfpy.Scene("map")
+grid = mcrfpy.Grid(grid_size=(10, 8), pos=(0, 0), size=(160, 128),
+                   texture=mcrfpy.default_texture)
+scene.children.append(grid)
+mcrfpy.current_scene = scene
+units = {(2, 3): "knight", (5, 1): "archer"}
+selected = []
+
+
+def on_cell_click(cell, button, action):
+    if action != mcrfpy.InputState.PRESSED:
+        return None
+    unit = units.get((int(cell.x), int(cell.y)))
+    if unit is None:
+        return None              # no unit here: the view's on_click gets the click
+    selected[:] = [unit]
+    return True                  # handled: on_click does not run
+
+
+def on_click(pos, button, action):
+    if action == mcrfpy.InputState.PRESSED:
+        selected.clear()         # a click on empty ground deselects
+
+
+grid.on_cell_click = on_cell_click
+grid.on_click = on_click
+```
+
+`grid.hovered_cell` is the cell under the pointer, or `None`. The Grid keeps it current even
+with no cell handlers, and it is already the new cell inside `on_cell_enter(cell_pos)` and
+`on_cell_exit(cell_pos)` (None in the last exit). A drawable with a hover handler that covers
+the Grid takes the pointer off its cells. The wheel never reaches `on_cell_click`: in the Grid's
+`on_scroll`, read `hovered_cell`.
+
+---
+
+## 5. Hover
+
+Each pointer motion hit-tests the scene for **hover**: the topmost drawable under the pointer
+that has a hover handler (`on_enter`, `on_exit` or `on_move`) is hovered, and so are its
+ancestors. Drawables without hover handlers above it do not block it (they are hovered too, if
+they contain the pointer). `drawable.hovered` says whether a drawable is hovered; it is already
+updated when the callbacks run.
+
+- `on_enter(pos)` fires when a drawable becomes hovered, outermost first.
+- `on_exit(pos)` fires when it stops being hovered, deepest first: the pointer moved off, a
+  drawable with a hover handler now covers it, it was hidden or removed (noticed at the next
+  pointer event), the pointer left the window, or the scene stopped being current.
+- `on_move(pos)` fires for every motion while it is hovered, and for the holder of the mouse
+  capture wherever the pointer is.
+
+Hover cannot be consumed: every hovered drawable gets its callbacks.
+
+<!-- recipe: hover -->
+```python
+scene = mcrfpy.Scene("hover")
+button = mcrfpy.Frame(pos=(20, 20), size=(120, 40), outline_color=(255, 255, 0))
+scene.children.append(button)
+mcrfpy.current_scene = scene
+
+
+def on_enter(pos):
+    button.outline = 2
+
+
+def on_exit(pos):
+    button.outline = 0
+
+
+button.on_enter = on_enter
+button.on_exit = on_exit
+```
+
+---
+
+## 6. The wheel
+
+The wheel calls `on_scroll(pos, delta)`. `delta` is a `Vector` in notches, as floats (a touchpad
+gives fractions): `+y` is up, `+x` is right, and only one axis is non-zero in an event (a
+diagonal turn is two events). It goes to the topmost drawable under the pointer that has
+`on_scroll`, then bubbles until a handler returns a truthy value. The wheel never captures the
+mouse, never moves hover or focus, and never reaches `on_click`.
+
+<!-- recipe: scroll -->
+```python
+scene = mcrfpy.Scene("zoom")
+grid = mcrfpy.Grid(grid_size=(20, 15), pos=(0, 0), size=(320, 240),
+                   texture=mcrfpy.default_texture)
+scene.children.append(grid)
+mcrfpy.current_scene = scene
+
+
+def on_scroll(pos, delta):
+    if not delta.y:
+        return False             # a horizontal turn goes on to the parent
+    grid.zoom = max(0.5, min(4.0, grid.zoom * 1.25 ** delta.y))
+    return True
+
+
+grid.on_scroll = on_scroll
+```
+
+`automation.scroll(n, pos)` turns the wheel in tests: `n > 0` is up, and with `horizontal=True`
+`n > 0` is right.
+
+---
+
+## 7. Keys, text and focus
+
+**Every key goes to the scene first.** `scene.on_key(key, action)` runs for every key event
+while the scene is current; a truthy return consumes the key. Otherwise the key goes to the
+scene's **focused drawable**: its `on_key(key, action)`, then each ancestor's, until one returns a
+truthy value. A press, its repeats and its release are routed separately. Typed text follows the
+same path through `scene.on_text(text)` and the drawables' `on_text(text)`, except that the text
+of a keystroke whose key `scene.on_key` consumed never reaches the focused drawable (a hotkey
+such as "i" does not also type an "i").
+
+Each scene has at most one focused drawable, `scene.focused`. It changes:
+
+- when the player presses a mouse button: the press focuses the deepest drawable under the
+  pointer that has a click handler **and** `on_key` or `on_text`. A press anywhere else clears the
+  focus. (A drawable that should take the focus but has nothing to do on a click gives itself an
+  `on_click` that returns `True`.);
+- from code: `drawable.focus()`, `drawable.unfocus()`, `scene.focused = drawable` or `None`;
+- when the focused drawable is removed or hidden: the focus ends at the next key, press, or read
+  of `focused`.
+
+`on_unfocus()` runs on the drawable losing the focus, then `on_focus()` on the one getting it. A
+scene remembers its focus while another scene is current: leaving it runs `on_unfocus()`, coming
+back runs `on_focus()`. There is no Tab traversal; move the focus from your own `on_key`.
+
+<!-- recipe: text_field -->
+```python
+scene = mcrfpy.Scene("form")
+mcrfpy.current_scene = scene
+
+
+class TextField(mcrfpy.Frame):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.label = mcrfpy.Caption(text="", pos=(4, 4))
+        self.children.append(self.label)
+
+    def on_click(self, pos, button, action):
+        return True              # with on_text, this lets a click focus the field
+
+    def on_text(self, text):
+        self.label.text += text
+        return True
+
+    def on_key(self, key, action):
+        if key == mcrfpy.Key.BACKSPACE and action != mcrfpy.InputState.RELEASED:
+            self.label.text = self.label.text[:-1]
+            return True
+        return False             # other keys go on to the parent
+
+    def on_focus(self):
+        self.outline = 2
+
+    def on_unfocus(self):
+        self.outline = 0
+
+
+name = TextField(pos=(20, 20), size=(200, 28))
+scene.children.append(name)
+
+
+def on_key(key, action):
+    if key == mcrfpy.Key.ESCAPE and action == mcrfpy.InputState.PRESSED:
+        scene.focused = None     # the scene sees every key before the field does
+        return True
+    return False
+
+
+scene.on_key = on_key
+```
+
+A scene handler that returns `None` for keys it acts on is harmless while nothing is focused,
+which was every scene before 0.7. Once a game focuses a widget, `scene.on_key` must return
+`True` for the keys it owns, or the widget sees them too. The cookbook launcher relies on this:
+its handler is the entry scene's `on_key` and returns `True` for Esc and F1, so no entry, and no
+widget an entry focuses, ever sees them.
+
+A `TerminalLayer` is keyboard-driven through either the scene or a focused Grid: see
+[terminal.md](terminal.md), section 6.
+
+---
+
+## 8. Rotation and origin
+
+Every drawable has one local space. `pos` is its unrotated top-left (a Circle's or Arc's centre,
+a Line's midpoint), and a point `p` of the drawable is drawn at
+
+    pos + origin + R(rotation) · (p - origin)
+
+so `origin` is only the pivot of `rotation`: with `rotation == 0` it moves nothing. `origin` is
+in the drawable's drawn pixels; a Sprite's are scaled pixels, like its `w` and `h`. Drawing,
+clicks, hover, the wheel and `bounds` all use this one transform, so a drawable is hit exactly
+where it is drawn.
+
+<!-- recipe: rotate -->
+```python
+scene = mcrfpy.Scene("cards")
+card = mcrfpy.Frame(pos=(100, 100), size=(80, 40), fill_color=(220, 220, 220))
+card.origin = (40, 20)           # its centre, in its own pixels
+card.rotation = 90               # turns in place; pos stays the unrotated top-left
+scene.children.append(card)
+mcrfpy.current_scene = scene
+hits = []
+card.on_click = lambda pos, button, action: hits.append(action) or True
+```
+
+`card.bounds` is now `((120, 80), (40, 80))`: the turned card is 40 wide and 80 tall, around
+the same centre.
+
+---
+
+## 9. Tests and automation
+
+`mcrfpy.automation` injects events through the same path as the window: `click`, `mouseDown`,
+`mouseUp`, `moveTo`, `scroll`, `keyDown`, `keyUp`, `typeText`. They work headless and inside
+callbacks, and the handlers they reach run before the call returns. The recipes in this guide
+are tested that way (`tests/integration/input_guide_recipes_test.py`).
+
+---
+
+## 10. Migrating from 0.6
+
+| 0.6 | 0.7 |
+|---|---|
+| Only the deepest `on_click` ran, whatever it returned | The target's, then each ancestor's, until one returns truthy: **`return True` in an inner handler that must stop the click** |
+| Every press captured the mouse for the drawable hit | Only a press a handler consumes: **`return True` from the press of every drag and press/release widget**, or its release goes elsewhere |
+| Grid: the view's `on_click`, then `on_cell_click`, both always | `on_cell_click` first; `on_click` only if it returned falsy |
+| A Python subclass with no `on_click` blocked clicks | It is transparent; define `on_click` and `return True` to block |
+| Hover reached every drawable under the pointer, covered ones included | Only the topmost hover-handling drawable and its ancestors (section 5) |
+| Wheel: `on_click(pos, MouseButton.SCROLL_UP, ...)`, also `on_cell_click` | `on_scroll(pos, delta)`; `MouseButton.SCROLL_UP/DOWN/LEFT/RIGHT` are removed |
+| `automation.scroll(+n, horizontal=True)` turned the wheel left | It turns it right, as `on_scroll`'s `delta.x > 0` |
+| `TerminalLayer.scroll(rows)` scrolled the history | `term.scroll_history(rows)`; `term.scroll(pos, delta, mods=None)` reports the wheel to the program |
+| `term.mouse(pos, MouseButton.SCROLL_*)` | `term.scroll(pos, delta)` |
+| `origin` moved a Frame, Sprite or Caption so the origin point landed on `pos` | `origin` is only the pivot: `pos -= origin` once, or delete the compensation |
+| `Sprite.origin` in texture pixels | In drawn pixels: multiply by `scale` |
+| A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `pos + origin` |
+| `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
+| Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |

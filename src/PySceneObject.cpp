@@ -1,4 +1,5 @@
 #include "Display.h"
+#include "InputDocs.h"
 #include "PySceneObject.h"
 #include "PyScene.h"
 #include "GameEngine.h"
@@ -609,9 +610,9 @@ PyGetSetDef PySceneClass::getsetters[] = {
          "Unregistered scenes still exist but won't receive lifecycle callbacks."), NULL},
     // #118: Scene-level UIDrawable-like properties
     {"pos", (getter)PySceneClass_get_pos, (setter)PySceneClass_set_pos,
-     MCRF_PROPERTY(pos, "Scene position offset (Vector). Applied to all UI elements during rendering."), NULL},
+     MCRF_PROPERTY(pos, "Scene position offset (Vector). Applied to all UI elements when drawing and when hit-testing the pointer."), NULL},
     {"visible", (getter)PySceneClass_get_visible, (setter)PySceneClass_set_visible,
-     MCRF_PROPERTY(visible, "Scene visibility (bool). If False, scene is not rendered."), NULL},
+     MCRF_PROPERTY(visible, "Scene visibility (bool). If False, the scene is not rendered and takes no pointer input (keys still reach on_key)."), NULL},
     {"opacity", (getter)PySceneClass_get_opacity, (setter)PySceneClass_set_opacity,
      MCRF_PROPERTY(opacity, "Scene opacity (0.0-1.0). Applied to all UI elements during rendering."), NULL},
     // #151: Consistent Scene API
@@ -619,16 +620,21 @@ PyGetSetDef PySceneClass::getsetters[] = {
      MCRF_PROPERTY(children, "UI element collection for this scene (UICollection, read-only). "
          "Use to add, remove, or iterate over UI elements. Changes are reflected immediately."), NULL},
     {"on_key", (getter)PySceneClass_get_on_key, (setter)PySceneClass_set_on_key,
-     MCRF_PROPERTY(on_key, "Keyboard event handler (callable or None). "
-         "Function receives (key: Key, action: InputState) for keyboard events. "
-         "Set to None to remove the handler."), NULL},
+     MCRF_PROPERTY(on_key, "Keyboard event handler (Callable | None). "
+         "Called with (key: Key, action: InputState) for every key event while the scene is current, before "
+         "the focused drawable. A truthy return consumes the key; None or False passes it to the focused drawable's "
+         "on_key, then its ancestors' (when nothing is focused, nothing else sees it). PRESSED, REPEATED and "
+         "RELEASED are routed separately. A scene subclass may define on_key(self, key, action) instead. "
+         "Set to None to remove the handler." MCRF_INPUT_GUIDE), NULL},
     {"on_text", (getter)PySceneClass_get_on_text, (setter)PySceneClass_set_on_text,
      MCRF_PROPERTY(on_text, "Text-entry handler (callable or None). "
          "Function receives (text: str): the characters a key press typed, after keyboard "
          "layout, dead-key and IME processing (one UTF-8 str, normally a single code point). "
          "Separate from on_key, which reports physical keys; control characters (Enter, "
          "Backspace, Tab, Escape) are not text and arrive only through on_key. "
-         "Set to None to remove the handler."), NULL},
+         "Runs before the focused drawable: a truthy return consumes the text, None or False passes it to the "
+         "focused drawable's on_text, then its ancestors'. "
+         "Set to None to remove the handler." MCRF_INPUT_GUIDE), NULL},
     {"focused", (getter)PySceneClass_get_focused, (setter)PySceneClass_set_focused,
      MCRF_PROPERTY(focused, "The drawable that keys and text go to after on_key / on_text "
          "(Drawable | None). Keys reach on_key first; a truthy return consumes them, otherwise "
@@ -637,7 +643,7 @@ PyGetSetDef PySceneClass::getsetters[] = {
          "drawable was removed or hidden (its on_unfocus runs). Each scene remembers its own: "
          "leaving the scene runs the drawable's on_unfocus, coming back its on_focus (if it is "
          "still in the scene and visible); set on a scene that is not current, on_focus waits "
-         "until it is."), NULL},
+         "until it is. A press on a drawable with on_click and on_key or on_text focuses it; any other press clears it." MCRF_INPUT_GUIDE), NULL},
     {NULL}
 };
 

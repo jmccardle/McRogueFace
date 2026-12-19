@@ -1,4 +1,5 @@
 #include "UICaption.h"
+#include "InputDocs.h"
 #include <algorithm>
 #include <cmath>
 #include "PyWrap.h"
@@ -577,10 +578,7 @@ PyGetSetDef UICaption::getsetters[] = {
      MCRF_PROPERTY(font_size, "Font size in pixels (int), 0 to 2048. Raises ValueError outside that range."),
      (void*)5},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click,
-         "Callable executed when object is clicked. "
-         "Function receives (pos: Vector, button: MouseButton, action: InputState)."
-     ), (void*)PyObjectsEnum::UICAPTION},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK), (void*)PyObjectsEnum::UICAPTION},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index,
          "Z-order for rendering (lower values rendered first). "

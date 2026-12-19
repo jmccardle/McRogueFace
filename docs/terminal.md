@@ -14,7 +14,9 @@ The examples come from the snippet library (`tests/snippets/510_terminal_hello.p
 `515_terminal_resize.py`), where each one runs as a test. In the examples, `term` is a
 `TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`. The focus, copy and
 paste recipes (sections 6, 7 and 9) are gated by
-`tests/integration/terminal_focus_clipboard_recipe_test.py`.
+`tests/integration/terminal_focus_clipboard_recipe_test.py`, and the focused-Grid keyboard
+wiring (section 6) by `tests/integration/input_guide_recipes_test.py`. How clicks, the wheel,
+keys and the keyboard focus reach a drawable is in [input.md](input.md).
 
 | I want to | Read |
 |---|---|
@@ -618,16 +620,43 @@ def on_key(key, state):
     if kb.shift and key in (mcrfpy.Key.PAGE_UP, mcrfpy.Key.PAGE_DOWN):
         if state != mcrfpy.InputState.RELEASED:
             term.scroll_history(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
-        return
+        return True
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
             term.paste(mcrfpy.clipboard.get())
-        return
+        return True
     term.key(key, state)          # everything else goes to the program
+    return True
 
 
 scene.on_key = on_key
 ```
+
+`return True` consumes the key (#730): `scene.on_key` runs before any focused drawable, and a key
+it does not consume goes on to the focused one ([input.md](input.md), section 7). With nothing
+focused it makes no difference.
+
+**Keys through a focused Grid.** The keyboard can reach the terminal through the Grid instead of
+the scene. A focused drawable gets the keys and text that the scene's `on_key` and `on_text` do
+not consume:
+
+<!-- recipe: terminal_focus -->
+```python
+grid.on_key = term.key
+grid.on_text = term.text
+grid.focus()
+```
+
+Each keystroke is still sent once. The focus lasts until something else takes it: a press on a
+drawable that takes no keys (one without `on_key` or `on_text`) **clears the focus**, and keys
+then stop reaching the terminal. A press on the Grid focuses it again if the Grid also has an
+`on_click`, such as the mouse wiring of section 7; otherwise call `grid.focus()` yourself. This
+wiring suits a game with several terminals, or a terminal beside other widgets; the scene wiring
+suits a terminal that owns the keyboard.
+
+**Use one wiring, not both.** `term.key` and `term.text` return None, so as `scene.on_key` and
+`scene.on_text` they consume nothing: with the Grid focused as well, every key is sent twice. The
+guide's recipes are run by `tests/integration/input_guide_recipes_test.py`.
 
 ---
 
@@ -732,9 +761,11 @@ mcrfpy.window.on_unfocus = lambda: term.focus(False)
 fire once per change of focus. `window.focused` is a read-only bool. A program that turned
 mode 1004 on gets `ESC [ I` and `ESC [ O`.
 
-The engine has no notion of which terminal has focus. If a game has several terminals, or the
-terminal is focused only while the player has clicked into it, call `focus()` from your own
-code instead (or as well).
+A `TerminalLayer` is not a drawable and has no keyboard focus of its own. If a game has several
+terminals, or the terminal is focused only while the player has clicked into it, wire each
+terminal's keys through its Grid (section 6) and report the Grid's keyboard focus instead of, or
+as well as, the window's: `grid.on_focus = lambda: term.focus(True)` and
+`grid.on_unfocus = lambda: term.focus(False)` ([input.md](input.md), section 7).
 
 ### Paste
 
@@ -1038,8 +1069,8 @@ to time rendering.
 - **Selection:** no autoscroll while dragging, no word or line selection.
 - **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
   another tab or app, and text copied outside the page is not seen by `get()`.
-- **The engine does not know which terminal has focus** (#591). The window's focus events reach
-  `focus()` only through the callbacks you wire (section 7).
+- **A terminal has no focus of its own** (#591). The window's focus, or its Grid's keyboard focus
+  (#730), reaches `focus()` only through the callbacks you wire (section 7).
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
   size, call your own resize code (section 4).
 - **Changing the font takes two assignments** (#594): `term.texture` and `grid.texture`
@@ -1079,9 +1110,9 @@ Full signatures and docstrings are in the generated [API reference](API_REFERENC
 |---|---|
 | Construction | `TerminalLayer(name, z_index, texture, grid_size, grid, scrollback, on_output)`, `name`, `z_index`, `visible`, `grid`, `grid_size`, `texture` |
 | Program output and size | `write`, `on_output`, `resize` |
-| Input | `key`, `text`, `mouse`, `paste`, `focus` |
+| Input | `key`, `text`, `mouse`, `scroll`, `paste`, `focus` |
 | Program modes (read-only) | `mouse_tracking`, `alt_screen`, `alternate_scroll`, `title` |
-| Scrollback | `scroll`, `scroll_offset`, `scroll_on_input`, `scrollback`, `scrollback_rows` |
+| Scrollback | `scroll_history`, `scroll_offset`, `scroll_on_input`, `scrollback`, `scrollback_rows` |
 | Selection | `on_select`, `selected_text`, `clear_selection` |
 | Drawing | `print`, `move`, `clear`, `clear_line`, `set`, `fill`, `fill_rect`, `apply_threshold`, `apply_ranges`, `layer[x, y] = index` |
 | Reading | `screen_text`, `at`, `layer[x, y]`, `edit`, `cursor`, `cursor_style`, `cursor_visible` |

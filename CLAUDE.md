@@ -600,8 +600,9 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   `src/scripts/cookbook/recipes/` directory is a configure error; the manifest is a configure
   dependency, so editing it and running `make` is enough.
 - **Running an entry** (`launcher.py`): the file is `exec`'d as `__main__`; a 16 ms watchdog
-  timer puts the launcher's bar and its key handler (Esc: back, F1: hide the bar; the entry's
-  own `on_key` runs behind it) on whatever scene the entry makes current. `back()` first makes
+  timer puts the launcher's bar and its key handler (Esc: back, F1: hide the bar, both always
+  consumed; any other key goes to the entry's own `on_key`, whose result is returned) on
+  whatever scene the entry makes current. `back()` first makes
   the menu current (the entry's scenes' `on_exit` runs then, still under the entry's exception
   and exit hooks, so a raise or `sys.exit()` there is reported in the menu, not fatal), then
   stops every timer and animation that is left (including ones `on_exit` started), stops the
@@ -1173,38 +1174,65 @@ def on_trigger(trigger, data):
     if trigger == mcrfpy.Trigger.DONE: ...
 enemy.step = on_trigger
 
+# Input (#730, guide docs/input.md, gated by tests/integration/input_guide_recipes_test.py).
+# THE RETURN RULE: a truthy return consumes; None/False passes the event on. It holds for
+# on_click, on_cell_click, on_scroll, on_key, on_text (drawables and scenes). A raise counts as
+# consumed. Hover and focus callbacks cannot consume (their return is not read). Beware
+# `lambda ...: cond and f()`: its value decides. Every callback is a property or a subclass method.
+
 # Keyboard handler (#184): receives Key and InputState enums. A held key arrives as one
 # PRESSED, then REPEATED for each auto-repeat (#549), then RELEASED: hotkeys test PRESSED,
 # held-key movement accepts PRESSED and REPEATED.
 def on_key(key, action):
     if key == mcrfpy.Key.NUM_1 and action == mcrfpy.InputState.PRESSED:
         demo_scene.activate()
+        return True              # consumed: a focused drawable does not see it
 scene.on_key = on_key
+# Keys and text go to scene.on_key / scene.on_text FIRST; unconsumed, to scene.focused's on_key /
+# on_text, then its ancestors' (text of a key the scene consumed skips the focus chain). Focus:
+# a press focuses the deepest drawable under it with on_click AND on_key/on_text, any other press
+# clears it; drawable.focus()/unfocus(), scene.focused (Drawable | None), on_focus()/on_unfocus().
+# Each scene remembers its focus across switches. No Tab traversal.
 
 # Mouse callbacks (#230):
-# on_click receives (pos: Vector, button: MouseButton, action: InputState)
+# on_click receives (pos: Vector, button: MouseButton, action: InputState); pos in game coords
 def on_click(pos, button, action):
     if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.PRESSED:
         print(f"Clicked at {pos.x}, {pos.y}")
+        return True              # consumed: ancestors don't see it, and the press captures
 frame.on_click = on_click
-# Return rule (#730): a click goes to the topmost drawable with a click handler, then bubbles to
-# each ancestor until a handler returns something truthy (None/False = keep going). On a Grid,
-# on_cell_click runs first, then the view's on_click. Nested clickables `return True` to stop.
-# Mouse capture (#590): a press a drawable's handler CONSUMES (returns truthy) captures the
-# mouse for it; an unconsumed press captures nothing. Until
-# every button it took is released, it gets every press/release (on_click) and every motion
-# (on_move) wherever they happen; mcrfpy.mouse.capture is that drawable or None. A release the
-# window never got is delivered on the next press of that button, or on focus loss. A handler
-# that acts on RELEASED and cares where it happened tests the position itself.
+# Hit-test: the topmost drawable (as drawn: shape, rotation, clipping, z_index, visible,
+# scene.pos/visible) that HAS a click handler, then bubble to each ancestor until truthy.
+# Opacity is per kind (click / hover / scroll): a drawable without a handler of that kind is
+# transparent to it. No click-through property: no handler = through, `return True` = block.
+# Mouse capture (#590): a press a handler CONSUMES captures the mouse for that drawable; an
+# unconsumed press captures nothing. Until every button it took is released, it alone gets every
+# press/release (on_click, no bubbling) and every motion (on_move) wherever they happen;
+# mcrfpy.mouse.capture is that drawable or None. A scene switch releases it (the holder gets the
+# release). A release the window never got is delivered on the next press of that button, or
+# on focus loss. A handler that acts on RELEASED and cares where it happened tests the position.
 
-# Hover callbacks (#230) receive only position:
+# Wheel: on_scroll(pos: Vector, delta: Vector), delta in notches (floats), +y up, +x right, one
+# axis per event; topmost drawable with on_scroll, then bubble. Never captured, never on_click.
+# MouseButton.SCROLL_* are gone. automation.scroll(+n, horizontal=True) turns RIGHT.
+# TerminalLayer: term.scroll(pos_cells, delta, mods=None) is the wheel; history is
+# term.scroll_history(rows).
+
+# Hover callbacks (#230) receive only position, and cannot be consumed:
 def on_enter(pos):
     print(f"Entered at {pos.x}, {pos.y}")
 frame.on_enter = on_enter  # Also: on_exit, on_move
+# Hovered = the topmost drawable with a hover handler, plus its ancestors (enter outermost
+# first, exit deepest first). Hidden/removed -> on_exit at the next pointer event; a scene
+# switch fires the old scene's exits.
 
 # Grid cell callbacks (#230):
-# on_cell_click receives (cell_pos: Vector, button: MouseButton, action: InputState)
-# on_cell_enter/on_cell_exit receive only (cell_pos: Vector)
+# on_cell_click receives (cell_pos: Vector, button: MouseButton, action: InputState). It runs
+# FIRST; the view's on_click runs only if it returned falsy. The wheel never reaches it.
+# on_cell_enter/on_cell_exit receive only (cell_pos: Vector); hovered_cell is already updated.
+
+# Origin (#692): parent = pos + origin + R(rotation)·(local - origin). origin is only the
+# rotation pivot (rotation 0: it moves nothing), in drawn pixels (Sprite: scaled pixels).
 ```
 
 ## Development Best Practices
@@ -1223,6 +1251,12 @@ against its source by `tests/integration/guide_3d_sync_test.py` and its claims b
 The terminal system (`TerminalLayer`, `Texture.from_font`) has a user guide, `docs/terminal.md`,
 built on snippets 510-515; its callbacks and the PTY recipe are gated by
 `tests/integration/terminal_guide_recipes_test.py` and `terminal_pty_test.py`.
+
+The input system (clicks, capture, hover, the wheel, keys, focus, origins) has a user guide,
+`docs/input.md` (#730). Every ```python fence in it sits under a `<!-- recipe: NAME -->` marker
+and `tests/integration/input_guide_recipes_test.py` runs it and drives it with `automation`
+(a fence with no marker or no driver fails); the focused-Grid wiring in `docs/terminal.md` is a
+recipe there too. The input properties' docstrings are written once, in `src/InputDocs.h`.
 
 ### Documentation Macro System
 

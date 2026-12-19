@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Regression test for #365: stale last_clicked_cell dispatched for a dataless view.
 
+History: click_at, last_clicked_cell and dispatchCellClick no longer exist (#730): the input
+router hit-tests and resolves the cell in one pass (UIGridView::onInput), so there is no stash
+to go stale. The description below is the original bug; the test still pins the behaviour.
+
 #355 made UIGridView::last_clicked_cell the channel by which click_at hands the
 resolved cell to dispatchCellClick (the point cannot be recomputed later --
 click_at works in parent-local space, PyScene only has global coords).
