@@ -235,6 +235,45 @@ sc.children.append(c)
 check(q.content is None and c.parent is not q, "content moved out of the panel: panel.content is None")
 sc.children.remove(c)
 
+# ---- resizable: the corner grip (native console G1) ------------------------------------------
+r = mcrfpy.Panel(pos=(500, 300), size=(240, 160), title="Grip")
+rta = mcrfpy.TextArea(pos=(0, 0), size=(240, 160 - r.title_height), parent=r.content)   # covers the corner
+sc.children.append(r)
+check(r.resizable is False, "resizable is off by default")
+corner = (r.x + r.w - 3, r.y + r.h - 3)
+automation.mouseDown(corner)
+automation.moveTo((corner[0] + 40, corner[1] + 30))
+automation.mouseUp()
+check((r.w, r.h) == (240, 160), f"not resizable: a corner drag does not resize ({r.w}, {r.h})")
+r.resizable = True
+check(r.resizable is True, "resizable can be turned on")
+automation.mouseDown(corner)
+automation.moveTo((corner[0] + 40, corner[1] + 30))
+check((r.w, r.h) == (280, 190), f"a corner drag resizes, live, over the content ({r.w}, {r.h})")
+automation.mouseUp()
+check((r.x, r.y) == (500, 300), "the top-left corner stays")
+check((r.content.w, r.content.h) == (280, 190 - r.title_height), f"the content follows ({r.content.w}, {r.content.h})")
+corner = (r.x + r.w - 3, r.y + r.h - 3)
+automation.mouseDown(corner)
+automation.moveTo((r.x - 50, r.y - 50))
+automation.mouseUp()
+check(r.h >= 2 * r.title_height and r.w >= 3 * r.title_height and r.h < 190,
+      f"the size stops at a minimum (title bar + one row): ({r.w}, {r.h})")
+r.minimized = True
+corner = (r.x + r.w - 3, r.y + r.h - 3)
+w_min = r.w
+automation.mouseDown(corner)
+automation.moveTo((corner[0] + 50, corner[1] + 50))
+automation.mouseUp()
+check(r.w == w_min and r.h == r.title_height, "minimized: no grip")
+r.minimized = False
+try:
+    r2 = mcrfpy.Panel(resizable=True)
+    check(r2.resizable is True, "resizable= in the constructor")
+except TypeError as e:
+    check(False, f"resizable= in the constructor: {e}")
+sc.children.remove(r)
+
 # ---- cycles through C++ are collected (#441) --------------------------------------------------
 
 

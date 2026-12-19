@@ -21,6 +21,10 @@
 //     restoring hands it back to `focus_target`.
 //   - close button: Python on_close() (truthy = handled), else the C++ close_hook, else (or when
 //     neither handled it) the panel hides (visible = False).
+//   - resizable: a corner grip (◢, a native part above the content, so it works over a child that
+//     fills the body) resizes the panel by a captured left drag; the top-left corner stays, the
+//     size stops at a minimum (the title bar and one row) and, under the engine overlay, at the
+//     window's edge. Hidden while minimized. A subclass's resize() sees every step.
 // Under the engine overlay a drag is clamped so the title bar stays reachable. Colours come
 // from the theme (title_bg[_focused], title_text[_focused], panel_bg, panel_outline[_focused]),
 // read live; "focused" means the root's focus is the panel or a descendant.
@@ -40,6 +44,31 @@ class UIButton;
 namespace mcrf { struct Theme; }
 
 class UIPanel;
+
+namespace mcrf {
+// The resize grip of a resizable Panel: a native part (never wrapped), the bottom-right square.
+class PanelGrip : public UIDrawable {
+public:
+    explicit PanelGrip(std::weak_ptr<UIPanel> panel) : panel_(std::move(panel)) {}
+    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
+    sf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
+    sf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
+    void move(float dx, float dy) override { position += {dx, dy}; }
+    void resize(float w, float) override { side = w; }
+    unsigned inputInterest() const override;
+    mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;
+    float side = 12.f;
+    bool resizing() const { return resizing_; }
+
+private:
+    std::weak_ptr<UIPanel> panel_;
+    bool resizing_ = false;
+    sf::Vector2f grab_;                 // panel size minus the grabbed point (panel-local)
+    sf::Text glyph_;
+};
+}  // namespace mcrf
+
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<UIPanel> data;
@@ -88,6 +117,12 @@ public:
     bool minimizable() const { return minimizable_; }
     void setMinimizable(bool on);
     bool minimized() const { return minimized_; }
+    bool resizable() const { return resizable_; }
+    void setResizable(bool on);
+    // A user resize (the grip): `size` clamped to the minimum and, under the engine overlay, to
+    // the window, then resize() (virtual: a subclass lays itself out).
+    void userResize(sf::Vector2f size);
+    sf::Vector2f minimumSize();
     // Minimize or restore. `notify`: on_minimize / minimize_hook run after (they report a state
     // change, whoever made it: the panel's own input, the property, C++). Only the constructor's
     // minimized= passes false.
@@ -137,7 +172,8 @@ private:
 
     std::weak_ptr<UIPanel> self_;
     sf::Vector2f expanded_{400.f, 300.f};
-    bool closable_ = true, minimizable_ = true, minimized_ = false;
+    bool closable_ = true, minimizable_ = true, minimized_ = false, resizable_ = false;
+    std::shared_ptr<mcrf::PanelGrip> grip_;   // built on first setResizable(true); in parts_ while resizable
     bool content_was_visible_ = true;
     std::vector<bool> buttons_were_visible_;
     // Ownership (#441): every part has ONE strong owner, so a part's wrapper can prove it owns
@@ -183,7 +219,7 @@ namespace mcrfpydef {
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
             "Panel(pos=None, size=None, title='', closable=True, minimizable=True, minimized=False, "
-            "focus_target=None, buttons=(), on_close=None, on_minimize=None, raise_on_press=True, theme=None, "
+            "focus_target=None, buttons=(), on_close=None, on_minimize=None, raise_on_press=True, resizable=False, theme=None, "
             "font=None, font_size=None, **kwargs)\n\n"
             "A titled window (EXPERIMENTAL, #730; guide: docs/widgets.md). Put drawables in panel.content (a Frame below the\n"
             "title bar, clipping its children). Any left press in the panel raises it above its siblings,\n"
@@ -192,7 +228,8 @@ namespace mcrfpydef {
             "drag moves it. A right click on the title bar minimizes or restores it. The close button\n"
             "calls on_close(); unless that returns True the panel hides (visible = False). Nothing\n"
             "depends on how fast you click. The title bar shows whether the panel or something in it\n"
-            "has the focus. Colours come from the theme, read live.\n\n"
+            "has the focus. With resizable=True a corner grip resizes it by dragging. Colours come from the\n"
+            "theme, read live.\n\n"
             "Args:\n"
             "    pos (Vector): Top-left corner. Default (0, 0).\n"
             "    size (Vector): Size in pixels, title bar included. Default (400, 300).\n"
@@ -205,6 +242,7 @@ namespace mcrfpydef {
             "    on_close (callable): on_close() when the close button is pressed; True keeps the panel.\n"
             "    on_minimize (callable): on_minimize(minimized) after it is minimized or restored.\n"
             "    raise_on_press (bool): Any left press in it raises the panel (z_index). Default True.\n"
+            "    resizable (bool): Show a corner grip that resizes the panel by dragging. Default False.\n"
             "    theme (Theme | None): Own theme; None uses mcrfpy.theme.\n"
             "    font (Font | None), font_size (int | None): The title's, overriding the theme's.\n\n"
             "Keyword Args:\n"

@@ -252,6 +252,11 @@ A `Panel` is a window with a title bar. Put drawables in **`panel.content`**, an
   the size to restore. A right click on the body is not the panel's: it passes on.
 - **The close button** calls `on_close()`; unless that returns `True`, the panel hides
   (`visible = False`). `close()` does the same from code.
+- **`resizable=True`** shows a grip (◢) in the bottom-right corner; a left drag on it resizes
+  the panel, live. The top-left corner stays, the size stops at the title bar plus one row
+  (and, on the engine overlay, at the window's edge), and `content` follows. The grip sits
+  above the content, so it works even when a child fills the body; it is hidden while the
+  panel is minimized.
 
 There is no double-click anywhere: nothing depends on how fast you click. The title bar is
 drawn in `title_bg_focused` while the panel or something in it has the focus
@@ -263,7 +268,7 @@ minimize and close; `closable` and `minimizable` show or hide those two.
 scene = mcrfpy.Scene("windows")
 mcrfpy.current_scene = scene
 
-notes = mcrfpy.Panel(pos=(100, 100), size=(400, 260), title="Notes")
+notes = mcrfpy.Panel(pos=(100, 100), size=(400, 260), title="Notes", resizable=True)
 editor = mcrfpy.TextArea(pos=(4, 4), size=(390, 200), parent=notes.content)
 notes.focus_target = editor      # a click on the panel sends the keyboard to the editor
 clear = mcrfpy.Button(icon="\u232b", tooltip="Clear", on_press=editor.clear)
@@ -278,7 +283,7 @@ scene.children.append(inventory)
 `inventory` starts on top of `notes`. Clicking anywhere in `notes` raises it; a click on its
 title bar also lets you type into `editor` straight away; dragging the title bar moves the
 window; a right click there folds it to its title bar and another unfolds it. The close button
-of `inventory` prints and hides it.
+of `inventory` prints and hides it. Dragging the grip in the corner of `notes` resizes it.
 
 ---
 
