@@ -97,9 +97,12 @@ The title-bar buttons:
 Things to know:
 
 - A long-running line freezes the game until it returns; there is no KeyboardInterrupt.
-- Code that raises inside one of your game's callbacks (for example `scene.activate()` running
-  your `on_enter`) is a callback failure, as it would be anywhere else: with the default
-  `exit_on_exception`, it ends the run.
+- The console never ends the run. When a line makes one of your game's callbacks raise (for
+  example `scene.activate()` running your `on_enter`, or setting a `TextArea`'s `text` running its
+  `on_change`), the traceback is printed in the log and the game goes on, even with the default
+  `exit_on_exception`. Only while the line runs: a `Timer` the line created raises later, from
+  the game loop, and that still ends the run. `sys.exit()`, typed or raised by such a callback,
+  still exits.
 - `mcrfpy.step()` typed at the console raises `RuntimeError`: frames do not nest.
 - Under the cookbook launcher, `__main__` is the launcher's module, not the running entry's.
 

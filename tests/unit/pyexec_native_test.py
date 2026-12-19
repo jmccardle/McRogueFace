@@ -128,6 +128,16 @@ r = run("class R:\n    def __repr__(self): raise ValueError('nope')\n", "single"
 r = run("R()", "single")
 check(r["result"] == "error" and "ValueError" in r["err"], f"a raising repr is an error: {r['result']} {r['err'].splitlines()[-1:]}")
 
+# ---- a callback exception the code causes, outside a frame: printed into the console (#730) ----
+_ta = mcrfpy.TextArea(pos=(0, 0), size=(100, 50))
+def _bad_change(*a):
+    raise KeyError("on_change raised")
+_ta.on_change = _bad_change
+__main__._ta = _ta
+r = run("_ta.text = 'x'; print('went on')", "single")
+check("went on" in r["out"] and "on_change raised" in r["err"], f"the callback's exception is the console's: {r['out']!r} {r['err'][-80:]!r}")
+del __main__._ta
+
 # ---- the re-entrancy guard --------------------------------------------------------------------
 r = run("import _mcrf_testhooks; print(_mcrf_testhooks.console_exec('1', 'single')['result'])", "single")
 check(r["out"] == "refused\n", f"a nested run is refused: {r}")
@@ -135,7 +145,7 @@ check(r["out"] == "refused\n", f"a nested run is refused: {r}")
 # ---- __main__ untouched ---------------------------------------------------------------------
 # (this script is __main__ too: its own names, and what the console code bound)
 added = set(vars(__main__)) - before - {"n", "x", "m", "f", "R", "_", "io", "s", "sys", "pydoc"} - {
-    "before", "builtins", "r", "plain", "FakeTTY", "real_in", "fake_in"}
+    "before", "builtins", "r", "plain", "_bad_change", "FakeTTY", "real_in", "fake_in"}
 check(not added, f"nothing else added to __main__: {sorted(added)}")
 
 # ---- SystemExit inside a frame: deferred, re-raised by step() (#557) ----------------------------

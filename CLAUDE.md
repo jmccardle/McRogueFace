@@ -993,8 +993,14 @@ Call sites only call `print_callback_error()`/`print_callback_exception()`: neve
 with `PyErr_Clear()` or `signalPythonException()` (a latch set for an exception the script
 caught would fail the run anyway). The developer console is a REPL, not a callback
 (`mcrf::PyExec`, `src/devtools/PyExec.h`: compile once, run once; tracebacks formatted into
-the console): `print_console_exception()` defers only `SystemExit`. Gate:
-`tests/regression/issue_569_callback_exception_exit_test.py`.
+the console): `print_console_exception()` defers only `SystemExit`, and the console never ends
+the run (#730): while PyExec runs on the calling thread (`PyExec::runningOnThisThread()`),
+`deferCallbackError` keeps a non-exit callback exception for the console whatever
+`exit_on_exception` says (a re-raising dispatcher hands it to the line; the rest are reported
+when the run returns, `takeConsoleCallbackError()`), and `signalCallbackException` latches
+nothing. Callbacks that fire later from the frame loop follow the policy above. Gates:
+`tests/regression/issue_569_callback_exception_exit_test.py`,
+`tests/regression/issue_730_console_callback_exception_test.py`.
 
 **A script that raises at top level fails the run (#581)**, through the same policy
 (`signalCallbackException`: not under `-i`, not with `--continue-after-exceptions`): an

@@ -2,8 +2,10 @@
 #include "devtools/PyExec.h"
 #include "PyWrap.h"
 #include "McRFPy_Doc.h"
+#include "McRFPy_API.h"
 #include <cassert>
 #include <new>
+#include <thread>
 
 namespace mcrf {
 
@@ -204,6 +206,7 @@ PyObject* makeStdin()
 }
 
 bool g_running = false;
+std::thread::id g_run_thread;   // the thread of the run in progress (GIL-protected, as g_running)
 
 // The frames before the first one whose code is in `filename` (the executor's, codeop's) are
 // not the user's. New reference: the first user frame's traceback, or None.
@@ -238,8 +241,8 @@ std::string safeStr(PyObject* obj)
 }
 
 // The error report of a non-exit exception (owned reference `exc`): sys.last_* as
-// code.InteractiveInterpreter sets them, then the traceback (from the user's code) printed into
-// `err`. Leaves no error set.
+// code.InteractiveInterpreter sets them, then the traceback (from the user's code; all of it when
+// `filename` is null) printed into `err`. Leaves no error set.
 void reportError(PyObject* exc, const char* filename, PyObject* err, mcrf::ConsoleChannel& channel, bool colour)
 {
     PyObject* type = (PyObject*)Py_TYPE(exc);
@@ -249,7 +252,7 @@ void reportError(PyObject* exc, const char* filename, PyObject* err, mcrf::Conso
         PyErr_Clear();
     bool ok = false;
     {
-        mcrf::PyRef user_tb(userTraceback(tb.get(), filename));
+        mcrf::PyRef user_tb(filename ? userTraceback(tb.get(), filename) : Py_NewRef(tb ? tb.get() : Py_None));
         mcrf::PyRef traceback(user_tb ? PyImport_ImportModule("traceback") : nullptr);
         mcrf::PyRef print(traceback ? PyObject_GetAttrString(traceback.get(), "print_exception") : nullptr);
         mcrf::PyRef args(print ? PyTuple_Pack(3, type, exc, user_tb.get()) : nullptr);
@@ -280,6 +283,11 @@ bool PyExec::running()
     return g_running;
 }
 
+bool PyExec::runningOnThisThread()
+{
+    return g_running && g_run_thread == std::this_thread::get_id();
+}
+
 PyObject* PyExec::makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream)
 {
     if (!(PyConsoleStreamType.tp_flags & Py_TPFLAGS_READY) && PyType_Ready(&PyConsoleStreamType) < 0) return nullptr;
@@ -296,7 +304,8 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
     assert(!PyErr_Occurred());
     if (g_running) return Result::Refused;
     g_running = true;
-    struct Guard { ~Guard() { g_running = false; } } guard;
+    g_run_thread = std::this_thread::get_id();
+    struct Guard { ~Guard() { g_running = false; g_run_thread = std::thread::id{}; } } guard;
 
     auto internal = [&](const char* where) {
         // The executor itself failed (no memory, a missing stdlib module): reported, never raised.
@@ -370,6 +379,11 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
         else result = PyRef(PyObject_CallOneArg(hook, result.get()));
     }
     PyRef exc(result ? nullptr : PyErr_GetRaisedException());
+    // The console never ends the run (#730): a callback exception the code caused that its
+    // dispatcher did not raise into the code (McRFPy_API::deferCallbackError kept it for the
+    // console) is reported here, whole: its traceback is the callback's, not the console's.
+    PyRef callback_exc(McRFPy_API::takeConsoleCallbackError());
+    if (callback_exc) reportError(callback_exc.get(), nullptr, err.get(), *channel, colour);
 
     // 4. Restore each stream that is still ours (code that set its own keeps its choice).
     auto restore = [](const char* name, PyObject* ours, PyObject* old) {
@@ -381,7 +395,7 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
 
     if (!exc) {
         assert(!PyErr_Occurred());
-        return Result::Done;
+        return callback_exc ? Result::Error : Result::Done;
     }
     if (exit_policy == ExitPolicy::Defer && PyErr_GivenExceptionMatches(exc.get(), PyExc_SystemExit)) {
         // #557: deferred inside a frame (the frame unwinds and the engine exits at the top);

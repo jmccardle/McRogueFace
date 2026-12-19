@@ -48,6 +48,7 @@
 #include "McRFPy_Automation.h"
 #include "PyClipboard.h"  // #592
 #include "Theme.h"  // #730
+#include "devtools/PyExec.h"  // #730: the console never ends the run
 // Note: McRFPy_Libtcod.h removed in #215 - functionality moved to mcrfpy.bresenham()
 #include "McRFPy_Doc.h"
 #include "platform.h"
@@ -827,6 +828,7 @@ static bool python_references_released = false;
 // traceback, which is what the script that receives it from step() gets to see.
 // Released in release_python_references() (#468).
 static PyObject* pending_callback_exc = nullptr;
+static bool pending_for_console = false;   // #730: kept for the PyExec run in progress
 
 static PyObject* mcrfpy_atexit_release(PyObject*, PyObject*)
 {
@@ -949,6 +951,7 @@ void McRFPy_API::release_python_references()
         }
     }
     Py_CLEAR(pending_callback_exc);
+    pending_for_console = false;
     Py_CLEAR(close_hook_entry);
     Py_CLEAR(threading_atexits);
     mcrf::audio::shutdown();
@@ -3062,9 +3065,15 @@ bool McRFPy_API::deferCallbackError(const char* what) {
     // there, any other exception is printed (print_callback_error).
     if (!game || !game->inFrame()) return false;
     const bool is_exit = PyErr_ExceptionMatches(PyExc_SystemExit);
+    // #730: the developer console never ends the run. A callback its code caused is kept for
+    // the console run (re-raised into its code by a synchronous dispatcher, else reported when
+    // the run returns), whatever exit_on_exception says; with one already pending it is printed
+    // by the caller, into the console's sys.stderr.
+    const bool for_console = !is_exit && mcrf::PyExec::runningOnThisThread();
+    if (for_console && pending_callback_exc) return false;
     // Continue mode (#569): read at the time of the exception, so a host that flips
     // mcrfpy.config.exit_on_exception at runtime is respected.
-    if (!is_exit && !game->getConfig().exit_on_exception) return false;
+    if (!is_exit && !for_console && !game->getConfig().exit_on_exception) return false;
     PyObject* exc = PyErr_GetRaisedException();
     if (!exc) return false;
     if (is_exit) {
@@ -3079,8 +3088,17 @@ bool McRFPy_API::deferCallbackError(const char* what) {
         Py_DECREF(exc);   // the first one wins: the frame stops dispatching after it
     } else {
         pending_callback_exc = exc;
+        pending_for_console = for_console;
     }
     return true;
+}
+
+PyObject* McRFPy_API::takeConsoleCallbackError() {
+    if (!pending_callback_exc || !pending_for_console) return nullptr;
+    PyObject* exc = pending_callback_exc;
+    pending_callback_exc = nullptr;
+    pending_for_console = false;
+    return exc;
 }
 
 bool McRFPy_API::exitPending() { return pending_callback_exc != nullptr; }
@@ -3104,6 +3122,7 @@ bool McRFPy_API::propagatePendingExit() {
 void McRFPy_API::raisePendingExit() {
     PyObject* exc = pending_callback_exc;
     pending_callback_exc = nullptr;
+    pending_for_console = false;
     PyErr_SetRaisedException(exc);   // steals
 }
 
@@ -3114,6 +3133,7 @@ void McRFPy_API::signalCallbackException() {
     if (!game) return;
     const auto& config = game->getConfig();
     if (!config.exit_on_exception || config.interactive_mode) return;
+    if (mcrf::PyExec::runningOnThisThread()) return;   // #730: the console never ends the run
     signalPythonException();
 }
 

@@ -70,6 +70,10 @@ public:
                       ExitPolicy exit_policy = ExitPolicy::Defer);
     // Whether a run is in progress (the re-entrancy guard).
     static bool running();
+    // Whether a run is in progress on the calling thread: the developer console never ends the
+    // run (owner decision, #730), so a callback exception its code causes is the console's
+    // (McRFPy_API::deferCallbackError / signalCallbackException consult this).
+    static bool runningOnThisThread();
     // A ConsoleStream writing to `channel` as `stream`: a new reference, or null with an error.
     static PyObject* makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream);
 };

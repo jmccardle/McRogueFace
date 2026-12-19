@@ -169,7 +169,15 @@ public:
     // top: step()/advance() re-raise the original exception into the script; the windowed
     // loop prints it and exits (SystemExit: its code; anything else: 1). GIL-protected.
     // `what` names the callback kind for a PEP 678 note (nullptr: no note).
+    // The developer console never ends the run (#730): while mcrf::PyExec runs on the calling
+    // thread, a non-exit exception is kept for the console (exit_on_exception or not; printed into
+    // the console instead when another is already pending), and signalCallbackException() latches
+    // nothing. A dispatcher that re-raises hands it to the console's code; the rest wait for
+    // takeConsoleCallbackError() at the end of the run. A SystemExit is unchanged (#557).
     static bool deferCallbackError(const char* what);  // true if the pending error was taken
+    // The pending exception if it was kept for the console run (a new reference, cleared), else
+    // nullptr. Called by PyExec::run when its code returns.
+    static PyObject* takeConsoleCallbackError();
     static bool exitPending();
     static bool pendingIsSystemExit();
     static void raisePendingExit();  // sets the recorded exception as the current error
