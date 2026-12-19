@@ -236,6 +236,90 @@ automation.moveTo((300, 300))
 near(xy(f), (50, 50), "a drawable removed mid-drag is not moved by the pointer")
 automation.mouseUp((300, 300))
 
+# ---- every drawable type that has `draggable` is really dragged (#730 review) -------------------
+# Each type is listed with how to make one at (100, 100) and a point on it, relative to its
+# position, where a left press is one the type does not act on (a widget's own action keeps the
+# press: a TreeView row, a ScrollView scrollbar, a Panel title-bar button). A type with
+# `draggable` that is missing here fails the test, so a new drawable cannot be forgotten.
+tex = mcrfpy.default_texture
+MAKERS = {
+    "Frame": (lambda: mcrfpy.Frame(pos=(100, 100), size=(80, 60)), (10, 10)),
+    "Caption": (lambda: mcrfpy.Caption(text="drag me", pos=(100, 100)), (4, 6)),
+    "Sprite": (lambda: mcrfpy.Sprite(pos=(100, 100), texture=tex, sprite_index=0, scale=4.0), (10, 10)),
+    "Circle": (lambda: mcrfpy.Circle(center=(100, 100), radius=30), (0, 0)),
+    "Line": (lambda: mcrfpy.Line(start=(100, 100), end=(200, 100), thickness=10), (20, 0)),
+    "Arc": (lambda: mcrfpy.Arc(center=(100, 100), radius=30, start_angle=0, end_angle=360, thickness=10), (30, 0)),
+    "Grid": (lambda: mcrfpy.Grid(grid_size=(4, 4), pos=(100, 100), size=(64, 64), texture=tex), (10, 10)),
+    "Viewport3D": (lambda: mcrfpy.Viewport3D(pos=(100, 100), size=(80, 60)), (10, 10)),
+    # Never a hit target by design (containsLocal is false: no pointer input at all, on_click
+    # included), so nothing can grab it: checked below to stay that way, not dragged.
+    "ParticleEmitter": None,
+    "Button": (lambda: mcrfpy.Button(pos=(100, 100), size=(60, 40), icon="x"), (10, 10)),
+    "ScrollView": (lambda: mcrfpy.ScrollView(pos=(100, 100), size=(80, 60)), (10, 10)),
+    "TreeView": (lambda: mcrfpy.TreeView(pos=(100, 100), size=(80, 60), root=mcrfpy.TreeNode("r")), (10, 10)),
+    "Panel": (lambda: mcrfpy.Panel(pos=(100, 100), size=(80, 80), title="t"), (10, 60)),
+    "TextArea": (lambda: mcrfpy.TextArea(pos=(100, 100), size=(80, 60)), (10, 10)),
+    "TextInput": (lambda: mcrfpy.TextInput(pos=(100, 100), size=(80, 30)), (10, 10)),
+}
+ALIASES = {"GridView": "Grid", "Drawable": None}   # same type / the abstract base
+types = sorted(n for n in dir(mcrfpy)
+               if isinstance(getattr(mcrfpy, n), type) and hasattr(getattr(mcrfpy, n), "draggable"))
+for name in types:
+    key = ALIASES.get(name, name)
+    if key is None:
+        continue
+    if key not in MAKERS:
+        check(False, f"mcrfpy.{name} has `draggable` but no entry in MAKERS: add one")
+        continue
+    if MAKERS[key] is None:
+        reset()
+        e = mcrfpy.ParticleEmitter(pos=(100, 100))
+        e.draggable = True
+        scene.children.append(e)
+        automation.mouseDown((100, 100))
+        automation.moveTo((140, 130))
+        automation.mouseUp((140, 130))
+        check(xy(e) == (100, 100), f"{name} is never hit, so it is not dragged")
+        continue
+    make, (gx, gy) = MAKERS[key]
+    reset()
+    d = make()
+    scene.children.append(d)
+    d.draggable = True
+    x0, y0 = xy(d)
+    at = (x0 + gx, y0 + gy)
+    automation.moveTo(at)
+    automation.mouseDown(at)
+    automation.moveTo((at[0] + 40, at[1] + 30))
+    automation.mouseUp((at[0] + 40, at[1] + 30))
+    near(xy(d), (x0 + 40, y0 + 30), f"{name}: draggable = True drags it")
+
+# Widget actions keep their press: a TreeView row selects, a draggable Button is moved instead
+# of pressed (it acts on every press, so the drag takes the left button, as on a TextArea).
+reset()
+sel = []
+tv = mcrfpy.TreeView(pos=(100, 100), size=(120, 80), root=mcrfpy.TreeNode("r", children=[mcrfpy.TreeNode("row")]),
+                     on_select=sel.append)
+tv.draggable = True
+scene.children.append(tv)
+row_y = 100 + mcrfpy.theme.padding + tv.cell_size.y / 2
+automation.mouseDown((120, row_y))
+automation.moveTo((160, row_y + 30))
+automation.mouseUp((160, row_y + 30))
+check(xy(tv) == (100, 100) and len(sel) == 1, f"a draggable TreeView's row press selects, no drag: {xy(tv)} {sel}")
+reset()
+pressed = []
+b = mcrfpy.Button(pos=(100, 100), size=(60, 40), icon="x", on_press=lambda: pressed.append(1))
+b.draggable = True
+scene.children.append(b)
+automation.click((110, 110))
+check(pressed == [], "a draggable Button is not pressed by a click")
+b.on_click = lambda pos, btn, act: True   # on_click consuming the press vetoes the drag
+automation.mouseDown((110, 110))
+automation.moveTo((150, 150))
+automation.mouseUp((150, 150))
+check(xy(b) == (100, 100), "on_click consuming the press vetoes a draggable Button's drag")
+
 if failures:
     print(f"FAIL: {len(failures)} check(s)")
     sys.exit(1)

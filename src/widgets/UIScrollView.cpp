@@ -181,6 +181,7 @@ unsigned UIScrollView::inputInterest() const
 
 InputResult UIScrollView::onInput(const mcrf::InputEvent& ev)
 {
+    if (inDrag(ev)) return UIDrawable::onInput(ev);   // #730: draggable
     const InputResult py = pythonInput(ev);
     if (py != InputResult::Pass || McRFPy_API::exitPending()) {
         if (ev.kind == InputKind::MouseButton && ev.state != mcrf::KeyState::Pressed) drag_axis_ = -1;
@@ -214,7 +215,7 @@ InputResult UIScrollView::onInput(const mcrf::InputEvent& ev)
                 }
                 return InputResult::Consumed;   // captures (#590)
             }
-            return InputResult::Pass;
+            return startDrag(ev);   // off the bars: a draggable view is dragged (else Pass)
         }
         case InputKind::MouseMove:
             if (drag_axis_ >= 0 && ev.located) dragThumbTo(layoutNow(), ev.local);

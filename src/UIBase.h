@@ -282,7 +282,9 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
     "none) is consumed and captures the mouse; while the button is held, it follows the pointer, " \
     "in its parent's coordinates, wherever the pointer goes; the release ends the drag. on_click sees the " \
     "press and the release (the drop) and can veto the drag by consuming the press; on_move runs after " \
-    "each move, so it can clamp. No bounds. Setting False ends a drag in progress."
+    "each move, so it can clamp. No bounds. Setting False ends a drag in progress. On a widget, a press " \
+    "the widget acts on keeps its action (a TreeView row, a ScrollView scrollbar) and the others drag; " \
+    "a Button or TextArea acts on every press, so there the drag takes the left button instead."
 
 // Macro to add common UIDrawable properties to a getsetters array
 #define UIDRAWABLE_GETSETTERS \

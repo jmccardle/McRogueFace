@@ -655,6 +655,7 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
 
 InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
 {
+    if (inDrag(ev)) return UIDrawable::onInput(ev);   // #730: draggable
     if (ev.kind == InputKind::FocusIn || ev.kind == InputKind::FocusOut) {
         focused_ = ev.kind == InputKind::FocusIn;
         styled_gen_ = 0;   // the selected row's colour follows the focus
@@ -689,7 +690,10 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
                     if (!press) return InputResult::Consumed;   // the press was ours (captured)
                     if (!ev.located) return InputResult::Consumed;
                     const TreeKey k = keyAt(ev.local);
-                    if (!k) return InputResult::Consumed;   // the press focuses the view
+                    if (!k) {   // the press focuses the view; a draggable view is dragged from here
+                        startDrag(ev);
+                        return InputResult::Consumed;
+                    }
                     const VisRow vr = rows_[static_cast<size_t>(rowIndex(k))];
                     const mcrf::TreeRow row = model_->row(k);
                     const RowCols c = columnsOf(vr, row);

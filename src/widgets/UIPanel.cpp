@@ -464,7 +464,8 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
                 if (press) {
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it
                     if (raise_on_press) raise();
-                    if (ev.located && inTitleBar(ev.local)) {
+                    // The title bar always drags; the body too when the panel is draggable.
+                    if (ev.located && (inTitleBar(ev.local) || draggable_)) {
                         dragging_ = true;
                         drag_grab_ = ev.local;
                     }

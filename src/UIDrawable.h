@@ -566,6 +566,18 @@ protected:
     mcrf::InputResult pythonInput(const mcrf::InputEvent& ev);
     // #730: the drag gesture (see draggable()). `python` is pythonInput's result for a press.
     mcrf::InputResult dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python);
+    // #730: for widgets that override onInput, so `draggable` works on them too. The rule: a
+    // left press the widget acts on keeps its action; one it does not act on (its Python
+    // handler passed too) starts the drag. inDrag(): this event is the drag's motion or its
+    // left release: hand it to UIDrawable::onInput (it moves before on_move runs).
+    // startDrag(): from a left press the widget does not act on; Consumed if the drag began,
+    // else Pass (not draggable, or the drawable cannot be located).
+    bool inDrag(const mcrf::InputEvent& ev) const {
+        return dragging_ && (ev.kind == mcrf::InputKind::MouseMove ||
+                             (ev.kind == mcrf::InputKind::MouseButton && ev.button == sf::Mouse::Left &&
+                              ev.state == mcrf::KeyState::Released));
+    }
+    mcrf::InputResult startDrag(const mcrf::InputEvent& ev) { return dragInput(ev, mcrf::InputResult::Pass); }
     bool draggable_ = false;
     bool dragging_ = false;
     sf::Vector2f drag_grab_{};                    // the grabbed point, in local space

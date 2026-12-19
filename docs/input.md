@@ -175,7 +175,11 @@ never click-through. Your handlers still see everything: `on_click` gets the pre
 (the drop), and can veto the drag by returning `True` from the press; `on_move` runs after each
 move, so it can clamp. There are no bounds unless you add them. A child that consumes its own
 press keeps the press; a child that passes it lets the press bubble up, so a draggable panel is
-dragged by its title bar and still has working buttons.
+dragged by its title bar and still has working buttons. The widgets follow the same rule: a press
+a widget acts on keeps its action (a `TreeView` row selects, a `ScrollView` scrollbar scrolls, a
+`Panel`'s title-bar buttons press) and any other press drags. A `Button` or a `TextArea` acts on
+every press, so on a draggable one the drag takes the left button: it is moved, not pressed or
+selected, by the mouse.
 
 <!-- recipe: draggable -->
 ```python

@@ -150,6 +150,12 @@ unsigned UIButton::inputInterest() const
 
 InputResult UIButton::onInput(const mcrf::InputEvent& ev)
 {
+    // #730: a Button acts on every left press, so on a draggable one the drag takes the left
+    // button (as on a draggable TextArea): the mouse moves it, it is not pressed by clicking.
+    if (inDrag(ev) || (draggable_ && ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left)) {
+        if (ev.kind == InputKind::MouseButton) hideTooltip();
+        return UIDrawable::onInput(ev);
+    }
     switch (ev.kind) {
         case InputKind::MouseEnter:
             hovered_ = true;
