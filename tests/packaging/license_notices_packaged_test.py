@@ -2,7 +2,7 @@
 
 Packages used to ship no license file at all, and THIRD_PARTY_LICENSES.md (then part of
 LICENSE.md) named libtcod 1.23.1, SFML 2.5.1 and Python 3.11.1, none of which shipped any more,
-and nothing for Dear ImGui, the bundled libFLAC, the Windows DLLs or the web build.
+and nothing for the bundled libFLAC, the Windows DLLs or the web build.
 
   1. THIRD_PARTY_LICENSES.md is consistent: every shipped-libraries row names a summary entry,
      and every entry has its section

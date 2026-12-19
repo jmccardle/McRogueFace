@@ -68,7 +68,7 @@ def go(timer, runtime):
     W.profiler_key = K.F12
     r["f12_moved"] = tap("f12")
     r["f3_after_move"] = tap("f3")
-    # the profiler hotkey is independent of the ImGui console
+    # the profiler hotkey is independent of the developer console
     W.profiler_key = K.F3
     mcrfpy.set_dev_console(False)
     r["f3_console_disabled"] = tap("f3")

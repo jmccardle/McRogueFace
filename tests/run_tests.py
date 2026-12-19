@@ -94,7 +94,7 @@ DEMO_TIMEOUT = 60  # seconds
 SERIAL_DIRS = ('packaging',)
 
 # Entries of BUILD_DIR that a worker's scratch directory links to. Everything else in
-# BUILD_DIR is build-system state or output a test might write to (imgui.ini, save/,
+# BUILD_DIR is build-system state or output a test might write to (save/,
 # test_screenshots/, *.png ...), and each worker must have its own. Executables are linked
 # too (a test may run ./mcrogueface from its cwd).
 WORKER_LINKS = ('assets', 'scripts', 'lib')

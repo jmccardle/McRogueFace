@@ -49,7 +49,7 @@ You still need `xvfb` for the tests (or use the `MCRF_HEADLESS` build below).
 
 | Step | Detail |
 |------|--------|
-| Submodules | `git submodule update --init --depth 1` for SFML, libtcod-headless, cpython, imgui, imgui-sfml, json, RapidXML, ghostty, plus libtcod's nested `src/vendor/utf8proc` |
+| Submodules | `git submodule update --init --depth 1` for SFML, libtcod-headless, cpython, json, RapidXML, ghostty, plus libtcod's nested `src/vendor/utf8proc` |
 | SFML 2.6 | CMake shared build → `__lib/libsfml-*.so*` |
 | libtcod-headless 2.2.2 (`mcrf-pinned`) | `-DLIBTCOD_SDL3=OFF`, `LIBTCOD_{UTF8PROC,LODEPNG,STB}=vendored`, PIC → `__lib/libtcod.so*`. With the defaults, libtcod depends on a `libutf8proc.so.3` reachable only through a RUNPATH into its build tree; the script fails if that happens. |
 | CPython 3.15 | `tools/build_python.sh` (below) |
