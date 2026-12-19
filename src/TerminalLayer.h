@@ -13,8 +13,10 @@
 //
 // This header does not include the libghostty-vt headers.
 #include "GridLayers.h"
+#include "InputEvent.h"
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -109,13 +111,34 @@ public:
     void markKeystrokeEncoded(uint64_t serial) { encoded_keystroke_ = serial; }
     // Encode a held-back press as its key alone (no text came). No-op with none held.
     void resolvePendingKey();
-    // The keystroke text `cp` (one code point, from on_text): true when it belongs to a
-    // keystroke key() has sent (dropped, or folded into the held-back press); false when it
-    // is to be sent as text. A held press of another keystroke is sent first.
-    bool takeKeystrokeText(uint32_t cp);
+    // The keystroke text `cp` (one code point, from on_text) of keystroke `serial` (the Text
+    // event's; 0: none): true when it belongs to a keystroke key() has sent (dropped, or folded
+    // into the held-back press); false when it is to be sent as text. A held press of another
+    // keystroke is sent first.
+    bool takeKeystrokeText(uint32_t cp, uint64_t serial);
     bool hasPendingKey() const { return has_pending_key_; }
     // Called by the engine once its input for a frame is dispatched (and before a frame).
     static void flushPendingKeys();
+    // ---- input as C++ methods (#730, audit A2) ------------------------------------------
+    // What the key()/text()/mouse() bindings do, for C++ callers with engine types. Each
+    // encodes for the program's modes and delivers the bytes (flushOutput). Throws
+    // std::invalid_argument / std::logic_error / std::runtime_error (the bindings raise
+    // ValueError / RuntimeError) when the input is invalid, the layer has no size, or the
+    // emulator fails; returns false only when the Python on_output (or on_select) raised.
+    // `keystroke`: the engine's Keystroke serial (InputEvent::keystroke) of the key or text
+    // event being handled, so a keystroke is not sent twice (#564); 0 when the input is not the
+    // live event (no pairing, no hold-back).
+    static bool hasKey(sf::Keyboard::Key key);   // in the key table (#598: every Key is)
+    bool keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
+    // Printable text only (no C0/C1 controls, no surrogates; checked before anything is sent).
+    bool textInput(const std::u32string& text, uint64_t keystroke);
+    // A mouse event at a cell position (fractional; outside the layer reports the nearest edge
+    // cell). No button: motion only (Press/Release need a button). Reports to the program if it
+    // turned mouse reporting on, else drives the selection; a completed selection is delivered
+    // (on_select / select_sink) after the output.
+    enum class MouseAction : uint8_t { Press, Release, Motion };
+    bool mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button, MouseAction action,
+                    const mcrf::Modifiers& mods);
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);
     bool modeEnabled(uint16_t mode, bool ansi) const;

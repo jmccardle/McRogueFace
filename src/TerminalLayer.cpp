@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
+#include <optional>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
@@ -1233,10 +1235,8 @@ void TerminalLayer::resolvePendingKey() {
     encoded_keystroke_ = pending_key_.serial;
 }
 
-bool TerminalLayer::takeKeystrokeText(uint32_t cp) {
-    // #564/#730: the keystroke of the Text event being dispatched (0: none, or not a Text event)
-    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
-    const uint64_t serial = ev && ev->kind == mcrf::InputKind::Text ? ev->keystroke : 0;
+bool TerminalLayer::takeKeystrokeText(uint32_t cp, uint64_t serial) {
+    // #564/#730: `serial` is the keystroke of the Text event being dispatched (0: none)
     if (has_pending_key_) {
         if (serial != 0 && pending_key_.serial == serial) {
             has_pending_key_ = false;
@@ -1279,6 +1279,180 @@ void TerminalLayer::flushPendingKeys() {
             return;
         }
     }
+}
+
+// ---- input as C++ methods (#730, audit A2) --------------------------------------------
+
+namespace {
+// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
+// that type nothing).
+struct KeyEntry { int sf_key; int gkey; uint32_t text; };
+
+bool lookup_key_entry(sf::Keyboard::Key k, KeyEntry* out) {
+    static const KeyEntry table[] = {
+        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
+        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
+        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
+        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
+        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
+        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
+        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
+        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
+        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
+        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
+        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
+        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
+        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
+        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
+        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
+        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
+        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
+        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
+        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
+        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
+        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
+        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
+    };
+    const int kv = static_cast<int>(k);
+    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
+        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
+        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
+        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
+        return true;
+    }
+    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
+        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
+        return true;
+    }
+    for (const auto& e : table) {
+        if (e.sf_key == kv) { *out = e; return true; }
+    }
+    return false;
+}
+
+
+unsigned ghostty_mods(const mcrf::Modifiers& m) {
+    unsigned out = 0;
+    if (m.shift) out |= GHOSTTY_MODS_SHIFT;
+    if (m.ctrl) out |= GHOSTTY_MODS_CTRL;
+    if (m.alt) out |= GHOSTTY_MODS_ALT;
+    if (m.system) out |= GHOSTTY_MODS_SUPER;
+    return out;
+}
+}  // namespace
+
+bool TerminalLayer::hasKey(sf::Keyboard::Key key) {
+    KeyEntry e;
+    return key == sf::Keyboard::Unknown || lookup_key_entry(key, &e);
+}
+
+bool TerminalLayer::keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
+                             uint64_t keystroke) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    unsigned mods = ghostty_mods(m);
+    KeyEntry e{};
+    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
+    // text it types arrives through textInput().
+    const bool unknown = key == sf::Keyboard::Unknown;
+    // #598: the table covers every Key (0 to KeyCount - 1, on every backend): a miss is an engine bug.
+    if (!unknown && !lookup_key_entry(key, &e))
+        throw std::logic_error("TerminalLayer: Key " + std::to_string(static_cast<int>(key)) +
+                               " is missing from the terminal key table (engine bug)");
+    const int action = state == mcrf::KeyState::Released ? GHOSTTY_KEY_ACTION_RELEASE
+                     : state == mcrf::KeyState::Repeated ? GHOSTTY_KEY_ACTION_REPEAT
+                                                         : GHOSTTY_KEY_ACTION_PRESS;
+    // #564: a press or repeat of the live keystroke can be paired with its text.
+    const bool live = keystroke != 0 && action != GHOSTTY_KEY_ACTION_RELEASE;
+    const uint64_t serial = live ? keystroke : 0;
+    resolvePendingKey();   // a press still waiting for its text: none came
+    if (unknown) {
+        // nothing to encode
+    } else if (e.text) {
+        const unsigned flags = kittyKeyboardFlags();
+        const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
+        // A key that types a character sends it through textInput() (on_text); here it is
+        // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
+        // program asked the kitty protocol to report all keys as escape codes.
+        const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
+        if (combo || report_all) {
+            if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
+            if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
+                // Its bytes depend on the text this keystroke types: wait for it.
+                holdKey(PendingKey{e.gkey, action, mods, e.text, serial});
+                registerPendingKey(shared_from_this());
+            } else {
+                std::string t;
+                appendUtf8(t, e.text);
+                encodeKey(e.gkey, action, mods, t, e.text);
+                if (live) markKeystrokeEncoded(serial);
+            }
+        }
+    } else {
+        encodeKey(e.gkey, action, mods, std::string(), 0);
+        if (live) markKeystrokeEncoded(serial);
+    }
+    return flushOutput();
+}
+
+bool TerminalLayer::textInput(const std::u32string& text, uint64_t keystroke) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    for (char32_t cp : text) {
+        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "U+%04X", static_cast<unsigned>(cp));
+            throw std::invalid_argument(std::string("text() takes printable text; ") + buf + " is a key (use key())");
+        }
+        if ((cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+            throw std::invalid_argument("text() cannot send a lone surrogate");
+    }
+    for (char32_t cp : text) {
+        // #564: the text of a keystroke keyInput() already sent is not sent again.
+        if (takeKeystrokeText(static_cast<uint32_t>(cp), keystroke)) continue;
+        std::string t;
+        appendUtf8(t, static_cast<uint32_t>(cp));
+        // No key identity: text from an input method or a layout we know nothing about.
+        encodeKey(GHOSTTY_KEY_UNIDENTIFIED, GHOSTTY_KEY_ACTION_PRESS, 0, t, static_cast<uint32_t>(cp));
+    }
+    return flushOutput();
+}
+
+bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button,
+                               MouseAction maction, const mcrf::Modifiers& m) {
+    if (!term_) throw std::logic_error("TerminalLayer has no size yet");
+    int gbutton = 0;
+    if (button) {
+        switch (*button) {
+            case sf::Mouse::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
+            case sf::Mouse::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
+            case sf::Mouse::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
+            case sf::Mouse::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
+            case sf::Mouse::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
+            default: throw std::invalid_argument("unknown MouseButton");
+        }
+    }
+    // #596: a press or release is of a button; with no button it is motion only.
+    if (!button && maction != MouseAction::Motion)
+        throw std::invalid_argument("a mouse press or release needs a button (button=None with state=None is motion)");
+    const int action = maction == MouseAction::Press ? GHOSTTY_MOUSE_ACTION_PRESS
+                     : maction == MouseAction::Release ? GHOSTTY_MOUSE_ACTION_RELEASE
+                                                       : GHOSTTY_MOUSE_ACTION_MOTION;
+    encodeMouse(cell_x, cell_y, gbutton, action, ghostty_mods(m));
+    // The completed selection is taken even if delivering the output fails. Its text was read
+    // when the drag completed: a press that ended a drag whose release was lost (#590) has
+    // cleared the selection since.
+    if (!flushOutput()) {
+        select_completed = false;
+        select_completed_text.clear();
+        return false;
+    }
+    // A completed selection (#577) is delivered after the event was handled.
+    return deliverCompletedSelection();
 }
 
 void TerminalLayer::encodeMouse(float cell_x, float cell_y, int button, int action, unsigned mods) {
@@ -2079,58 +2253,6 @@ bool parse_state(PyObject* obj, int* out) {
     return true;
 }
 
-// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
-// that type nothing).
-struct KeyEntry { int sf_key; int gkey; uint32_t text; };
-
-bool lookup_key(sf::Keyboard::Key k, KeyEntry* out) {
-    static const KeyEntry table[] = {
-        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
-        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
-        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
-        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
-        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
-        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
-        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
-        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
-        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
-        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
-        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
-        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
-        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
-        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
-        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
-        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
-        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
-        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
-        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
-        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
-        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
-        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
-    };
-    const int kv = static_cast<int>(k);
-    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
-        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
-        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
-        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
-        return true;
-    }
-    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
-        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
-        return true;
-    }
-    for (const auto& e : table) {
-        if (e.sf_key == kv) { *out = e; return true; }
-    }
-    return false;
-}
-
 // One SGR parameter group for print()'s fg=/bg=: an int 0-255 is a palette index,
 // anything a Color accepts is truecolor. Terminal colours are opaque.
 bool colour_sgr(PyObject* value, bool fg, std::string& out) {
@@ -2209,6 +2331,15 @@ static PyObject* TL_write(PyObject* self, PyObject* arg) {
     Py_RETURN_NONE;
 }
 
+static mcrf::Modifiers modifiers_of(unsigned gmods) {
+    mcrf::Modifiers m;
+    m.shift = gmods & GHOSTTY_MODS_SHIFT;
+    m.ctrl = gmods & GHOSTTY_MODS_CTRL;
+    m.alt = gmods & GHOSTTY_MODS_ALT;
+    m.system = gmods & GHOSTTY_MODS_SUPER;
+    return m;
+}
+
 static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"key", "state", "mods", NULL};
     PyObject *key_obj, *state_obj = nullptr, *mods_obj = nullptr;
@@ -2222,58 +2353,27 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
-    KeyEntry e;
-    // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
-    // text it types arrives through text(), so on_key = term.key needs no filter for it.
-    const bool unknown = key == sf::Keyboard::Unknown;
-    // #598: the table covers every Key (0 to KeyCount - 1, on every backend), so a miss is an
-    // engine bug, not a user error: SystemError, and nothing is documented for it.
-    if (!unknown && !lookup_key(key, &e)) {
+    // #598: the table covers every Key, so a miss is an engine bug, not a user error: SystemError,
+    // and nothing is documented for it.
+    if (!TerminalLayer::hasKey(key)) {
         PyErr_Format(PyExc_SystemError, "TerminalLayer: Key %d is missing from the terminal key table (engine bug)",
                      static_cast<int>(key));
         return nullptr;
     }
-    const int action = state == 1 ? GHOSTTY_KEY_ACTION_RELEASE : state == 2 ? GHOSTTY_KEY_ACTION_REPEAT
-                                                                            : GHOSTTY_KEY_ACTION_PRESS;
+    const mcrf::KeyState ks = state == 1 ? mcrf::KeyState::Released : state == 2 ? mcrf::KeyState::Repeated
+                                                                                : mcrf::KeyState::Pressed;
     // #564: the keystroke this call is for, when it is on_key's own event (mods from the event).
     const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
     const bool live = (!mods_obj || mods_obj == Py_None) && ev &&
-                      ev->kind == mcrf::InputKind::Key && ev->state != mcrf::KeyState::Released &&
-                      action != GHOSTTY_KEY_ACTION_RELEASE;
-    const uint64_t serial = live ? ev->keystroke : 0;
+                      ev->kind == mcrf::InputKind::Key && ev->state != mcrf::KeyState::Released;
+    bool ok = false;
     try {
-        L->resolvePendingKey();   // a press still waiting for its text: none came
-        if (unknown) {
-            // nothing to encode
-        } else if (e.text) {
-            const unsigned flags = L->kittyKeyboardFlags();
-            const bool report_all = flags & GHOSTTY_KITTY_KEY_REPORT_ALL;
-            // A key that types a character sends it through text() (on_text); here it is
-            // encoded only as a combination (Ctrl, Alt, Super), or for every event when the
-            // program asked the kitty protocol to report all keys as escape codes.
-            const bool combo = mods & (GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
-            if (combo || report_all) {
-                if ((mods & GHOSTTY_MODS_SHIFT) && flags == 0) mods &= ~GHOSTTY_MODS_SHIFT;
-                if (live && ((mods & GHOSTTY_MODS_ALT) || report_all)) {
-                    // Its bytes depend on the text this keystroke types: wait for it.
-                    L->holdKey(TerminalLayer::PendingKey{e.gkey, action, mods, e.text, serial});
-                    registerPendingKey(L);
-                } else {
-                    std::string t;
-                    utf8_append(t, e.text);
-                    L->encodeKey(e.gkey, action, mods, t, e.text);
-                    if (live) L->markKeystrokeEncoded(serial);
-                }
-            }
-        } else {
-            L->encodeKey(e.gkey, action, mods, std::string(), 0);
-            if (live) L->markKeystrokeEncoded(serial);
-        }
+        ok = L->keyInput(key, ks, modifiers_of(mods), live ? ev->keystroke : 0);
     } catch (const std::exception& ex) {
         raise_from(ex);
         return nullptr;
     }
-    if (!flush(L)) return nullptr;
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2285,33 +2385,20 @@ static PyObject* TL_text(PyObject* self, PyObject* arg) {
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
     const Py_ssize_t n = PyUnicode_GET_LENGTH(arg);
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
-        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
-            PyErr_Format(PyExc_ValueError, "text() takes printable text; U+%04X is a key (use key())",
-                         static_cast<unsigned>(cp));
-            return nullptr;
-        }
-        if (cp >= 0xD800 && cp <= 0xDFFF) {
-            PyErr_SetString(PyExc_ValueError, "text() cannot send a lone surrogate");
-            return nullptr;
-        }
-    }
+    std::u32string text;
+    text.reserve(static_cast<size_t>(n));
+    for (Py_ssize_t i = 0; i < n; ++i) text.push_back(static_cast<char32_t>(PyUnicode_READ_CHAR(arg, i)));
+    // #564/#730: the keystroke of the Text event being dispatched (0: none, or not a Text event)
+    const mcrf::InputEvent* ev = McRFPy_API::game ? McRFPy_API::game->currentEvent() : nullptr;
+    const uint64_t serial = ev && ev->kind == mcrf::InputKind::Text ? ev->keystroke : 0;
+    bool ok = false;
     try {
-        for (Py_ssize_t i = 0; i < n; ++i) {
-            const Py_UCS4 cp = PyUnicode_READ_CHAR(arg, i);
-            // #564: the text of a keystroke key() already sent is not sent again.
-            if (L->takeKeystrokeText(cp)) continue;
-            std::string t;
-            utf8_append(t, cp);
-            // No key identity: text from an input method or a layout we know nothing about.
-            L->encodeKey(GHOSTTY_KEY_UNIDENTIFIED, GHOSTTY_KEY_ACTION_PRESS, 0, t, cp);
-        }
+        ok = L->textInput(text, serial);
     } catch (const std::exception& e) {
         raise_from(e);
         return nullptr;
     }
-    if (!flush(L)) return nullptr;
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2323,7 +2410,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    int button = 0;
+    std::optional<sf::Mouse::Button> button;
     if (button_obj && button_obj != Py_None) {
         // The MouseButton value as an int (the wheel is scroll(), #730).
         long b = -1;
@@ -2338,18 +2425,14 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_TypeError, "button must be a MouseButton or None");
             return nullptr;
         }
-        switch (b) {
-            case sf::Mouse::Left: button = GHOSTTY_MOUSE_BUTTON_LEFT; break;
-            case sf::Mouse::Right: button = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
-            case sf::Mouse::Middle: button = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
-            case sf::Mouse::XButton1: button = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
-            case sf::Mouse::XButton2: button = GHOSTTY_MOUSE_BUTTON_NINE; break;
-            default:
-                PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
-                return nullptr;
+        if (b != sf::Mouse::Left && b != sf::Mouse::Right && b != sf::Mouse::Middle &&
+            b != sf::Mouse::XButton1 && b != sf::Mouse::XButton2) {
+            PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
+            return nullptr;
         }
+        button = static_cast<sf::Mouse::Button>(b);
     }
-    int action = GHOSTTY_MOUSE_ACTION_MOTION;
+    TerminalLayer::MouseAction action = TerminalLayer::MouseAction::Motion;
     if (state_obj && state_obj != Py_None) {
         int st = 0;
         if (!parse_state(state_obj, &st)) return nullptr;
@@ -2357,10 +2440,10 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_ValueError, "a mouse button has no REPEATED state");
             return nullptr;
         }
-        action = st == 0 ? GHOSTTY_MOUSE_ACTION_PRESS : GHOSTTY_MOUSE_ACTION_RELEASE;
+        action = st == 0 ? TerminalLayer::MouseAction::Press : TerminalLayer::MouseAction::Release;
     }
     // #596: a press or release is of a button; button=None is motion only.
-    if (button == 0 && action != GHOSTTY_MOUSE_ACTION_MOTION) {
+    if (!button && action != TerminalLayer::MouseAction::Motion) {
         PyErr_SetString(PyExc_ValueError,
                         "a mouse press or release needs a button (button=None with state=None is motion)");
         return nullptr;
@@ -2369,22 +2452,14 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!parse_mods(mods_obj, &mods)) return nullptr;
     auto L = layer_of(self);
     if (!L || !require_size(L) || !require_output(L)) return nullptr;
+    bool ok = false;
     try {
-        L->encodeMouse(x, y, button, action, mods);
+        ok = L->mouseInput(x, y, button, action, modifiers_of(mods));
     } catch (const std::exception& e) {
         raise_from(e);
         return nullptr;
     }
-    // Taken even if flush fails. The text was read when the drag completed: a press that ended a
-    // drag whose release was lost (#590) has cleared the selection since.
-    const bool flushed = flush(L);
-    if (!flushed) {
-        L->select_completed = false;
-        L->select_completed_text.clear();
-        return nullptr;
-    }
-    // A completed selection (#577): on_select gets its text, after the event was handled.
-    if (!L->deliverCompletedSelection()) return nullptr;
+    if (!ok) return nullptr;
     Py_RETURN_NONE;
 }
 
