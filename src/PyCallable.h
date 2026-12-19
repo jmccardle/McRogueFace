@@ -1,6 +1,7 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "InputEvent.h"
 
 class PyCallable
 {
@@ -20,7 +21,8 @@ public:
 class PyClickCallable: public PyCallable
 {
 public:
-    void call(sf::Vector2f, std::string, std::string);
+    // #730: called by UIDrawable::pythonInput / UIGridView::fireCellClick, which build the
+    // arguments and read the return value (mcrf::input_result).
     PyObject* borrow();
     PyClickCallable(PyObject*);
     PyClickCallable();
@@ -34,7 +36,8 @@ public:
 class PyKeyCallable: public PyCallable
 {
 public:
-    void call(std::string, std::string);
+    // #730: scene.on_key(key, action) for a key event; truthy consumes (mcrf::input_result).
+    mcrf::InputResult call(const mcrf::InputEvent& ev);
     //PyObject* borrow(); // not yet implemented
     PyKeyCallable(PyObject*);
     PyKeyCallable();
@@ -44,7 +47,8 @@ public:
 class PyTextCallable: public PyCallable
 {
 public:
-    void call(const std::string& utf8);
+    // #730: scene.on_text(text); truthy consumes (mcrf::input_result).
+    mcrf::InputResult call(const std::string& utf8);
     PyTextCallable(PyObject*);
     PyTextCallable();
 };

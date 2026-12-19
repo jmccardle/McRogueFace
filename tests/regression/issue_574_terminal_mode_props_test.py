@@ -49,13 +49,13 @@ check("alternate_scroll on", t.alternate_scroll is True)
 t.write(b"\x1b[?1007l")
 check("alternate_scroll off", t.alternate_scroll is False)
 
-# scroll() on the alt screen: no raise, offset stays 0
+# scroll_history() on the alt screen: no raise, offset stays 0
 t, out = make()
 t.write(b"".join(b"line %d\r\n" % i for i in range(30)))
 t.write(b"\x1b[?1049h")
 try:
-    t.scroll(5)
-    t.scroll(-5)
+    t.scroll_history(5)
+    t.scroll_history(-5)
 except Exception as e:
     check("scroll on alt screen does not raise: %r" % e, False)
 check("scroll offset stays 0 on alt screen", t.scroll_offset == 0)
@@ -63,12 +63,13 @@ check("scroll offset stays 0 on alt screen", t.scroll_offset == 0)
 
 # the documented wheel recipe
 def wheel(term, pos, up):
+    delta = mcrfpy.Vector(0, 1 if up else -1)
     if term.mouse_tracking:
-        term.mouse(pos, mcrfpy.MouseButton.SCROLL_UP if up else mcrfpy.MouseButton.SCROLL_DOWN)
+        term.scroll(pos, delta)
     elif term.alt_screen and term.alternate_scroll:
         term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
     else:
-        term.scroll(3 if up else -3)
+        term.scroll_history(3 if up else -3)
 
 
 t, out = make()

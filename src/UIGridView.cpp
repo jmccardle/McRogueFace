@@ -1,5 +1,6 @@
 // UIGridView.cpp - Rendering view for GridData (#252)
 #include "UIGridView.h"
+#include "InputDocs.h"
 #include <cfloat>
 #include "PyWrap.h"
 #include "UICollection.h"  // #430: UICollection::pyobject_for (GridView.children)
@@ -20,6 +21,7 @@
 #include "McRFPy_Doc.h"
 #include "PyMouseButton.h"  // #355 - MouseButton enum for cell click args
 #include "PyInputState.h"   // #355 - InputState enum for cell click args
+#include "InputRouter.h"    // #730 - click_args, input_result
 #include <cmath>
 #include <algorithm>
 
@@ -80,9 +82,14 @@ void UIGridView::ensureRenderTextureSize()
     }
 }
 
-sf::FloatRect UIGridView::get_bounds() const
+sf::FloatRect UIGridView::layoutBounds() const
 {
     return sf::FloatRect(box.getPosition(), box.getSize());
+}
+
+sf::FloatRect UIGridView::localBounds() const
+{
+    return sf::FloatRect(sf::Vector2f(0.f, 0.f), box.getSize());
 }
 
 void UIGridView::move(float dx, float dy)
@@ -355,16 +362,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         && fill_color == last_fill_color
         && renderTextureSize == last_render_tex_size;
     if (can_skip) {
-        if (rotation != 0.0f) {
-            output.setOrigin(origin);
-            output.setRotation(rotation);
-            output.setPosition(box.getPosition() + offset + origin);
-        } else {
-            output.setOrigin(0, 0);
-            output.setRotation(0);
-            output.setPosition(box.getPosition() + offset);
-        }
-        drawOutput(target);
+        drawOutput(target, offset);
         return;
     }
 
@@ -419,7 +417,7 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         activeTexture = rotationTexture.get();
         activeTexture->clear(clear_fill);
     } else {
-        output.setPosition(box.getPosition() + offset);
+        output.setPosition(box.getPosition());
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
         renderTexture.clear(clear_fill);
     }
@@ -587,18 +585,10 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
         renderTexture.draw(rotatedSprite, kPremultipliedBlend);
         renderTexture.display();
-        output.setPosition(box.getPosition() + offset);
+        output.setPosition(box.getPosition());
         output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
 
-    if (rotation != 0.0f) {
-        output.setOrigin(origin);
-        output.setRotation(rotation);
-        output.setPosition(box.getPosition() + offset + origin);
-    } else {
-        output.setOrigin(0, 0);
-        output.setRotation(0);
-    }
 
     // #351 - record the inputs this raster was built from for next frame's early-out.
     has_rendered_once = true;
@@ -617,94 +607,73 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
-    drawOutput(target);
+    drawOutput(target, offset);
 }
 
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
 // which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
 // applied: the output sprite was always drawn at full opacity.)
-void UIGridView::drawOutput(sf::RenderTarget& target)
+// #692: `output` holds the layout placement (the box's top-left); drawTransform() turns it
+// about pos + origin.
+void UIGridView::drawOutput(sf::RenderTarget& target, sf::Vector2f offset)
 {
     const auto o = static_cast<sf::Uint8>(255 * opacity);
     output.setColor(sf::Color(o, o, o, o));
+    output.setPosition(box.getPosition());
+    output.setOrigin(0, 0);
+    output.setRotation(0);
+    sf::RenderStates states(drawTransform(offset));
+    states.blendMode = kPremultipliedBlend;
     if (shader && shader->shader) {
         sf::Vector2f resolution(box.getSize().x, box.getSize().y);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
         if (uniforms) uniforms->applyTo(*shader->shader);
-        sf::RenderStates states(shader->shader.get());
-        states.blendMode = kPremultipliedBlend;
-        target.draw(output, states);
-    } else {
-        target.draw(output, kPremultipliedBlend);
+        states.shader = shader->shader.get();
     }
+    target.draw(output, states);
 }
 
-UIDrawable* UIGridView::click_at(sf::Vector2f point)
+// #730: the hit-test descends into the overlay children (grid-world pixels, #360) in the
+// order they are drawn. Entities are not click targets (Entity.on_click needs its own issue).
+std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> UIGridView::inputChildren()
 {
-    // point is in PARENT-LOCAL space (UIFrame::click_at passes point - position down).
-    if (!box.getGlobalBounds().contains(point)) return nullptr;
-    if (!grid_data) {
-        // #365: a view with no cells cannot produce a cell event. Drop any cell
-        // stashed by an earlier click, or dispatchCellClick would fire it for a
-        // grid that no longer exists.
-        last_clicked_cell = std::nullopt;
-        return (click_callable || is_python_subclass) ? this : nullptr;
+    if (!children) return nullptr;
+    sortByZIndex(*children, children_need_sort);
+    return children;
+}
+
+// #730 (plan 3.4): the cell is the view's innermost child. When the view itself is the target
+// of a button event and the point is over it, the cell handler
+// runs first; the view's own on_click only if that returned falsy or no cell is under the
+// point. A click that bubbled up from a drawable in `children` covered the cell, and the cell
+// is that child's sibling, not its ancestor: on_click only. Under capture the holder is the
+// target, and `over` says whether the pointer is over it. A view with no grid data has no
+// cells, so a cell handler alone does nothing there.
+//
+// Hover (plan 3.4, 4.4): the view gets MouseEnter/Move/Exit as a node of the hover path, or
+// through the passive set when it only tracks hover (no hover handler: inputTracks). Either
+// way the cell under the pointer is hovered_cell, then the view's own handler runs. `over` is
+// false only for the capture's holder moved over by the pointer elsewhere: no cell then.
+mcrf::InputResult UIGridView::onInput(const mcrf::InputEvent& ev)
+{
+    using mcrf::InputKind; using mcrf::InputResult;
+    if (ev.kind == InputKind::MouseEnter || ev.kind == InputKind::MouseMove) {
+        setHoveredCell(ev.over ? cellAtLocal(ev.local) : std::nullopt);
+        if (McRFPy_API::exitPending()) return InputResult::Failed;   // #557
+    } else if (ev.kind == InputKind::MouseExit) {
+        setHoveredCell(std::nullopt);
+        if (McRFPy_API::exitPending()) return InputResult::Failed;
     }
-
-    sf::Vector2f local = point - box.getPosition();
-    sf::Vector2f gw    = localToGridWorld(local);
-
-    const sf::Vector2i cell_px = cellSize();
-    int cw = cell_px.x;
-    int ch = cell_px.y;
-    float grid_x = gw.x / cw;
-    float grid_y = gw.y / ch;
-
-    // 1. Children first (drawn on top). Children of a grid live in GRID-WORLD PIXEL
-    //    coordinates -- NOT view-local, NOT screen (#360, by design: moving the
-    //    camera must not move a child's logical position). Do not "fix" this.
-    if (children && !children->empty()) {
-        if (children_need_sort) {
-            std::stable_sort(children->begin(), children->end(),
-                [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
-            children_need_sort = false;
-        }
-        for (auto it = children->rbegin(); it != children->rend(); ++it) {
-            auto& child = *it;
-            if (!child->visible) continue;
-            if (auto target = child->click_at(gw)) return target;
-        }
-    }
-
-    // 2. Entities: 1x1 cell hit box matching the renderer, which draws the sprite at
-    //    position.x * cell_width -- i.e. cell [pos, pos+1).
-    //    NOTE: unreachable from Python today -- Entity exposes no on_click/sprite
-    //    binding, so entity->sprite.click_callable can never be set, and this branch
-    //    cannot fire. Implemented per #355; dead until an Entity.on_click binding
-    //    exists (needs its own issue).
-    if (grid_data->entities) {
-        for (auto it = grid_data->entities->rbegin(); it != grid_data->entities->rend(); ++it) {
-            auto& entity = *it;
-            if (!entity || !entity->sprite.visible) continue;
-            float dx = grid_x - entity->position.x;
-            float dy = grid_y - entity->position.y;
-            if (dx >= 0.0f && dx < 1.0f && dy >= 0.0f && dy < 1.0f) {
-                if (entity->sprite.click_callable) return &entity->sprite;
-            }
+    // The wheel has no cell handler (plan 6): it reaches the view's on_scroll, below, with
+    // hovered_cell already current (the pointer moved there first).
+    if (ev.kind == InputKind::MouseButton && ev.target == this && ev.over && grid_data) {
+        if (auto cell = cellAtLocal(ev.local)) {
+            const InputResult r = fireCellClick(*cell, ev);
+            if (r != InputResult::Pass) return r;
+            if (McRFPy_API::exitPending()) return InputResult::Failed;   // #557, row 22
         }
     }
-
-    // 3. The cell itself. Stash for dispatchCellClick (PyScene has only global coords).
-    //    #365: only stash when we are actually returning ourselves as the click
-    //    target. Returning nullptr means PyScene never calls dispatchCellClick, so
-    //    nothing would consume the stash (dispatchCellClick clears it on read) and
-    //    the cell would linger until some later dispatch fired it.
-    if (click_callable || is_python_subclass || on_cell_click_callable) {
-        last_clicked_cell = cellAtLocal(local);
-        return this;
-    }
-    last_clicked_cell = std::nullopt;
-    return nullptr;
+    return UIDrawable::onInput(ev);
 }
 
 // Property system. The shared names (x, y, pos, w, h, size, rotation, origin,
@@ -1329,6 +1298,10 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
     if (self->data->grid_data) {
         self->data->grid_data->unregisterView(self->data.get());
     }
+    // #730: a cell of the old map is not hovered any more (its on_cell_exit fires); the next
+    // motion hovers the new map's cell. The callback is user code: an exit it asked for wins.
+    self->data->setHoveredCell(std::nullopt);
+    if (McRFPy_API::propagatePendingExit()) return -1;
     if (value == Py_None) {
         self->data->grid_data = nullptr;
         return 0;
@@ -1688,38 +1661,6 @@ int UIGridView::set_float_member_gv(PyUIGridViewObject* self, PyObject* value, v
 // #355 - Cell input machinery (moved verbatim from UIGrid, retargeted to the view)
 // =========================================================================
 
-// Helper to create typed cell callback arguments: (Vector, MouseButton, InputState)
-static PyObject* createCellCallbackArgs(sf::Vector2i cell, const std::string& button, const std::string& action) {
-    PyObject* cell_pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)cell.x, (float)cell.y);
-    if (!cell_pos) {
-        PyErr_Print();
-        return nullptr;
-    }
-
-    // #428: the shared conversions. This file used to carry its own table, which
-    // mapped the scroll wheel to 3/4 -- MouseButton.X1/X2.
-    PyObject* button_enum = PyMouseButton::from_action_name(button);
-    if (!button_enum) {
-        Py_DECREF(cell_pos);
-        PyErr_Print();
-        return nullptr;
-    }
-
-    PyObject* action_enum = PyInputState::from_action_type(action);
-    if (!action_enum) {
-        Py_DECREF(cell_pos);
-        Py_DECREF(button_enum);
-        PyErr_Print();
-        return nullptr;
-    }
-
-    PyObject* args = Py_BuildValue("(OOO)", cell_pos, button_enum, action_enum);
-    Py_DECREF(cell_pos);
-    Py_DECREF(button_enum);
-    Py_DECREF(action_enum);
-    return args;
-}
-
 // #230 - Helper to create cell hover callback arguments: (Vector) only
 static PyObject* createCellHoverArgs(sf::Vector2i cell) {
     PyObject* cell_pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ii", cell.x, cell.y);
@@ -1733,108 +1674,28 @@ static PyObject* createCellHoverArgs(sf::Vector2i cell) {
     return args;
 }
 
-// #142 - Refresh cell callback cache for Python subclass method support
-void UIGridView::refreshCellCallbackCache(PyObject* pyObj) {
-    if (!pyObj || !is_python_subclass) {
-        cell_callback_cache.valid = false;
-        return;
-    }
-
-    // Get the class's callback generation counter
-    PyObject* cls = (PyObject*)Py_TYPE(pyObj);
-    uint32_t current_gen = 0;
-    PyObject* gen_obj = PyObject_GetAttrString(cls, "_mcrf_callback_gen");
-    if (gen_obj) {
-        current_gen = static_cast<uint32_t>(PyLong_AsUnsignedLong(gen_obj));
-        Py_DECREF(gen_obj);
-    } else {
-        PyErr_Clear();
-    }
-
-    if (cell_callback_cache.valid && cell_callback_cache.generation == current_gen) {
-        return; // Cache is fresh
-    }
-
-    cell_callback_cache.has_on_cell_click = false;
-    cell_callback_cache.has_on_cell_enter = false;
-    cell_callback_cache.has_on_cell_exit = false;
-
-    // Walk the class hierarchy down to (but not including) the base Grid type.
-    // #355: sentinel is PyUIGridViewType -- mcrfpy.Grid IS UIGridView.
-    PyTypeObject* type = Py_TYPE(pyObj);
-    while (type && type != &mcrfpydef::PyUIGridViewType && type != &PyBaseObject_Type) {
-        if (type->tp_dict) {
-            if (!cell_callback_cache.has_on_cell_click) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_click");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_click = true;
-                }
-            }
-            if (!cell_callback_cache.has_on_cell_enter) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_enter");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_enter = true;
-                }
-            }
-            if (!cell_callback_cache.has_on_cell_exit) {
-                PyObject* method = PyDict_GetItemString(type->tp_dict, "on_cell_exit");
-                if (method && PyCallable_Check(method)) {
-                    cell_callback_cache.has_on_cell_exit = true;
-                }
-            }
-        }
-        type = type->tp_base;
-    }
-
-    cell_callback_cache.generation = current_gen;
-    cell_callback_cache.valid = true;
+// #730: see the declaration
+unsigned UIGridView::inputInterest() const {
+    using mcrf::InputKind; using mcrf::inputBit;
+    const unsigned methods = pythonHandlers();
+    unsigned bits = drawableInterest(methods);
+    if (on_cell_click_callable || (methods & H_ON_CELL_CLICK)) bits |= inputBit(InputKind::MouseButton);
+    if (on_cell_enter_callable || on_cell_exit_callable || (methods & (H_ON_CELL_ENTER | H_ON_CELL_EXIT)))
+        bits |= mcrf::kHoverKinds;
+    return bits;
 }
 
-// Fire cell click callback with full signature (cell_pos, button, action)
-bool UIGridView::fireCellClick(sf::Vector2i cell, const std::string& button, const std::string& action) {
-    // Try property-assigned callback first
-    if (on_cell_click_callable && !on_cell_click_callable->isNone()) {
-        PyObject* args = createCellCallbackArgs(cell, button, action);
-        if (args) {
-            PyObject* result = PyObject_CallObject(on_cell_click_callable->borrow(), args);
-            Py_DECREF(args);
-            if (!result) {
-                mcrf::print_callback_error("Cell click");
-            } else {
-                Py_DECREF(result);
-            }
-            return true;
-        }
-    }
-
-    // Try Python subclass method
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_click) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_click");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellCallbackArgs(cell, button, action);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell click method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
-    }
-    return false;
+// Fire the cell click handler: (cell_pos, button, action), property first, else the subclass
+// method. Its return value is the consume signal (#730).
+mcrf::InputResult UIGridView::fireCellClick(sf::Vector2i cell, const mcrf::InputEvent& ev) {
+    const bool method = !on_cell_click_callable && (pythonHandlers() & H_ON_CELL_CLICK);
+    if (!on_cell_click_callable && !method) return mcrf::InputResult::Pass;
+    mcrf::PyRef args{mcrf::click_args(ev, sf::Vector2f((float)cell.x, (float)cell.y))};
+    if (!args) return mcrf::InputResult::Pass;   // reported: an engine error, not the handler's
+    if (!method)
+        return mcrf::input_result(PyObject_Call(on_cell_click_callable->borrow(), args.get(), nullptr),
+                                  "Cell click");
+    return callPythonMethod("on_cell_click", args.get(), "Cell click method");
 }
 
 // #230 - Fire cell enter callback with position-only signature (cell_pos)
@@ -1844,31 +1705,11 @@ bool UIGridView::fireCellEnter(sf::Vector2i cell) {
         return true;
     }
 
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_enter) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_enter");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellHoverArgs(cell);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell enter method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
+    if (pythonHandlers() & H_ON_CELL_ENTER) {   // #730: the shared handler lookup
+        mcrf::PyRef args{createCellHoverArgs(cell)};
+        if (!args) return false;
+        callPythonMethod("on_cell_enter", args.get(), "Cell enter method");   // the return is not read
+        return true;
     }
     return false;
 }
@@ -1880,55 +1721,24 @@ bool UIGridView::fireCellExit(sf::Vector2i cell) {
         return true;
     }
 
-    if (is_python_subclass) {
-        PyObject* pyObj = mcrf::live_wrapper(this->serial_number);
-        if (pyObj) {
-            refreshCellCallbackCache(pyObj);
-            if (cell_callback_cache.has_on_cell_exit) {
-                PyObject* method = PyObject_GetAttrString(pyObj, "on_cell_exit");
-                if (method && PyCallable_Check(method)) {
-                    PyObject* args = createCellHoverArgs(cell);
-                    if (args) {
-                        PyObject* result = PyObject_CallObject(method, args);
-                        Py_DECREF(args);
-                        Py_DECREF(method);
-                        Py_DECREF(pyObj);
-                        if (!result) {
-                            mcrf::print_callback_error("Cell exit method");
-                        } else {
-                            Py_DECREF(result);
-                        }
-                        return true;
-                    }
-                }
-                Py_XDECREF(method);
-            }
-            Py_DECREF(pyObj);
-        }
+    if (pythonHandlers() & H_ON_CELL_EXIT) {   // #730: the shared handler lookup
+        mcrf::PyRef args{createCellHoverArgs(cell)};
+        if (!args) return false;
+        callPythonMethod("on_cell_exit", args.get(), "Cell exit method");   // the return is not read
+        return true;
     }
     return false;
 }
 
-// #355 - UIDrawable input virtuals
-bool UIGridView::dispatchCellClick(const std::string& button, const std::string& action)
+void UIGridView::setHoveredCell(std::optional<sf::Vector2i> cell)
 {
-    if (!last_clicked_cell.has_value()) return false;
-    sf::Vector2i cell = last_clicked_cell.value();
-    last_clicked_cell = std::nullopt;
-    return fireCellClick(cell, button, action);
-}
-
-void UIGridView::updateHover(sf::Vector2f point, bool hit_allowed)
-{
-    // point is PARENT-local (same space as click_at); the view's own box position
-    // takes it to widget-local, and cellAtLocal applies this view's camera.
-    std::optional<sf::Vector2i> new_cell = std::nullopt;
-    if (hit_allowed) new_cell = cellAtLocal(point - box.getPosition());
-    if (new_cell != hovered_cell) {
-        if (hovered_cell.has_value()) fireCellExit(hovered_cell.value());
-        if (new_cell.has_value())     fireCellEnter(new_cell.value());
-        hovered_cell = new_cell;
-    }
+    if (cell == hovered_cell) return;
+    const std::optional<sf::Vector2i> old = hovered_cell;
+    hovered_cell = cell;
+    if (old) fireCellExit(*old);
+    // An exit handler that moved the hover on (a nested event) has had its say.
+    if (McRFPy_API::exitPending() || hovered_cell != cell) return;   // #557
+    if (cell) fireCellEnter(*cell);
 }
 
 // =========================================================================
@@ -2162,7 +1972,7 @@ PyGetSetDef UIGridView::getsetters[] = {
     {"camera_rotation", (getter)UIGridView::get_float_member_gv, (setter)UIGridView::set_float_member_gv,
      MCRF_PROPERTY(camera_rotation, "Rotation of grid contents around camera center in degrees (float)."), (void*)7},
     {"on_click", (getter)UIDrawable::get_click, (setter)UIDrawable::set_click,
-     MCRF_PROPERTY(on_click, "Callable executed when object is clicked (Callable | None)."), (void*)PyObjectsEnum::UIGRIDVIEW},
+     MCRF_PROPERTY(on_click, MCRF_DOC_ON_CLICK_GRID), (void*)PyObjectsEnum::UIGRIDVIEW},
     {"z_index", (getter)UIDrawable::get_int, (setter)UIDrawable::set_int,
      MCRF_PROPERTY(z_index, "Z-order for rendering (int). Lower values are rendered first."), (void*)PyObjectsEnum::UIGRIDVIEW},
     {"name", (getter)UIDrawable::get_name, (setter)UIDrawable::set_name,
@@ -2174,13 +1984,13 @@ PyGetSetDef UIGridView::getsetters[] = {
     UIDRAWABLE_SHADER_GETSETTERS(PyObjectsEnum::UIGRIDVIEW),
     // #355 - cell input properties (moved from _GridData to the view)
     {"on_cell_enter", (getter)UIGridView::get_on_cell_enter, (setter)UIGridView::set_on_cell_enter,
-     MCRF_PROPERTY(on_cell_enter, "Callback when mouse enters a grid cell (Callable | None). Called with (cell_pos: Vector)."), NULL},
+     MCRF_PROPERTY(on_cell_enter, MCRF_DOC_ON_CELL_ENTER), NULL},
     {"on_cell_exit", (getter)UIGridView::get_on_cell_exit, (setter)UIGridView::set_on_cell_exit,
-     MCRF_PROPERTY(on_cell_exit, "Callback when mouse exits a grid cell (Callable | None). Called with (cell_pos: Vector)."), NULL},
+     MCRF_PROPERTY(on_cell_exit, MCRF_DOC_ON_CELL_EXIT), NULL},
     {"on_cell_click", (getter)UIGridView::get_on_cell_click, (setter)UIGridView::set_on_cell_click,
-     MCRF_PROPERTY(on_cell_click, "Callback when a grid cell is clicked (Callable | None). Called with (cell_pos: Vector, button: MouseButton, action: InputState)."), NULL},
+     MCRF_PROPERTY(on_cell_click, MCRF_DOC_ON_CELL_CLICK), NULL},
     {"hovered_cell", (getter)UIGridView::get_hovered_cell, NULL,
-     MCRF_PROPERTY(hovered_cell, "Currently hovered cell as (x, y) tuple, or None if not hovering (tuple | None, read-only)."), NULL},
+     MCRF_PROPERTY(hovered_cell, "The cell under the pointer as (x, y), or None (tuple | None, read-only). Kept current whether or not the view has cell handlers; None while something with a hover handler covers the grid. Current inside on_cell_enter/on_cell_exit and on_scroll."), NULL},
     // #355 - perspective moved from _GridData to the view: render() draws the FOV
     // overlay, so the view must own the state it gates on. Per-view, so two views
     // of one grid can follow different entities.

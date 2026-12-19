@@ -58,6 +58,15 @@ public:
     void text_register(PyObject*);
     void text_unregister();
 
+    // #730 (plan 5): the drawable that keyboard input goes to after scene.on_key / on_text, one
+    // per scene. A weak_ptr: no Python reference, nothing for #468. `focus_notified`: it has
+    // been given its on_focus (or is being given it), so it is owed an on_unfocus. `focus_serial`
+    // counts focus changes: a change whose callbacks a nested change overtook stops there.
+    // Changed only through PyScene::setFocus.
+    std::weak_ptr<UIDrawable> focus;
+    bool focus_notified = false;
+    uint64_t focus_serial = 0;
+
     // #118: Scene-level UIDrawable-like properties for animations/transitions
     sf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
     bool visible = true;                 // Controls rendering of scene

@@ -59,8 +59,9 @@ def on_key(key, state):
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
             term.paste(mcrfpy.clipboard.get())
-        return
+        return True
     term.key(key, state)          # everything else goes to the program
+    return True
 
 
 scene.on_key = on_key

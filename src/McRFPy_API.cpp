@@ -139,25 +139,22 @@ std::atomic<int> McRFPy_API::exit_code{0};
 // #184: Metaclass for UI types - tracks callback generation for cache invalidation
 // ============================================================================
 
-// tp_setattro for the metaclass - intercepts class attribute assignments
+// tp_setattro for the metaclass - intercepts class attribute assignments.
+// #730: assigning or deleting a handler name (UIDrawable::isHandlerName), or __bases__, on ANY
+// drawable class redoes every drawable's cached class lookup (UIDrawable::pythonHandlers), so a
+// base class gaining a handler reaches the instances of its subclasses.
 static int McRFPyMetaclass_setattro(PyObject* type, PyObject* name, PyObject* value) {
     // First, do the normal attribute set on the class
     int result = PyType_Type.tp_setattro(type, name, value);
     if (result < 0) return result;
 
-    // Check if it's a callback attribute (on_click, on_enter, on_exit, on_move)
-    const char* attr_name = PyUnicode_AsUTF8(name);
-    if (attr_name && strncmp(attr_name, "on_", 3) == 0) {
-        // Check if it's one of our callback names
-        if (strcmp(attr_name, "on_click") == 0 ||
-            strcmp(attr_name, "on_enter") == 0 ||
-            strcmp(attr_name, "on_exit") == 0 ||
-            strcmp(attr_name, "on_move") == 0) {
-            // Increment the callback generation for this class
-            UIDrawable::incrementCallbackGeneration(type);
-        }
+    const char* attr_name = PyUnicode_Check(name) ? PyUnicode_AsUTF8(name) : nullptr;
+    if (!attr_name) {
+        PyErr_Clear();
+        UIDrawable::handlerClassesChanged();   // not a plain name: assume the worst
+    } else if (UIDrawable::isHandlerName(attr_name) || std::strcmp(attr_name, "__bases__") == 0) {
+        UIDrawable::handlerClassesChanged();
     }
-
     return 0;
 }
 

@@ -22,6 +22,11 @@
 #include "PyScene.h"        // #464: PySceneObject::scene is a Scene
 #include "PyShader.h"  // #106: Shader support
 #include "PyUniformCollection.h"  // #106: Uniform collection support
+#include "PyMouseButton.h"
+#include "PyInputState.h"
+#include "InputRouter.h"
+#include "ActionCode.h"
+#include "PyKey.h"
 
 // THE one list of drawable kinds that have a Python wrapper (every UIDrawable subclass in
 // PyObjectsEnum). Every shared getter/setter resolves `self` through here (#633): never
@@ -57,7 +62,27 @@ static UIDrawable* extractDrawable(PyObject* self, PyObjectsEnum objtype) {
     return extractDrawableShared(self, objtype).get();
 }
 
-UIDrawable::UIDrawable() : position(0.0f, 0.0f) { click_callable = NULL;  }
+UIDrawable::UIDrawable() : position(0.0f, 0.0f) {}
+
+// #730: deep copy, as UIDrawable's copy semantics always were for its callables.
+UIDrawable::InputHooks::InputHooks(const InputHooks& other)
+{
+    if (other.click) click = std::make_unique<PyClickCallable>(*other.click);
+    if (other.enter) enter = std::make_unique<PyHoverCallable>(*other.enter);
+    if (other.exit) exit = std::make_unique<PyHoverCallable>(*other.exit);
+    if (other.move) move = std::make_unique<PyHoverCallable>(*other.move);
+    if (other.scroll) scroll = std::make_unique<PyCallable>(*other.scroll);
+    if (other.key) key = std::make_unique<PyCallable>(*other.key);
+    if (other.text) text = std::make_unique<PyCallable>(*other.text);
+    if (other.focus) focus = std::make_unique<PyCallable>(*other.focus);
+    if (other.unfocus) unfocus = std::make_unique<PyCallable>(*other.unfocus);
+}
+
+UIDrawable::InputHooks& UIDrawable::hooks()
+{
+    if (!input_hooks) input_hooks = std::make_unique<InputHooks>();
+    return *input_hooks;
+}
 
 UIDrawable::UIDrawable(const UIDrawable& other)
     : z_index(other.z_index),
@@ -74,21 +99,8 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       use_render_texture(other.use_render_texture),
       render_dirty(true)  // Force redraw after copy
 {
-    // Deep copy click_callable if it exists
-    if (other.click_callable) {
-        click_callable = std::make_unique<PyClickCallable>(*other.click_callable);
-    }
-    // #140, #230 - Deep copy enter/exit callables (now PyHoverCallable)
-    if (other.on_enter_callable) {
-        on_enter_callable = std::make_unique<PyHoverCallable>(*other.on_enter_callable);
-    }
-    if (other.on_exit_callable) {
-        on_exit_callable = std::make_unique<PyHoverCallable>(*other.on_exit_callable);
-    }
-    // #141, #230 - Deep copy move callable (now PyHoverCallable)
-    if (other.on_move_callable) {
-        on_move_callable = std::make_unique<PyHoverCallable>(*other.on_move_callable);
-    }
+    // Deep copy the input callables (#730: one block)
+    if (other.input_hooks) input_hooks = std::make_unique<InputHooks>(*other.input_hooks);
 
     // Deep copy render texture if needed
     if (other.use_render_texture) {
@@ -112,28 +124,11 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         use_render_texture = other.use_render_texture;
         render_dirty = true;  // Force redraw after copy
 
-        // Deep copy click_callable
-        if (other.click_callable) {
-            click_callable = std::make_unique<PyClickCallable>(*other.click_callable);
+        // Deep copy the input callables (#730: one block)
+        if (other.input_hooks) {
+            input_hooks = std::make_unique<InputHooks>(*other.input_hooks);
         } else {
-            click_callable.reset();
-        }
-        // #140, #230 - Deep copy enter/exit callables (now PyHoverCallable)
-        if (other.on_enter_callable) {
-            on_enter_callable = std::make_unique<PyHoverCallable>(*other.on_enter_callable);
-        } else {
-            on_enter_callable.reset();
-        }
-        if (other.on_exit_callable) {
-            on_exit_callable = std::make_unique<PyHoverCallable>(*other.on_exit_callable);
-        } else {
-            on_exit_callable.reset();
-        }
-        // #141, #230 - Deep copy move callable (now PyHoverCallable)
-        if (other.on_move_callable) {
-            on_move_callable = std::make_unique<PyHoverCallable>(*other.on_move_callable);
-        } else {
-            on_move_callable.reset();
+            input_hooks.reset();
         }
 
         // Deep copy render texture if needed
@@ -159,10 +154,7 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       opacity(other.opacity),
       hovered(other.hovered),
       serial_number(other.serial_number),
-      click_callable(std::move(other.click_callable)),
-      on_enter_callable(std::move(other.on_enter_callable)),  // #140
-      on_exit_callable(std::move(other.on_exit_callable)),    // #140
-      on_move_callable(std::move(other.on_move_callable)),    // #141
+      input_hooks(std::move(other.input_hooks)),  // #730
       render_texture(std::move(other.render_texture)),
       render_sprite(std::move(other.render_sprite)),
       use_render_texture(other.use_render_texture),
@@ -196,10 +188,7 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
         render_dirty = other.render_dirty;
 
         // Move unique_ptr members
-        click_callable = std::move(other.click_callable);
-        on_enter_callable = std::move(other.on_enter_callable);  // #140
-        on_exit_callable = std::move(other.on_exit_callable);    // #140
-        on_move_callable = std::move(other.on_move_callable);    // #141
+        input_hooks = std::move(other.input_hooks);  // #730
         render_texture = std::move(other.render_texture);
         render_sprite = std::move(other.render_sprite);
 
@@ -217,7 +206,7 @@ UIDrawable::~UIDrawable() {
 
 void UIDrawable::click_unregister()
 {
-    click_callable.reset();
+    if (input_hooks) input_hooks->click.reset();
 }
 
 void UIDrawable::render()
@@ -232,7 +221,7 @@ PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->click_callable) ptr = d->click_callable->borrow();
+        if (auto* c = d->clickCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -258,39 +247,59 @@ int UIDrawable::set_click(PyObject* self, PyObject* value, void* closure) {
 
 void UIDrawable::click_register(PyObject* callable)
 {
-    click_callable = std::make_unique<PyClickCallable>(callable);
+    hooks().click = std::make_unique<PyClickCallable>(callable);
 }
 
 // #140, #230 - Mouse enter/exit callback registration (now PyHoverCallable)
 void UIDrawable::on_enter_register(PyObject* callable)
 {
-    on_enter_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().enter = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_enter_unregister()
 {
-    on_enter_callable.reset();
+    if (input_hooks) input_hooks->enter.reset();
 }
 
 void UIDrawable::on_exit_register(PyObject* callable)
 {
-    on_exit_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().exit = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_exit_unregister()
 {
-    on_exit_callable.reset();
+    if (input_hooks) input_hooks->exit.reset();
 }
 
 // #141, #230 - Mouse move callback registration (now PyHoverCallable)
 void UIDrawable::on_move_register(PyObject* callable)
 {
-    on_move_callable = std::make_unique<PyHoverCallable>(callable);
+    hooks().move = std::make_unique<PyHoverCallable>(callable);
 }
 
 void UIDrawable::on_move_unregister()
 {
-    on_move_callable.reset();
+    if (input_hooks) input_hooks->move.reset();
+}
+
+// #730 - the wheel's callback
+void UIDrawable::on_scroll_register(PyObject* callable)
+{
+    hooks().scroll = std::make_unique<PyCallable>(callable);
+}
+
+void UIDrawable::on_scroll_unregister()
+{
+    if (input_hooks) input_hooks->scroll.reset();
+}
+
+void UIDrawable::focus_hooks_unregister()
+{
+    if (!input_hooks) return;
+    input_hooks->key.reset();
+    input_hooks->text.reset();
+    input_hooks->focus.reset();
+    input_hooks->unfocus.reset();
 }
 
 PyObject* UIDrawable::get_int(PyObject* self, void* closure) {
@@ -502,8 +511,8 @@ bool UIDrawable::setProperty(const std::string& name, float value) {
         if (name == "y") { assignPosition({position.x, value}); return true; }
     }
     if (shared & SHARED_SIZE) {
-        if (name == "w") { assignSize({value, get_bounds().height}); return true; }
-        if (name == "h") { assignSize({get_bounds().width, value}); return true; }
+        if (name == "w") { assignSize({value, layoutBounds().height}); return true; }
+        if (name == "h") { assignSize({layoutBounds().width, value}); return true; }
     }
     if ((shared & SHARED_ROTATION) && name == "rotation") { assignRotation(value); return true; }
     if ((shared & SHARED_OPACITY) && name == "opacity") { assignOpacity(value); return true; }
@@ -530,8 +539,8 @@ bool UIDrawable::getProperty(const std::string& name, float& value) const {
         if (name == "y") { value = position.y; return true; }
     }
     if (shared & SHARED_SIZE) {
-        if (name == "w") { value = get_bounds().width; return true; }
-        if (name == "h") { value = get_bounds().height; return true; }
+        if (name == "w") { value = layoutBounds().width; return true; }
+        if (name == "h") { value = layoutBounds().height; return true; }
     }
     if ((shared & SHARED_ROTATION) && name == "rotation") { value = rotation; return true; }
     if ((shared & SHARED_OPACITY) && name == "opacity") { value = opacity; return true; }
@@ -547,7 +556,7 @@ bool UIDrawable::getProperty(const std::string& name, sf::Vector2f& value) const
     const unsigned shared = sharedProperties();
     if ((shared & SHARED_POSITION) && name == "pos") { value = position; return true; }
     if ((shared & SHARED_SIZE) && name == "size") {
-        auto b = get_bounds();
+        auto b = layoutBounds();
         value = {b.width, b.height};
         return true;
     }
@@ -576,9 +585,9 @@ PyObject* UIDrawable::get_float_member(PyObject* self, void* closure) {
         case 1: // y
             return PyFloat_FromDouble(drawable->position.y);
         case 2: // w (width) - delegate to get_bounds
-            return PyFloat_FromDouble(drawable->get_bounds().width);
+            return PyFloat_FromDouble(drawable->layoutBounds().width);
         case 3: // h (height) - delegate to get_bounds
-            return PyFloat_FromDouble(drawable->get_bounds().height);
+            return PyFloat_FromDouble(drawable->layoutBounds().height);
         default:
             PyErr_SetString(PyExc_AttributeError, "Invalid float member");
             return NULL;
@@ -597,7 +606,7 @@ int UIDrawable::set_float_member(PyObject* self, PyObject* value, void* closure)
     
     // #426: the same setters the animation system uses
     const sf::Vector2f p = drawable->position;
-    const sf::FloatRect b = drawable->get_bounds();
+    const sf::FloatRect b = drawable->layoutBounds();
     switch (member) {
         case 0: drawable->assignPosition({val, p.y}); break;        // x
         case 1: drawable->assignPosition({p.x, val}); break;        // y
@@ -639,7 +648,7 @@ PyObject* UIDrawable::get_size_vec(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
-    auto b = drawable->get_bounds();
+    auto b = drawable->layoutBounds();
     return PyVector(sf::Vector2f(b.width, b.height)).pyObject();
 }
 
@@ -813,7 +822,7 @@ PyObject* UIDrawable::get_grid_size(PyObject* self, void* closure) {
     }
 
     // Calculate grid size from pixel size
-    sf::FloatRect bounds = drawable->get_bounds();
+    sf::FloatRect bounds = drawable->layoutBounds();
     sf::Vector2f cell_size = grid->getEffectiveCellSize();
     float grid_w = bounds.width / cell_size.x;
     float grid_h = bounds.height / cell_size.y;
@@ -922,18 +931,22 @@ void UIDrawable::releasePyIdentity() {
 
 // #441: see mcrf::owns_exclusively in PyWrap.h for when these may run.
 int UIDrawable::traverseOwned(visitproc visit, void* arg) {
-    MCRF_VISIT(mcrf::visit_callable(click_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_enter_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_exit_callable, visit, arg));
-    MCRF_VISIT(mcrf::visit_callable(on_move_callable, visit, arg));
+    if (input_hooks) {   // #730
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->click, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->enter, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->exit, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->move, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->scroll, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->key, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->text, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->focus, visit, arg));
+        MCRF_VISIT(mcrf::visit_callable(input_hooks->unfocus, visit, arg));
+    }
     return 0;
 }
 
 void UIDrawable::clearOwned() {
-    click_unregister();
-    on_enter_unregister();
-    on_exit_unregister();
-    on_move_unregister();
+    input_hooks.reset();   // #730: every input callable
 }
 
 // A child's pin belongs to the collection named by its parent link; a stale or foreign
@@ -1047,6 +1060,68 @@ void UIDrawable::removeFromParent() {
     updatePyIdentityPin();
 }
 
+// #692: the one origin convention (UIDrawable.h). origin is only the pivot, so an
+// unrotated drawable is a plain translation whatever its origin.
+sf::Transform UIDrawable::localToParent() const {
+    sf::Transform t;
+    t.translate(position);
+    if (rotation != 0.0f) {
+        t.translate(origin);
+        t.rotate(rotation);
+        t.translate(-origin);
+    }
+    return t;
+}
+
+// The point versions do their own arithmetic rather than go through sf::Transform: the
+// MCRF_HEADLESS build's Transform is a no-op, and hit-testing and bounds must work there.
+sf::Vector2f UIDrawable::localToParentPoint(sf::Vector2f l) const {
+    if (rotation == 0.0f) return position + l;
+    const double rad = rotation * 3.14159265358979323846 / 180.0;
+    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
+    const sf::Vector2f d = l - origin;
+    return position + origin + sf::Vector2f(c * d.x - s * d.y, s * d.x + c * d.y);
+}
+
+sf::Vector2f UIDrawable::parentToLocal(sf::Vector2f p) const {
+    if (rotation == 0.0f) return p - position;
+    const double rad = rotation * 3.14159265358979323846 / 180.0;
+    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
+    const sf::Vector2f d = p - position - origin;   // R^-1 = R(-rotation)
+    return origin + sf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
+}
+
+sf::FloatRect UIDrawable::boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const {
+    if (n == 0) return sf::FloatRect(position.x, position.y, 0.f, 0.f);
+    sf::Vector2f lo = localToParentPoint(pts[0]), hi = lo;
+    for (size_t i = 1; i < n; ++i) {
+        const sf::Vector2f p = localToParentPoint(pts[i]);
+        lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
+    }
+    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
+
+sf::FloatRect UIDrawable::drawnBounds() const {
+    const sf::FloatRect b = localBounds();
+    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    return boundsOfLocalPoints(corners, 4);
+}
+
+sf::Transform UIDrawable::drawTransform(sf::Vector2f offset) const {
+    sf::Transform t;
+    t.translate(offset);
+    if (rotation != 0.0f) {
+        // translate(position) * pivot * translate(-position) = rotation about position + origin
+        const sf::Vector2f pivot = position + origin;
+        t.translate(pivot);
+        t.rotate(rotation);
+        t.translate(-pivot);
+    }
+    return t;
+}
+
 // #102 - Global position calculation
 sf::Vector2f UIDrawable::get_global_position() const {
     sf::Vector2f global_pos = position;
@@ -1061,12 +1136,12 @@ sf::Vector2f UIDrawable::get_global_position() const {
 }
 
 // #138 - Global bounds (bounds in screen coordinates)
-// #668: get_bounds() is in the PARENT's coordinates, and its origin is not always `position`
+// #668: drawnBounds() is in the PARENT's coordinates, and its origin is not always `position`
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
 // So global bounds are bounds translated by the parent chain's offset, never re-anchored at
 // global_position: unparented, global_bounds == bounds for every type.
 sf::FloatRect UIDrawable::get_global_bounds() const {
-    sf::FloatRect bounds = get_bounds();
+    sf::FloatRect bounds = drawnBounds();
     for (auto p = parent.lock(); p; p = p->parent.lock()) {  // the walk get_global_position does
         bounds.left += p->position.x;
         bounds.top += p->position.y;
@@ -1279,7 +1354,7 @@ int UIDrawable::set_shader(PyObject* self, PyObject* value, void* closure) {
     }
 
     // Enable RenderTexture for shader rendering (if not already enabled)
-    auto bounds = drawable->get_bounds();
+    auto bounds = drawable->layoutBounds();
     if (bounds.width > 0 && bounds.height > 0) {
         drawable->enableRenderTexture(
             static_cast<unsigned int>(bounds.width),
@@ -1475,7 +1550,7 @@ PyObject* UIDrawable::get_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->get_bounds();
+    sf::FloatRect bounds = drawable->drawnBounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -1541,7 +1616,7 @@ PyObject* UIDrawable::get_on_enter(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_enter_callable) ptr = d->on_enter_callable->borrow();
+        if (auto* c = d->enterCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1573,7 +1648,7 @@ PyObject* UIDrawable::get_on_exit(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_exit_callable) ptr = d->on_exit_callable->borrow();
+        if (auto* c = d->exitCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1614,7 +1689,7 @@ PyObject* UIDrawable::get_on_move(PyObject* self, void* closure) {
     {
         UIDrawable* d = extractDrawable(self, objtype);
         if (!d) return NULL;
-        if (d->on_move_callable) ptr = d->on_move_callable->borrow();
+        if (auto* c = d->moveCallable()) ptr = c->borrow();
     }
     if (ptr && ptr != Py_None) {
         Py_INCREF(ptr);  // Return new reference, not borrowed
@@ -1638,6 +1713,146 @@ int UIDrawable::set_on_move(PyObject* self, PyObject* value, void* closure) {
     return 0;
 }
 
+// #730 - Python API for on_scroll property
+PyObject* UIDrawable::get_on_scroll(PyObject* self, void* closure) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* d = extractDrawable(self, objtype);
+    if (!d) return NULL;
+    PyObject* ptr = d->scrollCallable() ? d->scrollCallable()->borrow() : nullptr;
+    if (ptr && ptr != Py_None) return Py_NewRef(ptr);
+    Py_RETURN_NONE;
+}
+
+int UIDrawable::set_on_scroll(PyObject* self, PyObject* value, void* closure) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* target = extractDrawable(self, objtype);
+    if (!target) return -1;
+    if (!value || value == Py_None) {
+        target->on_scroll_unregister();
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "on_scroll must be callable or None");
+        return -1;
+    }
+    target->on_scroll_register(value);
+    return 0;
+}
+
+// #730 - keyboard focus handlers: on_key, on_text, on_focus, on_unfocus. One getter and one
+// setter shape for the four slots of InputHooks.
+namespace {
+using HookSlot = std::unique_ptr<PyCallable> UIDrawable::InputHooks::*;
+
+PyObject* get_hook(PyObject* self, void* closure, HookSlot slot) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* d = extractDrawable(self, objtype);
+    if (!d) return NULL;
+    PyCallable* c = d->input_hooks ? (d->input_hooks.get()->*slot).get() : nullptr;
+    PyObject* ptr = c ? c->borrow() : nullptr;
+    if (ptr && ptr != Py_None) return Py_NewRef(ptr);
+    Py_RETURN_NONE;
+}
+
+int set_hook(PyObject* self, PyObject* value, void* closure, HookSlot slot, const char* name) {
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    UIDrawable* d = extractDrawable(self, objtype);
+    if (!d) return -1;
+    if (!value || value == Py_None) {
+        if (d->input_hooks) (d->input_hooks.get()->*slot).reset();
+        return 0;
+    }
+    if (!PyCallable_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be callable or None", name);
+        return -1;
+    }
+    d->hooks().*slot = std::make_unique<PyCallable>(value);
+    return 0;
+}
+
+// The PyScene a drawable is in, or null.
+PyScene* sceneOf(const UIDrawable& d, std::shared_ptr<Scene>& keep) {
+    keep = d.owningScene();
+    return keep ? dynamic_cast<PyScene*>(keep.get()) : nullptr;
+}
+}  // namespace
+
+PyObject* UIDrawable::get_on_key(PyObject* self, void* closure) {
+    return get_hook(self, closure, &InputHooks::key);
+}
+int UIDrawable::set_on_key(PyObject* self, PyObject* value, void* closure) {
+    return set_hook(self, value, closure, &InputHooks::key, "on_key");
+}
+PyObject* UIDrawable::get_on_text(PyObject* self, void* closure) {
+    return get_hook(self, closure, &InputHooks::text);
+}
+int UIDrawable::set_on_text(PyObject* self, PyObject* value, void* closure) {
+    return set_hook(self, value, closure, &InputHooks::text, "on_text");
+}
+PyObject* UIDrawable::get_on_focus(PyObject* self, void* closure) {
+    return get_hook(self, closure, &InputHooks::focus);
+}
+int UIDrawable::set_on_focus(PyObject* self, PyObject* value, void* closure) {
+    return set_hook(self, value, closure, &InputHooks::focus, "on_focus");
+}
+PyObject* UIDrawable::get_on_unfocus(PyObject* self, void* closure) {
+    return get_hook(self, closure, &InputHooks::unfocus);
+}
+int UIDrawable::set_on_unfocus(PyObject* self, PyObject* value, void* closure) {
+    return set_hook(self, value, closure, &InputHooks::unfocus, "on_unfocus");
+}
+
+std::shared_ptr<Scene> UIDrawable::owningScene() const {
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = getParent(); p; p = p->getParent()) top = p;
+    return (top ? top.get() : this)->parent_scene.lock();
+}
+
+// #730 (plan 5, S6): `focused` checks the focus first (a removed or hidden focus ends there,
+// with its on_unfocus), so it never reports a drawable that is no longer focusable.
+PyObject* UIDrawable::get_focused(PyObject* self, void* closure) {
+    if (McRFPy_API::propagatePendingExit()) return NULL;   // #557
+    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
+    std::shared_ptr<UIDrawable> d = extractDrawableShared(self, objtype);
+    if (!d) return NULL;
+    std::shared_ptr<Scene> keep;
+    PyScene* scene = sceneOf(*d, keep);
+    const bool focused = scene && scene->validFocus() == d;
+    if (McRFPy_API::propagatePendingExit()) return NULL;
+    return PyBool_FromLong(focused);
+}
+
+PyObject* UIDrawable::py_focus(const std::shared_ptr<UIDrawable>& self) {
+    if (McRFPy_API::propagatePendingExit()) return NULL;   // #557
+    std::shared_ptr<Scene> keep;
+    PyScene* scene = sceneOf(*self, keep);
+    if (!scene || !scene->inScene(*self)) {
+        PyErr_SetString(PyExc_RuntimeError, "focus(): the drawable is not in a scene");
+        return NULL;
+    }
+    if (!scene->focusable(*self)) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "focus(): the drawable is hidden (it or an ancestor has visible=False)");
+        return NULL;
+    }
+    scene->setFocus(self);
+    if (McRFPy_API::propagatePendingExit()) return NULL;
+    Py_RETURN_NONE;
+}
+
+PyObject* UIDrawable_focus_impl(const std::shared_ptr<UIDrawable>& target, bool focus) {
+    return focus ? UIDrawable::py_focus(target) : UIDrawable::py_unfocus(target);
+}
+
+PyObject* UIDrawable::py_unfocus(const std::shared_ptr<UIDrawable>& self) {
+    if (McRFPy_API::propagatePendingExit()) return NULL;   // #557
+    std::shared_ptr<Scene> keep;
+    PyScene* scene = sceneOf(*self, keep);
+    if (scene && scene->focus.lock() == self) scene->setFocus(nullptr);
+    if (McRFPy_API::propagatePendingExit()) return NULL;
+    Py_RETURN_NONE;
+}
+
 // Animation shorthand helper - creates and starts an animation on a UIDrawable
 // This is a free function (not a member) to avoid incomplete type issues in UIBase.h template
 PyObject* UIDrawable_animate_impl(std::shared_ptr<UIDrawable> self, const char* type_name,
@@ -1647,79 +1862,255 @@ PyObject* UIDrawable_animate_impl(std::shared_ptr<UIDrawable> self, const char* 
 }
 
 // ============================================================================
-// Callback Cache Support (#184) - Python subclass method resolution
+// #730: input interest and the Python side of input delivery
 // ============================================================================
 
-// Key for storing callback generation on Python type objects
-static const char* CALLBACK_GEN_ATTR = "_mcrf_callback_gen";
+static const char* const kHandlerNames[UIDrawable::kHandlerCount] = {
+    "on_click", "on_enter", "on_exit", "on_move", "on_cell_click", "on_cell_enter", "on_cell_exit",
+    "on_scroll", "on_key", "on_text", "on_focus", "on_unfocus",
+};
 
-uint32_t UIDrawable::getCallbackGeneration(PyObject* type) {
-    if (!type) return 0;
+const char* UIDrawable::handlerName(int i) { return kHandlerNames[i]; }
 
-    PyObject* gen = PyObject_GetAttrString(type, CALLBACK_GEN_ATTR);
-    if (gen) {
-        uint32_t result = static_cast<uint32_t>(PyLong_AsUnsignedLong(gen));
-        Py_DECREF(gen);
-        return result;
+bool UIDrawable::isHandlerName(const char* name) {
+    if (!name) return false;
+    for (const char* h : kHandlerNames)
+        if (std::strcmp(name, h) == 0) return true;
+    return false;
+}
+
+unsigned UIDrawable::pythonHandlers() const {
+    if (!is_python_subclass) return 0;
+    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
+    if (!obj) return 0;
+    PyTypeObject* type = Py_TYPE(obj.get());
+
+    // The type's version tag changes whenever it or any of its bases is modified (CPython's
+    // PyType_Modified), which also covers a plain mixin class; 0 when none can be assigned, and
+    // then nothing is cached. The epoch (metaclass hook) is the engine's own signal.
+    const unsigned tag = PyUnstable_Type_AssignVersionTag(type) ? type->tp_version_tag : 0;
+    if (handler_cache.type != type || handler_cache.epoch != handler_epoch ||
+        tag == 0 || handler_cache.tag != tag) {
+        // Where attribute lookup would find each name: the first class in the MRO that has
+        // it. Only a Python class there gives a method; reaching an engine type first means
+        // its property (a data descriptor) is what `obj.on_click` is.
+        unsigned methods = 0, shadowable = 0;
+        PyObject* mro = type->tp_mro;
+        const Py_ssize_t n = mro ? PyTuple_GET_SIZE(mro) : 0;
+        for (int i = 0; i < kHandlerCount; ++i) {
+            for (Py_ssize_t k = 0; k < n; ++k) {
+                PyTypeObject* t = (PyTypeObject*)PyTuple_GET_ITEM(mro, k);
+                mcrf::PyRef dict{PyType_GetDict(t)};
+                if (!dict) { PyErr_Clear(); continue; }
+                PyObject* value = nullptr;
+                const int found = PyDict_GetItemStringRef(dict.get(), kHandlerNames[i], &value);
+                if (found < 0) { PyErr_Clear(); continue; }
+                if (found == 0) continue;
+                if (t->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+                    if (value != Py_None && (PyCallable_Check(value) || Py_TYPE(value)->tp_descr_get))
+                        methods |= 1u << i;
+                    if (!Py_TYPE(value)->tp_descr_set) shadowable |= 1u << i;
+                }
+                Py_DECREF(value);
+                break;
+            }
+        }
+        handler_cache = HandlerCache{type, handler_epoch, tag, methods, shadowable};
     }
 
-    // No generation set yet - initialize to 0
-    PyErr_Clear();
-    return 0;
-}
-
-void UIDrawable::incrementCallbackGeneration(PyObject* type) {
-    if (!type) return;
-
-    uint32_t current = getCallbackGeneration(type);
-    PyObject* new_gen = PyLong_FromUnsignedLong(current + 1);
-    if (new_gen) {
-        PyObject_SetAttrString(type, CALLBACK_GEN_ATTR, new_gen);
-        Py_DECREF(new_gen);
+    unsigned bits = handler_cache.methods;
+    if (handler_cache.shadowable) {
+        // `obj.on_click = f` over a class that defines on_click lands in the instance __dict__
+        // and wins (#730 row 25). Read it every time: no Python runs, and nothing can go stale.
+        mcrf::PyRef dict{PyObject_GenericGetDict(obj.get(), nullptr)};
+        if (!dict) {
+            PyErr_Clear();   // a type with no instance __dict__ (__slots__)
+        } else {
+            for (int i = 0; i < kHandlerCount; ++i) {
+                if (!(handler_cache.shadowable & (1u << i))) continue;
+                PyObject* value = nullptr;
+                const int found = PyDict_GetItemStringRef(dict.get(), kHandlerNames[i], &value);
+                if (found < 0) { PyErr_Clear(); continue; }
+                if (found == 0) continue;
+                if (value != Py_None && PyCallable_Check(value)) bits |= 1u << i;
+                else bits &= ~(1u << i);
+                Py_DECREF(value);
+            }
+        }
     }
-    PyErr_Clear();  // Clear any errors from SetAttr
+    return bits;
 }
 
-bool UIDrawable::isCallbackCacheValid(PyObject* type) const {
-    if (!callback_cache.valid) return false;
-    return callback_cache.generation == getCallbackGeneration(type);
+unsigned UIDrawable::drawableInterest(unsigned methods) const {
+    using mcrf::InputKind; using mcrf::inputBit;
+    unsigned bits = 0;
+    if (clickCallable() || (methods & H_ON_CLICK)) bits |= inputBit(InputKind::MouseButton);
+    if (enterCallable() || (methods & H_ON_ENTER)) bits |= inputBit(InputKind::MouseEnter);
+    if (exitCallable() || (methods & H_ON_EXIT)) bits |= inputBit(InputKind::MouseExit);
+    if (moveCallable() || (methods & H_ON_MOVE)) bits |= inputBit(InputKind::MouseMove);
+    if (scrollCallable() || (methods & H_ON_SCROLL)) bits |= inputBit(InputKind::Scroll);
+    if (keyCallable() || (methods & H_ON_KEY)) bits |= inputBit(InputKind::Key);
+    if (textCallable() || (methods & H_ON_TEXT)) bits |= inputBit(InputKind::Text);
+    if (focusCallable() || (methods & H_ON_FOCUS)) bits |= inputBit(InputKind::FocusIn);
+    if (unfocusCallable() || (methods & H_ON_UNFOCUS)) bits |= inputBit(InputKind::FocusOut);
+    return bits;
 }
 
-void UIDrawable::refreshCallbackCache(PyObject* pyObj) {
-    if (!pyObj) return;
+unsigned UIDrawable::inputInterest() const {
+    return drawableInterest(pythonHandlers());
+}
 
-    PyObject* type = (PyObject*)Py_TYPE(pyObj);
+// #730: the one return rule. `result` is a handler's return value (a new reference, or null
+// when it raised). Truthy consumes; None, False and every other falsy value pass. A handler
+// that raised, or whose result's truth value raised, is reported and fails the event.
+mcrf::InputResult mcrf::input_result(PyObject* result, const char* what) {
+    if (!result) {
+        if (what) mcrf::print_callback_error(what);
+        else mcrf::print_callback_exception();
+        return InputResult::Failed;
+    }
+    const int truth = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    if (truth < 0) {
+        if (what) mcrf::print_callback_error(what);
+        else mcrf::print_callback_exception();
+        return InputResult::Failed;
+    }
+    return truth ? InputResult::Consumed : InputResult::Pass;
+}
 
-    // Update generation
-    callback_cache.generation = getCallbackGeneration(type);
-    callback_cache.valid = true;
+mcrf::InputResult UIDrawable::callPythonMethod(const char* name, PyObject* args, const char* what) {
+    mcrf::PyRef obj{mcrf::live_wrapper(serial_number)};
+    if (!obj) return mcrf::InputResult::Pass;
+    mcrf::PyRef method{PyObject_GetAttrString(obj.get(), name)};
+    if (!method || method.get() == Py_None || !PyCallable_Check(method.get())) {
+        PyErr_Clear();
+        return mcrf::InputResult::Pass;
+    }
+    return mcrf::input_result(PyObject_Call(method.get(), args, nullptr), what);
+}
 
-    // Check for each callback method
-    // We check the object (not just the class) to handle instance attributes too
+mcrf::InputResult UIDrawable::onInput(const mcrf::InputEvent& ev) {
+    return pythonInput(ev);
+}
 
-    // on_click
-    PyObject* attr = PyObject_GetAttrString(pyObj, "on_click");
-    callback_cache.has_on_click = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
+void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort) {
+    if (!need_sort) return;
+    std::stable_sort(kids.begin(), kids.end(),
+        [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
+            return a->z_index < b->z_index;
+        });
+    need_sort = false;
+}
 
-    // on_enter
-    attr = PyObject_GetAttrString(pyObj, "on_enter");
-    callback_cache.has_on_enter = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
+// (pos: Vector, button: MouseButton, action: InputState) for a button event,
+// at the event's game position. New reference, or null with the error printed (an engine-side
+// failure: user code cannot cause it).
+PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
+    mcrf::PyRef vec{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", pos.x, pos.y)};
+    mcrf::PyRef button{vec ? PyMouseButton::member_for(ev) : nullptr};
+    mcrf::PyRef state{button ? PyInputState::get_enum_member(
+        ev.state == KeyState::Released ? 1 : 0) : nullptr};
+    PyObject* args = state ? PyTuple_Pack(3, vec.get(), button.get(), state.get()) : nullptr;
+    if (!args) PyErr_Print();
+    return args;
+}
 
-    // on_exit
-    attr = PyObject_GetAttrString(pyObj, "on_exit");
-    callback_cache.has_on_exit = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
+// (key: Key, action: InputState) for a key event. The Key member is the one scene.on_key has
+// always received: the event's code through its legacy name (a code without one is
+// Key.UNKNOWN). New reference, or null with the error printed (engine-side, like click_args).
+PyObject* mcrf::key_args(const mcrf::InputEvent& ev) {
+    const sf::Keyboard::Key code = PyKey::from_legacy_string(ActionCode::key_str(ev.key).c_str());
+    mcrf::PyRef key{PyKey::get_enum_member(static_cast<int>(code))};
+    const int state = ev.state == KeyState::Released ? 1 : ev.state == KeyState::Repeated ? 2 : 0;
+    mcrf::PyRef action{key ? PyInputState::get_enum_member(state) : nullptr};
+    PyObject* args = action ? PyTuple_Pack(2, key.get(), action.get()) : nullptr;
+    if (!args) PyErr_Print();
+    return args;
+}
 
-    // on_move
-    attr = PyObject_GetAttrString(pyObj, "on_move");
-    callback_cache.has_on_move = (attr && PyCallable_Check(attr) && attr != Py_None);
-    Py_XDECREF(attr);
-    PyErr_Clear();
+// (text: str) for a text event: the one code point it carries (GameEngine::dispatchText has
+// filtered it to a printable Unicode scalar). New reference, or null with the error printed.
+PyObject* mcrf::text_args(const mcrf::InputEvent& ev) {
+    mcrf::PyRef text{PyUnicode_FromOrdinal(static_cast<int>(ev.codepoint))};
+    PyObject* args = text ? PyTuple_Pack(1, text.get()) : nullptr;
+    if (!args) PyErr_Print();
+    return args;
+}
+
+mcrf::InputResult UIDrawable::pythonInput(const mcrf::InputEvent& ev) {
+    using mcrf::InputKind; using mcrf::InputResult;
+    switch (ev.kind) {
+        case InputKind::Scroll: {
+            // #730: on_scroll(pos: Vector, delta: Vector), delta in notches (+y up, +x right)
+            PyCallable* c = scrollCallable();
+            if (!c && !(pythonHandlers() & H_ON_SCROLL)) return InputResult::Pass;
+            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                  ev.pos.x, ev.pos.y)};
+            mcrf::PyRef delta{pos ? PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                          ev.scroll.x, ev.scroll.y) : nullptr};
+            mcrf::PyRef args{delta ? PyTuple_Pack(2, pos.get(), delta.get()) : nullptr};
+            if (!args) { PyErr_Print(); return InputResult::Pass; }   // building the arguments: engine error
+            if (c) return mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), "Scroll");
+            return callPythonMethod("on_scroll", args.get(), "Scroll method");
+        }
+        case InputKind::MouseButton: {
+            PyClickCallable* c = clickCallable();
+            if (!c && !(pythonHandlers() & H_ON_CLICK)) return InputResult::Pass;
+            mcrf::PyRef args{mcrf::click_args(ev, ev.pos)};
+            if (!args) return InputResult::Pass;   // reported: an engine error, not the handler's
+            if (c) return mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), "Click");
+            return callPythonMethod("on_click", args.get());
+        }
+        case InputKind::MouseEnter:
+        case InputKind::MouseExit:
+        case InputKind::MouseMove: {
+            // Not consumable: the return value is not read (#730 3.2).
+            const bool enter = ev.kind == InputKind::MouseEnter, exit = ev.kind == InputKind::MouseExit;
+            PyHoverCallable* c = enter ? enterCallable() : exit ? exitCallable() : moveCallable();
+            if (c) {
+                c->call(ev.pos);
+                return InputResult::Pass;
+            }
+            const Handler h = enter ? H_ON_ENTER : exit ? H_ON_EXIT : H_ON_MOVE;
+            if (!(pythonHandlers() & h)) return InputResult::Pass;
+            // #230: hover callbacks take only (pos)
+            mcrf::PyRef pos{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff",
+                                                  ev.pos.x, ev.pos.y)};
+            if (!pos) { PyErr_Print(); return InputResult::Pass; }   // building the argument: engine error
+            mcrf::PyRef args{PyTuple_Pack(1, pos.get())};
+            if (!args) { PyErr_Print(); return InputResult::Pass; }
+            callPythonMethod(enter ? "on_enter" : exit ? "on_exit" : "on_move", args.get());
+            return InputResult::Pass;
+        }
+        case InputKind::Key:
+        case InputKind::Text: {
+            // #730 (plan 5): the focus chain. on_key(key, action) / on_text(text); truthy consumes.
+            const bool key = ev.kind == InputKind::Key;
+            PyCallable* c = key ? keyCallable() : textCallable();
+            if (!c && !(pythonHandlers() & (key ? H_ON_KEY : H_ON_TEXT))) return InputResult::Pass;
+            mcrf::PyRef args{key ? mcrf::key_args(ev) : mcrf::text_args(ev)};
+            if (!args) return InputResult::Pass;   // reported: an engine error, not the handler's
+            const char* what = key ? "Key" : "Text";
+            if (c) return mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), what);
+            return callPythonMethod(key ? "on_key" : "on_text", args.get(), what);
+        }
+        case InputKind::FocusIn:
+        case InputKind::FocusOut: {
+            // #730: on_focus() / on_unfocus(). Not consumable: the return value is not read, but
+            // a raise is reported (and, inside a frame, ends it: #557/#569).
+            const bool in = ev.kind == InputKind::FocusIn;
+            PyCallable* c = in ? focusCallable() : unfocusCallable();
+            if (!c && !(pythonHandlers() & (in ? H_ON_FOCUS : H_ON_UNFOCUS))) return InputResult::Pass;
+            mcrf::PyRef args{PyTuple_New(0)};
+            if (!args) { PyErr_Print(); return InputResult::Pass; }
+            if (c) mcrf::input_result(PyObject_Call(c->borrow(), args.get(), nullptr), "Focus");
+            else callPythonMethod(in ? "on_focus" : "on_unfocus", args.get(), "Focus");
+            return InputResult::Pass;
+        }
+        default:
+            return InputResult::Pass;
+    }
 }
 
 // ============================================================================
@@ -1734,7 +2125,7 @@ void UIDrawable::applyAlignment() {
 
     if (p) {
         // Parent is another UIDrawable (Frame, Grid, etc.)
-        sf::FloatRect parent_bounds = p->get_bounds();
+        sf::FloatRect parent_bounds = p->layoutBounds();
         pw = parent_bounds.width;
         ph = parent_bounds.height;
     } else if (!parent_scene.expired()) {
@@ -1748,7 +2139,7 @@ void UIDrawable::applyAlignment() {
         return;  // No parent at all = can't align
     }
 
-    sf::FloatRect self_bounds = get_bounds();
+    sf::FloatRect self_bounds = layoutBounds();
     float cw = self_bounds.width, ch = self_bounds.height;
 
     // Use specific margins if set (>= 0), otherwise inherit from general margin

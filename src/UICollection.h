@@ -22,6 +22,10 @@ public:
     // can see (and collect) cycles through its children (traverseChildren).
     static void release_view(PyUICollectionObject* self);
 
+    // The drawable a Python object of any drawable type (or subclass) wraps; null, with no
+    // error set, for anything else. (#730: scene.focused uses it.)
+    static std::shared_ptr<UIDrawable> drawable_from(PyObject* o);
+
     // #430: the one way to hand a children collection to Python. The collection has
     // no C++ object of its own, so its cache key (`serial`) lives on the owner:
     // UIDrawable::children_serial, or the Scene's. Same object every call.

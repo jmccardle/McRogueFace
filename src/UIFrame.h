@@ -47,10 +47,17 @@ public:
                             sf::Uint8 fill_alpha, sf::Uint8 outline_alpha);
     void move(sf::Vector2f);
     PyObjectsEnum derived_type() override final;
-    virtual UIDrawable* click_at(sf::Vector2f point) override final;
+    std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
     
-    // Phase 1 virtual method implementations
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): local (0, 0) is the top-left of the box
+    sf::FloatRect localBounds() const override;            // the box (outline not counted)
+    bool containsLocal(sf::Vector2f local) const override; // the box
+    sf::FloatRect layoutBounds() const override;            // (pos, size)
+    // #730: children are drawn into a box-sized texture that turns with the frame, or, on the
+    // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
+    bool rendersToTexture() const;
+    sf::Vector2f localToChildren(sf::Vector2f local) const override;
+    bool clipsChildren() const override { return rendersToTexture(); }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
@@ -111,6 +118,8 @@ namespace mcrfpydef {
                 obj->data->on_enter_unregister();
                 obj->data->on_exit_unregister();
                 obj->data->on_move_unregister();
+                obj->data->on_scroll_unregister();
+                obj->data->focus_hooks_unregister();
             }
             obj->data.reset();
             Py_TYPE(self)->tp_free(self);

@@ -696,8 +696,8 @@ def demo_rotation(d):
         key("o")
         equal(d.origin_name_label.text, "Origin: " + expected, "the origin's name after O")
         equal((frame.origin.x, frame.origin.y), origin, "the frame's origin")
-        equal((frame.x - frame.origin.x, frame.y - frame.origin.y), d.origin_home,
-              "where the unrotated frame lies with origin " + expected)
+        equal((frame.x, frame.y), d.origin_home,
+              "where the unrotated frame lies with origin " + expected + " (#692: origin is only the pivot)")
 
     # A turns everything, at the speed Up/Down set (45 degrees a second to start with).
     key("r")

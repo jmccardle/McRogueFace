@@ -328,11 +328,14 @@ class Texture;
 class RenderStates {
 public:
     BlendMode blendMode;
+    Transform transform;               // #692: members as in SFML, so draw code can set them
+    const Texture* texture = nullptr;
+    const Shader* shader = nullptr;
     RenderStates() = default;
-    RenderStates(const Transform& transform) {}  // Implicit conversion from Transform
+    RenderStates(const Transform& t) : transform(t) {}  // Implicit conversion from Transform
     RenderStates(const BlendMode& mode) : blendMode(mode) {}
-    RenderStates(const Texture* texture) {}  // #539: textured vertex arrays
-    RenderStates(const Shader* shader) {}  // Implicit conversion from Shader pointer
+    RenderStates(const Texture* t) : texture(t) {}  // #539: textured vertex arrays
+    RenderStates(const Shader* s) : shader(s) {}  // Implicit conversion from Shader pointer
     static const RenderStates Default;
 };
 

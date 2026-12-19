@@ -211,8 +211,11 @@ class Slider:
             if action == mcrfpy.InputState.PRESSED:
                 self.dragging = True
                 self._update_from_position(pos.x)
+                return True   # consumed: the press captures the mouse for the drag (#730)
             elif action == mcrfpy.InputState.RELEASED:
                 self.dragging = False
+                return True
+        return None
 
     def _on_track_move(self, pos):
         """Handle mouse movement for dragging."""

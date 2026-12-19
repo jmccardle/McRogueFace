@@ -59,9 +59,11 @@ public:
 
     // UIDrawable interface
     void render(sf::Vector2f offset, sf::RenderTarget& target) override;
-    UIDrawable* click_at(sf::Vector2f point) override { return nullptr; }  // v1: not clickable
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPARTICLEEMITTER; }
-    sf::FloatRect get_bounds() const override;
+    // Geometry (#692): particles live in parent coordinates; the emitter is never hit
+    sf::FloatRect localBounds() const override;
+    bool containsLocal(sf::Vector2f) const override { return false; }
+    sf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position.x += dx; position.y += dy; }
     void resize(float w, float h) override {}
 
@@ -149,6 +151,8 @@ namespace mcrfpydef {
                 obj->data->on_enter_unregister();
                 obj->data->on_exit_unregister();
                 obj->data->on_move_unregister();
+                obj->data->on_scroll_unregister();
+                obj->data->focus_hooks_unregister();
             }
             obj->data.reset();
             Py_TYPE(self)->tp_free(self);

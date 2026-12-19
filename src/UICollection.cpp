@@ -101,6 +101,10 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
     return nullptr;
 }
 
+std::shared_ptr<UIDrawable> UICollection::drawable_from(PyObject* o) {
+    return extractDrawable(o);
+}
+
 int UICollectionIter::init(PyUICollectionIterObject* self, PyObject* args, PyObject* kwds)
 {
     PyErr_SetString(PyExc_TypeError, "UICollection cannot be instantiated: a C++ data source is required.");

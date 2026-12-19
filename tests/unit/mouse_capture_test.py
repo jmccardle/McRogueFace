@@ -1,6 +1,6 @@
 """#590: mouse capture.
 
-A drawable whose on_click took a button press captures the mouse: until every button it
+A drawable whose on_click consumed a button press (returned truthy, #730) captures the mouse: until every button it
 took is released, it receives every button event (press and release, wherever they are
 made) through on_click and every motion through on_move, wherever the pointer is. Other
 drawables keep their hover callbacks (on_enter/on_exit/on_move over them); the holder is
@@ -35,6 +35,7 @@ mcrfpy.current_scene = scene
 def recorder(log, name):
     def on_click(pos, button, action):
         log.append((name, "click", (int(pos.x), int(pos.y)), button, action))
+        return action == S.PRESSED   # #730: consuming the press is what captures
 
     def on_move(pos):
         log.append((name, "move", (int(pos.x), int(pos.y))))
@@ -102,9 +103,12 @@ check(take() == [("a", "click", NOWHERE, B.LEFT, S.RELEASED)] and mcrfpy.mouse.c
 automation.mouseDown(IN_A)
 automation.moveTo(IN_B)
 take()
+b.on_scroll = lambda pos, delta: log.append(("b", "scroll", (int(pos.x), int(pos.y)), (delta.x, delta.y)))
 automation.scroll(1, IN_B)
-got = [e for e in take() if e[1] == "click"]
-check(got == [("b", "click", IN_B, B.SCROLL_UP, S.PRESSED)], f"the wheel goes by position during a capture ({got})")
+b.on_scroll = None
+got = [e for e in take() if e[1] in ("click", "scroll")]
+check(got == [("b", "scroll", IN_B, (0.0, 1.0))] and mcrfpy.mouse.capture is a,
+      f"the wheel goes by position during a capture, to on_scroll, and leaves the capture ({got})")
 automation.mouseUp(IN_A)
 take()
 
@@ -137,7 +141,7 @@ automation.gainFocus()
 # --- a capturer that is removed and dropped mid-capture --------------------------------------
 c = mcrfpy.Frame(pos=(50, 200), size=(50, 50))
 c_log = []
-c.on_click = lambda pos, button, action: c_log.append(action)
+c.on_click = lambda pos, button, action: c_log.append(action) or action == S.PRESSED
 scene.children.append(c)
 automation.mouseDown((60, 210))
 check(mcrfpy.mouse.capture is c, "c captures")
@@ -147,7 +151,7 @@ check(c_log == [S.PRESSED, S.RELEASED], "a capturer removed from the scene still
 automation.mouseDown((60, 210))      # nothing there now
 check(mcrfpy.mouse.capture is None, "nothing captured")
 c2 = mcrfpy.Frame(pos=(50, 200), size=(50, 50))
-c2.on_click = lambda pos, button, action: None
+c2.on_click = lambda pos, button, action: action == S.PRESSED
 scene.children.append(c2)
 automation.mouseUp((60, 210))
 automation.mouseDown((60, 210))
@@ -166,6 +170,7 @@ class Knob(mcrfpy.Frame):
 
     def on_click(self, pos, button, action):
         self.events.append(("click", action))
+        return action == S.PRESSED
 
     def on_move(self, pos):
         self.events.append(("move", (int(pos.x), int(pos.y))))
@@ -182,18 +187,20 @@ check(knob.events == [("click", S.PRESSED), ("move", NOWHERE), ("click", S.RELEA
 # --- a grid: on_click gets the release anywhere; on_cell_click only over a cell -----------------
 grid = mcrfpy.Grid(grid_size=(4, 4), pos=(50, 400), size=(64, 64), texture=mcrfpy.default_texture)
 grid_log = []
-grid.on_click = lambda pos, button, action: grid_log.append(("click", action))
+grid.on_click = lambda pos, button, action: grid_log.append(("click", action)) or action == S.PRESSED
 grid.on_cell_click = lambda cell, button, action: grid_log.append(("cell", (int(cell.x), int(cell.y)), action))
 scene.children.append(grid)
 automation.mouseDown((55, 405))
 automation.mouseUp(NOWHERE)
-check(grid_log == [("click", S.PRESSED), ("cell", (0, 0), S.PRESSED), ("click", S.RELEASED)],
+# #730: the cell handler runs first (it returns None, so the view's on_click runs too and
+# consumes the press, capturing the mouse for the grid).
+check(grid_log == [("cell", (0, 0), S.PRESSED), ("click", S.PRESSED), ("click", S.RELEASED)],
       f"a grid's on_click gets a release outside it, its on_cell_click does not ({grid_log})")
 grid_log.clear()
 automation.mouseDown((55, 405))
 automation.mouseUp((55, 425))
-check(grid_log == [("click", S.PRESSED), ("cell", (0, 0), S.PRESSED),
-                   ("click", S.RELEASED), ("cell", (0, 1), S.RELEASED)],
+check(grid_log == [("cell", (0, 0), S.PRESSED), ("click", S.PRESSED),
+                   ("cell", (0, 1), S.RELEASED), ("click", S.RELEASED)],
       f"over a cell, the release reaches on_cell_click as before ({grid_log})")
 
 # --- mouse.capture is read-only ---------------------------------------------------------------

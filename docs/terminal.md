@@ -14,7 +14,9 @@ The examples come from the snippet library (`tests/snippets/510_terminal_hello.p
 `515_terminal_resize.py`), where each one runs as a test. In the examples, `term` is a
 `TerminalLayer`, `grid` the `Grid` that shows it, and `scene` a `Scene`. The focus, copy and
 paste recipes (sections 6, 7 and 9) are gated by
-`tests/integration/terminal_focus_clipboard_recipe_test.py`.
+`tests/integration/terminal_focus_clipboard_recipe_test.py`, and the focused-Grid keyboard
+wiring (section 6) by `tests/integration/input_guide_recipes_test.py`. How clicks, the wheel,
+keys and the keyboard focus reach a drawable is in [input.md](input.md).
 
 | I want to | Read |
 |---|---|
@@ -443,24 +445,27 @@ def to_cell(pos):
     return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
+def on_scroll(pos, delta):
+    if term.mouse_tracking:                        # the program asked for the mouse
+        term.scroll(to_cell(pos), delta)
+    elif delta.y and term.alt_screen and term.alternate_scroll:
+        term.key(mcrfpy.Key.UP if delta.y > 0 else mcrfpy.Key.DOWN)
+    elif delta.y:                                  # scroll the history
+        term.scroll_history(3 if delta.y > 0 else -3)
+    return True   # handled: the wheel goes no further
+
+
 def on_click(pos, button, state):
-    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
-        up = button == mcrfpy.MouseButton.SCROLL_UP
-        if term.mouse_tracking:                    # the program asked for the mouse
-            term.mouse(to_cell(pos), button)
-        elif term.alt_screen and term.alternate_scroll:
-            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
-        else:                                      # scroll the history
-            term.scroll(3 if up else -3)
-        return
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
+    return True   # handled: the press captures the mouse, so the drag's release comes here
 
 
 def on_move(pos):
     term.mouse(to_cell(pos))
 
 
+grid.on_scroll = on_scroll
 grid.on_click = on_click
 grid.on_move = on_move
 
@@ -521,6 +526,7 @@ def resize_hosted(cols, rows):
     """resize_terminal (section 4) for the program on the PTY."""
     global grid
     grid = resize_terminal(term, grid, cols, rows)
+    grid.on_scroll = on_scroll
     grid.on_click = on_click                       # mouse callbacks belong to the Grid
     grid.on_move = on_move
     width, height = cols * tex.sprite_width, rows * tex.sprite_height
@@ -613,17 +619,44 @@ def on_key(key, state):
     kb = mcrfpy.keyboard
     if kb.shift and key in (mcrfpy.Key.PAGE_UP, mcrfpy.Key.PAGE_DOWN):
         if state != mcrfpy.InputState.RELEASED:
-            term.scroll(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
-        return
+            term.scroll_history(ROWS if key == mcrfpy.Key.PAGE_UP else -ROWS)
+        return True
     if kb.ctrl and kb.shift and key == mcrfpy.Key.V:
         if state == mcrfpy.InputState.PRESSED:
             term.paste(mcrfpy.clipboard.get())
-        return
+        return True
     term.key(key, state)          # everything else goes to the program
+    return True
 
 
 scene.on_key = on_key
 ```
+
+`return True` consumes the key (#730): `scene.on_key` runs before any focused drawable, and a key
+it does not consume goes on to the focused one ([input.md](input.md), section 7). With nothing
+focused it makes no difference.
+
+**Keys through a focused Grid.** The keyboard can reach the terminal through the Grid instead of
+the scene. A focused drawable gets the keys and text that the scene's `on_key` and `on_text` do
+not consume:
+
+<!-- recipe: terminal_focus -->
+```python
+grid.on_key = term.key
+grid.on_text = term.text
+grid.focus()
+```
+
+Each keystroke is still sent once. The focus lasts until something else takes it: a press on a
+drawable that takes no keys (one without `on_key` or `on_text`) **clears the focus**, and keys
+then stop reaching the terminal. A press on the Grid focuses it again if the Grid also has an
+`on_click`, such as the mouse wiring of section 7; otherwise call `grid.focus()` yourself. This
+wiring suits a game with several terminals, or a terminal beside other widgets; the scene wiring
+suits a terminal that owns the keyboard.
+
+**Use one wiring, not both.** `term.key` and `term.text` return None, so as `scene.on_key` and
+`scene.on_text` they consume nothing: with the Grid focused as well, every key is sent twice. The
+guide's recipes are run by `tests/integration/input_guide_recipes_test.py`.
 
 ---
 
@@ -635,22 +668,26 @@ scene.on_key = on_key
 
 - `pos` is a **cell** position, an `(x, y)` tuple or a `Vector`. Fractions address pixels inside the cell (the SGR
   pixel format reports them). A position outside the layer reports the nearest edge cell.
-- `button` is a `MouseButton`, a `SCROLL_*` wheel direction, or None.
+- `button` is a `MouseButton` or None.
 - `state` is `PRESSED` or `RELEASED` for a press or release. None for motion. The layer
-  remembers which buttons are held, so motion during a drag is reported with that button. A
-  wheel step is a press: pass the `SCROLL_*` button with `state` None. `PRESSED` or `RELEASED`
-  with `button` None raises `ValueError`.
+  remembers which buttons are held, so motion during a drag is reported with that button.
+  `PRESSED` or `RELEASED` with `button` None raises `ValueError`.
 - Nothing is sent while the program has mouse reporting off. Then a left drag selects text
   instead (section 9).
 
+`term.scroll(pos, delta, mods=None)` reports the wheel. Its arguments are those of a drawable's
+`on_scroll(pos, delta)` (#730), with `pos` a cell as for `mouse()`: `delta` is in notches, `+y`
+up and `+x` right, and one wheel press (buttons 4 to 7) is sent per whole notch. Fractions of a
+notch (a touchpad's) are kept, per axis, and added to the next call. Nothing is sent while
+reporting is off, and the wheel never selects and is never swallowed (#573).
+
 Nothing is wired for you. The Grid's mouse callbacks give **pixel** positions, so you convert
-them. `grid.on_click(pos, button, state)` delivers presses, releases and the wheel (as
-`MouseButton.SCROLL_UP` / `SCROLL_DOWN`, and `SCROLL_LEFT` / `SCROLL_RIGHT`, with state
-`PRESSED`); `grid.on_move(pos)` delivers motion. Use these rather than `grid.on_cell_click`,
+them. `grid.on_click(pos, button, state)` delivers presses and releases, `grid.on_move(pos)`
+motion and `grid.on_scroll(pos, delta)` the wheel. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
 
-A press the Grid's `on_click` takes gives the Grid the **mouse capture** (`mcrfpy.mouse.capture`,
-#590): until that button is released, its release and every motion reach `grid.on_click` and
+A press the Grid's `on_click` consumes (by returning `True`, #730) gives the Grid the **mouse
+capture** (`mcrfpy.mouse.capture`, #590): until that button is released, its release and every motion reach `grid.on_click` and
 `grid.on_move` wherever the pointer is, off the Grid included. Off the Grid the position converts
 to a cell outside the layer, which `mouse()` reports as the nearest edge cell, so a drag past the
 edge stops at the edge and the program always gets the release of a press it was sent.
@@ -660,9 +697,9 @@ read-only properties tell you which case you are in:
 
 | Condition | The wheel should |
 |---|---|
-| `term.mouse_tracking` (the program asked for mouse events: modes 1000, 1002, 1003) | be forwarded with `mouse()` |
+| `term.mouse_tracking` (the program asked for mouse events: modes 1000, 1002, 1003) | be forwarded with `scroll()` |
 | `term.alt_screen and term.alternate_scroll` (a full-screen program, alternate scroll on) | send Up / Down keys with `key()` |
-| otherwise | scroll the history: `term.scroll(3)` / `term.scroll(-3)` |
+| otherwise | scroll the history: `term.scroll_history(3)` / `term.scroll_history(-3)` |
 
 `alternate_scroll` is True by default. `mouse_tracking` does not count X10 mode (mode 9),
 which does not report the wheel.
@@ -678,24 +715,27 @@ def to_cell(pos):
     return (x / term.texture.sprite_width, y / term.texture.sprite_height)
 
 
+def on_scroll(pos, delta):
+    if term.mouse_tracking:                        # the program asked for the mouse
+        term.scroll(to_cell(pos), delta)
+    elif delta.y and term.alt_screen and term.alternate_scroll:
+        term.key(mcrfpy.Key.UP if delta.y > 0 else mcrfpy.Key.DOWN)
+    elif delta.y:                                  # scroll the history
+        term.scroll_history(3 if delta.y > 0 else -3)
+    return True   # handled: the wheel goes no further
+
+
 def on_click(pos, button, state):
-    if button in (mcrfpy.MouseButton.SCROLL_UP, mcrfpy.MouseButton.SCROLL_DOWN):
-        up = button == mcrfpy.MouseButton.SCROLL_UP
-        if term.mouse_tracking:                    # the program asked for the mouse
-            term.mouse(to_cell(pos), button)
-        elif term.alt_screen and term.alternate_scroll:
-            term.key(mcrfpy.Key.UP if up else mcrfpy.Key.DOWN)
-        else:                                      # scroll the history
-            term.scroll(3 if up else -3)
-        return
     # Buttons: reported to the program if it asked, otherwise a left drag selects.
     term.mouse(to_cell(pos), button, state)
+    return True   # handled: the press captures the mouse, so the drag's release comes here
 
 
 def on_move(pos):
     term.mouse(to_cell(pos))
 
 
+grid.on_scroll = on_scroll
 grid.on_click = on_click
 grid.on_move = on_move
 ```
@@ -721,9 +761,11 @@ mcrfpy.window.on_unfocus = lambda: term.focus(False)
 fire once per change of focus. `window.focused` is a read-only bool. A program that turned
 mode 1004 on gets `ESC [ I` and `ESC [ O`.
 
-The engine has no notion of which terminal has focus. If a game has several terminals, or the
-terminal is focused only while the player has clicked into it, call `focus()` from your own
-code instead (or as well).
+A `TerminalLayer` is not a drawable and has no keyboard focus of its own. If a game has several
+terminals, or the terminal is focused only while the player has clicked into it, wire each
+terminal's keys through its Grid (section 6) and report the Grid's keyboard focus instead of, or
+as well as, the window's: `grid.on_focus = lambda: term.focus(True)` and
+`grid.on_unfocus = lambda: term.focus(False)` ([input.md](input.md), section 7).
 
 ### Paste
 
@@ -757,14 +799,14 @@ scroll back through.
   up to one page fewer just after a trim: the default 1000 holds between about 430 and 1000
   rows at 80 columns. Ask for more than you need. `scrollback=0` keeps none.
 - `term.scrollback_rows` is the number of rows held now.
-- `term.scroll(rows)`: positive goes back into history, negative toward the live screen,
-  clamped at both ends.
+- `term.scroll_history(rows)`: positive goes back into history, negative toward the live
+  screen, clamped at both ends. (`term.scroll(pos, delta)` is the wheel, section 7.)
 - `term.scroll_offset` is how far back the view is; 0 is the live screen. It is settable.
 - While scrolled back, new output leaves the view where it is (`scroll_offset` grows by the
   lines added below it).
 - `screen_text()` and `cursor` describe what is shown. `cursor` is None while the cursor is
   scrolled out of view.
-- The alternate screen (used by full-screen programs) has no history: `scroll()` does nothing
+- The alternate screen (used by full-screen programs) has no history: `scroll_history()` does nothing
   there, and does not raise.
 
 **`scroll_on_input`** (default True) returns a scrolled-back view to the live screen when you
@@ -776,7 +818,7 @@ type to the program. Only input that sends bytes to the program does this:
 | `text()` | key releases, mouse motion, `focus()` |
 | a `paste()` that is sent | wheel steps |
 | | the layer's own drawing: `print()`, `move()`, `clear()`, `set()`, `fill()`, ... |
-| | `scroll()` and assigning `scroll_offset` |
+| | `scroll_history()` and assigning `scroll_offset` |
 | | new program output |
 
 A mouse button press while the program has mouse reporting on and the view is scrolled back
@@ -823,7 +865,7 @@ call. `term.clear_selection()` removes the selection.
 | Keeps the selection | Clears it |
 |---|---|
 | output elsewhere on the screen | a press of any mouse button except the wheel |
-| `scroll()`: the selection moves into history with its rows | input typed to the program (a key that sends bytes, `text()`, `paste()`) |
+| `scroll_history()`: the selection moves into history with its rows | input typed to the program (a key that sends bytes, `text()`, `paste()`) |
 | `resize()`: it reflows with its rows | `clear_selection()` |
 | output that rewrites selected cells (they stay selected, with the new text) | a full terminal reset (RIS) |
 | | a switch to or from the alternate screen |
@@ -1027,8 +1069,8 @@ to time rendering.
 - **Selection:** no autoscroll while dragging, no word or line selection.
 - **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
   another tab or app, and text copied outside the page is not seen by `get()`.
-- **The engine does not know which terminal has focus** (#591). The window's focus events reach
-  `focus()` only through the callbacks you wire (section 7).
+- **A terminal has no focus of its own** (#591). The window's focus, or its Grid's keyboard focus
+  (#730), reaches `focus()` only through the callbacks you wire (section 7).
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
   size, call your own resize code (section 4).
 - **Changing the font takes two assignments** (#594): `term.texture` and `grid.texture`
@@ -1068,9 +1110,9 @@ Full signatures and docstrings are in the generated [API reference](API_REFERENC
 |---|---|
 | Construction | `TerminalLayer(name, z_index, texture, grid_size, grid, scrollback, on_output)`, `name`, `z_index`, `visible`, `grid`, `grid_size`, `texture` |
 | Program output and size | `write`, `on_output`, `resize` |
-| Input | `key`, `text`, `mouse`, `paste`, `focus` |
+| Input | `key`, `text`, `mouse`, `scroll`, `paste`, `focus` |
 | Program modes (read-only) | `mouse_tracking`, `alt_screen`, `alternate_scroll`, `title` |
-| Scrollback | `scroll`, `scroll_offset`, `scroll_on_input`, `scrollback`, `scrollback_rows` |
+| Scrollback | `scroll_history`, `scroll_offset`, `scroll_on_input`, `scrollback`, `scrollback_rows` |
 | Selection | `on_select`, `selected_text`, `clear_selection` |
 | Drawing | `print`, `move`, `clear`, `clear_line`, `set`, `fill`, `fill_rect`, `apply_threshold`, `apply_ranges`, `layer[x, y] = index` |
 | Reading | `screen_text`, `at`, `layer[x, y]`, `edit`, `cursor`, `cursor_style`, `cursor_visible` |

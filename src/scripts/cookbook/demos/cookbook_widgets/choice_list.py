@@ -124,10 +124,16 @@ class ChoiceList:
             idx = i  # Capture index in closure
             def make_click_handler(index):
                 def handler(pos, button, action):
-                    if button == mcrfpy.MouseButton.LEFT and action == mcrfpy.InputState.RELEASED:
+                    if button != mcrfpy.MouseButton.LEFT:
+                        return None
+                    if action == mcrfpy.InputState.PRESSED:
+                        return True   # consumed: the release comes back to this item
+                    if action == mcrfpy.InputState.RELEASED:
                         self.set_selected(index)
                         if self.on_select:
                             self.on_select(index, self._choices[index])
+                        return True
+                    return None
                 return handler
 
             def make_enter_handler(index):

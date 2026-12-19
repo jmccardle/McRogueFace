@@ -33,9 +33,9 @@ Keyboard translation coverage -- FULL.
 Mouse-button translation coverage -- FULL.
   sdlButtonToSfButton()  SDL2Renderer.cpp:1044-1052 maps SDL_BUTTON_LEFT/RIGHT/MIDDLE/
   X1/X2 -> Mouse::Left/Right/Middle/XButton1/XButton2. All 5 physical buttons the
-  API exposes are covered. (SCROLL_UP=10 / SCROLL_DOWN=11 / SCROLL_LEFT=12 / SCROLL_RIGHT=13 are synthetic API values
-  produced from the shared MouseWheelScrolled path, SDL2Renderer.cpp:809-815 -- not
-  from the button table -- so they are backend-agnostic.)
+  API exposes are covered. The wheel is not a MouseButton (#730): both backends turn it
+  into MouseWheelScrolled (SDL2 from SDL_MOUSEWHEEL's precise deltas, one axis per event),
+  which reaches on_scroll(pos, delta), so the button set is the same on both.
 
 Modifiers -- FULL.
   SDL2Renderer.cpp:783-786 populates sf::Event.key.{alt,control,shift,system} from
@@ -116,7 +116,6 @@ EXPECTED_KEYS = {
 
 EXPECTED_MOUSE_BUTTONS = {
     "LEFT": 0, "RIGHT": 1, "MIDDLE": 2, "X1": 3, "X2": 4,
-    "SCROLL_UP": 10, "SCROLL_DOWN": 11, "SCROLL_LEFT": 12, "SCROLL_RIGHT": 13,
 }
 
 EXPECTED_INPUT_STATES = {

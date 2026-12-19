@@ -1,6 +1,7 @@
 #pragma once
 #include "Python.h"
 #include "McRFPy_Doc.h"
+#include "InputDocs.h"
 #include "PyPositionHelper.h"
 #include "PyWrap.h"
 #include <memory>
@@ -88,6 +89,22 @@ static PyObject* UIDrawable_animate(T* self, PyObject* args, PyObject* kwds)
     return UIDrawable_animate_impl(self->data, Py_TYPE(self)->tp_name, args, kwds);
 }
 
+// #730: drawable.focus() / drawable.unfocus(). Free functions (UIDrawable.cpp), as for
+// animate: UIDrawable is incomplete here.
+PyObject* UIDrawable_focus_impl(const std::shared_ptr<UIDrawable>& target, bool focus);
+
+template<typename T>
+static PyObject* UIDrawable_focus(T* self, PyObject* Py_UNUSED(args))
+{
+    return UIDrawable_focus_impl(self->data, true);
+}
+
+template<typename T>
+static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
+{
+    return UIDrawable_focus_impl(self->data, false);
+}
+
 // Macro to add common UIDrawable methods to a method array (without animate - for base types)
 // #185: Removed get_bounds method - use .bounds property instead
 #define UIDRAWABLE_METHODS_BASE \
@@ -133,6 +150,19 @@ static PyObject* UIDrawable_animate(T* self, PyObject* args, PyObject* kwds)
          MCRF_RAISES("TypeError", "If the target is not of the attribute's type") \
          MCRF_NOTE("This is a convenience method that creates an Animation, starts it, and adds it to the AnimationManager.") \
          MCRF_NOTE("A Grid camera value (zoom, size, center) whose END value is outside its limits raises ValueError; an elastic or back easing that overshoots a limit shows the limit value for those ticks, then rejoins its curve.") \
+     )}, \
+    {"focus", (PyCFunction)UIDrawable_focus<PyObjectType>, METH_NOARGS, \
+     MCRF_METHOD(Drawable, focus, \
+         MCRF_SIG("()", "None"), \
+         MCRF_DESC("Give this drawable its scene's keyboard focus: keys and text that the scene's on_key / on_text do not consume come to its on_key / on_text, then bubble to its ancestors."), \
+         MCRF_RAISES("RuntimeError", "If the drawable is not in a scene, or it or an ancestor is hidden") \
+         MCRF_NOTE("The previously focused drawable's on_unfocus runs first, then this one's on_focus. A no-op if it is already focused. There is no Tab traversal: move the focus from your own on_key.") \
+         MCRF_INPUT_GUIDE \
+     )}, \
+    {"unfocus", (PyCFunction)UIDrawable_unfocus<PyObjectType>, METH_NOARGS, \
+     MCRF_METHOD(Drawable, unfocus, \
+         MCRF_SIG("()", "None"), \
+         MCRF_DESC("If this drawable has its scene's keyboard focus, clear it (on_unfocus runs). Otherwise nothing happens.") \
      )}, \
     {"realign", (PyCFunction)UIDrawable::py_realign, METH_NOARGS, \
      MCRF_METHOD(Drawable, realign, \
@@ -233,7 +263,7 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     {"visible", (getter)UIDrawable_get_visible<PyObjectType>, (setter)UIDrawable_set_visible<PyObjectType>, \
      MCRF_PROPERTY(visible, \
          "Whether the object is visible (bool). " \
-         "Invisible objects are not rendered or clickable." \
+         "An invisible drawable and its children are not rendered and take no pointer input." \
      ), NULL}, \
     {"opacity", (getter)UIDrawable_get_opacity<PyObjectType>, (setter)UIDrawable_set_opacity<PyObjectType>, \
      MCRF_PROPERTY(opacity, \
@@ -258,10 +288,12 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
     {"bounds", (getter)UIDrawable::get_bounds_py, NULL, \
      MCRF_PROPERTY(bounds, \
          "Axis-aligned bounding box (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is the box the object covers, in its parent's coordinates, and its corner is not always pos: " \
-         "a Frame, Sprite, Grid or Viewport3D starts at pos; a Circle or Arc is centred on pos (the outline or thickness included); " \
+         "It is the box of what is drawn, in its parent's coordinates, rotation included, and its corner is not always pos: " \
+         "a Frame (its box, not its outline), Sprite, Grid or Viewport3D starts at pos; a Circle is centred on pos (the outline included); " \
+         "an Arc's box is its sector around pos (thickness included); " \
          "a Line's box surrounds its endpoints widened by thickness, around pos (its midpoint); " \
-         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it." \
+         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it. " \
+         "w, h and size stay the unrotated size." \
      ), (void*)type_enum}, \
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
@@ -270,24 +302,46 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \
-         "Callback for mouse enter events. " \
-         "Called with (pos: Vector) when mouse enters this element's bounds." \
+         MCRF_DOC_ON_ENTER \
      ), (void*)type_enum}, \
     {"on_exit", (getter)UIDrawable::get_on_exit, (setter)UIDrawable::set_on_exit, \
      MCRF_PROPERTY(on_exit, \
-         "Callback for mouse exit events. " \
-         "Called with (pos: Vector) when mouse leaves this element's bounds." \
+         MCRF_DOC_ON_EXIT \
      ), (void*)type_enum}, \
     {"hovered", (getter)UIDrawable::get_hovered, NULL, \
      MCRF_PROPERTY(hovered, \
-         "Whether mouse is currently over this element (read-only). " \
-         "Updated automatically by the engine during mouse movement." \
+         "Whether the pointer is hovering this drawable (bool, read-only): it is the topmost drawable under the " \
+         "pointer that has a hover handler, an ancestor of it, or a drawable without hover handlers above it " \
+         "that contains the pointer. Set before on_enter / on_exit run." \
      ), (void*)type_enum}, \
     {"on_move", (getter)UIDrawable::get_on_move, (setter)UIDrawable::set_on_move, \
      MCRF_PROPERTY(on_move, \
-         "Callback for mouse movement within bounds. " \
-         "Called with (pos: Vector) for each mouse movement while inside. " \
-         "Performance note: Called frequently during movement - keep handlers fast." \
+         MCRF_DOC_ON_MOVE \
+     ), (void*)type_enum}, \
+    {"on_scroll", (getter)UIDrawable::get_on_scroll, (setter)UIDrawable::set_on_scroll, \
+     MCRF_PROPERTY(on_scroll, \
+         MCRF_DOC_ON_SCROLL \
+     ), (void*)type_enum}, \
+    {"on_key", (getter)UIDrawable::get_on_key, (setter)UIDrawable::set_on_key, \
+     MCRF_PROPERTY(on_key, \
+         MCRF_DOC_ON_KEY \
+     ), (void*)type_enum}, \
+    {"on_text", (getter)UIDrawable::get_on_text, (setter)UIDrawable::set_on_text, \
+     MCRF_PROPERTY(on_text, \
+         MCRF_DOC_ON_TEXT \
+     ), (void*)type_enum}, \
+    {"on_focus", (getter)UIDrawable::get_on_focus, (setter)UIDrawable::set_on_focus, \
+     MCRF_PROPERTY(on_focus, \
+         MCRF_DOC_ON_FOCUS \
+     ), (void*)type_enum}, \
+    {"on_unfocus", (getter)UIDrawable::get_on_unfocus, (setter)UIDrawable::set_on_unfocus, \
+     MCRF_PROPERTY(on_unfocus, \
+         MCRF_DOC_ON_UNFOCUS \
+     ), (void*)type_enum}, \
+    {"focused", (getter)UIDrawable::get_focused, NULL, \
+     MCRF_PROPERTY(focused, \
+         "Whether this drawable has its scene's keyboard focus (bool, read-only). " \
+         "Reading it ends a focus whose drawable was removed or hidden." \
      ), (void*)type_enum}
 
 // Alignment system - automatic positioning relative to parent bounds
@@ -319,13 +373,16 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
 #define UIDRAWABLE_ROTATION_GETSETTERS(type_enum) \
     {"rotation", (getter)UIDrawable::get_rotation, (setter)UIDrawable::set_rotation, \
      MCRF_PROPERTY(rotation, \
-         "Rotation angle in degrees (clockwise around origin). " \
-         "Animatable property." \
+         "Rotation angle in degrees (float), clockwise about pos + origin: a local point p is drawn at " \
+         "pos + origin + R(rotation)(p - origin). Rendering, clicks, hover, the wheel and bounds all follow it. Animatable." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
-         "Transform origin as Vector (pivot point for rotation). " \
-         "Default (0,0) is top-left; set to (w/2, h/2) to rotate around center." \
+         "Rotation pivot (Vector), in local drawn pixels from pos (a Sprite's are scaled pixels, like w and h). " \
+         "pos is the unrotated top-left (a Circle's or Arc's centre, a Line's midpoint), and origin only says what " \
+         "the drawable turns about: with rotation 0 it moves nothing. Default (0,0) is pos; " \
+         "set to (w/2, h/2) to rotate around the center." \
+         MCRF_INPUT_GUIDE \
      ), (void*)type_enum}, \
     {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \
      MCRF_PROPERTY(rotate_with_camera, \
