@@ -79,7 +79,20 @@ MAKERS = {
     "TerminalLayer": lambda **kw: _terminal(**kw),
     # #620: a handle from MeshLayer.add_mesh; its color= keyword is the "constructor" here.
     "MeshInstance": lambda **kw: _mesh_instance(**kw),
+    # #730 widgets. ScrollView is a Frame (fill_color / outline_color inherited).
+    "ScrollView": lambda **kw: mcrfpy.ScrollView(pos=(0, 0), size=(10, 10), **kw),
+    # Theme(**fields): every colour field is also a constructor keyword. Theme.ansi is a
+    # tuple of 16 Colors, not a Color; section 3 checks its entries.
+    "Theme": lambda **kw: mcrfpy.Theme(**kw),
+    # TreeNode.color starts as None (the theme's text colour); give it a Color so the
+    # attribute is discovered.
+    "TreeNode": lambda **kw: _tree_node(**kw),
 }
+
+
+def _tree_node(**kw):
+    kw.setdefault("color", C(1, 2, 3))
+    return mcrfpy.TreeNode(text="n", **kw)
 
 
 def _mesh_instance(**kw):
@@ -99,6 +112,7 @@ def _terminal(**kw):
 OPTIONAL_NONE = {
     "TerminalLayer.background": "None = default-background cells are transparent (#550)",
     "MeshInstance.color": "None = no tint, the model draws as it is (#620)",
+    "TreeNode.color": "None = the label is drawn in the theme's text colour (#730)",
 }
 # Attributes that store RGB only: the converter is the same, alpha reads back as 255.
 RGB_ONLY = {
@@ -109,6 +123,7 @@ RGB_ONLY = {
 # Classes whose descriptors mention Color but which have no writable Color attribute.
 NO_COLOR_ATTRIBUTE = {
     "WangSet": "color_count / colors are read-only terrain metadata from a tileset file",
+    "TextArea": "TextArea.color is a bool (draw colours or not), not a Color (#730)",
 }
 # TerminalLayer.palette is a list of 256 Colors, not a Color attribute (it never reads back as
 # one, so section 2 does not see it); its entries go through the same Color conversion, which
@@ -197,7 +212,9 @@ for must in ("Frame.fill_color", "Frame.outline_color", "Caption.fill_color",
              "Caption.outline_color", "Circle.fill_color", "Circle.outline_color",
              "Arc.color", "Line.color", "Grid.fill_color", "GridView.fill_color",
              "Viewport3D.bg_color", "Viewport3D.fog_color", "Entity3D.color",
-             "TerminalLayer.background", "MeshInstance.color"):
+             "TerminalLayer.background", "MeshInstance.color", "ScrollView.fill_color",
+             "ScrollView.outline_color", "Theme.accent", "Theme.text",
+             "Theme.panel_bg", "TreeNode.color"):
     check(must in covered, "%s discovered and checked" % must)
 
 
@@ -256,6 +273,36 @@ for value in ACCEPTED + [v for v in REJECTED if v is not None]:
     if got != want:
         wrong.append("%r -> %r, want %r" % (value, got, want))
 check(not wrong, "ColorLayer.draw_fov(visible=v) matches Color(v) %s" % (wrong or ""))
+
+# Theme.ansi (#730): a sequence of exactly 16 colours; each entry converts like Color(v), and a
+# bad entry raises Color(v)'s exception and leaves the whole palette unchanged. Checked at
+# every position, through the attribute and the constructor keyword.
+theme_base = tuple(C(i, i, i, 255) for i in range(16))
+for pos in (0, 7, 15):
+    wrong = []
+    for value in ACCEPTED + REJECTED:
+        want = expected(value)
+        entries = list(theme_base)
+        entries[pos] = value
+        th = mcrfpy.Theme()
+        th.ansi = theme_base
+        got = outcome(lambda: setattr(th, "ansi", entries))
+        after = th.ansi
+        if want[0] == "ok":
+            want_pal = theme_base[:pos] + (want[1],) + theme_base[pos + 1:]
+            if got[0] != "ok" or after != want_pal:
+                wrong.append("%r -> %r / entry %r" % (value, got, after[pos]))
+            got = outcome(lambda: mcrfpy.Theme(ansi=entries).ansi)
+            if got != ("ok", want_pal):
+                wrong.append("Theme(ansi=...) %r -> %r" % (value, got))
+        else:
+            if got != want or after != theme_base:
+                wrong.append("%r -> %r (entry %r), want %s and unchanged"
+                             % (value, got, after[pos], want[1].__name__))
+            got = outcome(lambda: mcrfpy.Theme(ansi=entries))
+            if got != want:
+                wrong.append("Theme(ansi=...) %r -> %r, want %s" % (value, got, want[1].__name__))
+    check(not wrong, "Theme.ansi[%d] = v matches Color(v) %s" % (pos, wrong or ""))
 
 vg = mcrfpy.VoxelGrid(size=(2, 2, 2))
 wrong = []
