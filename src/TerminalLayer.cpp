@@ -807,7 +807,16 @@ void TerminalLayer::applyDefaultColours() {
                                          : GhosttyColorRgb{nominal_bg_.r, nominal_bg_.g, nominal_bg_.b};
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &fg), "ghostty_terminal_set(COLOR_FOREGROUND)");
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &bg), "ghostty_terminal_set(COLOR_BACKGROUND)");
-    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &fg), "ghostty_terminal_set(COLOR_CURSOR)");
+    GhosttyColorRgb cur = has_cursor_colour_ ? GhosttyColorRgb{cursor_nominal_.r, cursor_nominal_.g, cursor_nominal_.b} : fg;
+    ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur), "ghostty_terminal_set(COLOR_CURSOR)");
+}
+
+void TerminalLayer::setCursorColour(const sf::Color* colour) {
+    has_cursor_colour_ = colour != nullptr;
+    if (colour) cursor_nominal_ = Rgb{colour->r, colour->g, colour->b};
+    if (term_) applyDefaultColours();
+    needs_sync_ = true;
+    markDirty();
 }
 
 void TerminalLayer::setForeground(const sf::Color& colour) {

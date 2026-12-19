@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (37) ===
+=== FROZEN TYPES (38) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1019,7 +1019,9 @@ submodule clipboard
   prop bounds: tuple (ro)
   prop cell_size: Vector (ro)
   prop color: bool (rw)
+  prop cursor: Any (rw)
   prop draggable: bool (rw)
+  prop editable: bool (rw)
   prop focused: bool (ro)
   prop follow_tail: bool (rw)
   prop font: Font | None (rw)
@@ -1029,9 +1031,11 @@ submodule clipboard
   prop h: float (rw)
   prop horiz_margin: float (rw)
   prop hovered: bool (ro)
+  prop line_count: int (ro)
   prop log: bool (ro)
   prop margin: float (rw)
   prop name: str (rw)
+  prop on_change: callable | None (rw)
   prop on_click: Callable | None (rw)
   prop on_enter: Callable | None (rw)
   prop on_exit: Callable | None (rw)
@@ -1039,6 +1043,7 @@ submodule clipboard
   prop on_key: Callable | None (rw)
   prop on_move: Callable | None (rw)
   prop on_scroll: Callable | None (rw)
+  prop on_submit: callable | None (rw)
   prop on_text: Callable | None (rw)
   prop on_unfocus: Callable | None (rw)
   prop opacity: Any (rw)
@@ -1047,8 +1052,72 @@ submodule clipboard
   prop scroll: int (rw)
   prop scrollback: int (ro)
   prop selected_text: str (ro)
+  prop selection: tuple | None (rw)
   prop size: Any (rw)
   prop text: str (ro)
+  prop theme: Theme | None (rw)
+  prop vert_margin: float (rw)
+  prop visible: bool (rw)
+  prop w: float (rw)
+  prop wrap: bool (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth clear :: clear() -> None
+  meth copy :: copy() -> bool
+  meth cut :: cut() -> bool
+  meth focus :: focus() -> None
+  meth insert :: insert(text: str) -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth paste :: paste() -> bool
+  meth realign :: realign() -> None
+  meth redo :: redo() -> bool
+  meth resize :: resize(width, height) or (size) -> None
+  meth scroll_to :: scroll_to(line: int) -> None
+  meth select :: select(start: tuple[int, int], end: tuple[int, int]) -> None
+  meth select_all :: select_all() -> None
+  meth undo :: undo() -> bool
+  meth unfocus :: unfocus() -> None
+  meth write :: write(text: str | bytes) -> None
+[TextInput]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop cell_size: Vector (ro)
+  prop cursor: int (rw)
+  prop draggable: bool (rw)
+  prop editable: bool (rw)
+  prop focused: bool (ro)
+  prop font: Font | None (rw)
+  prop font_size: int | None (rw)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop h: float (rw)
+  prop history: Any (rw)
+  prop history_items: Any (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop margin: float (rw)
+  prop name: str (rw)
+  prop on_change: callable | None (rw)
+  prop on_click: Callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_submit: callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop placeholder: str (rw)
+  prop pos: Vector (rw)
+  prop selected_text: str (ro)
+  prop selection: Any (rw)
+  prop size: Any (rw)
+  prop text: str (rw)
   prop theme: Theme | None (rw)
   prop vert_margin: float (rw)
   prop visible: bool (rw)
@@ -1059,13 +1128,18 @@ submodule clipboard
   meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
   meth clear :: clear() -> None
   meth copy :: copy() -> bool
+  meth cut :: cut() -> bool
   meth focus :: focus() -> None
+  meth insert :: insert(text: str) -> None
   meth move :: move(dx, dy) or (delta) -> None
+  meth paste :: paste() -> bool
   meth realign :: realign() -> None
+  meth redo :: redo() -> bool
   meth resize :: resize(width, height) or (size) -> None
+  meth select :: select(start: int, end: int) -> None
   meth select_all :: select_all() -> None
+  meth undo :: undo() -> bool
   meth unfocus :: unfocus() -> None
-  meth write :: write(text: str | bytes) -> None
 [Texture]
   prop ascent: int (ro)
   prop box_tile: int (ro)

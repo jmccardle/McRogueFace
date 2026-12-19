@@ -42,6 +42,7 @@ enum PyObjectsEnum : int
     UIVIEWPORT3D,
     UIGRIDVIEW,  // #252: rendering view for GridData
     UITEXTAREA,  // #730: TextArea (log and document modes)
+    UITEXTINPUT, // #730: TextInput (UITextArea in input mode)
 };
 
 class UIDrawable

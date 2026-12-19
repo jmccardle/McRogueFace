@@ -99,7 +99,7 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
         return ((PyUIParticleEmitterObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyViewport3DType))
         return ((PyViewport3DObject*)o)->data;
-    if (PyObject_TypeCheck(o, &PyUITextAreaType))
+    if (PyObject_TypeCheck(o, &PyUITextAreaType) || PyObject_TypeCheck(o, &PyUITextInputType))
         return ((PyUITextAreaObject*)o)->data;
     return nullptr;
 }

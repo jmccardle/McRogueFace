@@ -301,6 +301,7 @@ const char* ImGuiSceneExplorer::getTypeName(UIDrawable* drawable) {
         case PyObjectsEnum::UIARC:        return "Arc";
         case PyObjectsEnum::UIPARTICLEEMITTER: return "ParticleEmitter";
         case PyObjectsEnum::UITEXTAREA:   return "TextArea";
+        case PyObjectsEnum::UITEXTINPUT:  return "TextInput";
         case PyObjectsEnum::UIVIEWPORT3D: return "Viewport3D";
         default:                          return "Unknown";
     }

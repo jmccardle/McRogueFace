@@ -191,6 +191,9 @@ public:
     // #730: selected cells drawn on this background with their own foreground, instead of
     // inverted (nullptr, the default: inverted, as SGR 7). The widgets use theme.selection_bg.
     void setSelectionBackground(const sf::Color* colour);
+    // #730: the default cursor colour (nullptr: the default foreground, as before). A program's
+    // OSC 12 still overrides it.
+    void setCursorColour(const sf::Color* colour);
 
     // Default background: unset (nullptr) leaves default-background cells undrawn.
     bool hasBackground() const { return has_background_; }
@@ -326,6 +329,8 @@ private:
     bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours
+    bool has_cursor_colour_ = false;                          // #730: else the cursor is the fg
+    Rgb cursor_nominal_{255, 255, 255};
     sf::Color background_ = sf::Color::Transparent;
     sf::Color default_fg_ = sf::Color::White, default_bg_ = sf::Color::Black, cursor_colour_ = sf::Color::White;
 

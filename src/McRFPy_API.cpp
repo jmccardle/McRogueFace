@@ -1041,6 +1041,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PyUIParticleEmitterType,  // #107
         &mcrfpydef::PyUIGridViewType,
         &mcrfpydef::PyUITextAreaType,  // #730
+        &mcrfpydef::PyUITextInputType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1062,6 +1063,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUIGridViewType,  // #252/#361: the widget. "Grid" is an alias.
         &PyGridDataType,               // #361: the map. Public, and NOT a drawable.
         &mcrfpydef::PyUITextAreaType,  // #730: widgets
+        &mcrfpydef::PyUITextInputType,
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
