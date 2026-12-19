@@ -92,7 +92,13 @@ public:
     bool guides() const { return guides_; }
     void setGuides(bool on);
     bool focused() const { return focused_; }
-    mcrf::TreeKey selected() const { return selected_; }
+    // The selection is the view's own state, a set of keys (single selection for now: at most
+    // one member, so selected() is that key or 0; the set leaves room for multi-selection).
+    // Only the user changes it (a click, the arrow keys, Home/End, PageUp/PageDown), and only
+    // that calls on_select / select_hook. A key that stops being valid drops out of the set,
+    // with nothing in its place; a collapse leaves it selected (hidden).
+    mcrf::TreeKey selected() const { return selection_.empty() ? 0 : *selection_.begin(); }
+    bool isSelected(mcrf::TreeKey key) const { return selection_.count(key) != 0; }
     // Select (0: none) and keep it in view. No on_select (only user changes report).
     void select(mcrf::TreeKey key);
     bool isExpanded(mcrf::TreeKey key) const { return expanded_.count(key) != 0; }
@@ -141,6 +147,7 @@ private:
     void paint();
     RowCols columnsOf(const VisRow& r, const mcrf::TreeRow& row) const;
     int rowIndex(mcrf::TreeKey key) const;     // -1 if not visible
+    int navigationRow() const;                 // where the keys move from (-1: nothing selected)
     void keepInView(int row);
     sf::Vector2f contentOrigin() const;
 
@@ -159,8 +166,7 @@ private:
     std::shared_ptr<mcrf::TreeModel> model_;
     mcrf::NodeTreeModel* node_model_ = nullptr;   // model_ as a NodeTreeModel, if it is one
     std::unordered_set<mcrf::TreeKey> expanded_;
-    mcrf::TreeKey selected_ = 0;
-    std::vector<mcrf::TreeKey> selected_path_;    // the selection's ancestors then itself
+    std::unordered_set<mcrf::TreeKey> selection_;   // see selected()
     mcrf::TreeKey hovered_ = 0;
     mcrf::TreeKey anchor_ = 0;                   // the item at top_ (kept there across rebuilds)
     mcrf::TreeKey right_pressed_ = 0;            // the row a right press went to
@@ -226,7 +232,9 @@ namespace mcrfpydef {
             "    show_root (bool): Show the root as a row; False shows its children at the top level.\n"
             "    indent (int): Cells per level. Default 2.\n"
             "    guides (bool): Draw guide lines.\n"
-            "    on_select (callable): on_select(node or None) when the user changes the selection.\n"
+            "    on_select (callable): on_select(node) when the user changes the selection (a click, the\n"
+            "        arrow keys, Home/End, PageUp/PageDown); never for `selected = x`, a collapse or a\n"
+            "        removal (a removed selected node leaves nothing selected).\n"
             "    on_activate (callable): on_activate(node) on a right click or Enter; a falsy return lets\n"
             "        Enter toggle the expansion and lets a right click pass to the ancestors.\n"
             "    on_expand (callable): on_expand(node) before a node expands (fill a lazy node's children\n"

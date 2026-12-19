@@ -5,7 +5,9 @@ selects (on the expander: toggles it; on the check box: toggles it); a right cli
 Enter activates it (no double-click, no timing, D4). Arrows, Home/End, PageUp/PageDown, Left/Right,
 keypad *, Space. on_select (user changes only), on_activate (falsy: Enter toggles, a right click
 passes), on_expand before expanding (lazy loading; a raise cancels), on_collapse, on_check.
-The selection survives its node leaving the tree (it moves to the nearest ancestor); the first
+The selection is the view's own state and only the user changes it: on_select runs for a click, the
+arrow keys, Home/End and PageUp/PageDown, never for `selected = x`, a collapse or a removal. A
+removed selected node leaves nothing selected; a collapse keeps a hidden selection. The first
 visible row stays on the same node when rows appear above it.
 """
 import atexit
@@ -219,13 +221,53 @@ tv.selected = a2a
 check(tv.expanded(A) and tv.expanded(a2) and tv.selected is a2a, "setting selected reveals the node")
 check(not any(e[0] == "select" for e in log), "without on_select")
 a2a.detach()
-check(tv.selected is a2, f"its node detached: the selection moves to the parent ({tv.selected})")
+check(tv.selected is None, f"its node detached: nothing is selected, nothing replaces it ({tv.selected})")
+check(not any(e[0] == "select" for e in log), "and no on_select (only the user changes the selection)")
 try:
     tv.selected = TN("stranger")
     check(False, "selecting a node not in the tree raises ValueError")
 except ValueError:
     check(True, "selecting a node not in the tree raises ValueError")
 a2.children.append(a2a)
+
+# ---- the selection is the view's own state; only the user changes it (#730 review, E) --------
+tv.selected = a2a
+log.clear()
+tv.collapse(A)
+check(tv.selected is a2a and tv.node_at(tv.to_global((PAD + 2, PAD + ch * 1.5))) is not a2a,
+      f"collapsing an ancestor keeps the (now hidden) selection: {tv.selected}")
+check(not any(e[0] == "select" for e in log), "collapse: no on_select")
+tv.focus()
+key("down")   # a hidden selection: navigation starts from its nearest visible row (A)
+check(tv.selected is B and log[-1] == ("select", "B"), f"Down from a selection hidden under A selects the row after A: {log}")
+tv.selected = a2a
+tv.collapse(A)
+log.clear()
+key("up")
+check(tv.selected is A and log == [("select", "A")], f"Up from it selects the row before A (clamped: A itself): {log}")
+tv.selected = None
+log.clear()
+key("down")
+check(tv.selected is A and log == [("select", "A")], "Down with nothing selected selects the first row")
+tv.selected = None
+key("up")
+check(tv.selected is A, "Up with nothing selected selects the first row too")
+tv.selected = None
+key("end")
+check(tv.selected is tv.node_at(tv.to_global((PAD + 2, PAD + ch * (tv.visible_rows - 0.5)))), "End selects the last row")
+tv.selected = None
+log.clear()
+key("right")
+key("enter")
+check(tv.selected is None and log == [], "Left/Right/Enter with nothing selected do nothing (and pass)")
+tv.selected = a2a
+a2.detach()
+check(tv.selected is None, "an ancestor of the selection removed: nothing is selected")
+A.children.append(a2)
+tv.selected = B
+log.clear()
+tv.selected = C
+check(log == [], "setting `selected` never calls on_select")
 
 # ---- scrolling: the wheel, the anchor --------------------------------------------------------
 big = TN("big", children=[TN(f"n{i}") for i in range(60)])

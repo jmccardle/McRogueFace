@@ -103,7 +103,7 @@ void UITreeView::resize(float w, float h)
     } catch (const std::exception& e) {
         reportFailure(e);
     }
-    keepInView(rowIndex(selected_));
+    keepInView(rowIndex(selected()));
     markDirty();
 }
 
@@ -130,8 +130,8 @@ void UITreeView::setModel(std::shared_ptr<mcrf::TreeModel> model)
     model_ = std::move(model);
     node_model_ = dynamic_cast<mcrf::NodeTreeModel*>(model_.get());
     expanded_.clear();
-    selected_ = hovered_ = anchor_ = right_pressed_ = 0;
-    selected_path_.clear();
+    selection_.clear();
+    hovered_ = anchor_ = right_pressed_ = 0;
     top_ = hscroll_ = 0;
     rows_dirty_ = true;
     markPaint();
@@ -161,18 +161,10 @@ void UITreeView::rebuild()
             if (model_->valid(*it)) ++it;
             else it = expanded_.erase(it);
         }
-        if (selected_ && !model_->valid(selected_)) {
-            // The selection went away: the nearest ancestor that is still there (no on_select).
-            TreeKey keep = 0;
-            for (auto it = selected_path_.rbegin(); it != selected_path_.rend(); ++it)
-                if (model_->valid(*it)) {
-                    keep = *it;
-                    break;
-                }
-            selected_ = keep;
-            if (keep) selected_path_.resize(static_cast<size_t>(
-                          std::find(selected_path_.begin(), selected_path_.end(), keep) - selected_path_.begin() + 1));
-            else selected_path_.clear();
+        // A selected key that went away drops out; nothing replaces it (and no on_select).
+        for (auto it = selection_.begin(); it != selection_.end();) {
+            if (model_->valid(*it)) ++it;
+            else it = selection_.erase(it);
         }
         if (hovered_ && !model_->valid(hovered_)) hovered_ = 0;
         flatten(0, 0, 0);
@@ -240,10 +232,8 @@ void UITreeView::setGuides(bool on)
 void UITreeView::select(TreeKey key)
 {
     if (key && (!model_ || !model_->valid(key))) key = 0;
-    selected_ = key;
-    selected_path_.clear();
-    for (TreeKey k = key; k; k = model_->parent(k)) selected_path_.push_back(k);
-    std::reverse(selected_path_.begin(), selected_path_.end());
+    selection_.clear();
+    if (key) selection_.insert(key);
     sync();
     keepInView(rowIndex(key));
     markPaint();
@@ -302,9 +292,7 @@ void UITreeView::collapse(TreeKey key, bool all)
     if (!expanded_.erase(key)) return;
     rows_dirty_ = true;
     markPaint();
-    // A selection inside the collapsed subtree moves to it (no on_select).
-    if (std::find(selected_path_.begin(), selected_path_.end(), key) != selected_path_.end() && selected_ != key)
-        select(key);
+    // A selection inside the collapsed subtree stays selected, hidden.
     callCollapse(key);
 }
 
@@ -354,7 +342,7 @@ void UITreeView::paint()
         const VisRow& vr = rows_[static_cast<size_t>(idx)];
         const mcrf::TreeRow row = model_->row(vr.key);
         mcrf::TermColor bg;
-        if (vr.key == selected_) bg = mcrf::TermColor::palette(kSelectedSlot);
+        if (isSelected(vr.key)) bg = mcrf::TermColor::palette(kSelectedSlot);
         else if (vr.key == hovered_) bg = mcrf::TermColor::palette(kHoverSlot);
         const bool filled = bg.kind != mcrf::TermColor::Kind::Default;
         int x = 0;    // logical column (before the horizontal scroll)
@@ -490,13 +478,23 @@ void UITreeView::callSelect(TreeKey key)
 
 void UITreeView::userSelect(TreeKey key)
 {
-    if (key == selected_) {
+    if (key == selected() && selection_.size() == 1) {
         sync();
         keepInView(rowIndex(key));
         return;
     }
     select(key);
-    callSelect(selected_);
+    callSelect(selected());
+}
+
+int UITreeView::navigationRow() const
+{
+    // The selected row; a hidden selection's nearest visible ancestor; -1 with nothing selected.
+    for (TreeKey k = selected(); k; k = model_->parent(k)) {
+        const int i = rowIndex(k);
+        if (i >= 0) return i;
+    }
+    return -1;
 }
 
 bool UITreeView::hasActivateHandler() const { return hasPy(on_activate) || static_cast<bool>(activate_hook); }
@@ -599,18 +597,23 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
     sync();
     const int n = static_cast<int>(rows_.size());
     if (n == 0) return InputResult::Pass;
-    const int idx = rowIndex(selected_);
+    // Up/Down/PageUp/PageDown move from navigationRow(): the selected row, or for a selection
+    // hidden by a collapse its nearest visible ancestor's row. With nothing selected, they and
+    // Home select the first row. Left/Right/Enter/Space/* act on the selected row only when it is
+    // visible: with nothing selected or the selection hidden, they pass.
+    const int from = navigationRow();
+    const int idx = rowIndex(selected());
     auto go = [&](int i) {
         userSelect(rows_[static_cast<size_t>(std::clamp(i, 0, n - 1))].key);
         return InputResult::Consumed;
     };
     switch (ev.key) {
-        case sf::Keyboard::Down: return go(idx < 0 ? 0 : idx + 1);
-        case sf::Keyboard::Up: return go(idx < 0 ? 0 : idx - 1);
+        case sf::Keyboard::Down: return go(from < 0 ? 0 : from + 1);
+        case sf::Keyboard::Up: return go(from < 0 ? 0 : from - 1);
         case sf::Keyboard::Home: return go(0);
         case sf::Keyboard::End: return go(n - 1);
-        case sf::Keyboard::PageDown: return go(idx < 0 ? 0 : idx + std::max(1, pageRows() - 1));
-        case sf::Keyboard::PageUp: return go(idx < 0 ? 0 : idx - std::max(1, pageRows() - 1));
+        case sf::Keyboard::PageDown: return go(from < 0 ? 0 : from + std::max(1, pageRows() - 1));
+        case sf::Keyboard::PageUp: return go(from < 0 ? 0 : from - std::max(1, pageRows() - 1));
         default: break;
     }
     if (idx < 0) return InputResult::Pass;
@@ -1135,8 +1138,8 @@ PyGetSetDef UITreeView::getsetters[] = {
     {"guides", get_guides, set_guides, MCRF_PROPERTY(guides, "Draw guide lines (bool)."), nullptr},
     {"selected", get_selected, set_selected,
      MCRF_PROPERTY(selected, "The selected node (TreeNode | None). Setting it expands its ancestors and scrolls it "
-                             "into view, without calling on_select. If the selected node leaves the tree, the "
-                             "selection moves to its nearest ancestor still there."),
+                             "into view, without calling on_select. If the selected node leaves the tree, nothing is "
+                             "selected (None; no on_select); collapsing an ancestor keeps it selected, hidden."),
      nullptr},
     {"visible_rows", get_visible_rows, nullptr,
      MCRF_PROPERTY(visible_rows, "How many rows the expanded tree has (int, read-only), on screen or not."), nullptr},
@@ -1148,7 +1151,9 @@ PyGetSetDef UITreeView::getsetters[] = {
      MCRF_PROPERTY(scroll_row, "The first row shown (int). Clamped; it stays on the same node when rows appear above."),
      nullptr},
     {"on_select", get_on_select, set_on_select,
-     MCRF_PROPERTY(on_select, "Called as on_select(node or None) when the user changes the selection (callable | None)."),
+     MCRF_PROPERTY(on_select, "Called as on_select(node) when the user changes the selection: a click, the arrow keys, "
+                              "Home/End, PageUp/PageDown (callable | None). Never for `selected = x`, a collapse, or the "
+                              "selected node's removal."),
      nullptr},
     {"on_activate", get_on_activate, set_on_activate,
      MCRF_PROPERTY(on_activate, "Called as on_activate(node) on a right click on a row or Enter (callable | None). "
