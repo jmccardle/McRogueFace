@@ -52,7 +52,7 @@ bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, 
 HitPath hitTest(const InputRoot& root, sf::Vector2f pos, HitClass cls, HitPath* passive)
 {
     HitPath rev;
-    if (!root.children) return rev;
+    if (!root.children || !root.visible) return rev;
     descend(*root.children, pos - root.offset, hitMask(cls), rev, passive);
     std::reverse(rev.begin(), rev.end());
     return rev;
@@ -65,6 +65,23 @@ bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawab
     for (const auto& c : *root.children)
         if (c.get() == &child) return true;
     return false;
+}
+
+InputEvent inRootSpace(const InputRoot& root, const InputEvent& ev)
+{
+    InputEvent e = ev;
+    if (root.space == InputRoot::Space::Window) e.pos = e.local = ev.pixel;
+    return e;
+}
+
+const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& node)
+{
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = node.getParent(); p; p = p->getParent()) top = p;
+    const UIDrawable& t = top ? *top : node;
+    for (const auto& root : stack)
+        if (stillLinked(root, nullptr, t)) return &root;
+    return nullptr;
 }
 
 bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
@@ -97,6 +114,39 @@ InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent&
         if (result != InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
     }
     return result;
+}
+
+InputResult bubbleButton(WindowInput::Capture& capture, const InputRoot& root, const HitPath& path,
+                         const InputEvent& ev, bool press, unsigned bit)
+{
+    const bool window_space = root.space == InputRoot::Space::Window;
+    bool own_capture = press;
+    const InputResult result = bubble(root, path, ev, true,
+        [&](const HitNode& hop) {
+            if (own_capture) capture = WindowInput::Capture{hop.node, bit, ev.serial, window_space};
+        },
+        [&](const HitNode& hop, InputResult r) {
+            if (!own_capture) return;
+            if (capture.serial != ev.serial || capture.holder.lock() != hop.node) own_capture = false;
+            else if (r != InputResult::Consumed) capture = WindowInput::Capture{};
+        });
+    // Nobody consumed it (or a handler raised): no capture (4.5, 7).
+    if (own_capture && result != InputResult::Consumed) capture = WindowInput::Capture{};
+    return result;
+}
+
+void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind kind)
+{
+    InputEvent ev;
+    ev.kind = kind;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;
+    ev.mods = in.mods;
+    ev.pos = space == InputRoot::Space::Window ? in.pointer_px : in.pointer;
+    ev.pixel = in.pointer_px;
+    ev.local = ev.pos;
+    ev.buttons_down = in.buttons_down;
+    deliver(d, ev, ev.pos, &d, true);
 }
 
 InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,

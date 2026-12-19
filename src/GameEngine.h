@@ -13,6 +13,7 @@
 #include "SceneTransition.h"
 #include "Profiler.h"
 #include "InputEvent.h"
+#include "EngineOverlay.h"
 // ImGui is only available for SFML builds (not headless, not SDL2)
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
 #include "ImGuiConsole.h"
@@ -440,6 +441,9 @@ public:
     // #730: the input state of a window. One window today (id 0); any other id is a bug.
     mcrf::WindowInput& windowInput(mcrf::WindowId window = 0);
     const mcrf::WindowInput& windowInput(mcrf::WindowId window = 0) const;
+    // #730: the engine overlay of a window (src/EngineOverlay.h), looked up like its input
+    // state. One window today (id 0); any other id is a bug.
+    mcrf::EngineOverlay& overlay(mcrf::WindowId window = 0);
 
     // #730: the event being dispatched, or null outside a dispatch. Set for the duration of
     // its handlers and restored afterwards, so an event injected from a handler nests. Window
@@ -473,14 +477,25 @@ public:
     // unless that consumed it (truthy) or changed the current scene, the focused drawable and
     // its ancestors (PyScene::routeFocusChain).
     void routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
-    // #495, #730: a text event, routed as keys are: scene.on_text, then the focus chain, except
-    // the text of a keystroke whose key scene.on_key consumed (WindowInput::scene_took_keystroke).
+    // #495, #730: a text event, routed as keys are: the engine overlay's focus chain first (D2),
+    // then scene.on_text, then the focus chain. A keystroke's text goes only where its key could
+    // still have gone: that of a key the overlay consumed goes to the overlay only; that of a key
+    // scene.on_key consumed (WindowInput::scene_took_keystroke) to scene.on_text only.
     void dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
+    // #730 (D2): a key event, before the scene sees it. A PRESSED goes to the engine overlay's
+    // focus chain; consumed (truthy, or a raise), the key is the overlay's until its RELEASED
+    // (WindowInput::overlay_keys) and this returns true. The REPEATED and RELEASED of such a key
+    // go to the overlay only (true); those of any other key are the game's (false). True also
+    // when an exit is pending.
+    bool routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
 
-    // #590: mouse capture (the state is WindowInput::capture; PyScene dispatches). One pointer,
-    // one capture, whatever scene is current.
+    // #590: mouse capture (the state is WindowInput::capture; routeButton dispatches). One
+    // pointer, one capture, whatever scene is current.
     // The holder, or null when there is no capture or its holder no longer exists.
     std::shared_ptr<UIDrawable> mouseCaptureHolder();
+    // #730: the holder as Python may see it (mcrfpy.mouse.capture): null also when the engine
+    // overlay holds the capture, since no overlay drawable is ever handed to Python.
+    std::shared_ptr<UIDrawable> userMouseCaptureHolder();
     // A release the window never received: deliver to the holder the release of each captured
     // button in `mask`, at the last known pointer position, and end its share of the capture.
     // Run on a new press of a captured button and on focus loss (processEvent). False when a
@@ -488,10 +503,10 @@ public:
     bool releaseCapturedButtons(unsigned mask);
     // #730 (plan 4.4, 4.5; review S9): the current scene is about to stop being current (called
     // where `scene` changes, while the old scene is still current). Every drawable it hovers
-    // gets its exit, at the last pointer position, then the capture's holder the release of
-    // each button it holds, then its focused drawable gets on_unfocus (the scene keeps it,
-    // PyScene::suspendFocus). The next motion enters
-    // the new scene's drawables.
+    // gets its exit, at the last pointer position, then the capture's holder, if it is the
+    // scene's, the release of each button it holds, then its focused drawable gets on_unfocus
+    // (the scene keeps it, PyScene::suspendFocus). The engine overlay's hover, capture and
+    // focus are untouched. The next motion enters the new scene's drawables.
     void leaveSceneInput();
     // #730 (plan 5): a scene has just become current (after its on_enter): its remembered
     // focus, if still focusable, gets on_focus again.
@@ -525,7 +540,51 @@ private:
     // Translate into an InputEvent and dispatch it.
     void processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected);
 
+    // #730 (plan 3): pointer routing over the window's ordered roots, [overlay, current scene].
+    // The roots, topmost first: the engine overlay's, then the current scene's (if it is a
+    // PyScene).
+    std::vector<mcrf::InputRoot> inputStack();
+    // A button event: to the capture's holder (#590), whichever root it is under; else to the
+    // engine overlay if its Click hit path is non-empty (an unconsumed event stops there, as at
+    // any root); else to the scene (PyScene::routeButton). A press checks the overlay's focus.
+    void routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
+    // A wheel event: the overlay's Scroll hit path if non-empty, else the scene's.
+    void routeScroll(const mcrf::InputEvent& ev);
+    // #590: a button event for the capture's holder, wherever the pointer is: delivered with the
+    // holder as target, in its root's space (`window_space` for a holder no longer under any
+    // root), `over` when a click here would reach the holder itself.
+    void deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev, bool window_space);
+    // #730 (plan 4.4): a pointer motion. The hover hit path is the overlay's if non-empty, else
+    // the scene's; the passive sets follow it (overlay's, then the scene's). Diffed against
+    // the window's hover state (hoverDiff).
+    void routeHover(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
+    // The hover hit-test and diff of routeHover at `ev`; `moves`: a motion (MouseMove to every
+    // hovered drawable and the capture's holder).
+    void hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool moves);
+    // #730: once per frame (doFrame, runSimFrame), before the timers: if the engine overlay's
+    // content changed under a still pointer (EngineOverlay::takeHoverDirty) and the pointer is
+    // in the window, re-run the hover diff at its last position, without moves.
+    void refreshOverlayHover();
+    // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
+    // diff, against nothing; exits report `pos` / `pixel`.
+    void clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel);
+    // The current scene stops being current: its drawables leave the hover state (with their
+    // exits); the overlay's keep theirs. At the last pointer position.
+    void clearSceneHover(mcrf::WindowInput& in);
+    // One hovered drawable of a new hover state: its depth (ancestors above it) and whether it
+    // is under the engine overlay.
+    struct HoverNow { std::shared_ptr<UIDrawable> node; unsigned depth; bool window_space; };
+    // The hover diff: the new state (`now`) and every `hovered` bit are committed first, then the
+    // drawables that left get MouseExit (deepest first), those that came get MouseEnter
+    // (outermost first), and, for a motion (`moves`), every hovered drawable gets MouseMove,
+    // and the capture's holder (#590) its MouseMove once, wherever the pointer is. A drawable
+    // gets a kind only if it handles or tracks it; each in its root's space. `target`: the
+    // deepest node of the hover hit path.
+    void hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, std::vector<HoverNow> now,
+                   UIDrawable* target, bool moves);
+
     mcrf::WindowInput main_input;                    // #730: window 0
+    mcrf::EngineOverlay main_overlay{0};             // #730: window 0's engine overlay
     const mcrf::InputEvent* current_event = nullptr; // #730: see currentEvent()
     // Sets current_event for one dispatch and restores the outer one (an injected event nests).
     struct EventScope {
@@ -560,6 +619,10 @@ public:
     ViewportMode getViewportMode() const { return viewportMode; }
     std::string getViewportModeString() const;
     sf::Vector2f windowToGameCoords(const sf::Vector2f& windowPos) const;
+    // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
+    // injects in game coordinates (#601). Both are written out once (src/ViewMapping.h), from
+    // the game view and the render size, so they are exact inverses on every backend.
+    sf::Vector2f gameToWindowCoords(const sf::Vector2f& gamePos) const;
 
     // Shader system (#106) - shared intermediate texture for shader rendering
     static sf::RenderTexture& getShaderIntermediate();
@@ -580,7 +643,8 @@ public:
     // windowed: capture_target, never the window) and copies it into `out`, synchronously,
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
-    // passes and the window is not touched. Overlays (profiler, ImGui console) are not drawn.
+    // passes and the window is not touched. Overlays (profiler, ImGui console, the engine
+    // overlay of #730) are not drawn.
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);

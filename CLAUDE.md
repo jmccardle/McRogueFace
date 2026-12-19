@@ -1012,6 +1012,38 @@ the interpreter is torn down (recorded at `claimClock()`). The clock owner's own
 (`atexit` handlers and `__del__` on the main thread may take it). A driver that stops
 stepping but stays alive while a non-daemon thread waits in `lock()` still hangs the exit.
 
+**Engine overlay (#730).** `mcrf::EngineOverlay` (`src/EngineOverlay.h`) is an engine-owned
+root, one per window, owned by `GameEngine` beside the window's `WindowInput`
+(`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
+content (the native console will be the first). Content joins and leaves only through
+`add()`/`remove()`. **Draw slot:** `doFrame()` only, in window pixels (a pixel view, not
+`gameView`), after `endRender()` and the profiler, before ImGui, and not at all while empty;
+never `renderScene()`, so no screenshot and no `get_metrics()` count shows it. **Routing:**
+pointer input runs over the window's ordered roots `[overlay, current scene]`
+(`GameEngine::routeButton`/`routeScroll`/`routeHover`, `inputStack()`): the capture's holder
+first, whichever root it is under (`mcrf::rootOf`); else the overlay if its hit path is
+non-empty (unconsumed, the event stops there, as at any root); else the scene
+(`PyScene::routeButton`/`routeScroll`). Each root sees its own space (`InputRoot::space`;
+`InputEvent::pixel` is the window-pixel position). A scene switch ends only the scene's hover
+and capture. Hover is hit-tested on motion, so content that appears, disappears or moves under
+a still pointer marks it (`add()`/`remove()` do; other changes call `markHoverDirty()`) and
+the next frame re-runs the diff at the last pointer position (`refreshOverlayHover`). The
+overlay has its own keyboard focus (never `scene.focused`): a press on its content focuses it,
+any other press clears it; while focused, keys and text go to its chain first and only a
+truthy return consumes. A key keeps the owner its PRESSED found until the RELEASED: one the
+overlay consumed is its own (`WindowInput::overlay_keys`; Unknown keys, which cannot be told
+apart, share `unknown_key_owner`), never held for the game, and gets its RELEASED even if
+the ImGui console swallowed it. A keystroke's text goes only where its key could still have
+gone: a key the overlay consumed types into the overlay only; a key `scene.on_key` consumed
+types into `scene.on_text` only (not the overlay, not the focus chain). **Rules for overlay content:**
+never create a `Timer` or an `Animation` for it (the cookbook launcher sweeps both; tick from
+`doFrame` as `TerminalLayer::tickAll` does); never give an overlay drawable a Python wrapper
+(`to_python`, a converter; `mcrfpy.mouse.capture` is None for an overlay holder); release
+anything Python it ever holds in `EngineOverlay::release()` (called by
+`releasePythonReferences()`, #468). There is no Python access to it: the test that it is absent
+from children/find/screenshots/hit-testing and survives the launcher lands with the console
+(`feat/native-console`), its first occupant.
+
 `tools/lint_bindings.py` (tree-sitter, `make lint-bindings`) enforces all of this:
 identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
 `PyObject_New`), direct `PythonObjectCache::` use, a new reference passed inline to a
