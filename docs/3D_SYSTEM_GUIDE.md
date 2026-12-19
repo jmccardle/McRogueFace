@@ -996,6 +996,33 @@ clean.enable_dither = False
 ```
 <!-- /snippet -->
 
+### Decals and coplanar layers
+
+A thin layer lying on a surface (a decal, a painted band, an eye's iris on a flat face) fights
+the surface for the depth test. Under `enable_vertex_snap` a small lift does not fix it: snap
+moves each vertex up to half a texel sideways without changing its depth, which tilts each
+triangle's depth plane. Two meshes with different triangles get different errors, largest
+where the surface is oblique to the camera or `render_resolution` is low, so a lift that clears
+the worst angle visibly floats at the best one.
+
+Give the layer a `depth_bias` instead. While that entity's model draws, its depth is pulled
+toward the camera by a slope-scaled offset (`glPolygonOffset(b, b)`), which grows with the same
+screen-space slope as the snap error. Negative is toward the camera; use -1 for a layer on a
+surface and one more step for each layer stacked on that. It is per entity: a child does not
+inherit its parent's. The value is ignored by the headless build, which draws nothing.
+
+<!-- source: tests/regression/issue_737_depth_bias_test.py region=layers -->
+```python
+# An eye on a flat face: the iris lies on the face, the pupil on the iris. Each stacked
+# layer is pulled one more step toward the camera. Children do not inherit depth_bias.
+face = mcrfpy.Entity3D()
+iris = mcrfpy.Entity3D(depth_bias=-1.0)
+pupil = mcrfpy.Entity3D(depth_bias=-2.0)
+face.children.append(iris)
+face.children.append(pupil)
+```
+<!-- /source -->
+
 ---
 
 ## 12. Testing 3D
@@ -1140,7 +1167,7 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
