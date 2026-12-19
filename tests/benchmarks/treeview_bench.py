@@ -9,10 +9,13 @@ Reports:
   scroll      per frame: the wheel scrolls three rows, then a render (every visible row repaints,
               no flatten).
   select      per frame: Down moves the selection, then a render (two rows repaint).
-  edit        per frame: one node's text changes, then a render (a flatten: any TreeNode change
-              moves the one generation).
+  edit        per frame: one node's text changes, then a render (a flatten: a change in the view's
+              tree moves its generation).
   baseline    per frame: a render with nothing changed (what every frame costs anyway).
   flatten     one node's text changes, then visible_rows (the flatten alone, no render).
+  other       a node of ANOTHER view's small tree changes, then the big view's visible_rows (it must
+              not flatten: each tree has its own generation, #730 review). Compare with flatten.
+  detached    a node removed from the big tree changes, then its visible_rows (no flatten either).
 
 Frame times include the PNG save of automation.screenshot() (the only way to render headless);
 `baseline` is that cost with the tree idle.
@@ -98,6 +101,34 @@ def main():
         tv.visible_rows
         samples.append((time.perf_counter() - t) * 1000)
     print(f"flatten  {ms(samples)}  ({rows} rows, no render)")
+
+    small = TN("small", children=[TN("s0"), TN("s1")])
+    tv2 = mcrfpy.TreeView(pos=(620, 0), size=(200, 100), root=small)
+    sc.children.append(tv2)
+
+    def edit_other():
+        counter[0] += 1
+        small.children[0].text = f"s0 ({counter[0]})"
+
+    def sync_after(action):
+        out = []
+        for _ in range(FRAMES):
+            action()
+            t = time.perf_counter()
+            tv.visible_rows
+            out.append((time.perf_counter() - t) * 1000)
+        return out
+
+    print(f"other    {ms(sync_after(edit_other))}  (another tree's node, then the big view's sync)")
+    gone = tops[1].children[0]
+    tops[1].children.remove(gone)
+    frame()
+
+    def edit_detached():
+        counter[0] += 1
+        gone.text = f"gone ({counter[0]})"
+
+    print(f"detached {ms(sync_after(edit_detached))}  (a node no longer in the tree, then its sync)")
 
 
 if __name__ == "__main__":

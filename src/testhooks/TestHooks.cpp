@@ -19,6 +19,7 @@
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
 #include "widgets/UITreeView.h"
+#include "widgets/TreeNode.h"
 #include "widgets/UITextArea.h"
 #include "widgets/WidgetCommon.h"
 #include <iostream>
@@ -230,6 +231,23 @@ PyObject* explorerGeneration(PyObject*, PyObject*)
     return PyLong_FromUnsignedLongLong(explorer().generation());
 }
 
+// treeview_model, view -> {"entries": keys the view's NodeTreeModel holds, "generation": g}
+PyObject* treeviewModel(PyObject*, PyObject* view)
+{
+    if (!PyObject_TypeCheck(view, &mcrfpydef::PyUITreeViewType)) {
+        PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.treeview_model: a TreeView");
+        return nullptr;
+    }
+    auto& v = reinterpret_cast<PyUITreeViewObject*>(view)->data;
+    mcrf::NodeTreeModel* m = v ? v->nodeModel() : nullptr;
+    if (!m) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.treeview_model: no node model");
+        return nullptr;
+    }
+    return Py_BuildValue("{s:n,s:K}", "entries", (Py_ssize_t)m->entryCount(), "generation",
+                         (unsigned long long)m->generation());
+}
+
 // ---- a native TreeView over the explorer model, on the overlay ---------------------------------
 
 std::weak_ptr<UITreeView>& overlayTree()
@@ -307,6 +325,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, explorer_check, MCRF_SIG("(row: int, on: bool)", "bool"), MCRF_DESC("Toggle a row's check box; True if the model took it."))},
     {"explorer_generation", explorerGeneration, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, explorer_generation, MCRF_SIG("()", "int"), MCRF_DESC("The explorer model's generation (views rebuild when it moves)."))},
+    {"treeview_model", treeviewModel, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, treeview_model, MCRF_SIG("(view: TreeView)", "dict"), MCRF_DESC("The entry count and generation of a Python TreeView's node model."))},
     {"tree_open", treeOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, tree_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native TreeView of the explorer model on the engine overlay."))},
     {"tree_state", treeState, METH_NOARGS,

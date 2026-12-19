@@ -10,7 +10,10 @@
 // The identity pin (#436, #443) is held exactly while the node has an owner, synced in
 // TreeNode::syncIdentityPin(). A node never appears on an overlay path.
 //
-// Every change a view would show bumps one global generation (TreeNode::generation()).
+// Generations are per tree (#730 review): every change a view would show stamps the TOP node of
+// the edited node's tree (touch()) with a fresh value of one process-wide counter, so an edit in
+// one tree never makes a view of another tree re-flatten, and a model's generation (the larger of
+// its root's stamp and its own) never repeats a value, even when its root is replaced.
 #include "Common.h"
 #include "PyWrap.h"
 #include "Python.h"
@@ -63,8 +66,11 @@ public:
     void removeFromParent();                // out of its parent node, or out of its model's root
     void removeChildAt(size_t index);
 
-    static uint64_t generation();
-    static void touch();                    // something a view shows changed
+    // Something a view shows changed in this node's tree: stamp the tree's top node.
+    void touch();
+    // The stamp of the tree whose top this node is (meaningful on a top node).
+    uint64_t treeGeneration() const { return tree_generation_; }
+    static uint64_t nextGeneration();       // a fresh value of the process-wide counter
 
     // The model's key for this node: unique for the process, never reused.
     TreeKey key() const { return key_; }
@@ -86,6 +92,7 @@ private:
     NodeTreeModel* root_of_ = nullptr;
     PyObject* data_ = nullptr;
     TreeKey key_;
+    uint64_t tree_generation_ = 0;
 };
 
 // The TreeModel over one root TreeNode. Keys are TreeNode::key(); with show_root false the root's
@@ -107,7 +114,7 @@ public:
     bool contains(const TreeNode& node) const;
 
     // TreeModel
-    uint64_t generation() const override { return TreeNode::generation(); }
+    uint64_t generation() const override;
     bool hasChildren(TreeKey key) const override;
     void children(TreeKey key, std::vector<TreeKey>& out) override;
     TreeRow row(TreeKey key) override;
@@ -128,9 +135,18 @@ private:
     void dropRoot();                        // the root moved elsewhere (no Python code runs)
     TreeKey remember(const std::shared_ptr<TreeNode>& n);
 
+    void prune() const;                     // drop entries for nodes gone or out of the tree
+
     std::shared_ptr<TreeNode> root_;
     bool show_root_ = false;
+    uint64_t own_generation_ = 0;           // setRoot / dropRoot / setShowRoot
+    // Keys handed out -> nodes. Weak, and pruned (remember(): when it has doubled since the last
+    // prune) of nodes that died or left the tree, so it stays O(nodes in the tree) and a weak
+    // entry never keeps a discarded node's allocation (make_shared) alive for long.
     mutable std::unordered_map<TreeKey, std::weak_ptr<TreeNode>> nodes_;
+    mutable size_t pruned_size_ = 0;
+public:
+    size_t entryCount() const { return nodes_.size(); }   // tests (the test hooks)
 };
 
 }  // namespace mcrf

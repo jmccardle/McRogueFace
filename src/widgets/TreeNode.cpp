@@ -12,7 +12,7 @@ namespace mcrf {
 
 namespace {
 std::atomic<uint64_t> g_next_key{1};
-uint64_t g_generation = 1;
+std::atomic<uint64_t> g_generation{1};
 
 // Keep a node's wrapper alive across a move: releasing the old owner's pin before the new one
 // takes it would otherwise free a wrapper only the pin held (and lose a subclass's identity).
@@ -49,8 +49,15 @@ void TreeNode::setData(PyObject* obj)
     Py_XDECREF(old);
 }
 
-uint64_t TreeNode::generation() { return g_generation; }
-void TreeNode::touch() { ++g_generation; }
+uint64_t TreeNode::nextGeneration() { return g_generation.fetch_add(1) + 1; }
+
+void TreeNode::touch()
+{
+    TreeNode* top = this;
+    std::shared_ptr<TreeNode> up;
+    while ((up = top->parent_.lock())) top = up.get();
+    top->tree_generation_ = nextGeneration();
+}
 
 bool TreeNode::isAncestorOf(const TreeNode& n) const
 {
@@ -81,7 +88,7 @@ void TreeNode::detachChild(size_t index)
     std::shared_ptr<TreeNode> child = children_[index];   // alive until the pin is released
     children_.erase(children_.begin() + static_cast<long>(index));
     child->parent_.reset();
-    touch();
+    touch();   // this node's tree changed (the child is a tree of its own now)
     child->syncIdentityPin();
 }
 
@@ -113,7 +120,7 @@ void TreeNode::link(const std::shared_ptr<TreeNode>& parent, size_t index, const
         v.erase(v.begin() + old);
         index = std::min(index, v.size());
         v.insert(v.begin() + static_cast<long>(index), child);
-        touch();
+        parent->touch();
         return;
     }
     child->removeFromParent();
@@ -121,7 +128,7 @@ void TreeNode::link(const std::shared_ptr<TreeNode>& parent, size_t index, const
     index = std::min(index, v.size());
     v.insert(v.begin() + static_cast<long>(index), child);
     child->parent_ = parent;
-    touch();
+    parent->touch();
     child->syncIdentityPin();
 }
 
@@ -143,7 +150,7 @@ void TreeNode::replaceChildren(const std::shared_ptr<TreeNode>& parent, const st
     for (const auto& c : list) c->parent_ = parent;
     for (const auto& c : old)
         if (!seen.count(c.get())) c->parent_.reset();
-    touch();
+    parent->touch();
     for (const auto& c : list) c->syncIdentityPin();
     for (const auto& c : old)
         if (!seen.count(c.get())) c->syncIdentityPin();
@@ -197,7 +204,7 @@ void NodeTreeModel::setRoot(const std::shared_ptr<TreeNode>& node)
     if (node) {
         root_ = node;
         node->root_of_ = this;
-        TreeNode::touch();
+        own_generation_ = TreeNode::nextGeneration();
         node->syncIdentityPin();
     }
 }
@@ -208,7 +215,7 @@ void NodeTreeModel::dropRoot()
     root_.reset();
     if (!old) return;
     old->root_of_ = nullptr;
-    TreeNode::touch();
+    own_generation_ = TreeNode::nextGeneration();
     old->syncIdentityPin();
 }
 
@@ -216,7 +223,7 @@ void NodeTreeModel::setShowRoot(bool on)
 {
     if (on == show_root_) return;
     show_root_ = on;
-    TreeNode::touch();
+    own_generation_ = TreeNode::nextGeneration();
 }
 
 bool NodeTreeModel::contains(const TreeNode& n) const
@@ -227,9 +234,25 @@ bool NodeTreeModel::contains(const TreeNode& n) const
     return p->root_of_ == this;
 }
 
+uint64_t NodeTreeModel::generation() const
+{
+    return std::max(own_generation_, root_ ? root_->treeGeneration() : 0);
+}
+
+void NodeTreeModel::prune() const
+{
+    for (auto it = nodes_.begin(); it != nodes_.end();) {
+        auto n = it->second.lock();
+        if (n && contains(*n)) ++it;
+        else it = nodes_.erase(it);
+    }
+    pruned_size_ = nodes_.size();
+}
+
 TreeKey NodeTreeModel::remember(const std::shared_ptr<TreeNode>& n)
 {
     nodes_[n->key()] = n;
+    if (nodes_.size() > 2 * pruned_size_ + 64) prune();   // amortized O(1) per entry
     return n->key();
 }
 
@@ -293,8 +316,7 @@ TreeKey NodeTreeModel::parent(TreeKey key) const
     if (!n) return 0;
     auto p = n->parent();
     if (!p || (p == root_ && !show_root_)) return 0;
-    nodes_[p->key()] = p;   // the caller may ask about it next
-    return p->key();
+    return const_cast<NodeTreeModel*>(this)->remember(p);   // the caller may ask about it next
 }
 
 TreeRow NodeTreeModel::row(TreeKey key)
@@ -323,7 +345,7 @@ void NodeTreeModel::loaded(TreeKey key)
     auto n = node(key);
     if (n && n->lazy) {
         n->lazy = false;
-        TreeNode::touch();
+        n->touch();
     }
 }
 
@@ -333,7 +355,7 @@ bool NodeTreeModel::setNodeChecked(TreeKey key, bool checked)
     if (!n || !n->checked) return false;
     if (*n->checked != checked) {
         n->checked = checked;
-        TreeNode::touch();
+        n->touch();
     }
     return true;
 }
@@ -472,7 +494,7 @@ int set_text(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "text") || !W::pyLabel(v, n->text, "text")) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_detail(PyObject* self, void*) { NODE_OR_FAIL(nullptr); return W::pyStr(n->detail); }
@@ -480,7 +502,7 @@ int set_detail(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "detail") || !W::pyLabel(v, n->detail, "detail")) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_icon(PyObject* self, void*) { NODE_OR_FAIL(nullptr); return W::pyStr(n->icon); }
@@ -488,7 +510,7 @@ int set_icon(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "icon") || !icon_from(v, n->icon)) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_checked(PyObject* self, void*)
@@ -501,7 +523,7 @@ int set_checked(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "checked") || !checked_from(v, n->checked)) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_color(PyObject* self, void*)
@@ -514,7 +536,7 @@ int set_color(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "color") || !color_from(v, n->color)) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_bold(PyObject* self, void*) { NODE_OR_FAIL(nullptr); return PyBool_FromLong(n->bold); }
@@ -522,7 +544,7 @@ int set_bold(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "bold") || !W::pyBool(v, n->bold, "bold")) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_lazy(PyObject* self, void*) { NODE_OR_FAIL(nullptr); return PyBool_FromLong(n->lazy); }
@@ -530,7 +552,7 @@ int set_lazy(PyObject* self, PyObject* v, void*)
 {
     NODE_OR_FAIL(-1);
     if (W::refuseDelete(v, "lazy") || !W::pyBool(v, n->lazy, "lazy")) return -1;
-    TreeNode::touch();
+    n->touch();
     return 0;
 }
 PyObject* get_data(PyObject* self, void*)
@@ -641,7 +663,7 @@ int init(PyTreeNodeObject* self, PyObject* args, PyObject* kwds)
     n.bold = b;
     n.lazy = lz;
     n.setData(data);
-    TreeNode::touch();
+    n.touch();
     n.syncIdentityPin();
     return 0;
 }
