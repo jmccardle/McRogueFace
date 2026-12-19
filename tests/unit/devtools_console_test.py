@@ -9,7 +9,7 @@ Covers: running lines in __main__ (once, `_`, blocks, errors that do not end the
 streams restored, history (Up), the nested-submit refusal (R1), Esc and the hotkey (D4), the
 keyboard sink (D3: a focused console swallows every key, F-keys and arrows included, and a
 press on the scene -- consumed by it or not -- gives the keyboard back), and
-set_dev_console(False/True).
+set_dev_console(False/True), and minimizing a focused console releases the keyboard.
 """
 import sys
 
@@ -128,6 +128,17 @@ def scenario(timer, runtime):
     automation.click((650, 650))
     tap("right")
     r["box_focus"] = (scene.focused is box, list(focused_keys))
+    # ---- minimizing the focused console (right press on its title bar) gives the keyboard back -
+    grave()                              # focus the console again
+    del keys[:]
+    automation.rightClick((200, 6))      # minimize
+    tap("f5")
+    r["minimized_keys"] = list(keys)
+    automation.rightClick((200, 6))      # restore: a press on the console, which focuses it
+    del keys[:]
+    tap("f5")
+    r["restored_keys"] = list(keys)
+    tap("escape")                        # shown, unfocused
     # ---- the hotkey on a focused console closes it ------------------------------------------
     grave()                              # focus
     grave()                              # close
@@ -176,6 +187,9 @@ check(r["after_scene_click"] == [("F5", "PRESSED"), ("F5", "RELEASED")],
       f"a press on the scene that the scene consumed gives the keyboard back: {r['after_scene_click']}")
 check(r["box_focus"] == (True, ["RIGHT", "RIGHT"]),
       f"a press on a focusable scene drawable focuses it and its keys arrive: {r['box_focus']}")
+check(r["minimized_keys"] == [("F5", "PRESSED"), ("F5", "RELEASED")],
+      f"minimizing the focused console releases the keyboard: {r['minimized_keys']}")
+check(r["restored_keys"] == [], f"restoring it (a press on it) focuses it again: {r['restored_keys']}")
 check(r["closed"] == [("F5", "PRESSED"), ("F5", "RELEASED")], f"the hotkey on a focused console closes it: {r['closed']}")
 check(r["disabled"] == [("F5", "PRESSED"), ("F5", "RELEASED"), ("GRAVE", "PRESSED"), ("GRAVE", "RELEASED")],
       f"set_dev_console(False) closes the console and frees Grave: {r['disabled']}")

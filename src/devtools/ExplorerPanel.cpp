@@ -110,6 +110,9 @@ void ExplorerPanel::buildParts()
     };
     setButtons({refresh_btn_, auto_btn_});
     DevTools* tools = &tools_;
+    minimize_hook = [tools, this](bool on) {
+        if (on) tools->releaseFocusIn(this);   // a collapsed title bar does not keep the keyboard
+    };
     close_hook = [tools]() {
         tools->hideExplorer();
         return true;

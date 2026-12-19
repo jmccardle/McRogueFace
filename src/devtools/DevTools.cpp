@@ -51,6 +51,13 @@ void DevTools::releaseFocus()
     overlay_.setFocus(game->windowInput(overlay_.id()), nullptr);
 }
 
+void DevTools::releaseFocusIn(const UIPanel* panel)
+{
+    auto* game = McRFPy_API::game;
+    if (!game || !focusWithin(panel)) return;
+    overlay_.setFocus(game->windowInput(overlay_.id()), nullptr);
+}
+
 // ---- showing and hiding -------------------------------------------------------------------------
 
 bool DevTools::consoleVisible() const

@@ -79,6 +79,9 @@ public:
     bool ownsFocus() const;
     // Esc: the overlay's focus goes, the tools stay open.
     void releaseFocus();
+    // A tool minimized: the overlay's focus goes if it was within `panel` (a collapsed title
+    // bar must not keep the keyboard).
+    void releaseFocusIn(const UIPanel* panel);
     // Whether the overlay's focus is within `panel` (null: false).
     bool focusWithin(const UIPanel* panel) const;
 

@@ -135,6 +135,9 @@ void ConsolePanel::buildParts()
         else tools->showExplorer(false);
     };
     setButtons({smaller_, larger_, colour_btn_, copy_btn_, clear_btn_, send_btn_, editor_btn_, explorer_btn_});
+    minimize_hook = [tools, this](bool on) {
+        if (on) tools->releaseFocusIn(this);   // a collapsed title bar does not keep the keyboard
+    };
     close_hook = [tools]() {
         tools->hideConsole();
         return true;   // handled: hidden through the tools (kept, with its log and history)

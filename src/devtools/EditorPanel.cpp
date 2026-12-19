@@ -75,6 +75,9 @@ void EditorPanel::buildParts()
     };
     setButtons({run_btn_, syntax_btn_, clear_btn_});
     DevTools* tools = &tools_;
+    minimize_hook = [tools, this](bool on) {
+        if (on) tools->releaseFocusIn(this);   // a collapsed title bar does not keep the keyboard
+    };
     close_hook = [tools]() {
         tools->hideEditor();
         return true;
