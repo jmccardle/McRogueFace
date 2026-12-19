@@ -62,7 +62,8 @@ public:
     // must not end the page's interpreter).
     enum class ExitPolicy { Defer, Report };
     // Run `src` (UTF-8). `filename` names the code in tracebacks; the frames before the first
-    // one in `filename` are cut. `colour`: the streams' isatty() and the traceback's colorize=.
+    // one in `filename` are cut. `colour`: the traceback's colorize= (the streams' isatty() is
+    // always False, so pydoc pages into the log; sys.stdin is a ConsoleStdin whose reads raise).
     // Needs the GIL. Never leaves a Python error set.
     static Result run(const std::string& src, Mode mode, const char* filename,
                       const std::shared_ptr<ConsoleChannel>& channel, bool colour,
@@ -70,8 +71,7 @@ public:
     // Whether a run is in progress (the re-entrancy guard).
     static bool running();
     // A ConsoleStream writing to `channel` as `stream`: a new reference, or null with an error.
-    static PyObject* makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream,
-                                bool colour);
+    static PyObject* makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream);
 };
 
 }  // namespace mcrf

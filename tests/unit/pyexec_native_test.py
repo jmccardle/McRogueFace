@@ -74,10 +74,45 @@ check(sys.stdout is not real_out and isinstance(sys.stdout, __import__("io").Str
       "code that set its own sys.stdout keeps it (REPL semantics)")
 check(sys.stderr is real_err, "the other stream is restored")
 sys.stdout = real_out
-r = run("import sys; s = sys.stdout; print(s.isatty(), s.encoding, s.writable())", "single", True)
-check(r["out"] == "True utf-8 True\n", f"stream attributes, colour on: {r['out']!r}")
+r = run("import sys; s = sys.stdout; print(s.isatty(), s.encoding, s.errors, s.writable())", "single", True)
+check(r["out"] == "False utf-8 backslashreplace True\n", f"stream attributes, colour on: {r['out']!r}")
 r = run("import sys; print(sys.stdout.isatty())", "single", False)
-check(r["out"] == "False\n", "isatty() follows colour")
+check(r["out"] == "False\n", "isatty() is False with colour off too")
+r = run("import sys; sys.stdout.writelines(['a', 'b\\n'])", "single")
+check(r["out"] == "ab\n", f"writelines(): {r}")
+
+
+# ---- no terminal: help() pages into the log, input() raises (never blocks on the real stdin) ----
+class FakeTTY:
+    """A stdin that claims to be a terminal and must never be read."""
+
+    def isatty(self):
+        return True
+
+    def readline(self, *a):
+        raise AssertionError("the console read the real stdin")
+
+    read = readline
+
+
+real_in = sys.stdin
+fake_in = sys.stdin = FakeTTY()
+r = run("import pydoc; print(pydoc.getpager() is pydoc.plain_pager)", "single", True)
+check(r["out"] == "True\n", f"pydoc pages with the plain pager during a run (no less on the terminal): {r}")
+plain = r["out"] == "True\n"
+# (help() only once the pager is the plain one: another would page on the terminal and block)
+r = run("help(len)", "single", True) if plain else {"result": "skipped", "out": ""}
+check(r["result"] == "done" and "len(" in r["out"], f"help() text lands in the console's output: {r['result']} {r['out'][:60]!r}")
+r = run("input('? ')", "single", False)
+check(r["result"] == "error" and "RuntimeError" in r["err"] and "not available in the developer console" in r["err"],
+      f"input() raises a clear error: {r['result']} {r['err'].splitlines()[-1:]}")
+check("AssertionError" not in r["err"], "the real stdin was never read")
+r = run("import sys; print(sys.stdin.isatty(), sys.stdin.readable())", "single", True)
+check(r["out"] == "False True\n", f"the console's stdin is no terminal: {r}")
+check(sys.stdin is fake_in, "sys.stdin restored after the runs")
+r = run("import sys, io; sys.stdin = io.StringIO('typed\\n')", "single")
+check(isinstance(sys.stdin, __import__("io").StringIO), "code that set its own sys.stdin keeps it")
+sys.stdin = real_in
 r = run("import sys, io\ntry:\n    sys.stdout.fileno()\nexcept io.UnsupportedOperation:\n    print('ok')\n", "eval_or_exec")
 check(r["out"] == "ok\n", f"fileno() raises io.UnsupportedOperation: {r}")
 
@@ -99,8 +134,8 @@ check(r["out"] == "refused\n", f"a nested run is refused: {r}")
 
 # ---- __main__ untouched ---------------------------------------------------------------------
 # (this script is __main__ too: its own names, and what the console code bound)
-added = set(vars(__main__)) - before - {"n", "x", "m", "f", "R", "_", "io", "s", "sys"} - {
-    "before", "builtins", "r"}
+added = set(vars(__main__)) - before - {"n", "x", "m", "f", "R", "_", "io", "s", "sys", "pydoc"} - {
+    "before", "builtins", "r", "plain", "FakeTTY", "real_in", "fake_in"}
 check(not added, f"nothing else added to __main__: {sorted(added)}")
 
 # ---- SystemExit inside a frame: deferred, re-raised by step() (#557) ----------------------------

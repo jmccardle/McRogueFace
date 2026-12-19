@@ -41,7 +41,6 @@ typedef struct {
     PyObject_HEAD
     std::weak_ptr<mcrf::ConsoleChannel> channel;   // placement-new'd (tp_alloc zero-fills)
     mcrf::ConsoleChannel::Stream stream;
-    bool colour;
 } PyConsoleStreamObject;
 
 PyObject* stream_write(PyConsoleStreamObject* self, PyObject* arg)
@@ -60,14 +59,21 @@ PyObject* stream_write(PyConsoleStreamObject* self, PyObject* arg)
     return PyLong_FromSsize_t(n);
 }
 
+PyObject* stream_writelines(PyConsoleStreamObject* self, PyObject* lines)
+{
+    mcrf::PyRef it(PyObject_GetIter(lines));
+    if (!it) return nullptr;
+    while (mcrf::PyRef line{PyIter_Next(it.get())}) {
+        mcrf::PyRef r(stream_write(self, line.get()));
+        if (!r) return nullptr;
+    }
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyObject* stream_none(PyObject*, PyObject*) { Py_RETURN_NONE; }
 PyObject* stream_true(PyObject*, PyObject*) { Py_RETURN_TRUE; }
 PyObject* stream_false(PyObject*, PyObject*) { Py_RETURN_FALSE; }
-
-PyObject* stream_isatty(PyConsoleStreamObject* self, PyObject*)
-{
-    return PyBool_FromLong(self->colour);
-}
 
 PyObject* stream_fileno(PyObject*, PyObject*)
 {
@@ -80,7 +86,7 @@ PyObject* stream_fileno(PyObject*, PyObject*)
 }
 
 PyObject* stream_encoding(PyObject*, void*) { return PyUnicode_FromString("utf-8"); }
-PyObject* stream_errors(PyObject*, void*) { return PyUnicode_FromString("strict"); }
+PyObject* stream_errors(PyObject*, void*) { return PyUnicode_FromString("backslashreplace"); }
 PyObject* stream_closed(PyObject*, void*) { Py_RETURN_FALSE; }
 PyObject* stream_name(PyConsoleStreamObject* self, void*)
 {
@@ -91,12 +97,14 @@ PyObject* stream_name(PyConsoleStreamObject* self, void*)
 PyMethodDef stream_methods[] = {
     {"write", (PyCFunction)stream_write, METH_O,
      MCRF_METHOD(ConsoleStream, write, MCRF_SIG("(s: str)", "int"), MCRF_DESC("Append s to the console's output; returns len(s)."))},
+    {"writelines", (PyCFunction)stream_writelines, METH_O,
+     MCRF_METHOD(ConsoleStream, writelines, MCRF_SIG("(lines: Iterable[str])", "None"), MCRF_DESC("write() each string of lines, in order."))},
     {"flush", stream_none, METH_NOARGS,
      MCRF_METHOD(ConsoleStream, flush, MCRF_SIG("()", "None"), MCRF_DESC("Nothing to flush: the console drains its output each frame."))},
     {"close", stream_none, METH_NOARGS,
      MCRF_METHOD(ConsoleStream, close, MCRF_SIG("()", "None"), MCRF_DESC("Does nothing: the stream stays open."))},
-    {"isatty", (PyCFunction)stream_isatty, METH_NOARGS,
-     MCRF_METHOD(ConsoleStream, isatty, MCRF_SIG("()", "bool"), MCRF_DESC("Whether the console shows colour (terminal-aware code colours its output)."))},
+    {"isatty", stream_false, METH_NOARGS,
+     MCRF_METHOD(ConsoleStream, isatty, MCRF_SIG("()", "bool"), MCRF_DESC("False: the console is no terminal (pydoc pages into the log, never with a pager on the launching terminal)."))},
     {"writable", stream_true, METH_NOARGS,
      MCRF_METHOD(ConsoleStream, writable, MCRF_SIG("()", "bool"), MCRF_DESC("True."))},
     {"readable", stream_false, METH_NOARGS,
@@ -109,7 +117,7 @@ PyMethodDef stream_methods[] = {
 
 PyGetSetDef stream_getset[] = {
     {"encoding", stream_encoding, nullptr, MCRF_PROPERTY(encoding, "Always 'utf-8' (str, read-only)."), nullptr},
-    {"errors", stream_errors, nullptr, MCRF_PROPERTY(errors, "Always 'strict' (str, read-only)."), nullptr},
+    {"errors", stream_errors, nullptr, MCRF_PROPERTY(errors, "Always 'backslashreplace' (str, read-only): a lone surrogate is written escaped."), nullptr},
     {"closed", stream_closed, nullptr, MCRF_PROPERTY(closed, "Always False (bool, read-only)."), nullptr},
     {"name", (getter)stream_name, nullptr, MCRF_PROPERTY(name, "The stream's name (str, read-only)."), nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr}};
@@ -130,6 +138,70 @@ PyTypeObject PyConsoleStreamType = {
     .tp_methods = stream_methods,
     .tp_getset = stream_getset,
 };
+
+// ---- ConsoleStdin: sys.stdin during a run ------------------------------------------------------
+// The console has no standard input: the real one is the launching terminal (or nothing), and
+// reading it would block the game. Every read raises instead.
+
+constexpr const char* kNoInput = "input() is not available in the developer console (it has no standard input)";
+
+PyObject* stdin_refuse(PyObject*, PyObject*)
+{
+    PyErr_SetString(PyExc_RuntimeError, kNoInput);
+    return nullptr;
+}
+
+PyObject* stdin_name(PyObject*, void*) { return PyUnicode_FromString("<console stdin>"); }
+
+PyMethodDef stdin_methods[] = {
+    {"read", stdin_refuse, METH_VARARGS,
+     MCRF_METHOD(ConsoleStdin, read, MCRF_SIG("(size: int = -1)", "str"), MCRF_DESC("The console has no standard input."), MCRF_RAISES("RuntimeError", "always"))},
+    {"readline", stdin_refuse, METH_VARARGS,
+     MCRF_METHOD(ConsoleStdin, readline, MCRF_SIG("(size: int = -1)", "str"), MCRF_DESC("The console has no standard input (input() reads this)."), MCRF_RAISES("RuntimeError", "always"))},
+    {"readlines", stdin_refuse, METH_VARARGS,
+     MCRF_METHOD(ConsoleStdin, readlines, MCRF_SIG("(hint: int = -1)", "list[str]"), MCRF_DESC("The console has no standard input."), MCRF_RAISES("RuntimeError", "always"))},
+    {"close", stream_none, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, close, MCRF_SIG("()", "None"), MCRF_DESC("Does nothing."))},
+    {"isatty", stream_false, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, isatty, MCRF_SIG("()", "bool"), MCRF_DESC("False."))},
+    {"readable", stream_true, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, readable, MCRF_SIG("()", "bool"), MCRF_DESC("True (every read raises)."))},
+    {"writable", stream_false, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, writable, MCRF_SIG("()", "bool"), MCRF_DESC("False."))},
+    {"seekable", stream_false, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, seekable, MCRF_SIG("()", "bool"), MCRF_DESC("False."))},
+    {"fileno", stream_fileno, METH_NOARGS,
+     MCRF_METHOD(ConsoleStdin, fileno, MCRF_SIG("()", "int"), MCRF_DESC("The stream has no file descriptor."), MCRF_RAISES("io.UnsupportedOperation", "always"))},
+    {nullptr, nullptr, 0, nullptr}};
+
+PyGetSetDef stdin_getset[] = {
+    {"encoding", stream_encoding, nullptr, MCRF_PROPERTY(encoding, "Always 'utf-8' (str, read-only)."), nullptr},
+    {"errors", stream_errors, nullptr, MCRF_PROPERTY(errors, "Always 'backslashreplace' (str, read-only)."), nullptr},
+    {"closed", stream_closed, nullptr, MCRF_PROPERTY(closed, "Always False (bool, read-only)."), nullptr},
+    {"name", stdin_name, nullptr, MCRF_PROPERTY(name, "'<console stdin>' (str, read-only)."), nullptr},
+    {nullptr, nullptr, nullptr, nullptr, nullptr}};
+
+PyTypeObject PyConsoleStdinType = {
+    .ob_base = PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_mcrf_console.ConsoleStdin",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_itemsize = 0,
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_doc = PyDoc_STR("The developer console's sys.stdin during a run (#730): every read raises RuntimeError."),
+    .tp_iter = PyObject_SelfIter,
+    .tp_iternext = [](PyObject*) -> PyObject* {
+        PyErr_SetString(PyExc_RuntimeError, kNoInput);
+        return nullptr;
+    },
+    .tp_methods = stdin_methods,
+    .tp_getset = stdin_getset,
+};
+
+PyObject* makeStdin()
+{
+    if (!(PyConsoleStdinType.tp_flags & Py_TPFLAGS_READY) && PyType_Ready(&PyConsoleStdinType) < 0) return nullptr;
+    return PyConsoleStdinType.tp_alloc(&PyConsoleStdinType, 0);
+}
 
 bool g_running = false;
 
@@ -208,14 +280,13 @@ bool PyExec::running()
     return g_running;
 }
 
-PyObject* PyExec::makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream, bool colour)
+PyObject* PyExec::makeStream(const std::shared_ptr<ConsoleChannel>& channel, ConsoleChannel::Stream stream)
 {
     if (!(PyConsoleStreamType.tp_flags & Py_TPFLAGS_READY) && PyType_Ready(&PyConsoleStreamType) < 0) return nullptr;
     auto* self = (PyConsoleStreamObject*)PyConsoleStreamType.tp_alloc(&PyConsoleStreamType, 0);
     if (!self) return nullptr;
     new (&self->channel) std::weak_ptr<ConsoleChannel>(channel);
     self->stream = stream;
-    self->colour = colour;
     return (PyObject*)self;
 }
 
@@ -239,9 +310,10 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
     PyObject* main = PyImport_AddModule("__main__");   // borrowed
     PyObject* globals = main ? PyModule_GetDict(main) : nullptr;
     if (!globals) return internal("no __main__");
-    PyRef out(makeStream(channel, ConsoleChannel::Stream::Out, colour));
-    PyRef err(out ? makeStream(channel, ConsoleChannel::Stream::Err, colour) : nullptr);
-    PyRef source(err ? PyUnicode_DecodeUTF8(src.data(), (Py_ssize_t)src.size(), "replace") : nullptr);
+    PyRef out(makeStream(channel, ConsoleChannel::Stream::Out));
+    PyRef err(out ? makeStream(channel, ConsoleChannel::Stream::Err) : nullptr);
+    PyRef in(err ? makeStdin() : nullptr);
+    PyRef source(in ? PyUnicode_DecodeUTF8(src.data(), (Py_ssize_t)src.size(), "replace") : nullptr);
     if (!source) return internal("preparing the run");
 
     // 1. Compile, once.
@@ -278,9 +350,16 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
     // 2. The streams, for the run only.
     PyRef old_out(Py_XNewRef(PySys_GetObject("stdout")));
     PyRef old_err(Py_XNewRef(PySys_GetObject("stderr")));
-    if (PySys_SetObject("stdout", out.get()) < 0 || PySys_SetObject("stderr", err.get()) < 0) {
+    PyRef old_in(Py_XNewRef(PySys_GetObject("stdin")));
+    if (PySys_SetObject("stdout", out.get()) < 0 || PySys_SetObject("stderr", err.get()) < 0 ||
+        PySys_SetObject("stdin", in.get()) < 0) {
+        PyRef e(PyErr_GetRaisedException());
         PySys_SetObject("stdout", old_out.get());
-        return internal("redirecting sys.stdout");
+        PySys_SetObject("stderr", old_err.get());
+        PySys_SetObject("stdin", old_in.get());
+        PyErr_Clear();
+        PyErr_SetRaisedException(e.release());
+        return internal("redirecting the standard streams");
     }
 
     // 3. Run, once, in __main__.
@@ -298,6 +377,7 @@ PyExec::Result PyExec::run(const std::string& src, Mode mode, const char* filena
     };
     restore("stdout", out.get(), old_out.get());
     restore("stderr", err.get(), old_err.get());
+    restore("stdin", in.get(), old_in.get());
 
     if (!exc) {
         assert(!PyErr_Occurred());
