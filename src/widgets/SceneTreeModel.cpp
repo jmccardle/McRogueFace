@@ -96,6 +96,7 @@ const char* SceneTreeModel::typeName(const UIDrawable& d)
         case PyObjectsEnum::UIBUTTON: return "Button";
         case PyObjectsEnum::UIPANEL: return "Panel";
         case PyObjectsEnum::UISCROLLVIEW: return "ScrollView";
+        case PyObjectsEnum::UITREEVIEW: return "TreeView";
         case PyObjectsEnum::UINATIVE: return "Native";
     }
     return "Drawable";

@@ -293,6 +293,7 @@ TreeKey NodeTreeModel::parent(TreeKey key) const
     if (!n) return 0;
     auto p = n->parent();
     if (!p || (p == root_ && !show_root_)) return 0;
+    nodes_[p->key()] = p;   // the caller may ask about it next
     return p->key();
 }
 
@@ -315,6 +316,15 @@ bool NodeTreeModel::lazy(TreeKey key) const
 {
     auto n = node(key);
     return n && n->lazy;
+}
+
+void NodeTreeModel::loaded(TreeKey key)
+{
+    auto n = node(key);
+    if (n && n->lazy) {
+        n->lazy = false;
+        TreeNode::touch();
+    }
 }
 
 bool NodeTreeModel::setChecked(TreeKey key, bool checked)

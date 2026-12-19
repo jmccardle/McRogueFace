@@ -49,6 +49,8 @@ public:
     // Whether the item shows an expander although it has no children yet (lazy loading: the
     // view's expand hook may fill it). A lazy item that stays empty after expanding is a leaf.
     virtual bool lazy(TreeKey key) const { return false; }
+    // The view expanded `key` once: a lazy item stops being lazy (empty after it: a leaf).
+    virtual void loaded(TreeKey key) {}
     // The check box was toggled by the user. False: the item has no check box (nothing changed).
     virtual bool setChecked(TreeKey key, bool checked) { return false; }
 

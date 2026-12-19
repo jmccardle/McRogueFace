@@ -114,6 +114,7 @@ public:
     TreeKey parent(TreeKey key) const override;
     bool valid(TreeKey key) const override;
     bool lazy(TreeKey key) const override;
+    void loaded(TreeKey key) override;
     bool setChecked(TreeKey key, bool checked) override;
     std::string describe(TreeKey key) override;
 

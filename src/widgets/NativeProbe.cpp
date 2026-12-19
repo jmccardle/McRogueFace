@@ -12,6 +12,7 @@
 #include "widgets/SceneTreeModel.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
 #include "widgets/UITextArea.h"
 #include "widgets/WidgetCommon.h"
 #include <iostream>
@@ -221,6 +222,62 @@ PyObject* explorerCheck(PyObject* args)
     return PyBool_FromLong(explorer().setChecked(key, on != 0));
 }
 
+// ---- a native TreeView over the explorer model, on the overlay ---------------------------------
+
+std::weak_ptr<UITreeView>& overlayTree()
+{
+    static std::weak_ptr<UITreeView> s;
+    return s;
+}
+
+// tree_open, x, y, w, h -> None: a TreeView of a SceneTreeModel (every scene expanded).
+PyObject* treeOpen(PyObject* args)
+{
+    const char* action = nullptr;
+    float x, y, w, h;
+    if (!PyArg_ParseTuple(args, "sffff", &action, &x, &y, &w, &h)) return nullptr;
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    try {
+        auto model = std::make_shared<mcrf::SceneTreeModel>();
+        auto view = UITreeView::create({w, h}, model);
+        view->position = {x, y};
+        std::vector<mcrf::TreeKey> scenes;
+        model->children(0, scenes);
+        for (auto k : scenes) view->expand(k);
+        overlay->add(view);
+        overlayTree() = view;
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_native_probe: %s", e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// tree_state -> {"rows": n, "selected_row": label or None, "wrappers": live wrappers}
+PyObject* treeState()
+{
+    auto view = overlayTree().lock();
+    if (!view) {
+        PyErr_SetString(PyExc_RuntimeError, "_native_probe: no overlay tree open");
+        return nullptr;
+    }
+    const size_t wrappers = mcrf::live_wrappers().size();
+    const int rows = view->visibleRowCount();
+    mcrf::PyRef sel(view->selected() ? PyUnicode_FromString(view->model()->row(view->selected()).label.c_str())
+                                     : Py_NewRef(Py_None));
+    return Py_BuildValue("{s:i,s:O,s:n}", "rows", rows, "selected", sel.get(), "wrappers", (Py_ssize_t)wrappers);
+}
+
+PyObject* treeRemove()
+{
+    auto* overlay = overlayOrRaise();
+    if (!overlay) return nullptr;
+    if (auto view = overlayTree().lock()) overlay->remove(view);
+    overlayTree().reset();
+    Py_RETURN_NONE;
+}
+
 }  // namespace
 
 PyObject* mcrf::widgets::native_probe(PyObject*, PyObject* args)
@@ -237,6 +294,9 @@ PyObject* mcrf::widgets::native_probe(PyObject*, PyObject* args)
     if (action == "explorer_rows") return explorerRows();
     if (action == "explorer_describe") return explorerDescribe(args);
     if (action == "explorer_check") return explorerCheck(args);
+    if (action == "tree_open") return treeOpen(args);
+    if (action == "tree_state") return treeState();
+    if (action == "tree_remove") return treeRemove();
     PyErr_Format(PyExc_ValueError, "_native_probe: unknown action '%s'", action.c_str());
     return nullptr;
 }

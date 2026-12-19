@@ -128,6 +128,7 @@ TYPE_CLASS = {
     "PyUIPanelType": "identity",
     "PyUIScrollViewType": "identity",
     "PyTreeNodeType": "identity",
+    "PyUITreeViewType": "identity",
     "PyUIEntityCollectionType": "identity", "PyUICollectionType": "identity",
     "PyDijkstraMapType": "identity",
     # 3D

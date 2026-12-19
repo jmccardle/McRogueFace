@@ -47,6 +47,7 @@ enum PyObjectsEnum : int
     UIPANEL,     // #730: Panel
     UINATIVE,    // #730: engine-owned native drawables (mcrf::Tooltip): never wrapped (to_python refuses)
     UISCROLLVIEW,  // #730: ScrollView (a UIFrame subclass; Python: a Frame subtype)
+    UITREEVIEW,    // #730: TreeView
 };
 
 // #730: the kinds whose C++ class is UIFrame or derives from it (children, children_z, ...).

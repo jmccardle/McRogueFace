@@ -264,7 +264,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (42) ===
+=== FROZEN TYPES (43) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1434,6 +1434,65 @@ submodule clipboard
   prop parent: TreeNode | None (ro)
   prop text: str (rw)
   meth detach :: detach() -> None
+[TreeView]
+  prop align: Any (rw)
+  prop bounds: tuple (ro)
+  prop cell_size: Vector (ro)
+  prop draggable: bool (rw)
+  prop focused: bool (ro)
+  prop font: Font | None (rw)
+  prop font_size: int | None (rw)
+  prop global_bounds: tuple (ro)
+  prop global_position: Any (ro)
+  prop guides: bool (rw)
+  prop h: float (rw)
+  prop horiz_margin: float (rw)
+  prop hovered: bool (ro)
+  prop indent: int (rw)
+  prop margin: float (rw)
+  prop name: str (rw)
+  prop on_activate: callable | None (rw)
+  prop on_check: callable | None (rw)
+  prop on_click: Callable | None (rw)
+  prop on_collapse: callable | None (rw)
+  prop on_enter: Callable | None (rw)
+  prop on_exit: Callable | None (rw)
+  prop on_expand: callable | None (rw)
+  prop on_focus: Callable | None (rw)
+  prop on_key: Callable | None (rw)
+  prop on_move: Callable | None (rw)
+  prop on_scroll: Callable | None (rw)
+  prop on_select: callable | None (rw)
+  prop on_text: Callable | None (rw)
+  prop on_unfocus: Callable | None (rw)
+  prop opacity: Any (rw)
+  prop parent: Any (rw)
+  prop pos: Vector (rw)
+  prop root: TreeNode | None (rw)
+  prop scroll_row: int (rw)
+  prop selected: TreeNode | None (rw)
+  prop show_root: bool (rw)
+  prop size: Any (rw)
+  prop theme: Theme | None (rw)
+  prop vert_margin: float (rw)
+  prop visible: bool (rw)
+  prop visible_rows: int (ro)
+  prop w: float (rw)
+  prop x: float (rw)
+  prop y: float (rw)
+  prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth collapse :: collapse(node: TreeNode, all: bool = False) -> None
+  meth expand :: expand(node: TreeNode, all: bool = False) -> bool
+  meth expanded :: expanded(node: TreeNode) -> bool
+  meth focus :: focus() -> None
+  meth move :: move(dx, dy) or (delta) -> None
+  meth node_at :: node_at(pos: Vector) -> TreeNode | None
+  meth realign :: realign() -> None
+  meth resize :: resize(width, height) or (size) -> None
+  meth reveal :: reveal(node: TreeNode) -> None
+  meth scroll_to :: scroll_to(node: TreeNode) -> None
+  meth unfocus :: unfocus() -> None
 [Vector]
   prop int: Any (ro)
   prop x: float (rw)

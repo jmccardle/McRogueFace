@@ -15,6 +15,7 @@
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
 #include "3d/Viewport3D.h"
 #include "McRFPy_API.h"
 #include "PythonObjectCache.h"
@@ -107,6 +108,8 @@ static std::shared_ptr<UIDrawable> extractDrawable(PyObject* o) {
         return ((PyUIButtonObject*)o)->data;
     if (PyObject_TypeCheck(o, &PyUIPanelType))
         return ((PyUIPanelObject*)o)->data;
+    if (PyObject_TypeCheck(o, &PyUITreeViewType))
+        return ((PyUITreeViewObject*)o)->data;
     return nullptr;
 }
 

@@ -15,6 +15,7 @@
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
 #include "widgets/UIScrollView.h"
+#include "widgets/UITreeView.h"
 #include "3d/Viewport3D.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
@@ -63,6 +64,8 @@ static std::shared_ptr<UIDrawable> extractDrawableShared(PyObject* self, PyObjec
             return ((PyUIButtonObject*)self)->data;
         case PyObjectsEnum::UIPANEL:
             return ((PyUIPanelObject*)self)->data;
+        case PyObjectsEnum::UITREEVIEW:
+            return ((PyUITreeViewObject*)self)->data;
         default:
             PyErr_SetString(PyExc_TypeError, "Invalid UIDrawable derived instance");
             return nullptr;
@@ -1438,6 +1441,7 @@ PyObject* UIDrawable::pyobject_for(std::shared_ptr<UIDrawable> drawable) {
         MCRF_WRAP(UITEXTINPUT, PyUITextAreaObject, PyUITextInputType, UITextArea, o->weakreflist = NULL;)
         MCRF_WRAP(UIBUTTON, PyUIButtonObject, PyUIButtonType, UIButton, o->weakreflist = NULL;)
         MCRF_WRAP(UIPANEL, PyUIPanelObject, PyUIPanelType, UIPanel, o->weakreflist = NULL;)
+        MCRF_WRAP(UITREEVIEW, PyUITreeViewObject, PyUITreeViewType, UITreeView, o->weakreflist = NULL;)
         MCRF_WRAP(UISCROLLVIEW, PyUIFrameObject, PyUIScrollViewType, UIFrame, o->weakreflist = NULL;)
         default:
             PyErr_SetString(PyExc_TypeError, "Unknown UIDrawable derived type");
@@ -2307,6 +2311,7 @@ PyObject* UIDrawable::py_realign(PyObject* self, PyObject* args) {
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITextInputType)) objtype = PyObjectsEnum::UITEXTINPUT;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIButtonType)) objtype = PyObjectsEnum::UIBUTTON;
     else if (PyObject_TypeCheck(self, &mcrfpydef::PyUIPanelType)) objtype = PyObjectsEnum::UIPANEL;
+    else if (PyObject_TypeCheck(self, &mcrfpydef::PyUITreeViewType)) objtype = PyObjectsEnum::UITREEVIEW;
 
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;

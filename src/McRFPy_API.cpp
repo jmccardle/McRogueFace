@@ -120,6 +120,7 @@
 #include "widgets/UITextArea.h"
 #include "widgets/UIButton.h"
 #include "widgets/UIPanel.h"
+#include "widgets/UITreeView.h"
 #include "widgets/UIScrollView.h"
 #include "widgets/TreeNode.h"
 #include "widgets/NativeProbe.h"
@@ -1057,6 +1058,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUIButtonType,
         &mcrfpydef::PyUIPanelType,
         &mcrfpydef::PyUIScrollViewType,
+        &mcrfpydef::PyUITreeViewType,
         nullptr
     };
     for (int i = 0; ui_types_with_callbacks[i] != nullptr; i++) {
@@ -1083,6 +1085,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &mcrfpydef::PyUIPanelType,
         &mcrfpydef::PyUIScrollViewType,  // a Frame subtype: after Frame
         &mcrfpydef::PyTreeNodeType,      // #730: not a drawable
+        &mcrfpydef::PyUITreeViewType,
 
         /*3D entities*/
         &mcrfpydef::PyEntity3DType, &mcrfpydef::PyEntityCollection3DType,
