@@ -1072,13 +1072,17 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
         utf8 += static_cast<char>(0x80 | (cp & 0x3F));
     }
 
-    // #730 (D2): the engine overlay's focus chain first. The text of a key the overlay consumed
-    // is the overlay's alone, whatever its handlers return.
+    // #730 (D2): a keystroke's text goes only where its key could still have gone. The text of
+    // a key the engine overlay consumed is the overlay's alone, whatever its handlers return;
+    // the text of a key scene.on_key consumed never reaches the overlay (nor, below, the focus
+    // chain); any other text goes to the overlay's focus chain first.
+    const bool scene_took = ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke;
     if (ev.keystroke != 0 && in.overlay_took_keystroke == ev.keystroke) {
         main_overlay.routeFocusChain(in, ev);
         return;
     }
-    if (main_overlay.routeFocusChain(in, ev) != mcrf::InputResult::Pass || McRFPy_API::exitPending()) return;
+    if (!scene_took &&
+        (main_overlay.routeFocusChain(in, ev) != mcrf::InputResult::Pass || McRFPy_API::exitPending())) return;
 
     std::shared_ptr<Scene> current = getSceneShared(scene);   // kept alive across the callbacks
     if (!current) return;
@@ -1088,7 +1092,7 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
         : McRFPy_API::triggerTextEvent(utf8);
     if (r != mcrf::InputResult::Pass || McRFPy_API::exitPending() || currentScene() != current.get()) return;
     // The text of a key scene.on_key consumed is the scene's: a hotkey types nothing.
-    if (ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke) return;
+    if (scene_took) return;
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
 }
 

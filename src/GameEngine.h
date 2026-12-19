@@ -477,10 +477,10 @@ public:
     // unless that consumed it (truthy) or changed the current scene, the focused drawable and
     // its ancestors (PyScene::routeFocusChain).
     void routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
-    // #495, #730: a text event, routed as keys are: the engine overlay's focus chain first (D2;
-    // the text of a keystroke the overlay consumed goes nowhere else), then scene.on_text, then
-    // the focus chain, except the text of a keystroke whose key scene.on_key consumed
-    // (WindowInput::scene_took_keystroke).
+    // #495, #730: a text event, routed as keys are: the engine overlay's focus chain first (D2),
+    // then scene.on_text, then the focus chain. A keystroke's text goes only where its key could
+    // still have gone: that of a key the overlay consumed goes to the overlay only; that of a key
+    // scene.on_key consumed (WindowInput::scene_took_keystroke) to scene.on_text only.
     void dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
     // #730 (D2): a key event, before the scene sees it. A PRESSED goes to the engine overlay's
     // focus chain; consumed (truthy, or a raise), the key is the overlay's until its RELEASED
