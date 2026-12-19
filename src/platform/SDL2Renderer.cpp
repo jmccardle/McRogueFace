@@ -1703,6 +1703,23 @@ bool Font::loadFromMemory(const void* data, size_t sizeInBytes) {
     return true;
 }
 
+float Font::getLineSpacing(unsigned int characterSize) const {
+    // Same as SFML 2.6 Font::getLineSpacing/setCurrentSize: size the shared face to
+    // `characterSize` pixels (FT_Set_Pixel_Sizes(face, 0, size)), then read the
+    // FreeType line height. Every other user of this face (FontAtlas, PyFont::metrics)
+    // sets its own size before reading, so changing it here is safe.
+    FT_Face face = static_cast<FT_Face>(ftFace_);
+    if (!face) return 0.f;
+    if (face->size->metrics.x_ppem != characterSize) {
+        FT_Error result = FT_Set_Pixel_Sizes(face, 0, characterSize);
+        if (result != FT_Err_Ok) {
+            std::cerr << "Font: Failed to set font size to " << characterSize << std::endl;
+            return 0.f;
+        }
+    }
+    return static_cast<float>(face->size->metrics.height) / static_cast<float>(1 << 6);
+}
+
 // =============================================================================
 // Shape Drawing (Stubs - implement with vertex generation)
 // =============================================================================
