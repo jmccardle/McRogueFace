@@ -13,6 +13,7 @@
 #include "SceneTransition.h"
 #include "Profiler.h"
 #include "InputEvent.h"
+#include "EngineOverlay.h"
 // ImGui is only available for SFML builds (not headless, not SDL2)
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
 #include "ImGuiConsole.h"
@@ -440,6 +441,9 @@ public:
     // #730: the input state of a window. One window today (id 0); any other id is a bug.
     mcrf::WindowInput& windowInput(mcrf::WindowId window = 0);
     const mcrf::WindowInput& windowInput(mcrf::WindowId window = 0) const;
+    // #730: the engine overlay of a window (src/EngineOverlay.h), looked up like its input
+    // state. One window today (id 0); any other id is a bug.
+    mcrf::EngineOverlay& overlay(mcrf::WindowId window = 0);
 
     // #730: the event being dispatched, or null outside a dispatch. Set for the duration of
     // its handlers and restored afterwards, so an event injected from a handler nests. Window
@@ -526,6 +530,7 @@ private:
     void processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected);
 
     mcrf::WindowInput main_input;                    // #730: window 0
+    mcrf::EngineOverlay main_overlay{0};             // #730: window 0's engine overlay
     const mcrf::InputEvent* current_event = nullptr; // #730: see currentEvent()
     // Sets current_event for one dispatch and restores the outer one (an injected event nests).
     struct EventScope {
@@ -580,7 +585,8 @@ public:
     // windowed: capture_target, never the window) and copies it into `out`, synchronously,
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
-    // passes and the window is not touched. Overlays (profiler, ImGui console) are not drawn.
+    // passes and the window is not touched. Overlays (profiler, ImGui console, the engine
+    // overlay of #730) are not drawn.
     // Returns false with a Python RuntimeError set if called while a render pass is running
     // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
     bool captureFrame(sf::Image& out);

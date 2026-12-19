@@ -303,6 +303,8 @@ void GameEngine::releasePythonReferences()
     auto doomed = std::move(scenes);
     scenes.clear();
     doomed.clear();
+    // #730: the engine overlay's content, after the scenes (its root stays, and holds nothing).
+    main_overlay.release();
 }
 
 GameEngine::~GameEngine()
@@ -743,6 +745,11 @@ void GameEngine::doFrame()
         profilerOverlay->render(*render_target);
     }
 
+    // #730: the engine overlay, in window pixels: after the scene, its transition and the
+    // profiler, before the ImGui console. Never in renderScene(), so no screenshot shows it;
+    // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
+    if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
+
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
     // Render ImGui overlays (console and scene explorer) - SFML builds only
     if (imguiInitialized && !headless) {
@@ -1105,6 +1112,13 @@ mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window)
     if (window != main_input.id)
         throw std::logic_error("GameEngine::windowInput: no window " + std::to_string(window));
     return main_input;
+}
+
+mcrf::EngineOverlay& GameEngine::overlay(mcrf::WindowId window)
+{
+    if (window != main_overlay.id())
+        throw std::logic_error("GameEngine::overlay: no window " + std::to_string(window));
+    return main_overlay;
 }
 
 const mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window) const
@@ -1550,6 +1564,7 @@ void GameEngine::updateViewport() {
     
     // Apply the view (a headless target not yet created gets it when it is, #451)
     if (render_target) render_target->setView(gameView);
+    main_overlay.resize(windowSize);   // #730: the overlay spans the window, in window pixels
 }
 
 sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const {
