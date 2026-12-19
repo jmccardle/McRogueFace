@@ -568,6 +568,21 @@ PyObject* windowImage(PyObject*, PyObject* arg)
     Py_RETURN_NONE;
 }
 
+// console_font_size, px -> int: DevTools::setFontSize(px) (what ⊖/⊕ call), the size in effect
+// returned. Lets a test reach the ends of the range without building every size's atlas.
+PyObject* consoleFontSize(PyObject*, PyObject* arg)
+{
+    const long px = PyLong_AsLong(arg);
+    if (px == -1 && PyErr_Occurred()) return nullptr;
+    if (!McRFPy_API::game || px < 0) {
+        PyErr_SetString(PyExc_ValueError, "_mcrf_testhooks.console_font_size: a size >= 0, with an engine");
+        return nullptr;
+    }
+    auto& tools = McRFPy_API::game->devTools();
+    tools.setFontSize(static_cast<unsigned>(px));
+    return PyLong_FromUnsignedLong(tools.effectiveFontSize());
+}
+
 // console_fault, widget ("input" | "log") -> None: a terminal fault of that console widget, as
 // libghostty-vt would report one (decision N3: reported, never fatal).
 PyObject* consoleFault(PyObject*, PyObject* arg)
@@ -622,6 +637,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_state, MCRF_SIG("()", "dict"), MCRF_DESC("The developer tools' state: enabled, focus, font size, live wrappers of their parts, and the console's log, input, block, prompt and history."))},
     {"window_image", windowImage, METH_O,
      MCRF_METHOD(_mcrf_testhooks, window_image, MCRF_SIG("(path: str)", "None"), MCRF_DESC("Save what the window shows: the captured frame with the engine overlay drawn on top."))},
+    {"console_font_size", consoleFontSize, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, console_font_size, MCRF_SIG("(px: int)", "int"), MCRF_DESC("Set the developer tools' font size as the size buttons do (clamped 8..32); returns the size in effect."))},
     {"console_fault", consoleFault, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {nullptr, nullptr, 0, nullptr}};

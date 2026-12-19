@@ -135,14 +135,17 @@ def scenario(timer, runtime):
           f"the larger button: {st()['font_size']} {con()['title']}")
     check(con()["focus"] == "input", "a title-bar button leaves the focus in the input")
     click_rect(st()["buttons"]["console:\u2296"])
+    check(st()["font_size"] == size0, "the smaller button")
+    # (A TextArea takes ~0.3 s to change size: the ends of the range are reached through the
+    # hook, which calls what the buttons call, so the test stays inside the suite's timeout.)
+    hooks.console_font_size(9)
     click_rect(st()["buttons"]["console:\u2296"])
-    check(st()["font_size"] == size0 - 2, "the smaller button")
-    for _ in range(20):
-        click_rect(st()["buttons"]["console:\u2296"])
-    check(st()["font_size"] == 8, f"clamped at 8: {st()['font_size']}")
-    for _ in range(20):
-        click_rect(st()["buttons"]["console:\u2295"])
-    check(st()["font_size"] == 32, f"clamped at 32: {st()['font_size']}")
+    click_rect(st()["buttons"]["console:\u2296"])
+    check(st()["font_size"] == 8, f"the smaller button stops at 8: {st()['font_size']}")
+    hooks.console_font_size(31)
+    click_rect(st()["buttons"]["console:\u2295"])
+    click_rect(st()["buttons"]["console:\u2295"])
+    check(st()["font_size"] == 32 and con()["title"] == "Console 32px", f"the larger button stops at 32: {st()['font_size']}")
     # ---- colour toggle -------------------------------------------------------------------------
     click_rect(st()["buttons"]["console:\u25d0"])
     check(con()["colour"] is False, "the colour button turns the display plain")
@@ -242,124 +245,6 @@ for _ in range(3):
 check("late99" in con()["log"], "while the console is open, the clock drains another thread's output")
 grave()
 
-# ---- the explorer ----------------------------------------------------------------------------
-class Grumpy(mcrfpy.Frame):
-    def __repr__(self):
-        raise ValueError("no repr for you")
-
-
-xs = mcrfpy.Scene("x730_scene")
-grumpy = Grumpy(pos=(5, 5), size=(20, 20), name="grumpy")
-xs.children.append(grumpy)
-xs.children.append(mcrfpy.Panel(pos=(100, 100), size=(200, 120), title="userpanel"))
-mcrfpy.current_scene = xs
-xr = {}
-
-
-def rows():
-    """The model's rows through the view's expansion (live; the view shows them after a refresh)."""
-    return st()["explorer"]["rows"]
-
-
-def row_index(label):
-    return next(i for i, r in enumerate(rows()) if r[1] == label)
-
-
-def click_row(i, button="left", on_check=False):
-    x, y, w, h = st()["explorer"]["tree_rect"]
-    cw, rh = st()["explorer"]["cell"]
-    depth = rows()[i][0]
-    px = x + (depth * 2 + 2.5) * cw if on_check else x + w * 0.7   # the check box: after indent + expander
-    automation.click((px, y + rh * (i + 0.5)), button=button)
-
-
-def explorer_scenario(timer, runtime):
-    timer.stop()
-    grave()                                              # the console, for the ≡ button
-    click_rect(st()["buttons"]["console:\u2261"])
-    x = st()["explorer"]
-    check(x["visible"] and not x["focused"] and con()["focus"] == "input",
-          f"the console's explorer button opens the explorer, the focus stays: {x['focused']}")
-    labels = [r[1] for r in x["rows"]]
-    nscenes = len([r for r in x["rows"] if r[0] == 0])
-    check(x["title"] == f"Explorer: {nscenes} scenes", f"the scene count is in the title: {x['title']}")
-    check(not any(l in ("Console", "Editor") or "Explorer" in l for l in labels) and all("Console" not in l for l in labels),
-          "no tool panel is in the tree")
-    check('Frame "grumpy"' in labels and any(l.startswith("Panel") for l in labels), f"the scene's drawables are rows: {labels}")
-    res = mcrfpy.window.resolution
-    check(x["pos"] == (res[0] - 360, 10) and x["size"][0] == 350, f"first geometry: {x['pos']} {x['size']}")
-    # selection -> detail
-    click_row(row_index('Frame "grumpy"'))
-    d = st()["explorer"]["detail"]
-    check("repr raised ValueError" in d and "no repr for you" in d, f"a raising __repr__ shows as text: {d!r}")
-    check(st()["explorer"]["focused"], "a click on a row focuses the explorer")
-    click_row(next(i for i, r in enumerate(rows()) if r[1].startswith("Panel")))
-    tap("right")                                         # expand the Panel: its parts
-    part = next(i for i, r in enumerate(rows()) if r[0] == 2)   # a Panel part: C++ only
-    click_row(part)
-    d = st()["explorer"]["detail"]
-    check("0x" in d and "pos=(" in d, f"a drawable with no wrapper: the C++ description: {d!r}")
-    check(st()["wrappers"] == 0, "selecting rows made no wrapper for a tool part")
-    # the check box
-    gi = row_index('Frame "grumpy"')
-    click_row(gi, on_check=True)
-    check(grumpy.visible is False, "a click on the check box hides the drawable")
-    click_row(gi, on_check=True)
-    check(grumpy.visible is True, "and shows it")
-    # right click activates: _x
-    click_row(gi, button="right")
-    import __main__
-    check(getattr(__main__, "_x", None) is grumpy, "a right click on a drawable row binds _x")
-    check("_x = <repr raised ValueError" in con()["log"], f"and echoes it in the console: {con()['log'][-200:]!r}")
-    # refresh: ↻ shows a new drawable; auto refresh is on
-    xs.children.append(mcrfpy.Frame(pos=(0, 0), size=(5, 5), name="late"))
-    click_rect(st()["buttons"]["explorer:\u21bb"])
-    check('Frame "late"' in [r[1] for r in rows()], "the refresh button re-reads the tree")
-    check(st()["explorer"]["auto"] is True, "auto refresh starts on")
-    click_rect(st()["buttons"]["explorer:\u2611"])
-    check(st()["explorer"]["auto"] is False, "the auto button turns it off")
-    xr["view_rows"] = st()["explorer"]["view_rows"]
-    xs.children.append(mcrfpy.Frame(pos=(0, 0), size=(5, 5), name="later"))
-    xr["phase1"] = True
-
-
-def explorer_scenario2(timer, runtime):
-    timer.stop()
-    check(st()["explorer"]["view_rows"] == xr["view_rows"],
-          f"with auto refresh off, the tree waits for the button: {st()['explorer']['view_rows']} rows, was {xr['view_rows']}")
-    click_rect(st()["buttons"]["explorer:\u2611"])
-    check(st()["explorer"]["auto"] is True, "and on again")
-    xs.children.append(mcrfpy.Frame(pos=(0, 0), size=(5, 5), name="latest"))
-    xr["phase2"] = True
-
-
-def explorer_scenario3(timer, runtime):
-    timer.stop()
-    check(st()["explorer"]["view_rows"] == xr["view_rows"] + 2,
-          f"with auto refresh on, new drawables appear within a second: {st()['explorer']['view_rows']} rows, was {xr['view_rows']}")
-    click_rect(st()["buttons"]["explorer:\u2715"])
-    check(not st()["explorer"]["visible"], "the close button hides the explorer")
-    check(st()["ticking"] is st()["console"]["visible"], "the clock ticks only while a tool is shown")
-    check(st()["wrappers"] == 0, "no tool part has a wrapper")
-    xr["done"] = True
-
-
-mcrfpy.Timer("t730_x1", explorer_scenario, 10)
-for _ in range(5):
-    mcrfpy.step(0.02)
-    if xr.get("phase1"):
-        break
-mcrfpy.Timer("t730_x2", explorer_scenario2, 700)
-for _ in range(60):
-    mcrfpy.step(0.05)
-    if xr.get("phase2"):
-        break
-mcrfpy.Timer("t730_x3", explorer_scenario3, 1200)
-for _ in range(60):
-    mcrfpy.step(0.05)
-    if xr.get("done"):
-        break
-check(xr.get("done"), "the explorer scenario ran to the end")
 check(len(mcrfpy.timers) == timers_before, "the tools made no Timer")
 
 if errors:

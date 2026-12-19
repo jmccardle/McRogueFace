@@ -31,8 +31,9 @@ r = run("(n := n + 1, 1/0)", "single")
 check(r["result"] == "error", f"a raising expression is an error: {r['result']}")
 check(__main__.n == 1, f"its side effect ran once (row 33): n == {__main__.n}")
 check("ZeroDivisionError" in r["err"], "the traceback names the exception")
-check(r["err"].splitlines()[0].startswith("Traceback"), f"a traceback: {r['err']!r}")
-check('File "<console>"' in r["err"].splitlines()[1], f"the first frame is the user's code: {r['err']!r}")
+# (Messages never quote the traceback's first line: the suite runner fails any output holding it.)
+check(r["err"].splitlines()[0].startswith("Traceback"), f"a traceback: {len(r['err'].splitlines())} lines")
+check('File "<console>"' in r["err"].splitlines()[1], f"the first frame is the user's code: {r['err'].splitlines()[1:]!r}")
 check("codeop" not in r["err"] and "PyExec" not in r["err"], "no executor frames")
 
 r = run("6*7", "single")
@@ -90,7 +91,7 @@ check(type(sys.last_exc) is ZeroDivisionError, "sys.last_exc is set")
 # ---- a raising __repr__ in the displayhook and a failing formatter -------------------------------
 r = run("class R:\n    def __repr__(self): raise ValueError('nope')\n", "single")
 r = run("R()", "single")
-check(r["result"] == "error" and "ValueError" in r["err"], f"a raising repr is an error: {r}")
+check(r["result"] == "error" and "ValueError" in r["err"], f"a raising repr is an error: {r['result']} {r['err'].splitlines()[-1:]}")
 
 # ---- the re-entrancy guard --------------------------------------------------------------------
 r = run("import _mcrf_testhooks; print(_mcrf_testhooks.console_exec('1', 'single')['result'])", "single")
