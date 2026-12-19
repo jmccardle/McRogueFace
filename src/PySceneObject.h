@@ -3,6 +3,7 @@
 #include "Python.h"
 #include <string>
 #include <memory>
+#include "InputEvent.h"
 
 // Forward declarations
 class PyScene;
@@ -40,8 +41,9 @@ public:
     // Lifecycle callbacks (called from C++)
     static void call_on_enter(PySceneObject* self);
     static void call_on_exit(PySceneObject* self);
-    static void call_on_key(PySceneObject* self, const std::string& key, const std::string& action);
-    static void call_on_text(PySceneObject* self, const std::string& utf8);  // #495
+    // #730: the handler's result (truthy consumes; mcrf::input_result)
+    static mcrf::InputResult call_on_key(PySceneObject* self, const mcrf::InputEvent& ev);
+    static mcrf::InputResult call_on_text(PySceneObject* self, const std::string& utf8);  // #495
     static void call_update(PySceneObject* self, float dt);
     static void call_on_resize(PySceneObject* self, sf::Vector2u new_size);
 

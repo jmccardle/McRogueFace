@@ -6,6 +6,7 @@
 #include "PyMouseButton.h"
 #include "PyInputState.h"
 #include "PyKey.h"
+#include "InputRouter.h"
 
 PyCallable::PyCallable(PyObject* _target)
 {
@@ -67,47 +68,12 @@ PyKeyCallable::PyKeyCallable()
 : PyCallable(Py_None)
 {}
 
-void PyKeyCallable::call(std::string key, std::string action)
+mcrf::InputResult PyKeyCallable::call(const mcrf::InputEvent& ev)
 {
-    if (target == Py_None || target == NULL) return;
-
-    // Convert key string to Key enum (#344: cached member, not EnumMeta.__call__)
-    sf::Keyboard::Key sfml_key = PyKey::from_legacy_string(key.c_str());
-    PyObject* key_enum = PyKey::get_enum_member(static_cast<int>(sfml_key));
-    if (!key_enum) {
-        std::cerr << "Failed to create Key enum for key: " << key << std::endl;
-        PyErr_Print();
-        PyErr_Clear();
-        return;
-    }
-
-    // Convert action string to InputState enum (#344: cached member, #428: shared)
-    PyObject* action_enum = PyInputState::from_action_type(action);
-    if (!action_enum) {
-        Py_DECREF(key_enum);
-        std::cerr << "Failed to create InputState enum for action: " << action << std::endl;
-        PyErr_Print();
-        PyErr_Clear();
-        return;
-    }
-
-    PyObject* args = Py_BuildValue("(OO)", key_enum, action_enum);
-    Py_DECREF(key_enum);
-    Py_DECREF(action_enum);
-
-    if (!args) {
-        std::cerr << "Failed to build arguments for Key callback" << std::endl;
-        PyErr_Print();
-        return;
-    }
-    PyObject* retval = PyCallable::call(args, NULL);
-    Py_DECREF(args);                         // #734
-    if (!retval)
-    {
-        mcrf::print_callback_error("Key");
-        return;
-    }
-    Py_DECREF(retval);                       // #734 (#730 step 7 reads it: truthy consumes)
+    if (target == Py_None || target == NULL) return mcrf::InputResult::Pass;
+    mcrf::PyRef args{mcrf::key_args(ev)};   // #734: released here
+    if (!args) return mcrf::InputResult::Pass;   // reported: an engine error, not the handler's
+    return mcrf::input_result(PyCallable::call(args.get(), NULL), "Key");   // #734: the result too
 }
 
 // #495 - PyTextCallable: scene.on_text(text: str)
@@ -119,23 +85,17 @@ PyTextCallable::PyTextCallable()
 : PyCallable(Py_None)
 {}
 
-void PyTextCallable::call(const std::string& utf8)
+mcrf::InputResult PyTextCallable::call(const std::string& utf8)
 {
-    if (target == Py_None || target == NULL) return;
+    if (target == Py_None || target == NULL) return mcrf::InputResult::Pass;
 
     mcrf::PyRef text(PyUnicode_DecodeUTF8(utf8.data(), utf8.size(), "strict"));
-    if (!text) {
+    mcrf::PyRef args(text ? PyTuple_Pack(1, text.get()) : NULL);
+    if (!args) {
         mcrf::print_callback_error("Text");
-        return;
+        return mcrf::InputResult::Failed;
     }
-    mcrf::PyRef args(PyTuple_Pack(1, text.get()));
-    PyObject* retval = args ? PyCallable::call(args.get(), NULL) : NULL;
-    if (!retval)
-    {
-        mcrf::print_callback_error("Text");
-        return;
-    }
-    Py_DECREF(retval);
+    return mcrf::input_result(PyCallable::call(args.get(), NULL), "Text");
 }
 
 // #230 - PyHoverCallable implementation (position-only for on_enter/on_exit/on_move)

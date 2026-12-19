@@ -113,6 +113,7 @@ namespace mcrfpydef {
                 obj->data->on_exit_unregister();
                 obj->data->on_move_unregister();
                 obj->data->on_scroll_unregister();
+                obj->data->focus_hooks_unregister();
             }
             // Release reference to font object
             Py_CLEAR(obj->font);

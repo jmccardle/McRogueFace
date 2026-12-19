@@ -591,20 +591,25 @@ class Launcher:
                 self.session.entry.title, text)
 
     def _key_handler(self, inner):
+        # scene.on_key runs before the scene's focused drawable (#730), and a truthy return
+        # consumes the key: Esc and F1 return True, so an entry's focused widget never sees
+        # them. Every other key is the entry's: its own on_key's result decides.
         def on_key(key, action):
             if key == mcrfpy.Key.ESCAPE:
                 if action == mcrfpy.InputState.PRESSED:
                     self.back()
-                return
+                return True
             if key == mcrfpy.Key.F1:
                 if action == mcrfpy.InputState.PRESSED:
                     self.bar.visible = not self.bar.visible
-                return
+                return True
             if inner is not None:
                 try:
-                    inner(key, action)
+                    return inner(key, action)
                 except (SystemExit, EntryExit):
                     self.back()   # the entry's own "quit": here that is the way back
+                    return True
+            return None
         return on_key
 
     def _follow_scene(self):

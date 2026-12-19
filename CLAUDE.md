@@ -621,7 +621,10 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
   stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns
   to the menu. Esc and F1 are always the launcher's: an entry cannot consume them (a demo's own
-  Esc handling only works when it runs on its own). `EngineState` restores the writable
+  Esc handling only works when it runs on its own). The launcher's handler is the entry scene's
+  `on_key`, which runs before the scene's focused drawable (#730), and it returns `True` for Esc
+  and F1, so an entry's focused widget never sees them either; any other key returns the entry's
+  own `on_key` result. `EngineState` restores the writable
   attributes of `mcrfpy.window`, `mcrfpy` and `mcrfpy.mouse` (and the random seed); every
   one is either tracked or in `EngineState.UNTRACKED` with its reason, which the launcher
   test enforces, so a new engine setting forces a decision. Threads an entry started cannot be
@@ -632,6 +635,7 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio;
   `cookbook_demos_standalone_test.py` runs every demo as a main script with `--screenshot`; `cookbook_demos_test.py` asserts a real interaction per demo;
   `cookbook_manifest_test.py` holds the build's `recipes/` to the manifest byte for byte;
+  `cookbook_launcher_focus_test.py` keeps Esc and F1 from an entry's focused widget;
   `mcrf_project_test.py` checks `init` and `dist` give a game none of this.
   `MCRF_COOKBOOK_SHOTS=<dir>` makes the launcher test save every entry as a PNG: look at them
   after changing the menu or the manifest.

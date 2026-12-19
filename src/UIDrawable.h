@@ -60,6 +60,10 @@ public:
         std::unique_ptr<PyHoverCallable> exit;    // #140, #230 - position-only
         std::unique_ptr<PyHoverCallable> move;    // #141, #230 - position-only
         std::unique_ptr<PyCallable> scroll;       // #730 - on_scroll(pos, delta)
+        std::unique_ptr<PyCallable> key;          // #730 - on_key(key, action), focus chain
+        std::unique_ptr<PyCallable> text;         // #730 - on_text(text), focus chain
+        std::unique_ptr<PyCallable> focus;        // #730 - on_focus()
+        std::unique_ptr<PyCallable> unfocus;      // #730 - on_unfocus()
         InputHooks() = default;
         InputHooks(const InputHooks& other);      // deep copy (UIDrawable's copy semantics)
     };
@@ -70,6 +74,10 @@ public:
     PyHoverCallable* exitCallable() const { return input_hooks ? input_hooks->exit.get() : nullptr; }
     PyHoverCallable* moveCallable() const { return input_hooks ? input_hooks->move.get() : nullptr; }
     PyCallable* scrollCallable() const { return input_hooks ? input_hooks->scroll.get() : nullptr; }
+    PyCallable* keyCallable() const { return input_hooks ? input_hooks->key.get() : nullptr; }
+    PyCallable* textCallable() const { return input_hooks ? input_hooks->text.get() : nullptr; }
+    PyCallable* focusCallable() const { return input_hooks ? input_hooks->focus.get() : nullptr; }
+    PyCallable* unfocusCallable() const { return input_hooks ? input_hooks->unfocus.get() : nullptr; }
 
     // #730: the kinds of input this drawable HANDLES now, one mcrf::inputBit per InputKind: a
     // property callable is set, or its Python subclass defines the method (class MRO or instance
@@ -95,8 +103,9 @@ public:
         H_ON_CLICK = 1u << 0, H_ON_ENTER = 1u << 1, H_ON_EXIT = 1u << 2, H_ON_MOVE = 1u << 3,
         H_ON_CELL_CLICK = 1u << 4, H_ON_CELL_ENTER = 1u << 5, H_ON_CELL_EXIT = 1u << 6,
         H_ON_SCROLL = 1u << 7,
+        H_ON_KEY = 1u << 8, H_ON_TEXT = 1u << 9, H_ON_FOCUS = 1u << 10, H_ON_UNFOCUS = 1u << 11,
     };
-    static constexpr int kHandlerCount = 8;
+    static constexpr int kHandlerCount = 12;
     static const char* handlerName(int i);        // the attribute name of bit (1 << i)
     // The handler methods its Python subclass gives this drawable now: looked up as attribute
     // lookup would find them (the first class in the MRO that has the name, unless the instance
@@ -133,6 +142,8 @@ public:
     // #730 - the wheel: on_scroll(pos: Vector, delta: Vector)
     void on_scroll_register(PyObject*);
     void on_scroll_unregister();
+    // #730 - keyboard focus: on_key, on_text, on_focus, on_unfocus (all four dropped at once)
+    void focus_hooks_unregister();
 
     // #140, #730: on the window's hover path or in its passive set (PyScene::routeHover)
     bool hovered = false;
@@ -162,6 +173,21 @@ public:
     // #730 - Python API for on_scroll callback
     static PyObject* get_on_scroll(PyObject* self, void* closure);
     static int set_on_scroll(PyObject* self, PyObject* value, void* closure);
+    // #730 - keyboard focus: on_key, on_text, on_focus, on_unfocus (closure: the type enum)
+    static PyObject* get_on_key(PyObject* self, void* closure);
+    static int set_on_key(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_text(PyObject* self, void* closure);
+    static int set_on_text(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_focus(PyObject* self, void* closure);
+    static int set_on_focus(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_on_unfocus(PyObject* self, void* closure);
+    static int set_on_unfocus(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_focused(PyObject* self, void* closure);
+    // #730 - drawable.focus() / drawable.unfocus() (UIDRAWABLE_METHODS)
+    static PyObject* py_focus(const std::shared_ptr<UIDrawable>& self);
+    static PyObject* py_unfocus(const std::shared_ptr<UIDrawable>& self);
+    // #730: the scene this drawable is in (through its top ancestor's scene link), or null.
+    std::shared_ptr<Scene> owningScene() const;
     static PyObject* get_int(PyObject* self, void* closure);
     static int set_int(PyObject* self, PyObject* value, void* closure);
     static PyObject* get_name(PyObject* self, void* closure);

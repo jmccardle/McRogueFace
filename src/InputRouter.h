@@ -10,6 +10,7 @@
 #include "Common.h"
 #include "Python.h"
 #include "InputEvent.h"
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -51,6 +52,17 @@ bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f p
 // Whether `child` is still a child of `parent` (null: a member of `root`).
 bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawable& child);
 
+// #730 (plan 3.3): deliver `ev` along `path` (root first; back() is the target) from the target
+// up to the root, until a node consumes it or fails, an exit is pending (#557), or the link to
+// the node called before is broken (S3): a node taken out of its parent (or out of the root
+// list) since the path was found stops the bubble there. `before` runs before each delivery and
+// `after` after it (the mouse capture of a press). Returns the last delivery's result (Pass if
+// none ran or every node passed). One loop for clicks, the wheel, keys and text.
+using HopHook = std::function<void(const HitNode&, InputResult)>;
+InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent& ev, bool over,
+                   const std::function<void(const HitNode&)>& before = nullptr,
+                   const HopHook& after = nullptr);
+
 // Deliver `ev` to one node with its per-delivery fields set. A native onInput that left a
 // Python error set is reported as a failure of that handler.
 InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
@@ -63,5 +75,10 @@ InputResult input_result(PyObject* result, const char* what);
 
 // (pos: Vector, button: MouseButton, action: InputState) for a button event. New reference, or null with the (engine-side) error printed.
 PyObject* click_args(const InputEvent& ev, sf::Vector2f pos);
+// (key: Key, action: InputState) for a key event, (text: str) for a text event: what
+// scene.on_key / scene.on_text and every drawable's on_key / on_text receive. New reference,
+// or null with the (engine-side) error printed.
+PyObject* key_args(const InputEvent& ev);
+PyObject* text_args(const InputEvent& ev);
 
 }  // namespace mcrf

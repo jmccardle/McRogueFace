@@ -88,6 +88,22 @@ static PyObject* UIDrawable_animate(T* self, PyObject* args, PyObject* kwds)
     return UIDrawable_animate_impl(self->data, Py_TYPE(self)->tp_name, args, kwds);
 }
 
+// #730: drawable.focus() / drawable.unfocus(). Free functions (UIDrawable.cpp), as for
+// animate: UIDrawable is incomplete here.
+PyObject* UIDrawable_focus_impl(const std::shared_ptr<UIDrawable>& target, bool focus);
+
+template<typename T>
+static PyObject* UIDrawable_focus(T* self, PyObject* Py_UNUSED(args))
+{
+    return UIDrawable_focus_impl(self->data, true);
+}
+
+template<typename T>
+static PyObject* UIDrawable_unfocus(T* self, PyObject* Py_UNUSED(args))
+{
+    return UIDrawable_focus_impl(self->data, false);
+}
+
 // Macro to add common UIDrawable methods to a method array (without animate - for base types)
 // #185: Removed get_bounds method - use .bounds property instead
 #define UIDRAWABLE_METHODS_BASE \
@@ -133,6 +149,18 @@ static PyObject* UIDrawable_animate(T* self, PyObject* args, PyObject* kwds)
          MCRF_RAISES("TypeError", "If the target is not of the attribute's type") \
          MCRF_NOTE("This is a convenience method that creates an Animation, starts it, and adds it to the AnimationManager.") \
          MCRF_NOTE("A Grid camera value (zoom, size, center) whose END value is outside its limits raises ValueError; an elastic or back easing that overshoots a limit shows the limit value for those ticks, then rejoins its curve.") \
+     )}, \
+    {"focus", (PyCFunction)UIDrawable_focus<PyObjectType>, METH_NOARGS, \
+     MCRF_METHOD(Drawable, focus, \
+         MCRF_SIG("()", "None"), \
+         MCRF_DESC("Give this drawable its scene's keyboard focus: keys and text that the scene's on_key / on_text do not consume come here."), \
+         MCRF_RAISES("RuntimeError", "If the drawable is not in a scene, or it or an ancestor is hidden") \
+         MCRF_NOTE("The previously focused drawable's on_unfocus runs first, then this one's on_focus. A no-op if it is already focused.") \
+     )}, \
+    {"unfocus", (PyCFunction)UIDrawable_unfocus<PyObjectType>, METH_NOARGS, \
+     MCRF_METHOD(Drawable, unfocus, \
+         MCRF_SIG("()", "None"), \
+         MCRF_DESC("If this drawable has its scene's keyboard focus, clear it (on_unfocus runs). Otherwise nothing happens.") \
      )}, \
     {"realign", (PyCFunction)UIDrawable::py_realign, METH_NOARGS, \
      MCRF_METHOD(Drawable, realign, \
@@ -300,6 +328,39 @@ static int UIDrawable_set_opacity(T* self, PyObject* value, void* closure)
          "Return a truthy value to consume the event; None or False passes it to the parent's on_scroll, and so on up. " \
          "The wheel never captures the mouse and never moves hover: inside a Grid's on_scroll, hovered_cell is the cell under the pointer. " \
          "A subclass may define on_scroll(self, pos, delta) instead." \
+     ), (void*)type_enum}, \
+    {"on_key", (getter)UIDrawable::get_on_key, (setter)UIDrawable::set_on_key, \
+     MCRF_PROPERTY(on_key, \
+         "Keyboard handler while focused (Callable | None). " \
+         "Called with (key: Key, action: InputState) for a key the scene's on_key did not consume, " \
+         "when this drawable is focused or is an ancestor of the focused drawable. " \
+         "Return a truthy value to consume the key; None or False passes it to the parent's on_key, and so on up. " \
+         "A drawable with on_key (or on_text) and on_click is focused by clicking it. " \
+         "A subclass may define on_key(self, key, action) instead." \
+     ), (void*)type_enum}, \
+    {"on_text", (getter)UIDrawable::get_on_text, (setter)UIDrawable::set_on_text, \
+     MCRF_PROPERTY(on_text, \
+         "Text-entry handler while focused (Callable | None). " \
+         "Called with (text: str) for typed text the scene's on_text did not consume, routed as on_key is. " \
+         "The text of a key the scene's on_key consumed is not delivered here. " \
+         "Return a truthy value to consume it. A subclass may define on_text(self, text) instead." \
+     ), (void*)type_enum}, \
+    {"on_focus", (getter)UIDrawable::get_on_focus, (setter)UIDrawable::set_on_focus, \
+     MCRF_PROPERTY(on_focus, \
+         "Called with no arguments when this drawable gets its scene's keyboard focus, or its scene becomes current again while it holds it (Callable | None). " \
+         "Its return value is not read. A subclass may define on_focus(self) instead." \
+     ), (void*)type_enum}, \
+    {"on_unfocus", (getter)UIDrawable::get_on_unfocus, (setter)UIDrawable::set_on_unfocus, \
+     MCRF_PROPERTY(on_unfocus, \
+         "Called with no arguments when this drawable loses its scene's keyboard focus (Callable | None): " \
+         "another drawable is focused, unfocus() or a click elsewhere cleared it, its scene stopped being current (the scene remembers it), " \
+         "or it was removed or hidden (noticed at the next key, press, or read of focused). " \
+         "Its return value is not read. A subclass may define on_unfocus(self) instead." \
+     ), (void*)type_enum}, \
+    {"focused", (getter)UIDrawable::get_focused, NULL, \
+     MCRF_PROPERTY(focused, \
+         "Whether this drawable has its scene's keyboard focus (bool, read-only). " \
+         "Reading it ends a focus whose drawable was removed or hidden." \
      ), (void*)type_enum}
 
 // Alignment system - automatic positioning relative to parent bounds

@@ -51,17 +51,34 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
             if (!capture.buttons) capture = mcrf::WindowInput::Capture{};
             // A holder that no longer exists: the releases of its buttons go to nobody.
             if (holder) deliverCaptured(*holder, ev);
+            // #730 (plan 5, S6): every press checks the focus. A press the capture takes is
+            // part of the holder's gesture: it does not move the focus.
+            if (press && !McRFPy_API::exitPending()) validFocus();
             return;
         }
         capture = mcrf::WindowInput::Capture{};   // a press, and the holder is gone: a fresh click
     }
 
     // #730 (plan row 23): an invisible scene is not drawn, so it takes no pointer input.
-    if (!visible) return;
+    if (!visible) {
+        if (press) validFocus();   // plan 5 (S6): every press checks the focus
+        return;
+    }
     const mcrf::InputRoot root = inputRoot();
     const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Click);
+
+    // #730 (plan 5, decision Q5): a press focuses the deepest drawable on its Click path that
+    // handles a click AND keys or text, else nothing, before the press is dispatched. A
+    // drawable with no click handler is never focused by clicking, even as an ancestor.
+    if (press) {
+        std::shared_ptr<UIDrawable> focusable;
+        for (auto it = path.rbegin(); it != path.rend() && !focusable; ++it)
+            if (takesFocusByClick(*it->node)) focusable = it->node;
+        setFocus(focusable);
+        if (McRFPy_API::exitPending()) return;               // #557 (plan 7)
+        if (game->currentScene() != this) return;            // a focus callback left this scene
+    }
     if (path.empty()) return;
-    UIDrawable* target = path.back().node.get();
 
     // The target, then each ancestor, until one consumes it (plan 3.3). A press is captured by
     // the node that consumes it (4.5): the capture is set on each node before its handler runs,
@@ -69,21 +86,15 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
     // the handler consumed the press. The outer dispatch touches it only while it is its own
     // (tagged with this press's serial): a nested event may have ended or replaced it (S2).
     bool own_capture = press;
-    mcrf::InputResult result = mcrf::InputResult::Pass;
-    for (size_t i = path.size(); i-- > 0;) {
-        const auto& hop = path[i];
-        // Deliver only while the link to the node called before is intact (S3); a node taken
-        // out of the root list is not a root member any more either.
-        if (i + 1 < path.size() && !mcrf::stillLinked(root, hop.node.get(), *path[i + 1].node)) break;
-        if (i == 0 && path.size() > 1 && !mcrf::stillLinked(root, nullptr, *hop.node)) break;
-        if (own_capture) capture = mcrf::WindowInput::Capture{hop.node, bit, ev.serial};
-        result = mcrf::deliver(*hop.node, ev, hop.local, target, true);
-        if (own_capture) {
+    const mcrf::InputResult result = mcrf::bubble(root, path, ev, true,
+        [&](const mcrf::HitNode& hop) {
+            if (own_capture) capture = mcrf::WindowInput::Capture{hop.node, bit, ev.serial};
+        },
+        [&](const mcrf::HitNode& hop, mcrf::InputResult r) {
+            if (!own_capture) return;
             if (capture.serial != ev.serial || capture.holder.lock() != hop.node) own_capture = false;
-            else if (result != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
-        }
-        if (result != mcrf::InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
-    }
+            else if (r != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
+        });
     // Nobody consumed it (or a handler raised): no capture (4.5, 7).
     if (own_capture && result != mcrf::InputResult::Consumed) capture = mcrf::WindowInput::Capture{};
 }
@@ -94,17 +105,8 @@ void PyScene::routeScroll(const mcrf::InputEvent& ev)
     if (!visible) return;   // plan row 23: an invisible scene takes no pointer input
     const mcrf::InputRoot root = inputRoot();
     const mcrf::HitPath path = mcrf::hitTest(root, ev.pos, mcrf::HitClass::Scroll);
-    if (path.empty()) return;
-    UIDrawable* target = path.back().node.get();
-    // The target, then each ancestor, until one consumes it (plan 3.3), while the link to the
-    // node called before is intact (S3), as routeButton does.
-    for (size_t i = path.size(); i-- > 0;) {
-        const auto& hop = path[i];
-        if (i + 1 < path.size() && !mcrf::stillLinked(root, hop.node.get(), *path[i + 1].node)) break;
-        if (i == 0 && path.size() > 1 && !mcrf::stillLinked(root, nullptr, *hop.node)) break;
-        const mcrf::InputResult result = mcrf::deliver(*hop.node, ev, hop.local, target, true);
-        if (result != mcrf::InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
-    }
+    // The target, then each ancestor, until one consumes it (plan 3.3).
+    mcrf::bubble(root, path, ev, true);
 }
 
 void PyScene::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev)
@@ -119,6 +121,108 @@ void PyScene::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev)
         over = !path.empty() && path.back().node.get() == &holder;
     }
     mcrf::deliver(holder, ev, local, &holder, over);
+}
+
+// ============================================================================
+// #730 (plan 5): keyboard focus
+// ============================================================================
+
+bool PyScene::inScene(const UIDrawable& d)
+{
+    std::shared_ptr<UIDrawable> top;
+    for (auto p = d.getParent(); p; p = p->getParent()) top = p;
+    const UIDrawable& t = top ? *top : d;
+    if (t.parent_scene.lock().get() != this) return false;
+    for (const auto& e : *ui_elements)
+        if (e.get() == &t) return true;
+    return false;
+}
+
+bool PyScene::focusable(const UIDrawable& d)
+{
+    if (!d.visible) return false;
+    for (auto p = d.getParent(); p; p = p->getParent())
+        if (!p->visible) return false;
+    return inScene(d);
+}
+
+bool PyScene::takesFocusByClick(const UIDrawable& d)
+{
+    using mcrf::InputKind; using mcrf::inputBit;
+    const unsigned interest = d.inputInterest();
+    return (interest & inputBit(InputKind::MouseButton)) &&
+           (interest & (inputBit(InputKind::Key) | inputBit(InputKind::Text)));
+}
+
+namespace {
+void sendFocus(GameEngine* game, UIDrawable& d, mcrf::InputKind kind)
+{
+    auto& in = game->windowInput(0);
+    mcrf::InputEvent ev;
+    ev.kind = kind;
+    ev.window = in.id;
+    ev.serial = ++in.event_serial;
+    ev.mods = in.mods;
+    ev.pos = ev.local = in.pointer;
+    ev.buttons_down = in.buttons_down;
+    mcrf::deliver(d, ev, ev.pos, &d, true);
+}
+}  // namespace
+
+void PyScene::setFocus(std::shared_ptr<UIDrawable> d)
+{
+    auto old = focus.lock();
+    if (old == d) {
+        if (!d) { focus.reset(); focus_notified = false; }   // an expired focus: owed nothing
+        return;
+    }
+    const bool owed = old && focus_notified;
+    focus = d;
+    focus_notified = false;
+    const uint64_t serial = ++focus_serial;
+    if (owed) sendFocus(game, *old, mcrf::InputKind::FocusOut);
+    if (McRFPy_API::exitPending() || focus_serial != serial || !d) return;   // #557; overtaken
+    if (game->currentScene() != this) return;   // remembered; resumeFocus() delivers it
+    focus_notified = true;
+    sendFocus(game, *d, mcrf::InputKind::FocusIn);
+}
+
+void PyScene::suspendFocus()
+{
+    auto f = focus.lock();
+    if (!f || !focus_notified) return;
+    focus_notified = false;
+    ++focus_serial;
+    sendFocus(game, *f, mcrf::InputKind::FocusOut);
+}
+
+void PyScene::resumeFocus()
+{
+    if (game->currentScene() != this || focus_notified) return;
+    auto f = focus.lock();
+    if (!f || !focusable(*f)) return;   // removed or hidden while away: cleared lazily
+    focus_notified = true;
+    ++focus_serial;
+    sendFocus(game, *f, mcrf::InputKind::FocusIn);
+}
+
+std::shared_ptr<UIDrawable> PyScene::validFocus()
+{
+    auto f = focus.lock();
+    if (f && focusable(*f)) return f;
+    setFocus(nullptr);
+    f = focus.lock();   // an on_unfocus may have focused something else
+    return f && focusable(*f) ? f : nullptr;
+}
+
+void PyScene::routeFocusChain(const mcrf::InputEvent& ev)
+{
+    auto f = validFocus();
+    if (!f || McRFPy_API::exitPending() || game->currentScene() != this) return;
+    mcrf::HitPath path;   // root first: the scene's drawable down to the focused one
+    for (auto n = f; n; n = n->getParent()) path.push_back({n, ev.pos});
+    std::reverse(path.begin(), path.end());
+    mcrf::bubble(inputRoot(), path, ev, true);
 }
 
 void PyScene::doAction(std::string name, std::string type)

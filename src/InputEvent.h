@@ -60,6 +60,9 @@ struct WindowInput {
     WindowId id = 0;
     uint64_t event_serial = 0;       // the last InputEvent::serial handed out
     uint64_t keystroke = 0;          // #564: serial of the last key event; its text shares it
+    // #730 (plan 5): the keystroke whose PRESS (or REPEAT) scene.on_key consumed: its text still
+    // goes to scene.on_text, but not to the focus chain (a scene hotkey types nothing).
+    uint64_t scene_took_keystroke = 0;
 
     sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
     sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);

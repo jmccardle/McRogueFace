@@ -40,6 +40,31 @@ public:
     // The scene's drawables as the router's root, sorted by z_index as render() draws them.
     mcrf::InputRoot inputRoot();
 
+    // #730 (plan 5): keyboard focus.
+    // Whether `d` is attached under this scene (its top ancestor is one of the scene's drawables).
+    bool inScene(const UIDrawable& d);
+    // Whether `d` may hold this scene's focus: attached under it and visible up its parent chain.
+    bool focusable(const UIDrawable& d);
+    // Whether a press on `d` focuses it: it handles a click (decision Q5) and keys or text.
+    static bool takesFocusByClick(const UIDrawable& d);
+    // Move the focus to `d` (null: none). The new state first, then the old drawable's
+    // FocusOut (if it was given its FocusIn), then the new one's FocusIn, unless a callback
+    // moved the focus again (then that change has delivered its own) or an exit is pending.
+    // FocusIn only while this scene is current: a scene that is not remembers its focus, and
+    // resumeFocus() delivers it when the scene becomes current.
+    void setFocus(std::shared_ptr<UIDrawable> d);
+    // The focus, after ending it (with FocusOut) if it is no longer focusable (removed, hidden,
+    // destroyed: review S6). Runs Python. Null when nothing is focused.
+    std::shared_ptr<UIDrawable> validFocus();
+    // The scene stops / starts being current (GameEngine::leaveSceneInput / enterSceneInput).
+    // It keeps its focus: FocusOut on leaving, FocusIn on returning if the drawable is still
+    // focusable (otherwise it is cleared lazily, with nothing more owed).
+    void suspendFocus();
+    void resumeFocus();
+    // A key or text event no scene handler consumed: to the focused drawable, then each of its
+    // ancestors, until one consumes it (mcrf::bubble). Nothing when nothing is focused.
+    void routeFocusChain(const mcrf::InputEvent& ev);
+
     // Dirty flag for z_index sorting optimization
     bool ui_elements_need_sort = true;
 

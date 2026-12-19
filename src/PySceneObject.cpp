@@ -11,6 +11,7 @@
 #include "PyWrap.h"
 #include "UIDrawable.h"
 #include "UICollection.h"  // #464: Scene.children
+#include "InputRouter.h"    // #730: key_args, input_result
 #include <iostream>
 #include <unordered_map>
 
@@ -242,6 +243,53 @@ static PyObject* PySceneClass_get_children(PySceneObject* self, void* closure)
                                       nullptr, self->scene);
 }
 
+// #730 (plan 5): scene.focused. The getter checks the focus first (a removed or hidden focus
+// ends there, with its on_unfocus: review S6), so it never reports one that is not focusable.
+static PyObject* PySceneClass_get_focused(PySceneObject* self, void* closure)
+{
+    if (McRFPy_API::propagatePendingExit()) return NULL;   // #557
+    if (!self->scene) Py_RETURN_NONE;
+    std::shared_ptr<PyScene> scene = self->scene;   // a callback may drop the wrapper's
+    std::shared_ptr<UIDrawable> focus = scene->validFocus();
+    if (McRFPy_API::propagatePendingExit()) return NULL;
+    return mcrf::to_python(focus);
+}
+
+static int PySceneClass_set_focused(PySceneObject* self, PyObject* value, void* closure)
+{
+    if (McRFPy_API::propagatePendingExit()) return -1;   // #557
+    if (!self->scene) {
+        PyErr_SetString(PyExc_RuntimeError, "Scene not initialized");
+        return -1;
+    }
+    if (!value) {
+        PyErr_SetString(PyExc_AttributeError, "cannot delete focused (assign None)");
+        return -1;
+    }
+    std::shared_ptr<PyScene> scene = self->scene;
+    std::shared_ptr<UIDrawable> d;
+    if (value != Py_None) {
+        d = UICollection::drawable_from(value);
+        if (!d) {
+            PyErr_Format(PyExc_TypeError, "focused must be a drawable or None, not %s",
+                         Py_TYPE(value)->tp_name);
+            return -1;
+        }
+        if (!scene->inScene(*d)) {
+            PyErr_SetString(PyExc_ValueError, "focused: the drawable is not in this scene");
+            return -1;
+        }
+        if (!scene->focusable(*d)) {
+            PyErr_SetString(PyExc_ValueError,
+                            "focused: the drawable is hidden (it or an ancestor has visible=False)");
+            return -1;
+        }
+    }
+    scene->setFocus(d);
+    if (McRFPy_API::propagatePendingExit()) return -1;
+    return 0;
+}
+
 // on_key property getter
 static PyObject* PySceneClass_get_on_key(PySceneObject* self, void* closure)
 {
@@ -450,71 +498,34 @@ void PySceneClass::call_on_exit(PySceneObject* self)
     }
 }
 
-void PySceneClass::call_on_key(PySceneObject* self, const std::string& key, const std::string& action)
+mcrf::InputResult PySceneClass::call_on_key(PySceneObject* self, const mcrf::InputEvent& ev)
 {
-    PyGILState_STATE gstate = PyGILState_Ensure();
-
-    // Look for on_key attribute on the Python object
-    // This handles both:
+    // Look for on_key attribute on the Python object. This handles both:
     // 1. Subclass methods: class MyScene(Scene): def on_key(self, key, action): ...
     // 2. Instance attributes: ts.on_key = lambda k, a: ...  (when subclass shadows property)
-    PyObject* attr = PyObject_GetAttrString((PyObject*)self, "on_key");
-    if (attr && PyCallable_Check(attr) && attr != Py_None) {
-        // Convert key string to Key enum (#344: cached member, not EnumMeta.__call__)
-        sf::Keyboard::Key sfml_key = PyKey::from_legacy_string(key.c_str());
-        PyObject* key_enum = PyKey::get_enum_member(static_cast<int>(sfml_key));
-        if (!key_enum) {
-            std::cerr << "Failed to create Key enum for key: " << key << std::endl;
-            mcrf::print_callback_exception();
-            Py_DECREF(attr);
-            PyGILState_Release(gstate);
-            return;
-        }
-
-        // Convert action string to InputState enum (#344: cached member, #428: shared)
-        PyObject* action_enum = PyInputState::from_action_type(action);
-        if (!action_enum) {
-            std::cerr << "Failed to create InputState enum for action: " << action << std::endl;
-            Py_DECREF(key_enum);
-            mcrf::print_callback_exception();
-            Py_DECREF(attr);
-            PyGILState_Release(gstate);
-            return;
-        }
-
-        // Call it with typed args - works for both bound methods and regular callables
-        PyObject* result = PyObject_CallFunctionObjArgs(attr, key_enum, action_enum, NULL);
-        Py_DECREF(key_enum);
-        Py_DECREF(action_enum);
-
-        if (result) {
-            Py_DECREF(result);
-        } else {
-            mcrf::print_callback_error("Scene on_key");
-        }
-        Py_DECREF(attr);
-    } else {
-        // Not callable or is None - nothing to call
-        PyErr_Clear();
-        Py_XDECREF(attr);
+    // #730: its return value is the consume signal (truthy consumes; a raise consumes too).
+    mcrf::PyRef attr(PyObject_GetAttrString((PyObject*)self, "on_key"));
+    if (!attr || attr.get() == Py_None || !PyCallable_Check(attr.get())) {
+        PyErr_Clear();   // not callable or None: nothing to call
+        return mcrf::InputResult::Pass;
     }
-
-    PyGILState_Release(gstate);
+    mcrf::PyRef args(mcrf::key_args(ev));
+    if (!args) return mcrf::InputResult::Pass;   // reported: an engine error, not the handler's
+    return mcrf::input_result(PyObject_Call(attr.get(), args.get(), NULL), "Scene on_key");
 }
 
 // #495: subclass method on_text(self, text) or an instance attribute shadowing the property
-void PySceneClass::call_on_text(PySceneObject* self, const std::string& utf8)
+mcrf::InputResult PySceneClass::call_on_text(PySceneObject* self, const std::string& utf8)
 {
-    PyGILState_STATE gstate = PyGILState_Ensure();
     mcrf::PyRef attr(PyObject_GetAttrString((PyObject*)self, "on_text"));
-    if (attr && PyCallable_Check(attr.get()) && attr.get() != Py_None) {
-        mcrf::PyRef text(PyUnicode_DecodeUTF8(utf8.data(), utf8.size(), "strict"));
-        mcrf::PyRef result(text ? PyObject_CallFunctionObjArgs(attr.get(), text.get(), NULL) : NULL);
-        if (!result) mcrf::print_callback_error("Scene on_text");
-    } else {
+    if (!attr || attr.get() == Py_None || !PyCallable_Check(attr.get())) {
         PyErr_Clear();
+        return mcrf::InputResult::Pass;
     }
-    PyGILState_Release(gstate);
+    mcrf::PyRef text(PyUnicode_DecodeUTF8(utf8.data(), utf8.size(), "strict"));
+    // #730: its return value is the consume signal (truthy consumes; a raise consumes too).
+    return mcrf::input_result(text ? PyObject_CallFunctionObjArgs(attr.get(), text.get(), NULL) : NULL,
+                              "Scene on_text");
 }
 
 void PySceneClass::call_update(PySceneObject* self, float dt)
@@ -618,6 +629,15 @@ PyGetSetDef PySceneClass::getsetters[] = {
          "Separate from on_key, which reports physical keys; control characters (Enter, "
          "Backspace, Tab, Escape) are not text and arrive only through on_key. "
          "Set to None to remove the handler."), NULL},
+    {"focused", (getter)PySceneClass_get_focused, (setter)PySceneClass_set_focused,
+     MCRF_PROPERTY(focused, "The drawable that keys and text go to after on_key / on_text "
+         "(Drawable | None). Keys reach on_key first; a truthy return consumes them, otherwise "
+         "they go to the focused drawable's on_key, then its ancestors'. Assign a visible "
+         "drawable of this scene (ValueError otherwise) or None. Reading it ends a focus whose "
+         "drawable was removed or hidden (its on_unfocus runs). Each scene remembers its own: "
+         "leaving the scene runs the drawable's on_unfocus, coming back its on_focus (if it is "
+         "still in the scene and visible); set on a scene that is not current, on_focus waits "
+         "until it is."), NULL},
     {NULL}
 };
 
@@ -773,26 +793,20 @@ void McRFPy_API::triggerResize(sf::Vector2u new_size)
     }
 }
 
-// Helper function to trigger key events on Python scene subclasses
-void McRFPy_API::triggerKeyEvent(const std::string& key, const std::string& action)
+// Key events for the active scene's subclass on_key method (#730: its result is returned)
+mcrf::InputResult McRFPy_API::triggerKeyEvent(const mcrf::InputEvent& ev)
 {
     GameEngine* game = McRFPy_API::game;
-    if (!game) return;
-
-    // Only notify the active scene if it has an on_key method (subclass)
-    if (python_scenes.count(game->scene) > 0) {
-        PySceneClass::call_on_key(python_scenes[game->scene], key, action);
-    }
+    if (!game || python_scenes.count(game->scene) == 0) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_key(python_scenes[game->scene], ev);
 }
 
-// #495: subclass on_text(self, text) for the active scene
-void McRFPy_API::triggerTextEvent(const std::string& utf8)
+// #495: subclass on_text(self, text) for the active scene (#730: its result is returned)
+mcrf::InputResult McRFPy_API::triggerTextEvent(const std::string& utf8)
 {
     GameEngine* game = McRFPy_API::game;
-    if (!game) return;
-    if (python_scenes.count(game->scene) > 0) {
-        PySceneClass::call_on_text(python_scenes[game->scene], utf8);
-    }
+    if (!game || python_scenes.count(game->scene) == 0) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_text(python_scenes[game->scene], utf8);
 }
 
 // #151: Get the current scene as a Python Scene object

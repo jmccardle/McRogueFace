@@ -469,7 +469,13 @@ public:
     // so a key whose release the console swallowed is not stuck held afterwards. (keys_held,
     // the raw stream, still drives #549's repeat detection, the dev hotkeys' included.)
     bool isKeyHeld(int code) const;
-    void dispatchText(uint32_t codepoint);  // #495
+    // #730 (plan 5): a key event: scene.on_key (property, else the Scene subclass method) first;
+    // unless that consumed it (truthy) or changed the current scene, the focused drawable and
+    // its ancestors (PyScene::routeFocusChain).
+    void routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
+    // #495, #730: a text event, routed as keys are: scene.on_text, then the focus chain, except
+    // the text of a keystroke whose key scene.on_key consumed (WindowInput::scene_took_keystroke).
+    void dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
 
     // #590: mouse capture (the state is WindowInput::capture; PyScene dispatches). One pointer,
     // one capture, whatever scene is current.
@@ -483,8 +489,13 @@ public:
     // #730 (plan 4.4, 4.5; review S9): the current scene is about to stop being current (called
     // where `scene` changes, while the old scene is still current). Every drawable it hovers
     // gets its exit, at the last pointer position, then the capture's holder the release of
-    // each button it holds. The next motion enters the new scene's drawables.
+    // each button it holds, then its focused drawable gets on_unfocus (the scene keeps it,
+    // PyScene::suspendFocus). The next motion enters
+    // the new scene's drawables.
     void leaveSceneInput();
+    // #730 (plan 5): a scene has just become current (after its on_enter): its remembered
+    // focus, if still focusable, gets on_focus again.
+    void enterSceneInput();
 
     // #496: the keys that toggle the developer overlays (ImGui console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key

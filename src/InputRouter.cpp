@@ -1,6 +1,7 @@
 #include "InputRouter.h"
 #include "UIDrawable.h"
 #include "PyWrap.h"
+#include "McRFPy_API.h"
 #include <algorithm>
 
 namespace mcrf {
@@ -78,6 +79,24 @@ bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f p
         p = (*it)->localToChildren((*it)->parentToLocal(p));
     out = node.parentToLocal(p);
     return true;
+}
+
+InputResult bubble(const InputRoot& root, const HitPath& path, const InputEvent& ev, bool over,
+                   const std::function<void(const HitNode&)>& before, const HopHook& after)
+{
+    if (path.empty()) return InputResult::Pass;
+    UIDrawable* target = path.back().node.get();
+    InputResult result = InputResult::Pass;
+    for (size_t i = path.size(); i-- > 0;) {
+        const auto& hop = path[i];
+        if (i + 1 < path.size() && !stillLinked(root, hop.node.get(), *path[i + 1].node)) break;
+        if (i == 0 && path.size() > 1 && !stillLinked(root, nullptr, *hop.node)) break;
+        if (before) before(hop);
+        result = deliver(*hop.node, ev, hop.local, target, over);
+        if (after) after(hop, result);
+        if (result != InputResult::Pass || McRFPy_API::exitPending()) break;   // #557
+    }
+    return result;
 }
 
 InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,

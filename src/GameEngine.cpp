@@ -406,6 +406,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
 
         // Trigger Python scene lifecycle events
         McRFPy_API::triggerSceneChange(old_scene, sceneName);
+        if (sceneName != old_scene) enterSceneInput();   // #730: its remembered focus
     }
     else
     {
@@ -483,7 +484,8 @@ void GameEngine::registerScene(const std::string& name, std::shared_ptr<Scene> s
 
 void GameEngine::unregisterScene(const std::string& name) {
     // #730 (S9): before anything is looked up, since the exits it fires run Python
-    if (scene == name && scenes.count(name)) leaveSceneInput();
+    const bool was_current = scene == name && scenes.count(name);
+    if (was_current) leaveSceneInput();
     auto it = scenes.find(name);
     if (it != scenes.end()) {
         // A transition to or from this scene cannot complete: its end would make an
@@ -518,6 +520,7 @@ void GameEngine::unregisterScene(const std::string& name) {
         if (!entered.empty() && scene == entered) {
             McRFPy_API::triggerSceneChange("", entered);
         }
+        if (was_current && scene != name && scenes.count(scene)) enterSceneInput();   // #730: its remembered focus
     }
 }
 
@@ -716,6 +719,7 @@ void GameEngine::doFrame()
             scene = to;
             transition.type = TransitionType::None;
             McRFPy_API::triggerSceneChange(from, to);
+            if (to != from) enterSceneInput();   // #730: its remembered focus
         }
         else
         {
@@ -1033,8 +1037,9 @@ void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool
 // SDL_TEXTINPUT never does. Those are keys, and on_key already carries them, so both
 // backends deliver the same thing: printable code points only. A value that is not a
 // Unicode scalar can't be UTF-8 and is a backend bug, not something to repair.
-void GameEngine::dispatchText(uint32_t cp)
+void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
+    const uint32_t cp = ev.codepoint;
     if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) return;
     if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
         std::cerr << "TextEntered: dropped invalid code point U+" << std::hex << cp << std::dec << std::endl;
@@ -1056,13 +1061,33 @@ void GameEngine::dispatchText(uint32_t cp)
         utf8 += static_cast<char>(0x80 | (cp & 0x3F));
     }
 
-    Scene* scene = currentScene();
-    if (!scene) return;
-    if (scene->text_callable && !scene->text_callable->isNone()) {
-        scene->text_callable->call(utf8);   // scene.on_text = callable
-    } else {
-        McRFPy_API::triggerTextEvent(utf8);  // subclass on_text method
-    }
+    std::shared_ptr<Scene> current = getSceneShared(scene);   // kept alive across the callbacks
+    if (!current) return;
+    // #730 (plan 5): scene.on_text first (property, else the subclass method); truthy consumes.
+    const mcrf::InputResult r = current->text_callable && !current->text_callable->isNone()
+        ? current->text_callable->call(utf8)
+        : McRFPy_API::triggerTextEvent(utf8);
+    if (r != mcrf::InputResult::Pass || McRFPy_API::exitPending() || currentScene() != current.get()) return;
+    // The text of a key scene.on_key consumed is the scene's: a hotkey types nothing.
+    if (ev.keystroke != 0 && in.scene_took_keystroke == ev.keystroke) return;
+    if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
+}
+
+void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
+{
+    std::shared_ptr<Scene> current = getSceneShared(scene);   // kept alive across the callbacks
+    if (!current) return;
+    // #730 (plan 5): 3. scene.on_key, else the Scene subclass method. A truthy return (or a raise)
+    // consumes the key. Each event routes on its own: a consumed PRESS does not hide its RELEASE.
+    const mcrf::InputResult r = current->key_callable && !current->key_callable->isNone()
+        ? current->key_callable->call(ev)
+        : McRFPy_API::triggerKeyEvent(ev);
+    if (r != mcrf::InputResult::Pass && ev.state != mcrf::KeyState::Released)
+        in.scene_took_keystroke = ev.keystroke;
+    // 4. A key that changed the current scene belonged to the old one.
+    if (r != mcrf::InputResult::Pass || McRFPy_API::exitPending() || currentScene() != current.get()) return;
+    // 5. The focused drawable, then its ancestors.
+    if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
 }
 
 void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window)
@@ -1201,7 +1226,17 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         return;
     }
     else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
+    {
         actionCode = ActionCode::keycode(event.key.code);
+        if (currentScene()->hasAction(actionCode))
+        {
+            std::string name = currentScene()->action(actionCode);
+            currentScene()->doAction(name, actionType);
+            return;
+        }
+        routeKey(in, ev);   // #730: scene first, then the focus chain
+        return;
+    }
     // #140, #730: motion: the hover hit path (PyScene::routeHover)
     else if (event.type == sf::Event::MouseMoved)
     {
@@ -1238,28 +1273,11 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // processing. Independent of on_key, which keeps reporting physical keys.
     else if (event.type == sf::Event::TextEntered)
     {
-        dispatchText(event.text.unicode);
+        dispatchText(in, ev);
         return;
     }
     else
         return;
-
-    if (currentScene()->hasAction(actionCode))
-    {
-        std::string name = currentScene()->action(actionCode);
-        currentScene()->doAction(name, actionType);
-    }
-    else if (currentScene()->key_callable && !currentScene()->key_callable->isNone() &&
-             (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased))
-    {
-        // Property-assigned handler (scene.on_key = callable)
-        currentScene()->key_callable->call(ActionCode::key_str(event.key.code), actionType);
-    }
-    else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
-    {
-        // Try subclass on_key method if no property handler is set
-        McRFPy_API::triggerKeyEvent(ActionCode::key_str(event.key.code), actionType);
-    }
 }
 
 std::shared_ptr<UIDrawable> GameEngine::mouseCaptureHolder()
@@ -1276,7 +1294,16 @@ void GameEngine::leaveSceneInput()
     auto& in = main_input;
     pyscene->clearHover(in.id, in.pointer);
     if (McRFPy_API::exitPending()) return;   // #557
-    if (in.capture.buttons) releaseCapturedButtons(in.capture.buttons);
+    if (in.capture.buttons && !releaseCapturedButtons(in.capture.buttons)) return;
+    // #730 (plan 5): the scene keeps its focus while it is not current, but its drawable stops
+    // getting keys: on_unfocus now, on_focus again when the scene is current again.
+    pyscene->suspendFocus();
+}
+
+void GameEngine::enterSceneInput()
+{
+    if (McRFPy_API::exitPending()) return;   // #557
+    if (auto* pyscene = dynamic_cast<PyScene*>(currentScene())) pyscene->resumeFocus();
 }
 
 bool GameEngine::releaseCapturedButtons(unsigned mask)
@@ -1695,6 +1722,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
             scene = to;
             transition.type = TransitionType::None;
             McRFPy_API::triggerSceneChange(from, to);
+            if (to != from) enterSceneInput();   // #730: its remembered focus
         }
     }
 
