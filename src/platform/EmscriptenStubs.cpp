@@ -63,6 +63,7 @@ static std::string python_output_buffer;
 // __main__ with nothing added to it; an expression's value through sys.displayhook. The result
 // is one string: everything written to stdout (the value included), then everything written to
 // stderr (the traceback included). A SystemExit is reported, never ends the page's interpreter.
+// Called while a run is in progress, it runs nothing and says so.
 EMSCRIPTEN_KEEPALIVE
 const char* run_python_string_with_output(const char* code) {
     if (!Py_IsInitialized()) {
@@ -77,8 +78,13 @@ const char* run_python_string_with_output(const char* code) {
     }
 
     auto channel = std::make_shared<mcrf::ConsoleChannel>();
-    mcrf::PyExec::run(code, mcrf::PyExec::Mode::EvalOrExec, "<repl>", channel, /*colour=*/false,
-                      mcrf::PyExec::ExitPolicy::Report);
+    const auto result = mcrf::PyExec::run(code, mcrf::PyExec::Mode::EvalOrExec, "<repl>", channel,
+                                          /*colour=*/false, mcrf::PyExec::ExitPolicy::Report);
+    if (result == mcrf::PyExec::Result::Refused) {
+        // Called from inside a run (code the REPL runs called back into the page): nothing ran.
+        python_output_buffer = "Error: not run: another Python command is running (the REPL does not nest)\n";
+        return python_output_buffer.c_str();
+    }
     std::string out, err;
     for (const auto& c : channel->take())
         (c.stream == mcrf::ConsoleChannel::Stream::Out ? out : err) += c.text;
