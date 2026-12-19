@@ -14,6 +14,7 @@
 // This header does not include the libghostty-vt headers.
 #include "GridLayers.h"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -142,8 +143,8 @@ public:
     bool selectedText(std::string& out);
     void clearSelection();
     // Set by the event that completed a selection drag (its left release or, when that was lost,
-    // #590, the next left press), with the text read at that moment; on_select
-    // is called with it (by the binding) after the event has been handled. Taken by the caller.
+    // #590, the next left press), with the text read at that moment; delivered (on_select or
+    // the select sink) by deliverCompletedSelection() after the event has been handled.
     bool select_completed = false;
     std::string select_completed_text;
     PyObject* on_select = nullptr;   // strong ref, or nullptr
@@ -186,6 +187,35 @@ public:
     std::string pending_output;
     bool flushing = false;
     PyObject* on_output = nullptr;   // strong ref, or nullptr
+
+    // ---- sinks (#730, audit A1/A4) ----------------------------------------------------
+    // Where the layer's results go when its owner is C++ (the native widgets): program output
+    // (query replies, encoded input), the text of a completed selection, and engine-internal
+    // errors. The Python properties on_output / on_select are the other implementation of the
+    // first two: when one is set it is used and the native sink is not (a layer Python made has
+    // no native sinks, and a widget's layer is never handed to Python, so in practice a layer has
+    // one or the other). Native sinks must not throw; one that does is reported as an
+    // engine-internal error.
+    using OutputSink = std::function<void(const std::string& bytes)>;
+    using SelectSink = std::function<void(const std::string& text)>;
+    using ErrorSink = std::function<void(const std::string& message)>;
+    OutputSink output_sink;
+    SelectSink select_sink;
+    // Engine-internal failures (a libghostty error in a resize, a draw, a read, the blink
+    // clock, a held key). Empty: reported as today, as a failing engine callback is
+    // (mcrf::print_callback_exception, so it fails the run under exit_on_exception, #569). An
+    // owner that must not fail the run (overlay widgets, decision N3) installs its own.
+    ErrorSink error_sink;
+    bool hasOutputDestination() const { return on_output != nullptr || static_cast<bool>(output_sink); }
+    // Hand pending_output to on_output (or the output sink), in order. Re-entrant: output queued
+    // while a delivery runs is handed over after it returns. False only when the Python
+    // on_output raised (its exception is set; output queued during that call stays queued).
+    bool flushOutput();
+    // Hand a completed selection (select_completed) to on_select (or the select sink), and clear
+    // it. False only when the Python on_select raised (its exception is set).
+    bool deliverCompletedSelection();
+    // Report an engine-internal failure through error_sink (see above).
+    void reportError(const std::exception& e);
 
     // Debug counter: chunk textures this layer has repainted.
     uint64_t chunk_repaints = 0;

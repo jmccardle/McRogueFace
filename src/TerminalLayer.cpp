@@ -276,9 +276,8 @@ void TerminalLayer::resize(int new_grid_x, int new_grid_y) {
         resizeTerminal(new_grid_x, new_grid_y);
     } catch (const std::exception& e) {
         // resize() is reached from grid setters that cannot fail, so this is reported like a
-        // failing engine callback; the layer then reports the size mismatch when drawn.
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        // failing engine callback (error_sink); the layer then reports the size mismatch when drawn.
+        reportError(e);
     }
     // A resize can produce output (an in-band size report, mode 2048). No Python caller
     // gets it from here, so it is delivered the way an engine callback is (last: the
@@ -718,8 +717,7 @@ void TerminalLayer::prepareRead() {
     try {
         sync(true);
     } catch (const std::exception& e) {
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        reportError(e);
     }
 }
 
@@ -753,8 +751,7 @@ void TerminalLayer::tick(int now_ms) {
         try {
             endHold();
         } catch (const std::exception& e) {
-            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-            mcrf::print_callback_exception();
+            reportError(e);
         }
         needs_sync_ = true;
         notifyGrid();
@@ -1271,9 +1268,9 @@ void TerminalLayer::flushPendingKeys() {
         try {
             L->resolvePendingKey();
         } catch (const std::exception& e) {
-            PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", L->name.c_str(), e.what());
-            mcrf::print_callback_exception();
-            if (McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception) McRFPy_API::signalPythonException();
+            L->reportError(e);
+            if (!L->error_sink && McRFPy_API::game && McRFPy_API::game->getConfig().exit_on_exception)
+                McRFPy_API::signalPythonException();
         }
         if (!L->pending_output.empty()) TerminalLayerAPI::flush_from_engine(L);
         if (McRFPy_API::exitPending()) {
@@ -1394,6 +1391,73 @@ int TerminalLayer::paste(const std::string& utf8, bool allow_unsafe) {
     snapToLive();   // accepted pasted text is typed input (#573)
     clearSelection();   // (#577)
     return r;
+}
+
+// =============================================================================
+// Sinks (#730, audit A1/A4)
+// =============================================================================
+
+void TerminalLayer::reportError(const std::exception& e) {
+    if (error_sink) {
+        try {
+            error_sink(std::string("TerminalLayer '") + name + "': " + e.what());
+        } catch (...) {
+            // An error sink that fails has nowhere left to report to; it must not unwind
+            // through the frame loop.
+        }
+        return;
+    }
+    PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
+    mcrf::print_callback_exception();
+}
+
+bool TerminalLayer::flushOutput() {
+    if (flushing) return true;
+    flushing = true;
+    bool ok = true;
+    while (!pending_output.empty()) {
+        std::string chunk;
+        chunk.swap(pending_output);
+        if (PyObject* cb = on_output) {
+            Py_INCREF(cb);   // the callback may replace on_output
+            PyObject* data = PyBytes_FromStringAndSize(chunk.data(), static_cast<Py_ssize_t>(chunk.size()));
+            PyObject* r = data ? PyObject_CallOneArg(cb, data) : nullptr;
+            Py_XDECREF(data);
+            Py_DECREF(cb);
+            if (!r) { ok = false; break; }
+            Py_DECREF(r);
+        } else if (output_sink) {
+            try {
+                output_sink(chunk);
+            } catch (const std::exception& e) {
+                reportError(e);
+            }
+        }
+        // no destination: replies to write() are dropped (documented); input raises first (#572)
+    }
+    flushing = false;
+    return ok;
+}
+
+bool TerminalLayer::deliverCompletedSelection() {
+    if (!select_completed) return true;
+    select_completed = false;
+    const std::string text = std::exchange(select_completed_text, std::string());
+    if (on_select) {
+        mcrf::PyRef cb(Py_NewRef(on_select));   // the callback may replace on_select
+        mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
+        if (!arg) return false;
+        mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
+        return static_cast<bool>(r);
+    }
+    if (select_sink) {
+        try {
+            select_sink(text);
+        } catch (const std::exception& e) {
+            reportError(e);
+        }
+    }
+    return true;
 }
 
 // =============================================================================
@@ -1624,10 +1688,8 @@ void TerminalLayer::render(sf::RenderTarget& target,
     try {
         sync(false);
     } catch (const std::exception& e) {
-        // Inside the render pass there is no Python caller to raise to: report it the
-        // way a failing engine callback is reported.
-        PyErr_Format(PyExc_RuntimeError, "TerminalLayer '%s': %s", name.c_str(), e.what());
-        mcrf::print_callback_exception();
+        // Inside the render pass there is no Python caller to raise to: error_sink.
+        reportError(e);
         return;
     }
     if (!visible || !texture || !texture->font_atlas) return;
@@ -1702,36 +1764,13 @@ bool require_size(const std::shared_ptr<TerminalLayer>& L) {
 // Input (key/text/mouse/paste/focus) is emit-only: it goes out through on_output, so with none
 // it would vanish. Checked before encoding, so the error does not depend on the event (#572).
 bool require_output(const std::shared_ptr<TerminalLayer>& L) {
-    if (L->on_output) return true;
+    if (L->hasOutputDestination()) return true;
     PyErr_SetString(PyExc_RuntimeError, "on_output is None: TerminalLayer input has nowhere to go");
     return false;
 }
 
-// Deliver pending output to on_output, in order. Re-entrant: a write() from inside the
-// callback only queues its replies, and this loop hands them over after the callback
-// returns. Holds the callable for the length of each call (the callback may replace it).
-// Returns false with the callback's exception set; output queued during that failed call
-// stays queued for the next delivery.
-bool flush(const std::shared_ptr<TerminalLayer>& L) {
-    if (L->flushing) return true;
-    L->flushing = true;
-    bool ok = true;
-    while (!L->pending_output.empty()) {
-        std::string chunk;
-        chunk.swap(L->pending_output);
-        PyObject* cb = L->on_output;
-        if (!cb) continue;   // no on_output: replies to write() are dropped (documented); input raises first (#572)
-        Py_INCREF(cb);
-        PyObject* data = PyBytes_FromStringAndSize(chunk.data(), static_cast<Py_ssize_t>(chunk.size()));
-        PyObject* r = data ? PyObject_CallOneArg(cb, data) : nullptr;
-        Py_XDECREF(data);
-        Py_DECREF(cb);
-        if (!r) { ok = false; break; }
-        Py_DECREF(r);
-    }
-    L->flushing = false;
-    return ok;
-}
+// Deliver pending output (TerminalLayer::flushOutput). False with on_output's exception set.
+bool flush(const std::shared_ptr<TerminalLayer>& L) { return L->flushOutput(); }
 
 // Layer input (see TerminalLayer::submit), then deliver whatever the terminal answered.
 bool submit_and_flush(const std::shared_ptr<TerminalLayer>& L, const std::string& body, bool placed) {
@@ -2129,6 +2168,10 @@ bool set_cell(const std::shared_ptr<TerminalLayer>& layer, int x, int y, PyObjec
 }
 
 void flush_from_engine(const std::shared_ptr<TerminalLayer>& layer) {
+    if (!layer->on_output) {
+        layer->flushOutput();   // native sink (or nowhere): no Python involved
+        return;
+    }
     // Keep any exception the caller has pending: this delivery is not part of it.
     PyObject *t, *v, *tb;
     PyErr_Fetch(&t, &v, &tb);
@@ -2334,17 +2377,14 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
     }
     // Taken even if flush fails. The text was read when the drag completed: a press that ended a
     // drag whose release was lost (#590) has cleared the selection since.
-    const bool completed = std::exchange(L->select_completed, false);
-    const std::string text = std::exchange(L->select_completed_text, std::string());
-    if (!flush(L)) return nullptr;
-    // A completed selection (#577): on_select gets its text, after the event was handled.
-    if (completed && L->on_select) {
-        mcrf::PyRef cb(Py_NewRef(L->on_select));   // the callback may replace on_select
-        mcrf::PyRef arg(PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "replace"));
-        if (!arg) return nullptr;
-        mcrf::PyRef r(PyObject_CallOneArg(cb.get(), arg.get()));
-        if (!r) return nullptr;
+    const bool flushed = flush(L);
+    if (!flushed) {
+        L->select_completed = false;
+        L->select_completed_text.clear();
+        return nullptr;
     }
+    // A completed selection (#577): on_select gets its text, after the event was handled.
+    if (!L->deliverCompletedSelection()) return nullptr;
     Py_RETURN_NONE;
 }
 
