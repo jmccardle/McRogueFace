@@ -27,6 +27,7 @@
 #include "PyKey.h"
 #include "PyWindow.h"  // #591: focus callbacks
 #include "InputRouter.h"  // #730
+#include "ViewMapping.h"  // #730
 #include "UIFrame.h"     // #730: the engine overlay's root
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
@@ -1912,35 +1913,16 @@ void GameEngine::updateViewport() {
     main_overlay.resize(windowSize);   // #730: the overlay spans the window, in window pixels
 }
 
+// #730: one written-out mapping on every backend (src/ViewMapping.h): SFML's
+// mapPixelToCoords for the (unrotated) game view, from the render size, whether or not the
+// target exists yet (#451). SDL2's and the headless build's View transforms and
+// mapPixelToCoords do not agree with SFML's, so neither is used.
 sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const {
-    // Convert window coordinates to game coordinates using the view
-    if (render_target) return render_target->mapPixelToCoords(sf::Vector2i(windowPos), gameView);
-
-    // #451: a headless target that doesn't exist yet. The same mapping
-    // sf::RenderTarget::mapPixelToCoords does, from the size it will have.
-    const sf::Vector2u size = renderSize();
-    const sf::FloatRect vp = gameView.getViewport();
-    const float left = static_cast<int>(0.5f + size.x * vp.left);
-    const float top = static_cast<int>(0.5f + size.y * vp.top);
-    const float width = static_cast<int>(0.5f + size.x * vp.width);
-    const float height = static_cast<int>(0.5f + size.y * vp.height);
-    const sf::Vector2i pixel(windowPos);
-    const sf::Vector2f normalized(-1.f + 2.f * (pixel.x - left) / width,
-                                  1.f - 2.f * (pixel.y - top) / height);
-    return gameView.getInverseTransform().transformPoint(normalized);
+    return mcrf::pixelToCoords(windowPos, gameView, renderSize());
 }
 
 sf::Vector2f GameEngine::gameToWindowCoords(const sf::Vector2f& gamePos) const {
-    // sf::RenderTarget::mapCoordsToPixel, unrounded, with the viewport rounded as SFML does.
-    const sf::Vector2u size = renderSize();
-    const sf::FloatRect vp = gameView.getViewport();
-    const float left = static_cast<int>(0.5f + size.x * vp.left);
-    const float top = static_cast<int>(0.5f + size.y * vp.top);
-    const float width = static_cast<int>(0.5f + size.x * vp.width);
-    const float height = static_cast<int>(0.5f + size.y * vp.height);
-    const sf::Vector2f normalized = gameView.getTransform().transformPoint(gamePos);
-    return sf::Vector2f((normalized.x + 1.f) / 2.f * width + left,
-                        (-normalized.y + 1.f) / 2.f * height + top);
+    return mcrf::coordsToPixel(gamePos, gameView, renderSize());
 }
 
 // #106 - Shader intermediate texture: shared texture for shader rendering
