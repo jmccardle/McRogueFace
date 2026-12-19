@@ -113,7 +113,7 @@ export ALSOFT_DRIVERS=null MCRF_BUILD_DIR=<given>
 W="xvfb-run -a -s -noreset"      # same as xvfb-run -a -s "-noreset"
 ```
 
-The engine writes into its working directory (`save/`, `imgui.ini`). `stamp_snippets.py` and
+The engine writes into its working directory (`save/`). `stamp_snippets.py` and
 `generate_snippet_shots.py` therefore run it in a private scratch directory per invocation
 (symlinks to the build directory's contents, so `assets/` resolves as usual) and delete it at
 exit; concurrent agents sharing one build directory do not touch each other or it. Screenshots

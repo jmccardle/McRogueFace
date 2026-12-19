@@ -1,10 +1,3 @@
-[submodule "modules/imgui"]
-	path = modules/imgui
-	url = https://github.com/ocornut/imgui.git
-[submodule "modules/imgui-sfml"]
-	path = modules/imgui-sfml
-	url = https://github.com/jmccardle/imgui-sfml.git
-	branch = mcrogueface/2.6.x
 [submodule "modules/cpython"]
 	path = modules/cpython
 	url = https://github.com/python/cpython.git

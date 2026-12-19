@@ -1,5 +1,5 @@
 """#730 (native console): sys.exit() typed at the developer console ends the game as a top-level
-sys.exit() does (#557's deferred path, unchanged from the ImGui console).
+sys.exit() does (#557's deferred path, unchanged from the old ImGui console).
 
 A child (headless, the tools enabled) types `sys.exit(3)` into the console from a Timer callback,
 so it runs inside a frame: the exit is deferred (the automation call that typed it raises it

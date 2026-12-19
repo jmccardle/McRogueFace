@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 # Headless build option (no SFML, no graphics - for server/testing/Emscripten prep)
-option(MCRF_HEADLESS "Build without graphics dependencies (SFML, ImGui)" OFF)
+option(MCRF_HEADLESS "Build without graphics dependencies (SFML)" OFF)
 
 # SDL2 backend option (SDL2 + OpenGL ES 2 - for Emscripten/WebGL, Android, cross-platform)
 option(MCRF_SDL2 "Build with SDL2+OpenGL ES 2 backend instead of SFML" OFF)
@@ -139,7 +139,7 @@ if(MCRF_PLAYGROUND)
 endif()
 
 if(MCRF_HEADLESS)
-    message(STATUS "Building in HEADLESS mode - no SFML/ImGui dependencies")
+    message(STATUS "Building in HEADLESS mode - no SFML dependencies")
 endif()
 
 # Detect cross-compilation for Windows (MinGW)
@@ -195,36 +195,18 @@ else()
     include_directories(${CMAKE_SOURCE_DIR}/deps/Python)
 endif()
 
-# ImGui and ImGui-SFML include directories (not needed in headless or SDL2 mode)
-# SDL2 builds will use ImGui with SDL2 backend later; for now, no ImGui
-if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
-    include_directories(${CMAKE_SOURCE_DIR}/modules/imgui)
-    include_directories(${CMAKE_SOURCE_DIR}/modules/imgui-sfml)
-
-    # ImGui source files
-    set(IMGUI_SOURCES
-        ${CMAKE_SOURCE_DIR}/modules/imgui/imgui.cpp
-        ${CMAKE_SOURCE_DIR}/modules/imgui/imgui_draw.cpp
-        ${CMAKE_SOURCE_DIR}/modules/imgui/imgui_tables.cpp
-        ${CMAKE_SOURCE_DIR}/modules/imgui/imgui_widgets.cpp
-        ${CMAKE_SOURCE_DIR}/modules/imgui-sfml/imgui-SFML.cpp
-    )
-endif()
-
 # Collect all the source files
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 if(NOT MCRF_TEST_HOOKS)
     list(FILTER SOURCES EXCLUDE REGEX "/src/testhooks/")
 endif()
 
-# Add ImGui sources to the build (only if using SFML)
 if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
-    list(APPEND SOURCES ${IMGUI_SOURCES})
     # Add GLAD for OpenGL function loading (needed for 3D rendering on SFML)
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 
-# Find OpenGL (required by ImGui-SFML) - not needed in headless mode
+# Find OpenGL (3D rendering via GLAD, and SFML) - not needed in headless mode
 # SDL2 builds handle OpenGL ES 2 differently (via SDL2 or Emscripten)
 if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
     if(MCRF_CROSS_WINDOWS)
@@ -552,7 +534,7 @@ if(MCRF_FREE_THREADED_PYTHON)
     target_compile_definitions(mcrogueface PRIVATE Py_GIL_DISABLED)
 endif()
 
-# Define MCRF_HEADLESS for headless builds (excludes SFML/ImGui code)
+# Define MCRF_HEADLESS for headless builds (excludes SFML code)
 if(MCRF_HEADLESS)
     target_compile_definitions(mcrogueface PRIVATE MCRF_HEADLESS)
 endif()

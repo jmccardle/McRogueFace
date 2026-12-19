@@ -42,10 +42,8 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `libtcod` | libtcod, fork `jmccardle/libtcod-headless` | 2.2.2 plus fork commits | BSD-3-Clause | all |
 | `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
 | `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
-| `stb` | stb_image, stb_image_write, stb_truetype (in SFML, libtcod, Dear ImGui and the web renderer) | stb_image 2.28, stb_truetype 1.20 | MIT or public domain | all |
+| `stb` | stb_image, stb_image_write, stb_truetype (in SFML, libtcod and the web renderer) | stb_image 2.28, stb_truetype 1.20 | MIT or public domain | all |
 | `zlib` | zlib (`libz.dll` on Windows) and zlib-ng (in python.org's `python315.dll`) | Windows: zlib 1.3.1.2 (libtcod's pinned copy) and zlib-ng 2.2.5; web: 1.3.1 | zlib | Windows, web |
-| `imgui` | Dear ImGui | 1.89.9 | MIT | Linux, Windows |
-| `imgui-sfml` | ImGui-SFML, fork `jmccardle/imgui-sfml` branch `mcrogueface/2.6.x` | 2.6 | MIT | Linux, Windows |
 | `nlohmann-json` | JSON for Modern C++ | 3.12.0 | MIT | all |
 | `rapidxml` | RapidXML, `Fe-Bell/RapidXML` | 1.17 | Boost-1.0 or MIT | all |
 | `cgltf` | cgltf | 1.15 | MIT | all |
@@ -113,8 +111,7 @@ assets are the game's business.
 
 ## Where each component is
 
-* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has Dear ImGui,
-  ImGui-SFML, JSON for Modern C++, RapidXML, cgltf, glad and libghostty-vt compiled in. `lib/`
+* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has JSON for Modern C++, RapidXML, cgltf, glad and libghostty-vt compiled in. `lib/`
   holds CPython, SFML (with stb_image and dr_mp3 compiled in), libtcod (with LodePNG, utf8proc
   and stb_truetype compiled in) and libFLAC, which `libsfml-audio` was linked against and which
   is copied from the build host (#525).
@@ -2628,8 +2625,7 @@ file, which also covers the Unicode data compiled into it:
 
 Sean Barrett's single-file libraries (https://github.com/nothings/stb): stb_image 2.28 and
 stb_image_write in SFML and in the web renderer, stb_truetype in libtcod (1.20, its vendored
-copy, on Linux and Windows; the commit its build fetches on the web), and Dear ImGui's copies
-of stb_truetype, stb_rect_pack and stb_textedit (its `imstb_*.h`). Each is
+copy, on Linux and Windows; the commit its build fetches on the web). Each is
 offered under the choice of licenses below; McRogueFace takes them as public domain.
 
     This software is available under 2 licenses -- choose whichever you prefer.
@@ -2701,64 +2697,6 @@ Python's `zlib` module. FreeType's gzip module is under the same license.
 
       Jean-loup Gailly        Mark Adler
       jloup@gzip.org          madler@alumni.caltech.edu
-
-<a id="imgui"></a>
-### Dear ImGui
-
-Version 1.89.9 (https://github.com/ocornut/imgui), the `modules/imgui` submodule, compiled into
-the desktop engine for its developer console.
-
-    The MIT License (MIT)
-
-    Copyright (c) 2014-2023 Omar Cornut
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-
-<a id="imgui-sfml"></a>
-### ImGui-SFML
-
-The fork https://github.com/jmccardle/imgui-sfml, branch `mcrogueface/2.6.x` (upstream
-https://github.com/SFML/imgui-sfml, the 2.6 line), compiled into the desktop engine.
-
-    The MIT License (MIT)
-
-    Copyright (c) 2016 Elias Daler
-    Copyright (c) 2014-2016 Omar Cornut and ImGui contributors
-    Copyright (c) 2014 Mischa Aster Alff
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
 
 <a id="nlohmann-json"></a>
 ### JSON for Modern C++

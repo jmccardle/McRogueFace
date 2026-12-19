@@ -61,7 +61,7 @@ BUILD_DIR = os.path.abspath(os.environ.get("MCRF_BUILD_DIR", os.path.join(ROOT, 
 MCROGUEFACE = os.path.join(BUILD_DIR, "mcrogueface")
 
 # Each run gets its own scratch working directory: the engine writes files into its cwd
-# (a `save/` directory, imgui.ini), and agents running this concurrently against one shared
+# (a `save/` directory), and agents running this concurrently against one shared
 # build directory would otherwise write into -- and race on -- that directory.
 SCRATCH = None  # set by main(): a per-run working directory (tools/snippet_run.py)
 
