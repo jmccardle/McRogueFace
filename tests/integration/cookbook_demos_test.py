@@ -748,6 +748,75 @@ def demo_responsive(d):
 
 
 @driver
+def demo_native_widgets(d):
+    scene = mcrfpy.current_scene
+    # The command line has the focus: typing and Enter run a command into the log.
+    check(scene.focused is d.command, "the command line is not focused at start: %r" % scene.focused)
+    automation.typeText("roll")
+    key("enter")
+    check("> roll" in d.log.text and "You roll a " in d.log.text, "roll did not reach the log: %r" % d.log.text)
+    equal(d.command.text, "", "the command line after an accepted command")
+    key("up")
+    equal(d.command.text, "roll", "Up recalls the last command")
+    d.command.text = ""
+    key("enter")
+    check(d.log.text.count("> ") == 1, "an empty line was run")
+
+    # Inventory: a click selects, a right click uses, the box equips, the chest opens.
+    tree = d.tree
+    pad = mcrfpy.theme.padding
+    cw, ch = tree.cell_size.x, tree.cell_size.y
+
+    def row(r, col=14):
+        p = tree.to_global((pad + (col + 0.5) * cw, pad + (r + 0.5) * ch))
+        return point(p.x, p.y)
+
+    click(row(2))
+    check(tree.selected is d.potion and scene.focused is tree, "a click on Potion: %r" % tree.selected)
+    click(row(2), button="right")
+    check("You use the Potion." in d.log.text, "a right click did not use the Potion")
+    click(row(2, col=4))
+    check(d.potion.checked is True and "Potion equipped." in d.log.text, "the check box did not equip")
+    click(row(3, col=0))
+    check(tree.expanded(d.chest) and [n.text for n in d.chest.children] == ["Gold", "Key"],
+          "the chest's arrow did not open it")
+    healthy("after the inventory")
+
+    # Script: a click focuses the editor, Ctrl+Enter checks it.
+    click(center(d.editor))
+    check(scene.focused is d.editor, "a click on the editor did not focus it")
+    automation.keyDown("ctrl"); key("enter"); automation.keyUp("ctrl")
+    check("Script OK: 4 lines." in d.log.text, "Ctrl+Enter did not check the script: %r" % d.log.text[-200:])
+    d.editor.text = "def broken(:\n"
+    automation.keyDown("ctrl"); key("enter"); automation.keyUp("ctrl")
+    check("SyntaxError" in d.log.text, "a broken script was not reported")
+
+    # Toolbar: a press keeps the focus where it is; toggles flip the log colour and the theme.
+    click(center(d.colour))
+    check(d.colour.toggled and d.log.color is False, "the colour toggle")
+    check(scene.focused is d.editor, "a toolbar press moved the focus to %r" % scene.focused)
+    accent = mcrfpy.theme.accent
+    click(center(d.warm))
+    check(mcrfpy.theme.accent != accent, "the warm toggle did not change mcrfpy.theme")
+    automation.moveTo(center(d.clear))
+    wait(0.6)
+    check(d.clear.tooltip_shown, "no tooltip after hovering the clear button")
+    click(center(d.clear))
+    check(d.log.text.strip() == "", "the clear button did not clear the log")
+
+    # Panels: a right click on a title bar folds it, a title-bar drag moves it.
+    bar = point(d.inventory.x + 120, d.inventory.y + d.inventory.title_height / 2)
+    click(bar, button="right")
+    check(d.inventory.minimized, "a right click on the title bar did not fold the panel")
+    click(bar, button="right")
+    x0 = d.inventory.x
+    automation.mouseDown(bar)
+    automation.moveTo((bar[0] - 40, bar[1] + 10))
+    automation.mouseUp((bar[0] - 40, bar[1] + 10))
+    equal(d.inventory.x, x0 - 40, "the panel's x after a title-bar drag")
+
+
+@driver
 def demo_calculator(d):
     game = app.session.namespace["game_scene"]
     check(mcrfpy.current_scene is game.scene, "the demo does not start on its game scene")
