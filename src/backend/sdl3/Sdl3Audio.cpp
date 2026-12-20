@@ -65,16 +65,24 @@ struct LoadProps {
     }
 };
 
+// The file is opened here, not by MIX_CreateAudioDecoder(path): SDL_mixer 3.2.6 does not
+// close the stream it opened when the file is not audio it can decode (a leaked FILE and
+// descriptor per failed probe, found by LSan), so the decoder never owns it.
 struct Decoder {
+    SDL_IOStream* io = nullptr;
     MIX_AudioDecoder* d = nullptr;
     explicit Decoder(const std::string& path)
     {
+        io = SDL_IOFromFile(path.c_str(), "rb");
         LoadProps props;
-        if (props.id) d = MIX_CreateAudioDecoder(path.c_str(), props.id);
+        if (io && props.id) d = MIX_CreateAudioDecoder_IO(io, false, props.id);
     }
+    Decoder(const Decoder&) = delete;
+    Decoder& operator=(const Decoder&) = delete;
     ~Decoder()
     {
         if (d) MIX_DestroyAudioDecoder(d);
+        if (io) SDL_CloseIO(io);
     }
 };
 
