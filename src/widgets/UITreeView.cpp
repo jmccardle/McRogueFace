@@ -631,18 +631,18 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
         return InputResult::Consumed;
     };
     switch (ev.key) {
-        case sf::Keyboard::Down: return go(from < 0 ? 0 : from + 1);
-        case sf::Keyboard::Up: return go(from < 0 ? 0 : from - 1);
-        case sf::Keyboard::Home: return go(0);
-        case sf::Keyboard::End: return go(n - 1);
-        case sf::Keyboard::PageDown: return go(from < 0 ? 0 : from + std::max(1, pageRows() - 1));
-        case sf::Keyboard::PageUp: return go(from < 0 ? 0 : from - std::max(1, pageRows() - 1));
+        case mcrf::Key::Down: return go(from < 0 ? 0 : from + 1);
+        case mcrf::Key::Up: return go(from < 0 ? 0 : from - 1);
+        case mcrf::Key::Home: return go(0);
+        case mcrf::Key::End: return go(n - 1);
+        case mcrf::Key::PageDown: return go(from < 0 ? 0 : from + std::max(1, pageRows() - 1));
+        case mcrf::Key::PageUp: return go(from < 0 ? 0 : from - std::max(1, pageRows() - 1));
         default: break;
     }
     if (idx < 0) return InputResult::Pass;
     const VisRow vr = rows_[static_cast<size_t>(idx)];
     switch (ev.key) {
-        case sf::Keyboard::Right:
+        case mcrf::Key::Right:
             if (vr.expandable && !expanded_.count(vr.key)) {
                 expand(vr.key);
             } else if (expanded_.count(vr.key)) {
@@ -652,7 +652,7 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
                     userSelect(rows_[static_cast<size_t>(i + 1)].key);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Left:
+        case mcrf::Key::Left:
             if (expanded_.count(vr.key)) {
                 collapse(vr.key);
             } else if (TreeKey p = model_->parent(vr.key)) {
@@ -660,16 +660,16 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
                 if (rowIndex(p) >= 0) userSelect(p);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Multiply:
+        case mcrf::Key::Multiply:
             expand(vr.key, true);
             return InputResult::Consumed;
-        case sf::Keyboard::Enter:
+        case mcrf::Key::Enter:
             if (!activate(vr.key) && !McRFPy_API::exitPending() && vr.expandable) {
                 if (expanded_.count(vr.key)) collapse(vr.key);
                 else expand(vr.key);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Space: {
+        case mcrf::Key::Space: {
             if (!model_->row(vr.key).checked) return InputResult::Pass;
             toggleCheck(vr.key);
             return InputResult::Consumed;
@@ -703,7 +703,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
     }
     const InputResult py = pythonInput(ev);
     if (py != InputResult::Pass || McRFPy_API::exitPending() || !model_) {
-        if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Right &&
+        if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Right &&
             ev.state == mcrf::KeyState::Released)
             right_pressed_ = 0;
         return py;
@@ -712,7 +712,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
         switch (ev.kind) {
             case InputKind::MouseButton: {
                 const bool press = ev.state == mcrf::KeyState::Pressed;
-                if (ev.button == sf::Mouse::Left) {
+                if (ev.button == mcrf::MouseButton::Left) {
                     if (!press) return InputResult::Consumed;   // the press was ours (captured)
                     if (!ev.located) return InputResult::Consumed;
                     const TreeKey k = keyAt(ev.local);
@@ -735,7 +735,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
                     }
                     return InputResult::Consumed;
                 }
-                if (ev.button == sf::Mouse::Right) {
+                if (ev.button == mcrf::MouseButton::Right) {
                     // The press passes (it takes no capture), so the release can pass too when the
                     // activation is not handled: an ancestor then sees the whole right click.
                     if (press) {

@@ -205,7 +205,7 @@ InputResult UIScrollView::onInput(const mcrf::InputEvent& ev)
             return scroll() != before ? InputResult::Consumed : InputResult::Pass;   // at an end: passes
         }
         case InputKind::MouseButton: {
-            if (ev.button != sf::Mouse::Left) return InputResult::Pass;
+            if (ev.button != mcrf::MouseButton::Left) return InputResult::Pass;
             if (ev.state != mcrf::KeyState::Pressed) {
                 if (drag_axis_ < 0) return InputResult::Pass;
                 drag_axis_ = -1;

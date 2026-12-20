@@ -528,12 +528,12 @@ void UITextArea::historyStep(int dir)
 
 // ---- keys ----------------------------------------------------------------------------------
 
-bool UITextArea::typesText(sf::Keyboard::Key key) const
+bool UITextArea::typesText(mcrf::Key key) const
 {
-    return (key >= sf::Keyboard::A && key <= sf::Keyboard::Num9) ||
-           (key >= sf::Keyboard::LBracket && key <= sf::Keyboard::Space) ||
-           (key >= sf::Keyboard::Add && key <= sf::Keyboard::Divide) ||
-           (key >= sf::Keyboard::Numpad0 && key <= sf::Keyboard::Numpad9);
+    return (key >= mcrf::Key::A && key <= mcrf::Key::Num9) ||
+           (key >= mcrf::Key::LBracket && key <= mcrf::Key::Space) ||
+           (key >= mcrf::Key::Add && key <= mcrf::Key::Divide) ||
+           (key >= mcrf::Key::Numpad0 && key <= mcrf::Key::Numpad9);
 }
 
 void UITextArea::moveVertical(int delta, bool extend)
@@ -558,7 +558,7 @@ InputResult UITextArea::editKey(const mcrf::InputEvent& ev)
     const bool prim = mcrf::widgets::primary(ev.mods);
     const bool shift = ev.mods.shift;
     const bool doc = mode_ == Mode::Document;
-    using K = sf::Keyboard;
+    using K = mcrf::Key;
     auto moved = [&](Pos p) {
         editor.setCaret(p, shift);
         pref_x_ = -1;
@@ -692,7 +692,7 @@ InputResult UITextArea::editInput(const mcrf::InputEvent& ev)
 {
     switch (ev.kind) {
         case InputKind::MouseButton: {
-            if (ev.button != sf::Mouse::Left) return InputResult::Pass;
+            if (ev.button != mcrf::MouseButton::Left) return InputResult::Pass;
             if (ev.state == mcrf::KeyState::Pressed) {
                 relayout();
                 const Pos p = posAtCell(cellAt(ev.local));
@@ -708,7 +708,7 @@ InputResult UITextArea::editInput(const mcrf::InputEvent& ev)
             return InputResult::Consumed;   // the press captures: a drag selects (#590)
         }
         case InputKind::MouseMove: {
-            if (!mouse_selecting_ || !(ev.buttons_down & (1u << sf::Mouse::Left))) return InputResult::Pass;
+            if (!mouse_selecting_ || !(ev.buttons_down & (1u << mcrf::MouseButton::Left))) return InputResult::Pass;
             relayout();
             editor.setCaret(posAtCell(cellAt(ev.local)), true);
             pref_x_ = -1;

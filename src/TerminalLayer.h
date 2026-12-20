@@ -131,8 +131,8 @@ public:
     // `keystroke`: the engine's Keystroke serial (InputEvent::keystroke) of the key or text
     // event being handled, so a keystroke is not sent twice (#564); 0 when the input is not the
     // live event (no pairing, no hold-back).
-    static bool hasKey(sf::Keyboard::Key key);   // in the key table (#598: every Key is)
-    bool keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
+    static bool hasKey(mcrf::Key key);   // in the key table (#598: every Key is)
+    bool keyInput(mcrf::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
     // Printable text only (no C0/C1 controls, no surrogates; checked before anything is sent).
     bool textInput(const std::u32string& text, uint64_t keystroke);
     // A mouse event at a cell position (fractional; outside the layer reports the nearest edge
@@ -140,7 +140,7 @@ public:
     // turned mouse reporting on, else drives the selection; a completed selection is delivered
     // (on_select / select_sink) after the output.
     enum class MouseAction : uint8_t { Press, Release, Motion };
-    bool mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button, MouseAction action,
+    bool mouseInput(float cell_x, float cell_y, std::optional<mcrf::MouseButton> button, MouseAction action,
                     const mcrf::Modifiers& mods);
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);

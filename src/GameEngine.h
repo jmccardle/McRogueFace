@@ -518,13 +518,13 @@ public:
     // #496: the keys that toggle the developer overlays (console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
-    sf::Keyboard::Key getConsoleKey() const { return console_key; }
-    sf::Keyboard::Key getExplorerKey() const { return explorer_key; }
-    void setConsoleKey(sf::Keyboard::Key k) { console_key = k; }
-    void setExplorerKey(sf::Keyboard::Key k) { explorer_key = k; }
+    mcrf::Key getConsoleKey() const { return console_key; }
+    mcrf::Key getExplorerKey() const { return explorer_key; }
+    void setConsoleKey(mcrf::Key k) { console_key = k; }
+    void setExplorerKey(mcrf::Key k) { explorer_key = k; }
     // #503: the profiler overlay's hotkey (default F3), same rules.
-    sf::Keyboard::Key getProfilerKey() const { return profiler_key; }
-    void setProfilerKey(sf::Keyboard::Key k) { profiler_key = k; }
+    mcrf::Key getProfilerKey() const { return profiler_key; }
+    void setProfilerKey(mcrf::Key k) { profiler_key = k; }
 
 private:
     // The steps of routeEvent(), each run exactly once per event, in this order.
@@ -604,9 +604,9 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(bool gained);
-    sf::Keyboard::Key console_key = sf::Keyboard::Grave;
-    sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
-    sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
+    mcrf::Key console_key = mcrf::Key::Grave;
+    mcrf::Key explorer_key = mcrf::Key::F4;
+    mcrf::Key profiler_key = mcrf::Key::F3;
 public:
     
     // Window property accessors

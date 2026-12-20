@@ -2082,7 +2082,7 @@ void UIDrawable::setDraggable(bool on) {
 
 mcrf::InputResult UIDrawable::dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python) {
     using mcrf::InputKind; using mcrf::InputResult;
-    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+    if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left) {
         if (ev.state == mcrf::KeyState::Pressed) {
             // Only a press nobody consumed (nor failed on), on a drawable we can locate.
             if (python != InputResult::Pass || !draggable_ || !ev.located || McRFPy_API::exitPending())
@@ -2138,7 +2138,7 @@ PyObject* mcrf::click_args(const mcrf::InputEvent& ev, mcrf::Vector2f pos) {
 // always received: the event's code through its legacy name (a code without one is
 // Key.UNKNOWN). New reference, or null with the error printed (engine-side, like click_args).
 PyObject* mcrf::key_args(const mcrf::InputEvent& ev) {
-    const sf::Keyboard::Key code = PyKey::from_legacy_string(ActionCode::key_str(ev.key).c_str());
+    const mcrf::Key code = PyKey::from_legacy_string(ActionCode::key_str(ev.key).c_str());
     mcrf::PyRef key{PyKey::get_enum_member(static_cast<int>(code))};
     const int state = ev.state == KeyState::Released ? 1 : ev.state == KeyState::Repeated ? 2 : 0;
     mcrf::PyRef action{key ? PyInputState::get_enum_member(state) : nullptr};

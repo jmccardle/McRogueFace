@@ -524,7 +524,7 @@ void UIPanel::pressWithin(const mcrf::InputEvent& ev)
 {
     // Any left press inside the panel raises it, including one a child consumes (a TextArea in
     // the content, a title-bar button): the child still gets the press.
-    if (ev.button == sf::Mouse::Left && raise_on_press) raise();
+    if (ev.button == mcrf::MouseButton::Left && raise_on_press) raise();
 }
 
 unsigned UIPanel::inputInterest() const
@@ -550,7 +550,7 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
         case InputKind::MouseButton: {
             const InputResult py = pythonInput(ev);
             const bool press = ev.state == mcrf::KeyState::Pressed;
-            if (ev.button == sf::Mouse::Left) {
+            if (ev.button == mcrf::MouseButton::Left) {
                 if (press) {
                     // (pressWithin() has raised the panel already, whoever takes the press.)
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it
@@ -567,7 +567,7 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
                 }
                 return py;
             }
-            if (ev.button == sf::Mouse::Right) {
+            if (ev.button == mcrf::MouseButton::Right) {
                 if (press) {
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;
                     if (!inTitleBar(ev.local)) return InputResult::Pass;   // right clicks on the body pass
@@ -610,7 +610,7 @@ InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
 {
     auto panel = panel_.lock();
     if (!panel) return InputResult::Pass;
-    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+    if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left) {
         if (ev.state == mcrf::KeyState::Pressed) {
             if (!ev.located || panel->minimized()) return InputResult::Pass;
             resizing_ = true;

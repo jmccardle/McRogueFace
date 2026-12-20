@@ -248,7 +248,7 @@ InputResult ExplorerPanel::onInput(const mcrf::InputEvent& ev)
     const InputResult r = UIPanel::onInput(ev);
     if (r != InputResult::Pass || McRFPy_API::exitPending()) return r;
     if (ev.kind == InputKind::Key) {
-        if (ev.key == sf::Keyboard::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
+        if (ev.key == mcrf::Key::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
         return InputResult::Consumed;   // D3: WASD in the explorer does not move the player
     }
     if (ev.kind == InputKind::Text) return InputResult::Consumed;

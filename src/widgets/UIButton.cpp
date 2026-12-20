@@ -152,7 +152,7 @@ InputResult UIButton::onInput(const mcrf::InputEvent& ev)
 {
     // #730: a Button acts on every left press, so on a draggable one the drag takes the left
     // button (as on a draggable TextArea): the mouse moves it, it is not pressed by clicking.
-    if (inDrag(ev) || (draggable_ && ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left)) {
+    if (inDrag(ev) || (draggable_ && ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left)) {
         if (ev.kind == InputKind::MouseButton) hideTooltip();
         return UIDrawable::onInput(ev);
     }
@@ -184,7 +184,7 @@ InputResult UIButton::onInput(const mcrf::InputEvent& ev)
             return pythonInput(ev);
         case InputKind::MouseButton: {
             const InputResult py = pythonInput(ev);
-            if (ev.button != sf::Mouse::Left) return py;
+            if (ev.button != mcrf::MouseButton::Left) return py;
             if (ev.state == mcrf::KeyState::Pressed) {
                 hideTooltip();
                 if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it

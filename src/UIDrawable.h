@@ -595,7 +595,7 @@ protected:
     // else Pass (not draggable, or the drawable cannot be located).
     bool inDrag(const mcrf::InputEvent& ev) const {
         return dragging_ && (ev.kind == mcrf::InputKind::MouseMove ||
-                             (ev.kind == mcrf::InputKind::MouseButton && ev.button == sf::Mouse::Left &&
+                             (ev.kind == mcrf::InputKind::MouseButton && ev.button == mcrf::MouseButton::Left &&
                               ev.state == mcrf::KeyState::Released));
     }
     mcrf::InputResult startDrag(const mcrf::InputEvent& ev) { return dragInput(ev, mcrf::InputResult::Pass); }

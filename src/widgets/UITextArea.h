@@ -210,7 +210,7 @@ private:
     bool submit();                             // on_submit; true if accepted
     void historyStep(int dir);
     void moveVertical(int rows, bool extend);
-    bool typesText(sf::Keyboard::Key key) const;
+    bool typesText(mcrf::Key key) const;
     std::u32string extraIndentAfter(mcrf::text::Pos caret);   // Enter: indentation to add
     void applySurfaceModes(const mcrf::Theme& t);   // autowrap off, caret style and colour
 

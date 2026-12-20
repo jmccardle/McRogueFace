@@ -5,15 +5,15 @@
 
 UITestScene::UITestScene(GameEngine* g) : Scene(g)
 {
-    registerAction(ActionCode::KEY + sf::Keyboard::Grave, "debug_menu");
+    registerAction(ActionCode::KEY + mcrf::Key::Grave, "debug_menu");
 
     text.setString("No scene was activated. Did scripts/game.py fail? (see the console)");
     text.setCharacterSize(24);
 
 
-    //registerAction(ActionCode::KEY + sf::Keyboard::Space, "start_game");
-    //registerAction(ActionCode::KEY + sf::Keyboard::Up, "up");
-    //registerAction(ActionCode::KEY + sf::Keyboard::Down, "down");
+    //registerAction(ActionCode::KEY + mcrf::Key::Space, "start_game");
+    //registerAction(ActionCode::KEY + mcrf::Key::Up, "up");
+    //registerAction(ActionCode::KEY + mcrf::Key::Down, "down");
     
     // note - you can't use the pointer to UI elements in constructor.
     // The scene map is still being assigned to, so this object can't be looked up. 

@@ -716,7 +716,7 @@ void GameEngine::doFrame()
 
     // Update and render profiler overlay (if enabled)
     if (profilerOverlay && !headless) {
-        profilerOverlay->update(metrics, profiler_key == sf::Keyboard::Unknown ? nullptr
+        profilerOverlay->update(metrics, profiler_key == mcrf::Key::Unknown ? nullptr
                                                        : PyKey::name_of(profiler_key));
         profilerOverlay->render(*render_target);
     }
@@ -931,7 +931,7 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
     in.key_event_repeat = false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
         const int code = static_cast<int>(event.key.code);
-        if (code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount)) {
+        if (code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount)) {
             if (event.type == sf::Event::KeyPressed) {
                 in.key_event_repeat = in.keys_held[code];
                 in.keys_held[code] = true;
@@ -948,8 +948,8 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
         // True); automation and SDL2 report the state after it. For a modifier key's own
         // event that one modifier comes from the held keys instead, on every backend: its
         // press counts, its release does not, and the other side (LShift/RShift) still does.
-        using K = sf::Keyboard;
-        auto held = [&in](K::Key a, K::Key b) { return in.keys_held[a] || in.keys_held[b]; };
+        using K = mcrf::Key;
+        auto held = [&in](K a, K b) { return in.keys_held[a] || in.keys_held[b]; };
         switch (event.key.code) {
             case K::LShift:   case K::RShift:   in.mods.shift  = held(K::LShift, K::RShift); break;
             case K::LControl: case K::RControl: in.mods.ctrl   = held(K::LControl, K::RControl); break;
@@ -1013,7 +1013,7 @@ void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool
 
     if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
     const int code = static_cast<int>(event.key.code);
-    if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
+    if (code < 0 || code >= static_cast<int>(mcrf::Key::KeyCount)) return;
     if (event.type == sf::Event::KeyReleased) in.game_keys_held[code] = false;  // swallowed or not
     else if (reached_game) in.game_keys_held[code] = true;
 }
@@ -1074,7 +1074,7 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     const int code = static_cast<int>(ev.key);
-    const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    const bool tracked = code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount);
     if (devToolsOwnKeyboard()) {
         // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
         // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
@@ -1167,7 +1167,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
     // the engine overlay owns.
     const bool overlay_key = event.type == sf::Event::KeyPressed && in.key_event_repeat &&
-                             event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount &&
+                             event.key.code >= 0 && event.key.code < mcrf::Key::KeyCount &&
                              in.overlay_keys[event.key.code];
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
@@ -1175,7 +1175,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
         // (its hotkey) also took it: the overlay is never left with half a key.
         // processEvent hands it to routeOverlayKey, which keeps it from the game.
         if (event.type != sf::Event::KeyReleased) return;
-        const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
+        const bool tracked = event.key.code >= 0 && event.key.code < mcrf::Key::KeyCount;
         const bool overlay_release = tracked
             ? in.overlay_keys[event.key.code]
             : in.unknown_key_owner == mcrf::WindowInput::KeyOwner::Overlay;
@@ -1243,13 +1243,13 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
     // known, so every press it took is paired with a release; then this press goes as any does.
-    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < mcrf::MouseButton::ButtonCount &&
         (in.capture.buttons & (1u << event.mouseButton.button))) {
         if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
     }
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) {
         notePointer(event.mouseButton.x, event.mouseButton.y);
-        if (event.mouseButton.button < sf::Mouse::ButtonCount) {
+        if (event.mouseButton.button < mcrf::MouseButton::ButtonCount) {
             const unsigned bit = 1u << event.mouseButton.button;
             if (event.type == sf::Event::MouseButtonPressed) in.buttons_down |= bit;
             else in.buttons_down &= ~bit;
@@ -1278,7 +1278,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         case sf::Event::MouseWheelScrolled:
             ev.kind = mcrf::InputKind::Scroll;
             // +y = wheel up, +x = right; the backends' horizontal delta is positive to the left (#548)
-            if (event.mouseWheelScroll.wheel == sf::Mouse::HorizontalWheel)
+            if (event.mouseWheelScroll.wheel == mcrf::MouseWheel::HorizontalWheel)
                 ev.scroll = mcrf::Vector2f(-event.mouseWheelScroll.delta, 0.f);
             else
                 ev.scroll = mcrf::Vector2f(0.f, event.mouseWheelScroll.delta);
@@ -1419,7 +1419,7 @@ void GameEngine::enterSceneInput()
 bool GameEngine::releaseCapturedButtons(unsigned mask)
 {
     auto& in = main_input;
-    for (unsigned b = 0; b < sf::Mouse::ButtonCount; ++b) {
+    for (unsigned b = 0; b < mcrf::MouseButton::ButtonCount; ++b) {
         const unsigned bit = 1u << b;
         auto& capture = in.capture;
         if (!(mask & capture.buttons & bit)) continue;
@@ -1438,7 +1438,7 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         ev.pos = ev.local = in.pointer;
         ev.pixel = in.pointer_px;
         ev.buttons_down = in.buttons_down & ~bit;
-        ev.button = static_cast<sf::Mouse::Button>(b);
+        ev.button = static_cast<mcrf::MouseButton>(b);
         ev.state = mcrf::KeyState::Released;
         deliverCaptured(*holder, ev, window_space);
         if (McRFPy_API::exitPending()) return false;
@@ -1461,7 +1461,7 @@ std::vector<mcrf::InputRoot> GameEngine::inputStack()
 void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     auto& capture = in.capture;
-    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < mcrf::MouseButton::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 
@@ -1778,7 +1778,7 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
     // has none, so there F3 always reaches the game.
-    if (!headless && profiler_key != sf::Keyboard::Unknown &&
+    if (!headless && profiler_key != mcrf::Key::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
         // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
@@ -1806,12 +1806,12 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
         // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
         const bool press = event.type == sf::Event::KeyPressed;
         const bool toggle = press && !in.key_event_repeat;
-        if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
+        if (console_key != mcrf::Key::Unknown && event.key.code == console_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
-        if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
+        if (explorer_key != mcrf::Key::Unknown && event.key.code == explorer_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleExplorer();
             return true;

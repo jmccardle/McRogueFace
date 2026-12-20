@@ -485,28 +485,28 @@ int PyWindow::set_scaling_mode(PyWindowObject* self, PyObject* value, void* clos
 }
 
 // #496 - Developer-tool hotkeys. Key (or None for no hotkey), runtime-changeable.
-static PyObject* devkey_get(sf::Keyboard::Key k)
+static PyObject* devkey_get(mcrf::Key k)
 {
-    if (k == sf::Keyboard::Unknown) Py_RETURN_NONE;
+    if (k == mcrf::Key::Unknown) Py_RETURN_NONE;
     return PyKey::get_enum_member(static_cast<int>(k));
 }
 
 // `other`/`other2` are the keys the other tools use: two tools can't share one hotkey.
-static int devkey_set(PyObject* value, sf::Keyboard::Key other, sf::Keyboard::Key other2,
+static int devkey_set(PyObject* value, mcrf::Key other, mcrf::Key other2,
                       const char* what,
-                      sf::Keyboard::Key* out)
+                      mcrf::Key* out)
 {
     if (value == NULL) {
         PyErr_Format(PyExc_AttributeError, "cannot delete %s; set it to None for no hotkey", what);
         return -1;
     }
     if (value == Py_None) {
-        *out = sf::Keyboard::Unknown;
+        *out = mcrf::Key::Unknown;
         return 0;
     }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (!PyKey::from_arg(value, &k)) return -1;
-    if (k == sf::Keyboard::Unknown) {
+    if (k == mcrf::Key::Unknown) {
         PyErr_Format(PyExc_ValueError, "%s: Key.UNKNOWN is not a key; use None for no hotkey", what);
         return -1;
     }
@@ -529,7 +529,7 @@ int PyWindow::set_console_key(PyWindowObject* self, PyObject* value, void* closu
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getExplorerKey(), game->getProfilerKey(), "console_key", &k) < 0) return -1;
     game->setConsoleKey(k);
     return 0;
@@ -546,7 +546,7 @@ int PyWindow::set_explorer_key(PyWindowObject* self, PyObject* value, void* clos
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getConsoleKey(), game->getProfilerKey(), "explorer_key", &k) < 0) return -1;
     game->setExplorerKey(k);
     return 0;
@@ -563,7 +563,7 @@ int PyWindow::set_profiler_key(PyWindowObject* self, PyObject* value, void* clos
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getConsoleKey(), game->getExplorerKey(), "profiler_key", &k) < 0) return -1;
     game->setProfilerKey(k);
     return 0;

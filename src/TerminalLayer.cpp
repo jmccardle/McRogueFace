@@ -1389,50 +1389,50 @@ void TerminalLayer::flushPendingKeys() {
 // ---- input as C++ methods (#730, audit A2) --------------------------------------------
 
 namespace {
-// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
+// mcrf::Key -> libghostty key, and the character the key types unshifted (0 for keys
 // that type nothing).
 struct KeyEntry { int sf_key; int gkey; uint32_t text; };
 
-bool lookup_key_entry(sf::Keyboard::Key k, KeyEntry* out) {
+bool lookup_key_entry(mcrf::Key k, KeyEntry* out) {
     static const KeyEntry table[] = {
-        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
-        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
-        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
-        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
-        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
-        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
-        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
-        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
-        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
-        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
-        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
-        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
-        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
-        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
-        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
-        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
-        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
-        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
-        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
-        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
-        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
-        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
+        {mcrf::Key::Escape, GHOSTTY_KEY_ESCAPE, 0},
+        {mcrf::Key::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {mcrf::Key::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
+        {mcrf::Key::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {mcrf::Key::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
+        {mcrf::Key::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {mcrf::Key::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
+        {mcrf::Key::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {mcrf::Key::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
+        {mcrf::Key::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
+        {mcrf::Key::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {mcrf::Key::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
+        {mcrf::Key::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {mcrf::Key::Comma, GHOSTTY_KEY_COMMA, ','},
+        {mcrf::Key::Period, GHOSTTY_KEY_PERIOD, '.'}, {mcrf::Key::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
+        {mcrf::Key::Slash, GHOSTTY_KEY_SLASH, '/'}, {mcrf::Key::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
+        {mcrf::Key::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {mcrf::Key::Equal, GHOSTTY_KEY_EQUAL, '='},
+        {mcrf::Key::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {mcrf::Key::Space, GHOSTTY_KEY_SPACE, ' '},
+        {mcrf::Key::Enter, GHOSTTY_KEY_ENTER, 0}, {mcrf::Key::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
+        {mcrf::Key::Tab, GHOSTTY_KEY_TAB, 0},
+        {mcrf::Key::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {mcrf::Key::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
+        {mcrf::Key::End, GHOSTTY_KEY_END, 0}, {mcrf::Key::Home, GHOSTTY_KEY_HOME, 0},
+        {mcrf::Key::Insert, GHOSTTY_KEY_INSERT, 0}, {mcrf::Key::Delete, GHOSTTY_KEY_DELETE, 0},
+        {mcrf::Key::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {mcrf::Key::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
+        {mcrf::Key::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {mcrf::Key::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
+        {mcrf::Key::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {mcrf::Key::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
+        {mcrf::Key::Up, GHOSTTY_KEY_ARROW_UP, 0}, {mcrf::Key::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
+        {mcrf::Key::Pause, GHOSTTY_KEY_PAUSE, 0},
     };
     const int kv = static_cast<int>(k);
-    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
-        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
+    if (kv >= mcrf::Key::A && kv <= mcrf::Key::Z) {
+        *out = {kv, GHOSTTY_KEY_A + (kv - mcrf::Key::A), static_cast<uint32_t>('a' + (kv - mcrf::Key::A))};
         return true;
     }
-    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
-        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
+    if (kv >= mcrf::Key::Num0 && kv <= mcrf::Key::Num9) {
+        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - mcrf::Key::Num0), static_cast<uint32_t>('0' + (kv - mcrf::Key::Num0))};
         return true;
     }
-    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
-        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
+    if (kv >= mcrf::Key::Numpad0 && kv <= mcrf::Key::Numpad9) {
+        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - mcrf::Key::Numpad0), static_cast<uint32_t>('0' + (kv - mcrf::Key::Numpad0))};
         return true;
     }
-    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
-        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
+    if (kv >= mcrf::Key::F1 && kv <= mcrf::Key::F15) {
+        *out = {kv, GHOSTTY_KEY_F1 + (kv - mcrf::Key::F1), 0};
         return true;
     }
     for (const auto& e : table) {
@@ -1452,19 +1452,19 @@ unsigned ghostty_mods(const mcrf::Modifiers& m) {
 }
 }  // namespace
 
-bool TerminalLayer::hasKey(sf::Keyboard::Key key) {
+bool TerminalLayer::hasKey(mcrf::Key key) {
     KeyEntry e;
-    return key == sf::Keyboard::Unknown || lookup_key_entry(key, &e);
+    return key == mcrf::Key::Unknown || lookup_key_entry(key, &e);
 }
 
-bool TerminalLayer::keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
+bool TerminalLayer::keyInput(mcrf::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
                              uint64_t keystroke) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     unsigned mods = ghostty_mods(m);
     KeyEntry e{};
     // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
     // text it types arrives through textInput().
-    const bool unknown = key == sf::Keyboard::Unknown;
+    const bool unknown = key == mcrf::Key::Unknown;
     // #598: the table covers every Key (0 to KeyCount - 1, on every backend): a miss is an engine bug.
     if (!unknown && !lookup_key_entry(key, &e))
         throw std::logic_error("TerminalLayer: Key " + std::to_string(static_cast<int>(key)) +
@@ -1527,17 +1527,17 @@ bool TerminalLayer::textInput(const std::u32string& text, uint64_t keystroke) {
     return flushOutput();
 }
 
-bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button,
+bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<mcrf::MouseButton> button,
                                MouseAction maction, const mcrf::Modifiers& m) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     int gbutton = 0;
     if (button) {
         switch (*button) {
-            case sf::Mouse::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
-            case sf::Mouse::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
-            case sf::Mouse::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
-            case sf::Mouse::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
-            case sf::Mouse::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
+            case mcrf::MouseButton::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
+            case mcrf::MouseButton::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
+            case mcrf::MouseButton::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
+            case mcrf::MouseButton::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
+            case mcrf::MouseButton::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
             default: throw std::invalid_argument("unknown MouseButton");
         }
     }
@@ -2462,7 +2462,7 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     PyObject *key_obj, *state_obj = nullptr, *mods_obj = nullptr;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|OO", const_cast<char**>(kwlist), &key_obj, &state_obj, &mods_obj))
         return nullptr;
-    sf::Keyboard::Key key;
+    mcrf::Key key;
     if (!PyKey::from_arg(key_obj, &key)) return nullptr;
     int state = 0;
     if (state_obj && state_obj != Py_None && !parse_state(state_obj, &state)) return nullptr;
@@ -2527,7 +2527,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    std::optional<sf::Mouse::Button> button;
+    std::optional<mcrf::MouseButton> button;
     if (button_obj && button_obj != Py_None) {
         // The MouseButton value as an int (the wheel is scroll(), #730).
         long b = -1;
@@ -2542,12 +2542,12 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_TypeError, "button must be a MouseButton or None");
             return nullptr;
         }
-        if (b != sf::Mouse::Left && b != sf::Mouse::Right && b != sf::Mouse::Middle &&
-            b != sf::Mouse::XButton1 && b != sf::Mouse::XButton2) {
+        if (b != mcrf::MouseButton::Left && b != mcrf::MouseButton::Right && b != mcrf::MouseButton::Middle &&
+            b != mcrf::MouseButton::XButton1 && b != mcrf::MouseButton::XButton2) {
             PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
             return nullptr;
         }
-        button = static_cast<sf::Mouse::Button>(b);
+        button = static_cast<mcrf::MouseButton>(b);
     }
     TerminalLayer::MouseAction action = TerminalLayer::MouseAction::Motion;
     if (state_obj && state_obj != Py_None) {

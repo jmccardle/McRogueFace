@@ -312,16 +312,16 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
 {
     switch (ev.kind) {
         case InputKind::MouseButton: {
-            if (ev.button != sf::Mouse::Left) return InputResult::Pass;   // right clicks are the ancestors'
+            if (ev.button != mcrf::MouseButton::Left) return InputResult::Pass;   // right clicks are the ancestors'
             const mcrf::Vector2f c = cellAt(ev.local);
             const auto action = ev.state == mcrf::KeyState::Pressed ? TerminalLayer::MouseAction::Press
                                                                     : TerminalLayer::MouseAction::Release;
-            term()->mouseInput(c.x, c.y, sf::Mouse::Left, action, ev.mods);
+            term()->mouseInput(c.x, c.y, mcrf::MouseButton::Left, action, ev.mods);
             markDirty();
             return InputResult::Consumed;   // the press captures: the drag selects
         }
         case InputKind::MouseMove: {
-            if (!(ev.buttons_down & (1u << sf::Mouse::Left))) return InputResult::Pass;
+            if (!(ev.buttons_down & (1u << mcrf::MouseButton::Left))) return InputResult::Pass;
             const mcrf::Vector2f c = cellAt(ev.local);
             term()->mouseInput(c.x, c.y, std::nullopt, TerminalLayer::MouseAction::Motion, ev.mods);
             markDirty();
@@ -342,17 +342,17 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
         case InputKind::Key: {
             if (ev.state == mcrf::KeyState::Released) return InputResult::Pass;
             const bool prim = mcrf::widgets::primary(ev.mods);
-            if (prim && ev.key == sf::Keyboard::C) {
+            if (prim && ev.key == mcrf::Key::C) {
                 return copy() ? InputResult::Consumed : InputResult::Pass;
             }
-            if (prim && ev.key == sf::Keyboard::A) {
+            if (prim && ev.key == mcrf::Key::A) {
                 selectAll();
                 return InputResult::Consumed;
             }
-            if (ev.key == sf::Keyboard::PageUp || ev.key == sf::Keyboard::PageDown) {
+            if (ev.key == mcrf::Key::PageUp || ev.key == mcrf::Key::PageDown) {
                 const long long page = std::max(1, rows() - 1);
                 const long long before = term()->scrollOffset();
-                term()->scrollBy(ev.key == sf::Keyboard::PageUp ? page : -page);
+                term()->scrollBy(ev.key == mcrf::Key::PageUp ? page : -page);
                 if (term()->scrollOffset() == before) return InputResult::Pass;
                 markDirty();
                 return InputResult::Consumed;

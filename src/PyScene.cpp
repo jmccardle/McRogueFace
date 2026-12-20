@@ -21,7 +21,7 @@ PyScene::PyScene(GameEngine* g) : Scene(g)
     // hands their InputEvent to routeButton() / routeScroll().
 
     // console (` / ~ key) - don't hard code.
-    //registerAction(ActionCode::KEY + sf::Keyboard::Grave, "debug_menu");
+    //registerAction(ActionCode::KEY + mcrf::Key::Grave, "debug_menu");
 }
 
 void PyScene::update()
@@ -39,7 +39,7 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
     // #730: the window (GameEngine::routeButton) has already given a captured event to the
     // capture's holder and offered this one to the engine overlay.
     auto& capture = game->windowInput(ev.window).capture;
-    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < mcrf::MouseButton::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 

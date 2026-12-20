@@ -364,7 +364,7 @@ InputResult ConsolePanel::onInput(const mcrf::InputEvent& ev)
     if (ev.kind == InputKind::Key) {
         if (ev.state == mcrf::KeyState::Released) return InputResult::Consumed;
         const bool from_input = input_ && ev.target == input_.get();
-        using K = sf::Keyboard;
+        using K = mcrf::Key;
         if (ev.key == K::Escape && ev.state == mcrf::KeyState::Pressed) {
             tools_.releaseFocus();   // D4: the console stays open, the keys go back to the game
         } else if ((ev.key == K::PageUp || ev.key == K::PageDown) && log_) {

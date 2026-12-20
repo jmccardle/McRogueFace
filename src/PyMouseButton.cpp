@@ -7,18 +7,18 @@ PyObject* PyMouseButton::mouse_button_enum_class = nullptr;
 // MouseButton entries - maps enum name to value
 struct MouseButtonEntry {
     const char* name;       // Python enum name (UPPER_SNAKE_CASE)
-    int value;              // Integer value (matches sf::Mouse::Button)
+    int value;              // Integer value (matches mcrf::MouseButton)
     const char* action;     // automation's button="..." name (#428)
 };
 
 // #730: the wheel is not a button: it is on_scroll(pos, delta), so the table has the five buttons only.
 
 static const MouseButtonEntry mouse_button_table[] = {
-    {"LEFT", sf::Mouse::Left, "left"},
-    {"RIGHT", sf::Mouse::Right, "right"},
-    {"MIDDLE", sf::Mouse::Middle, "middle"},
-    {"X1", sf::Mouse::XButton1, "x1"},
-    {"X2", sf::Mouse::XButton2, "x2"},
+    {"LEFT", mcrf::MouseButton::Left, "left"},
+    {"RIGHT", mcrf::MouseButton::Right, "right"},
+    {"MIDDLE", mcrf::MouseButton::Middle, "middle"},
+    {"X1", mcrf::MouseButton::XButton1, "x1"},
+    {"X2", mcrf::MouseButton::XButton2, "x2"},
 };
 
 static const int NUM_MOUSE_BUTTON_ENTRIES = sizeof(mouse_button_table) / sizeof(mouse_button_table[0]);
@@ -51,10 +51,10 @@ PyObject* PyMouseButton::member_for(const mcrf::InputEvent& ev) {
     return nullptr;
 }
 
-int PyMouseButton::button_from_action_name(const char* name, sf::Mouse::Button* out_button) {
+int PyMouseButton::button_from_action_name(const char* name, mcrf::MouseButton* out_button) {
     for (int i = 0; i < NUM_MOUSE_BUTTON_ENTRIES; i++) {
         if (strcmp(name, mouse_button_table[i].action) != 0) continue;
-        *out_button = static_cast<sf::Mouse::Button>(mouse_button_table[i].value);
+        *out_button = static_cast<mcrf::MouseButton>(mouse_button_table[i].value);
         return 1;
     }
     PyErr_Format(PyExc_ValueError,
@@ -146,7 +146,7 @@ PyObject* PyMouseButton::create_enum_class(PyObject* module) {
     return mouse_button_class;
 }
 
-int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
+int PyMouseButton::from_arg(PyObject* arg, mcrf::MouseButton* out_button) {
     // Accept MouseButton enum member
     if (mouse_button_enum_class && PyObject_TypeCheck(arg, (PyTypeObject*)mouse_button_enum_class)) {
         PyObject* value = PyObject_GetAttrString(arg, "value");
@@ -159,7 +159,7 @@ int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
             return 0;
         }
         if (val >= 0 && val <= 4) {
-            *out_button = static_cast<sf::Mouse::Button>(val);
+            *out_button = static_cast<mcrf::MouseButton>(val);
             return 1;
         }
         PyErr_Format(PyExc_ValueError,
@@ -174,7 +174,7 @@ int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
             return 0;
         }
         if (val >= 0 && val <= 4) {
-            *out_button = static_cast<sf::Mouse::Button>(val);
+            *out_button = static_cast<mcrf::MouseButton>(val);
             return 1;
         }
         PyErr_Format(PyExc_ValueError,
@@ -192,7 +192,7 @@ int PyMouseButton::from_arg(PyObject* arg, sf::Mouse::Button* out_button) {
 
         for (int i = 0; i < NUM_MOUSE_BUTTON_ENTRIES; i++) {
             if (strcmp(name, mouse_button_table[i].name) == 0) {
-                *out_button = static_cast<sf::Mouse::Button>(mouse_button_table[i].value);
+                *out_button = static_cast<mcrf::MouseButton>(mouse_button_table[i].value);
                 return 1;
             }
         }
