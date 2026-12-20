@@ -486,11 +486,12 @@ spelled `mcrf::Vector2f` / `Vector2i` / `Vector2u` / `FloatRect` / `IntRect` / `
 `mcrf::Key` (`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`),
 `mcrf::MouseWheel`, and `std::uint8_t` (not `sf::Uint8`). `src/EngineTypes.h` aliases them to
 the backend's `sf::` types today (#755 will make them engine-owned); the binding lint's
-`backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: rendering
-objects (`sf::RenderTarget`, `sf::Texture`, `sf::Text`, ...). Images are engine-owned already:
+`backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: the
+remaining rendering objects in the backend baseline. Images are engine-owned already:
 `mcrf::Image` (below), never `sf::Image`; so are shapes: `mcrf::render::RectShape` / `CircleShape`
 / `ConvexShape` (below), never `sf::RectangleShape`, `sf::CircleShape`, `sf::ConvexShape` or
-`sf::VertexArray`.
+`sf::VertexArray`; and so is text: `mcrf::render::text::Font` / `TextLayout` (below), never
+`sf::Font` or `sf::Text`.
 
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
@@ -531,7 +532,7 @@ When developing features that must work in WebGL:
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
 | Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
-| Text kerning | ✅ Full | ❌ Diverges | planned: #388 (see #347 §3d) |
+| Text kerning | ✅ Full | ✅ Engine atlas (#755 S7), pixel-unverified | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
 | TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
 | Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
@@ -594,6 +595,7 @@ The playground build (`-DMCRF_PLAYGROUND=ON`) provides:
 
 ### Key Files
 
+- `src/render/text/` - the engine's text (Font, GlyphCache, TextLayout; #755 S7), every backend
 - `src/platform/SDL2Types.h` - SFML-compatible type stubs
 - `src/platform/SDL2Renderer.cpp` - OpenGL ES 2 rendering implementation
 - `src/platform/HeadlessTypes.h` - No-op types for headless mode
@@ -882,10 +884,11 @@ mcrf::Vector2f v; if (!mcrf::to_vector2f(value, v, "pos")) return -1;
 // default inside it; an optional arg checks for None itself. (fromPy/from_arg are gone.)
 mcrf::Color c; if (!PyColor::to_color(value, c)) return -1;
 // Text (#477): every std::string of text is UTF-8, regardless of locale (as in Python
-// 3.15). Drawn text crosses into SFML only through src/Utf8.h -- never a bare std::string,
-// which SFML widens byte-per-code-point -- and the SDL2 glyph loops walk code points.
-// Window titles and the clipboard take UTF-8; the platform backend converts (#755).
-text.setString(mcrf::from_utf8(s));  std::string s = mcrf::to_utf8(text.getString());
+// 3.15). Drawn text is a render::text::TextLayout, which takes and gives back the UTF-8
+// bytes and decodes them in one place (mcrf::utf8::next_codepoint, src/Utf8.h); the
+// terminal and atlas glyph loops walk code points the same way. Window titles and the
+// clipboard take UTF-8; the SFML backend converts at its edge (backend/sfml/SfmlUtf8.h).
+label.setString(s);  std::string s = label.string();   // UTF-8 both ways (#755 S7)
 // New references handed to non-stealing calls:
 mcrf::dict_steal(d, "fps", PyLong_FromLong(fps));      // steals; fails cleanly on nullptr
 _click(self, mcrf::PyRef(PyTuple_New(0)).get(), kw);  // PyRef owns it for the expression
@@ -981,13 +984,10 @@ cache did, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`Cache
 `Premultiplied` are defined in the backend only). A texture written by native GL (the 3D FBO's
 colour attachment) is created with `Origin::BottomLeft`, and the device turns its texture
 coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
-saves, restores and resets SFML's state, #583). **Text** still draws SFML objects until S7:
-Caption through `ctx.drawLegacy(text, affine, blend)`, the widget, console and profiler labels on
-`ctx.legacyTarget()`. A user `Shader` is a device shader in the draw's `Pipeline` (S6, below).
-**Transform stack:** every context draw, `drawLegacy` included, is transformed by
-`ctx.transform()`; a pass starts its own stack at identity; transforms are pushed around leaf
-geometry only, never around a `render()`; and `ctx.legacyTarget()` (the raw target, for text)
-throws while a transform is pushed in the current pass.
+saves, restores and resets SFML's state, #583). Text is glyph quads on a page (S7, below). A user
+`Shader` is a device shader in the draw's `Pipeline` (S6, below). **Transform stack:** every
+context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity;
+transforms are pushed around leaf geometry only, never around a `render()`.
 
 **Render targets and passes (#755 S5).** Everything drawn offscreen is a `render::Target`
 (`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
@@ -1042,6 +1042,24 @@ dialect), and Python cannot read it. Uniform locations are cached per program (S
 the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
 Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
 `tests/unit/render_shaders_probe_test.py` (hooks build).
+
+**Text (#755 S7).** The engine draws its own text on every backend: `src/render/text/`, ported
+from SFML 2.6 (`sfml-port` in THIRD_PARTY_LICENSES.md). A `Font` (`render/text/Font.h`) is one
+FreeType face, its stroker and a `GlyphCache`; `PyFont` owns the one Font of a `mcrfpy.Font`, and
+its metrics (#478) and `Texture.from_font` read that face. A glyph is rasterised as `sf::Font`
+did it and packed into its character size's page exactly as SFML packed it (the page bytes, and
+so the pixels, are SFML's; a page's contents depend on the order glyphs are first asked for, so
+layout runs at the moments `sf::Text` ran it: lazily, on a bounds query or a draw). Pages are
+`mcrf::Image`s filled on the CPU; `GlyphCache::texture()` makes or updates the page's
+`render::Texture` only when it is drawn, on the device thread. A `TextLayout` is `sf::Text`
+without `sf::Transformable`: string (UTF-8), size, outline, letter and line spacing, colours; its
+glyph and outline quads, `localBounds()`, `globalBounds(placement)`, `findCharacterPos()` and
+`advance()` are computed on the CPU, so a Caption is made and measured with no display (#451) and
+no device. `draw(ctx, placement)` pushes the placement and draws the outline quads, then the fill
+quads, with `ctx.drawList` (a quad list never takes the small-strip CPU path, which would change
+a one-glyph text's pixels). The owner keeps the placement (Caption: `textPlacement()`, its
+position and baseline shift; a widget label: its rounded position). There is no italic, bold or
+underline. Gates: `tests/regression/issue_755_text_no_display_test.py`, the snippet shots.
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
@@ -1221,9 +1239,10 @@ identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
 non-stealing call, an unreleased `from_arg()`, the pin touched outside its owner, a
 `tp_traverse`/`tp_clear` reaching into the C++ object without `owns_exclusively`, a parent
 link without `canAdopt` (`adopt-unchecked`), an entity-list insert without
-`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text
+`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text in `src/backend/`
 (`setString`/`getString`/`setTitle`/window `create`) not passed through `mcrf::from_utf8`/`to_utf8`
-(`text-unencoded`, #477), and a value or input-enum type spelled `sf::` outside the backends
+from `backend/sfml/SfmlUtf8.h` (`text-unencoded`, #477; engine code has no backend text API since
+#755 S7: `TextLayout::setString` takes UTF-8 by type), and a value or input-enum type spelled `sf::` outside the backends
 (`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
 SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
 or a `backend/` header included anywhere but `src/render/DeviceFactory.cpp`; only
