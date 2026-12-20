@@ -40,9 +40,9 @@ public:
     mcrf::Vector2u opacity_group_size{0, 0};
     bool opacity_group_warned = false;
 
-    void render(mcrf::Vector2f, sf::RenderTarget&) override;   // #730: a ScrollView adds its scrollbars
+    void render(mcrf::Vector2f, mcrf::render::RenderContext&) override;   // #730: a ScrollView adds its scrollbars
     // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
-    bool renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target,
+    bool renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                             std::uint8_t fill_alpha, std::uint8_t outline_alpha);
     void move(mcrf::Vector2f);
     PyObjectsEnum derived_type() override;

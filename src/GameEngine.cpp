@@ -1,5 +1,6 @@
 #include "WidgetClock.h"  // #730
 #include "GameEngine.h"
+#include "render/DeviceFactory.h"
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
 #include "Display.h"
@@ -44,7 +45,7 @@ public:
     explicit BootstrapScene(GameEngine* g) : Scene(g) {}
     void update() override {}
     void doAction(std::string, std::string) override {}
-    void render() override { game->getRenderTarget().clear(); }
+    void render(mcrf::render::RenderContext& ctx) override { ctx.legacyTarget().clear(); }
 };
 }
 
@@ -217,6 +218,11 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
             fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
         }
     }
+
+    // #755: the render device presents on getRenderTarget(), looked up when it is needed
+    // (headless creates it on first use, #451), never here.
+    render_device = mcrf::render::createDevice([this]() -> sf::RenderTarget& { return getRenderTarget(); });
+    render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
 
     const mcrf::Vector2u size = renderSize();
     visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
@@ -411,7 +417,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
         sf::RenderTarget* original_target = render_target;
         render_target = transition.oldSceneTexture.get();
         transition.oldSceneTexture->clear();
-        currentScene()->render();
+        drawCurrentScene();
         transition.oldSceneTexture->display();
         
         // Change to new scene
@@ -421,7 +427,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
         // Render new scene to texture
         render_target = transition.newSceneTexture.get();
         transition.newSceneTexture->clear();
-        currentScene()->render();
+        drawCurrentScene();
         transition.newSceneTexture->display();
         
         // Restore original render target and scene
@@ -451,6 +457,11 @@ sf::RenderWindow & GameEngine::getWindow() {
         throw std::runtime_error("Window not available in headless mode");
     }
     return *window; 
+}
+
+void GameEngine::drawCurrentScene() {
+    auto pass = render_context->legacyPass(getRenderTarget());
+    currentScene()->render(*render_context);
 }
 
 sf::RenderTarget & GameEngine::getRenderTarget() {
@@ -713,13 +724,14 @@ void GameEngine::doFrame()
         {
             // Render transition
             getRenderTarget().clear();
-            transition.render(getRenderTarget());
+            auto pass = render_context->legacyPass(getRenderTarget());
+            transition.render(*render_context);
         }
     }
     else
     {
         // Normal scene rendering
-        currentScene()->render();
+        drawCurrentScene();
     }
 
     metrics.endRender();  // #341: publish this frame's counters for get_metrics()
@@ -728,13 +740,17 @@ void GameEngine::doFrame()
     if (profilerOverlay && !headless) {
         profilerOverlay->update(metrics, profiler_key == mcrf::Key::Unknown ? nullptr
                                                        : PyKey::name_of(profiler_key));
-        profilerOverlay->render(*render_target);
+        auto pass = render_context->legacyPass(*render_target);
+        profilerOverlay->render(*render_context);
     }
 
     // #730: the engine overlay, in window pixels: after the scene, its transition and the
     // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
     // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
-    if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
+    if (!main_overlay.empty()) {
+        auto pass = render_context->legacyPass(getRenderTarget());
+        main_overlay.draw(*render_context);
+    }
 
 
     // Record work time before display (which may block for vsync/framerate limit)
@@ -2252,10 +2268,11 @@ void GameEngine::renderScene() {
     if (transition.type != TransitionType::None) {
         transition.update(0);  // Don't advance transition time, just render current state
         target.clear();
-        transition.render(target);
+        auto pass = render_context->legacyPass(target);
+        transition.render(*render_context);
     } else {
         // Normal scene rendering
-        currentScene()->render();
+        drawCurrentScene();
     }
 
     metrics.endRender();

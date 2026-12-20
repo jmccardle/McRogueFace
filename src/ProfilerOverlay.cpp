@@ -130,7 +130,8 @@ void GameEngine::ProfilerOverlay::update(const ProfilingMetrics& metrics, const 
     background.setSize(mcrf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
 }
 
-void GameEngine::ProfilerOverlay::render(sf::RenderTarget& target) {
+void GameEngine::ProfilerOverlay::render(mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     target.draw(background);

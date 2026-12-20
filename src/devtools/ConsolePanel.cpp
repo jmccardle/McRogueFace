@@ -206,12 +206,13 @@ void ConsolePanel::applyFont(unsigned px)
     resize(s.x, s.y);   // the title bar, the buttons and the rows follow
 }
 
-void ConsolePanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void ConsolePanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Theme& t = theme();
     if (t.generation != laid_theme_gen_) layoutContent();   // the theme's font or padding moved
-    UIPanel::render(offset, target);
+    UIPanel::render(offset, ctx);
     if (minimized() || !input_) return;
     auto c = content();
     auto font = W::effectiveFont(input_->font_choice, t);

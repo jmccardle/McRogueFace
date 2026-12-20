@@ -71,8 +71,9 @@ mcrf::Vector2f Tooltip::measure()
     return size_;
 }
 
-void Tooltip::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void Tooltip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Theme& t = themeOf(own_theme);
     if (!styleText(label_, text, font_choice, t, widgets::faded(t.tooltip_text, opacity))) return;
@@ -121,8 +122,9 @@ void UIButton::resize(float w, float h)
     markDirty();
 }
 
-void UIButton::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UIButton::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     fitSize();   // the theme's font or padding may have changed
     const mcrf::Theme& t = theme();

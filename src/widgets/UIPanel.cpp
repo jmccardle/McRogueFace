@@ -218,8 +218,9 @@ void fitTitle(sf::Text& t, const std::string& utf8, float width)
 
 }  // namespace
 
-void UIPanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UIPanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const mcrf::Theme& t = theme();
     if (t.generation != laid_gen_) layout();
@@ -253,7 +254,7 @@ void UIPanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     }
     const auto parts = *parts_;   // a part's render may not change the list; nothing depends on it
     for (const auto& part : parts)
-        if (part && part->visible) part->render(at, target);
+        if (part && part->visible) part->render(at, ctx);
     // The outline, inside the box (bounds stay the size).
     box_.setSize({drawn.width, drawn.height});
     box_.setFillColor(mcrf::Color::Transparent);
@@ -630,8 +631,9 @@ InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
     return InputResult::Pass;
 }
 
-void PanelGrip::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void PanelGrip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     auto panel = panel_.lock();
     if (!visible || !panel) return;
     const Theme& t = panel->theme();

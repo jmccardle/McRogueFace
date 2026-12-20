@@ -364,7 +364,7 @@ void UIGridView::center_camera(float tile_x, float tile_y)
 // =========================================================================
 // Render -- adapted from PyGridData::render()
 // =========================================================================
-void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
     if (!visible || !grid_data) return;
 
@@ -410,7 +410,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         && fill_color == last_fill_color
         && renderTextureSize == last_render_tex_size;
     if (can_skip) {
-        drawOutput(target, offset);
+        drawOutput(ctx, offset);
         return;
     }
 
@@ -499,120 +499,123 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     const int y_start = std::max(0, satInt(top_edge));
     const int visible_cells = std::max(0, x_limit - x_start) * std::max(0, y_limit - y_start);
 
-    // Render layers below entities (z_index <= 0)
-    grid_data->sortLayers();
-    int layers_drawn = 0;
-    for (auto& layer : grid_data->layers) {
-        if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
-        layer->render(*activeTexture, left_spritepixels, top_spritepixels,
-                     satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
-        ++layers_drawn;
-    }
+    {   // #755: layers, entities, children and the overlay draw into the raster
+        auto pass = ctx.legacyPass(*activeTexture);
+        // Render layers below entities (z_index <= 0)
+        grid_data->sortLayers();
+        int layers_drawn = 0;
+        for (auto& layer : grid_data->layers) {
+            if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
+            layer->render(ctx, left_spritepixels, top_spritepixels,
+                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            ++layers_drawn;
+        }
 
-    // Render entities
-    if (grid_data->entities) {
-        ScopedAccumTimer entityTimer(metrics.entityRenderTime);
-        // #480: entities stretch by the grid texture's fit, even one with its own texture,
-        // so sprites keep their size relative to the grid's (a 16x24 hero on 16x16 cells
-        // stays 1.5 cells tall). No grid texture: nothing to stretch against, factor 1.
-        // #454: the grid texture here is the view's inherited one (view_texture, else the data's).
-        const mcrf::Vector2f stretch = inherited ? inherited->cellFit(cell_width, cell_height)
-                                               : mcrf::Vector2f(1.0f, 1.0f);
-        metrics.totalEntities += static_cast<int>(grid_data->entities->size());
-        for (auto& e : *grid_data->entities) {
-            if (e->position.x < left_edge - 2 || e->position.x >= left_edge + width_sq + 2 ||
-                e->position.y < top_edge - 2 || e->position.y >= top_edge + height_sq + 2) {
-                continue;
+        // Render entities
+        if (grid_data->entities) {
+            ScopedAccumTimer entityTimer(metrics.entityRenderTime);
+            // #480: entities stretch by the grid texture's fit, even one with its own texture,
+            // so sprites keep their size relative to the grid's (a 16x24 hero on 16x16 cells
+            // stays 1.5 cells tall). No grid texture: nothing to stretch against, factor 1.
+            // #454: the grid texture here is the view's inherited one (view_texture, else the data's).
+            const mcrf::Vector2f stretch = inherited ? inherited->cellFit(cell_width, cell_height)
+                                                   : mcrf::Vector2f(1.0f, 1.0f);
+            metrics.totalEntities += static_cast<int>(grid_data->entities->size());
+            for (auto& e : *grid_data->entities) {
+                if (e->position.x < left_edge - 2 || e->position.x >= left_edge + width_sq + 2 ||
+                    e->position.y < top_edge - 2 || e->position.y >= top_edge + height_sq + 2) {
+                    continue;
+                }
+                auto& drawent = e->sprite;
+                drawent.setScale(stretch * zoom);
+                // sprite_offset is in texture pixels, so it stretches with the sprite.
+                auto pixel_pos = mcrf::Vector2f(
+                    (e->position.x*cell_width - left_spritepixels + e->sprite_offset.x * stretch.x) * zoom,
+                    (e->position.y*cell_height - top_spritepixels + e->sprite_offset.y * stretch.y) * zoom);
+                // #454: an entity with no texture of its own draws with the view's inherited one.
+                drawent.render(pixel_pos, ctx, inherited);
+                ++metrics.entitiesRendered;
             }
-            auto& drawent = e->sprite;
-            drawent.setScale(stretch * zoom);
-            // sprite_offset is in texture pixels, so it stretches with the sprite.
-            auto pixel_pos = mcrf::Vector2f(
-                (e->position.x*cell_width - left_spritepixels + e->sprite_offset.x * stretch.x) * zoom,
-                (e->position.y*cell_height - top_spritepixels + e->sprite_offset.y * stretch.y) * zoom);
-            // #454: an entity with no texture of its own draws with the view's inherited one.
-            drawent.render(pixel_pos, *activeTexture, inherited);
-            ++metrics.entitiesRendered;
         }
-    }
 
-    // Render layers above entities (z_index > 0)
-    for (auto& layer : grid_data->layers) {
-        if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
-        layer->render(*activeTexture, left_spritepixels, top_spritepixels,
-                     satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
-        ++layers_drawn;
-    }
-
-    // One "cell rendered" per cell per layer drawn -- i.e. cell draw operations.
-    metrics.gridCellsRendered += visible_cells * layers_drawn;
-
-    // Children (grid-world pixel coordinates; owned by this view -- #364)
-    if (children && !children->empty()) {
-        if (children_need_sort) {
-            std::stable_sort(children->begin(), children->end(),
-                [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
-            children_need_sort = false;
+        // Render layers above entities (z_index > 0)
+        for (auto& layer : grid_data->layers) {
+            if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
+            layer->render(ctx, left_spritepixels, top_spritepixels,
+                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            ++layers_drawn;
         }
-        for (auto& child : *children) {
-            if (!child->visible) continue;
-            float child_grid_x = child->position.x / cell_width;
-            float child_grid_y = child->position.y / cell_height;
-            if (child_grid_x < left_edge - 2 || child_grid_x >= left_edge + width_sq + 2 ||
-                child_grid_y < top_edge - 2 || child_grid_y >= top_edge + height_sq + 2)
-                continue;
-            // #476: render() takes the PARENT's origin and adds the child's own
-            // position, so hand it the offset that lands `position` on its pixel.
-            auto pixel_pos = mcrf::Vector2f(
-                (child->position.x - left_spritepixels) * zoom,
-                (child->position.y - top_spritepixels) * zoom);
-            child->render(pixel_pos - child->position, *activeTexture);
+
+        // One "cell rendered" per cell per layer drawn -- i.e. cell draw operations.
+        metrics.gridCellsRendered += visible_cells * layers_drawn;
+
+        // Children (grid-world pixel coordinates; owned by this view -- #364)
+        if (children && !children->empty()) {
+            if (children_need_sort) {
+                std::stable_sort(children->begin(), children->end(),
+                    [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
+                children_need_sort = false;
+            }
+            for (auto& child : *children) {
+                if (!child->visible) continue;
+                float child_grid_x = child->position.x / cell_width;
+                float child_grid_y = child->position.y / cell_height;
+                if (child_grid_x < left_edge - 2 || child_grid_x >= left_edge + width_sq + 2 ||
+                    child_grid_y < top_edge - 2 || child_grid_y >= top_edge + height_sq + 2)
+                    continue;
+                // #476: render() takes the PARENT's origin and adds the child's own
+                // position, so hand it the offset that lands `position` on its pixel.
+                auto pixel_pos = mcrf::Vector2f(
+                    (child->position.x - left_spritepixels) * zoom,
+                    (child->position.y - top_spritepixels) * zoom);
+                child->render(pixel_pos - child->position, ctx);
+            }
         }
-    }
 
-    // Perspective overlay (#355: state owned by the view -- see get/set_perspective)
-    if (perspective_enabled) {
-        // #341: accumulate -- with two perspective views on screen, assignment made
-        // the second view's time silently replace the first's.
-        ScopedAccumTimer fovTimer(Resources::game->metrics.fovOverlayTime);
-        auto entity = perspective_entity.lock();
-        sf::RectangleShape overlay;
-        overlay.setSize(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));
+        // Perspective overlay (#355: state owned by the view -- see get/set_perspective)
+        if (perspective_enabled) {
+            // #341: accumulate -- with two perspective views on screen, assignment made
+            // the second view's time silently replace the first's.
+            ScopedAccumTimer fovTimer(Resources::game->metrics.fovOverlayTime);
+            auto entity = perspective_entity.lock();
+            sf::RectangleShape overlay;
+            overlay.setSize(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));
 
-        if (entity && entity->perspective_map) {
-            // #294: perspective_map values: 0=unknown, 1=discovered, 2=visible.
-            const uint8_t* pm = entity->perspective_map->data();
-            const int pm_w = entity->perspective_map->width();
-            const int pm_h = entity->perspective_map->height();
-            for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
-                for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
-                    if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
-                    if (x >= pm_w || y >= pm_h) continue;
-                    auto pixel_pos = mcrf::Vector2f(
-                        (x*cell_width - left_spritepixels) * zoom,
-                        (y*cell_height - top_spritepixels) * zoom);
-                    uint8_t state = pm[y * pm_w + x];
-                    overlay.setPosition(pixel_pos);
-                    if (state == 0) {
+            if (entity && entity->perspective_map) {
+                // #294: perspective_map values: 0=unknown, 1=discovered, 2=visible.
+                const uint8_t* pm = entity->perspective_map->data();
+                const int pm_w = entity->perspective_map->width();
+                const int pm_h = entity->perspective_map->height();
+                for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
+                    for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
+                        if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
+                        if (x >= pm_w || y >= pm_h) continue;
+                        auto pixel_pos = mcrf::Vector2f(
+                            (x*cell_width - left_spritepixels) * zoom,
+                            (y*cell_height - top_spritepixels) * zoom);
+                        uint8_t state = pm[y * pm_w + x];
+                        overlay.setPosition(pixel_pos);
+                        if (state == 0) {
+                            overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
+                            activeTexture->draw(overlay);
+                        } else if (state == 1) {
+                            overlay.setFillColor(mcrf::Color(32, 32, 40, 192));
+                            activeTexture->draw(overlay);
+                        }
+                        // state == 2: visible -- no overlay
+                    }
+                }
+            } else {
+                for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
+                    for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
+                        if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
+                        auto pixel_pos = mcrf::Vector2f(
+                            (x*cell_width - left_spritepixels) * zoom,
+                            (y*cell_height - top_spritepixels) * zoom);
+                        overlay.setPosition(pixel_pos);
                         overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
                         activeTexture->draw(overlay);
-                    } else if (state == 1) {
-                        overlay.setFillColor(mcrf::Color(32, 32, 40, 192));
-                        activeTexture->draw(overlay);
                     }
-                    // state == 2: visible -- no overlay
-                }
-            }
-        } else {
-            for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
-                for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
-                    if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
-                    auto pixel_pos = mcrf::Vector2f(
-                        (x*cell_width - left_spritepixels) * zoom,
-                        (y*cell_height - top_spritepixels) * zoom);
-                    overlay.setPosition(pixel_pos);
-                    overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
-                    activeTexture->draw(overlay);
                 }
             }
         }
@@ -655,7 +658,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
-    drawOutput(target, offset);
+    drawOutput(ctx, offset);
 }
 
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
@@ -663,8 +666,9 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 // applied: the output sprite was always drawn at full opacity.)
 // #692: `output` holds the layout placement (the box's top-left); drawTransform() turns it
 // about pos + origin.
-void UIGridView::drawOutput(sf::RenderTarget& target, mcrf::Vector2f offset)
+void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     const auto o = static_cast<std::uint8_t>(255 * opacity);
     output.setColor(mcrf::Color(o, o, o, o));
     output.setPosition(box.getPosition());

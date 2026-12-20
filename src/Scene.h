@@ -6,6 +6,7 @@
 #define ACTIONAFTER(X) ((name.compare(X) == 0 && type.compare("end") == 0))
 
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include <list>
 #include "UI.h"
 #include "PyCallable.h"
@@ -34,7 +35,8 @@ public:
     // a polymorphic base held and deleted by GameEngine through a Scene*.
     virtual ~Scene();
     virtual void update() = 0;
-    virtual void render() = 0;
+    // Draws into ctx's current target (the caller opens the scope, #755).
+    virtual void render(mcrf::render::RenderContext& ctx) = 0;
     virtual void doAction(std::string, std::string) = 0;
     bool hasAction(std::string);
     bool hasAction(int);

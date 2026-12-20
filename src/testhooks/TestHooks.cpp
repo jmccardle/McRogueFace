@@ -28,6 +28,7 @@
 #include "devtools/ConsolePanel.h"
 #include "devtools/EditorPanel.h"
 #include "devtools/ExplorerPanel.h"
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -311,7 +312,9 @@ PyObject* treeState(PyObject*, PyObject*)
             PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
             return nullptr;
         }
-        view->render({0.f, 0.f}, rt);
+        auto& ctx = McRFPy_API::game->renderContext();   // #755
+        auto pass = ctx.legacyPass(rt);
+        view->render({0.f, 0.f}, ctx);
     }
     TerminalLayer* term = view->surface().term();
     const std::string screen = term ? term->screenText() : std::string();
@@ -509,7 +512,9 @@ PyObject* consoleState(PyObject*, PyObject*)
                 PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_state: no render target");
                 return nullptr;
             }
-            tree.render({0.f, 0.f}, rt);
+            auto& ctx = McRFPy_API::game->renderContext();   // #755
+            auto pass = ctx.legacyPass(rt);
+            tree.render({0.f, 0.f}, ctx);
         }
         TerminalLayer* term = tree.surface().term();
         const std::string screen = term ? term->screenText() : std::string();
@@ -559,7 +564,11 @@ PyObject* windowImage(PyObject*, PyObject* arg)
     }
     rt.clear(mcrf::Color::Transparent);
     rt.draw(sf::Sprite(tex));
-    McRFPy_API::game->overlay().draw(rt);
+    {
+        auto& ctx = McRFPy_API::game->renderContext();   // #755
+        auto pass = ctx.legacyPass(rt);
+        McRFPy_API::game->overlay().draw(ctx);
+    }
     rt.display();
     if (!rt.getTexture().copyToImage().saveToFile(path)) {
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s", path);
@@ -604,6 +613,158 @@ PyObject* consoleFault(PyObject*, PyObject* arg)
     Py_RETURN_NONE;
 }
 
+// render_context_probe -> dict (#755): the engine's RenderContext and its device against SFML
+// drawing the same thing directly, offscreen. Each entry is True when the two images are
+// byte-identical (or the device behaved as specified).
+PyObject* renderContextProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.render_context_probe: no engine");
+        return nullptr;
+    }
+    namespace R = mcrf::render;
+    R::RenderContext& ctx = McRFPy_API::game->renderContext();
+    R::RenderDevice& dev = ctx.device();
+    const unsigned W = 64, H = 48;
+    const mcrf::Color bg(40, 90, 160, 200);
+    auto fresh = [&](sf::RenderTexture& rt) {
+        if (!rt.create(W, H)) throw std::runtime_error("no render target");
+        rt.clear(bg);
+    };
+    auto same = [](sf::RenderTexture& a, sf::RenderTexture& b) {
+        a.display(); b.display();
+        const sf::Image ia = a.getTexture().copyToImage(), ib = b.getTexture().copyToImage();
+        return std::memcmp(ia.getPixelsPtr(), ib.getPixelsPtr(), std::size_t(W) * H * 4) == 0;
+    };
+    // A checker pattern with alpha, uploaded to the device and to a plain sf::Texture.
+    const unsigned TW = 8, TH = 8;
+    std::vector<std::uint8_t> px(TW * TH * 4);
+    for (unsigned y = 0; y < TH; ++y)
+        for (unsigned x = 0; x < TW; ++x) {
+            std::uint8_t* p = &px[(y * TW + x) * 4];
+            p[0] = std::uint8_t(x * 32); p[1] = std::uint8_t(y * 32); p[2] = ((x + y) & 1) ? 255 : 0;
+            p[3] = std::uint8_t(128 + x * 16);
+        }
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    try {
+        const R::TextureHandle tex = dev.createTexture({mcrf::Vector2u(TW, TH)});
+        dev.upload(tex, mcrf::IntRect(0, 0, TW, TH), px.data(), TW * 4);
+        sf::Texture ref_tex;
+        if (!ref_tex.create(TW, TH)) throw std::runtime_error("no texture");
+        ref_tex.update(px.data());
+
+        // 1. a transformed, coloured triangle list
+        const R::Vertex tri[] = {
+            {{2.f, 3.f}, mcrf::Color(255, 0, 0, 255), {0.f, 0.f}},
+            {{40.f, 5.5f}, mcrf::Color(0, 255, 0, 128), {0.f, 0.f}},
+            {{10.25f, 30.f}, mcrf::Color(0, 0, 255, 200), {0.f, 0.f}},
+        };
+        const R::Affine2D xf = R::Affine2D::translate({7.5f, 4.f}) * R::Affine2D::rotate(17.f, {20.f, 15.f}) *
+                               R::Affine2D::scale({1.1f, 0.9f});
+        {
+            sf::RenderTexture a, b;
+            fresh(a); fresh(b);
+            {
+                auto pass = ctx.legacyPass(a);
+                auto t = ctx.push(xf);
+                ctx.draw(tri, 3);
+            }
+            sf::Transform sx(xf.a, xf.b, xf.tx, xf.c, xf.d, xf.ty, 0.f, 0.f, 1.f);
+            b.draw(reinterpret_cast<const sf::Vertex*>(tri), 3, sf::Triangles, sf::RenderStates(sx));
+            mcrf::dict_steal(out.get(), "triangles", PyBool_FromLong(same(a, b)));
+        }
+        // 2. each blend state, textured, against the SFML blend mode it names
+        const std::pair<R::Blend, sf::BlendMode> blends[] = {
+            {R::Blend::Alpha, sf::BlendAlpha}, {R::Blend::Add, sf::BlendAdd},
+            {R::Blend::CachePaint, kCachePaintBlend}, {R::Blend::Premultiplied, kPremultipliedBlend}};
+        bool all_blends = true;
+        for (const auto& [blend, mode] : blends) {
+            const R::Vertex quad[] = {
+                {{4.f, 4.f}, mcrf::Color(255, 255, 255, 180), {0.f, 0.f}},
+                {{36.f, 4.f}, mcrf::Color(255, 200, 255, 180), {8.f, 0.f}},
+                {{4.f, 36.f}, mcrf::Color(200, 255, 255, 180), {0.f, 8.f}},
+                {{4.f, 36.f}, mcrf::Color(200, 255, 255, 180), {0.f, 8.f}},
+                {{36.f, 4.f}, mcrf::Color(255, 200, 255, 180), {8.f, 0.f}},
+                {{36.f, 36.f}, mcrf::Color(255, 255, 255, 180), {8.f, 8.f}},
+            };
+            sf::RenderTexture a, b;
+            fresh(a); fresh(b);
+            {
+                auto pass = ctx.legacyPass(a);
+                R::Pipeline p;
+                p.blend = blend;
+                ctx.draw(quad, 6, tex, p);
+            }
+            sf::RenderStates st(mode);
+            st.texture = &ref_tex;
+            b.draw(reinterpret_cast<const sf::Vertex*>(quad), 6, sf::Triangles, st);
+            all_blends = all_blends && same(a, b);
+        }
+        mcrf::dict_steal(out.get(), "blends", PyBool_FromLong(all_blends));
+        // 3. drawTexture against an sf::Sprite of the same rect, colour, position and scale:
+        //    on whole pixels, then at a fractional position and scale.
+        //    A rotation goes through the context's transform stack, as a Sprite's through its own.
+        auto spriteCase = [&](mcrf::Vector2f pos, mcrf::Vector2f scale, float degrees = 0.f) {
+            sf::RenderTexture a, b;
+            fresh(a); fresh(b);
+            const mcrf::Color c(255, 255, 255, 220);
+            {
+                auto pass = ctx.legacyPass(a);
+                auto t = ctx.push(R::Affine2D::rotate(degrees, pos));
+                ctx.drawTexture(tex, mcrf::FloatRect(2.f, 1.f, 5.f, 6.f),
+                                mcrf::FloatRect(pos.x, pos.y, 5.f * scale.x, 6.f * scale.y), c, R::Blend::Alpha);
+            }
+            sf::Sprite s(ref_tex, mcrf::IntRect(2, 1, 5, 6));
+            s.setPosition(pos);
+            s.setScale(scale);
+            s.setRotation(degrees);
+            s.setColor(c);
+            b.draw(s);
+            return same(a, b);
+        };
+        mcrf::dict_steal(out.get(), "texture_whole", PyBool_FromLong(spriteCase({6.f, 5.f}, {3.f, 4.f})));
+        mcrf::dict_steal(out.get(), "texture_fractional",
+                         PyBool_FromLong(spriteCase({6.37f, 5.61f}, {2.71f, 3.33f})));
+        mcrf::dict_steal(out.get(), "texture_rotated",
+                         PyBool_FromLong(spriteCase({20.37f, 8.61f}, {2.71f, 3.33f}, 23.f)));
+        // 4. upload then read back
+        const R::Image back = dev.read(tex, mcrf::IntRect(0, 0, TW, TH));
+        mcrf::dict_steal(out.get(), "roundtrip",
+                         PyBool_FromLong(back.size == mcrf::Vector2u(TW, TH) && back.rgba == px));
+        const R::Image part = dev.read(tex, mcrf::IntRect(3, 2, 2, 3));
+        bool part_ok = part.size == mcrf::Vector2u(2, 3);
+        for (unsigned y = 0; part_ok && y < 3; ++y)
+            part_ok = std::memcmp(&part.rgba[y * 2 * 4], &px[((y + 2) * TW + 3) * 4], 8) == 0;
+        mcrf::dict_steal(out.get(), "read_region", PyBool_FromLong(part_ok));
+        dev.destroyTexture(tex);
+        // 5. a fragment shader that does not compile raises ShaderError with the info log
+        bool shader_error = false;
+        if (dev.caps().shaders) {
+            try {
+                dev.createShader("void main() { this is not glsl; }");
+            } catch (const R::ShaderError& e) {
+                shader_error = std::string(e.what()).size() > 0;
+            }
+        }
+        mcrf::dict_steal(out.get(), "shader_error", PyBool_FromLong(shader_error));
+        // 6. no scope open: no target to draw into
+        bool no_target = false;
+        R::RenderContext bare(dev);
+        try {
+            bare.legacyTarget();
+        } catch (const std::logic_error&) {
+            no_target = true;
+        }
+        mcrf::dict_steal(out.get(), "no_target_raises", PyBool_FromLong(no_target));
+        mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.render_context_probe: %s", e.what());
+        return nullptr;
+    }
+    return out.release();
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -641,6 +802,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_font_size, MCRF_SIG("(px: int)", "int"), MCRF_DESC("Set the developer tools' font size as the size buttons do (clamped 8..32); returns the size in effect."))},
     {"console_fault", consoleFault, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
+    {"render_context_probe", renderContextProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and SFML directly, offscreen; which results are byte-identical (#755)."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,

@@ -230,11 +230,6 @@ void UIDrawable::click_unregister()
     if (input_hooks) input_hooks->click.reset();
 }
 
-void UIDrawable::render()
-{
-    render(mcrf::Vector2f(), Resources::game->getRenderTarget());
-}
-
 PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure)); // trust me bro, it's an Enum
     PyObject* ptr = nullptr;

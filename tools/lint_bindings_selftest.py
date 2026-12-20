@@ -281,7 +281,8 @@ void f(sf::Keyboard::Key k, const sf::FloatRect& r) {
        ("backend-type", "sf::Color::White: use mcrf::Color"),
        ("backend-type", "sf::Keyboard::A: use mcrf::Key::A"),
        ("backend-type", "sf::Mouse::Left: use mcrf::MouseButton::Left"),
-       ("backend-type", "sf::Uint8: use std::uint8_t")]),
+       ("backend-type", "sf::Uint8: use std::uint8_t"),
+       ("backend-leak", "sf::Mouse")]),   # #755: an input query is not a type, but it is SFML
     ("#754: engine names, input queries and render objects: ok", """
 void f(mcrf::Key k, const mcrf::FloatRect& r, sf::RenderTarget& t) {
     mcrf::Color c = mcrf::Color::White;
@@ -289,8 +290,66 @@ void f(mcrf::Key k, const mcrf::FloatRect& r, sf::RenderTarget& t) {
     bool held = sf::Keyboard::isKeyPressed(mcrf::Key::LShift);
     std::uint8_t a = 0;
     if (ev.type == sf::Event::KeyPressed) {}
+}""", [("backend-leak", "sf::RenderTarget"), ("backend-leak", "sf::Mouse"),
+       ("backend-leak", "sf::Keyboard"), ("backend-leak", "sf::Event")]),
+    ("#755: the backend leaking into engine code", """
+#include <SFML/Graphics.hpp>
+#include "backend/sfml/SfmlDevice.h"
+#include "render/RenderContext.h"
+namespace sf { class RenderTarget; }
+using namespace sf;
+void f(mcrf::render::RenderContext& ctx, std::unique_ptr<sf::RenderTexture> rt) {
+    sf::RenderTarget& t = ctx.legacyTarget();
+    t.draw(sf::Sprite(), sf::BlendMode(sf::BlendMode::One, sf::BlendMode::Zero));
+    sf::Color c = sf::Color::Red;   // a value type: backend-type's, reported once
+    // sf::Shader in a comment, and "sf::Shader" in a string, are not code
+    const char* s = "sf::Shader";
+}""", [("backend-leak", "#include <SFML/Graphics.hpp>"),
+       ("backend-leak", '#include "backend/sfml/SfmlDevice.h": only src/render/DeviceFactory.cpp'),
+       ("backend-leak", "namespace sf"), ("backend-leak", "using namespace sf"),
+       ("backend-leak", "sf::RenderTexture"), ("backend-leak", "sf::RenderTarget"),
+       ("backend-leak", "sf::Sprite"), ("backend-leak", "sf::BlendMode"),
+       ("backend-leak", "sf::BlendMode"), ("backend-leak", "sf::BlendMode"),
+       ("backend-type", "sf::Color: use mcrf::Color"),
+       ("backend-type", "sf::Color::Red: use mcrf::Color")]),
+    ("#755: engine code on the render interface: ok", """
+#include "render/RenderContext.h"
+#include "render/DeviceFactory.h"
+void f(mcrf::render::RenderContext& ctx, const std::vector<mcrf::render::Vertex>& v) {
+    ctx.draw(v, {}, {mcrf::render::ShaderHandle{}, mcrf::render::Blend::Premultiplied});
+    namespace mr = mcrf::render;
 }""", []),
 ]
+
+# (name, path the source is linted as, source, expected): the backend-leak exemptions by place.
+PLACED_CASES = [
+    ("#755: the SFML backend may use SFML", "src/backend/sfml/SfmlDevice.cpp", """
+#include <SFML/Graphics.hpp>
+#include "backend/sfml/SfmlDevice.h"
+void f(sf::RenderTarget& t) { t.draw(sf::Sprite()); sf::Color c; }""", []),
+    ("#755: the platform shim may use SFML", "src/platform/SDL2Types.h", """
+namespace sf { class RenderTarget; }
+void f(sf::RenderTexture& t) { sf::Vector2f v; }""", []),
+    ("#755: the factory may include a backend header, and only that", "src/render/DeviceFactory.cpp", """
+#include "backend/sfml/SfmlDevice.h"
+std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b) { return {}; }""",
+     [("backend-leak", "sf::RenderTarget")]),
+    ("#755: another backend directory may include its own headers, not SFML", "src/backend/null/NullDevice.cpp", """
+#include "backend/null/NullDevice.h"
+#include <SFML/Graphics.hpp>""", [("backend-leak", "#include <SFML/Graphics.hpp>")]),
+    ("#755: EngineTypes.h aliases are backend-leak's until S11, not backend-type's", "src/EngineTypes.h", """
+namespace mcrf { using Vector2f = sf::Vector2f; using Key = sf::Keyboard::Key; }""",
+     [("backend-leak", "sf::Vector2f"), ("backend-leak", "sf::Keyboard")]),
+]
+
+
+def check(name, got, expected) -> bool:
+    exp = sorted(expected)
+    ok = len(got) == len(exp) and all(g[0] == e[0] and g[1].startswith(e[1]) for g, e in zip(got, exp))
+    print(f"{'ok  ' if ok else 'FAIL'} {name}")
+    if not ok:
+        print(f"     expected {exp}\n     got      {got}")
+    return ok
 
 
 def main() -> int:
@@ -300,14 +359,15 @@ def main() -> int:
             p = Path(d) / f"case{i}.cpp"
             p.write_text(src)
             got = sorted((f.rule, f.detail) for f in lb.lint_file(p))
-            exp = sorted(expected)
-            ok = len(got) == len(exp) and all(
-                g[0] == e[0] and g[1].startswith(e[1]) for g, e in zip(got, exp))
-            print(f"{'ok  ' if ok else 'FAIL'} {name}")
-            if not ok:
-                failures += 1
-                print(f"     expected {exp}\n     got      {got}")
-    print(f"lint_bindings self-test: {len(CASES) - failures}/{len(CASES)} passed")
+            failures += not check(name, got, expected)
+    for name, rel, src, expected in PLACED_CASES:
+        b = src.encode()
+        tree = lb._PARSER.parse(b)
+        got = sorted((f.rule, f.detail) for f in
+                     lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel))
+        failures += not check(name, got, expected)
+    total = len(CASES) + len(PLACED_CASES)
+    print(f"lint_bindings self-test: {total - failures}/{total} passed")
     return 1 if failures else 0
 
 

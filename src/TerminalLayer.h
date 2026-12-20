@@ -61,7 +61,7 @@ public:
     // ---- GridLayer / TileLayer --------------------------------------------------------
     void resize(int new_grid_x, int new_grid_y) override;
     void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
-    void render(sf::RenderTarget& target,
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;
@@ -295,7 +295,7 @@ private:
     // True when a selection exists and its last cell has been pruned from the scrollback; the
     // emulator then moves its ends to the oldest retained cell, which is not what was selected.
     bool selectionPruned() const;
-    void drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
+    void drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                     float zoom, int cell_width, int cell_height);
 
     struct Callbacks;

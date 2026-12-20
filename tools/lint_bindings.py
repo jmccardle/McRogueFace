@@ -65,13 +65,22 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    converter calls, only state read through `self->`.
   backend-type     A backend value, math or input-enum type spelled sf:: (sf::Vector2f,
                    sf::Color, sf::FloatRect, sf::Uint8, sf::Keyboard::Key, sf::Mouse::Left, ...)
-                   outside the backends (src/platform/, src/render/backend/) and
+                   outside the backends (src/platform/, src/backend/) and
                    src/EngineTypes.h. Engine code uses the engine names (mcrf::Vector2f,
                    mcrf::Color, mcrf::Key, std::uint8_t, ...) so that #755 can make them
                    engine-owned types (#754). BACKEND_TYPES is the one list. Input queries
                    (sf::Keyboard::isKeyPressed, sf::Mouse::getPosition) are not types and pass.
+  backend-leak     Anything else of the backend in engine code (#755): an sf:: name (render,
+                   window, event and audio objects, input queries, ...; the value types are
+                   backend-type's), `namespace sf` (a forward declaration), `using namespace
+                   sf`, an #include <SFML/...>, or an #include of a backend/ header outside
+                   src/backend/ and the one factory, src/render/DeviceFactory.cpp. Only
+                   src/backend/sfml/ and src/platform/ may use SFML. Its baseline is its own
+                   file, tools/lint_backend_baseline.txt (same format, also shrink-only): the
+                   sites the render-waist steps (plan for #755) have still to move.
 
-Findings are matched against tools/lint_bindings_baseline.txt, keyed by
+Findings are matched against tools/lint_bindings_baseline.txt (backend-leak:
+tools/lint_backend_baseline.txt), keyed by
 (rule, file, function, call text) with counts and no line numbers, so unrelated
 edits don't churn it. The run fails on any finding the baseline doesn't cover,
 and on baseline entries that no longer occur (delete them: the list only
@@ -105,6 +114,7 @@ except ImportError as e:
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "tools" / "lint_bindings_baseline.txt"
+BACKEND_BASELINE = ROOT / "tools" / "lint_backend_baseline.txt"   # backend-leak only (#755)
 _PARSER = Parser(Language(tree_sitter_cpp.language()))
 
 # ---------------------------------------------------------------------------
@@ -441,6 +451,7 @@ def lint_file(path: Path) -> list[Finding]:
     out.extend(check_entity_link(src, tree, rel))
     out.extend(check_text_encoding(src, tree, rel))
     out.extend(check_backend_types(src, tree, rel))
+    out.extend(check_backend_leak(src, tree, rel))
     out.extend(check_type_by_name(src, tree, rel))
     out.extend(check_then_convert(src, tree, rel))
     return out
@@ -651,7 +662,7 @@ BACKEND_TYPES = {
     "Keyboard::Scan": "an engine name added to src/EngineTypes.h",
     "Keyboard::Scancode": "an engine name added to src/EngineTypes.h",
 }
-BACKEND_TYPE_DIRS = ("src/platform/", "src/render/backend/")
+BACKEND_TYPE_DIRS = ("src/platform/", "src/backend/")
 BACKEND_TYPE_FILES = ("src/EngineTypes.h",)
 
 
@@ -682,6 +693,49 @@ def check_backend_types(src: bytes, tree, rel: str) -> list:
         if rep is not None:
             out.append(Finding("backend-type", rel, n.start_point[0] + 1, scope_label(src, n),
                                f"sf::{m.group(1)}: use {rep} (src/EngineTypes.h, #754)"))
+    return out
+
+
+# #755: where SFML may appear at all, and the one engine file that may include a backend header.
+BACKEND_LEAK_DIRS = ("src/backend/sfml/", "src/platform/")
+BACKEND_FACTORY = "src/render/DeviceFactory.cpp"
+
+
+def check_backend_leak(src: bytes, tree, rel: str) -> list:
+    """#755: the backend (SFML) stays in src/backend/sfml/ and src/platform/."""
+    if rel.startswith(BACKEND_LEAK_DIRS):
+        return []
+    value_types_ok = rel.startswith(BACKEND_TYPE_DIRS) or rel in BACKEND_TYPE_FILES
+    out = []
+
+    def add(n, detail):
+        out.append(Finding("backend-leak", rel, n.start_point[0] + 1, scope_label(src, n), detail))
+
+    for n in walk(tree.root_node):
+        if n.type == "qualified_identifier":
+            m = re.match(r"sf::(\w+)(?:::(\w+))?", "".join(text(src, n).split()))
+            if m is None:
+                continue
+            name = m.group(1) + (f"::{m.group(2)}" if m.group(2) else "")
+            if not value_types_ok and backend_type_replacement(name) is not None:
+                continue   # a value type: reported (with its engine name) by backend-type
+            add(n, f"sf::{m.group(1)}")
+        elif n.type == "namespace_definition":
+            name = n.child_by_field_name("name")
+            if name is not None and text(src, name) == "sf":
+                add(n, "namespace sf")
+        elif n.type == "using_declaration":
+            if re.fullmatch(r"using\s+namespace\s+sf\s*;", text(src, n).strip()):
+                add(n, "using namespace sf")
+        elif n.type == "preproc_include":
+            path = n.child_by_field_name("path")
+            if path is None:
+                continue
+            inc = text(src, path).strip()
+            if re.match(r"<SFML/", inc):
+                add(n, f"#include {inc}")
+            elif re.match(r'"backend/', inc) and not rel.startswith("src/backend/") and rel != BACKEND_FACTORY:
+                add(n, f"#include {inc}: only {BACKEND_FACTORY} includes a backend")
     return out
 
 
@@ -948,10 +1002,17 @@ def check_pin(src: bytes, tree, rel: str) -> list[Finding]:
 # ---------------------------------------------------------------------------
 
 
+def baseline_file(rule: str) -> Path:
+    return BACKEND_BASELINE if rule == "backend-leak" else BASELINE
+
+
 def load_baseline() -> Counter:
+    """Both baseline files, as one counter (keys carry their rule)."""
     c = Counter()
-    if BASELINE.exists():
-        for line in BASELINE.read_text().splitlines():
+    for path in (BASELINE, BACKEND_BASELINE):
+        if not path.exists():
+            continue
+        for line in path.read_text().splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -960,12 +1021,24 @@ def load_baseline() -> Counter:
     return c
 
 
+BASELINE_HEADERS = {
+    BASELINE: ("# lint_bindings.py allowlist (#430). Each line: <count> rule|file|function|detail.\n"
+               "# This list only shrinks: fix a site, then run --update-baseline to drop it.\n"
+               "# New code must not add entries (CI fails on any finding not covered here).\n"),
+    BACKEND_BASELINE: (
+        "# lint_bindings.py backend-leak allowlist (#755). Each line: <count> rule|file|function|detail.\n"
+        "# The engine code that still uses SFML outside src/backend/sfml/ and src/platform/: the sites\n"
+        "# the render-waist steps have still to move. This list only shrinks: move a site behind the\n"
+        "# backend, then run --update-baseline to drop it. New code must not add entries.\n"),
+}
+
+
 def write_baseline(c: Counter) -> None:
-    header = ("# lint_bindings.py allowlist (#430). Each line: <count> rule|file|function|detail.\n"
-              "# This list only shrinks: fix a site, then run --update-baseline to drop it.\n"
-              "# New code must not add entries (CI fails on any finding not covered here).\n")
-    body = "".join(f"{n} {k}\n" for k, n in sorted(c.items()))
-    BASELINE.write_text(header + body)
+    """Each key to its rule's file. Both files are rewritten (an empty one keeps its header)."""
+    for path, header in BASELINE_HEADERS.items():
+        part = {k: n for k, n in c.items() if baseline_file(k.split("|", 1)[0]) == path}
+        body = "".join(f"{n} {k}\n" for k, n in sorted(part.items()))
+        path.write_text(header + body)
 
 
 def main() -> int:

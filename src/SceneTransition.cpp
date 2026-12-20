@@ -33,7 +33,8 @@ void SceneTransition::update(float dt) {
     elapsed += dt;
 }
 
-void SceneTransition::render(sf::RenderTarget& target) {
+void SceneTransition::render(mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (type == TransitionType::None) return;
 
     float progress = getProgress();

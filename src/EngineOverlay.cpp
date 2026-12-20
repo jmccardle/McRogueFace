@@ -111,13 +111,14 @@ void EngineOverlay::resize(mcrf::Vector2u size)
     root_->resize(static_cast<float>(size.x), static_cast<float>(size.y));
 }
 
-void EngineOverlay::draw(sf::RenderTarget& target)
+void EngineOverlay::draw(mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (empty()) return;
     const sf::View saved = target.getView();   // the window carries the game view
     const mcrf::Vector2f size = root_->box.getSize();
     target.setView(sf::View(mcrf::FloatRect(0.f, 0.f, size.x, size.y)));
-    root_->render(mcrf::Vector2f(0.f, 0.f), target);
+    root_->render(mcrf::Vector2f(0.f, 0.f), ctx);
     target.setView(saved);
 }
 

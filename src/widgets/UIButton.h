@@ -34,7 +34,7 @@ public:
     std::string text;                          // UTF-8
     std::shared_ptr<Theme> own_theme;          // null: the global theme
     widgets::FontChoice font_choice;
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
     mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
     mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
@@ -66,7 +66,7 @@ public:
     ~UIButton() override;
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIBUTTON; }
     mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
     mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }

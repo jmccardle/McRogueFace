@@ -144,8 +144,9 @@ void UIFrame::onPositionChanged()
     box.setPosition(position);
 }
 
-void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
 
@@ -218,8 +219,11 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
             }
 
             // Render children to RenderTexture at local coordinates
-            for (auto drawable : *children) {
-                drawable->render(childrenOffset(), *render_texture);
+            {
+                auto pass = ctx.legacyPass(*render_texture);   // #755: children draw into the cache
+                for (auto drawable : *children) {
+                    drawable->render(childrenOffset(), ctx);
+                }
             }
 
             box.setPosition(position);  // canonical again (#692: box holds the layout position)
@@ -264,7 +268,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
                 target.draw(render_sprite, placed);
             }
         }
-    } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, target, original_fill_alpha, original_outline_alpha)) {
+    } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, ctx, original_fill_alpha, original_outline_alpha)) {
         // #563: drawn as a group, see renderOpacityGroup
     } else {
         // Standard rendering without caching. A group texture left from a fade is not kept (#563).
@@ -291,7 +295,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         // rotate with parent. Use clip_children=True or cache_subtree=True if you need
         // children to rotate with the frame.
         for (auto drawable : *children) {
-            drawable->render(offset + position + childrenOffset(), target);  // Use `position` as source of truth
+            drawable->render(offset + position + childrenOffset(), ctx);  // Use `position` as source of truth
         }
     }
 
@@ -308,9 +312,10 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 // (same target size and view: nothing is clipped, and children do not rotate with the frame),
 // into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
 // then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
-bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target,
+bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                                  std::uint8_t fill_alpha, std::uint8_t outline_alpha)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     const mcrf::Vector2u size = target.getSize();
     if (size.x == 0 || size.y == 0) return false;
     if (!opacity_group || opacity_group_size != size) {
@@ -354,8 +359,11 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target
             });
         children_need_sort = false;
     }
-    for (auto drawable : *children) {
-        drawable->render(offset + position + childrenOffset(), group);
+    {
+        auto pass = ctx.legacyPass(group);   // #755: children draw into the group
+        for (auto drawable : *children) {
+            drawable->render(offset + position + childrenOffset(), ctx);
+        }
     }
     group.display();
 

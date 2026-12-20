@@ -150,7 +150,8 @@ void UIParticleEmitter::setMaxParticles(int n) {
 // Rendering: one vertex array, one draw call
 // =============================================================================
 
-void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void UIParticleEmitter::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible || px.empty()) return;
 
     mcrf::FloatRect tr(0, 0, 0, 0);

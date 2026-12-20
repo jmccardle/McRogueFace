@@ -1,6 +1,7 @@
 #pragma once
 #include "ChildZ.h"
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include "Python.h"
 #include "structmember.h"
 #include "Resources.h"
@@ -55,9 +56,7 @@ inline bool isFrameKind(PyObjectsEnum t) { return t == PyObjectsEnum::UIFRAME ||
 class UIDrawable
 {
 public:
-    void render();
-    //virtual void render(mcrf::Vector2f) = 0;
-    virtual void render(mcrf::Vector2f, sf::RenderTarget&) = 0;
+    virtual void render(mcrf::Vector2f, mcrf::render::RenderContext&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
     // #730: the input callables assigned through the properties (on_click, on_enter, ...), in one
