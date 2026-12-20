@@ -952,12 +952,13 @@ byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the d
 device thread** (the one that created the engine; debug builds abort otherwise,
 `assertDeviceThread`): a texture made there uploads at once; one made under `mcrfpy.lock()` on
 another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
-realise), and one released on another thread is queued and destroyed at the next frame
-(`collectReleased`, which takes shaders too). So code that may run on another thread (constructors, setters) never
+realise), and one released on another thread, or on the device thread while a recorded draw
+still names it (S8, below), is queued and destroyed later (`collectReleased`, which takes
+shaders too, at the start of a frame and after every submit). So code that may run on another thread (constructors, setters) never
 calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
 holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
-Readbacks are `RenderDevice::read(handle, rect)` (a render target or a texture) and
-`readBackbuffer()`; 3D samples a texture by
+Readbacks inside a render are `ctx.read(handle, rect)` (submits first; null handle: the
+backbuffer), else `RenderDevice::read(handle, rect)` and `readBackbuffer()`; 3D samples a texture by
 `PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
 `issue_755_texture_release_thread_test.py`.
 
@@ -1009,6 +1010,35 @@ for the rest of the outermost pass (two shader draws in one frame get two), pool
 and destroyed after 240 idle frames: the opacity group and the Sprite/Caption shader
 intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks build) and the
 snippet shots, which S5 left byte-identical.
+
+**Deferred frames (#755 S8).** `RenderContext` records; the device draws later. Every draw
+copies its vertices into the context's `render::Frame` (uniform spans are offsets into its
+arena, resolved by the device), and `RenderDevice::submit(frame)` runs it when the OUTERMOST pass
+closes (each of a frame's backbuffer passes, a capture, a snapshot) or at `ctx.flush()`. So
+until then a draw has not happened, and everything it names must hold still: (1) a Frame's
+passes never nest: a scope with another opened inside it is split into segments (the outer one
+ends when the inner opens and resumes, no clear, its own view, when it closes), so passes run
+in the order immediate mode drew them: post-order, and a target drawn, sampled and drawn again
+in one frame or a `pushView` behave as before; transients stay lent until after the submit. (2)
+A texture, target or shader released on the device thread while a recorded command names it is
+queued (`render::noteRecordedUse`/`recordedUse` in `src/render/Texture.h`) and destroyed after
+the submit. (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
+`assertNotRecorded`): the glyph cache gives such a page a new texture and lets the old one live
+until the submit (`GlyphCache::texture`), which is also what keeps a page that grows mid-frame
+correct for the draws recorded against its old size. (4) Read inside a render with
+`ctx.read()`, which submits first (debug builds abort a device read of a target whose pass is
+not submitted). (5) `ctx.runNative()` (3D) submits first and runs at once, so its output
+precedes the composite recorded after it. (6) Record on the device thread only (debug builds
+abort). Errors a caller can cause are thrown at the draw or pass (uniform spans, the headless
+backbuffer via `acquireBackbuffer()`); a failure inside `submit()`, which runs in a pass scope's
+destructor, is an internal error. The device draws each command as immediate mode did (its
+transform, the 6-vertex quad as a strip): snippet shots are byte-identical to S7. Merging draws
+(CPU pre-transform, one draw per run of one texture and pipeline) was measured and left out:
+on Mesa llvmpipe (what the suite and Xvfb run on) it made text 49% slower (Ir +57%), fog-of-war
+9.5% faster (Ir -4.5%) and entities and shaders no faster (`tests/benchmarks/render_batch_bench.py`;
+recording itself costs 0-2% Ir against immediate mode). Revisit on a real GPU or SDL_GPU, where
+draw calls cost more. Gate: `tests/unit/render_deferred_probe_test.py`
+(hooks build).
 
 **Rendering is on the device thread (#755 S5).** Screenshots, `Window.screenshot()`,
 `Sprite(snapshot=)` and a scene transition's snapshots render, so they run on the main thread.
