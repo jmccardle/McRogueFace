@@ -14,14 +14,15 @@ public:
     Shader3D();
     ~Shader3D();
 
-    // Load and compile shaders from embedded source strings
-    // Automatically selects desktop vs ES2 shaders based on platform
+    // Load and compile the PS1 shaders from the embedded sources
     bool loadPS1Shaders();
 
     // Load skinned (skeletal animation) shaders
     bool loadPS1SkinnedShaders();
 
-    // Load from custom source strings
+    // Load from custom source strings, written in the common subset of GLSL 3.30 and GLSL ES
+    // 3.00 with no #version line: the version line (and on GLES the default float precision)
+    // is put in front of each (#731).
     bool load(const char* vertexSource, const char* fragmentSource);
 
     // Bind/unbind shader for rendering
@@ -70,13 +71,10 @@ void setModelUniforms(unsigned int program, const mat4& model);
 
 namespace shaders {
 
-// OpenGL ES 2.0 / WebGL 1.0 shaders
-extern const char* PS1_VERTEX_ES2;
-extern const char* PS1_FRAGMENT_ES2;
-
-// OpenGL 3.2+ desktop shaders
+// One source per program, for desktop GL and GLES alike (#731); no #version line.
 extern const char* PS1_VERTEX;
 extern const char* PS1_FRAGMENT;
+extern const char* PS1_SKINNED_VERTEX;
 
 } // namespace shaders
 
