@@ -56,11 +56,6 @@ if(MCRF_BACKEND STREQUAL "sdl3")
         message(FATAL_ERROR "MCRF_SDL2 is the sfml backend over the SDL2 shim; it does not go "
             "with MCRF_BACKEND=sdl3")
     endif()
-    if(MCRF_TEST_HOOKS)
-        # The hooks compare the device with the backend's own reference drawing
-        # (testhooks/BackendReference.h); the sdl3 backend's arrives with its device (#731 B4).
-        message(FATAL_ERROR "MCRF_TEST_HOOKS is not available with MCRF_BACKEND=sdl3 yet (#731 B4)")
-    endif()
 endif()
 if(MCRF_BACKEND STREQUAL "null")
     if(MCRF_SDL2 OR EMSCRIPTEN OR WIN32)

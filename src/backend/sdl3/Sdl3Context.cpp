@@ -1,0 +1,166 @@
+// Sdl3Context.cpp -- the SDL3 backend's GL context (#731, plan section 4.1): Sdl3Context.h.
+
+#include "backend/sdl3/Sdl3Context.h"
+#include "backend/sdl3/Sdl3GL.h"
+#include "backend/sdl3/Sdl3Window.h"   // initVideo / quitVideo
+#include "render/RenderDevice.h"       // DeviceError
+#include "Capability.h"                // warnOnce
+
+#include <SDL3/SDL.h>
+
+#include <cstdlib>
+#include <string>
+
+namespace mcrf::platform::sdl3 {
+
+namespace {
+
+using mcrf::render::DeviceError;
+
+enum class Want { Either, Core, ES };
+
+// MCRF_GL: unset or empty = core then ES; "core" or "es" = that one only.
+Want wanted()
+{
+    const char* v = std::getenv("MCRF_GL");
+    if (!v || !*v) return Want::Either;
+    const std::string s(v);
+    if (s == "core") return Want::Core;
+    if (s == "es") return Want::ES;
+    throw DeviceError("MCRF_GL='" + s + "': it must be 'core' (OpenGL 3.3 core) or 'es' "
+                      "(OpenGL ES 3.0), or unset (core, else ES)");
+}
+
+#if !defined(__EMSCRIPTEN__)
+void* loadProc(const char* name)
+{
+    return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name));
+}
+#endif
+
+const char* glString(GLenum name)
+{
+    const GLubyte* s = glGetString(name);
+    return s ? reinterpret_cast<const char*>(s) : "?";
+}
+
+} // namespace
+
+void applyGLAttributes(bool es)
+{
+    SDL_GL_ResetAttributes();
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+    SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
+    if (es) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+    } else {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        // Required on macOS, harmless elsewhere (plan 4.1).
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    }
+}
+
+GLContext::GLContext(SDL_Window* window)
+{
+    const Want want = wanted();
+    initVideo();   // NoDisplayError when there is no display
+    video_ = true;
+    try {
+        made_on_ = window;
+        if (!made_on_) {
+            applyGLAttributes(want == Want::ES);
+            own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+            if (!own_window_)
+                throw DeviceError(std::string("could not create the hidden window that carries the GL "
+                                              "context: ") + SDL_GetError());
+            made_on_ = own_window_;
+        }
+
+        std::string core_error, es_error;
+        auto attempt = [&](bool es, std::string& error) -> bool {
+            applyGLAttributes(es);
+            context_ = SDL_GL_CreateContext(made_on_);
+            if (!context_) { error = SDL_GetError(); return false; }
+#if !defined(__EMSCRIPTEN__)
+            const int loaded = es ? gladLoadGLES2Loader(loadProc) : gladLoadGLLoader(loadProc);
+            if (!loaded) {
+                error = "the context was made but its GL functions could not be loaded";
+                SDL_GL_DestroyContext(context_);
+                context_ = nullptr;
+                return false;
+            }
+#endif
+            es_ = es;
+            return true;
+        };
+
+        bool ok = false;
+        if (want != Want::ES) ok = attempt(false, core_error);
+        if (!ok && want != Want::Core) {
+            ok = attempt(true, es_error);
+            if (ok && want == Want::Either)
+                mcrf::warnOnce("OpenGL 3.3 core",
+                               "it could not be created (" + core_error + "); rendering on OpenGL ES 3.0");
+        }
+        if (!ok) {
+            std::string msg = "no GL context: ";
+            if (want != Want::ES) msg += "OpenGL 3.3 core failed (" + core_error + ")";
+            if (want == Want::Either) msg += "; ";
+            if (want != Want::Core) msg += "OpenGL ES 3.0 failed (" + es_error + ")";
+            if (want != Want::Either) msg += " (forced by MCRF_GL)";
+            throw DeviceError(msg);
+        }
+        current_ = made_on_;
+        description_ = std::string(es_ ? "OpenGL ES 3.0" : "OpenGL 3.3 core") + " (" +
+                       glString(GL_VERSION) + ", " + glString(GL_RENDERER) + ")";
+    } catch (...) {
+        if (context_) SDL_GL_DestroyContext(context_);
+        context_ = nullptr;
+        if (own_window_) SDL_DestroyWindow(own_window_);
+        own_window_ = nullptr;
+        quitVideo();
+        video_ = false;
+        throw;
+    }
+}
+
+GLContext::~GLContext()
+{
+    if (context_) {
+        SDL_GL_MakeCurrent(nullptr, nullptr);
+        SDL_GL_DestroyContext(context_);
+    }
+    if (own_window_) SDL_DestroyWindow(own_window_);
+    if (video_) quitVideo();
+}
+
+void GLContext::makeCurrent(SDL_Window* window)
+{
+    SDL_Window* w = window ? window : made_on_;
+    if (w == current_ && SDL_GL_GetCurrentContext() == context_) return;
+    if (!SDL_GL_MakeCurrent(w, context_))
+        throw DeviceError(std::string("could not make the GL context current on the window: ") +
+                          SDL_GetError());
+    current_ = w;
+}
+
+void GLContext::swap(SDL_Window* window)
+{
+    if (!SDL_GL_SwapWindow(window))
+        throw DeviceError(std::string("SDL_GL_SwapWindow failed: ") + SDL_GetError());
+}
+
+} // namespace mcrf::platform::sdl3

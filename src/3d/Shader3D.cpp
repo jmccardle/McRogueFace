@@ -275,7 +275,7 @@ Shader3D::~Shader3D() {
 // The lines in front of every 3D shader source (#731): GLSL 3.30 core on desktop GL, GLSL ES
 // 3.00 with a default float precision on GLES (WebGL 2, or a GLES 3.0 context on desktop).
 static const char* versionHeader() {
-    return gl::isGLES() ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
+    return gl::isGLES() ? "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n" : "#version 330 core\n";
 }
 
 bool Shader3D::loadPS1Shaders() {

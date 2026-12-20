@@ -190,13 +190,17 @@ saved = os.dup(2)
 with open(errpath, "wb") as ef:
     os.dup2(ef.fileno(), 2)
     try:
-        s = Shot("fallback", WIDE_CROP)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", mcrfpy.TextureWarning)
+            s = Shot("fallback", WIDE_CROP)
     finally:
         os.dup2(saved, 2)
         os.close(saved)
 with open(errpath, "rb") as ef:
     err = ef.read().decode("utf-8", "replace")
-check("render texture" in err.lower(),
+# The engine's own TextureWarning (GridLayers.cpp) says so on every backend; the stderr
+# line checked before #731 was SFML's message.
+check(any("RenderTexture for chunk" in str(w.message) for w in caught),
       "precondition: the chunk RenderTexture really failed, so the fallback drew")
 box, n = s.bbox(GREEN, (GX, GY, GX + 1000, GY + 84))
 check(box == (GX, GY + 42, GX + 1000, GY + 84) and n == 1000 * 42 - 9,
