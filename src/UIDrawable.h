@@ -458,17 +458,17 @@ public:
     mcrf::Vector2f localToParentPoint(mcrf::Vector2f local) const;   // localToParent() applied to one point
     mcrf::Vector2f parentToLocal(mcrf::Vector2f p) const;             // its inverse
     // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
-    sf::FloatRect boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const;
+    mcrf::FloatRect boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const;
     // What is drawn, in local space.
-    virtual sf::FloatRect localBounds() const = 0;
+    virtual mcrf::FloatRect localBounds() const = 0;
     // The hit shape, in local space (default: localBounds()).
     virtual bool containsLocal(mcrf::Vector2f local) const { return localBounds().contains(local); }
     // The size API (#89, Review B1): the unrotated box in parent space, independent of origin
     // and rotation. w / h / size, alignment, animation and grid_size read it.
-    virtual sf::FloatRect layoutBounds() const = 0;
+    virtual mcrf::FloatRect layoutBounds() const = 0;
     // The axis-aligned box of what is drawn, in parent space: `bounds`. The default transforms
     // localBounds(); shapes that are not boxes (Circle, Arc, Line) give their exact box.
-    virtual sf::FloatRect drawnBounds() const;
+    virtual mcrf::FloatRect drawnBounds() const;
     // Children: the space children are placed in, from a point in this drawable's local space,
     // and whether they are clipped to localBounds().
     virtual mcrf::Vector2f localToChildren(mcrf::Vector2f local) const { return local; }
@@ -483,7 +483,7 @@ public:
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
 
     // Hit testing (#138)
-    sf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
+    mcrf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
     bool contains_point(float x, float y) const;   // Hit test using global bounds
     
     // Called when position changes to allow derived classes to sync

@@ -42,8 +42,8 @@ public:
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;                   // #730
 
     // Geometry (#692): local (0, 0) is the box's top-left; children live in grid-world pixels
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override { return localToGridWorld(local); }
     mcrf::Vector2f childrenToLocal(mcrf::Vector2f gw) const override { return gridWorldToLocal(gw); }
     bool clipsChildren() const override { return true; }

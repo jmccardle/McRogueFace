@@ -116,7 +116,7 @@ void EngineOverlay::draw(sf::RenderTarget& target)
     if (empty()) return;
     const sf::View saved = target.getView();   // the window carries the game view
     const mcrf::Vector2f size = root_->box.getSize();
-    target.setView(sf::View(sf::FloatRect(0.f, 0.f, size.x, size.y)));
+    target.setView(sf::View(mcrf::FloatRect(0.f, 0.f, size.x, size.y)));
     root_->render(mcrf::Vector2f(0.f, 0.f), target);
     target.setView(saved);
 }

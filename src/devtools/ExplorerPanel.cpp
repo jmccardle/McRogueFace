@@ -129,7 +129,7 @@ void ExplorerPanel::resize(float w, float h)
     UIPanel::resize(w, h);
     auto c = content();
     if (!tree_ || !detail_ || !c) return;
-    const sf::FloatRect r = c->localBounds();
+    const mcrf::FloatRect r = c->localBounds();
     const float tree_h = std::round(r.height * 0.65f);
     tree_->assignPosition({0.f, 0.f});
     tree_->resize(std::max(1.f, r.width), std::max(1.f, tree_h));

@@ -163,13 +163,13 @@ bool UIArc::containsLocal(mcrf::Vector2f local) const {
     return t <= std::abs(span);
 }
 
-sf::FloatRect UIArc::sectorBounds(mcrf::Vector2f c, float turn) const {
+mcrf::FloatRect UIArc::sectorBounds(mcrf::Vector2f c, float turn) const {
     float inner_radius = radius - thickness / 2.0f;
     const float outer_radius = radius + thickness / 2.0f;
     if (inner_radius < 0) inner_radius = 0;
     const float span = end_angle - start_angle;
     if (std::abs(span) >= 360.0f)
-        return sf::FloatRect(c.x - outer_radius, c.y - outer_radius, 2 * outer_radius, 2 * outer_radius);
+        return mcrf::FloatRect(c.x - outer_radius, c.y - outer_radius, 2 * outer_radius, 2 * outer_radius);
     const float a0 = std::min(start_angle, end_angle) + turn;
     const float a1 = std::max(start_angle, end_angle) + turn;
     const float d2r = static_cast<float>(M_PI) / 180.0f;
@@ -185,16 +185,16 @@ sf::FloatRect UIArc::sectorBounds(mcrf::Vector2f c, float turn) const {
     add(a1, inner_radius); add(a1, outer_radius);
     // the outer arc's extremes on the axes it sweeps across
     for (float k = std::ceil(a0 / 90.0f) * 90.0f; k <= a1; k += 90.0f) add(k, outer_radius);
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
-sf::FloatRect UIArc::localBounds() const {
+mcrf::FloatRect UIArc::localBounds() const {
     return sectorBounds({0.f, 0.f}, 0.f);
 }
 
 // A sector turned about any pivot is the same sector about its moved centre, its angles
 // turned by the rotation.
-sf::FloatRect UIArc::drawnBounds() const {
+mcrf::FloatRect UIArc::drawnBounds() const {
     return sectorBounds(localToParentPoint({0.f, 0.f}), rotation);
 }
 
@@ -202,9 +202,9 @@ PyObjectsEnum UIArc::derived_type() {
     return PyObjectsEnum::UIARC;
 }
 
-sf::FloatRect UIArc::layoutBounds() const {
+mcrf::FloatRect UIArc::layoutBounds() const {
     float outer_radius = radius + thickness / 2.0f;
-    return sf::FloatRect(
+    return mcrf::FloatRect(
         center.x - outer_radius,
         center.y - outer_radius,
         outer_radius * 2,

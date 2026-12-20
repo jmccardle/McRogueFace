@@ -126,7 +126,7 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         // is not cut off, and is placed with the same transform as the plain path.
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
         // applied once, as the shader's gl_Color = (o, o, o, o).
-        const sf::FloatRect ink = localBounds();
+        const mcrf::FloatRect ink = localBounds();
         const mcrf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
                                  std::max(0.0f, -std::floor(ink.top)));
         sf::Text temp_text = text;
@@ -170,18 +170,18 @@ PyObjectsEnum UICaption::derived_type()
     return PyObjectsEnum::UICAPTION;
 }
 
-sf::FloatRect UICaption::localBounds() const
+mcrf::FloatRect UICaption::localBounds() const
 {
     float dy;
-    if (!baselineShift(dy)) return sf::FloatRect(0.f, 0.f, 0.f, 0.f);  // not drawn
-    sf::FloatRect ink = text.getLocalBounds();
+    if (!baselineShift(dy)) return mcrf::FloatRect(0.f, 0.f, 0.f, 0.f);  // not drawn
+    mcrf::FloatRect ink = text.getLocalBounds();
     ink.top += dy;
     return ink;
 }
 
-sf::FloatRect UICaption::layoutBounds() const
+mcrf::FloatRect UICaption::layoutBounds() const
 {
-    sf::FloatRect ink = localBounds();
+    mcrf::FloatRect ink = localBounds();
     ink.left += position.x;
     ink.top += position.y;
     return ink;

@@ -36,8 +36,8 @@ public:
     widgets::FontChoice font_choice;
     void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override { size_ = {w, h}; }
     unsigned inputInterest() const override { return 0; }
@@ -68,8 +68,8 @@ public:
     // ---- UIDrawable --------------------------------------------------------------------
     void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIBUTTON; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;
     unsigned sharedProperties() const override {

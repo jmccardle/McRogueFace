@@ -140,7 +140,7 @@ sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s)
     // #235: Apply display bounds within the cell
     int dw = getDisplayWidth();
     int dh = getDisplayHeight();
-    auto ir = sf::IntRect(tx * sprite_width + display_offset_x,
+    auto ir = mcrf::IntRect(tx * sprite_width + display_offset_x,
                           ty * sprite_height + display_offset_y,
                           dw, dh);
     auto sprite = sf::Sprite(texture, ir);

@@ -209,7 +209,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     }
 
     const mcrf::Vector2u size = renderSize();
-    visible = sf::View(sf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
+    visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
     
     // Initialize the game view
     gameView.setSize(static_cast<float>(gameResolution.x), static_cast<float>(gameResolution.y));
@@ -1921,7 +1921,7 @@ void GameEngine::updateViewport() {
             float offsetX = std::floor((windowSize.x - viewportWidth) / 2.0f);
             float offsetY = std::floor((windowSize.y - viewportHeight) / 2.0f);
             
-            gameView.setViewport(sf::FloatRect(
+            gameView.setViewport(mcrf::FloatRect(
                 offsetX / windowSize.x,
                 offsetY / windowSize.y,
                 viewportWidth / windowSize.x,
@@ -1932,7 +1932,7 @@ void GameEngine::updateViewport() {
         
         case ViewportMode::Stretch: {
             // Fill entire window, ignore aspect ratio
-            gameView.setViewport(sf::FloatRect(0, 0, 1, 1));
+            gameView.setViewport(mcrf::FloatRect(0, 0, 1, 1));
             break;
         }
         
@@ -1964,7 +1964,7 @@ void GameEngine::updateViewport() {
                 offsetY = (1.0f - viewportHeight) / 2.0f;
             }
             
-            gameView.setViewport(sf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
+            gameView.setViewport(mcrf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
             break;
         }
     }

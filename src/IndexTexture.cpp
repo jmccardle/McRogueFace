@@ -1,8 +1,8 @@
 #include "IndexTexture.h"
 
-sf::IntRect IndexTexture::spriteCoordinates(int index) {
+mcrf::IntRect IndexTexture::spriteCoordinates(int index) {
     int tx = index % grid_width, ty = index / grid_width;
-    return sf::IntRect(tx * grid_size, ty * grid_size, grid_size, grid_size);
+    return mcrf::IntRect(tx * grid_size, ty * grid_size, grid_size, grid_size);
 }
 
 IndexTexture::IndexTexture (sf::Texture t, int gs, int gw, int gh):

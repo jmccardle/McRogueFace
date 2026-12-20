@@ -306,7 +306,7 @@ PyObject* treeState(PyObject*, PyObject*)
                                      : Py_NewRef(Py_None));
     {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
         sf::RenderTexture rt;
-        const sf::FloatRect b = view->layoutBounds();
+        const mcrf::FloatRect b = view->layoutBounds();
         if (!rt.create(static_cast<unsigned>(b.left + b.width) + 1, static_cast<unsigned>(b.top + b.height) + 1)) {
             PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
             return nullptr;
@@ -451,7 +451,7 @@ PyObject* consoleState(PyObject*, PyObject*)
             for (const auto& part : *parts) {
                 if (!part || part->derived_type() != PyObjectsEnum::UIBUTTON || !part->visible) continue;
                 auto* b = static_cast<UIButton*>(part.get());
-                const sf::FloatRect r = b->layoutBounds();
+                const mcrf::FloatRect r = b->layoutBounds();
                 mcrf::PyRef rect(Py_BuildValue("(ffff)", panel->position.x + r.left, panel->position.y + r.top,
                                                r.width, r.height));
                 const std::string key = std::string(tool) + ":" + b->icon;
@@ -461,7 +461,7 @@ PyObject* consoleState(PyObject*, PyObject*)
     if (auto* c = tools.console(); c && console.get() != Py_None) {
         if (PyDict_SetItemString(console.get(), "log_scroll", mcrf::PyRef(PyLong_FromLongLong(c->log()->scrollOffset())).get()) < 0)
             return nullptr;
-        const sf::FloatRect lr = c->log()->layoutBounds();
+        const mcrf::FloatRect lr = c->log()->layoutBounds();
         auto content = c->content();
         mcrf::PyRef rect(Py_BuildValue("(ffff)", c->position.x + content->position.x + lr.left,
                                        c->position.y + content->position.y + lr.top, lr.width, lr.height));
@@ -502,7 +502,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         };
         if (!walk(0, 0)) return nullptr;
         const std::string detail = x->detail()->text();
-        const sf::FloatRect tr = tree.layoutBounds();
+        const mcrf::FloatRect tr = tree.layoutBounds();
         {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
             sf::RenderTexture rt;
             if (!rt.create(static_cast<unsigned>(tr.left + tr.width) + 1, static_cast<unsigned>(tr.top + tr.height) + 1)) {

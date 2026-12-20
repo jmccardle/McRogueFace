@@ -65,10 +65,10 @@ public:
 
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the disc of
     // radius + outline
-    sf::FloatRect localBounds() const override;
+    mcrf::FloatRect localBounds() const override;
     bool containsLocal(mcrf::Vector2f local) const override;
-    sf::FloatRect layoutBounds() const override;   // the square around pos
-    sf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
+    mcrf::FloatRect layoutBounds() const override;   // the square around pos
+    mcrf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
 

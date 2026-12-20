@@ -214,18 +214,18 @@ PyObjectsEnum UISprite::derived_type()
     return PyObjectsEnum::UISPRITE;
 }
 
-sf::FloatRect UISprite::localBounds() const
+mcrf::FloatRect UISprite::localBounds() const
 {
-    const sf::FloatRect lb = sprite.getLocalBounds();
+    const mcrf::FloatRect lb = sprite.getLocalBounds();
     const mcrf::Vector2f s = sprite.getScale();
-    return sf::FloatRect(0.f, 0.f, lb.width * s.x, lb.height * s.y);
+    return mcrf::FloatRect(0.f, 0.f, lb.width * s.x, lb.height * s.y);
 }
 
 // The unrotated box at pos. Computed, not read from `sprite`, so it never depends on a draw.
-sf::FloatRect UISprite::layoutBounds() const
+mcrf::FloatRect UISprite::layoutBounds() const
 {
-    const sf::FloatRect lb = localBounds();
-    return sf::FloatRect(position.x, position.y, lb.width, lb.height);
+    const mcrf::FloatRect lb = localBounds();
+    return mcrf::FloatRect(position.x, position.y, lb.width, lb.height);
 }
 
 void UISprite::move(float dx, float dy)

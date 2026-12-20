@@ -172,7 +172,7 @@ void UILine::localQuad(mcrf::Vector2f out[4]) const {
 
 // #668: the box the drawn quad covers (the endpoints widened by thickness/2 across the
 // line, the same corners updateVertices() builds), in local space.
-sf::FloatRect UILine::localBounds() const {
+mcrf::FloatRect UILine::localBounds() const {
     mcrf::Vector2f q[4];
     localQuad(q);
     mcrf::Vector2f lo = q[0], hi = q[0];
@@ -180,7 +180,7 @@ sf::FloatRect UILine::localBounds() const {
         lo.x = std::min(lo.x, q[i].x); lo.y = std::min(lo.y, q[i].y);
         hi.x = std::max(hi.x, q[i].x); hi.y = std::max(hi.y, q[i].y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
 bool UILine::containsLocal(mcrf::Vector2f local) const {
@@ -196,14 +196,14 @@ bool UILine::containsLocal(mcrf::Vector2f local) const {
     return along >= 0.0f && along <= length && std::abs(across) <= half;
 }
 
-sf::FloatRect UILine::layoutBounds() const {
-    sf::FloatRect b = localBounds();
+mcrf::FloatRect UILine::layoutBounds() const {
+    mcrf::FloatRect b = localBounds();
     b.left += position.x;
     b.top += position.y;
     return b;
 }
 
-sf::FloatRect UILine::drawnBounds() const {
+mcrf::FloatRect UILine::drawnBounds() const {
     mcrf::Vector2f q[4];
     localQuad(q);
     return boundsOfLocalPoints(q, 4);

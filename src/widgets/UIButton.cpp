@@ -51,7 +51,7 @@ mcrf::Vector2f textExtent(const sf::Text& t)
 // line (the same baseline for every label of a size).
 void drawCentred(sf::Text& t, mcrf::Vector2f topleft, mcrf::Vector2f size, sf::RenderTarget& target)
 {
-    const sf::FloatRect ink = t.getLocalBounds();
+    const mcrf::FloatRect ink = t.getLocalBounds();
     const mcrf::Vector2f ext = textExtent(t);
     t.setPosition(std::round(topleft.x + (size.x - ink.width) / 2.f - ink.left),
                   std::round(topleft.y + (size.y - ext.y) / 2.f));
@@ -285,7 +285,7 @@ void UIButton::showTooltip()
     tip_in_overlay_ = Resources::game->overlay().contains(*this);
     std::shared_ptr<Scene> scene;
     if (tip_in_overlay_) {
-        const sf::FloatRect r = Resources::game->overlay().root()->localBounds();
+        const mcrf::FloatRect r = Resources::game->overlay().root()->localBounds();
         root_size = {r.width, r.height};
     } else {
         const UIDrawable* top = this;

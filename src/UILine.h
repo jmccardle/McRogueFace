@@ -66,10 +66,10 @@ public:
 
     // Geometry (#692): local (0, 0) is the midpoint (pos); the shape is the drawn quad,
     // the segment widened by thickness / 2 on each side
-    sf::FloatRect localBounds() const override;
+    mcrf::FloatRect localBounds() const override;
     bool containsLocal(mcrf::Vector2f local) const override;
-    sf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
-    sf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
+    mcrf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
+    mcrf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
     // The quad's corners (start+perp, end+perp, end-perp, start-perp), in local space
     void localQuad(mcrf::Vector2f out[4]) const;
     void move(float dx, float dy) override;

@@ -29,7 +29,7 @@ UIGridView::UIGridView()
 {
     renderTexture.create(1, 1);
     renderTextureSize = {1, 1};
-    output.setTextureRect(sf::IntRect(0, 0, 0, 0));
+    output.setTextureRect(mcrf::IntRect(0, 0, 0, 0));
     output.setPosition(0, 0);
     output.setTexture(renderTexture.getTexture());
     box.setSize(mcrf::Vector2f(256, 256));
@@ -82,14 +82,14 @@ void UIGridView::ensureRenderTextureSize()
     }
 }
 
-sf::FloatRect UIGridView::layoutBounds() const
+mcrf::FloatRect UIGridView::layoutBounds() const
 {
-    return sf::FloatRect(box.getPosition(), box.getSize());
+    return mcrf::FloatRect(box.getPosition(), box.getSize());
 }
 
-sf::FloatRect UIGridView::localBounds() const
+mcrf::FloatRect UIGridView::localBounds() const
 {
-    return sf::FloatRect(mcrf::Vector2f(0.f, 0.f), box.getSize());
+    return mcrf::FloatRect(mcrf::Vector2f(0.f, 0.f), box.getSize());
 }
 
 void UIGridView::move(float dx, float dy)
@@ -466,7 +466,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         activeTexture->clear(clear_fill);
     } else {
         output.setPosition(box.getPosition());
-        output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
+        output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
         renderTexture.clear(clear_fill);
     }
 
@@ -630,11 +630,11 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         rotatedSprite.setOrigin(tex_center_x, tex_center_y);
         rotatedSprite.setRotation(camera_rotation);
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
-        rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
+        rotatedSprite.setTextureRect(mcrf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
         renderTexture.draw(rotatedSprite, kPremultipliedBlend);
         renderTexture.display();
         output.setPosition(box.getPosition());
-        output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
+        output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
 
 

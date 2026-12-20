@@ -61,9 +61,9 @@ public:
     void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPARTICLEEMITTER; }
     // Geometry (#692): particles live in parent coordinates; the emitter is never hit
-    sf::FloatRect localBounds() const override;
+    mcrf::FloatRect localBounds() const override;
     bool containsLocal(mcrf::Vector2f) const override { return false; }
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position.x += dx; position.y += dy; }
     void resize(float w, float h) override {}
 

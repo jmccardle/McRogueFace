@@ -68,7 +68,7 @@ bool DevTools::consoleVisible() const
 bool DevTools::showConsole(bool focus)
 {
     if (!console_) {
-        const sf::FloatRect r = overlay_.root()->localBounds();   // window pixels (overlay D1)
+        const mcrf::FloatRect r = overlay_.root()->localBounds();   // window pixels (overlay D1)
         try {
             console_ = ConsolePanel::create(*this, {r.width, std::round(r.height * 0.4f)});
         } catch (const std::exception& e) {
@@ -105,7 +105,7 @@ void DevTools::hideConsole()
 bool DevTools::buildEditor()
 {
     if (editor_) return true;
-    const sf::FloatRect r = overlay_.root()->localBounds();
+    const mcrf::FloatRect r = overlay_.root()->localBounds();
     try {
         editor_ = EditorPanel::create(*this, {std::round(r.width * 0.6f), std::round(r.height * 0.4f)});
     } catch (const std::exception& e) {
@@ -192,7 +192,7 @@ bool DevTools::explorerVisible() const
 bool DevTools::showExplorer(bool focus)
 {
     if (!explorer_) {
-        const sf::FloatRect r = overlay_.root()->localBounds();
+        const mcrf::FloatRect r = overlay_.root()->localBounds();
         try {
             explorer_ = ExplorerPanel::create(*this, {350.f, std::round(r.height * 0.6f)});
         } catch (const std::exception& e) {

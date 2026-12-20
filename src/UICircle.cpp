@@ -142,9 +142,9 @@ PyObjectsEnum UICircle::derived_type() {
     return PyObjectsEnum::UICIRCLE;
 }
 
-sf::FloatRect UICircle::localBounds() const {
+mcrf::FloatRect UICircle::localBounds() const {
     const float r = radius + std::max(0.0f, outline_thickness);
-    return sf::FloatRect(-r, -r, 2 * r, 2 * r);
+    return mcrf::FloatRect(-r, -r, 2 * r, 2 * r);
 }
 
 bool UICircle::containsLocal(mcrf::Vector2f local) const {
@@ -152,16 +152,16 @@ bool UICircle::containsLocal(mcrf::Vector2f local) const {
     return local.x * local.x + local.y * local.y <= r * r;
 }
 
-sf::FloatRect UICircle::layoutBounds() const {
-    const sf::FloatRect b = localBounds();
-    return sf::FloatRect(position.x + b.left, position.y + b.top, b.width, b.height);
+mcrf::FloatRect UICircle::layoutBounds() const {
+    const mcrf::FloatRect b = localBounds();
+    return mcrf::FloatRect(position.x + b.left, position.y + b.top, b.width, b.height);
 }
 
 // A disc's box does not turn: only its centre moves.
-sf::FloatRect UICircle::drawnBounds() const {
-    const sf::FloatRect b = localBounds();
+mcrf::FloatRect UICircle::drawnBounds() const {
+    const mcrf::FloatRect b = localBounds();
     const mcrf::Vector2f c = localToParentPoint({0.f, 0.f});
-    return sf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
+    return mcrf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
 }
 
 void UICircle::move(float dx, float dy) {

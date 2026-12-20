@@ -94,7 +94,7 @@ void EditorPanel::resize(float w, float h)
     UIPanel::resize(w, h);
     auto c = content();
     if (!editor_ || !c) return;
-    const sf::FloatRect r = c->localBounds();
+    const mcrf::FloatRect r = c->localBounds();
     editor_->assignPosition({0.f, 0.f});
     editor_->resize(std::max(1.f, r.width), std::max(1.f, r.height));
 }

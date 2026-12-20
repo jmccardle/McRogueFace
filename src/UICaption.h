@@ -37,8 +37,8 @@ public:
     
     // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;

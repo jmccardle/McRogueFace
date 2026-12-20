@@ -153,12 +153,12 @@ void UIParticleEmitter::setMaxParticles(int n) {
 void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible || px.empty()) return;
 
-    sf::FloatRect tr(0, 0, 0, 0);
+    mcrf::FloatRect tr(0, 0, 0, 0);
     const sf::Texture* tex = nullptr;
     if (ptex) {
         sf::Sprite s = ptex->sprite(sprite_index);
-        sf::IntRect ir = s.getTextureRect();
-        tr = sf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
+        mcrf::IntRect ir = s.getTextureRect();
+        tr = mcrf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
                            static_cast<float>(ir.width), static_cast<float>(ir.height));
         tex = &ptex->sfTexture();
     }
@@ -191,19 +191,19 @@ void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) 
     target.draw(verts.data(), verts.size(), sf::Triangles, states);
 }
 
-sf::FloatRect UIParticleEmitter::layoutBounds() const {
-    if (px.empty()) return sf::FloatRect(position.x, position.y, 0, 0);
+mcrf::FloatRect UIParticleEmitter::layoutBounds() const {
+    if (px.empty()) return mcrf::FloatRect(position.x, position.y, 0, 0);
     const float half = std::max(size_start, size_end) * 0.5f;
     float x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
     for (size_t i = 1; i < px.size(); ++i) {
         x0 = std::min(x0, px[i]); x1 = std::max(x1, px[i]);
         y0 = std::min(y0, py[i]); y1 = std::max(y1, py[i]);
     }
-    return sf::FloatRect(x0 - half, y0 - half, (x1 - x0) + 2 * half, (y1 - y0) + 2 * half);
+    return mcrf::FloatRect(x0 - half, y0 - half, (x1 - x0) + 2 * half, (y1 - y0) + 2 * half);
 }
 
-sf::FloatRect UIParticleEmitter::localBounds() const {
-    sf::FloatRect b = layoutBounds();
+mcrf::FloatRect UIParticleEmitter::localBounds() const {
+    mcrf::FloatRect b = layoutBounds();
     b.left -= position.x;
     b.top -= position.y;
     return b;

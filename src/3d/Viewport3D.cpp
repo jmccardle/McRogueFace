@@ -175,8 +175,8 @@ PyObjectsEnum Viewport3D::derived_type() {
     return PyObjectsEnum::UIVIEWPORT3D;
 }
 
-sf::FloatRect Viewport3D::layoutBounds() const {
-    return sf::FloatRect(position.x, position.y, size_.x, size_.y);
+mcrf::FloatRect Viewport3D::layoutBounds() const {
+    return mcrf::FloatRect(position.x, position.y, size_.x, size_.y);
 }
 
 void Viewport3D::move(float dx, float dy) {
@@ -1238,7 +1238,7 @@ void Viewport3D::blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target) {
     sf::Sprite sprite(*blitTexture_);
 #if !defined(MCRF_SDL2)
     // GL rows run bottom-up: flip V with a negative-height texture rect.
-    sprite.setTextureRect(sf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
+    sprite.setTextureRect(mcrf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
 #endif
     sprite.setPosition(position + offset);
     sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);

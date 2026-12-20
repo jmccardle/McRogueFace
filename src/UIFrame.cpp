@@ -71,18 +71,18 @@ PyObjectsEnum UIFrame::derived_type()
     return PyObjectsEnum::UIFRAME;
 }
 
-sf::FloatRect UIFrame::layoutBounds() const
+mcrf::FloatRect UIFrame::layoutBounds() const
 {
     auto size = box.getSize();
-    return sf::FloatRect(position.x, position.y, size.x, size.y);
+    return mcrf::FloatRect(position.x, position.y, size.x, size.y);
 }
 
-sf::FloatRect UIFrame::localBounds() const
+mcrf::FloatRect UIFrame::localBounds() const
 {
     // The box. Its outline, drawn outside it, is not counted: `bounds` of a Frame has always
     // been its box, and layouts read it (#692 keeps that; a box-sized texture drops it anyway).
     const auto size = box.getSize();
-    return sf::FloatRect(0.f, 0.f, size.x, size.y);
+    return mcrf::FloatRect(0.f, 0.f, size.x, size.y);
 }
 
 bool UIFrame::containsLocal(mcrf::Vector2f local) const

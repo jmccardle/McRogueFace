@@ -57,9 +57,9 @@ public:
     static void addChild(const std::shared_ptr<UIFrame>& frame, const std::shared_ptr<UIDrawable>& d);
     
     // Geometry (#692): local (0, 0) is the top-left of the box
-    sf::FloatRect localBounds() const override;            // the box (outline not counted)
+    mcrf::FloatRect localBounds() const override;            // the box (outline not counted)
     bool containsLocal(mcrf::Vector2f local) const override; // the box
-    sf::FloatRect layoutBounds() const override;            // (pos, size)
+    mcrf::FloatRect layoutBounds() const override;            // (pos, size)
     // #730: children are drawn into a box-sized texture that turns with the frame, or, on the
     // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
     bool rendersToTexture() const;

@@ -72,12 +72,12 @@ public:
     void setThickness(float t) { thickness = t; vertices_dirty = true; }
 
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the annulus sector
-    sf::FloatRect localBounds() const override;            // the sector's box
+    mcrf::FloatRect localBounds() const override;            // the sector's box
     bool containsLocal(mcrf::Vector2f local) const override;
-    sf::FloatRect layoutBounds() const override;            // the outer circle's square at pos
-    sf::FloatRect drawnBounds() const override;             // the sector's box, rotated with it
+    mcrf::FloatRect layoutBounds() const override;            // the outer circle's square at pos
+    mcrf::FloatRect drawnBounds() const override;             // the sector's box, rotated with it
     // The box of the sector centred at `c` whose angles are turned by `turn` degrees
-    sf::FloatRect sectorBounds(mcrf::Vector2f c, float turn) const;
+    mcrf::FloatRect sectorBounds(mcrf::Vector2f c, float turn) const;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;

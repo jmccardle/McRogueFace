@@ -100,14 +100,14 @@ float UIPanel::titleHeight()
     return std::ceil(line + 2.f * t.padding);
 }
 
-sf::FloatRect UIPanel::localBounds() const
+mcrf::FloatRect UIPanel::localBounds() const
 {
     return {0.f, 0.f, expanded_.x, minimized_ ? std::min(title_h_, expanded_.y) : expanded_.y};
 }
 
-sf::FloatRect UIPanel::layoutBounds() const
+mcrf::FloatRect UIPanel::layoutBounds() const
 {
-    const sf::FloatRect l = localBounds();
+    const mcrf::FloatRect l = localBounds();
     return {position.x, position.y, l.width, l.height};
 }
 
@@ -159,7 +159,7 @@ void UIPanel::layout()
         b.own_theme = own_theme;
         b.font_choice = font_choice;
         b.fitSize();
-        const sf::FloatRect r = b.layoutBounds();
+        const mcrf::FloatRect r = b.layoutBounds();
         x -= r.width;
         b.assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     };
@@ -167,7 +167,7 @@ void UIPanel::layout()
     if (auto b = min_btn_.lock(); b && minimizable_) place(*b);
     const auto buttons = this->buttons();
     for (auto it = buttons.rbegin(); it != buttons.rend(); ++it) {
-        const sf::FloatRect r = (*it)->layoutBounds();
+        const mcrf::FloatRect r = (*it)->layoutBounds();
         x -= r.width;
         (*it)->assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     }
@@ -224,7 +224,7 @@ void UIPanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     const mcrf::Theme& t = theme();
     if (t.generation != laid_gen_) layout();
     const bool focused = focusWithin();
-    const sf::FloatRect drawn = localBounds();
+    const mcrf::FloatRect drawn = localBounds();
     const mcrf::Vector2f at = offset + position;
     // Body, then the title bar over it.
     box_.setOutlineThickness(0.f);
@@ -315,7 +315,7 @@ void UIPanel::userResize(mcrf::Vector2f size)
     if (auto* game = McRFPy_API::game) {
         auto& overlay = game->overlay();
         if (getParent() == overlay.root()) {   // not past the window's edge
-            const sf::FloatRect r = overlay.root()->localBounds();
+            const mcrf::FloatRect r = overlay.root()->localBounds();
             size.x = std::min(size.x, r.width - position.x);
             size.y = std::min(size.y, r.height - position.y);
         }
@@ -510,7 +510,7 @@ void UIPanel::clampToOverlay(mcrf::WindowId window)
     if (!game) return;
     auto& overlay = game->overlay(window);
     if (getParent() != overlay.root()) return;
-    const sf::FloatRect r = overlay.root()->localBounds();
+    const mcrf::FloatRect r = overlay.root()->localBounds();
     const float keep = std::min(64.f, expanded_.x);   // this much of the bar stays on screen
     mcrf::Vector2f p = position;
     p.x = std::clamp(p.x, keep - expanded_.x, std::max(keep - expanded_.x, r.width - keep));
@@ -641,7 +641,7 @@ void PanelGrip::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     glyph_.setCharacterSize(static_cast<unsigned>(std::max(8.f, side)));
     glyph_.setString(mcrf::from_utf8(W::encode(std::u32string(1, icons::resize_grip))));   // #477
     glyph_.setFillColor(W::faded(resizing_ ? t.title_text_focused : t.text_muted, panel->opacity));
-    const sf::FloatRect b = glyph_.getLocalBounds();
+    const mcrf::FloatRect b = glyph_.getLocalBounds();
     const mcrf::Vector2f at = offset + position;
     glyph_.setPosition(std::round(at.x + side - b.left - b.width), std::round(at.y + side - b.top - b.height));
     target.draw(glyph_);

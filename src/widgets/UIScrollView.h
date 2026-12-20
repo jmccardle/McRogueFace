@@ -58,7 +58,7 @@ private:
     };
     Layout layoutNow() const;
     // The thumb of one axis (0: horizontal, 1: vertical), in local space, and its track.
-    bool barRects(const Layout& l, int axis, sf::FloatRect& track, sf::FloatRect& thumb) const;
+    bool barRects(const Layout& l, int axis, mcrf::FloatRect& track, mcrf::FloatRect& thumb) const;
     void dragThumbTo(const Layout& l, mcrf::Vector2f local);
 
     mcrf::Vector2f scroll_{0.f, 0.f};

@@ -52,8 +52,8 @@ public:
     explicit PanelGrip(std::weak_ptr<UIPanel> panel) : panel_(std::move(panel)) {}
     void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float) override { side = w; }
     unsigned inputInterest() const override;
@@ -90,8 +90,8 @@ public:
     // ---- UIDrawable --------------------------------------------------------------------
     void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPANEL; }
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;    // the expanded size (what restoring shows)
     unsigned sharedProperties() const override {

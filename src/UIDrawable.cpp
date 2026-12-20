@@ -627,7 +627,7 @@ int UIDrawable::set_float_member(PyObject* self, PyObject* value, void* closure)
     
     // #426: the same setters the animation system uses
     const mcrf::Vector2f p = drawable->position;
-    const sf::FloatRect b = drawable->layoutBounds();
+    const mcrf::FloatRect b = drawable->layoutBounds();
     switch (member) {
         case 0: drawable->assignPosition({val, p.y}); break;        // x
         case 1: drawable->assignPosition({p.x, val}); break;        // y
@@ -843,7 +843,7 @@ PyObject* UIDrawable::get_grid_size(PyObject* self, void* closure) {
     }
 
     // Calculate grid size from pixel size
-    sf::FloatRect bounds = drawable->layoutBounds();
+    mcrf::FloatRect bounds = drawable->layoutBounds();
     mcrf::Vector2f cell_size = grid->getEffectiveCellSize();
     float grid_w = bounds.width / cell_size.x;
     float grid_h = bounds.height / cell_size.y;
@@ -1115,19 +1115,19 @@ mcrf::Vector2f UIDrawable::parentToLocal(mcrf::Vector2f p) const {
     return origin + mcrf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
 }
 
-sf::FloatRect UIDrawable::boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const {
-    if (n == 0) return sf::FloatRect(position.x, position.y, 0.f, 0.f);
+mcrf::FloatRect UIDrawable::boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const {
+    if (n == 0) return mcrf::FloatRect(position.x, position.y, 0.f, 0.f);
     mcrf::Vector2f lo = localToParentPoint(pts[0]), hi = lo;
     for (size_t i = 1; i < n; ++i) {
         const mcrf::Vector2f p = localToParentPoint(pts[i]);
         lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
         hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
-sf::FloatRect UIDrawable::drawnBounds() const {
-    const sf::FloatRect b = localBounds();
+mcrf::FloatRect UIDrawable::drawnBounds() const {
+    const mcrf::FloatRect b = localBounds();
     const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
                                      {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
     return boundsOfLocalPoints(corners, 4);
@@ -1186,8 +1186,8 @@ mcrf::Vector2f UIDrawable::get_global_position() const {
 // global_position: unparented, global_bounds == bounds for every type.
 // #730: the corners go through the same chain as global_position (a rotated ancestor gives
 // the axis-aligned box of the transformed corners).
-sf::FloatRect UIDrawable::get_global_bounds() const {
-    const sf::FloatRect b = drawnBounds();
+mcrf::FloatRect UIDrawable::get_global_bounds() const {
+    const mcrf::FloatRect b = drawnBounds();
     const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
                                      {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
     mcrf::Vector2f g[4];
@@ -1196,18 +1196,18 @@ sf::FloatRect UIDrawable::get_global_bounds() const {
         g[i] = parentSpaceToGlobal(corners[i]);
         if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
     }
-    if (translation) return sf::FloatRect(g[0].x, g[0].y, b.width, b.height);
+    if (translation) return mcrf::FloatRect(g[0].x, g[0].y, b.width, b.height);
     mcrf::Vector2f lo = g[0], hi = g[0];
     for (int i = 1; i < 4; ++i) {
         lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
         hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
 // #138 - Hit testing
 bool UIDrawable::contains_point(float x, float y) const {
-    sf::FloatRect global_bounds = get_global_bounds();
+    mcrf::FloatRect global_bounds = get_global_bounds();
     return global_bounds.contains(x, y);
 }
 
@@ -1612,7 +1612,7 @@ PyObject* UIDrawable::get_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->drawnBounds();
+    mcrf::FloatRect bounds = drawable->drawnBounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -1644,7 +1644,7 @@ PyObject* UIDrawable::get_global_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->get_global_bounds();
+    mcrf::FloatRect bounds = drawable->get_global_bounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -2243,7 +2243,7 @@ void UIDrawable::applyAlignment() {
 
     if (p) {
         // Parent is another UIDrawable (Frame, Grid, etc.)
-        sf::FloatRect parent_bounds = p->layoutBounds();
+        mcrf::FloatRect parent_bounds = p->layoutBounds();
         pw = parent_bounds.width;
         ph = parent_bounds.height;
     } else if (!parent_scene.expired()) {
@@ -2257,7 +2257,7 @@ void UIDrawable::applyAlignment() {
         return;  // No parent at all = can't align
     }
 
-    sf::FloatRect self_bounds = layoutBounds();
+    mcrf::FloatRect self_bounds = layoutBounds();
     float cw = self_bounds.width, ch = self_bounds.height;
 
     // Use specific margins if set (>= 0), otherwise inherit from general margin

@@ -7,6 +7,6 @@ public:
     sf::Texture texture;
     int grid_size, grid_width, grid_height;
     static GameEngine* game;
-    sf::IntRect spriteCoordinates(int);
+    mcrf::IntRect spriteCoordinates(int);
     IndexTexture(sf::Texture, int, int, int);
 };
