@@ -251,9 +251,9 @@ foreach(_mcrf_backend sfml sdl3 null)
     endif()
 endforeach()
 if(MCRF_BACKEND STREQUAL "sdl3")
-    # The web shim and the old GL glue are the sfml backend's (#731 section 3); the sdl3
-    # backend brings its own GL context code.
-    list(FILTER SOURCES EXCLUDE REGEX "/src/platform/(SDL2[^/]*|GLContext_SFML|GLContext_SDL2)\\.cpp$")
+    # The web shim is the sfml backend's (#731 section 3). src/platform/GLContext.cpp (B2) is
+    # every GL backend's: it needs only the context the device makes.
+    list(FILTER SOURCES EXCLUDE REGEX "/src/platform/SDL2[^/]*\\.cpp$")
 endif()
 
 if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
@@ -261,9 +261,9 @@ if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 if(MCRF_BACKEND STREQUAL "sdl3")
-    # The GL 3.3 core + GLES 3.0 loader. The web build still compiles it until step B7 moves 3D
-    # to Emscripten's <GLES3/gl3.h> (src/3d includes <glad/glad.h> on every non-shim build);
-    # nothing calls through it before the device has a context (B4).
+    # The GL 3.3 core + GLES 3.0 loader (src/3d/GL.h). The web build still compiles it until
+    # step B7, though its 3D code already uses Emscripten's <GLES3/gl3.h> (GL.h, B2); nothing
+    # calls through it before the device has a context (B4).
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 

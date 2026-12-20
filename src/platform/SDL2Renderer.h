@@ -4,7 +4,7 @@
 // - textures and framebuffer objects (render textures)
 // - the viewport/projection stack for drawing into a render texture
 //
-// Part of the web shim (#755 option A); only SDL2Renderer.cpp and GLContext_SDL2.cpp use it.
+// Part of the web shim (#755 option A); only SDL2Renderer.cpp uses it.
 
 #pragma once
 
