@@ -19,6 +19,11 @@ bool initGL();
 // Check if GL is initialized and ready
 bool isGLReady();
 
+// True when the context initGL() found is OpenGL ES (GLES 3.0, WebGL 2), false for desktop GL.
+// Decides the GLSL version line the 3D shaders are compiled with (#731). Meaningful only
+// once isGLReady().
+bool isGLES();
+
 // =============================================================================
 // Framebuffer Object (FBO) Management
 // =============================================================================

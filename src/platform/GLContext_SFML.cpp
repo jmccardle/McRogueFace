@@ -5,10 +5,10 @@
 #ifndef MCRF_BACKEND_NULL
 
 #include "GLContext.h"
-#include <glad/glad.h>
-#include <SFML/OpenGL.hpp>
+#include "../3d/GL.h"
 #include <vector>
 #include <cstdio>
+#include <cstring>
 
 namespace mcrf {
 namespace gl {
@@ -21,6 +21,7 @@ static bool s_gladInitialized = false;
 // A failed load is remembered: every caller asks after making a context current, so a retry
 // would only fail again -- once per frame, printing each time.
 static bool s_gladFailed = false;
+static bool s_isGLES = false;
 
 struct GLState {
     GLboolean depthTest;
@@ -61,6 +62,9 @@ bool initGL() {
         return false;
     }
 
+    const GLubyte* version = glGetString(GL_VERSION);
+    s_isGLES = version && std::strncmp(reinterpret_cast<const char*>(version), "OpenGL ES", 9) == 0;
+
     s_gladInitialized = true;
     printf("GLContext_SFML: GLAD initialized - OpenGL %d.%d\n", GLVersion.major, GLVersion.minor);
     return true;
@@ -68,6 +72,10 @@ bool initGL() {
 
 bool isGLReady() {
     return s_gladInitialized;
+}
+
+bool isGLES() {
+    return s_isGLES;
 }
 
 // =============================================================================

@@ -15,6 +15,10 @@ bool isGLReady() {
     return false;
 }
 
+bool isGLES() {
+    return false;
+}
+
 unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, unsigned int* depthRB) {
     if (colorTex) *colorTex = 0;
     if (depthRB) *depthRB = 0;

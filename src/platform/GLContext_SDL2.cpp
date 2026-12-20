@@ -6,14 +6,10 @@
 #include "GLContext.h"
 #include "SDL2Renderer.h"
 
-#ifdef __EMSCRIPTEN__
-#include <GLES2/gl2.h>
-#else
-#include <GL/gl.h>
-#include <GL/glext.h>
-#endif
+#include "../3d/GL.h"
 
 #include <vector>
+#include <cstring>
 
 namespace mcrf {
 namespace gl {
@@ -54,6 +50,11 @@ bool initGL() {
 bool isGLReady() {
     auto& renderer = sf::SDL2Renderer::getInstance();
     return renderer.isGLInitialized();
+}
+
+bool isGLES() {
+    const GLubyte* version = glGetString(GL_VERSION);
+    return version && std::strncmp(reinterpret_cast<const char*>(version), "OpenGL ES", 9) == 0;
 }
 
 // =============================================================================

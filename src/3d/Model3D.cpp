@@ -9,19 +9,7 @@
 #include "cgltf.h"
 #include "../platform/GLContext.h"
 
-// Include appropriate GL headers based on backend
-#if defined(MCRF_SDL2)
-    #ifdef __EMSCRIPTEN__
-        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
-    #else
-        #include <GL/gl.h>
-        #include <GL/glext.h>
-    #endif
-    #define MCRF_HAS_GL 1
-#elif !defined(MCRF_BACKEND_NULL)
-    #include <glad/glad.h>
-    #define MCRF_HAS_GL 1
-#endif
+#include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
 
 #include <cmath>
 #include <bit>
