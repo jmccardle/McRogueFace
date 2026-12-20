@@ -17,12 +17,14 @@ in the new backend, C5 intended change.
 
 ### feat/sdl3-gl-device
 
-No row. First measurement of the GL device (`build-sdl3`, llvmpipe, 9b1276c1) against the SFML
-baseline 2dc2bad1: 345 of the 346 2D shots byte-identical, no C1/C2 difference. Not entered,
-because they are not accepted differences: the 12 3D shots (520-531: 3D does not draw on this
-context until B2's core-profile 3D lands, then they are measured again) and
-`071_mouse_state` (aborts in `platform::isButtonPressed`, B3's). The `MCRF_GL=es` run is
-byte-identical to the core run on all 357 captured shots (Q13).
+No row: no shot differs. First measurement of the GL device (`build-sdl3`, llvmpipe, 9b1276c1)
+against the SFML baseline 2dc2bad1: all 345 captured 2D shots byte-identical (no C1/C2
+difference); the 12 3D shots did not draw yet (3D waited for B2). After B2 and 3D on the
+device's context (80eea6c3): 357 of 357 captured shots byte-identical to the baseline, the 12
+3D shots included. `071_mouse_state` is not captured on sdl3 yet: it aborts in
+`platform::isButtonPressed`, B3's. The `MCRF_GL=es` run is byte-identical to the core run on
+all 357 (Q13), once the 3D shaders declare `precision highp sampler2D` (80eea6c3: without it
+`528_3d_billboards` differed between ES and core in 112 px, max delta 8).
 
 ## 2. Tests edited
 
@@ -55,7 +57,7 @@ backend name in text.
 | File | What changed | Reason class | Commit |
 |---|---|---|---|
 | `src/testhooks/TestHooks.cpp` (`render_deferred_probe`'s shader) | `gl_FragColor = col` -> `mcrf_out = col`: B1 missed this source, which reaches the device directly (no old-dialect check); Mesa's 3.30 core accepts `gl_FragColor`, GLSL ES 3.00 refuses it, so the probe failed only under `MCRF_GL=es` | dialect port | c3c0241c |
-| `tests/regression/issue_480_stretch_sprites_test.py` | section 3's precondition ("the chunk render target really failed") reads the engine's own `TextureWarning` ("...RenderTexture for chunk..."), recorded with `warnings.catch_warnings`, instead of looking for SFML's "render texture" line on stderr (the test ignores TextureWarning, so only SFML's message reached stderr). Passes on SFML and sdl3 | backend name in text | (this commit) |
+| `tests/regression/issue_480_stretch_sprites_test.py` | section 3's precondition ("the chunk render target really failed") reads the engine's own `TextureWarning` ("...RenderTexture for chunk..."), recorded with `warnings.catch_warnings`, instead of looking for SFML's "render texture" line on stderr (the test ignores TextureWarning, so only SFML's message reached stderr). Passes on SFML and sdl3 | backend name in text | 81257bb0 |
 | `src/backend/sdl3/Sdl3TestHooks.cpp` (`render_context_probe_test`'s reference) | on the sdl3 backend the reference is raw GL (own program, buffer, framebuffer, matrices) instead of SFML; the test file is unchanged and passes on core and ES | SFML-only reference removed (replaced on sdl3; the SFML one stays until B10) | 75f61883 |
 
 ## 3. Tests added
