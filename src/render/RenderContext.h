@@ -2,8 +2,10 @@
 // #755: the engine side of the render interface (plan-755 §2.3). One per window, owned by
 // GameEngine (renderContext()); every UIDrawable::render(offset, RenderContext&) receives it.
 //
-// MODE: IMMEDIATE (S1-S7). Every draw() executes on the device at once. S8 makes it
-// deferred: passes recorded, submitted post-order at frame end.
+// MODE: DEFERRED (S8). Draws are recorded into a render::Frame (vertices copied into its
+// arena, uniforms snapshotted into it, one DrawCmd each) and the device executes the frame at
+// RenderDevice::submit(), when the OUTERMOST pass closes (or earlier, at flush()). See
+// RECORDING below for the order and the hazards; until then a recorded draw has not happened.
 //
 // PASSES (S5). Draws go to the target of the innermost open pass. A pass is a scope:
 //
@@ -24,14 +26,34 @@
 // in LIFO order (one that closes out of order is a logic error: the engine aborts with a
 // message rather than draw into the wrong target), so a render inside a render (a snapshot
 // taken by a callback) just nests. Drawing with no pass open throws: there is no default
-// target to fall back to. S8 records the same scopes as Frame::passes, appended when they
-// close: post-order (dependencies first) by construction.
+// target to fall back to.
+//
+// RECORDING (S8). The scopes become Frame::passes, which never nest: a pass's draws are a run
+// of Frame::cmds, and a scope that has others opened inside it is SPLIT into segments. When a
+// scope opens, the segment of the scope it opens in is closed (appended, if it has draws or
+// a clear still to do); when it closes, its own segment is appended and the outer scope
+// resumes in a new segment (no clear, its own view). So passes are appended in exactly the
+// order immediate mode executed their draws, which makes the frame post-order (a pass comes
+// before every pass that samples its target) and every order-dependent case behave as it did:
+// a target drawn twice in a frame with a sample in between, a view pushed on the same target,
+// a pass that re-enters an outer one's target. What can still go wrong between recording and
+// submitting is a change made outside the stream, and each is handled:
+//   - a texture/shader/target released while a recorded command names it is kept alive until
+//     the submit (render/Texture.h: recorded uses, collectReleased after submit);
+//   - an upload into a texture a recorded command samples is a bug (debug builds abort); the
+//     glyph cache writes a new page texture instead (GlyphCache::texture);
+//   - a readback reads only submitted pixels: read() flushes first (debug builds abort a
+//     device read of a target with a recorded, unsubmitted pass);
+//   - native GL (3D) runs at once, so runNative() flushes first: whatever it samples is drawn,
+//     and its output exists before the draws recorded after it (its composite) execute;
+//   - uniform snapshots are offsets into the frame's arena, resolved by the device at submit,
+//     and the arena is cleared only after the outermost pass has been submitted.
+// Recording happens on the device thread only (debug builds abort otherwise).
 //
 // TRANSIENT TARGETS. transient(size) lends a render target for the rest of the frame (until
-// the outermost pass closes): every use gets its own, so a later use never overwrites one
-// whose composite has been recorded but not yet executed (the deferred-ordering hazard S8
-// would otherwise hit). Released targets are pooled and reused by size; one left unused for
-// a while is destroyed.
+// the outermost pass closes, after its submit): every use gets its own, so a later use never
+// overwrites one whose composite has been recorded but not yet executed. Released targets are
+// pooled and reused by size; one left unused for a while is destroyed (after the submit).
 //
 // THE TRANSFORM STACK (S4). Every draw through the context -- draw(), drawList(),
 // drawSmallStrip() and drawTexture() -- is transformed by transform(). A pass starts its own
@@ -57,7 +79,7 @@ namespace mcrf::render {
 class RenderDevice;
 
 struct Stats {
-    std::uint32_t draws = 0;      // draws that reached the device
+    std::uint32_t draws = 0;      // draw commands recorded (each reaches the device)
     std::uint32_t vertices = 0;
     std::uint32_t passes = 0;     // passes opened (views pushed included)
 };
@@ -71,7 +93,8 @@ public:
 
     // ---- Drawing -------------------------------------------------------------------------
     // A triangle list (strips are converted by geometry helpers), under the current transform
-    // stack. A null texture draws vertex colour only. Immediate: executed before returning.
+    // stack. A null texture draws vertex colour only. Recorded: the vertices are copied, so the
+    // caller's buffer may change at once; the texture and shader must be live handles.
     void draw(const Vertex* vertices, std::size_t count, TextureHandle texture = {},
               Pipeline pipeline = {}, UniformSpan uniforms = {});
     void draw(const std::vector<Vertex>& v, TextureHandle texture = {}, Pipeline pipeline = {},
@@ -153,9 +176,19 @@ public:
     // frame's loan); throws DeviceError when one cannot be made.
     Target& transient(mcrf::Vector2u size);
 
-    // Run raw GL (3D) on the current target's context with the backend's state saved and
-    // restored (#583). Needs caps().native_gl.
+    // Run raw GL (3D) at once, on the current target's context with the backend's state saved
+    // and restored (#583). Submits what has been recorded first (flush()), so the native work
+    // sees every earlier draw done and the draws recorded after it see its output. Needs
+    // caps().native_gl.
     void runNative(const std::function<void()>& gl_work);
+
+    // Submit everything recorded so far now, open passes included (their segments end here and
+    // they resume in new ones). For readback, snapshots and native GL. A no-op with nothing
+    // recorded.
+    void flush();
+    // flush(), then the device's readback of `region` of `target` (a render target or texture;
+    // null: the backbuffer, whole). Throws DeviceError as RenderDevice::read does.
+    Image read(TextureHandle target, mcrf::IntRect region);
 
     RenderDevice& device() { return device_; }
     Stats stats() const { return stats_; }
@@ -169,6 +202,8 @@ private:
         mcrf::Vector2u size;
         View view;
         bool own = true;           // false: a pushView() on the outer pass's target
+        std::optional<mcrf::Color> clear;   // still to do: the first segment carries it
+        std::uint32_t first_cmd = 0;        // where the current segment starts in frame_.cmds
     };
     struct Transient {
         Target target;
@@ -182,14 +217,22 @@ private:
     void drawCmd(const Vertex* vertices, std::size_t count, TextureHandle texture, Pipeline pipeline,
                  UniformSpan uniforms, bool as_list);
     void requireTarget() const;   // throws std::logic_error when no pass is open
-    void endOfFrame();            // the outermost pass closed
+    void endSegment(PassState& p);   // append p's current segment to frame_.passes
+    void submit();                // frame_ to the device; vertices, commands and passes reset
+    void endOfFrame();            // the outermost pass closed (and was submitted)
+    void noteTexture(TextureHandle t);
+    void noteShader(ShaderHandle s);
 
     RenderDevice& device_;
     std::vector<PassState> passes_;
     std::vector<std::size_t> pass_base_;              // transforms_.size() as each pass opened
     std::vector<Affine2D> transforms_{Affine2D{}};   // [0] is identity, never popped; each
                                                       // pass pushes its own identity
-    std::vector<Uniform> uniforms_;                   // cleared when the outermost pass closes
+    Frame frame_;                                     // what has been recorded and not submitted;
+                                                      // frame_.uniforms is the snapshot arena,
+                                                      // cleared when the outermost pass closes
+    TextureHandle noted_texture_;                     // the last noted (noteRecordedUse) since
+    ShaderHandle noted_shader_;                       // the last submit, to note each run once
     std::vector<Vertex> quad_;                        // drawTexture's / drawSmallStrip's scratch
     std::vector<std::unique_ptr<Transient>> pool_;    // stable addresses: transient() lends references
     Stats stats_;

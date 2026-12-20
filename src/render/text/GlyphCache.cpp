@@ -121,7 +121,13 @@ TextureHandle GlyphCache::texture(unsigned size)
 {
     Page& p = page(size);
     const mcrf::Vector2u size_px = p.pixels.size();
-    if (!p.texture || p.texture_size != size_px) {
+    // #755 S8: a draw recorded earlier in this frame may sample the page texture. Changing it
+    // under that draw (an upload of new glyphs, or growth) would change what the draw sees, so
+    // the page gets a new texture holding all its pixels; the old one stays alive until the
+    // frame is submitted (its release is queued: render/Texture.h, recorded uses), with the
+    // size the recorded draw's texel coordinates were made for.
+    const bool recorded = p.texture && recordedUse(p.texture.handle());
+    if (!p.texture || p.texture_size != size_px || (p.dirty && recorded)) {
         TextureDesc desc;
         desc.size = size_px;
         desc.filter = Filter::Linear;   // sf::Font pages are smooth

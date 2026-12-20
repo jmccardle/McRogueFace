@@ -29,6 +29,8 @@
 #include "devtools/EditorPanel.h"
 #include "devtools/ExplorerPanel.h"
 #include "render/Texture.h"   // #755
+#include "render/text/Font.h"
+#include "render/text/TextLayout.h"
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -969,6 +971,230 @@ PyObject* renderShadersProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// render_deferred_probe -> dict (#755 S8): the deferred frame. Each entry is True when a frame
+// recorded and submitted later drew what immediate execution drew:
+//   write_after_sample: a target drawn, sampled, drawn again and sampled again in one frame:
+//     each sample sees the contents it was recorded after (the outer pass is split);
+//   view_order: draws before, inside and after a pushed view on one target land in order;
+//   transients: two transients lent in one frame keep their own contents until the submit;
+//   uniforms_growth: a uniform span recorded before the arena grew still names its values;
+//   release_texture / release_shader: released (device thread) after a draw names them, they
+//     are drawn, and destroyed after the submit;
+//   glyph_growth / glyph_dirty: a text drawn before a later text in the same frame grows its
+//     glyph page, or adds glyphs to it, draws as it does alone (the page gets a new texture;
+//     the old one lives until the submit);
+//   read_in_pass: a readback inside an open pass reads the submitted target, and the open
+//     pass resumes as if nothing happened;
+//   native_flushed: runNative's work runs with nothing recorded left unsubmitted.
+PyObject* renderDeferredProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.render_deferred_probe: no engine");
+        return nullptr;
+    }
+    namespace R = mcrf::render;
+    R::RenderContext& ctx = McRFPy_API::game->renderContext();
+    R::RenderDevice& dev = ctx.device();
+    const unsigned W = 64, H = 32;
+    const mcrf::Vector2u WH(W, H);
+    const mcrf::IntRect whole(0, 0, int(W), int(H));
+    const mcrf::Color red(255, 0, 0, 255), green(0, 255, 0, 255), blue(0, 0, 255, 255);
+    const mcrf::Color bg(40, 90, 160, 255);
+    auto rect = [](float x0, float y0, float x1, float y1, mcrf::Color c) {
+        return std::vector<R::Vertex>{{{x0, y0}, c, {x0, y0}}, {{x1, y0}, c, {x1, y0}}, {{x0, y1}, c, {x0, y1}},
+                                      {{x0, y1}, c, {x0, y1}}, {{x1, y0}, c, {x1, y0}}, {{x1, y1}, c, {x1, y1}}};
+    };
+    auto sampled = [&](float x0, float x1) {   // the whole of a WH target, onto [x0, x1) x [0, H)
+        auto v = rect(x0, 0.f, x1, float(H), mcrf::Color::White);
+        for (auto& q : v) q.uv = {q.pos.x == x0 ? 0.f : float(W), q.pos.y};
+        return v;
+    };
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    try {
+        {
+            R::Target a = R::Target::create(WH), x = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                { auto p = ctx.beginPass(x, red, R::View::pixels(WH)); }
+                ctx.draw(sampled(0.f, 32.f), x.handle());
+                { auto p = ctx.beginPass(x, blue, R::View::pixels(WH)); }
+                ctx.draw(sampled(32.f, 64.f), x.handle());
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "write_after_sample",
+                             PyBool_FromLong(img.getPixel(8, 8) == red && img.getPixel(40, 8) == blue));
+        }
+        {
+            R::Target a = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                ctx.draw(rect(0.f, 0.f, 48.f, 32.f, red));
+                {
+                    // the right half of the target, in a view of half the width
+                    auto v = ctx.pushView({mcrf::FloatRect(0.f, 0.f, 32.f, 32.f), mcrf::IntRect(32, 0, 32, 32)});
+                    ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
+                }
+                ctx.draw(rect(40.f, 0.f, 56.f, 16.f, blue));
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "view_order",
+                             PyBool_FromLong(img.getPixel(8, 8) == red && img.getPixel(36, 24) == green &&
+                                             img.getPixel(44, 8) == blue && img.getPixel(60, 24) == green));
+        }
+        {
+            R::Target a = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                R::Target& t1 = ctx.transient(WH);
+                { auto p = ctx.beginPass(t1, red, R::View::pixels(WH)); }
+                R::Target& t2 = ctx.transient(WH);
+                { auto p = ctx.beginPass(t2, green, R::View::pixels(WH)); }
+                ctx.draw(sampled(0.f, 32.f), t1.handle());
+                ctx.draw(sampled(32.f, 64.f), t2.handle());
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "transients",
+                             PyBool_FromLong(img.getPixel(8, 8) == red && img.getPixel(40, 8) == green));
+        }
+        if (!dev.caps().shaders) throw std::runtime_error("the device has no shaders");
+        const std::uint32_t col = R::internUniform("col");
+        auto value = [col](float r, float g, float b) {
+            R::Uniform u; u.name = col; u.count = 4; u.v[0] = r; u.v[1] = g; u.v[2] = b; u.v[3] = 1.f; return u;
+        };
+        const char* src = "uniform vec4 col;\nvoid main() { gl_FragColor = col; }\n";
+        {
+            R::Shader sh = R::Shader::create(src);
+            R::Pipeline p;
+            p.shader = sh.handle();
+            R::Target a = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                const R::UniformSpan first = ctx.uniforms({value(1.f, 0.f, 0.f)});
+                std::vector<R::Uniform> filler(20000, value(0.f, 1.f, 0.f));
+                (void)ctx.uniforms(filler);   // the arena reallocates
+                ctx.draw(rect(0.f, 0.f, 32.f, 32.f, mcrf::Color::White), {}, p, first);
+                ctx.draw(rect(32.f, 0.f, 64.f, 32.f, mcrf::Color::White), {}, p, ctx.uniforms({value(0.f, 0.f, 1.f)}));
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "uniforms_growth",
+                             PyBool_FromLong(img.getPixel(8, 8) == red && img.getPixel(40, 8) == blue));
+        }
+        {
+            // A 2x1 texture: red, green. Drawn, then released, in the same pass.
+            R::TextureDesc d;
+            d.size = mcrf::Vector2u(2, 1);
+            R::Texture tex = R::Texture::create(d);
+            const std::uint8_t px[8] = {255, 0, 0, 255, 0, 255, 0, 255};
+            dev.upload(tex.handle(), mcrf::IntRect(0, 0, 2, 1), px, 8);
+            const R::TextureHandle h = tex.handle();
+            R::Target a = R::Target::create(WH);
+            bool alive_in_pass = false;
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                auto v = rect(0.f, 0.f, 64.f, 32.f, mcrf::Color::White);
+                for (auto& q : v) q.uv = {q.pos.x == 0.f ? 0.f : 2.f, q.pos.y == 0.f ? 0.f : 1.f};
+                ctx.draw(v, h);
+                tex.reset();   // on the device thread, while the draw is recorded
+                (void)dev.textureSize(h);   // throws DeviceError if it was destroyed
+                alive_in_pass = true;
+            }
+            bool destroyed = false;
+            try { (void)dev.textureSize(h); } catch (const R::DeviceError&) { destroyed = true; }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "release_texture",
+                             PyBool_FromLong(alive_in_pass && destroyed && img.getPixel(8, 8) == red &&
+                                             img.getPixel(56, 8) == green));
+        }
+        {
+            R::Shader sh = R::Shader::create(src);
+            const R::ShaderHandle h = sh.handle();
+            R::Target a = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                R::Pipeline p;
+                p.shader = h;
+                ctx.draw(rect(0.f, 0.f, 64.f, 32.f, mcrf::Color::White), {}, p, ctx.uniforms({value(0.f, 1.f, 0.f)}));
+                sh.reset();   // a `.shader = None` from a binding, mid-render
+            }
+            bool destroyed = false;
+            try { dev.destroyShader(h); } catch (const R::DeviceError&) { destroyed = true; }
+            mcrf::dict_steal(out.get(), "release_shader",
+                             PyBool_FromLong(destroyed && dev.read(a.handle(), whole).getPixel(8, 8) == green));
+        }
+        {
+            // Text A, then (same size, same frame) text B: B's new glyphs grow A's page (or are
+            // added to it), A must draw as it draws alone afterwards (same page texels).
+            auto font = std::make_shared<R::text::Font>(McRFPy_API::engineFontPath().string());
+            auto glyphCase = [&](unsigned size, const char* more, bool expect_growth) {
+                const mcrf::Vector2u TS(160, 64);
+                const mcrf::IntRect left(0, 0, 80, 64);
+                R::text::TextLayout a, b;
+                a.setFont(font); a.setCharacterSize(size); a.setString("Ag");
+                b.setFont(font); b.setCharacterSize(size); b.setString(more);
+                R::Target t = R::Target::create(TS), ref = R::Target::create(TS);
+                (void)a.localBounds();   // A's glyphs first
+                R::TextureHandle page_before;
+                mcrf::Vector2u size_before = font->cache().page(size).pixels.size();
+                {
+                    auto pass = ctx.beginPass(t, mcrf::Color::Black, R::View::pixels(TS));
+                    a.draw(ctx, R::Affine2D::translate({2.f, 2.f}));
+                    page_before = font->pageTexture(size);
+                    b.draw(ctx, R::Affine2D::translate({90.f, 2.f}));
+                }
+                const bool grew = font->cache().page(size).pixels.size() != size_before;
+                const bool new_texture = font->pageTexture(size) != page_before;
+                {
+                    auto pass = ctx.beginPass(ref, mcrf::Color::Black, R::View::pixels(TS));
+                    a.draw(ctx, R::Affine2D::translate({2.f, 2.f}));
+                }
+                const mcrf::Image ia = dev.read(t.handle(), left), ib = dev.read(ref.handle(), left);
+                bool inked = false;
+                for (unsigned y = 0; y < 64 && !inked; ++y)
+                    for (unsigned x = 0; x < 80 && !inked; ++x) inked = ia.getPixel(x, y) != mcrf::Color::Black;
+                return grew == expect_growth && new_texture && inked && ia == ib;
+            };
+            mcrf::dict_steal(out.get(), "glyph_growth",
+                             PyBool_FromLong(glyphCase(41, "BCDEFHIJKLMNOPQRSTUVWXYZbcdefhijklmnopqrstuvwxyz0123456789", true)));
+            mcrf::dict_steal(out.get(), "glyph_dirty", PyBool_FromLong(glyphCase(43, "Bc", false)));
+        }
+        {
+            R::Target a = R::Target::create(WH), x = R::Target::create(WH);
+            bool read_ok = false;
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
+                { auto p = ctx.beginPass(x, red, R::View::pixels(WH)); }
+                read_ok = ctx.read(x.handle(), whole).getPixel(4, 4) == red;
+                ctx.draw(sampled(32.f, 64.f), x.handle());
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "read_in_pass",
+                             PyBool_FromLong(read_ok && img.getPixel(8, 8) == green && img.getPixel(40, 8) == red));
+        }
+        if (dev.caps().native_gl) {
+            R::Target a = R::Target::create(WH);
+            bool flushed = false;
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
+                ctx.runNative([&] { flushed = !R::recordedWrite(a.handle()); });
+                ctx.draw(rect(32.f, 0.f, 64.f, 32.f, blue));
+            }
+            const mcrf::Image img = dev.read(a.handle(), whole);
+            mcrf::dict_steal(out.get(), "native_flushed",
+                             PyBool_FromLong(flushed && img.getPixel(8, 8) == green && img.getPixel(40, 8) == blue));
+        } else {
+            throw std::runtime_error("the device has no native GL");
+        }
+        mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.render_deferred_probe: %s", e.what());
+        return nullptr;
+    }
+    return out.release();
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -1012,6 +1238,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
     {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
+    {"render_deferred_probe", renderDeferredProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, render_deferred_probe, MCRF_SIG("()", "dict"), MCRF_DESC("The deferred frame on the engine's RenderContext (#755 S8): each entry True when a frame recorded and submitted later drew what immediate execution drew."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,

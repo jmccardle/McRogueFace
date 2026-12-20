@@ -148,6 +148,7 @@ mcrf::Vector2u SfmlDevice::textureSize(TextureHandle h) const {
 void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_t* rgba,
                         std::size_t row_bytes) {
     assertDeviceThread("upload");
+    assertNotRecorded(h, "SfmlDevice::upload");   // #755 S8
     TextureSlot& s = slot(h, "upload");
     if (s.target) throw DeviceError("SfmlDevice::upload: a render target is drawn into, not uploaded to");
     if (s.origin != Origin::TopLeft)
@@ -172,6 +173,7 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
 
 Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
     assertDeviceThread("read");
+    assertNoRecordedWrite(h, "SfmlDevice::read");   // #755 S8
     const TextureSlot& s = slot(h, "read");
     const sf::Image img = s.sampled().copyToImage();
     if (s.origin == Origin::TopLeft) return toImage(img, region);
@@ -198,6 +200,7 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
 
 Image SfmlDevice::readBackbuffer() {
     assertDeviceThread("readBackbuffer");
+    assertNoRecordedWrite(TextureHandle{}, "SfmlDevice::readBackbuffer");   // #755 S8
     sf::RenderTarget& bb = backbuffer();
     if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
         rt->display();   // what has been drawn so far
@@ -338,53 +341,25 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     target.draw(v, cmd.vertex_count, sf::Triangles, states);
 }
 
-// ---- Immediate mode -----------------------------------------------------------------------
-
-void SfmlDevice::beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
-                                    const View& view) {
-    assertDeviceThread("beginPassImmediate");
-    sf::RenderTarget& t = targetOf(target, "beginPassImmediate");
-    // Clear first, then the view: on the web shim clear() is what binds a render texture's
-    // framebuffer and resets its view; a pass that keeps the contents binds without clearing.
-    if (clear) {
-        t.clear(*clear);
-    }
-#if defined(MCRF_SDL2)
-    else if (auto* rt = dynamic_cast<sf::RenderTexture*>(&t)) {
-        rt->bindForDrawing();
-    }
-#endif
-    t.setView(toSfView(view, t.getSize()));
-}
-
-void SfmlDevice::setViewImmediate(TextureHandle target, const View& view) {
-    assertDeviceThread("setViewImmediate");
-    sf::RenderTarget& t = targetOf(target, "setViewImmediate");
-    t.setView(toSfView(view, t.getSize()));
-}
-
-void SfmlDevice::endPassImmediate(TextureHandle target) {
-    assertDeviceThread("endPassImmediate");
-    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&targetOf(target, "endPassImmediate")))
-        rt->display();
-}
-
-void SfmlDevice::drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
-                               const Uniform* uniforms) {
-    assertDeviceThread("drawImmediate");
-    drawOn(targetOf(target, "drawImmediate"), cmd, vertices, uniforms);
-}
+// ---- Frames ------------------------------------------------------------------------------
 
 void SfmlDevice::submit(const Frame& frame) {
     assertDeviceThread("submit");
     for (const Pass& pass : frame.passes) {
-        sf::RenderTarget& t = targetOf(pass.target, "submit");
-        auto* rt = pass.target ? dynamic_cast<sf::RenderTexture*>(&t) : nullptr;
         if (std::size_t(pass.first_cmd) + pass.cmd_count > frame.cmds.size())
             throw DeviceError("SfmlDevice::submit: a pass names commands outside the frame");
-
-        const sf::View saved = t.getView();
-        if (pass.clear) t.clear(*pass.clear);
+        sf::RenderTarget& t = targetOf(pass.target, "submit");
+        auto* rt = pass.target ? dynamic_cast<sf::RenderTexture*>(&t) : nullptr;
+        // Clear first, then the view: on the web shim clear() is what binds a render texture's
+        // framebuffer and resets its view; a pass that keeps the contents binds without clearing.
+        if (pass.clear) {
+            t.clear(*pass.clear);
+        }
+#if defined(MCRF_SDL2)
+        else if (rt) {
+            rt->bindForDrawing();
+        }
+#endif
         t.setView(toSfView(pass.view, t.getSize()));
         for (std::uint32_t i = 0; i < pass.cmd_count; ++i) {
             const DrawCmd& cmd = frame.cmds[pass.first_cmd + i];
@@ -394,7 +369,8 @@ void SfmlDevice::submit(const Frame& frame) {
             drawOn(t, cmd, frame.vertices.data() + cmd.first_vertex,
                    frame.uniforms.data() + cmd.uniforms.first);
         }
-        t.setView(saved);
+        // What was drawn becomes what sampling the target reads (the web shim also unbinds
+        // its framebuffer here, balancing the bind above).
         if (rt) rt->display();
     }
 }
@@ -402,6 +378,11 @@ void SfmlDevice::submit(const Frame& frame) {
 // Never creates the headless backbuffer: a size query needs no display (#451).
 mcrf::Vector2u SfmlDevice::backbufferSize() const {
     return window_ ? window_->getSize() : headless_size_;
+}
+
+void SfmlDevice::acquireBackbuffer() {
+    assertDeviceThread("acquireBackbuffer");
+    (void)backbuffer();   // throws DeviceError when the headless one cannot be made
 }
 
 void SfmlDevice::present() {
@@ -417,14 +398,9 @@ unsigned SfmlDevice::nativeTexture(TextureHandle h) {
     return slot(h, "nativeTexture").sampled().getNativeHandle();
 }
 
-void SfmlDevice::runNative(const std::function<void()>& gl_work) {
+void SfmlDevice::runNative(TextureHandle h, const std::function<void()>& gl_work) {
     assertDeviceThread("runNative");
-    runNativeImmediate(TextureHandle{}, gl_work);
-}
-
-void SfmlDevice::runNativeImmediate(TextureHandle h, const std::function<void()>& gl_work) {
-    assertDeviceThread("runNativeImmediate");
-    sf::RenderTarget& target = targetOf(h, "runNativeImmediate");
+    sf::RenderTarget& target = targetOf(h, "runNative");
 #if defined(MCRF_SDL2)
     // The shim keeps no GL state cache of its own: there is nothing to save or reset.
     (void)target;

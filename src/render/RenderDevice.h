@@ -40,36 +40,26 @@ public:
     virtual ShaderHandle createShader(std::string_view fragment_source) = 0;
     virtual void destroyShader(ShaderHandle) = 0;
 
-    // Frames: runs the passes in order (post-order, see Frame). Never nested.
+    // Frames: runs the passes in order (post-order, see Frame), each from its start: clear the
+    // whole target if the pass says so (else keep its contents), set its view, then its draws
+    // in order. Never nested. A texture, shader or target a command names stays alive until
+    // submit returns (render/Texture.h: recorded uses). Errors here are internal ones: the
+    // context validates what a caller can get wrong when it records.
     virtual void submit(const Frame&) = 0;
     virtual mcrf::Vector2u backbufferSize() const = 0;
+    // Make the backbuffer ready to be drawn into (the headless one is created here, #451).
+    // Throws DeviceError when it cannot be. The context calls it when a backbuffer pass opens,
+    // so the failure is reported where the pass is asked for, not at submit.
+    virtual void acquireBackbuffer() = 0;
     virtual void present() = 0;
 
     // The composite slot (3D, §2.6). Only when caps().native_gl.
     virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
-    virtual void runNative(const std::function<void()>& gl_work) = 0;   // backend state saved/restored
-
-    // ---- Immediate mode (S1-S7; S8 makes RenderContext deferred and these go) -----------
-    // RenderContext is the only caller, on the device thread. A target is a render-target
-    // handle, or null for the backbuffer. Passes nest (a cache drawn while its parent's pass
-    // is open); the context brackets each with begin/end and restores the outer one's view.
-    //
-    // Start drawing into `target`: clear the whole of it first if `clear` is given (else keep
-    // its contents), then draw in `view`.
-    virtual void beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
-                                    const View& view) = 0;
-    // Later draws into `target` (whose pass is open) use `view`.
-    virtual void setViewImmediate(TextureHandle target, const View& view) = 0;
-    // The pass on `target` is complete: what was drawn becomes what sampling it reads.
-    virtual void endPassImmediate(TextureHandle target) = 0;
-    // One draw into `target`, executed at once in its pass's view: `vertices` is a triangle
-    // list of cmd.vertex_count vertices (cmd.first_vertex is ignored), `uniforms` holds
-    // cmd.uniforms.count values (cmd.uniforms.first is ignored).
-    virtual void drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
-                               const Uniform* uniforms) = 0;
-    // runNative() inside the pass on `target`, with the backend's state saved, restored and
-    // its cache reset afterwards (#583).
-    virtual void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) = 0;
+    // Run raw GL at once, between submissions (RenderContext::runNative submits what it has
+    // recorded first), on the GL context of `target` (a render target, or null for the
+    // backbuffer), with the backend's state saved, restored and its cache reset afterwards
+    // (#583).
+    virtual void runNative(TextureHandle target, const std::function<void()>& gl_work) = 0;
 };
 
 } // namespace mcrf::render

@@ -40,18 +40,11 @@ public:
 
     void submit(const Frame&) override;
     mcrf::Vector2u backbufferSize() const override;
+    void acquireBackbuffer() override;
     void present() override;
 
     unsigned nativeTexture(TextureHandle) override;
-    void runNative(const std::function<void()>& gl_work) override;
-
-    void beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
-                            const View& view) override;
-    void setViewImmediate(TextureHandle target, const View& view) override;
-    void endPassImmediate(TextureHandle target) override;
-    void drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
-                       const Uniform* uniforms) override;
-    void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) override;
+    void runNative(TextureHandle target, const std::function<void()>& gl_work) override;
 
 private:
     struct TextureSlot {
