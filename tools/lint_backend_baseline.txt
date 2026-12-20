@@ -152,12 +152,19 @@
 1 backend-leak|src/devtools/ConsolePanel.h|<file-scope>|sf::Text
 1 backend-leak|src/render/DeviceFactory.cpp|createDevice|sf::RenderTarget
 1 backend-leak|src/render/DeviceFactory.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderContext.cpp|RenderContext::drawLegacy|sf::Drawable
+1 backend-leak|src/render/RenderContext.cpp|RenderContext::drawLegacy|sf::Shader
 1 backend-leak|src/render/RenderContext.cpp|RenderContext::legacyPass|sf::RenderTarget
 1 backend-leak|src/render/RenderContext.cpp|RenderContext::legacyTarget|sf::RenderTarget
 1 backend-leak|src/render/RenderContext.h|<file-scope>|namespace sf
+1 backend-leak|src/render/RenderContext.h|<file-scope>|sf::Drawable
 3 backend-leak|src/render/RenderContext.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderContext.h|<file-scope>|sf::Shader
 1 backend-leak|src/render/RenderDevice.h|<file-scope>|namespace sf
-3 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Drawable
+4 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTexture
+1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Shader
 1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Texture
 1 backend-leak|src/testhooks/TestHooks.cpp|consoleState|sf::RenderTexture
 4 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::RenderTexture

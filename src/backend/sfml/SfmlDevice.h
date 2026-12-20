@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace mcrf::render {
 
@@ -42,7 +43,10 @@ public:
 
     void drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                     const Uniform* uniforms) override;
+    void drawLegacyDrawable(sf::RenderTarget& target, const sf::Drawable& drawable,
+                            const Affine2D& transform, Blend blend, const sf::Shader* shader) override;
     void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) override;
+    sf::RenderTexture& legacyRenderTexture(TextureHandle) override;
     const sf::Texture& legacyTexture(TextureHandle) override;
     Image readLegacy(sf::RenderTarget& target) override;
 
@@ -50,6 +54,7 @@ private:
     struct TextureSlot {
         std::unique_ptr<sf::Texture> texture;      // a plain texture, or
         std::unique_ptr<sf::RenderTexture> target; // a render target (its texture is target->getTexture())
+        Origin origin = Origin::TopLeft;           // BottomLeft: drawOn turns texture coordinates
         const sf::Texture& sampled() const { return target ? target->getTexture() : *texture; }
     };
     const TextureSlot& slot(TextureHandle, const char* what) const;
@@ -65,6 +70,7 @@ private:
     mutable std::unique_ptr<Caps> caps_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;
     std::unordered_map<std::uint32_t, std::unique_ptr<sf::Shader>> shaders_;
+    std::vector<Vertex> turned_;   // drawOn's scratch: vertices of a BottomLeft texture's draw
     std::uint32_t next_texture_ = 1, next_shader_ = 1;
 };
 

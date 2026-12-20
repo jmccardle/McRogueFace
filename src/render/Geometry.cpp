@@ -219,4 +219,41 @@ void Shape::draw(RenderContext& ctx, const Affine2D& states) const {
     draw(ctx);
 }
 
+// Sprite.cpp
+void Sprite::setRotation(float degrees) {
+    rotation_ = std::fmod(degrees, 360.f);
+    if (rotation_ < 0) rotation_ += 360.f;
+}
+
+mcrf::FloatRect Sprite::getLocalBounds() const {
+    const float width = static_cast<float>(std::abs(rect_.width));
+    const float height = static_cast<float>(std::abs(rect_.height));
+    return mcrf::FloatRect(0.f, 0.f, width, height);
+}
+
+mcrf::FloatRect Sprite::getGlobalBounds() const {
+    return geom::transformRect(getTransform(), getLocalBounds());
+}
+
+void Sprite::draw(RenderContext& ctx, TextureHandle texture, Pipeline pipeline) const {
+    draw(ctx, texture, Affine2D{}, pipeline);
+}
+
+void Sprite::draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline) const {
+    if (rect_.width == 0 || rect_.height == 0) return;   // nothing to draw (no area)
+    const mcrf::FloatRect b = getLocalBounds();
+    const float left = static_cast<float>(rect_.left);
+    const float right = left + rect_.width;
+    const float top = static_cast<float>(rect_.top);
+    const float bottom = top + rect_.height;
+    const Vertex strip[4] = {
+        {{0.f, 0.f}, color_, {left, top}},
+        {{0.f, b.height}, color_, {left, bottom}},
+        {{b.width, 0.f}, color_, {right, top}},
+        {{b.width, b.height}, color_, {right, bottom}},
+    };
+    // states.transform *= getTransform(), then the vertex cache (RenderContext::drawSmallStrip).
+    ctx.drawSmallStrip(strip, 4, states * getTransform(), texture, pipeline);
+}
+
 } // namespace mcrf::render

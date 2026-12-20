@@ -84,6 +84,9 @@ TextureHandle SfmlDevice::createTexture(const TextureDesc& desc) {
     if (desc.size.x == 0 || desc.size.y == 0)
         throw DeviceError("SfmlDevice: a texture needs a non-zero size");
     TextureSlot s;
+    s.origin = desc.origin;
+    if (desc.render_target && desc.origin != Origin::TopLeft)
+        throw DeviceError("SfmlDevice: a render target is drawn by the device, with a top-left origin");
     if (desc.render_target) {
         s.target = std::make_unique<sf::RenderTexture>();
         if (!s.target->create(desc.size.x, desc.size.y))
@@ -125,6 +128,8 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
     assertDeviceThread("upload");
     TextureSlot& s = slot(h, "upload");
     if (s.target) throw DeviceError("SfmlDevice::upload: a render target is drawn into, not uploaded to");
+    if (s.origin != Origin::TopLeft)
+        throw DeviceError("SfmlDevice::upload: a BottomLeft texture is written by native rendering only");
     const mcrf::Vector2u size = s.texture->getSize();
     if (region.left < 0 || region.top < 0 || region.width <= 0 || region.height <= 0 ||
         unsigned(region.left + region.width) > size.x || unsigned(region.top + region.height) > size.y)
@@ -145,7 +150,28 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
 
 Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
     assertDeviceThread("read");
-    return toImage(slot(h, "read").sampled().copyToImage(), region);
+    const TextureSlot& s = slot(h, "read");
+    const sf::Image img = s.sampled().copyToImage();
+    if (s.origin == Origin::TopLeft) return toImage(img, region);
+    // BottomLeft: the rows come back top to bottom, as read() promises.
+    Image all = toImage(img, whole(img.getSize()));
+    const mcrf::Vector2u size = all.size();
+    const std::size_t row = std::size_t(size.x) * 4;
+    std::vector<std::uint8_t> tmp(row);
+    for (unsigned y = 0; y < size.y / 2; ++y) {
+        std::uint8_t* a = all.pixels() + row * y;
+        std::uint8_t* b = all.pixels() + row * (size.y - 1 - y);
+        std::memcpy(tmp.data(), a, row); std::memcpy(a, b, row); std::memcpy(b, tmp.data(), row);
+    }
+    if (region.left < 0 || region.top < 0 || region.width < 0 || region.height < 0 ||
+        unsigned(region.left + region.width) > size.x || unsigned(region.top + region.height) > size.y)
+        throw DeviceError("SfmlDevice: read region outside the texture");
+    Image out(mcrf::Vector2u(unsigned(region.width), unsigned(region.height)), mcrf::Color::Transparent);
+    for (int y = 0; y < region.height; ++y)
+        std::memcpy(out.pixels() + std::size_t(y) * region.width * 4,
+                    all.pixels() + (std::size_t(region.top + y) * size.x + region.left) * 4,
+                    std::size_t(region.width) * 4);
+    return out;
 }
 
 Image SfmlDevice::readBackbuffer() {
@@ -172,6 +198,12 @@ Image SfmlDevice::readLegacy(sf::RenderTarget& target) {
 
 const sf::Texture& SfmlDevice::legacyTexture(TextureHandle h) {
     return slot(h, "legacyTexture").sampled();
+}
+
+sf::RenderTexture& SfmlDevice::legacyRenderTexture(TextureHandle h) {
+    TextureSlot& s = slot(h, "legacyRenderTexture");
+    if (!s.target) throw DeviceError("SfmlDevice::legacyRenderTexture: the texture is not a render target");
+    return *s.target;
 }
 
 // ---- Shaders ------------------------------------------------------------------------------
@@ -215,7 +247,19 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     sf::RenderStates states;
     states.transform = toSf(cmd.transform);
     states.blendMode = blendMode(cmd.pipeline.blend);
-    states.texture = cmd.texture ? &slot(cmd.texture, "draw").sampled() : nullptr;
+    states.texture = nullptr;
+    if (cmd.texture) {
+        const TextureSlot& tex = slot(cmd.texture, "draw");
+        states.texture = &tex.sampled();
+        if (tex.origin == Origin::BottomLeft) {
+            // The texture-origin rule: engine coordinates are top-left, the rows bottom-up, so
+            // v turns about the texture's height (as a negative-height sprite rect did, #612).
+            const float h = static_cast<float>(tex.sampled().getSize().y);
+            turned_.assign(vertices, vertices + cmd.vertex_count);
+            for (Vertex& v : turned_) v.uv.y = h - v.uv.y;
+            vertices = turned_.data();
+        }
+    }
     if (cmd.pipeline.shader) {
         sf::Shader& sh = shader(cmd.pipeline.shader, "draw");
         // The SFML dialect samples the draw's texture through `uniform sampler2D texture`.
@@ -236,12 +280,33 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     } else if (cmd.uniforms.count) {
         throw DeviceError("SfmlDevice: uniforms given to a draw without a shader");
     }
-    target.draw(reinterpret_cast<const sf::Vertex*>(vertices), cmd.vertex_count, sf::Triangles, states);
+    const sf::Vertex* v = reinterpret_cast<const sf::Vertex*>(vertices);
+    // One quad given as the two triangles of a 4-vertex strip (s0 s1 s2, s2 s1 s3: what
+    // geom::stripToList makes of a sprite's strip, RenderContext::drawSmallStrip) goes back to
+    // SFML as that strip. SFML draws 4 vertices or fewer through its vertex cache (transformed
+    // on the CPU, no client-array setup), which is how sf::Sprite drew and much cheaper per
+    // draw than 6 vertices; the triangles, and so the pixels, are the same.
+    if (cmd.vertex_count == 6 && std::memcmp(&v[3], &v[2], sizeof(sf::Vertex)) == 0 &&
+        std::memcmp(&v[4], &v[1], sizeof(sf::Vertex)) == 0) {
+        const sf::Vertex strip[4] = {v[0], v[1], v[2], v[5]};
+        target.draw(strip, 4, sf::TriangleStrip, states);
+        return;
+    }
+    target.draw(v, cmd.vertex_count, sf::Triangles, states);
 }
 
 void SfmlDevice::drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                             const Uniform* uniforms) {
     drawOn(target, cmd, vertices, uniforms);
+}
+
+void SfmlDevice::drawLegacyDrawable(sf::RenderTarget& target, const sf::Drawable& drawable,
+                                    const Affine2D& transform, Blend blend, const sf::Shader* shader) {
+    sf::RenderStates states;
+    states.transform = toSf(transform);
+    states.blendMode = blendMode(blend);
+    states.shader = shader;
+    target.draw(drawable, states);
 }
 
 void SfmlDevice::submit(const Frame& frame) {

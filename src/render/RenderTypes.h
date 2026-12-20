@@ -20,10 +20,14 @@ namespace mcrf::render {
 // Layout-identical to sf::Vertex (position 2f, colour 4ub, texture coordinates 2f: 20 bytes),
 // so the SFML backend hands vertex pointers straight to SFML (static_assert in the backend).
 // uv is in texels, origin at the top-left of the texture.
+// A default vertex is SFML's: at (0, 0), white, texture coordinates (0, 0).
 struct Vertex {
     mcrf::Vector2f pos;
-    mcrf::Color color;
+    mcrf::Color color = mcrf::Color::White;
     mcrf::Vector2f uv;
+
+    Vertex() = default;
+    Vertex(mcrf::Vector2f p, mcrf::Color c, mcrf::Vector2f t = {0.f, 0.f}) : pos(p), color(c), uv(t) {}
 };
 
 // A 2D affine transform, row-major 2x3:  x' = a*x + b*y + tx,  y' = c*x + d*y + ty.
@@ -59,9 +63,10 @@ struct Affine2D {
     bool isIdentity() const { return a == 1.f && b == 0.f && tx == 0.f && c == 0.f && d == 1.f && ty == 0.f; }
 };
 
-// The four blend states the engine uses (#562/#563, Common.h): sf::BlendAlpha, sf::BlendAdd,
-// kCachePaintBlend (paint into a cache texture: stores premultiplied colour) and
-// kPremultipliedBlend (composite a premultiplied texture).
+// The four blend states the engine uses (#562/#563): alpha blending, additive, CachePaint
+// (paint into a cache texture: stores premultiplied colour; stored alpha accumulates as
+// a + (1-a)*dst_a) and Premultiplied (composite a premultiplied texture: ONE,
+// ONE_MINUS_SRC_ALPHA). The backend defines their factors (SfmlDevice.cpp).
 enum class Blend : std::uint8_t { Alpha, Add, CachePaint, Premultiplied };
 enum class Filter : std::uint8_t { Nearest, Linear };
 
@@ -78,12 +83,22 @@ struct ShaderHandle {
     bool operator!=(ShaderHandle o) const { return id != o.id; }
 };
 
+// Where a texture's first stored row is. Engine texture coordinates (Vertex::uv, read(),
+// upload()) always have a top-left origin; the device turns them for a BottomLeft texture.
+//   TopLeft:    uploaded images, and render targets the device draws into.
+//   BottomLeft: rows written bottom-up by native GL rendering into a framebuffer that has
+//               the texture as its colour attachment (the 3D composite slot, §2.6: GL rows
+//               run bottom-up). Such a texture is drawn into by native code only, never
+//               uploaded to.
+enum class Origin : std::uint8_t { TopLeft, BottomLeft };
+
 // A render target is a texture created with render_target = true; the backbuffer is the
 // device's own (a null TextureHandle where a target is expected).
 struct TextureDesc {
     mcrf::Vector2u size;
     Filter filter = Filter::Nearest;
     bool render_target = false;
+    Origin origin = Origin::TopLeft;   // BottomLeft only for a plain texture (not render_target)
 };
 
 // Uniform names are interned once (internUniform) and carried as ids.

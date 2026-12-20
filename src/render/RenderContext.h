@@ -27,6 +27,15 @@
 // legacyTarget() with no scope open throws: there is no default target to fall back to.
 // S5 replaces legacyPass(sf::RenderTarget&) with beginPass(Target, clear, View) of the same
 // shape, so call sites only change their argument.
+//
+// THE TRANSFORM STACK (S4). Every draw through the context -- draw(), drawSprite(),
+// drawTexture() and the hatch drawLegacy() -- is transformed by transform(). A target scope
+// starts its own stack at identity (a transform never crosses into another target) and must
+// leave it as it found it. Transforms are pushed around leaf geometry only (a shape, an arc, a
+// sprite), never around a drawable's render(); and the raw target that legacyTarget() returns
+// knows nothing of the stack, so legacyTarget() throws while a transform is pushed in the
+// current scope. That is the guarantee that nothing drawn on the raw target (text until S7,
+// views and clears until S5) can be misplaced by a transform it ignores.
 
 #include "render/RenderTypes.h"
 
@@ -35,7 +44,7 @@
 #include <initializer_list>
 #include <vector>
 
-namespace sf { class RenderTarget; }   // the migration hatch; gone by S7/S8
+namespace sf { class RenderTarget; class Drawable; class Shader; }   // the migration hatch; gone by S7/S8
 
 namespace mcrf::render {
 
@@ -64,6 +73,13 @@ public:
     // `src_px` of `texture` (texels) onto `dst` (current coordinates), modulated by `color`.
     void drawTexture(TextureHandle texture, mcrf::FloatRect src_px, mcrf::FloatRect dst,
                      mcrf::Color color, Blend blend);
+    // A draw of four vertices or fewer as SFML makes it (render::Sprite, a quad): `strip`, a
+    // triangle strip of n <= 4 vertices, is transformed ON THE CPU by transform() * t and drawn
+    // untransformed. sf::RenderTarget does exactly that for draws of 4 vertices or fewer (its
+    // vertex cache), so a quad drawn here has sf::Sprite's pixels to the last bit; a quad
+    // given to draw() would be transformed by the GPU instead.
+    void drawSmallStrip(const Vertex* strip, std::size_t n, const Affine2D& t,
+                        TextureHandle texture = {}, Pipeline pipeline = {});
     // Snapshot uniform values for one or more later draws. Valid until the outermost scope
     // closes (the end of the frame or of the off-frame render that opened it).
     UniformSpan uniforms(std::initializer_list<Uniform> values);
@@ -103,9 +119,14 @@ public:
     // Draws go to `target` until the scope closes. The target's view and contents are the
     // caller's, as before: the scope neither clears nor sets a view.
     [[nodiscard]] LegacyPass legacyPass(sf::RenderTarget& target);
-    // The target the innermost open scope names. Throws std::logic_error when none is open.
+    // The target the innermost open scope names. Throws std::logic_error when none is open,
+    // and while a transform is pushed in that scope (the raw target ignores the stack).
     sf::RenderTarget& legacyTarget() const;
     bool hasTarget() const { return !targets_.empty(); }
+    // Draw an SFML drawable (text until S7, render-texture sprites until S5) on the current
+    // target under transform() * t, with `blend` and an optional SFML shader (until S6).
+    void drawLegacy(const sf::Drawable& drawable, const Affine2D& t = {}, Blend blend = Blend::Alpha,
+                    const sf::Shader* shader = nullptr);
 
     // Run raw GL (3D) on the current target's context with the backend's state saved and
     // restored (#583). Needs caps().native_gl.
@@ -118,12 +139,15 @@ public:
 private:
     void popTarget(std::size_t depth);
     void popTransform(std::size_t depth);
+    void requireTarget() const;   // throws std::logic_error when no target scope is open
 
     RenderDevice& device_;
     std::vector<sf::RenderTarget*> targets_;
-    std::vector<Affine2D> transforms_{Affine2D{}};   // [0] is identity, never popped
+    std::vector<std::size_t> pass_base_;              // transforms_.size() as each scope opened
+    std::vector<Affine2D> transforms_{Affine2D{}};   // [0] is identity, never popped; each
+                                                      // target scope pushes its own identity
     std::vector<Uniform> uniforms_;                   // cleared when the outermost scope closes
-    std::vector<Vertex> quad_;                        // drawTexture's scratch
+    std::vector<Vertex> quad_;                        // drawTexture's / drawSmallStrip's scratch
     Stats stats_;
 };
 
