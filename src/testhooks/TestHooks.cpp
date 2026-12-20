@@ -34,6 +34,8 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -861,6 +863,112 @@ PyObject* renderTargetsProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// render_shaders_probe -> dict (#755 S6): shader handles and per-draw uniform snapshots on the
+// engine's device. "dialect" is caps().shader_dialect; every other entry is True when the
+// device behaved as specified: two draws with one program and different snapshots each get
+// their own values (the snapshot is per draw, not program state set between draws); in one
+// snapshot the later value of a name wins; a compile error is a ShaderError carrying the info
+// log; a Shader released on another thread is still drawable until the device thread
+// collects it, and destroyed exactly then.
+PyObject* renderShadersProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.render_shaders_probe: no engine");
+        return nullptr;
+    }
+    namespace R = mcrf::render;
+    R::RenderContext& ctx = McRFPy_API::game->renderContext();
+    R::RenderDevice& dev = ctx.device();
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    mcrf::dict_steal(out.get(), "dialect", PyUnicode_FromString(dev.caps().shader_dialect));
+    if (!dev.caps().shaders) return out.release();
+    const unsigned W = 32, H = 16;
+    const mcrf::Vector2u WH(W, H);
+    const mcrf::IntRect whole(0, 0, int(W), int(H));
+    const char* src =
+        "uniform vec4 col;\n"
+        "void main() { gl_FragColor = col; }\n";
+    const std::uint32_t col = R::internUniform("col");
+    auto value = [col](float r, float g, float b) {
+        R::Uniform u; u.name = col; u.count = 4; u.v[0] = r; u.v[1] = g; u.v[2] = b; u.v[3] = 1.f; return u;
+    };
+    auto quad = [](float x0, float x1, float h) {
+        const mcrf::Color w = mcrf::Color::White;
+        return std::vector<R::Vertex>{{{x0, 0.f}, w}, {{x1, 0.f}, w}, {{x0, h}, w},
+                                      {{x0, h}, w}, {{x1, 0.f}, w}, {{x1, h}, w}};
+    };
+    try {
+        R::Shader sh = R::Shader::create(src);
+        R::Pipeline p;
+        p.shader = sh.handle();
+        {
+            R::Target t = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(t, mcrf::Color::Black, R::View::pixels(WH));
+                const R::UniformSpan red = ctx.uniforms({value(1.f, 0.f, 0.f)});
+                const R::UniformSpan blue = ctx.uniforms({value(0.f, 0.f, 1.f)});
+                ctx.draw(quad(0.f, 16.f, float(H)), {}, p, red);
+                ctx.draw(quad(16.f, 32.f, float(H)), {}, p, blue);
+            }
+            const mcrf::Image img = dev.read(t.handle(), whole);
+            mcrf::dict_steal(out.get(), "snapshot_per_draw",
+                             PyBool_FromLong(img.getPixel(4, 8) == mcrf::Color(255, 0, 0, 255) &&
+                                             img.getPixel(28, 8) == mcrf::Color(0, 0, 255, 255)));
+        }
+        {
+            R::Target t = R::Target::create(WH);
+            {
+                auto pass = ctx.beginPass(t, mcrf::Color::Black, R::View::pixels(WH));
+                const R::UniformSpan both = ctx.uniforms({value(1.f, 0.f, 0.f), value(0.f, 1.f, 0.f)});
+                ctx.draw(quad(0.f, 32.f, float(H)), {}, p, both);
+            }
+            mcrf::dict_steal(out.get(), "later_value_wins",
+                             PyBool_FromLong(dev.read(t.handle(), whole).getPixel(8, 8) ==
+                                             mcrf::Color(0, 255, 0, 255)));
+        }
+        {
+            bool raised = false;
+            try {
+                R::Shader bad = R::Shader::create("void main() { this is not glsl }");
+            } catch (const R::ShaderError& e) {
+                raised = std::strlen(e.what()) > 0;
+            }
+            mcrf::dict_steal(out.get(), "compile_error", PyBool_FromLong(raised));
+        }
+        {
+            // Released on another thread: queued, so still drawable here, until collected
+            // (making a texture or shader collects: the target is made first).
+            R::Target t = R::Target::create(WH);
+            R::Shader moved = R::Shader::create(src);
+            const R::ShaderHandle h = moved.handle();
+            std::thread([m = std::move(moved)]() mutable { m.reset(); }).join();
+            bool drawable = false;
+            {
+                auto pass = ctx.beginPass(t, mcrf::Color::Black, R::View::pixels(WH));
+                R::Pipeline q;
+                q.shader = h;
+                ctx.draw(quad(0.f, 32.f, float(H)), {}, q, ctx.uniforms({value(1.f, 1.f, 0.f)}));
+                drawable = true;
+            }
+            drawable = drawable && dev.read(t.handle(), whole).getPixel(8, 8) == mcrf::Color(255, 255, 0, 255);
+            R::collectReleased();
+            bool destroyed = false;
+            try {
+                dev.destroyShader(h);   // a second destroy: the device no longer has it
+            } catch (const R::DeviceError&) {
+                destroyed = true;
+            }
+            mcrf::dict_steal(out.get(), "release_offthread", PyBool_FromLong(drawable && destroyed));
+        }
+        mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.render_shaders_probe: %s", e.what());
+        return nullptr;
+    }
+    return out.release();
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -900,6 +1008,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {"render_context_probe", renderContextProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and SFML directly, offscreen; which results are byte-identical (#755)."))},
+    {"render_shaders_probe", renderShadersProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
     {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
     {nullptr, nullptr, 0, nullptr}};
