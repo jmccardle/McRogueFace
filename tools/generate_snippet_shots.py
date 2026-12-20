@@ -10,6 +10,10 @@ review -- see Gitea #381.
 
     python3 tools/generate_snippet_shots.py            # capture all
     python3 tools/generate_snippet_shots.py 086 224    # capture a subset (by number)
+    python3 tools/generate_snippet_shots.py --out DIR -j 8   # elsewhere, 8 at a time
+
+--out writes the images to DIR instead of snippet-shots/; tools/shot_diff.py compares two
+such directories pixel by pixel (the desktop pixel gate of #755, workflow in its docstring).
 
 For each snippet it runs a THREE-stage --exec chain in headless mode:
 
@@ -37,9 +41,11 @@ above applies for now.
 """
 
 import argparse
+import concurrent.futures
 import os
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import snippet_run  # noqa: E402
@@ -50,10 +56,17 @@ BUILD_DIR = os.path.abspath(os.environ.get("MCRF_BUILD_DIR", os.path.join(ROOT, 
 MCROGUEFACE = os.path.join(BUILD_DIR, "mcrogueface")
 SEED = os.path.join(SNIPPET_DIR, "_seed.py")
 SCREENSHOT = os.path.join(SNIPPET_DIR, "_screenshot.py")
-SHOT_DIR = os.path.join(ROOT, "snippet-shots")
+SHOT_DIR = os.path.join(ROOT, "snippet-shots")  # replaced by --out
 
-# Per-run scratch working directory (the engine writes into its cwd; see stamp_snippets.py).
-SCRATCH = None  # set by main(): a per-run working directory (tools/snippet_run.py)
+# A private working directory per worker thread (the engine writes into its cwd; see
+# tools/snippet_run.py), so parallel runs never share one.
+_worker = threading.local()
+
+
+def worker_scratch():
+    if not hasattr(_worker, "scratch"):
+        _worker.scratch = snippet_run.scratch_cwd(BUILD_DIR, "mcrf-shots-")
+    return _worker.scratch
 
 DEFAULT_SETUP_STEPS = 3
 TIMEOUT = 30
@@ -129,7 +142,7 @@ def capture(path, env_base):
         proc = subprocess.run(
             [MCROGUEFACE, "--headless",
              "--exec", SEED, "--exec", path, "--exec", SCREENSHOT],
-            capture_output=True, text=True, timeout=TIMEOUT, cwd=SCRATCH, env=env,
+            capture_output=True, text=True, timeout=TIMEOUT, cwd=worker_scratch(), env=env,
         )
     except subprocess.TimeoutExpired:
         return "fail", "timeout"
@@ -149,10 +162,17 @@ def capture(path, env_base):
 
 
 def main():
+    global SHOT_DIR
     ap = argparse.ArgumentParser(description="Generate snippet preview screenshots.")
     ap.add_argument("only", nargs="*",
                     help="capture only these snippet numbers (e.g. 086 224)")
+    ap.add_argument("--out", metavar="DIR", default=SHOT_DIR,
+                    help="directory to write the PNGs to (default: snippet-shots/)")
+    ap.add_argument("-j", "--jobs", type=int, default=1,
+                    help="snippets to capture at once (default 1)")
     args = ap.parse_args()
+    if args.jobs < 1:
+        sys.exit(f"-j must be at least 1, not {args.jobs}")
 
     # Validate the request before anything else: a typo'd number must not look like
     # "0 captured, 0 failed".
@@ -169,9 +189,7 @@ def main():
 
     if not os.path.exists(MCROGUEFACE):
         sys.exit(f"engine not built: {MCROGUEFACE} (run `make` first, or set MCRF_BUILD_DIR)")
-    global SCRATCH
-    SCRATCH = snippet_run.scratch_cwd(BUILD_DIR, "mcrf-shots-")
-
+    SHOT_DIR = os.path.abspath(args.out)
     os.makedirs(SHOT_DIR, exist_ok=True)
     env_base = os.environ.copy()
     lib = os.path.join(BUILD_DIR, "lib")
@@ -183,8 +201,9 @@ def main():
              if wanted is None or number_of(p) in wanted]
 
     captured, skipped, failed = 0, 0, []
-    for path in paths:
-        status, detail = capture(path, env_base)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(lambda p: capture(p, env_base), paths))
+    for path, (status, detail) in zip(paths, results):
         name = os.path.basename(path)
         if status == "ok":
             captured += 1

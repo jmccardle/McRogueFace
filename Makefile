@@ -215,6 +215,8 @@ check-snippets: linux
 # Render a deterministic preview PNG for every snippet into snippet-shots/ (gitignored;
 # the images belong in the doc-site repo, which pulls them from here -- see #381). The
 # images are a visual-regression oracle: a changed PNG means behaviour changed.
+# To compare two builds pixel by pixel (#755): generate_snippet_shots.py --out DIR on each,
+# then tools/shot_diff.py BASE_DIR TIP_DIR (the workflow is in that tool's docstring).
 snippet-shots: linux
 	@python3 tools/generate_snippet_shots.py
 
