@@ -1,6 +1,7 @@
 #pragma once
-// #755: makes this build's RenderDevice. DeviceFactory.cpp is the one engine file that
-// includes a backend header (lint rule backend-leak, tools/lint_bindings.py).
+// #755: makes this build's RenderDevice. The backend this build links defines createDevice()
+// (backend/sfml/SfmlDevice.cpp), as it defines platform/Platform.h's createWindow(); no engine
+// file includes a backend header (lint rule backend-leak, tools/lint_bindings.py).
 
 #include "render/RenderDevice.h"
 

@@ -1,5 +1,7 @@
 #include "backend/sfml/SfmlDevice.h"
 #include "render/Texture.h"   // assertDeviceThread
+#include "render/DeviceFactory.h"
+#include "platform/Platform.h"
 
 #include <cstddef>
 #include <cstring>
@@ -418,6 +420,16 @@ void SfmlDevice::runNative(TextureHandle h, const std::function<void()>& gl_work
     // #583: popGLStates restores the real client-array state but not SFML's cache of it.
     target.resetGLStates();
 #endif
+}
+
+} // namespace mcrf::render
+
+namespace mcrf::render {
+
+// render/DeviceFactory.h: what this backend provides (as platform/Platform.h's createWindow()).
+// Desktop: SFML. Web: the same backend over the SDL2 shim (plan-755 §4, option A).
+std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size) {
+    return std::make_unique<SfmlDevice>(window ? &window->renderWindow() : nullptr, headless_size);
 }
 
 } // namespace mcrf::render

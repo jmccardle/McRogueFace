@@ -20,8 +20,8 @@
 #include <string>
 
 // The seam between the window and rendering (#755 S9). A window is also the backbuffer its
-// frames are drawn into: the render device factory (render/DeviceFactory.cpp, the only
-// caller) takes it from Window::renderWindow(). Engine code draws through the device (S5).
+// frames are drawn into: the backend's render::createDevice() (backend/sfml/SfmlDevice.cpp,
+// the only caller) takes it from Window::renderWindow(). Engine code draws through the device (S5).
 // When the platform gives a window its own device (#731) the forward declaration goes.
 namespace sf { class RenderWindow; }
 

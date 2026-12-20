@@ -2,7 +2,8 @@
 // #755: backend #1, RenderDevice over SFML 2.6 (plan-755 §2.2). On the web it compiles over
 // the SDL2 shim (platform/SDL2Types.h), which implements the subset of sf:: used here
 // (option A, §4). Only src/backend/sfml/ and src/platform/ may name sf:: (lint backend-leak);
-// only render/DeviceFactory.cpp includes this header.
+// only SfmlDevice.cpp includes this header. It also defines render::createDevice()
+// (render/DeviceFactory.h), so no engine file includes a backend header (#755 S11).
 
 #include "Common.h"
 #include "render/RenderDevice.h"

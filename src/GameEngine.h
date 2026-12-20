@@ -328,7 +328,7 @@ private:
     // the first draw into it (#451: renderSize() never needs a display).
     mcrf::Vector2u headless_size{1024, 768};
     // #755: this window's render device and context (plan-755 §2.2-2.3). The device is made
-    // by render/DeviceFactory and owns the backbuffer (the window, or the headless buffer);
+    // by render::createDevice() (render/DeviceFactory.h) and owns the backbuffer (the window, or the headless buffer);
     // the context is what every render() draws through.
     std::unique_ptr<mcrf::render::RenderDevice> render_device;
     std::unique_ptr<mcrf::render::RenderContext> render_context;
