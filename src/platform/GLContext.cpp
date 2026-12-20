@@ -1,26 +1,31 @@
-// GLContext_SDL2.cpp - SDL2 backend for OpenGL context abstraction
-// Leverages existing SDL2Renderer infrastructure
+// GLContext.cpp - platform/GLContext.h over any current GL context (#731)
+//
+// Needs only a current context and, on desktop, loaded function pointers: whichever backend
+// made the context calls initGL() on it (the SFML backend in RenderDevice::runNative, before
+// the 3D code runs). Written to the common subset of GL 3.3 core and GLES 3.0. The null
+// backend has its own (backend/null/NullGLContext.cpp): there is no GL there.
 
-#ifdef MCRF_SDL2
+#include "../3d/GL.h"
+
+#ifdef MCRF_HAS_GL
 
 #include "GLContext.h"
-#include "SDL2Renderer.h"
-
-#ifdef __EMSCRIPTEN__
-#include <GLES2/gl2.h>
-#else
-#include <GL/gl.h>
-#include <GL/glext.h>
-#endif
-
 #include <vector>
+#include <cstdio>
+#include <cstring>
 
 namespace mcrf {
 namespace gl {
 
 // =============================================================================
-// State tracking structures (same as SFML version)
+// State tracking
 // =============================================================================
+
+static bool s_gladInitialized = false;   // initGL() succeeded: GL may be called
+// A failed load is remembered: every caller asks after making a context current, so a retry
+// would only fail again -- once per frame, printing each time.
+static bool s_gladFailed = false;
+static bool s_isGLES = false;
 
 struct GLState {
     GLboolean depthTest;
@@ -46,14 +51,40 @@ static std::vector<GLState> stateStack;
 // =============================================================================
 
 bool initGL() {
-    // SDL2Renderer handles GL initialization
-    auto& renderer = sf::SDL2Renderer::getInstance();
-    return renderer.isGLInitialized();
+    if (s_gladInitialized) {
+        return true;
+    }
+    if (s_gladFailed) {
+        return false;
+    }
+
+#ifdef MCRF_GL_LOADER_GLAD
+    // Load GL function pointers via GLAD: the caller has made a context current.
+    if (!gladLoadGL()) {
+        fprintf(stderr, "GLContext: failed to load the GL functions (GLAD)\n");
+        s_gladFailed = true;
+        return false;
+    }
+#endif
+    const GLubyte* version = glGetString(GL_VERSION);
+    if (!version) {
+        fprintf(stderr, "GLContext: initGL() called with no current GL context\n");
+        s_gladFailed = true;
+        return false;
+    }
+    // "OpenGL ES 3.0 ..." (GLES and WebGL 2), "4.5 (Compatibility Profile) Mesa ..." (desktop)
+    s_isGLES = std::strncmp(reinterpret_cast<const char*>(version), "OpenGL ES", 9) == 0;
+
+    s_gladInitialized = true;
+    return true;
+}
+
+bool isGLES() {
+    return s_isGLES;
 }
 
 bool isGLReady() {
-    auto& renderer = sf::SDL2Renderer::getInstance();
-    return renderer.isGLInitialized();
+    return s_gladInitialized;
 }
 
 // =============================================================================
@@ -61,6 +92,8 @@ bool isGLReady() {
 // =============================================================================
 
 unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, unsigned int* depthRB) {
+    if (!s_gladInitialized) return 0;
+
     GLuint fbo, tex, depth = 0;
 
     // Create FBO
@@ -73,7 +106,7 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     // Create color texture
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -81,21 +114,18 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
 
     // Create depth renderbuffer if requested
-    // Note: GLES2 uses GL_DEPTH_COMPONENT16 instead of GL_DEPTH_COMPONENT24
     if (depthRB) {
         glGenRenderbuffers(1, &depth);
         glBindRenderbuffer(GL_RENDERBUFFER, depth);
-#ifdef __EMSCRIPTEN__
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
-#else
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
-#endif
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
         *depthRB = depth;
     }
 
     // Check completeness
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "GLContext: Framebuffer incomplete: 0x%x\n", status);
         glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
         if (depth) glDeleteRenderbuffers(1, &depth);
         glDeleteTextures(1, &tex);
@@ -109,7 +139,7 @@ unsigned int createFramebuffer(int width, int height, unsigned int* colorTex, un
 }
 
 unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int height, unsigned int* depthRB) {
-    if (colorTex == 0) return 0;
+    if (!s_gladInitialized || colorTex == 0) return 0;
 
     GLuint fbo = 0, depth = 0;
     // Restore the caller's binding afterwards, not 0: it may be a RenderTexture's FBO (#606).
@@ -119,17 +149,12 @@ unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int h
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
 
-    // Note: GLES2 uses GL_DEPTH_COMPONENT16 instead of GL_DEPTH_COMPONENT24
     if (depthRB) {
         GLint previousRB = 0;
         glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRB);
         glGenRenderbuffers(1, &depth);
         glBindRenderbuffer(GL_RENDERBUFFER, depth);
-#ifdef __EMSCRIPTEN__
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
-#else
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
-#endif
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
         glBindRenderbuffer(GL_RENDERBUFFER, previousRB);
     }
@@ -137,6 +162,7 @@ unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int h
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, previousFBO);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "GLContext: Framebuffer incomplete: 0x%x\n", status);
         if (depth) glDeleteRenderbuffers(1, &depth);
         glDeleteFramebuffers(1, &fbo);
         return 0;
@@ -146,20 +172,27 @@ unsigned int createFramebufferForTexture(unsigned int colorTex, int width, int h
 }
 
 void bindFramebuffer(unsigned int fbo) {
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    if (s_gladInitialized) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    }
 }
 
 void bindDefaultFramebuffer() {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (s_gladInitialized) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 
 unsigned int boundFramebuffer() {
+    if (!s_gladInitialized) return 0;
     GLint fbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
     return static_cast<unsigned int>(fbo);
 }
 
 void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int depthRB) {
+    if (!s_gladInitialized) return;
+
     if (depthRB) {
         GLuint rb = depthRB;
         glDeleteRenderbuffers(1, &rb);
@@ -179,6 +212,8 @@ void deleteFramebuffer(unsigned int fbo, unsigned int colorTex, unsigned int dep
 // =============================================================================
 
 unsigned int compileShader(unsigned int type, const char* source) {
+    if (!s_gladInitialized) return 0;
+
     GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
@@ -188,7 +223,7 @@ unsigned int compileShader(unsigned int type, const char* source) {
     if (!success) {
         GLchar infoLog[512];
         glGetShaderInfoLog(shader, 512, nullptr, infoLog);
-        // TODO: Log error
+        fprintf(stderr, "GLContext: Shader compilation failed:\n%s\n", infoLog);
         glDeleteShader(shader);
         return 0;
     }
@@ -197,6 +232,8 @@ unsigned int compileShader(unsigned int type, const char* source) {
 }
 
 unsigned int linkProgram(unsigned int vertShader, unsigned int fragShader) {
+    if (!s_gladInitialized) return 0;
+
     GLuint program = glCreateProgram();
     glAttachShader(program, vertShader);
     glAttachShader(program, fragShader);
@@ -207,7 +244,7 @@ unsigned int linkProgram(unsigned int vertShader, unsigned int fragShader) {
     if (!success) {
         GLchar infoLog[512];
         glGetProgramInfoLog(program, 512, nullptr, infoLog);
-        // TODO: Log error
+        fprintf(stderr, "GLContext: Program linking failed:\n%s\n", infoLog);
         glDeleteProgram(program);
         return 0;
     }
@@ -216,7 +253,9 @@ unsigned int linkProgram(unsigned int vertShader, unsigned int fragShader) {
 }
 
 void deleteProgram(unsigned int program) {
-    glDeleteProgram(program);
+    if (s_gladInitialized && program) {
+        glDeleteProgram(program);
+    }
 }
 
 // =============================================================================
@@ -224,6 +263,8 @@ void deleteProgram(unsigned int program) {
 // =============================================================================
 
 void pushState() {
+    if (!s_gladInitialized) return;
+
     GLState state;
 
     state.depthTest = glIsEnabled(GL_DEPTH_TEST);
@@ -250,7 +291,7 @@ void pushState() {
 }
 
 void popState() {
-    if (stateStack.empty()) return;
+    if (!s_gladInitialized || stateStack.empty()) return;
 
     GLState& state = stateStack.back();
 
@@ -282,6 +323,8 @@ void popState() {
 // =============================================================================
 
 void setup3DState() {
+    if (!s_gladInitialized) return;
+
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LESS);
@@ -299,6 +342,8 @@ void setup3DState() {
 }
 
 void restore2DState() {
+    if (!s_gladInitialized) return;
+
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);  // #737: never reaches the 2D renderer
@@ -309,19 +354,23 @@ void restore2DState() {
 // =============================================================================
 
 void setDepthTest(bool enable) {
+    if (!s_gladInitialized) return;
     if (enable) glEnable(GL_DEPTH_TEST);
     else glDisable(GL_DEPTH_TEST);
 }
 
 void setDepthWrite(bool enable) {
+    if (!s_gladInitialized) return;
     glDepthMask(enable ? GL_TRUE : GL_FALSE);
 }
 
 void setDepthFunc(unsigned int func) {
+    if (!s_gladInitialized) return;
     glDepthFunc(func);
 }
 
 void clearDepth() {
+    if (!s_gladInitialized) return;
     glClear(GL_DEPTH_BUFFER_BIT);
 }
 
@@ -330,11 +379,13 @@ void clearDepth() {
 // =============================================================================
 
 void setCulling(bool enable) {
+    if (!s_gladInitialized) return;
     if (enable) glEnable(GL_CULL_FACE);
     else glDisable(GL_CULL_FACE);
 }
 
 void setCullFace(unsigned int face) {
+    if (!s_gladInitialized) return;
     glCullFace(face);
 }
 
@@ -343,6 +394,8 @@ void setCullFace(unsigned int face) {
 // =============================================================================
 
 const char* getErrorString() {
+    if (!s_gladInitialized) return "GLAD not initialized";
+
     GLenum err = glGetError();
     switch (err) {
         case GL_NO_ERROR: return nullptr;
@@ -350,6 +403,7 @@ const char* getErrorString() {
         case GL_INVALID_VALUE: return "GL_INVALID_VALUE";
         case GL_INVALID_OPERATION: return "GL_INVALID_OPERATION";
         case GL_OUT_OF_MEMORY: return "GL_OUT_OF_MEMORY";
+        case GL_INVALID_FRAMEBUFFER_OPERATION: return "GL_INVALID_FRAMEBUFFER_OPERATION";
         default: return "Unknown GL error";
     }
 }
@@ -357,7 +411,7 @@ const char* getErrorString() {
 bool checkError(const char* operation) {
     const char* err = getErrorString();
     if (err) {
-        // TODO: Log error with operation name
+        fprintf(stderr, "GLContext: GL error after %s: %s\n", operation, err);
         return false;
     }
     return true;
@@ -366,4 +420,4 @@ bool checkError(const char* operation) {
 } // namespace gl
 } // namespace mcrf
 
-#endif // MCRF_SDL2
+#endif // MCRF_HAS_GL
