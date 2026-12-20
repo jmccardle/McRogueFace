@@ -61,10 +61,22 @@ Image toImage(const sf::Image& img, mcrf::IntRect region) {
 
 mcrf::IntRect whole(mcrf::Vector2u size) { return mcrf::IntRect(0, 0, int(size.x), int(size.y)); }
 
+
+// An engine View as an SFML one for a target of `size`: the world rectangle, and the pixel
+// viewport as the fraction SFML stores (which SFML's getViewport rounds back to these pixels).
+sf::View toSfView(const View& v, mcrf::Vector2u size) {
+    sf::View view(v.world);
+    view.setViewport(mcrf::FloatRect(
+        float(v.viewport_px.left) / size.x, float(v.viewport_px.top) / size.y,
+        float(v.viewport_px.width) / size.x, float(v.viewport_px.height) / size.y));
+    return view;
+}
+
 } // namespace
 
-SfmlDevice::SfmlDevice(std::function<sf::RenderTarget&()> backbuffer)
-    : backbuffer_(std::move(backbuffer)) {}
+SfmlDevice::SfmlDevice(sf::RenderWindow* window, mcrf::Vector2u headless_size)
+    : window_(window), headless_size_(headless_size) {}
+
 
 SfmlDevice::~SfmlDevice() = default;
 
@@ -186,29 +198,40 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
 
 Image SfmlDevice::readBackbuffer() {
     assertDeviceThread("readBackbuffer");
-    return readLegacy(backbuffer_());
-}
-
-Image SfmlDevice::readLegacy(sf::RenderTarget& target) {
-    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&target)) {
+    sf::RenderTarget& bb = backbuffer();
+    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
         rt->display();   // what has been drawn so far
         const sf::Image img = rt->getTexture().copyToImage();
         return toImage(img, whole(img.getSize()));
     }
-    if (auto* win = dynamic_cast<sf::RenderWindow*>(&target)) {
-        sf::Texture tex;
-        if (!tex.create(win->getSize().x, win->getSize().y))
-            throw DeviceError("SfmlDevice::readLegacy: could not create the readback texture");
-        tex.update(*win);
-        const sf::Image img = tex.copyToImage();
-        return toImage(img, whole(img.getSize()));
-    }
-    throw DeviceError("SfmlDevice::readLegacy: the target is neither a window nor a texture");
+    auto* win = dynamic_cast<sf::RenderWindow*>(&bb);
+    if (!win) throw DeviceError("SfmlDevice::readBackbuffer: the backbuffer is neither a window nor a texture");
+    sf::Texture tex;
+    if (!tex.create(win->getSize().x, win->getSize().y))
+        throw DeviceError("SfmlDevice::readBackbuffer: could not create the readback texture");
+    tex.update(*win);
+    const sf::Image img = tex.copyToImage();
+    return toImage(img, whole(img.getSize()));
 }
 
-sf::RenderTexture& SfmlDevice::legacyRenderTexture(TextureHandle h) {
-    TextureSlot& s = slot(h, "legacyRenderTexture");
-    if (!s.target) throw DeviceError("SfmlDevice::legacyRenderTexture: the texture is not a render target");
+sf::RenderTarget& SfmlDevice::backbuffer() {
+    if (window_) return *window_;
+    if (!headless_) {
+        auto rt = std::make_unique<sf::RenderTexture>();
+        if (!rt->create(headless_size_.x, headless_size_.y))
+            throw DeviceError("SfmlDevice: could not create the " + std::to_string(headless_size_.x) + "x" +
+                              std::to_string(headless_size_.y) + " headless backbuffer");
+        headless_ = std::move(rt);
+    }
+    return *headless_;
+}
+
+sf::RenderTarget& SfmlDevice::targetOf(TextureHandle h, const char* what) {
+    if (!h) return backbuffer();
+    TextureSlot& s = slot(h, what);
+    if (!s.target)
+        throw DeviceError(std::string("SfmlDevice::") + what + ": texture " + std::to_string(h.id) +
+                          " is not a render target");
     return *s.target;
 }
 
@@ -285,6 +308,9 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
         states.shader = &sh;
     } else if (cmd.uniforms.count) {
         throw DeviceError("SfmlDevice: uniforms given to a draw without a shader");
+    } else if (cmd.pipeline.legacy_shader) {
+        // Until S6: PyShader's sf::Shader, its uniforms already set by the caller.
+        states.shader = static_cast<const sf::Shader*>(cmd.pipeline.legacy_shader);
     }
     const sf::Vertex* v = reinterpret_cast<const sf::Vertex*>(vertices);
     // One quad given as the two triangles of a 4-vertex strip (s0 s1 s2, s2 s1 s3: what
@@ -301,40 +327,68 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     target.draw(v, cmd.vertex_count, sf::Triangles, states);
 }
 
-void SfmlDevice::drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
-                            const Uniform* uniforms) {
-    drawOn(target, cmd, vertices, uniforms);
+// ---- Immediate mode -----------------------------------------------------------------------
+
+void SfmlDevice::beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
+                                    const View& view) {
+    assertDeviceThread("beginPassImmediate");
+    sf::RenderTarget& t = targetOf(target, "beginPassImmediate");
+    // Clear first, then the view: on the web shim clear() is what binds a render texture's
+    // framebuffer and resets its view; a pass that keeps the contents binds without clearing.
+    if (clear) {
+        t.clear(*clear);
+    }
+#if defined(MCRF_SDL2)
+    else if (auto* rt = dynamic_cast<sf::RenderTexture*>(&t)) {
+        rt->bindForDrawing();
+    }
+#endif
+    t.setView(toSfView(view, t.getSize()));
 }
 
-void SfmlDevice::drawLegacyDrawable(sf::RenderTarget& target, const sf::Drawable& drawable,
-                                    const Affine2D& transform, Blend blend, const sf::Shader* shader) {
+void SfmlDevice::setViewImmediate(TextureHandle target, const View& view) {
+    assertDeviceThread("setViewImmediate");
+    sf::RenderTarget& t = targetOf(target, "setViewImmediate");
+    t.setView(toSfView(view, t.getSize()));
+}
+
+void SfmlDevice::endPassImmediate(TextureHandle target) {
+    assertDeviceThread("endPassImmediate");
+    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&targetOf(target, "endPassImmediate")))
+        rt->display();
+}
+
+void SfmlDevice::drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
+                               const Uniform* uniforms) {
+    assertDeviceThread("drawImmediate");
+    drawOn(targetOf(target, "drawImmediate"), cmd, vertices, uniforms);
+}
+
+sf::RenderTarget& SfmlDevice::legacyTarget(TextureHandle target) {
+    assertDeviceThread("legacyTarget");
+    return targetOf(target, "legacyTarget");
+}
+
+void SfmlDevice::drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
+                                    const Affine2D& transform, Blend blend) {
+    assertDeviceThread("drawLegacyDrawable");
     sf::RenderStates states;
     states.transform = toSf(transform);
     states.blendMode = blendMode(blend);
-    states.shader = shader;
-    target.draw(drawable, states);
+    targetOf(target, "drawLegacyDrawable").draw(drawable, states);
 }
 
 void SfmlDevice::submit(const Frame& frame) {
     assertDeviceThread("submit");
     for (const Pass& pass : frame.passes) {
-        sf::RenderTexture* rt = nullptr;
-        if (pass.target) {
-            rt = slot(pass.target, "submit").target.get();
-            if (!rt) throw DeviceError("SfmlDevice::submit: a pass targets a texture that is not a render target");
-        }
-        sf::RenderTarget& t = rt ? static_cast<sf::RenderTarget&>(*rt) : backbuffer_();
+        sf::RenderTarget& t = targetOf(pass.target, "submit");
+        auto* rt = pass.target ? dynamic_cast<sf::RenderTexture*>(&t) : nullptr;
         if (std::size_t(pass.first_cmd) + pass.cmd_count > frame.cmds.size())
             throw DeviceError("SfmlDevice::submit: a pass names commands outside the frame");
 
         const sf::View saved = t.getView();
-        const mcrf::Vector2u size = t.getSize();
-        sf::View view(pass.view.world);
-        view.setViewport(mcrf::FloatRect(
-            float(pass.view.viewport_px.left) / size.x, float(pass.view.viewport_px.top) / size.y,
-            float(pass.view.viewport_px.width) / size.x, float(pass.view.viewport_px.height) / size.y));
-        t.setView(view);
         if (pass.clear) t.clear(*pass.clear);
+        t.setView(toSfView(pass.view, t.getSize()));
         for (std::uint32_t i = 0; i < pass.cmd_count; ++i) {
             const DrawCmd& cmd = frame.cmds[pass.first_cmd + i];
             if (std::size_t(cmd.first_vertex) + cmd.vertex_count > frame.vertices.size() ||
@@ -348,30 +402,32 @@ void SfmlDevice::submit(const Frame& frame) {
     }
 }
 
-mcrf::Vector2u SfmlDevice::backbufferSize() const { return backbuffer_().getSize(); }
+// Never creates the headless backbuffer: a size query needs no display (#451).
+mcrf::Vector2u SfmlDevice::backbufferSize() const {
+    return window_ ? window_->getSize() : headless_size_;
+}
 
 void SfmlDevice::present() {
     assertDeviceThread("present");
-    sf::RenderTarget& bb = backbuffer_();
-    if (auto* win = dynamic_cast<sf::RenderWindow*>(&bb)) { win->display(); return; }
-    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) { rt->display(); return; }
-    throw DeviceError("SfmlDevice::present: the backbuffer is neither a window nor a texture");
+    if (window_) { window_->display(); return; }
+    if (headless_) headless_->display();   // a headless run that never drew has none
 }
 
 // ---- The composite slot -------------------------------------------------------------------
 
-// Not checked for the device thread: a name lookup, made inside 3D work that runs on whichever
-// thread renders a legacy target (a screenshot from the API server's capture thread, #585).
 unsigned SfmlDevice::nativeTexture(TextureHandle h) {
+    assertDeviceThread("nativeTexture");
     return slot(h, "nativeTexture").sampled().getNativeHandle();
 }
 
 void SfmlDevice::runNative(const std::function<void()>& gl_work) {
     assertDeviceThread("runNative");
-    runNativeLegacy(backbuffer_(), gl_work);
+    runNativeImmediate(TextureHandle{}, gl_work);
 }
 
-void SfmlDevice::runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) {
+void SfmlDevice::runNativeImmediate(TextureHandle h, const std::function<void()>& gl_work) {
+    assertDeviceThread("runNativeImmediate");
+    sf::RenderTarget& target = targetOf(h, "runNativeImmediate");
 #if defined(MCRF_SDL2)
     // The shim keeps no GL state cache of its own: there is nothing to save or reset.
     (void)target;

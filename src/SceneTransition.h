@@ -25,13 +25,11 @@ public:
     std::string fromScene;
     std::string toScene;
     
-    // The two scene snapshots: device render targets (#755), drawn as sprites by render().
-    mcrf::render::Texture oldScene;
-    mcrf::render::Texture newScene;
-    // #755 hatch until S5: the SFML render texture behind each, which GameEngine points its
-    // render target at to draw a snapshot. Valid after start().
-    auto& oldSceneTarget() { return oldScene.device().legacyRenderTexture(oldScene.handle()); }
-    auto& newSceneTarget() { return newScene.device().legacyRenderTexture(newScene.handle()); }
+    // The two scene snapshots: device render targets (#755), the game resolution's size (made
+    // again when it changed), drawn into by GameEngine with a pass each and drawn as sprites by
+    // render(). Valid after start().
+    mcrf::render::Target oldScene;
+    mcrf::render::Target newScene;
 
     mcrf::render::Sprite oldSprite;
     mcrf::render::Sprite newSprite;

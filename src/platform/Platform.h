@@ -19,10 +19,10 @@
 #include <memory>
 #include <string>
 
-// The seam between the window and rendering (#755 S9). Today a window is also the render
-// target its frames are drawn into, so the backend hands GameEngine its render window
-// (Window::renderWindow()). When the render device lands (S1/S5) this becomes the
-// window's backbuffer device and the forward declaration goes.
+// The seam between the window and rendering (#755 S9). A window is also the backbuffer its
+// frames are drawn into: the render device factory (render/DeviceFactory.cpp, the only
+// caller) takes it from Window::renderWindow(). Engine code draws through the device (S5).
+// When the platform gives a window its own device (#731) the forward declaration goes.
 namespace sf { class RenderWindow; }
 
 namespace mcrf::platform {
@@ -93,7 +93,8 @@ public:
     // The next pending event; false when there is none.
     virtual bool pollEvent(RawEvent& event) = 0;
 
-    // The render seam (see above): what this window's frames are drawn into.
+    // The render seam (see above): what this window's frames are drawn into. For the device
+    // factory only.
     virtual sf::RenderWindow& renderWindow() = 0;
 };
 

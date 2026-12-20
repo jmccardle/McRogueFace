@@ -27,11 +27,8 @@
 
 UIGridView::UIGridView()
 {
-    renderTexture.create(1, 1);
-    renderTextureSize = {1, 1};
     output.setTextureRect(mcrf::IntRect(0, 0, 0, 0));
     output.setPosition(0, 0);
-    output.setTexture(renderTexture.getTexture());
     box.setSize(mcrf::Vector2f(256, 256));
     box.setFillColor(mcrf::Color(0, 0, 0, 0));
     children = std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>();  // #364
@@ -76,9 +73,10 @@ void UIGridView::ensureRenderTextureSize()
     unsigned int required_h = std::min(resolution.y, 4096u);
 
     if (renderTextureSize.x != required_w || renderTextureSize.y != required_h) {
-        renderTexture.create(required_w, required_h);
+        // #755 S5: recorded here (this runs on any thread, and needs no display); the next draw
+        // makes the target at this size.
         renderTextureSize = {required_w, required_h};
-        output.setTexture(renderTexture.getTexture());
+        renderTexture.reset();
     }
 }
 
@@ -442,7 +440,22 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     float aabb_w = grid_w_px * abs_cos + grid_h_px * abs_sin;
     float aabb_h = grid_w_px * abs_sin + grid_h_px * abs_cos;
 
-    sf::RenderTexture* activeTexture = &renderTexture;
+    // #755 S5: the raster (and the rotation target) are device targets, made here, on the
+    // device thread, at the size ensureRenderTextureSize() recorded. One that cannot be made
+    // fails the draw through the callback-error policy (#569), never draws into nothing.
+    auto targetFailed = [](const char* which, const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "GridView: could not create its %s render target: %s", which, e.what());
+        mcrf::print_callback_exception();
+    };
+    if (!renderTexture || renderTexture.size() != renderTextureSize) {
+        try {
+            renderTexture = mcrf::render::Target::create(renderTextureSize);
+        } catch (const mcrf::render::DeviceError& e) {
+            targetFailed("raster", e);
+            return;
+        }
+    }
+    mcrf::render::Target* activeTexture = &renderTexture;
 
     // #562/#563: the whole chain is premultiplied, with or without a shader -- the textures are
     // cleared with the premultiplied fill, layers/entities/overlays draw into them with plain alpha
@@ -457,17 +470,19 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 
     if (has_camera_rotation) {
         unsigned int needed_size = static_cast<unsigned int>(std::max(aabb_w, aabb_h) + 1);
-        if (!rotationTexture) rotationTexture = std::make_unique<sf::RenderTexture>();  // #338
-        if (rotationTextureSize < needed_size) {
-            rotationTexture->create(needed_size, needed_size);
+        if (!rotationTexture || rotationTextureSize < needed_size) {   // #338
+            try {
+                rotationTexture = mcrf::render::Target::create(mcrf::Vector2u(needed_size, needed_size));
+            } catch (const mcrf::render::DeviceError& e) {
+                targetFailed("rotation", e);
+                return;
+            }
             rotationTextureSize = needed_size;
         }
-        activeTexture = rotationTexture.get();
-        activeTexture->clear(clear_fill);
+        activeTexture = &rotationTexture;
     } else {
         output.setPosition(box.getPosition());
         output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
-        renderTexture.clear(clear_fill);
     }
 
     float render_w = has_camera_rotation ? aabb_w : grid_w_px;
@@ -499,8 +514,9 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     const int y_start = std::max(0, satInt(top_edge));
     const int visible_cells = std::max(0, x_limit - x_start) * std::max(0, y_limit - y_start);
 
-    {   // #755: layers, entities, children and the overlay draw into the raster
-        auto pass = ctx.legacyPass(*activeTexture);
+    {   // #755: layers, entities, children and the overlay draw into the raster, cleared with the fill
+        auto pass = ctx.beginPass(*activeTexture, clear_fill,
+                                  mcrf::render::View::pixels(activeTexture->size()));
         // Render layers below entities (z_index <= 0)
         grid_data->sortLayers();
         int layers_drawn = 0;
@@ -620,13 +636,10 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         }
     }
 
-    activeTexture->display();
-
     // Camera rotation compositing
     if (has_camera_rotation) {
         // #562: the fill is already in the rotated texture; do not lay it down a second time.
-        renderTexture.clear(mcrf::Color::Transparent);
-        sf::Sprite rotatedSprite(rotationTexture->getTexture());
+        mcrf::render::Sprite rotatedSprite;
         float tex_center_x = aabb_w / 2.0f;
         float tex_center_y = aabb_h / 2.0f;
         rotatedSprite.setOrigin(tex_center_x, tex_center_y);
@@ -634,10 +647,12 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
         rotatedSprite.setTextureRect(mcrf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
         {
-            auto pass = ctx.legacyPass(renderTexture);   // #755
-            ctx.drawLegacy(rotatedSprite, {}, mcrf::render::Blend::Premultiplied);
+            auto pass = ctx.beginPass(renderTexture, mcrf::Color::Transparent,
+                                      mcrf::render::View::pixels(renderTexture.size()));
+            mcrf::render::Pipeline p;
+            p.blend = mcrf::render::Blend::Premultiplied;
+            rotatedSprite.draw(ctx, rotationTexture.handle(), p);
         }
-        renderTexture.display();
         output.setPosition(box.getPosition());
         output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
@@ -681,8 +696,11 @@ void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f off
         PyShader::applyEngineUniforms(*sh, resolution);
         if (uniforms) uniforms->applyTo(*sh);
     }
-    // #755: the raster is a render texture until S5
-    ctx.drawLegacy(output, drawAffine(offset), mcrf::render::Blend::Premultiplied, sh);
+    if (!renderTexture) return;   // never rasterised (its target could not be made)
+    mcrf::render::Pipeline p;
+    p.blend = mcrf::render::Blend::Premultiplied;
+    p.legacy_shader = sh;   // #755: an sf::Shader until S6
+    output.draw(ctx, renderTexture.handle(), drawAffine(offset), p);
 }
 
 // #730: the hit-test descends into the overlay children (grid-world pixels, #360) in the

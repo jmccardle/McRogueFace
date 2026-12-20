@@ -900,6 +900,10 @@ public:
 
     void clear(const Color& color = Color::Black) override;  // Implemented in SDL2Renderer.cpp
     void display();  // Implemented in SDL2Renderer.cpp
+    // #755 S5: what clear() does to start drawing into this texture (bind its framebuffer,
+    // push a render state sized to it), without clearing it: a pass that keeps the contents.
+    // display() ends it, as it ends a cleared one.
+    void bindForDrawing();  // Implemented in SDL2Renderer.cpp
 
     const Texture& getTexture() const { return texture_; }
     void setSmooth(bool smooth) { texture_.setSmooth(smooth); }

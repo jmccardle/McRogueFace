@@ -1888,20 +1888,11 @@ void TerminalLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int c
     ensureChunkTexture(chunk_idx, cell_width, cell_height);
     if (!chunk_texture_initialized[chunk_idx]) return;
 
-    auto& rt = *chunk_textures[chunk_idx];
-    rt.clear(mcrf::Color::Transparent);
     auto& verts = terminalVertexScratch();
     verts.clear();
     fillChunkVertices(chunk_x, chunk_y, static_cast<float>(cell_width), static_cast<float>(cell_height),
                       0.f, 0.f, 1.f, verts);
-    if (!verts.empty()) {
-        const mcrf::render::TextureHandle tex = texture->handle();
-        auto pass = ctx.legacyPass(rt);   // #755 (S5: a chunk target)
-        mcrf::render::Pipeline paint;
-        paint.blend = mcrf::render::Blend::CachePaint;
-        ctx.draw(verts, tex, paint);
-    }
-    rt.display();
+    paintChunk(ctx, chunk_idx, verts, verts.empty() ? mcrf::render::TextureHandle{} : texture->handle());
     chunk_dirty[chunk_idx] = false;
     ++chunk_repaints;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
@@ -2021,10 +2012,7 @@ void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                 if (!verts.empty()) ctx.draw(verts, texture->handle());
                 continue;
             }
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
-            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
-            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
     // The cursor is drawn over the cached chunks, never into them.

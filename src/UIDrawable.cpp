@@ -443,15 +443,18 @@ void UIDrawable::enableRenderTexture(unsigned int width, unsigned int height) {
 bool UIDrawable::realizeRenderTexture() {
     if (!use_render_texture) return false;
     if (render_texture) return true;
-    auto texture = std::make_unique<sf::RenderTexture>();
-    if (!texture->create(render_texture_size.x, render_texture_size.y)) {
+    try {
+        render_texture = mcrf::render::Target::create(render_texture_size);
+    } catch (const mcrf::render::DeviceError& e) {
+        // Degrade (plan-755 §2.10): drawn uncached from now on.
         std::cerr << "[McRogueFace] Warning: Failed to create RenderTexture ("
-                  << render_texture_size.x << "x" << render_texture_size.y << ")" << std::endl;
+                  << render_texture_size.x << "x" << render_texture_size.y << "): " << e.what() << std::endl;
         use_render_texture = false;
         return false;
     }
-    render_texture = std::move(texture);
-    render_sprite.setTexture(render_texture->getTexture(), true);  // new size: reset the rect
+    // The whole texture (what sf::Sprite::setTexture(texture, true) set for a new size).
+    render_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(render_texture_size.x),
+                                               static_cast<int>(render_texture_size.y)));
     render_dirty = true;
     return true;
 }
@@ -460,26 +463,9 @@ void UIDrawable::disableRenderTexture() {
     if (!use_render_texture) return;
 
     render_texture.reset();
-    render_sprite = sf::Sprite();  // Clear stale texture reference
+    render_sprite = mcrf::render::Sprite();
     use_render_texture = false;
     render_dirty = true;
-}
-
-void UIDrawable::updateRenderTexture() {
-    if (!realizeRenderTexture()) {
-        return;
-    }
-    
-    // Clear the RenderTexture
-    render_texture->clear(mcrf::Color::Transparent);
-    
-    // Render content to RenderTexture
-    // This will be overridden by derived classes
-    // For now, just display the texture
-    render_texture->display();
-    
-    // Update the sprite
-    render_sprite.setTexture(render_texture->getTexture());
 }
 
 // #426: shared property setters. The Python setters and the animation system both

@@ -7,10 +7,11 @@
 #include "render/RenderTypes.h"
 
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
-namespace sf { class RenderTarget; class RenderTexture; class Texture; class Drawable; class Shader; }   // the migration hatches below; gone by S8
+namespace sf { class RenderTarget; class Drawable; }   // the text hatch below; gone by S7
 
 namespace mcrf::render {
 
@@ -50,31 +51,34 @@ public:
     virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
     virtual void runNative(const std::function<void()>& gl_work) = 0;   // backend state saved/restored
 
-    // ---- Migration hatch (S1-S7): immediate mode on targets the engine still owns as SFML
-    // objects. RenderContext is the only caller. S5 turns those targets into device textures
-    // and S8 makes the context deferred; then these go.
+    // ---- Immediate mode (S1-S7; S8 makes RenderContext deferred and these go) -----------
+    // RenderContext is the only caller, on the device thread. A target is a render-target
+    // handle, or null for the backbuffer. Passes nest (a cache drawn while its parent's pass
+    // is open); the context brackets each with begin/end and restores the outer one's view.
     //
-    // One draw, executed at once on `target` in that target's current view: `vertices` is a
-    // triangle list of cmd.vertex_count vertices (cmd.first_vertex is ignored), `uniforms`
-    // holds cmd.uniforms.count values (cmd.uniforms.first is ignored).
-    virtual void drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
-                            const Uniform* uniforms) = 0;
-    // An SFML drawable (text until S7, render-texture sprites until S5) drawn at once on
-    // `target` under `transform`, with `blend` and an optional SFML shader (until S6).
-    virtual void drawLegacyDrawable(sf::RenderTarget& target, const sf::Drawable& drawable,
-                                    const Affine2D& transform, Blend blend, const sf::Shader* shader) = 0;
-    // runNative on `target`'s GL context, with the backend's state of that target saved,
-    // restored and its cache reset afterwards (#583).
-    virtual void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) = 0;
-    // The backend render texture behind a render-target handle, for the engine code that
-    // still opens a legacyPass on it, clears and displays it (the scene transition's two
-    // snapshots) until S5 gives targets passes of their own. Throws DeviceError for a handle
-    // that is not a render target. Valid until the handle is destroyed.
-    virtual sf::RenderTexture& legacyRenderTexture(TextureHandle) = 0;
-    // The pixels of a target the engine still owns as an SFML object (a render texture, or the
-    // window): screenshots, Sprite(snapshot=), the test hooks. S5 makes those device targets
-    // and read() replaces this. Throws DeviceError when the read fails.
-    virtual Image readLegacy(sf::RenderTarget& target) = 0;
+    // Start drawing into `target`: clear the whole of it first if `clear` is given (else keep
+    // its contents), then draw in `view`.
+    virtual void beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
+                                    const View& view) = 0;
+    // Later draws into `target` (whose pass is open) use `view`.
+    virtual void setViewImmediate(TextureHandle target, const View& view) = 0;
+    // The pass on `target` is complete: what was drawn becomes what sampling it reads.
+    virtual void endPassImmediate(TextureHandle target) = 0;
+    // One draw into `target`, executed at once in its pass's view: `vertices` is a triangle
+    // list of cmd.vertex_count vertices (cmd.first_vertex is ignored), `uniforms` holds
+    // cmd.uniforms.count values (cmd.uniforms.first is ignored).
+    virtual void drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
+                               const Uniform* uniforms) = 0;
+    // runNative() inside the pass on `target`, with the backend's state saved, restored and
+    // its cache reset afterwards (#583).
+    virtual void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) = 0;
+
+    // ---- Migration hatch for text (until S7: sf::Text draws itself on an SFML target) ------
+    // The backend object behind `target` (null: the backbuffer), in its pass's view.
+    virtual sf::RenderTarget& legacyTarget(TextureHandle target) = 0;
+    // An SFML drawable drawn at once into `target` under `transform`, with `blend`.
+    virtual void drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
+                                    const Affine2D& transform, Blend blend) = 0;
 };
 
 } // namespace mcrf::render

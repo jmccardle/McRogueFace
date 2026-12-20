@@ -1377,6 +1377,11 @@ void RenderTexture::clear(const Color& color) {
     RenderTarget::clear(color);
 }
 
+void RenderTexture::bindForDrawing() {
+    SDL2Renderer::getInstance().bindFBO(fboId_);
+    SDL2Renderer::getInstance().pushRenderState(size_.x, size_.y);
+}
+
 void RenderTexture::display() {
     SDL2Renderer::getInstance().popRenderState();
     SDL2Renderer::getInstance().unbindFBO();

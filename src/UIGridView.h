@@ -148,13 +148,15 @@ public:
     mcrf::Vector2u last_render_tex_size{0, 0};
     bool last_perspective_enabled = false;  // #355: fog baked into the cached raster
 
-    // Render textures
-    sf::Sprite sprite_proto, output;
-    sf::RenderTexture renderTexture;
-    mcrf::Vector2u renderTextureSize{0, 0};
+    // Render targets (#755 S5: device targets, created by the first draw that needs them).
+    // renderTextureSize is the raster's size (the game resolution, capped), recorded by
+    // ensureRenderTextureSize(); the target is (re)made at that size when drawn.
+    mcrf::render::Sprite output;
+    mcrf::render::Target renderTexture;
+    mcrf::Vector2u renderTextureSize{1, 1};
     void ensureRenderTextureSize();
     void drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset);  // #563: the one composite, at opacity
-    std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
+    mcrf::render::Target rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 
     // Property system for animations

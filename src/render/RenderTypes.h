@@ -118,6 +118,10 @@ struct UniformSpan { std::uint32_t first = 0, count = 0; };
 struct Pipeline {
     ShaderHandle shader;
     Blend blend = Blend::Alpha;
+    // Migration hatch until S6: a user shader that is still the backend's own object
+    // (PyShader's), type-erased so that no backend name appears here. Used when `shader` is
+    // null; its uniforms are set on the object by the caller before the draw (immediate mode).
+    const void* legacy_shader = nullptr;
 };
 
 struct DrawCmd {
@@ -131,9 +135,18 @@ struct DrawCmd {
 
 // Orthographic: `world` maps onto `viewport_px` of the target (as sf::View's centre/size and
 // viewport, the viewport in pixels instead of fractions).
+// The pixel rectangle is rounded as SFML's RenderTarget::getViewport rounds a fractional one
+// (ViewMapping.h maps window pixels through the same rectangle).
 struct View {
     mcrf::FloatRect world;
     mcrf::IntRect viewport_px;
+
+    // One world unit per pixel over the whole of a target of `size` (a render target's
+    // default view, what sf::RenderTarget::getDefaultView() was).
+    static View pixels(mcrf::Vector2u size) {
+        return {mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)),
+                mcrf::IntRect(0, 0, static_cast<int>(size.x), static_cast<int>(size.y))};
+    }
 };
 
 struct Pass {

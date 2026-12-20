@@ -34,11 +34,10 @@ public:
     bool children_need_sort = true;  // Dirty flag for z_index sorting optimization
     bool clip_children = false;  // Whether to clip children to frame bounds
     bool cache_subtree = false;  // #144: Whether to cache subtree rendering to texture
-    // #563: an uncached frame with opacity < 1 and children paints itself and its subtree here
-    // (the target's size and view, so nothing is clipped or moved), then composites once at its
-    // opacity -- the same group opacity the cached path applies. Created on first use.
-    std::unique_ptr<sf::RenderTexture> opacity_group;
-    mcrf::Vector2u opacity_group_size{0, 0};
+    // #563: an uncached frame with opacity < 1 and children paints itself and its subtree into
+    // a group texture (the target's size and view, so nothing is clipped or moved), then
+    // composites once at its opacity -- the same group opacity the cached path applies.
+    // #755 S5: the group is a transient target (RenderContext::transient).
     bool opacity_group_warned = false;
 
     void render(mcrf::Vector2f, mcrf::render::RenderContext&) override;   // #730: a ScrollView adds its scrollbars

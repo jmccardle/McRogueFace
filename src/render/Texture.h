@@ -8,12 +8,15 @@
 // data and create their device object on the device thread, on first use ("lazy realise"),
 // and give it back through the device thread too (destroy() below queues it).
 // SfmlDevice checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
-// once known, any thread), and the migration hatches, which run on whichever thread renders
-// a legacy target (drawLegacy, drawLegacyDrawable, runNativeLegacy, legacyRenderTexture, readLegacy) until S5/S8.
+// once known, any thread). Rendering itself (passes, draws, readback) happens on the device
+// thread only: a render asked for on another thread -- a screenshot or Sprite(snapshot=) from
+// a thread holding mcrfpy.lock() -- is handed to the device thread and waited for
+// (GameEngine::runOnDeviceThread, S5).
 
 #include "render/RenderDevice.h"
 
 #include <cstdint>
+#include <utility>
 
 namespace mcrf::render {
 
@@ -56,6 +59,31 @@ public:
 private:
     TextureHandle handle_;
     std::uint64_t generation_ = 0;   // which registration of the device made it
+};
+
+// A render target (plan-755 §2.2, S5): a device texture made with render_target = true, owned.
+// Drawn into through RenderContext::beginPass(target, clear, view) and sampled by its handle
+// (draw(), drawTexture(), render::Sprite) like any texture, with a top-left origin: the device
+// hides how its rows are stored. Its size is kept here, so asking for it needs no device call.
+class Target {
+public:
+    Target() = default;
+    Target(Target&& o) noexcept : texture_(std::move(o.texture_)), size_(o.size_) { o.size_ = {0, 0}; }
+    Target& operator=(Target&& o) noexcept {
+        if (this != &o) { texture_ = std::move(o.texture_); size_ = o.size_; o.size_ = {0, 0}; }
+        return *this;
+    }
+    // Throws DeviceError (no device, a zero size, or the device's own failure).
+    static Target create(mcrf::Vector2u size, Filter filter = Filter::Nearest);
+
+    TextureHandle handle() const { return texture_.handle(); }
+    mcrf::Vector2u size() const { return size_; }
+    explicit operator bool() const { return bool(texture_); }
+    void reset() { texture_.reset(); size_ = {0, 0}; }
+
+private:
+    Texture texture_;
+    mcrf::Vector2u size_{0, 0};
 };
 
 } // namespace mcrf::render

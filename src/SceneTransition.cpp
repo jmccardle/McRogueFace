@@ -5,13 +5,10 @@
 // A render target the transition draws a scene into, made (or remade, when the game resolution
 // changed) on the device. Throws if it cannot be created (#755: an unchecked create() used to
 // run the transition on a target that did not exist).
-static void ensureTarget(mcrf::render::Texture& rt, unsigned int w, unsigned int h, const char* which) {
-    if (rt && rt.device().textureSize(rt.handle()) == mcrf::Vector2u(w, h)) return;
-    mcrf::render::TextureDesc desc;
-    desc.size = mcrf::Vector2u(w, h);
-    desc.render_target = true;
+static void ensureTarget(mcrf::render::Target& rt, unsigned int w, unsigned int h, const char* which) {
+    if (rt && rt.size() == mcrf::Vector2u(w, h)) return;
     try {
-        rt = mcrf::render::Texture::create(desc);
+        rt = mcrf::render::Target::create(mcrf::Vector2u(w, h));
     } catch (const mcrf::render::DeviceError& e) {
         throw std::runtime_error("scene transition: could not create the " + std::string(which) +
                                  " scene's " + std::to_string(w) + "x" + std::to_string(h) +

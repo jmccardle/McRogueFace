@@ -4,14 +4,15 @@
 
 #include "render/RenderDevice.h"
 
-#include <functional>
 #include <memory>
+
+namespace mcrf::platform { class Window; }
 
 namespace mcrf::render {
 
-// `backbuffer` yields the target a frame is presented on: the window, or the headless
-// texture, which is created on first use (#451). It is called only when a backbuffer is
-// needed, never here. S9 replaces it with platform::Window.
-std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> backbuffer);
+// The device presents on `window`'s backbuffer, or, with no window (--headless), on an
+// offscreen backbuffer of `headless_size` that it creates when a pass first draws into it
+// (#451: nothing here needs a display).
+std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size);
 
 } // namespace mcrf::render

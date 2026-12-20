@@ -43,7 +43,6 @@ private:
     void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, const PyTexture& tex);
 public:
     
-    //void render(mcrf::Vector2f, sf::RenderTexture&);
 
     void setPosition(mcrf::Vector2f);
     mcrf::Vector2f getPosition();

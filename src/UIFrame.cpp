@@ -193,11 +193,9 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             // having the mark wiped below.
             render_dirty = false;
 
-            // Clear the RenderTexture
-            render_texture->clear(mcrf::Color::Transparent);
-
-            {
-                auto pass = ctx.legacyPass(*render_texture);   // #755: the box and children draw into the cache
+            {   // #755 S5: the box and children draw into the cache, cleared transparent
+                auto pass = ctx.beginPass(render_texture, mcrf::Color::Transparent,
+                                          mcrf::render::View::pixels(render_texture.size()));
 
                 // Draw the frame box to RenderTexture (without rotation - that's applied to the final sprite)
                 box.setPosition(0, 0);  // Render at origin in texture
@@ -227,12 +225,6 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             }
 
             box.setPosition(position);  // canonical again (#692: box holds the layout position)
-
-            // Finalize the RenderTexture
-            render_texture->display();
-
-            // Update sprite
-            render_sprite.setTexture(render_texture->getTexture());
         }
 
         // Draw the RenderTexture sprite (single blit!)
@@ -262,19 +254,20 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                 }
 
                 // #563: premultiplied out, composited once
-                ctx.drawLegacy(render_sprite, placed, mcrf::render::Blend::Premultiplied, shader->shader.get());
+                mcrf::render::Pipeline p;
+                p.blend = mcrf::render::Blend::Premultiplied;
+                p.legacy_shader = shader->shader.get();   // #755: an sf::Shader until S6
+                render_sprite.draw(ctx, render_texture.handle(), placed, p);
             } else {
-                ctx.drawLegacy(render_sprite, placed, mcrf::render::Blend::Premultiplied);
+                mcrf::render::Pipeline p;
+                p.blend = mcrf::render::Blend::Premultiplied;
+                render_sprite.draw(ctx, render_texture.handle(), placed, p);
             }
         }
     } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, ctx, original_fill_alpha, original_outline_alpha)) {
         // #563: drawn as a group, see renderOpacityGroup
     } else {
-        // Standard rendering without caching. A group texture left from a fade is not kept (#563).
-        if (opacity_group && (opacity >= 1.0f || children->empty())) {
-            opacity_group.reset();
-            opacity_group_size = {0, 0};
-        }
+        // Standard rendering without caching.
         // #692: box holds the layout position; origin and rotation come from drawAffine
         box.setPosition(position);
         box.setOrigin(0, 0);
@@ -314,30 +307,22 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                                  std::uint8_t fill_alpha, std::uint8_t outline_alpha)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
-    const mcrf::Vector2u size = target.getSize();
+    // #755 S5: the group is a transient target of the current target's size: the frame's own
+    // for the rest of the frame (two fading frames never share one), pooled across frames.
+    const mcrf::Vector2u size = ctx.targetSize();
     if (size.x == 0 || size.y == 0) return false;
-    if (!opacity_group || opacity_group_size != size) {
-        auto texture = std::make_unique<sf::RenderTexture>();
-        if (!texture->create(size.x, size.y)) {
-            if (!opacity_group_warned) {   // once: render() retries every frame
-                opacity_group_warned = true;
-                std::cerr << "[McRogueFace] Warning: Failed to create the opacity texture ("
-                          << size.x << "x" << size.y << "); this frame's children are drawn at full opacity"
-                          << std::endl;
-            }
-            opacity_group.reset();
-            opacity_group_size = {0, 0};
-            return false;
+    mcrf::render::Target* group = nullptr;
+    try {
+        group = &ctx.transient(size);
+    } catch (const mcrf::render::DeviceError& e) {
+        if (!opacity_group_warned) {   // once: render() retries every frame
+            opacity_group_warned = true;
+            std::cerr << "[McRogueFace] Warning: Failed to create the opacity texture ("
+                      << size.x << "x" << size.y << "): " << e.what()
+                      << "; this frame's children are drawn at full opacity" << std::endl;
         }
-        texture->setSmooth(false);
-        opacity_group = std::move(texture);
-        opacity_group_size = size;
+        return false;
     }
-    sf::RenderTexture& group = *opacity_group;
-    // clear() first: on SDL2 it binds the FBO and resets its view; setView() then applies to it.
-    group.clear(mcrf::Color::Transparent);
-    group.setView(target.getView());
 
     // The box at its own colours (render() faded them; it restores them afterwards): opacity is
     // applied once, below.
@@ -357,22 +342,23 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
             });
         children_need_sort = false;
     }
-    {
-        auto pass = ctx.legacyPass(group);   // #755: the box and children draw into the group
+    {   // the box and children draw into the group, in the target's own view
+        auto pass = ctx.beginPass(*group, mcrf::Color::Transparent, ctx.view());
         box.draw(ctx, drawAffine(offset));
         for (auto drawable : *children) {
             drawable->render(offset + position + childrenOffset(), ctx);
         }
     }
-    group.display();
 
-    sf::Sprite composite(group.getTexture());
+    // Composited once, pixel for pixel over the whole target (its default view).
+    mcrf::render::Sprite composite;
+    composite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(size.x), static_cast<int>(size.y)));
     const auto o = static_cast<std::uint8_t>(255 * opacity);
     composite.setColor(mcrf::Color(o, o, o, o));
-    const sf::View saved = target.getView();
-    target.setView(target.getDefaultView());
-    ctx.drawLegacy(composite, {}, mcrf::render::Blend::Premultiplied);
-    target.setView(saved);
+    auto pixels = ctx.pushView(mcrf::render::View::pixels(size));
+    mcrf::render::Pipeline p;
+    p.blend = mcrf::render::Blend::Premultiplied;
+    composite.draw(ctx, group->handle(), p);
     return true;
 }
 
