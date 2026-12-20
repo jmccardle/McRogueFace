@@ -57,8 +57,8 @@ class UIDrawable
 {
 public:
     void render();
-    //virtual void render(sf::Vector2f) = 0;
-    virtual void render(sf::Vector2f, sf::RenderTarget&) = 0;
+    //virtual void render(mcrf::Vector2f) = 0;
+    virtual void render(mcrf::Vector2f, sf::RenderTarget&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
     // #730: the input callables assigned through the properties (on_click, on_enter, ...), in one
@@ -130,7 +130,7 @@ public:
     // #730: whether the hit-test descends into the children at `local` (this drawable's local
     // space). False keeps them from a region the drawable handles itself (a ScrollView's
     // scrollbars): there the drawable is tested as if it had no children.
-    virtual bool childrenHitAt(sf::Vector2f local) const { return true; }
+    virtual bool childrenHitAt(mcrf::Vector2f local) const { return true; }
     // Sort a children vector by z_index (stable: equal z keeps insertion order) if `need_sort`,
     // and clear it: the order render() draws, and the hit-test tests, them in.
     static void sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bool& need_sort);
@@ -272,13 +272,13 @@ public:
     std::string name;
 
     // Position in pixel coordinates (moved from derived classes)
-    sf::Vector2f position;
+    mcrf::Vector2f position;
 
     // Rotation in degrees (clockwise around origin)
     float rotation = 0.0f;
 
     // Transform origin point (relative to position, pivot for rotation/scale)
-    sf::Vector2f origin;
+    mcrf::Vector2f origin;
 
     // Whether to rotate visually with parent Grid's camera_rotation
     // Only affects children of a Grid (UIGridView); ignored for other parents
@@ -382,20 +382,20 @@ public:
 
     // Get the global (game) position of `pos`: the parent chain's transform, as drawn and
     // hit-tested (#102, #730: rotation/origin, a ScrollView's scroll, a Grid's camera, scene.pos).
-    sf::Vector2f get_global_position() const;
+    mcrf::Vector2f get_global_position() const;
 
     // #730: coordinate spaces, ONE implementation for the click test's chain (mcrf::globalToLocal),
     // Python's to_local / to_global, global_position / global_bounds and TreeView.node_at.
     // Game coordinates: what on_click's pos is in (the scene's space, scene.pos included).
     // Root space: the space of the root's members (game coordinates less the scene's pos; window
     // pixels under the engine overlay). Local space: ev.local's (see localToParentPoint).
-    sf::Vector2f rootToLocal(sf::Vector2f p) const;      // root space -> local
-    sf::Vector2f localToRoot(sf::Vector2f local) const;  // local -> root space
-    sf::Vector2f sceneOffset() const;                    // the pos of the scene holding it (else 0)
-    sf::Vector2f globalToLocal(sf::Vector2f game) const { return rootToLocal(game - sceneOffset()); }
-    sf::Vector2f localToGlobal(sf::Vector2f local) const { return localToRoot(local) + sceneOffset(); }
+    mcrf::Vector2f rootToLocal(mcrf::Vector2f p) const;      // root space -> local
+    mcrf::Vector2f localToRoot(mcrf::Vector2f local) const;  // local -> root space
+    mcrf::Vector2f sceneOffset() const;                    // the pos of the scene holding it (else 0)
+    mcrf::Vector2f globalToLocal(mcrf::Vector2f game) const { return rootToLocal(game - sceneOffset()); }
+    mcrf::Vector2f localToGlobal(mcrf::Vector2f local) const { return localToRoot(local) + sceneOffset(); }
     // A point in this drawable's PARENT space (where `position` is) in game coordinates.
-    sf::Vector2f parentSpaceToGlobal(sf::Vector2f p) const;
+    mcrf::Vector2f parentSpaceToGlobal(mcrf::Vector2f p) const;
 
     // #369: the single cache-aware C++ -> Python wrapper conversion for drawables.
     // Returns the live wrapper for this drawable if one exists (preserving object
@@ -455,14 +455,14 @@ public:
     // rotation 0 it has no effect. render(), the click and hover tests and `bounds` all derive
     // from localToParent(); no type keeps transform code of its own.
     sf::Transform localToParent() const;
-    sf::Vector2f localToParentPoint(sf::Vector2f local) const;   // localToParent() applied to one point
-    sf::Vector2f parentToLocal(sf::Vector2f p) const;             // its inverse
+    mcrf::Vector2f localToParentPoint(mcrf::Vector2f local) const;   // localToParent() applied to one point
+    mcrf::Vector2f parentToLocal(mcrf::Vector2f p) const;             // its inverse
     // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
-    sf::FloatRect boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const;
+    sf::FloatRect boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const;
     // What is drawn, in local space.
     virtual sf::FloatRect localBounds() const = 0;
     // The hit shape, in local space (default: localBounds()).
-    virtual bool containsLocal(sf::Vector2f local) const { return localBounds().contains(local); }
+    virtual bool containsLocal(mcrf::Vector2f local) const { return localBounds().contains(local); }
     // The size API (#89, Review B1): the unrotated box in parent space, independent of origin
     // and rotation. w / h / size, alignment, animation and grid_size read it.
     virtual sf::FloatRect layoutBounds() const = 0;
@@ -471,13 +471,13 @@ public:
     virtual sf::FloatRect drawnBounds() const;
     // Children: the space children are placed in, from a point in this drawable's local space,
     // and whether they are clipped to localBounds().
-    virtual sf::Vector2f localToChildren(sf::Vector2f local) const { return local; }
-    virtual sf::Vector2f childrenToLocal(sf::Vector2f c) const { return c; }   // its exact inverse
+    virtual mcrf::Vector2f localToChildren(mcrf::Vector2f local) const { return local; }
+    virtual mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const { return c; }   // its exact inverse
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
     // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
     // origin or rotation: translate(offset) * localToParent() * translate(-position).
-    sf::Transform drawTransform(sf::Vector2f offset) const;
+    sf::Transform drawTransform(mcrf::Vector2f offset) const;
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
@@ -492,10 +492,10 @@ public:
     // #426: the properties drawable types share. Attribute assignment and animation
     // both write them through these setters, so `d.x = v` and `d.animate("x", v, ...)`
     // cannot drift apart.
-    void assignPosition(sf::Vector2f p);
-    void assignSize(sf::Vector2f s);
+    void assignPosition(mcrf::Vector2f p);
+    void assignSize(mcrf::Vector2f s);
     void assignRotation(float degrees);
-    void assignOrigin(sf::Vector2f o);
+    void assignOrigin(mcrf::Vector2f o);
     void assignOpacity(float o);
     void assignZIndex(int z);
 
@@ -535,13 +535,13 @@ public:
     virtual bool setProperty(const std::string& name, float value);
     virtual bool setProperty(const std::string& name, int value);
     virtual bool setProperty(const std::string& name, const sf::Color& value) { return false; }
-    virtual bool setProperty(const std::string& name, const sf::Vector2f& value);
+    virtual bool setProperty(const std::string& name, const mcrf::Vector2f& value);
     virtual bool setProperty(const std::string& name, const std::string& value) { return false; }
 
     virtual bool getProperty(const std::string& name, float& value) const;
     virtual bool getProperty(const std::string& name, int& value) const;
     virtual bool getProperty(const std::string& name, sf::Color& value) const { return false; }
-    virtual bool getProperty(const std::string& name, sf::Vector2f& value) const;
+    virtual bool getProperty(const std::string& name, mcrf::Vector2f& value) const;
     virtual bool getProperty(const std::string& name, std::string& value) const { return false; }
 
     // Check if a property name is valid for animation on this drawable type
@@ -551,10 +551,10 @@ public:
     // (#463): false with a Python error set. Only properties with a range override it.
     virtual bool checkFloatTarget(const std::string& name, float final_value) const { return true; }
     // The same for a Vector2f animation target ("size", "center", ...)
-    virtual bool checkVec2Target(const std::string& name, const sf::Vector2f& final_value) const { return true; }
+    virtual bool checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const { return true; }
     // A new size about to be assigned from Python (size, w, h, resize()): false with a Python error set
     // when the drawable cannot take it (a Grid whose camera arithmetic would overflow, #558).
-    virtual bool checkSize(sf::Vector2f s) const { return true; }
+    virtual bool checkSize(mcrf::Vector2f s) const { return true; }
 
     // #106: Shader uniform property helpers for animation support
     // These methods handle "shader.uniform_name" property paths
@@ -601,7 +601,7 @@ protected:
     mcrf::InputResult startDrag(const mcrf::InputEvent& ev) { return dragInput(ev, mcrf::InputResult::Pass); }
     bool draggable_ = false;
     bool dragging_ = false;
-    sf::Vector2f drag_grab_{};                    // the grabbed point, in local space
+    mcrf::Vector2f drag_grab_{};                    // the grabbed point, in local space
 
 private:
     // #730: the class part of pythonHandlers(), valid for one (type, version tag, epoch). `type`
@@ -621,7 +621,7 @@ protected:
     // #451: enableRenderTexture() records the size; the texture (a GL resource) is created
     // by realizeRenderTexture() when the drawable is first drawn.
     std::unique_ptr<sf::RenderTexture> render_texture;
-    sf::Vector2u render_texture_size{0, 0};
+    mcrf::Vector2u render_texture_size{0, 0};
     sf::Sprite render_sprite;
     bool use_render_texture = false;
     bool render_dirty = true;

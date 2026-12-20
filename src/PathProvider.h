@@ -22,7 +22,7 @@ public:
     // DijkstraProvider relies on the TCOD map used at compute time,
     // TargetProvider re-queries the live grid, AStarProvider trusts the
     // pre-computed path.
-    virtual sf::Vector2i nextStep(sf::Vector2i from, GridData& grid, bool* ok) = 0;
+    virtual mcrf::Vector2i nextStep(mcrf::Vector2i from, GridData& grid, bool* ok) = 0;
 
     // Hint for providers that hold iteration state (currently only A*).
     virtual void reset() {}
@@ -33,7 +33,7 @@ public:
 class DijkstraProvider : public PathProvider {
 public:
     explicit DijkstraProvider(std::shared_ptr<DijkstraMap> map);
-    sf::Vector2i nextStep(sf::Vector2i from, GridData& grid, bool* ok) override;
+    mcrf::Vector2i nextStep(mcrf::Vector2i from, GridData& grid, bool* ok) override;
 
 private:
     std::shared_ptr<DijkstraMap> map_;
@@ -42,12 +42,12 @@ private:
 // Replay a pre-computed A* path.
 class AStarProvider : public PathProvider {
 public:
-    explicit AStarProvider(std::vector<sf::Vector2i> path);
-    sf::Vector2i nextStep(sf::Vector2i from, GridData& grid, bool* ok) override;
+    explicit AStarProvider(std::vector<mcrf::Vector2i> path);
+    mcrf::Vector2i nextStep(mcrf::Vector2i from, GridData& grid, bool* ok) override;
     void reset() override { index_ = 0; }
 
 private:
-    std::vector<sf::Vector2i> path_;
+    std::vector<mcrf::Vector2i> path_;
     size_t index_ = 0;
 };
 
@@ -56,9 +56,9 @@ private:
 // straight-line neighbor is blocked - callers can treat that as BLOCKED.
 class TargetProvider : public PathProvider {
 public:
-    explicit TargetProvider(sf::Vector2i target);
-    sf::Vector2i nextStep(sf::Vector2i from, GridData& grid, bool* ok) override;
+    explicit TargetProvider(mcrf::Vector2i target);
+    mcrf::Vector2i nextStep(mcrf::Vector2i from, GridData& grid, bool* ok) override;
 
 private:
-    sf::Vector2i target_;
+    mcrf::Vector2i target_;
 };

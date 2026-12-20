@@ -127,7 +127,7 @@ void GameEngine::ProfilerOverlay::update(const ProfilingMetrics& metrics, const 
 
     // Update background size to fit text
     sf::FloatRect textBounds = text.getLocalBounds();
-    background.setSize(sf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
+    background.setSize(mcrf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
 }
 
 void GameEngine::ProfilerOverlay::render(sf::RenderTarget& target) {

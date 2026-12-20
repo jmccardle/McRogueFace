@@ -17,14 +17,14 @@ int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 
 // #601: the engine's pointer, in game coordinates, in every mode (it was window pixels of
 // the hardware cursor when windowed, and the automation cursor headless).
-static sf::Vector2i getMousePosition()
+static mcrf::Vector2i getMousePosition()
 {
     return McRFPy_Automation::pointerPosition();
 }
 
 PyObject* PyMouse::repr(PyObject* obj)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
     bool left = sf::Mouse::isButtonPressed(sf::Mouse::Left);
     bool right = sf::Mouse::isButtonPressed(sf::Mouse::Right);
     bool middle = sf::Mouse::isButtonPressed(sf::Mouse::Middle);
@@ -45,19 +45,19 @@ PyObject* PyMouse::repr(PyObject* obj)
 
 PyObject* PyMouse::get_x(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
     return PyLong_FromLong(pos.x);
 }
 
 PyObject* PyMouse::get_y(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
     return PyLong_FromLong(pos.y);
 }
 
 PyObject* PyMouse::get_pos(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
 
     // Return a Vector object
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)pos.x, (float)pos.y);

@@ -60,7 +60,7 @@ public:
     static void sleep_ms(int milliseconds);
     
     // #601 - The engine's pointer position, game coordinates (rounded); (0, 0) without an engine.
-    static sf::Vector2i pointerPosition();
+    static mcrf::Vector2i pointerPosition();
 
 private:
     static GameEngine* getGameEngine();

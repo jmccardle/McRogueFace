@@ -102,7 +102,7 @@ bool animation_target(PyObject* value, AnimKind kind, const char* property, Anim
             break;
 
         case AnimKind::Vector: {
-            sf::Vector2f v;
+            mcrf::Vector2f v;
             if (!to_vector2f(value, v, property)) return false;
             out = v;
             return true;

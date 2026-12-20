@@ -62,7 +62,7 @@ public:
     ~Viewport3D();
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override final;
     PyObjectsEnum derived_type() override final;
     // Geometry (#692): no rotation or origin is exposed, so localToParent() is translate(pos)
     sf::FloatRect localBounds() const override { return sf::FloatRect(0.f, 0.f, size_.x, size_.y); }
@@ -351,11 +351,11 @@ public:
     // Animation property system
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
     bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
     // Where an animation ends must be a value assigning would accept (#607, #609): fov in
@@ -373,7 +373,7 @@ public:
 
 private:
     // Display size (screen coordinates)
-    sf::Vector2f size_;
+    mcrf::Vector2f size_;
 
     // Internal render target dimensions (PS1 was 320x240)
     int internalWidth_ = 320;
@@ -467,7 +467,7 @@ private:
     void beginPass(Shader3D& shader, const mat4& view, const mat4& proj);
 
     // Blit FBO to screen
-    void blitToScreen(sf::Vector2f offset, sf::RenderTarget& target);
+    void blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target);
 };
 
 /// #659: a nav cell (x, z) from a Python object, as 2D reads a grid cell: an Entity3D in

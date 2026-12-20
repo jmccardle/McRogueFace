@@ -11,11 +11,11 @@
 class HeadlessRenderer {
 private:
     std::unique_ptr<sf::RenderTexture> render_texture;
-    sf::Vector2u size;
+    mcrf::Vector2u size;
 
 public:
     explicit HeadlessRenderer(unsigned width = 1024, unsigned height = 768) : size(width, height) {}
-    sf::Vector2u getSize() const { return size; }
+    mcrf::Vector2u getSize() const { return size; }
     bool created() const { return render_texture != nullptr; }
     // Creates the texture. Throws mcrf::NoDisplayError when there is no display.
     sf::RenderTarget& getRenderTarget();

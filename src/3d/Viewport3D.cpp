@@ -66,7 +66,7 @@ Viewport3D::Viewport3D()
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
     liveViewports().push_back(this);
-    position = sf::Vector2f(0, 0);
+    position = mcrf::Vector2f(0, 0);
     camera_.setAspect(size_.x / size_.y);
 }
 
@@ -76,7 +76,7 @@ Viewport3D::Viewport3D(float x, float y, float width, float height)
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
     liveViewports().push_back(this);
-    position = sf::Vector2f(x, y);
+    position = mcrf::Vector2f(x, y);
     camera_.setAspect(size_.x / size_.y);
 }
 
@@ -108,7 +108,7 @@ Viewport3D::~Viewport3D() {
 // UIDrawable Interface
 // =============================================================================
 
-void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
 #ifdef MCRF_HAS_GL
@@ -1222,7 +1222,7 @@ void Viewport3D::render3DContent() {
 #endif
 }
 
-void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target) {
     // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
     // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
     // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
@@ -1285,7 +1285,7 @@ bool Viewport3D::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool Viewport3D::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool Viewport3D::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1306,7 +1306,7 @@ bool Viewport3D::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool Viewport3D::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool Viewport3D::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
@@ -1369,7 +1369,7 @@ static PyObject* Viewport3D_get_pos(PyViewport3DObject* self, void* closure) {
 }
 
 static int Viewport3D_set_pos(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Vector2f pos;
+    mcrf::Vector2f pos;
     if (!mcrf::to_vector2f(value, pos, "pos")) return -1;
     self->data->assignPosition(pos);  // #426: shared with animation
     return 0;
@@ -1421,11 +1421,11 @@ static int Viewport3D_set_h(PyViewport3DObject* self, PyObject* value, void* clo
 }
 
 static PyObject* Viewport3D_get_size(PyViewport3DObject* self, void* closure) {
-    return PyVector(sf::Vector2f(self->data->getWidth(), self->data->getHeight())).pyObject();
+    return PyVector(mcrf::Vector2f(self->data->getWidth(), self->data->getHeight())).pyObject();
 }
 
 static int Viewport3D_set_size(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Vector2f size;
+    mcrf::Vector2f size;
     if (!mcrf::to_vector2f(value, size, "size")) return -1;
     self->data->assignSize(size);
     return 0;
@@ -1960,14 +1960,14 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 
     // Position
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f pos;
+        mcrf::Vector2f pos;
         if (!mcrf::to_vector2f(pos_obj, pos, "pos")) return -1;
         self->data->position = pos;
     }
 
     // Size
     if (size_obj && size_obj != Py_None) {
-        sf::Vector2f sz;
+        mcrf::Vector2f sz;
         if (!mcrf::to_vector2f(size_obj, sz, "size")) return -1;  // checked converter (#540)
         self->data->setSize(sz.x, sz.y);
     }
@@ -2330,7 +2330,7 @@ static PyObject* Viewport3D_get_dijkstra_map(PyViewport3DObject* self, PyObject*
 
     auto dijkstra = std::make_shared<DijkstraMap>(std::static_pointer_cast<const NavSource>(vp),
                                                   req.roots, diagonal_cost, req.radius,
-                                                  req.heuristic, std::vector<sf::Vector2i>());
+                                                  req.heuristic, std::vector<mcrf::Vector2i>());
     return DijkstraMap::pyobject_for(dijkstra);
 }
 

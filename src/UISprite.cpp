@@ -19,16 +19,16 @@ UISprite::UISprite()
 : sprite_index(0), ptex(nullptr)
 {
     // Initialize sprite to safe defaults
-    position = sf::Vector2f(0.0f, 0.0f);  // Set base class position
+    position = mcrf::Vector2f(0.0f, 0.0f);  // Set base class position
     sprite.setPosition(position);         // Sync sprite position
     sprite.setScale(1.0f, 1.0f);
 }
 
-UISprite::UISprite(std::shared_ptr<PyTexture> _ptex, int _sprite_index, sf::Vector2f _pos, float _scale)
+UISprite::UISprite(std::shared_ptr<PyTexture> _ptex, int _sprite_index, mcrf::Vector2f _pos, float _scale)
 : ptex(_ptex), sprite_index(_sprite_index)
 {
     position = _pos;  // Set base class position
-    sprite = ptex->sprite(sprite_index, position, sf::Vector2f(_scale, _scale));
+    sprite = ptex->sprite(sprite_index, position, mcrf::Vector2f(_scale, _scale));
 }
 
 UISprite::UISprite(const UISprite& other) 
@@ -68,7 +68,7 @@ UISprite& UISprite::operator=(UISprite&& other) noexcept {
 }
 
 /*
-void UISprite::render(sf::Vector2f offset)
+void UISprite::render(mcrf::Vector2f offset)
 {
     sprite.move(offset);
     Resources::game->getWindow().draw(sprite);
@@ -76,7 +76,7 @@ void UISprite::render(sf::Vector2f offset)
 }
 */
 
-void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     // Check visibility
     if (!visible) return;
@@ -118,7 +118,7 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
         result_sprite.setColor(sf::Color(o, o, o, o));
 
         // Apply engine uniforms
-        sf::Vector2f resolution(bounds.width, bounds.height);
+        mcrf::Vector2f resolution(bounds.width, bounds.height);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
 
         // Apply user uniforms
@@ -141,7 +141,7 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target)
     sprite.setColor(color);
 }
 
-void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target,
+void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target,
                       const std::shared_ptr<PyTexture>& inherited)
 {
     if (ptex || !inherited) {
@@ -155,13 +155,13 @@ void UISprite::render(sf::Vector2f offset, sf::RenderTarget& target,
     sprite = own;   // don't keep a pointer into a texture we don't own
 }
 
-void UISprite::setPosition(sf::Vector2f pos)
+void UISprite::setPosition(mcrf::Vector2f pos)
 {
     position = pos;  // Update base class position
     sprite.setPosition(position);  // Sync sprite position
 }
 
-void UISprite::setScale(sf::Vector2f s)
+void UISprite::setScale(mcrf::Vector2f s)
 {
     sprite.setScale(s);
 }
@@ -189,12 +189,12 @@ void UISprite::setSpriteIndex(int _sprite_index)
     if (ptex) sprite = ptex->sprite(sprite_index, position, sprite.getScale());  // Use base class position
 }
 
-sf::Vector2f UISprite::getScale() const
+mcrf::Vector2f UISprite::getScale() const
 {
     return sprite.getScale();
 }
 
-sf::Vector2f UISprite::getPosition()
+mcrf::Vector2f UISprite::getPosition()
 {
     return position;  // Return base class position
 }
@@ -217,7 +217,7 @@ PyObjectsEnum UISprite::derived_type()
 sf::FloatRect UISprite::localBounds() const
 {
     const sf::FloatRect lb = sprite.getLocalBounds();
-    const sf::Vector2f s = sprite.getScale();
+    const mcrf::Vector2f s = sprite.getScale();
     return sf::FloatRect(0.f, 0.f, lb.width * s.x, lb.height * s.y);
 }
 
@@ -285,23 +285,23 @@ int UISprite::set_float_member(PyUISpriteObject* self, PyObject* value, void* cl
     static const char* const member_names[] = {"x", "y", "scale", "scale_x", "scale_y"};
     if (!mcrf::to_float(value, val, (member_ptr >= 0 && member_ptr < 5) ? member_names[member_ptr] : "value")) return -1;
     if (member_ptr == 0) { //x
-        self->data->setPosition(sf::Vector2f(val, self->data->getPosition().y));
+        self->data->setPosition(mcrf::Vector2f(val, self->data->getPosition().y));
         self->data->markCompositeDirty(); // #291: position change
     }
     else if (member_ptr == 1) { //y
-        self->data->setPosition(sf::Vector2f(self->data->getPosition().x, val));
+        self->data->setPosition(mcrf::Vector2f(self->data->getPosition().x, val));
         self->data->markCompositeDirty(); // #291: position change
     }
     else if (member_ptr == 2) { // scale (uniform)
-        self->data->setScale(sf::Vector2f(val, val));
+        self->data->setScale(mcrf::Vector2f(val, val));
         self->data->markDirty(); // #291: visual change
     }
     else if (member_ptr == 3) { // scale_x
-        self->data->setScale(sf::Vector2f(val, self->data->getScale().y));
+        self->data->setScale(mcrf::Vector2f(val, self->data->getScale().y));
         self->data->markDirty(); // #291: visual change
     }
     else if (member_ptr == 4) { // scale_y
-        self->data->setScale(sf::Vector2f(self->data->getScale().x, val));
+        self->data->setScale(mcrf::Vector2f(self->data->getScale().x, val));
         self->data->markDirty(); // #291: visual change
     }
     return 0;
@@ -385,7 +385,7 @@ PyObject* UISprite::get_pos(PyUISpriteObject* self, void* closure)
     auto obj = (PyVectorObject*)type->tp_alloc(type, 0);
     if (obj) {
         auto pos = self->data->getPosition();
-        obj->data = sf::Vector2f(pos.x, pos.y);
+        obj->data = mcrf::Vector2f(pos.x, pos.y);
     }
     return (PyObject*)obj;
 }
@@ -507,7 +507,7 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
     
     // pos: the checked converter (#540 item 12); without it the x / y keywords are used.
     if (pos_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(pos_obj, v, "pos")) return -1;
         x = v.x;
         y = v.y;
@@ -548,7 +548,7 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
 
             // Render the frame to the texture
             render_tex.clear(sf::Color::Transparent);
-            pyframe->data->render(sf::Vector2f(0, 0), render_tex);
+            pyframe->data->render(mcrf::Vector2f(0, 0), render_tex);
             render_tex.display();
 
             // Create PyTexture from the rendered content
@@ -574,15 +574,15 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
     }
     
     // Create the sprite
-    self->data = std::make_shared<UISprite>(texture_ptr, sprite_index, sf::Vector2f(x, y), scale);
+    self->data = std::make_shared<UISprite>(texture_ptr, sprite_index, mcrf::Vector2f(x, y), scale);
     
     // Set scale properties
     if (scale_x != 1.0f || scale_y != 1.0f) {
         // If scale_x or scale_y were explicitly set, use them
-        self->data->setScale(sf::Vector2f(scale_x, scale_y));
+        self->data->setScale(mcrf::Vector2f(scale_x, scale_y));
     } else if (scale != 1.0f) {
         // Otherwise use uniform scale
-        self->data->setScale(sf::Vector2f(scale, scale));
+        self->data->setScale(mcrf::Vector2f(scale, scale));
     }
     
     // Set other properties
@@ -624,17 +624,17 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
 // rotation, origin, opacity, z_index) are handled by UIDrawable (#426).
 bool UISprite::setProperty(const std::string& name, float value) {
     if (name == "scale") {
-        sprite.setScale(sf::Vector2f(value, value));
+        sprite.setScale(mcrf::Vector2f(value, value));
         markDirty();  // #144 - Content change
         return true;
     }
     else if (name == "scale_x") {
-        sprite.setScale(sf::Vector2f(value, sprite.getScale().y));
+        sprite.setScale(mcrf::Vector2f(value, sprite.getScale().y));
         markDirty();  // #144 - Content change
         return true;
     }
     else if (name == "scale_y") {
-        sprite.setScale(sf::Vector2f(sprite.getScale().x, value));
+        sprite.setScale(mcrf::Vector2f(sprite.getScale().x, value));
         markDirty();  // #144 - Content change
         return true;
     }
@@ -674,11 +674,11 @@ bool UISprite::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UISprite::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UISprite::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UISprite::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UISprite::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 

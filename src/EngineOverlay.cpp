@@ -57,7 +57,7 @@ bool EngineOverlay::contains(const UIDrawable& d) const
 
 InputRoot EngineOverlay::inputRoot() const
 {
-    return InputRoot{members_, sf::Vector2f(0.f, 0.f), InputRoot::Space::Window, root_->visible};
+    return InputRoot{members_, mcrf::Vector2f(0.f, 0.f), InputRoot::Space::Window, root_->visible};
 }
 
 bool EngineOverlay::focusable(const UIDrawable& d) const
@@ -106,7 +106,7 @@ InputResult EngineOverlay::routeFocusChain(WindowInput& in, const InputEvent& ev
     return bubble(root, path, e, true);
 }
 
-void EngineOverlay::resize(sf::Vector2u size)
+void EngineOverlay::resize(mcrf::Vector2u size)
 {
     root_->resize(static_cast<float>(size.x), static_cast<float>(size.y));
 }
@@ -115,9 +115,9 @@ void EngineOverlay::draw(sf::RenderTarget& target)
 {
     if (empty()) return;
     const sf::View saved = target.getView();   // the window carries the game view
-    const sf::Vector2f size = root_->box.getSize();
+    const mcrf::Vector2f size = root_->box.getSize();
     target.setView(sf::View(sf::FloatRect(0.f, 0.f, size.x, size.y)));
-    root_->render(sf::Vector2f(0.f, 0.f), target);
+    root_->render(mcrf::Vector2f(0.f, 0.f), target);
     target.setView(saved);
 }
 

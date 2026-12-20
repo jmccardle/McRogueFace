@@ -138,7 +138,7 @@ bool to_float(PyObject* value, float& out, const char* what, bool check_finite)
     return true;
 }
 
-bool to_vector2f(PyObject* arg, sf::Vector2f& out, const char* what)
+bool to_vector2f(PyObject* arg, mcrf::Vector2f& out, const char* what)
 {
     // Exactly a Vector (by type) or a 2-sequence of real numbers, through the position helper:
     // new references to both items before any conversion (#543), nan/inf is ValueError and a
@@ -146,7 +146,7 @@ bool to_vector2f(PyObject* arg, sf::Vector2f& out, const char* what)
     // the argument. No fallback through Vector()'s own parser.
     float x, y;
     if (!PyPositionHelper::FromObject(arg, &x, &y, what)) return false;
-    out = sf::Vector2f(x, y);
+    out = mcrf::Vector2f(x, y);
     return true;
 }
 
@@ -194,11 +194,11 @@ bool to_cell(PyObject* value, int& out, const char* what)
     return PyPositionHelper::IntFromObject(value, &out, what);
 }
 
-bool to_cell_pos(PyObject* value, sf::Vector2i& out, const char* what)
+bool to_cell_pos(PyObject* value, mcrf::Vector2i& out, const char* what)
 {
     int x, y;
     if (!PyPositionHelper::FromObjectInt(value, &x, &y, what)) return false;
-    out = sf::Vector2i(x, y);
+    out = mcrf::Vector2i(x, y);
     return true;
 }
 

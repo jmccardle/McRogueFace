@@ -429,7 +429,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         mcrf::PyRef history(block ? strList(c->input()->history) : nullptr);
         if (!history) return nullptr;
         const std::string log = c->log()->logText(), input = c->input()->text(), last = c->lastRunBytes();
-        const sf::Vector2f es = c->expandedSize();
+        const mcrf::Vector2f es = c->expandedSize();
         console = mcrf::PyRef(Py_BuildValue(
             "{s:O,s:O,s:s,s:s#,s:s#,s:s#,s:O,s:s,s:O,s:O,s:s,s:(ff),s:(ff),s:(ff)}", "visible",
             tools.consoleVisible() ? Py_True : Py_False, "focused", tools.focusWithin(c) ? Py_True : Py_False,
@@ -470,7 +470,7 @@ PyObject* consoleState(PyObject*, PyObject*)
     mcrf::PyRef editor(Py_NewRef(Py_None));
     if (auto* e = tools.editor()) {
         const std::string text = e->editor()->text();
-        const sf::Vector2f es = e->expandedSize();
+        const mcrf::Vector2f es = e->expandedSize();
         editor = mcrf::PyRef(Py_BuildValue("{s:O,s:O,s:O,s:s#,s:s,s:s,s:(ff),s:(ff)}", "visible",
                                            tools.editorVisible() ? Py_True : Py_False, "open",
                                            tools.editorOpen() ? Py_True : Py_False, "focused",
@@ -514,7 +514,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         TerminalLayer* term = tree.surface().term();
         const std::string screen = term ? term->screenText() : std::string();
         auto content = x->content();
-        const sf::Vector2f es = x->expandedSize();
+        const mcrf::Vector2f es = x->expandedSize();
         explorer = mcrf::PyRef(Py_BuildValue(
             "{s:s#,s:i,s:(ii),s:O,s:O,s:s,s:s#,s:O,s:O,s:(ffff),s:(ff),s:(ff),s:i}", "screen", screen.data(),
             (Py_ssize_t)screen.size(), "view_rows", view_rows, "cell", tree.cellSize().x, tree.cellSize().y, "visible",

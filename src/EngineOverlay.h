@@ -75,7 +75,7 @@ public:
     InputResult routeFocusChain(WindowInput& in, const InputEvent& ev);
 
     // The window was resized (or created): the root spans `size` window pixels.
-    void resize(sf::Vector2u size);
+    void resize(mcrf::Vector2u size);
     // Draw the content in window pixels onto `target` (the window, never a capture target);
     // nothing, and no view change, when the overlay is empty.
     void draw(sf::RenderTarget& target);

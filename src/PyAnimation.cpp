@@ -89,7 +89,7 @@ int PyAnimation::init(PyAnimationObject* self, PyObject* args, PyObject* kwds) {
             float x, y;
             if (!mcrf::to_float(PyTuple_GetItem(target_value, 0), x, "target_value[0]") ||
                 !mcrf::to_float(PyTuple_GetItem(target_value, 1), y, "target_value[1]")) return -1;  // #540 item 12
-            animValue = sf::Vector2f(x, y);
+            animValue = mcrf::Vector2f(x, y);
         }
         else if (size == 3 || size == 4) {
             // Color (RGB or RGBA)
@@ -336,7 +336,7 @@ PyObject* PyAnimation::get_current_value(PyAnimationObject* self, PyObject* args
         else if constexpr (std::is_same_v<T, sf::Color>) {
             return Py_BuildValue("(iiii)", val.r, val.g, val.b, val.a);
         }
-        else if constexpr (std::is_same_v<T, sf::Vector2f>) {
+        else if constexpr (std::is_same_v<T, mcrf::Vector2f>) {
             return Py_BuildValue("(ff)", val.x, val.y);
         }
         else if constexpr (std::is_same_v<T, std::string>) {

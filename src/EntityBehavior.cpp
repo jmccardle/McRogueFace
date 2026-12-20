@@ -52,10 +52,10 @@ static BehaviorOutput executeNoise(UIEntity& entity, GridData& grid, bool includ
     int cy = entity.cell_position.y;
 
     // Build candidate moves
-    std::vector<sf::Vector2i> candidates;
+    std::vector<mcrf::Vector2i> candidates;
     // Cardinal directions
-    sf::Vector2i dirs4[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
-    sf::Vector2i dirs8[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0},
+    mcrf::Vector2i dirs4[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+    mcrf::Vector2i dirs8[] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0},
                             {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
 
     auto* dirs = include_diagonals ? dirs8 : dirs4;
@@ -260,7 +260,7 @@ static BehaviorOutput executeProviderStep(UIEntity& entity, GridData& grid) {
     int cx = entity.cell_position.x;
     int cy = entity.cell_position.y;
     bool ok = false;
-    sf::Vector2i next = behavior.path_provider->nextStep({cx, cy}, grid, &ok);
+    mcrf::Vector2i next = behavior.path_provider->nextStep({cx, cy}, grid, &ok);
 
     if (!ok) {
         return {BehaviorResult::BLOCKED, {cx, cy}};

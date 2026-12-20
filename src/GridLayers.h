@@ -50,7 +50,7 @@ public:
     int cached_cell_width, cached_cell_height;                  // Cell size used for cached textures
     // #454: the cell size the cached chunks were last drawn at. Views of one GridData can draw
     // at different cell sizes, so a different one redraws them (see syncDrawnCellSize).
-    sf::Vector2i drawn_cell_size{0, 0};
+    mcrf::Vector2i drawn_cell_size{0, 0};
     void syncDrawnCellSize(int cell_width, int cell_height);
 
     // #430: PythonObjectCache key for this layer's ColorLayer/TileLayer wrapper

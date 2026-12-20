@@ -35,7 +35,7 @@ class ExplorerPanel : public UIPanel {
 public:
     explicit ExplorerPanel(DevTools& tools);
     ~ExplorerPanel() override;
-    static std::shared_ptr<ExplorerPanel> create(DevTools& tools, sf::Vector2f size);
+    static std::shared_ptr<ExplorerPanel> create(DevTools& tools, mcrf::Vector2f size);
 
     void resize(float w, float h) override;
     unsigned inputInterest() const override;

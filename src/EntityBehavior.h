@@ -42,7 +42,7 @@ enum class BehaviorResult {
 // =============================================================================
 struct BehaviorOutput {
     BehaviorResult result = BehaviorResult::NO_ACTION;
-    sf::Vector2i target_cell{0, 0};  // For MOVED/BLOCKED: the intended destination
+    mcrf::Vector2i target_cell{0, 0};  // For MOVED/BLOCKED: the intended destination
 };
 
 // =============================================================================
@@ -52,10 +52,10 @@ struct EntityBehavior {
     BehaviorType type = BehaviorType::IDLE;
 
     // Waypoint/path data
-    std::vector<sf::Vector2i> waypoints;
+    std::vector<mcrf::Vector2i> waypoints;
     int current_waypoint_index = 0;
     int patrol_direction = 1;  // +1 forward, -1 backward
-    std::vector<sf::Vector2i> current_path;
+    std::vector<mcrf::Vector2i> current_path;
     int path_step_index = 0;
 
     // Sleep data

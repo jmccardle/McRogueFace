@@ -26,7 +26,7 @@ public:
     explicit EditorPanel(DevTools& tools);
     ~EditorPanel() override;
     // Built with its parts. Throws std::runtime_error (mcrf::NoDisplayError included).
-    static std::shared_ptr<EditorPanel> create(DevTools& tools, sf::Vector2f size);
+    static std::shared_ptr<EditorPanel> create(DevTools& tools, mcrf::Vector2f size);
 
     void resize(float w, float h) override;
     unsigned inputInterest() const override;

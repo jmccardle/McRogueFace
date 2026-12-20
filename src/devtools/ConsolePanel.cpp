@@ -57,7 +57,7 @@ ConsolePanel::ConsolePanel(DevTools& tools) : tools_(tools), channel_(std::make_
 
 ConsolePanel::~ConsolePanel() = default;
 
-std::shared_ptr<ConsolePanel> ConsolePanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<ConsolePanel> ConsolePanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<ConsolePanel>(tools);
     p->title = "Console";
@@ -171,7 +171,7 @@ void ConsolePanel::layoutContent()
     const Theme& t = theme();
     laid_theme_gen_ = t.generation;
     input_->restyle();
-    const sf::Vector2i cell = input_->cellSize();
+    const mcrf::Vector2i cell = input_->cellSize();
     const float pad = t.padding;
     const float cw = c->localBounds().width, ch = c->localBounds().height;
     const float input_h = static_cast<float>(cell.y) + 2.f * pad;
@@ -202,11 +202,11 @@ void ConsolePanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);   // the title bar, the buttons and the rows follow
 }
 
-void ConsolePanel::render(sf::Vector2f offset, sf::RenderTarget& target)
+void ConsolePanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible) return;
     const Theme& t = theme();
@@ -221,7 +221,7 @@ void ConsolePanel::render(sf::Vector2f offset, sf::RenderTarget& target)
     prompt_text_.setCharacterSize(W::effectiveFontSize(input_->font_choice, t));
     prompt_text_.setString(mcrf::from_utf8(prompt_));   // #477
     prompt_text_.setFillColor(W::faded(t.ansi[3], opacity));
-    const sf::Vector2f at = offset + position + c->position + input_->position;
+    const mcrf::Vector2f at = offset + position + c->position + input_->position;
     const float line = font->font.getLineSpacing(prompt_text_.getCharacterSize());
     const float row_h = input_->localBounds().height;
     prompt_text_.setPosition(std::round(offset.x + position.x + c->position.x + t.padding),

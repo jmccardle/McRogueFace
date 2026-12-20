@@ -330,7 +330,7 @@ private:
     SceneTransition transition;
     
     // Viewport system
-    sf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
+    mcrf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
     sf::View gameView;                        // View for the game content
     ViewportMode viewportMode = ViewportMode::Fit;
 
@@ -395,7 +395,7 @@ public:
     // creates it, so size queries and window checks don't need a display.
     sf::RenderTarget* getRenderTargetPtr() { return render_target; }
     // The size of the render target, whether or not it has been created.
-    sf::Vector2u renderSize() const;
+    mcrf::Vector2u renderSize() const;
     void run();
     // #557: leave the process the way a top-level sys.exit() does, for the SystemExit a
     // callback raised in the frame that just unwound. Does not return, except in inspect mode.
@@ -443,7 +443,7 @@ public:
 
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
-    sf::Vector2f pointerPosition() const { return main_input.pointer; }
+    mcrf::Vector2f pointerPosition() const { return main_input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
@@ -571,7 +571,7 @@ private:
     void refreshOverlayHover();
     // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
     // diff, against nothing; exits report `pos` / `pixel`.
-    void clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel);
+    void clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel);
     // The current scene stops being current: its drawables leave the hover state (with their
     // exits); the overlay's keep theirs. At the last pointer position.
     void clearSceneHover(mcrf::WindowInput& in);
@@ -619,15 +619,15 @@ public:
     
     // Viewport system
     void setGameResolution(unsigned int width, unsigned int height);
-    sf::Vector2u getGameResolution() const { return gameResolution; }
+    mcrf::Vector2u getGameResolution() const { return gameResolution; }
     void setViewportMode(ViewportMode mode);
     ViewportMode getViewportMode() const { return viewportMode; }
     std::string getViewportModeString() const;
-    sf::Vector2f windowToGameCoords(const sf::Vector2f& windowPos) const;
+    mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
     // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
     // injects in game coordinates (#601). Both are written out once (src/ViewMapping.h), from
     // the game view and the render size, so they are exact inverses on every backend.
-    sf::Vector2f gameToWindowCoords(const sf::Vector2f& gamePos) const;
+    mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
 
     // Shader system (#106) - shared intermediate texture for shader rendering
     static sf::RenderTexture& getShaderIntermediate();

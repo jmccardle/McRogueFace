@@ -1774,22 +1774,22 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
     auto solid = [&](float x0, float y0, float x1, float y1, sf::Color c) {
-        const sf::Vector2f uv(wu, wv);
-        const sf::Vector2f a(ox + x0 * s, oy + y0 * s), b(ox + x1 * s, oy + y0 * s);
-        const sf::Vector2f d(ox + x0 * s, oy + y1 * s), e(ox + x1 * s, oy + y1 * s);
+        const mcrf::Vector2f uv(wu, wv);
+        const mcrf::Vector2f a(ox + x0 * s, oy + y0 * s), b(ox + x1 * s, oy + y0 * s);
+        const mcrf::Vector2f d(ox + x0 * s, oy + y1 * s), e(ox + x1 * s, oy + y1 * s);
         verts.emplace_back(a, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(b, c, uv);
         verts.emplace_back(b, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(e, c, uv);
     };
     auto glyph = [&](int tile, float x0, float y0, float shear_top, float shear_bottom, sf::Color c) {
         const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
         const float v = static_cast<float>((tile / sheet_w) * tex.sprite_height);
-        const sf::Vector2f a(ox + (x0 + shear_top) * s, oy + y0 * s), b(ox + (x0 + cw + shear_top) * s, oy + y0 * s);
-        const sf::Vector2f d(ox + (x0 + shear_bottom) * s, oy + (y0 + ch) * s);
-        const sf::Vector2f e(ox + (x0 + cw + shear_bottom) * s, oy + (y0 + ch) * s);
-        verts.emplace_back(a, c, sf::Vector2f(u, v)); verts.emplace_back(d, c, sf::Vector2f(u, v + sh));
-        verts.emplace_back(b, c, sf::Vector2f(u + sw, v));
-        verts.emplace_back(b, c, sf::Vector2f(u + sw, v)); verts.emplace_back(d, c, sf::Vector2f(u, v + sh));
-        verts.emplace_back(e, c, sf::Vector2f(u + sw, v + sh));
+        const mcrf::Vector2f a(ox + (x0 + shear_top) * s, oy + y0 * s), b(ox + (x0 + cw + shear_top) * s, oy + y0 * s);
+        const mcrf::Vector2f d(ox + (x0 + shear_bottom) * s, oy + (y0 + ch) * s);
+        const mcrf::Vector2f e(ox + (x0 + cw + shear_bottom) * s, oy + (y0 + ch) * s);
+        verts.emplace_back(a, c, mcrf::Vector2f(u, v)); verts.emplace_back(d, c, mcrf::Vector2f(u, v + sh));
+        verts.emplace_back(b, c, mcrf::Vector2f(u + sw, v));
+        verts.emplace_back(b, c, mcrf::Vector2f(u + sw, v)); verts.emplace_back(d, c, mcrf::Vector2f(u, v + sh));
+        verts.emplace_back(e, c, mcrf::Vector2f(u + sw, v + sh));
     };
 
     const bool hide_blink = blink_interval_ms_ > 0 && !blink_on_;
@@ -1932,9 +1932,9 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
 
     std::vector<sf::Vertex> v;
     auto solid = [&](float a, float b, float c, float d, sf::Color col) {
-        const sf::Vector2f uv(wu, wv);
-        const sf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
-        const sf::Vector2f p2(ox + a * zoom, oy + d * zoom), p3(ox + c * zoom, oy + d * zoom);
+        const mcrf::Vector2f uv(wu, wv);
+        const mcrf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
+        const mcrf::Vector2f p2(ox + a * zoom, oy + d * zoom), p3(ox + c * zoom, oy + d * zoom);
         v.emplace_back(p0, col, uv); v.emplace_back(p2, col, uv); v.emplace_back(p1, col, uv);
         v.emplace_back(p1, col, uv); v.emplace_back(p2, col, uv); v.emplace_back(p3, col, uv);
     };
@@ -1963,11 +1963,11 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
                 const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
                 const float tv = static_cast<float>((tile / sheet_w) * tex.sprite_height);
                 const float gx = ox + k * cw * zoom;
-                const sf::Vector2f p0(gx, oy), p1(gx + cw * zoom, oy), p2(gx, oy + ch * zoom), p3(gx + cw * zoom, oy + ch * zoom);
-                v.emplace_back(p0, under, sf::Vector2f(u, tv)); v.emplace_back(p2, under, sf::Vector2f(u, tv + sh));
-                v.emplace_back(p1, under, sf::Vector2f(u + sw, tv));
-                v.emplace_back(p1, under, sf::Vector2f(u + sw, tv)); v.emplace_back(p2, under, sf::Vector2f(u, tv + sh));
-                v.emplace_back(p3, under, sf::Vector2f(u + sw, tv + sh));
+                const mcrf::Vector2f p0(gx, oy), p1(gx + cw * zoom, oy), p2(gx, oy + ch * zoom), p3(gx + cw * zoom, oy + ch * zoom);
+                v.emplace_back(p0, under, mcrf::Vector2f(u, tv)); v.emplace_back(p2, under, mcrf::Vector2f(u, tv + sh));
+                v.emplace_back(p1, under, mcrf::Vector2f(u + sw, tv));
+                v.emplace_back(p1, under, mcrf::Vector2f(u + sw, tv)); v.emplace_back(p2, under, mcrf::Vector2f(u, tv + sh));
+                v.emplace_back(p3, under, mcrf::Vector2f(u + sw, tv + sh));
             }
             break;
         }
@@ -2018,8 +2018,8 @@ void TerminalLayer::render(sf::RenderTarget& target,
                 continue;
             }
             sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
+            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
+            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
             target.draw(chunk_sprite, kPremultipliedBlend);
         }
     }
@@ -2823,7 +2823,7 @@ static PyObject* TL_scroll(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    sf::Vector2f delta;
+    mcrf::Vector2f delta;
     if (!mcrf::to_vector2f(delta_obj, delta, "delta")) return nullptr;
     if (std::fabs(delta.x) > kMaxWheelNotches || std::fabs(delta.y) > kMaxWheelNotches) {
         PyErr_Format(PyExc_ValueError, "delta is in wheel notches and must be within +/-%d per axis",

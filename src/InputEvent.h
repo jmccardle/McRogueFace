@@ -42,16 +42,16 @@ struct InputEvent {
     Modifiers mods;              // as of this event (#497/#511)
     bool      injected = false;  // automation
     // pointer kinds
-    sf::Vector2f pos;            // game coordinates (what Python receives)
-    sf::Vector2f pixel;          // #730: the same point in window pixels (the engine overlay's space)
-    sf::Vector2f local;          // pos in the receiver's local space; rewritten per delivery
+    mcrf::Vector2f pos;            // game coordinates (what Python receives)
+    mcrf::Vector2f pixel;          // #730: the same point in window pixels (the engine overlay's space)
+    mcrf::Vector2f local;          // pos in the receiver's local space; rewritten per delivery
     bool      located = true;    // #730: false when the receiver could not be located under a root
                                  // (removed, or its chain detached): `local` is then just `pos`
     bool      over = true;       // receiver is on the current hit path (false: capture, elsewhere)
     unsigned  buttons_down = 0;  // bit per sf::Mouse::Button held, this event's own change included
     sf::Mouse::Button button = sf::Mouse::Left;   // MouseButton
     KeyState  state = KeyState::Pressed;          // MouseButton, Key
-    sf::Vector2f scroll;         // Scroll: notches, +y = wheel up, +x = right; one axis per event
+    mcrf::Vector2f scroll;         // Scroll: notches, +y = wheel up, +x = right; one axis per event
     sf::Keyboard::Key key = sf::Keyboard::Unknown;  // Key
     uint32_t  codepoint = 0;     // Text (as the backend reported it; GameEngine::dispatchText filters)
     UIDrawable* target = nullptr;  // deepest node of the path (valid for the dispatch only)
@@ -70,11 +70,11 @@ struct WindowInput {
     // text goes to the overlay only.
     uint64_t overlay_took_keystroke = 0;
 
-    sf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
-    sf::Vector2f pointer_px{0.f, 0.f};  // #730: the same point in window pixels
-    sf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);
+    mcrf::Vector2f pointer{0.f, 0.f};  // #601: game coordinates, as of the last mouse event
+    mcrf::Vector2f pointer_px{0.f, 0.f};  // #730: the same point in window pixels
+    mcrf::Vector2f hover_pos{0.f, 0.f};  // #363: position of the last hover event (MouseMoved);
                                        // a window leave reports it to the exit callbacks
-    sf::Vector2f hover_px{0.f, 0.f};   // #730: the same point in window pixels
+    mcrf::Vector2f hover_px{0.f, 0.f};   // #730: the same point in window pixels
     // #730: a pointer event (real or injected) has placed the pointer in the window, and it has
     // not left it or lost the focus since: `pointer` is where it still is.
     bool pointer_in_window = false;

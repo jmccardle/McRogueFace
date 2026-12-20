@@ -222,7 +222,7 @@ PyObject* PyShader::set_uniform(PyShaderObject* self, PyObject* args, PyObject* 
 }
 
 // Static helper: apply engine-provided uniforms
-void PyShader::applyEngineUniforms(sf::Shader& shader, sf::Vector2f resolution)
+void PyShader::applyEngineUniforms(sf::Shader& shader, mcrf::Vector2f resolution)
 {
     // Time uniforms
     shader.setUniform("time", shader_engine_clock.getElapsedTime().asSeconds());
@@ -235,7 +235,7 @@ void PyShader::applyEngineUniforms(sf::Shader& shader, sf::Vector2f resolution)
     // what mcrfpy.Mouse.pos and click handlers report, real or injected, headless included.
     // Never polled from the hardware: that was window pixels, wrong under letterboxing or
     // resolution scaling, and (0, 0) headless.
-    sf::Vector2f mouse(0.f, 0.f);
+    mcrf::Vector2f mouse(0.f, 0.f);
     if (Resources::game) mouse = Resources::game->pointerPosition();
     shader.setUniform("mouse", mouse);
 

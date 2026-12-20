@@ -54,8 +54,8 @@ static bool are_adjacent(TCOD_bsp_t* a, TCOD_bsp_t* b) {
 // For a vertical wall (a left of b): returns a's rightmost column in the overlap range.
 // For a horizontal wall (a above b): returns a's bottommost row in the overlap range.
 // These are the tiles INSIDE leaf a that touch leaf b's boundary.
-static std::vector<sf::Vector2i> compute_wall_tiles(TCOD_bsp_t* a, TCOD_bsp_t* b) {
-    std::vector<sf::Vector2i> tiles;
+static std::vector<mcrf::Vector2i> compute_wall_tiles(TCOD_bsp_t* a, TCOD_bsp_t* b) {
+    std::vector<mcrf::Vector2i> tiles;
 
     // a is left of b (vertical wall at right edge of a)
     if (a->x + a->w == b->x) {
@@ -1788,8 +1788,8 @@ PyObject* PyBSPAdjacentTiles::subscript(PyBSPAdjacentTilesObject* self, PyObject
     if (!result) return nullptr;
 
     for (size_t i = 0; i < tiles.size(); i++) {
-        // Convert sf::Vector2i to Python Vector (sf::Vector2f)
-        PyVector vec(sf::Vector2f((float)tiles[i].x, (float)tiles[i].y));
+        // Convert mcrf::Vector2i to Python Vector (mcrf::Vector2f)
+        PyVector vec(mcrf::Vector2f((float)tiles[i].x, (float)tiles[i].y));
         PyObject* py_vec = vec.pyObject();
         if (!py_vec) {
             Py_DECREF(result);

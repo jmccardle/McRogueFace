@@ -22,7 +22,7 @@
 // =========================================================================
 
 PyObject* PyGridData::get_grid_size(PyGridDataObject* self, void* closure) {
-    return PyVector(sf::Vector2f(static_cast<float>(self->data->grid_w),
+    return PyVector(mcrf::Vector2f(static_cast<float>(self->data->grid_w),
                                   static_cast<float>(self->data->grid_h))).pyObject();
 }
 
@@ -43,7 +43,7 @@ PyObject* PyGridData::get_texture(PyGridDataObject* self, void* closure) {
     return PyTexture::pyobject_for(self->data->getTexture());
 }
 
-static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, sf::Vector2i now);
+static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, mcrf::Vector2i now);
 
 int PyGridData::assign_texture(const std::shared_ptr<GridData>& grid, PyObject* value)
 {
@@ -53,7 +53,7 @@ int PyGridData::assign_texture(const std::shared_ptr<GridData>& grid, PyObject* 
     }
     if (value == Py_None) {
         // an unset cell size falls back to 1x1 without a texture: same camera check as cell_size=
-        if (!grid->cell_size && !check_views_accept_cell_size(grid, sf::Vector2i(1, 1))) return -1;
+        if (!grid->cell_size && !check_views_accept_cell_size(grid, mcrf::Vector2i(1, 1))) return -1;
         grid->setTexture(nullptr);   // the cell size keeps its value (#453)
         return 0;
     }
@@ -66,7 +66,7 @@ int PyGridData::assign_texture(const std::shared_ptr<GridData>& grid, PyObject* 
     const auto& tex = ((PyTextureObject*)value)->data;
     // A following cell size takes the texture's sprite size (#579): the same camera check as cell_size= (#558)
     if (!grid->cell_size_explicit &&
-        !check_views_accept_cell_size(grid, sf::Vector2i(tex->sprite_width, tex->sprite_height))) return -1;
+        !check_views_accept_cell_size(grid, mcrf::Vector2i(tex->sprite_width, tex->sprite_height))) return -1;
     grid->setTexture(tex);
     return 0;
 }
@@ -95,14 +95,14 @@ static bool cell_extent(double v, const char* what, int& out)
 
 // Every view over this map must be able to take the new cell size without breaking its camera
 // invariant (UIGridView::checkCellSize): the setters raise instead of applying it (#558).
-static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, sf::Vector2i now)
+static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, mcrf::Vector2i now)
 {
-    const sf::Vector2i old = grid->cellSize();
+    const mcrf::Vector2i old = grid->cellSize();
     if (now == old) return true;
     for (auto& weak_view : grid->views) {
         if (auto view = weak_view.lock()) {
             // #454: in the view's render cell size, which may not follow the data's
-            const sf::Vector2i vo = view->renderCellSizeFor(old), vn = view->renderCellSizeFor(now);
+            const mcrf::Vector2i vo = view->renderCellSizeFor(old), vn = view->renderCellSizeFor(now);
             if (vo != vn && !view->checkCellSize(vo, vn)) return false;
         }
     }
@@ -110,8 +110,8 @@ static bool check_views_accept_cell_size(const std::shared_ptr<GridData>& grid, 
 }
 
 PyObject* PyGridData::get_cell_size(PyGridDataObject* self, void* closure) {
-    sf::Vector2i c = self->data->cellSize();
-    return PyVector(sf::Vector2f((float)c.x, (float)c.y)).pyObject();
+    mcrf::Vector2i c = self->data->cellSize();
+    return PyVector(mcrf::Vector2f((float)c.x, (float)c.y)).pyObject();
 }
 
 int PyGridData::set_cell_size(PyGridDataObject* self, PyObject* value, void* closure) {
@@ -121,23 +121,23 @@ int PyGridData::set_cell_size(PyGridDataObject* self, PyObject* value, void* clo
     }
     if (value == Py_None) {
         // None follows the texture again: its sprite size (or 1x1), the cell size the views would then see
-        sf::Vector2i fallback(1, 1);
-        if (self->data->ptex) fallback = sf::Vector2i(self->data->ptex->sprite_width, self->data->ptex->sprite_height);
+        mcrf::Vector2i fallback(1, 1);
+        if (self->data->ptex) fallback = mcrf::Vector2i(self->data->ptex->sprite_width, self->data->ptex->sprite_height);
         if (!check_views_accept_cell_size(self->data, fallback)) return -1;  // camera invariant (#558)
         self->data->setCellSize(std::nullopt);
         return 0;
     }
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "cell_size")) return -1;
     int w = 0, h = 0;
     if (!cell_extent(v.x, "cell_size.x", w) || !cell_extent(v.y, "cell_size.y", h)) return -1;
-    if (!check_views_accept_cell_size(self->data, sf::Vector2i(w, h))) return -1;  // camera invariant (#558)
-    self->data->setCellSize(sf::Vector2i(w, h));
+    if (!check_views_accept_cell_size(self->data, mcrf::Vector2i(w, h))) return -1;  // camera invariant (#558)
+    self->data->setCellSize(mcrf::Vector2i(w, h));
     return 0;
 }
 
 PyObject* PyGridData::get_cell_member(PyGridDataObject* self, void* closure) {
-    sf::Vector2i c = self->data->cellSize();
+    mcrf::Vector2i c = self->data->cellSize();
     return PyLong_FromLong(closure ? c.y : c.x);
 }
 
@@ -150,7 +150,7 @@ int PyGridData::set_cell_member(PyGridDataObject* self, PyObject* value, void* c
     if (d == -1.0 && PyErr_Occurred()) return -1;
     int v = 0;
     if (!cell_extent(d, closure ? "cell_height" : "cell_width", v)) return -1;
-    sf::Vector2i c = self->data->cellSize();   // the other dimension keeps what it reads
+    mcrf::Vector2i c = self->data->cellSize();   // the other dimension keeps what it reads
     if (closure) c.y = v; else c.x = v;
     if (!check_views_accept_cell_size(self->data, c)) return -1;  // camera invariant (#558)
     self->data->setCellSize(c);

@@ -34,7 +34,7 @@ EditorPanel::EditorPanel(DevTools& tools) : tools_(tools) {}
 
 EditorPanel::~EditorPanel() = default;
 
-std::shared_ptr<EditorPanel> EditorPanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<EditorPanel> EditorPanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<EditorPanel>(tools);
     p->title = "Editor";
@@ -111,7 +111,7 @@ void EditorPanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);
 }
 

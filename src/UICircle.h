@@ -30,7 +30,7 @@ private:
 
 public:
     UICircle();
-    UICircle(float radius, sf::Vector2f center = sf::Vector2f(0, 0),
+    UICircle(float radius, mcrf::Vector2f center = mcrf::Vector2f(0, 0),
              sf::Color fillColor = sf::Color::White,
              sf::Color outlineColor = sf::Color::Transparent,
              float outlineThickness = 0.0f);
@@ -44,15 +44,15 @@ public:
     UICircle& operator=(UICircle&& other) noexcept;
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
     float getRadius() const { return radius; }
     void setRadius(float r);
 
-    sf::Vector2f getCenter() const { return position; }
-    void setCenter(sf::Vector2f c) { position = c; }
+    mcrf::Vector2f getCenter() const { return position; }
+    void setCenter(mcrf::Vector2f c) { position = c; }
 
     sf::Color getFillColor() const { return fill_color; }
     void setFillColor(sf::Color c);
@@ -66,7 +66,7 @@ public:
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the disc of
     // radius + outline
     sf::FloatRect localBounds() const override;
-    bool containsLocal(sf::Vector2f local) const override;
+    bool containsLocal(mcrf::Vector2f local) const override;
     sf::FloatRect layoutBounds() const override;   // the square around pos
     sf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
     void move(float dx, float dy) override;
@@ -75,10 +75,10 @@ public:
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
     bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
 

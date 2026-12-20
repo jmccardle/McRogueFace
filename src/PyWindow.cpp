@@ -114,7 +114,7 @@ int PyWindow::set_resolution(PyWindowObject* self, PyObject* value, void* closur
     
     // Get current window settings
     auto style = sf::Style::Titlebar | sf::Style::Close;
-    if (window.getSize() == sf::Vector2u(sf::VideoMode::getDesktopMode().width, 
+    if (window.getSize() == mcrf::Vector2u(sf::VideoMode::getDesktopMode().width, 
                                          sf::VideoMode::getDesktopMode().height)) {
         style = sf::Style::Fullscreen;
     }
@@ -367,7 +367,7 @@ PyObject* PyWindow::center(PyWindowObject* self, PyObject* args)
     int x = (desktop.width - size.x) / 2;
     int y = (desktop.height - size.y) / 2;
     
-    window.setPosition(sf::Vector2i(x, y));
+    window.setPosition(mcrf::Vector2i(x, y));
     
     Py_RETURN_NONE;
 }

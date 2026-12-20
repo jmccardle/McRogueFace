@@ -26,12 +26,12 @@ void Surface::build(const std::shared_ptr<UIDrawable>& owner)
 int Surface::columns() const { return grid_ ? grid_->grid_w : 0; }
 int Surface::rows() const { return grid_ ? grid_->grid_h : 0; }
 
-sf::Vector2i Surface::cellSize() const
+mcrf::Vector2i Surface::cellSize() const
 {
-    return atlas_ ? sf::Vector2i(atlas_->sprite_width, atlas_->sprite_height) : sf::Vector2i(1, 1);
+    return atlas_ ? mcrf::Vector2i(atlas_->sprite_width, atlas_->sprite_height) : mcrf::Vector2i(1, 1);
 }
 
-bool Surface::fitCells(sf::Vector2f size, sf::Vector2i cell, float pad, int& cols, int& rows)
+bool Surface::fitCells(mcrf::Vector2f size, mcrf::Vector2i cell, float pad, int& cols, int& rows)
 {
     constexpr double kMax = 65535.0;   // TerminalLayer's limit
     const double c = std::max(1.0, std::floor((double(size.x) - 2.0 * pad) / std::max(1, cell.x)));
@@ -42,7 +42,7 @@ bool Surface::fitCells(sf::Vector2f size, sf::Vector2i cell, float pad, int& col
     return true;
 }
 
-bool Surface::checkFits(sf::Vector2f size, sf::Vector2i cell, float pad, const char* what)
+bool Surface::checkFits(mcrf::Vector2f size, mcrf::Vector2i cell, float pad, const char* what)
 {
     int c = 0, r = 0;
     if (fitCells(size, cell, pad, c, r)) return true;
@@ -140,7 +140,7 @@ bool Surface::endPaint(const std::string& cursor)
     return true;
 }
 
-void Surface::draw(sf::Vector2f origin, float opacity, sf::Vector2f owner_offset, sf::RenderTarget& target)
+void Surface::draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, sf::RenderTarget& target)
 {
     view_->position = origin;
     view_->box.setPosition(view_->position);

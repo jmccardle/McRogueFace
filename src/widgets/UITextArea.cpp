@@ -27,7 +27,7 @@ UITextArea::UITextArea(Mode mode) : mode_(mode) {}
 
 UITextArea::~UITextArea() = default;
 
-std::shared_ptr<UITextArea> UITextArea::create(Mode mode, sf::Vector2f size, size_t scrollback)
+std::shared_ptr<UITextArea> UITextArea::create(Mode mode, mcrf::Vector2f size, size_t scrollback)
 {
     auto w = std::make_shared<UITextArea>(mode);
     w->size_ = size;
@@ -58,21 +58,21 @@ const mcrf::Theme& UITextArea::theme() const
 int UITextArea::columns() const { return surface_.columns(); }
 int UITextArea::rows() const { return surface_.rows(); }
 
-sf::Vector2i UITextArea::cellSize() const
+mcrf::Vector2i UITextArea::cellSize() const
 {
-    return atlas_ ? sf::Vector2i(atlas_->sprite_width, atlas_->sprite_height) : sf::Vector2i(1, 1);
+    return atlas_ ? mcrf::Vector2i(atlas_->sprite_width, atlas_->sprite_height) : mcrf::Vector2i(1, 1);
 }
 
-sf::Vector2f UITextArea::contentOrigin() const
+mcrf::Vector2f UITextArea::contentOrigin() const
 {
     const float pad = theme().padding;
     return {pad, pad};
 }
 
-sf::Vector2f UITextArea::cellAt(sf::Vector2f local) const
+mcrf::Vector2f UITextArea::cellAt(mcrf::Vector2f local) const
 {
-    const sf::Vector2f o = contentOrigin();
-    const sf::Vector2i c = cellSize();
+    const mcrf::Vector2f o = contentOrigin();
+    const mcrf::Vector2i c = cellSize();
     return {(local.x - o.x) / static_cast<float>(c.x), (local.y - o.y) / static_cast<float>(c.y)};
 }
 
@@ -105,10 +105,10 @@ void UITextArea::fontChanged()
 
 void UITextArea::rebuildGrid()
 {
-    const sf::Vector2i cell = cellSize();
+    const mcrf::Vector2i cell = cellSize();
     const float pad = theme().padding;
     int cols = 1, rws = 1;
-    const sf::Vector2f fit{size_.x, mode_ == Mode::Input ? 0.f : size_.y};   // Input: one row
+    const mcrf::Vector2f fit{size_.x, mode_ == Mode::Input ? 0.f : size_.y};   // Input: one row
     if (!mcrf::widgets::Surface::fitCells(fit, cell, pad, cols, rws))
         throw std::invalid_argument("the size needs more than 65535 columns or rows");
     if (mode_ == Mode::Input) rws = 1;
@@ -169,7 +169,7 @@ void UITextArea::reportFailure(const std::exception& e)
     mcrf::print_callback_exception();
 }
 
-bool UITextArea::checkSize(sf::Vector2f s) const
+bool UITextArea::checkSize(mcrf::Vector2f s) const
 {
     if (mode_ == Mode::Input) s.y = 0.f;   // one row, whatever the height
     return mcrf::widgets::Surface::checkFits(s, cellSize(), theme().padding,
@@ -201,7 +201,7 @@ void UITextArea::resize(float w, float h)
 
 // ---- drawing ------------------------------------------------------------------------------
 
-void UITextArea::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UITextArea::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible || !term()) return;
     try {
@@ -313,7 +313,7 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
     switch (ev.kind) {
         case InputKind::MouseButton: {
             if (ev.button != sf::Mouse::Left) return InputResult::Pass;   // right clicks are the ancestors'
-            const sf::Vector2f c = cellAt(ev.local);
+            const mcrf::Vector2f c = cellAt(ev.local);
             const auto action = ev.state == mcrf::KeyState::Pressed ? TerminalLayer::MouseAction::Press
                                                                     : TerminalLayer::MouseAction::Release;
             term()->mouseInput(c.x, c.y, sf::Mouse::Left, action, ev.mods);
@@ -322,7 +322,7 @@ InputResult UITextArea::logInput(const mcrf::InputEvent& ev)
         }
         case InputKind::MouseMove: {
             if (!(ev.buttons_down & (1u << sf::Mouse::Left))) return InputResult::Pass;
-            const sf::Vector2f c = cellAt(ev.local);
+            const mcrf::Vector2f c = cellAt(ev.local);
             term()->mouseInput(c.x, c.y, std::nullopt, TerminalLayer::MouseAction::Motion, ev.mods);
             markDirty();
             return InputResult::Pass;
@@ -736,8 +736,8 @@ PyObject* get_cell_size(PyObject* self, void*)
 {
     auto* w = widget_of(self);
     if (!w) return nullptr;
-    const sf::Vector2i c = w->cellSize();
-    return PyVector(sf::Vector2f(static_cast<float>(c.x), static_cast<float>(c.y))).pyObject();
+    const mcrf::Vector2i c = w->cellSize();
+    return PyVector(mcrf::Vector2f(static_cast<float>(c.x), static_cast<float>(c.y))).pyObject();
 }
 
 // ---- properties: document and input modes ----
@@ -1115,7 +1115,7 @@ bool apply_common(UITextArea* d, const DrawableArgs& k, PyObject* pos_obj, PyObj
         !mcrf::require_finite(k.horiz_margin, "horiz_margin") || !mcrf::require_finite(k.vert_margin, "vert_margin"))
         return false;
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f p;
+        mcrf::Vector2f p;
         if (!mcrf::to_vector2f(pos_obj, p, "pos")) return false;
         d->position = p;
     }
@@ -1133,7 +1133,7 @@ bool apply_common(UITextArea* d, const DrawableArgs& k, PyObject* pos_obj, PyObj
     return true;
 }
 
-bool parse_size(PyObject* size_obj, sf::Vector2f& out)
+bool parse_size(PyObject* size_obj, mcrf::Vector2f& out)
 {
     if (!mcrf::to_vector2f(size_obj, out, "size")) return false;
     if (out.x < 0 || out.y < 0) {

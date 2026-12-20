@@ -233,12 +233,12 @@ public:
     bool setProperty(const std::string& name, int value);
     bool getProperty(const std::string& name, float& value) const;
     bool getProperty(const std::string& name, int& value) const;
-    bool getProperty(const std::string&, sf::Vector2f&) const { return false; }
+    bool getProperty(const std::string&, mcrf::Vector2f&) const { return false; }
     bool getProperty(const std::string&, sf::Color&) const { return false; }
     bool getProperty(const std::string&, std::string&) const { return false; }
     // Where an animation ends must be a value assigning would accept: scales > 0 (#609).
     bool checkFloatTarget(const std::string& name, float final_value) const;
-    bool checkVec2Target(const std::string&, const sf::Vector2f&) const { return true; }
+    bool checkVec2Target(const std::string&, const mcrf::Vector2f&) const { return true; }
     bool hasProperty(const std::string& name) const;
 
     // =========================================================================

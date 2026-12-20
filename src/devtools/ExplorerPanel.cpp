@@ -64,7 +64,7 @@ ExplorerPanel::ExplorerPanel(DevTools& tools) : tools_(tools), model_(std::make_
 
 ExplorerPanel::~ExplorerPanel() = default;
 
-std::shared_ptr<ExplorerPanel> ExplorerPanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<ExplorerPanel> ExplorerPanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<ExplorerPanel>(tools);
     p->title = "Explorer";
@@ -153,7 +153,7 @@ void ExplorerPanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);
 }
 

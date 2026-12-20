@@ -25,20 +25,20 @@ public:
     UIScrollView();
 
     // ---- UIFrame / UIDrawable ---------------------------------------------------------------
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     void resize(float w, float h) override;     // clamps the scroll to the new viewport
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UISCROLLVIEW; }
-    sf::Vector2f childrenOffset() const override { return -scroll_; }
-    bool childrenHitAt(sf::Vector2f local) const override;
+    mcrf::Vector2f childrenOffset() const override { return -scroll_; }
+    bool childrenHitAt(mcrf::Vector2f local) const override;
     unsigned inputInterest() const override;
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;
 
     // ---- scrolling ----------------------------------------------------------------------------
-    sf::Vector2f scroll() const;                // clamped to the current content
-    void setScroll(sf::Vector2f s);             // clamped
-    sf::Vector2f contentSize() const;           // the visible children's extent
-    sf::Vector2f maxScroll() const;
-    sf::Vector2f viewportSize() const;          // the box less the shown scrollbars
+    mcrf::Vector2f scroll() const;                // clamped to the current content
+    void setScroll(mcrf::Vector2f s);             // clamped
+    mcrf::Vector2f contentSize() const;           // the visible children's extent
+    mcrf::Vector2f maxScroll() const;
+    mcrf::Vector2f viewportSize() const;          // the box less the shown scrollbars
     // Scroll the least that shows `d` (a descendant), whole if it fits. False when `d` is not
     // inside this view.
     bool scrollTo(const UIDrawable& d);
@@ -54,14 +54,14 @@ public:
 private:
     struct Layout {
         bool v = false, h = false;              // which bars are shown
-        sf::Vector2f content, viewport, max;
+        mcrf::Vector2f content, viewport, max;
     };
     Layout layoutNow() const;
     // The thumb of one axis (0: horizontal, 1: vertical), in local space, and its track.
     bool barRects(const Layout& l, int axis, sf::FloatRect& track, sf::FloatRect& thumb) const;
-    void dragThumbTo(const Layout& l, sf::Vector2f local);
+    void dragThumbTo(const Layout& l, mcrf::Vector2f local);
 
-    sf::Vector2f scroll_{0.f, 0.f};
+    mcrf::Vector2f scroll_{0.f, 0.f};
     int drag_axis_ = -1;                        // -1: no thumb drag
     float drag_grab_ = 0.f;                     // the grabbed point's offset into the thumb
     sf::RectangleShape bar_;

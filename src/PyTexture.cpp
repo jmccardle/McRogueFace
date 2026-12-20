@@ -37,13 +37,13 @@ PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
     }
 }
 
-bool PyTexture::sprite_size_fits(int sprite_w, int sprite_h, sf::Vector2u image_size)
+bool PyTexture::sprite_size_fits(int sprite_w, int sprite_h, mcrf::Vector2u image_size)
 {
     return sprite_w >= 1 && sprite_h >= 1
         && (unsigned)sprite_w <= image_size.x && (unsigned)sprite_h <= image_size.y;
 }
 
-bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, sf::Vector2u image_size)
+bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, mcrf::Vector2u image_size)
 {
     if (sprite_size_fits(sprite_w, sprite_h, image_size)) return true;
     PyErr_Format(PyExc_ValueError,
@@ -128,7 +128,7 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     }
 }
 
-sf::Sprite PyTexture::sprite(int index, sf::Vector2f pos,  sf::Vector2f s)
+sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s)
 {
     // Protect against division by zero if texture failed to load
     if (sheet_width == 0 || sheet_height == 0) {

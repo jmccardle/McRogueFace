@@ -33,7 +33,7 @@ public:
     static PyObject* set_uniform(PyShaderObject* self, PyObject* args, PyObject* kwds);
 
     // Static helper: apply engine-provided uniforms (time, resolution, etc.)
-    static void applyEngineUniforms(sf::Shader& shader, sf::Vector2f resolution);
+    static void applyEngineUniforms(sf::Shader& shader, mcrf::Vector2f resolution);
 
     // Check if shaders are available on this system
     static bool isAvailable();

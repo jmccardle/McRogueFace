@@ -290,7 +290,7 @@ Pos UITextArea::posAtRow(int vrow, int x) const
     return {row.line, row.end};
 }
 
-Pos UITextArea::posAtCell(sf::Vector2f cell) const
+Pos UITextArea::posAtCell(mcrf::Vector2f cell) const
 {
     const int vrow = top_row_ + static_cast<int>(std::floor(cell.y));
     const int x = static_cast<int>(std::floor(cell.x + 0.5f)) + (wrap_ && mode_ == Mode::Document ? 0 : hscroll_);

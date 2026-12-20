@@ -36,11 +36,11 @@ float windowStepCost(int, int, int xTo, int yTo, void* user_data) {
 }
 }  // namespace
 
-DijkstraMap::DijkstraMap(const std::shared_ptr<const NavSource>& g, const std::vector<sf::Vector2i>& roots_in,
+DijkstraMap::DijkstraMap(const std::shared_ptr<const NavSource>& g, const std::vector<mcrf::Vector2i>& roots_in,
                          float diag_cost, int radius_in, int heuristic_in,
-                         const std::vector<sf::Vector2i>& blocked)
+                         const std::vector<mcrf::Vector2i>& blocked)
     : tcod_dijkstra(nullptr)
-    , root(roots_in.empty() ? sf::Vector2i(-1, -1) : roots_in.front())
+    , root(roots_in.empty() ? mcrf::Vector2i(-1, -1) : roots_in.front())
     , roots(roots_in)
     , diagonal_cost(diag_cost)
     , radius(radius_in)
@@ -253,14 +253,14 @@ bool DijkstraMap::isExact(int x, int y) const {
 // AStarPath.origin/.destination, and step_from all promise. stepFrom() inherited the
 // error and returned a cell adjacent to the ROOT rather than to the query position,
 // i.e. an arbitrarily long teleport.
-std::vector<sf::Vector2i> DijkstraMap::getPathFrom(int x, int y) const {
-    std::vector<sf::Vector2i> path;
+std::vector<mcrf::Vector2i> DijkstraMap::getPathFrom(int x, int y) const {
+    std::vector<mcrf::Vector2i> path;
     if (!inField(x, y, nullptr)) return path;  // #445: no exact path beyond the field
 
     if (TCOD_dijkstra_path_set(tcod_dijkstra, x - win_x, y - win_y)) {
         int px, py;
         while (TCOD_dijkstra_path_walk(tcod_dijkstra, &px, &py)) {
-            path.push_back(sf::Vector2i(px + win_x, py + win_y));
+            path.push_back(mcrf::Vector2i(px + win_x, py + win_y));
         }
     }
     if (path.empty()) return path;  // already at a root, or unreachable
@@ -271,23 +271,23 @@ std::vector<sf::Vector2i> DijkstraMap::getPathFrom(int x, int y) const {
     // The walk stops one cell short of the root. Append the root this path descends
     // into -- via descentStep, so the multi-root case lands on the correct root.
     bool ok = false;
-    sf::Vector2i last = path.empty() ? sf::Vector2i(x, y) : path.back();
-    sf::Vector2i root_cell = descentStep(last.x, last.y, &ok);
+    mcrf::Vector2i last = path.empty() ? mcrf::Vector2i(x, y) : path.back();
+    mcrf::Vector2i root_cell = descentStep(last.x, last.y, &ok);
     if (ok) path.push_back(root_cell);
 
     return path;
 }
 
-sf::Vector2i DijkstraMap::stepFrom(int x, int y, bool* valid) const {
+mcrf::Vector2i DijkstraMap::stepFrom(int x, int y, bool* valid) const {
     if (inField(x, y, nullptr)) {
         // #375: the first cell of the corrected path -- guaranteed adjacent to (x, y).
-        std::vector<sf::Vector2i> path = getPathFrom(x, y);
+        std::vector<mcrf::Vector2i> path = getPathFrom(x, y);
         if (!path.empty()) {
             if (valid) *valid = true;
             return path.front();
         }
         if (valid) *valid = false;
-        return sf::Vector2i(-1, -1);
+        return mcrf::Vector2i(-1, -1);
     }
     return descentStep(x, y, valid);  // #445: greedy beyond the field
 }
@@ -319,7 +319,7 @@ std::shared_ptr<DijkstraMap> DijkstraMap::inverted() const {
 // libtcod's get_descent (same order, same ties; ordered on the raw distances). #445:
 // a neighbour beyond the field is a candidate only while the grid is alive and the
 // cell is walkable now -- in the field, walkability was settled when it was computed.
-sf::Vector2i DijkstraMap::descentStep(int x, int y, bool* valid) const {
+mcrf::Vector2i DijkstraMap::descentStep(int x, int y, bool* valid) const {
     if (valid) *valid = false;
     const Value here = valueAt(x, y);
     if (here.kind != Kind::EXACT && here.kind != Kind::ESTIMATE) return {-1, -1};
@@ -417,10 +417,10 @@ static bool ExtractMapPosition(const DijkstraMap* map, PyObject* obj, int* x, in
 PyObject* UIGridPathfinding::AStarPath_new(PyTypeObject* type, PyObject* args, PyObject* kwds) {
     PyAStarPathObject* self = (PyAStarPathObject*)type->tp_alloc(type, 0);
     if (self) {
-        new (&self->path) std::vector<sf::Vector2i>();  // Placement new
+        new (&self->path) std::vector<mcrf::Vector2i>();  // Placement new
         self->current_index = 0;
-        self->origin = sf::Vector2i(0, 0);
-        self->destination = sf::Vector2i(0, 0);
+        self->origin = mcrf::Vector2i(0, 0);
+        self->destination = mcrf::Vector2i(0, 0);
     }
     return (PyObject*)self;
 }
@@ -451,8 +451,8 @@ PyObject* UIGridPathfinding::AStarPath_walk(PyAStarPathObject* self, PyObject* a
         return NULL;
     }
 
-    sf::Vector2i pos = self->path[self->current_index++];
-    return PyVector(sf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
+    mcrf::Vector2i pos = self->path[self->current_index++];
+    return PyVector(mcrf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
 }
 
 PyObject* UIGridPathfinding::AStarPath_peek(PyAStarPathObject* self, PyObject* args) {
@@ -461,17 +461,17 @@ PyObject* UIGridPathfinding::AStarPath_peek(PyAStarPathObject* self, PyObject* a
         return NULL;
     }
 
-    sf::Vector2i pos = self->path[self->current_index];
-    return PyVector(sf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
+    mcrf::Vector2i pos = self->path[self->current_index];
+    return PyVector(mcrf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
 }
 
 PyObject* UIGridPathfinding::AStarPath_get_origin(PyAStarPathObject* self, void* closure) {
-    return PyVector(sf::Vector2f(static_cast<float>(self->origin.x),
+    return PyVector(mcrf::Vector2f(static_cast<float>(self->origin.x),
                                   static_cast<float>(self->origin.y))).pyObject();
 }
 
 PyObject* UIGridPathfinding::AStarPath_get_destination(PyAStarPathObject* self, void* closure) {
-    return PyVector(sf::Vector2f(static_cast<float>(self->destination.x),
+    return PyVector(mcrf::Vector2f(static_cast<float>(self->destination.x),
                                   static_cast<float>(self->destination.y))).pyObject();
 }
 
@@ -513,11 +513,11 @@ static PyObject* AStarPathIter_next(mcrfpydef::PyAStarPathIterObject* self) {
         return NULL;  // StopIteration
     }
 
-    sf::Vector2i pos = self->path->path[self->iter_index++];
+    mcrf::Vector2i pos = self->path->path[self->iter_index++];
     // Note: Iterating is consuming for this iterator
     self->path->current_index = self->iter_index;
 
-    return PyVector(sf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
+    return PyVector(mcrf::Vector2f(static_cast<float>(pos.x), static_cast<float>(pos.y))).pyObject();
 }
 
 static PyObject* AStarPathIter_iter(mcrfpydef::PyAStarPathIterObject* self) {
@@ -565,8 +565,8 @@ PyObject* UIGridPathfinding::DijkstraMap_repr(PyDijkstraMapObject* self) {
     if (!self->data) {
         return PyUnicode_FromString("<DijkstraMap (invalid)>");
     }
-    sf::Vector2i root = self->data->getRoot();
-    sf::Vector2i o = self->data->getOrigin();
+    mcrf::Vector2i root = self->data->getRoot();
+    mcrf::Vector2i o = self->data->getOrigin();
     return PyUnicode_FromFormat("<DijkstraMap root=(%d,%d) window=(%d,%d,%d,%d)%s>",
         root.x, root.y, o.x, o.y, self->data->getWidth(), self->data->getHeight(),
         self->data->isComplete() ? " complete" : "");
@@ -577,7 +577,7 @@ PyObject* UIGridPathfinding::DijkstraMap_repr(PyDijkstraMapObject* self) {
 // heuristic=None has no answer beyond its field, and says so.
 static bool dijkstra_require_answer(DijkstraMap* dmap, int x, int y) {
     if (dmap->valueAt(x, y).kind != DijkstraMap::Kind::UNKNOWN) return true;
-    sf::Vector2i o = dmap->getOrigin();
+    mcrf::Vector2i o = dmap->getOrigin();
     PyErr_Format(PyExc_IndexError,
         "(%d, %d) is beyond this DijkstraMap's exact field (window (%d, %d, %d, %d), "
         "radius %d) and the map has no heuristic; pass heuristic= to get_dijkstra_map()",
@@ -636,16 +636,16 @@ PyObject* UIGridPathfinding::DijkstraMap_path_from(PyDijkstraMapObject* self, Py
         Py_RETURN_NONE;
     }
 
-    std::vector<sf::Vector2i> path = self->data->getPathFrom(x, y);
+    std::vector<mcrf::Vector2i> path = self->data->getPathFrom(x, y);
 
     // Create an AStarPath object to return
     PyAStarPathObject* result = (PyAStarPathObject*)mcrfpydef::PyAStarPathType.tp_alloc(
         &mcrfpydef::PyAStarPathType, 0);
     if (!result) return NULL;
 
-    new (&result->path) std::vector<sf::Vector2i>(std::move(path));
+    new (&result->path) std::vector<mcrf::Vector2i>(std::move(path));
     result->current_index = 0;
-    result->origin = sf::Vector2i(x, y);
+    result->origin = mcrf::Vector2i(x, y);
     result->destination = self->data->getRoot();
 
     return (PyObject*)result;
@@ -672,21 +672,21 @@ PyObject* UIGridPathfinding::DijkstraMap_step_from(PyDijkstraMapObject* self, Py
     if (!dijkstra_require_answer(self->data.get(), x, y)) return NULL;
 
     bool valid = false;
-    sf::Vector2i step = self->data->stepFrom(x, y, &valid);
+    mcrf::Vector2i step = self->data->stepFrom(x, y, &valid);
 
     if (!valid) {
         Py_RETURN_NONE;  // At root or unreachable
     }
 
-    return PyVector(sf::Vector2f(static_cast<float>(step.x), static_cast<float>(step.y))).pyObject();
+    return PyVector(mcrf::Vector2f(static_cast<float>(step.x), static_cast<float>(step.y))).pyObject();
 }
 
 PyObject* UIGridPathfinding::DijkstraMap_get_root(PyDijkstraMapObject* self, void* closure) {
     if (!self->data) {
         Py_RETURN_NONE;
     }
-    sf::Vector2i root = self->data->getRoot();
-    return PyVector(sf::Vector2f(static_cast<float>(root.x), static_cast<float>(root.y))).pyObject();
+    mcrf::Vector2i root = self->data->getRoot();
+    return PyVector(mcrf::Vector2f(static_cast<float>(root.x), static_cast<float>(root.y))).pyObject();
 }
 
 // #445 properties
@@ -697,7 +697,7 @@ PyObject* UIGridPathfinding::DijkstraMap_get_radius(PyDijkstraMapObject* self, v
 
 PyObject* UIGridPathfinding::DijkstraMap_get_window(PyDijkstraMapObject* self, void*) {
     if (!self->data) Py_RETURN_NONE;
-    sf::Vector2i o = self->data->getOrigin();
+    mcrf::Vector2i o = self->data->getOrigin();
     return Py_BuildValue("(iiii)", o.x, o.y, self->data->getWidth(), self->data->getHeight());
 }
 
@@ -754,11 +754,11 @@ PyObject* UIGridPathfinding::DijkstraMap_descent_step(PyDijkstraMapObject* self,
     if (!dijkstra_require_answer(self->data.get(), x, y)) return nullptr;
 
     bool valid = false;
-    sf::Vector2i step = self->data->descentStep(x, y, &valid);
+    mcrf::Vector2i step = self->data->descentStep(x, y, &valid);
     if (!valid) {
         Py_RETURN_NONE;
     }
-    return PyVector(sf::Vector2f(static_cast<float>(step.x),
+    return PyVector(mcrf::Vector2f(static_cast<float>(step.x),
                                  static_cast<float>(step.y))).pyObject();
 }
 
@@ -853,7 +853,7 @@ void GridData::DijkstraCache::clear()
 }
 
 std::shared_ptr<DijkstraMap> GridData::DijkstraCache::find(
-    const Key& key, uint32_t generation, const std::vector<sf::Vector2i>& blocked)
+    const Key& key, uint32_t generation, const std::vector<mcrf::Vector2i>& blocked)
 {
     if (generation != swept_generation) {
         // The generation only rises, so an entry from an older one is dead for good.
@@ -875,7 +875,7 @@ std::shared_ptr<DijkstraMap> GridData::DijkstraCache::find(
 }
 
 void GridData::DijkstraCache::insert(const Key& key, std::shared_ptr<DijkstraMap> map,
-                                     uint32_t generation, std::vector<sf::Vector2i> blocked)
+                                     uint32_t generation, std::vector<mcrf::Vector2i> blocked)
 {
     auto old = entries.find(key);
     if (old != entries.end()) erase(old);
@@ -899,9 +899,9 @@ void GridData::DijkstraCache::trim()
 // Helper: the in-bounds cells occupied by entities carrying `collide_label`, sorted and
 // de-duplicated. Empty for an empty label. #425: this is also what a cached
 // collide-label Dijkstra map is validated against, so it must be deterministic.
-static std::vector<sf::Vector2i> labelledCells(GridData* grid, const std::string& collide_label)
+static std::vector<mcrf::Vector2i> labelledCells(GridData* grid, const std::string& collide_label)
 {
-    std::vector<sf::Vector2i> cells;
+    std::vector<mcrf::Vector2i> cells;
     if (!grid->entities || collide_label.empty()) return cells;
     for (auto& entity : *grid->entities) {
         if (!entity || !entity->labels.count(collide_label)) continue;
@@ -911,7 +911,7 @@ static std::vector<sf::Vector2i> labelledCells(GridData* grid, const std::string
             cells.emplace_back(ex, ey);
         }
     }
-    auto less = [](const sf::Vector2i& a, const sf::Vector2i& b) {
+    auto less = [](const mcrf::Vector2i& a, const mcrf::Vector2i& b) {
         return a.y != b.y ? a.y < b.y : a.x < b.x;
     };
     std::sort(cells.begin(), cells.end(), less);
@@ -922,7 +922,7 @@ static std::vector<sf::Vector2i> labelledCells(GridData* grid, const std::string
 // Helper: mark the given cells non-walkable on the grid's TCOD map.
 // Returns the list of (x, y, was_walkable) for restoration.
 static std::vector<std::tuple<int,int,bool>> markCells(
-    GridData* grid, const std::vector<sf::Vector2i>& cells)
+    GridData* grid, const std::vector<mcrf::Vector2i>& cells)
 {
     std::vector<std::tuple<int,int,bool>> restore_list;
     TCODMap* tcod_map = grid->getTCODMap();
@@ -1093,17 +1093,17 @@ PyObject* UIGridPathfinding::ComputeAStarPath(TCOD_path_t tcod_path, int x1, int
         return NULL;
     }
 
-    new (&result->path) std::vector<sf::Vector2i>();
+    new (&result->path) std::vector<mcrf::Vector2i>();
     result->current_index = 0;
-    result->origin = sf::Vector2i(x1, y1);
-    result->destination = sf::Vector2i(x2, y2);
+    result->origin = mcrf::Vector2i(x1, y1);
+    result->destination = mcrf::Vector2i(x2, y2);
 
     int size = TCOD_path_size(tcod_path);
     result->path.reserve(size);
     for (int i = 0; i < size; i++) {
         int px, py;
         TCOD_path_get(tcod_path, i, &px, &py);
-        result->path.push_back(sf::Vector2i(px, py));
+        result->path.push_back(mcrf::Vector2i(px, py));
     }
 
     TCOD_path_delete(tcod_path);
@@ -1119,7 +1119,7 @@ PyObject* UIGridPathfinding::ComputeAStarPath(TCOD_path_t tcod_path, int x1, int
 // #659: `extract` reads one position (a 2D grid's or a Viewport3D's), the map is grid_w x grid_h.
 static bool collectRoots(PyObject* root_obj, int grid_w, int grid_h,
                          const UIGridPathfinding::PositionExtractor& extract,
-                         std::vector<sf::Vector2i>* out_roots,
+                         std::vector<mcrf::Vector2i>* out_roots,
                          PyDiscreteMapObject** out_mask)
 {
     out_roots->clear();
@@ -1150,7 +1150,7 @@ static bool collectRoots(PyObject* root_obj, int grid_w, int grid_h,
             PyErr_SetString(PyExc_ValueError, "Root position out of grid bounds");
             return false;
         }
-        out_roots->push_back(sf::Vector2i(x, y));
+        out_roots->push_back(mcrf::Vector2i(x, y));
         return true;
     }
     // ExtractPosition set an error - clear it only if we still have an iterable to try.
@@ -1182,7 +1182,7 @@ static bool collectRoots(PyObject* root_obj, int grid_w, int grid_h,
                     "Root (%d,%d) out of grid bounds", rx, ry);
                 return false;
             }
-            out_roots->push_back(sf::Vector2i(rx, ry));
+            out_roots->push_back(mcrf::Vector2i(rx, ry));
         }
         Py_DECREF(iter);
         if (PyErr_Occurred()) return false;
@@ -1260,7 +1260,7 @@ bool UIGridPathfinding::ParseDijkstraRequest(PyObject* root_obj, PyObject* roots
         const int h = mask_obj->data->height();
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
-                if (buf[y * w + x] != 0) out->roots.push_back(sf::Vector2i(x, y));
+                if (buf[y * w + x] != 0) out->roots.push_back(mcrf::Vector2i(x, y));
             }
         }
         if (out->roots.empty()) {
@@ -1306,7 +1306,7 @@ PyObject* UIGridPathfinding::Grid_get_dijkstra_map(PyGridDataObject* self, PyObj
                               grid->grid_w, grid->grid_h, extract, &req)) {
         return NULL;
     }
-    const std::vector<sf::Vector2i>& roots = req.roots;
+    const std::vector<mcrf::Vector2i>& roots = req.roots;
     const int radius = req.radius;
     const int heuristic = req.heuristic;
 
@@ -1318,7 +1318,7 @@ PyObject* UIGridPathfinding::Grid_get_dijkstra_map(PyGridDataObject* self, PyObj
     const auto key = cacheable
         ? std::make_tuple(roots[0].x, roots[0].y, label_str, static_cast<float>(diagonal_cost), radius, heuristic)
         : std::make_tuple(0, 0, std::string(), 0.0f, 0, 0);
-    std::vector<sf::Vector2i> blocked = labelledCells(grid, label_str);
+    std::vector<mcrf::Vector2i> blocked = labelledCells(grid, label_str);
     if (cacheable) {
         if (auto hit = grid->dijkstra_cache.find(key, grid->transparency_generation, blocked)) {
             return DijkstraMap::pyobject_for(hit);

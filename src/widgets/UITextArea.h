@@ -67,7 +67,7 @@ public:
     // C++ construction: a widget of `mode` and `size` with its parts built. Throws
     // std::runtime_error (mcrf::NoDisplayError included: the font atlas needs a display, #451)
     // when the theme's font cannot be rasterised.
-    static std::shared_ptr<UITextArea> create(Mode mode, sf::Vector2f size, size_t scrollback = 10000);
+    static std::shared_ptr<UITextArea> create(Mode mode, mcrf::Vector2f size, size_t scrollback = 10000);
     // Build the parts. `self` is this widget's own shared_ptr (the parts' parent link). Once.
     void build(const std::shared_ptr<UITextArea>& self);
     bool built() const { return surface_.built(); }
@@ -75,14 +75,14 @@ public:
     Mode mode() const { return mode_; }
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override;
     sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
     sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;
     // A size the terminal cannot have (more than 65535 columns or rows) raises ValueError.
-    bool checkSize(sf::Vector2f s) const override;
+    bool checkSize(mcrf::Vector2f s) const override;
     bool checkFloatTarget(const std::string& name, float final_value) const override;
     unsigned sharedProperties() const override {
         return SHARED_POSITION | SHARED_SIZE | SHARED_OPACITY | SHARED_Z_INDEX;
@@ -108,7 +108,7 @@ public:
     void setColor(bool on);
     int columns() const;
     int rows() const;
-    sf::Vector2i cellSize() const;
+    mcrf::Vector2i cellSize() const;
 
     // ---- log mode (TextArea(log=True)) ---------------------------------------------------
     // Append output. A lone "\n" is sent as "\r\n" (a terminal's line feed does not return the
@@ -190,8 +190,8 @@ private:
     void rebuildGrid();
     void applyTheme(const mcrf::Theme& t);
     void reportFailure(const std::exception& e);
-    sf::Vector2f contentOrigin() const;        // where the cells start, in local space
-    sf::Vector2f cellAt(sf::Vector2f local) const;   // fractional cell under a local point
+    mcrf::Vector2f contentOrigin() const;        // where the cells start, in local space
+    mcrf::Vector2f cellAt(mcrf::Vector2f local) const;   // fractional cell under a local point
     mcrf::InputResult logInput(const mcrf::InputEvent& ev);
     mcrf::InputResult editInput(const mcrf::InputEvent& ev);
     mcrf::InputResult editKey(const mcrf::InputEvent& ev);
@@ -202,7 +202,7 @@ private:
     int rowOf(mcrf::text::Pos p) const;        // the visual row holding p
     int xOf(mcrf::text::Pos p) const;          // p's cell column in its visual row (no h-scroll)
     mcrf::text::Pos posAtRow(int vrow, int x) const;   // nearest position to cell column x
-    mcrf::text::Pos posAtCell(sf::Vector2f cell) const;
+    mcrf::text::Pos posAtCell(mcrf::Vector2f cell) const;
     void ensureCaretVisible();
     void paint();                              // repaint the rows that changed
     void invalidatePaint();                    // everything repaints next time
@@ -239,7 +239,7 @@ private:
     std::u32string history_draft_;
 
     Mode mode_;
-    sf::Vector2f size_{320.f, 200.f};   // TextInput: (240, one row) by default
+    mcrf::Vector2f size_{320.f, 200.f};   // TextInput: (240, one row) by default
     size_t scrollback_ = 10000;
     std::weak_ptr<UITextArea> self_;
     mcrf::widgets::Surface surface_;           // the cells (grid, view, terminal, atlas)

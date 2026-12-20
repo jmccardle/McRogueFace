@@ -21,7 +21,7 @@ UICircle::UICircle()
       outline_color(sf::Color::Transparent),
       outline_thickness(0.0f)
 {
-    position = sf::Vector2f(0.0f, 0.0f);
+    position = mcrf::Vector2f(0.0f, 0.0f);
     shape.setRadius(radius);
     shape.setFillColor(fill_color);
     shape.setOutlineColor(outline_color);
@@ -29,7 +29,7 @@ UICircle::UICircle()
     shape.setOrigin(radius, radius);  // Center the origin
 }
 
-UICircle::UICircle(float radius, sf::Vector2f center, sf::Color fillColor,
+UICircle::UICircle(float radius, mcrf::Vector2f center, sf::Color fillColor,
                    sf::Color outlineColor, float outlineThickness)
     : radius(radius),
       fill_color(fillColor),
@@ -117,7 +117,7 @@ void UICircle::setOutline(float t) {
     shape.setOutlineThickness(t);
 }
 
-void UICircle::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void UICircle::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
     // #692: the shape holds the layout placement (centred on position); drawTransform()
@@ -147,7 +147,7 @@ sf::FloatRect UICircle::localBounds() const {
     return sf::FloatRect(-r, -r, 2 * r, 2 * r);
 }
 
-bool UICircle::containsLocal(sf::Vector2f local) const {
+bool UICircle::containsLocal(mcrf::Vector2f local) const {
     const float r = radius + std::max(0.0f, outline_thickness);
     return local.x * local.x + local.y * local.y <= r * r;
 }
@@ -160,7 +160,7 @@ sf::FloatRect UICircle::layoutBounds() const {
 // A disc's box does not turn: only its centre moves.
 sf::FloatRect UICircle::drawnBounds() const {
     const sf::FloatRect b = localBounds();
-    const sf::Vector2f c = localToParentPoint({0.f, 0.f});
+    const mcrf::Vector2f c = localToParentPoint({0.f, 0.f});
     return sf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
 }
 
@@ -204,7 +204,7 @@ bool UICircle::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICircle::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UICircle::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     if (name == "center") {
         assignPosition(value);
         return true;
@@ -234,7 +234,7 @@ bool UICircle::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICircle::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UICircle::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     if (name == "center") {
         value = position;
         return true;
@@ -264,14 +264,14 @@ int UICircle::set_radius(PyUICircleObject* self, PyObject* value, void* closure)
 }
 
 PyObject* UICircle::get_center(PyUICircleObject* self, void* closure) {
-    sf::Vector2f center = self->data->getCenter();
+    mcrf::Vector2f center = self->data->getCenter();
     auto type = &mcrfpydef::PyVectorType;
     PyObject* result = PyObject_CallFunction((PyObject*)type, "ff", center.x, center.y);
     return result;
 }
 
 int UICircle::set_center(PyUICircleObject* self, PyObject* value, void* closure) {
-    sf::Vector2f center;
+    mcrf::Vector2f center;
     if (!mcrf::to_vector2f(value, center, "center")) return -1;
     self->data->setCenter(center);
     self->data->markCompositeDirty(); // #291: position change
@@ -367,7 +367,7 @@ PyMethodDef UICircle_methods[] = {
 PyObject* UICircle::repr(PyUICircleObject* self) {
     std::ostringstream oss;
     auto& circle = self->data;
-    sf::Vector2f center = circle->getCenter();
+    mcrf::Vector2f center = circle->getCenter();
     sf::Color fc = circle->getFillColor();
     oss << "<Circle center=(" << center.x << ", " << center.y << ") "
         << "radius=" << circle->getRadius() << " "
@@ -424,7 +424,7 @@ int UICircle::init(PyUICircleObject* self, PyObject* args, PyObject* kwds) {
 
     // Set center if provided
     if (center_obj && center_obj != Py_None) {
-        sf::Vector2f center;
+        mcrf::Vector2f center;
         if (!mcrf::to_vector2f(center_obj, center, "center")) return -1;
         self->data->setCenter(center);
     }

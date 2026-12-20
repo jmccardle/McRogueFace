@@ -1972,7 +1972,7 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
     McRFPy_API::mcrf_module = PyImport_ImportModule("mcrfpy");
 
     //sprite.setTexture(texture);
-    //sprite.setScale(sf::Vector2f(4.0f, 4.0f));
+    //sprite.setScale(mcrf::Vector2f(4.0f, 4.0f));
     //setSpriteTexture(0);
 }
 

@@ -150,7 +150,7 @@ void UIParticleEmitter::setMaxParticles(int n) {
 // Rendering: one vertex array, one draw call
 // =============================================================================
 
-void UIParticleEmitter::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible || px.empty()) return;
 
     sf::FloatRect tr(0, 0, 0, 0);
@@ -176,10 +176,10 @@ void UIParticleEmitter::render(sf::Vector2f offset, sf::RenderTarget& target) {
             static_cast<sf::Uint8>(cs[2] + (ce[2] - cs[2]) * t),
             static_cast<sf::Uint8>((cs[3] + (ce[3] - cs[3]) * t) * opacity));
         const float x = px[i] + offset.x, y = py[i] + offset.y;
-        const sf::Vector2f p0(x - half, y - half), p1(x + half, y - half);
-        const sf::Vector2f p2(x + half, y + half), p3(x - half, y + half);
-        const sf::Vector2f t0(tr.left, tr.top), t1(tr.left + tr.width, tr.top);
-        const sf::Vector2f t2(tr.left + tr.width, tr.top + tr.height), t3(tr.left, tr.top + tr.height);
+        const mcrf::Vector2f p0(x - half, y - half), p1(x + half, y - half);
+        const mcrf::Vector2f p2(x + half, y + half), p3(x - half, y + half);
+        const mcrf::Vector2f t0(tr.left, tr.top), t1(tr.left + tr.width, tr.top);
+        const mcrf::Vector2f t2(tr.left + tr.width, tr.top + tr.height), t3(tr.left, tr.top + tr.height);
         sf::Vertex* v = &verts[i * 6];
         v[0] = sf::Vertex(p0, c, t0); v[1] = sf::Vertex(p1, c, t1); v[2] = sf::Vertex(p2, c, t2);
         v[3] = sf::Vertex(p0, c, t0); v[4] = sf::Vertex(p2, c, t2); v[5] = sf::Vertex(p3, c, t3);
@@ -374,14 +374,14 @@ int UIParticleEmitter::set_float(PyUIParticleEmitterObject* self, PyObject* valu
 }
 
 PyObject* UIParticleEmitter::get_vec(PyUIParticleEmitterObject* self, void* closure) {
-    sf::Vector2f v = (intptr_t)closure == V_VEL_MIN ? self->data->vel_min
+    mcrf::Vector2f v = (intptr_t)closure == V_VEL_MIN ? self->data->vel_min
                    : (intptr_t)closure == V_VEL_MAX ? self->data->vel_max : self->data->accel;
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", v.x, v.y);
 }
 
 int UIParticleEmitter::set_vec(PyUIParticleEmitterObject* self, PyObject* value, void* closure) {
     if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete attribute"); return -1; }
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, VEC_NAMES[(intptr_t)closure])) return -1;
     switch ((intptr_t)closure) {
         case V_VEL_MIN: self->data->vel_min = v; break;

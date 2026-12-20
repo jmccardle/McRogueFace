@@ -228,7 +228,7 @@ static std::vector<sf::Vertex>& chunkVertexScratch() {
 }
 
 void GridLayer::syncDrawnCellSize(int cell_width, int cell_height) {
-    const sf::Vector2i now(cell_width, cell_height);
+    const mcrf::Vector2i now(cell_width, cell_height);
     if (drawn_cell_size != now) {
         std::fill(chunk_dirty.begin(), chunk_dirty.end(), true);
         drawn_cell_size = now;
@@ -465,12 +465,12 @@ void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, 
             const sf::Color& color = at(x, y);
             if (color.a == 0) continue;  // Skip fully transparent
             const float py = (y - start_y) * ch;
-            verts.emplace_back(sf::Vector2f(px, py), color);
-            verts.emplace_back(sf::Vector2f(px, py + ch), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py), color);
-            verts.emplace_back(sf::Vector2f(px, py + ch), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px, py), color);
+            verts.emplace_back(mcrf::Vector2f(px, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py), color);
+            verts.emplace_back(mcrf::Vector2f(px, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py + ch), color);
         }
     }
     if (!verts.empty()) {
@@ -524,7 +524,7 @@ void ColorLayer::render(sf::RenderTarget& target,
                 getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
 
                 sf::RectangleShape rect;
-                rect.setSize(sf::Vector2f(cell_width * zoom, cell_height * zoom));
+                rect.setSize(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));
                 rect.setOutlineThickness(0);
 
                 for (int x = start_x; x < end_x; ++x) {
@@ -532,7 +532,7 @@ void ColorLayer::render(sf::RenderTarget& target,
                         const sf::Color& color = at(x, y);
                         if (color.a == 0) continue;
 
-                        auto pixel_pos = sf::Vector2f(
+                        auto pixel_pos = mcrf::Vector2f(
                             (x * cell_width - left_spritepixels) * zoom,
                             (y * cell_height - top_spritepixels) * zoom
                         );
@@ -557,8 +557,8 @@ void ColorLayer::render(sf::RenderTarget& target,
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
             sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
+            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
+            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
 
             target.draw(chunk_sprite, kPremultipliedBlend);
         }
@@ -657,7 +657,7 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
     // Each quad is what PyTexture::sprite() built: the sprite's display rectangle
     // (#235), scaled by cellFit (#480: a tile fills exactly its cell, whatever the
     // texture's sprite size), with its top-left at the cell's top-left.
-    const sf::Vector2f fit = texture->cellFit(cell_width, cell_height);
+    const mcrf::Vector2f fit = texture->cellFit(cell_width, cell_height);
     const int sprite_count = texture->getSpriteCount();
     const int sheet_w = texture->getSheetWidth();
     const float dw = static_cast<float>(texture->getDisplayWidth());
@@ -682,12 +682,12 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
             const float v = static_cast<float>((tile_index / sheet_w) * texture->sprite_height
                                                + texture->display_offset_y);
             const sf::Color white = sf::Color::White;
-            verts.emplace_back(sf::Vector2f(px, py), white, sf::Vector2f(u, v));
-            verts.emplace_back(sf::Vector2f(px, py + qh), white, sf::Vector2f(u, v + dh));
-            verts.emplace_back(sf::Vector2f(px + qw, py), white, sf::Vector2f(u + dw, v));
-            verts.emplace_back(sf::Vector2f(px + qw, py), white, sf::Vector2f(u + dw, v));
-            verts.emplace_back(sf::Vector2f(px, py + qh), white, sf::Vector2f(u, v + dh));
-            verts.emplace_back(sf::Vector2f(px + qw, py + qh), white, sf::Vector2f(u + dw, v + dh));
+            verts.emplace_back(mcrf::Vector2f(px, py), white, mcrf::Vector2f(u, v));
+            verts.emplace_back(mcrf::Vector2f(px, py + qh), white, mcrf::Vector2f(u, v + dh));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py), white, mcrf::Vector2f(u + dw, v));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py), white, mcrf::Vector2f(u + dw, v));
+            verts.emplace_back(mcrf::Vector2f(px, py + qh), white, mcrf::Vector2f(u, v + dh));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py + qh), white, mcrf::Vector2f(u + dw, v + dh));
         }
     }
     if (!verts.empty()) {
@@ -745,7 +745,7 @@ void TileLayer::render(sf::RenderTarget& target,
 
             if (!chunk_texture_initialized[chunk_idx]) {
                 // Fallback: direct rendering for this chunk (#480: same cell fit as the chunk)
-                const sf::Vector2f fit = texture->cellFit(cell_width, cell_height);
+                const mcrf::Vector2f fit = texture->cellFit(cell_width, cell_height);
                 const int sprite_count = texture->getSpriteCount();
                 int start_x, start_y, end_x, end_y;
                 getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
@@ -755,7 +755,7 @@ void TileLayer::render(sf::RenderTarget& target,
                         int tile_index = at(x, y);
                         if (tile_index < 0 || tile_index >= sprite_count) continue;  // #524
 
-                        auto pixel_pos = sf::Vector2f(
+                        auto pixel_pos = mcrf::Vector2f(
                             (x * cell_width - left_spritepixels) * zoom,
                             (y * cell_height - top_spritepixels) * zoom
                         );
@@ -779,8 +779,8 @@ void TileLayer::render(sf::RenderTarget& target,
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
             sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
+            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
+            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
 
             target.draw(chunk_sprite, kPremultipliedBlend);
         }

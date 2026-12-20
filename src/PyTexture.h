@@ -51,9 +51,9 @@ public:
 
     // #690: THE sprite-size rule, for every way of making a texture from one: at least
     // 1x1 and no larger than the image. Never divide by a sprite size it has not passed.
-    static bool sprite_size_fits(int sprite_w, int sprite_h, sf::Vector2u image_size);
+    static bool sprite_size_fits(int sprite_w, int sprite_h, mcrf::Vector2u image_size);
     // The same rule; on failure sets ValueError naming both sizes and returns false.
-    static bool check_sprite_size(int sprite_w, int sprite_h, sf::Vector2u image_size);
+    static bool check_sprite_size(int sprite_w, int sprite_h, mcrf::Vector2u image_size);
     PyTexture(const PyTexture&) = delete;
     PyTexture& operator=(const PyTexture&) = delete;
 
@@ -74,7 +74,7 @@ public:
     // #515: this texture's pixels (the CPU mirror), read back from the GPU once for a
     // texture made there (from_rendered). Never empty for a texture that loaded.
     const sf::Image& pixelImage();
-    sf::Sprite sprite(int index, sf::Vector2f pos = sf::Vector2f(0, 0), sf::Vector2f s = sf::Vector2f(1.0, 1.0));
+    sf::Sprite sprite(int index, mcrf::Vector2f pos = mcrf::Vector2f(0, 0), mcrf::Vector2f s = mcrf::Vector2f(1.0, 1.0));
     int getSpriteCount() const { return sheet_width * sheet_height; }
     int getSheetWidth() const { return sheet_width; }
     // The backing texture, for drawing vertex arrays (#539). Texture coordinates are pixels.
@@ -102,9 +102,9 @@ public:
     // #480: the scale that stretches one of this texture's sprites to a cell_w x cell_h
     // cell. Measured against the sprite size, not the display bounds (#235): a cropped
     // sprite keeps its proportion of the cell and stays at the cell's top-left.
-    sf::Vector2f cellFit(float cell_w, float cell_h) const {
-        if (sprite_width <= 0 || sprite_height <= 0) return sf::Vector2f(1.0f, 1.0f);
-        return sf::Vector2f(cell_w / sprite_width, cell_h / sprite_height);
+    mcrf::Vector2f cellFit(float cell_w, float cell_h) const {
+        if (sprite_width <= 0 || sprite_height <= 0) return mcrf::Vector2f(1.0f, 1.0f);
+        return mcrf::Vector2f(cell_w / sprite_width, cell_h / sprite_height);
     }
 
     // Getters for properties

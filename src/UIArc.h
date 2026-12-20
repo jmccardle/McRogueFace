@@ -22,7 +22,7 @@ typedef struct {
 class UIArc : public UIDrawable
 {
 private:
-    sf::Vector2f center;
+    mcrf::Vector2f center;
     float radius;
     float start_angle;  // in degrees
     float end_angle;    // in degrees
@@ -37,7 +37,7 @@ private:
 
 public:
     UIArc();
-    UIArc(sf::Vector2f center, float radius, float startAngle, float endAngle,
+    UIArc(mcrf::Vector2f center, float radius, float startAngle, float endAngle,
           sf::Color color = sf::Color::White, float thickness = 1.0f);
 
     // Copy constructor and assignment
@@ -49,12 +49,12 @@ public:
     UIArc& operator=(UIArc&& other) noexcept;
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
-    sf::Vector2f getCenter() const { return center; }
-    void setCenter(sf::Vector2f c) { center = c; position = c; vertices_dirty = true; }
+    mcrf::Vector2f getCenter() const { return center; }
+    void setCenter(mcrf::Vector2f c) { center = c; position = c; vertices_dirty = true; }
 
     float getRadius() const { return radius; }
     void setRadius(float r) { radius = r; vertices_dirty = true; }
@@ -73,11 +73,11 @@ public:
 
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the annulus sector
     sf::FloatRect localBounds() const override;            // the sector's box
-    bool containsLocal(sf::Vector2f local) const override;
+    bool containsLocal(mcrf::Vector2f local) const override;
     sf::FloatRect layoutBounds() const override;            // the outer circle's square at pos
     sf::FloatRect drawnBounds() const override;             // the sector's box, rotated with it
     // The box of the sector centred at `c` whose angles are turned by `turn` degrees
-    sf::FloatRect sectorBounds(sf::Vector2f c, float turn) const;
+    sf::FloatRect sectorBounds(mcrf::Vector2f c, float turn) const;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
@@ -85,10 +85,10 @@ public:
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
     bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
 

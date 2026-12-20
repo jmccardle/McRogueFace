@@ -24,7 +24,7 @@ UICaption::UICaption()
 {
     // Initialize text with safe defaults
     text.setString("");
-    position = sf::Vector2f(0.0f, 0.0f);  // Set base class position
+    position = mcrf::Vector2f(0.0f, 0.0f);  // Set base class position
     text.setPosition(position);           // Sync text position
     text.setCharacterSize(12);
     text.setFillColor(sf::Color::White);
@@ -88,7 +88,7 @@ bool UICaption::syncTextLayoutOrRaise()
     return false;
 }
 
-void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     // Check visibility
     if (!visible) return;
@@ -127,7 +127,7 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
         // applied once, as the shader's gl_Color = (o, o, o, o).
         const sf::FloatRect ink = localBounds();
-        const sf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
+        const mcrf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
                                  std::max(0.0f, -std::floor(ink.top)));
         sf::Text temp_text = text;
         temp_text.setFillColor(sf::Color(color.r, color.g, color.b, original_alpha));
@@ -142,7 +142,7 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         result_sprite.setColor(sf::Color(o, o, o, o));
 
         // Apply engine uniforms
-        sf::Vector2f resolution(bounds.width, bounds.height);
+        mcrf::Vector2f resolution(bounds.width, bounds.height);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
 
         // Apply user uniforms
@@ -384,7 +384,7 @@ PyObject* UICaption::get_font(PyUICaptionObject* self, void* closure)
 PyObject* UICaption::get_size(PyUICaptionObject* self, void* closure)
 {
     auto bounds = self->data->text.getGlobalBounds();
-    return PyVector(sf::Vector2f(bounds.width, bounds.height)).pyObject();
+    return PyVector(mcrf::Vector2f(bounds.width, bounds.height)).pyObject();
 }
 
 PyObject* UICaption::get_w(PyUICaptionObject* self, void* closure)
@@ -463,7 +463,7 @@ PyObject* UICaption::get_baseline_y(PyUICaptionObject* self, void* closure)
     const float local = static_cast<float>(self->data->text.getCharacterSize());
 #endif
     // #692: text-local -> caption-local (the baseline shift) -> parent (origin, rotation)
-    const sf::Vector2f in_caption = self->data->text.getTransform().transformPoint(0.0f, local)
+    const mcrf::Vector2f in_caption = self->data->text.getTransform().transformPoint(0.0f, local)
                                     - self->data->position;
     return PyFloat_FromDouble(self->data->localToParentPoint(in_caption).y);
 }
@@ -664,7 +664,7 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // pos: the checked converter (#540 item 12); without it the x / y keywords are used.
     if (pos_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(pos_obj, v, "pos")) return -1;
         x = v.x;
         y = v.y;
@@ -688,7 +688,7 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // Create the caption
     self->data = std::make_shared<UICaption>();
-    self->data->position = sf::Vector2f(x, y);
+    self->data->position = mcrf::Vector2f(x, y);
     self->data->text.setPosition(self->data->position);
     if (!checkGlyphSize("outline", outline)) return -1;  // #463
     self->data->text.setOutlineThickness(outline);
@@ -876,11 +876,11 @@ bool UICaption::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICaption::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UICaption::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICaption::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UICaption::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 

@@ -15,11 +15,11 @@
 
 // #601: the pointer is the engine's (GameEngine::pointerPosition, game coordinates), moved
 // by injected and real mouse events alike. (0, 0) before there is an engine.
-sf::Vector2i McRFPy_Automation::pointerPosition() {
+mcrf::Vector2i McRFPy_Automation::pointerPosition() {
     auto engine = McRFPy_API::game;
-    if (!engine) return sf::Vector2i(0, 0);
-    const sf::Vector2f p = engine->pointerPosition();
-    return sf::Vector2i(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+    if (!engine) return mcrf::Vector2i(0, 0);
+    const mcrf::Vector2f p = engine->pointerPosition();
+    return mcrf::Vector2i(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
 }
 
 // Helper function to get game engine
@@ -283,7 +283,7 @@ PyObject* McRFPy_Automation::_position(PyObject* self, PyObject* args) {
     // #601: game coordinates in every mode -- where the last mouse event (injected or real)
     // put the pointer. Windowed, this used to be the hardware cursor in window pixels, so
     // click()/scroll() without a position, moveRel() and dragTo() started from there.
-    const sf::Vector2i p = pointerPosition();
+    const mcrf::Vector2i p = pointerPosition();
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)p.x, (float)p.y);
 }
 
@@ -294,7 +294,7 @@ PyObject* McRFPy_Automation::_size(PyObject* self, PyObject* args) {
         return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", 1024.0f, 768.0f);  // Default size
     }
 
-    sf::Vector2u size = engine->renderSize();
+    mcrf::Vector2u size = engine->renderSize();
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)size.x, (float)size.y);
 }
 
@@ -310,7 +310,7 @@ PyObject* McRFPy_Automation::_onScreen(PyObject* self, PyObject* args, PyObject*
         Py_RETURN_FALSE;
     }
 
-    sf::Vector2u size = engine->renderSize();
+    mcrf::Vector2u size = engine->renderSize();
     if (x >= 0 && x < (int)size.x && y >= 0 && y < (int)size.y) {
         Py_RETURN_TRUE;
     } else {
@@ -351,7 +351,7 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
 // cursor is outside the window, not at some new point inside it.
 PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    const sf::Vector2i p = pointerPosition();
+    const mcrf::Vector2i p = pointerPosition();
     injectMouseEvent(sf::Event::MouseLeft, p.x, p.y);
     return exitOrNone();
 }
