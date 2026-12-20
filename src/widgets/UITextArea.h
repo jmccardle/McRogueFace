@@ -75,7 +75,7 @@ public:
     Mode mode() const { return mode_; }
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override;
     mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
     mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }

@@ -311,7 +311,9 @@ PyObject* treeState(PyObject*, PyObject*)
             PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
             return nullptr;
         }
-        view->render({0.f, 0.f}, rt);
+        auto& ctx = McRFPy_API::game->renderContext();   // #755
+        auto pass = ctx.legacyPass(rt);
+        view->render({0.f, 0.f}, ctx);
     }
     TerminalLayer* term = view->surface().term();
     const std::string screen = term ? term->screenText() : std::string();
@@ -509,7 +511,9 @@ PyObject* consoleState(PyObject*, PyObject*)
                 PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_state: no render target");
                 return nullptr;
             }
-            tree.render({0.f, 0.f}, rt);
+            auto& ctx = McRFPy_API::game->renderContext();   // #755
+            auto pass = ctx.legacyPass(rt);
+            tree.render({0.f, 0.f}, ctx);
         }
         TerminalLayer* term = tree.surface().term();
         const std::string screen = term ? term->screenText() : std::string();
@@ -559,7 +563,11 @@ PyObject* windowImage(PyObject*, PyObject* arg)
     }
     rt.clear(mcrf::Color::Transparent);
     rt.draw(sf::Sprite(tex));
-    McRFPy_API::game->overlay().draw(rt);
+    {
+        auto& ctx = McRFPy_API::game->renderContext();   // #755
+        auto pass = ctx.legacyPass(rt);
+        McRFPy_API::game->overlay().draw(ctx);
+    }
     rt.display();
     if (!rt.getTexture().copyToImage().saveToFile(path)) {
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s", path);

@@ -201,8 +201,9 @@ void UITextArea::resize(float w, float h)
 
 // ---- drawing ------------------------------------------------------------------------------
 
-void UITextArea::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UITextArea::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible || !term()) return;
     try {
         restyle();
@@ -225,7 +226,7 @@ void UITextArea::render(mcrf::Vector2f offset, sf::RenderTarget& target)
             return;
         }
     }
-    surface_.draw(contentOrigin(), opacity, offset + position, target);
+    surface_.draw(contentOrigin(), opacity, offset + position, ctx);
 }
 
 // ---- log mode -----------------------------------------------------------------------------

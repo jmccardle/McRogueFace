@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include <string>
 #include <memory>
 
@@ -35,7 +36,7 @@ public:
     // Throws std::runtime_error when a render target cannot be created; nothing is started.
     void start(TransitionType t, const std::string& from, const std::string& to, float dur);
     void update(float dt);
-    void render(sf::RenderTarget& target);
+    void render(mcrf::render::RenderContext& ctx);
     bool isComplete() const { return elapsed >= duration; }
     float getProgress() const { return duration > 0 ? std::min(elapsed / duration, 1.0f) : 1.0f; }
     

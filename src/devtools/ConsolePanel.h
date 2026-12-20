@@ -36,7 +36,7 @@ public:
 
     // ---- UIPanel / UIDrawable ----------------------------------------------------------------
     void resize(float w, float h) override;
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     unsigned inputInterest() const override;
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;
 

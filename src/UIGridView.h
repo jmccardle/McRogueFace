@@ -36,7 +36,7 @@ public:
     UIGridView();
     ~UIGridView();
 
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override final;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override final;
     PyObjectsEnum derived_type() override final;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;                   // #730
@@ -152,7 +152,7 @@ public:
     sf::RenderTexture renderTexture;
     mcrf::Vector2u renderTextureSize{0, 0};
     void ensureRenderTextureSize();
-    void drawOutput(sf::RenderTarget& target, mcrf::Vector2f offset);  // #563: the one composite, at opacity
+    void drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset);  // #563: the one composite, at opacity
     std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 

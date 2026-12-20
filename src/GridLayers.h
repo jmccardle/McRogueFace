@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include "Python.h"
 #include "structmember.h"
 #include "PyWrap.h"     // #651: mcrf::PyIdentityPin
@@ -109,7 +110,7 @@ public:
 
     // Render the layer to a RenderTarget with the given transformation parameters
     // Uses cached chunk textures, only re-renders visible dirty chunks
-    virtual void render(sf::RenderTarget& target,
+    virtual void render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) = 0;
@@ -173,7 +174,7 @@ public:
     // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
     void renderToTexture(int cell_width, int cell_height) override;
 
-    void render(sf::RenderTarget& target,
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;
@@ -212,7 +213,7 @@ public:
     // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
     void renderToTexture(int cell_width, int cell_height) override;
 
-    void render(sf::RenderTarget& target,
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;

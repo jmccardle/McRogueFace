@@ -140,12 +140,12 @@ bool Surface::endPaint(const std::string& cursor)
     return true;
 }
 
-void Surface::draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, sf::RenderTarget& target)
+void Surface::draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, mcrf::render::RenderContext& ctx)
 {
     view_->position = origin;
     view_->box.setPosition(view_->position);
     view_->opacity = opacity;
-    view_->render(owner_offset, target);
+    view_->render(owner_offset, ctx);
 }
 
 }  // namespace mcrf::widgets

@@ -151,8 +151,9 @@ void UIScrollView::resize(float w, float h)
     setScroll(scroll_);   // the viewport changed: clamp (marks dirty if it moved)
 }
 
-void UIScrollView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UIScrollView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Layout l = layoutNow();
     // The scroll is clamped where it or the viewport changes (setScroll, resize, scrollbars). The
@@ -164,7 +165,7 @@ void UIScrollView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         scroll_ = clamped;
         render_dirty = true;
     }
-    UIFrame::render(offset, target);
+    UIFrame::render(offset, ctx);
     const mcrf::Theme& t = *mcrf::theme();
     const sf::Transform xf = drawTransform(offset);
     mcrf::FloatRect track, thumb;

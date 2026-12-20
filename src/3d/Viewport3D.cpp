@@ -108,7 +108,8 @@ Viewport3D::~Viewport3D() {
 // UIDrawable Interface
 // =============================================================================
 
-void Viewport3D::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
 #ifdef MCRF_HAS_GL
@@ -149,7 +150,7 @@ void Viewport3D::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     }
 
     // Blit FBO to the target (SFML drawing, so after the state restore)
-    blitToScreen(offset, target);
+    blitToScreen(offset, ctx);
 
     // A caching ancestor (Frame clip_children/cache_subtree) re-renders its children only
     // while its render_dirty is set. The 3D picture can change every frame without any
@@ -1222,7 +1223,8 @@ void Viewport3D::render3DContent() {
 #endif
 }
 
-void Viewport3D::blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::blitToScreen(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
     // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
     // draw, so it goes to whatever the target is (the window, a screenshot's offscreen

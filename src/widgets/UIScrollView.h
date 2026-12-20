@@ -25,7 +25,7 @@ public:
     UIScrollView();
 
     // ---- UIFrame / UIDrawable ---------------------------------------------------------------
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     void resize(float w, float h) override;     // clamps the scroll to the new viewport
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UISCROLLVIEW; }
     mcrf::Vector2f childrenOffset() const override { return -scroll_; }

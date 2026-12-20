@@ -76,8 +76,9 @@ void UISprite::render(mcrf::Vector2f offset)
 }
 */
 
-void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
 
@@ -141,17 +142,17 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     sprite.setColor(color);
 }
 
-void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target,
+void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                       const std::shared_ptr<PyTexture>& inherited)
 {
     if (ptex || !inherited) {
-        if (ptex) render(offset, target);
+        if (ptex) render(offset, ctx);
         return;   // no texture anywhere: nothing to draw
     }
     sf::Sprite own = sprite;
     sprite = inherited->sprite(sprite_index, own.getPosition(), own.getScale());
     sprite.setColor(own.getColor());
-    render(offset, target);
+    render(offset, ctx);
     sprite = own;   // don't keep a pointer into a texture we don't own
 }
 
@@ -547,8 +548,16 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
             }
 
             // Render the frame to the texture
+            if (!Resources::game) {
+                PyErr_SetString(PyExc_RuntimeError, "Sprite(snapshot=...): no engine to render with");
+                return -1;
+            }
             render_tex.clear(mcrf::Color::Transparent);
-            pyframe->data->render(mcrf::Vector2f(0, 0), render_tex);
+            {   // #755: drawn through the engine's context, into this texture
+                auto& ctx = Resources::game->renderContext();
+                auto pass = ctx.legacyPass(render_tex);
+                pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
+            }
             render_tex.display();
 
             // Create PyTexture from the rendered content

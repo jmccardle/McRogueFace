@@ -135,7 +135,8 @@ void UIArc::rebuildVertices() {
     vertices_dirty = false;
 }
 
-void UIArc::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void UIArc::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     if (vertices_dirty) {

@@ -122,7 +122,8 @@ void UILine::updateVertices() const {
     vertices_dirty = false;
 }
 
-void UILine::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void UILine::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     updateVertices();

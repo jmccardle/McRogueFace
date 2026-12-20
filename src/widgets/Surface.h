@@ -12,6 +12,7 @@
 //     differ from the last paint are fed (endPaint), with the cursor state. Autowrap is off
 //     (setPaintedModes), so a row never spills.
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include <memory>
 #include <string>
 #include <utility>
@@ -71,7 +72,7 @@ public:
     bool endPaint(const std::string& cursor);
 
     // Draw at `origin` (the cells' top-left, in the owner's local space).
-    void draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, sf::RenderTarget& target);
+    void draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, mcrf::render::RenderContext& ctx);
 
 private:
     std::shared_ptr<GridData> grid_;
