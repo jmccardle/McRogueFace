@@ -690,17 +690,17 @@ void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f off
     output.setPosition(box.getPosition());
     output.setOrigin(0, 0);
     output.setRotation(0);
-    auto* sh = (shader && shader->shader) ? shader->shader.get() : nullptr;
-    if (sh) {
+    const bool shaded = shader && shader->program;
+    mcrf::render::UniformSpan values;
+    if (shaded) {   // #755 S6: this draw's uniforms (the shader's, the engine's, then this view's)
         mcrf::Vector2f resolution(box.getSize().x, box.getSize().y);
-        PyShader::applyEngineUniforms(*sh, resolution);
-        if (uniforms) uniforms->applyTo(*sh);
+        values = PyShader::drawUniforms(ctx, *shader, resolution, uniforms.get());
     }
     if (!renderTexture) return;   // never rasterised (its target could not be made)
     mcrf::render::Pipeline p;
+    if (shaded) p.shader = shader->program.handle();
     p.blend = mcrf::render::Blend::Premultiplied;
-    p.legacy_shader = sh;   // #755: an sf::Shader until S6
-    output.draw(ctx, renderTexture.handle(), drawAffine(offset), p);
+    output.draw(ctx, renderTexture.handle(), drawAffine(offset), p, values);
 }
 
 // #730: the hit-test descends into the overlay children (grid-world pixels, #360) in the

@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <memory>
+#include <string>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -67,7 +68,15 @@ private:
     TextureSlot& slot(TextureHandle h, const char* what) {
         return const_cast<TextureSlot&>(static_cast<const SfmlDevice*>(this)->slot(h, what));
     }
-    sf::Shader& shader(ShaderHandle, const char* what);
+    // A program and its uniform names by interned id, resolved once per program (the name
+    // table is shared and locked; a draw reads this cache only). SFML caches each name's GL
+    // location per program itself (sf::Shader::getUniformLocation; the web shim the same).
+    struct ShaderSlot {
+        std::unique_ptr<sf::Shader> program;
+        std::unordered_map<std::uint32_t, std::string> names;
+        const std::string& name(std::uint32_t id);
+    };
+    ShaderSlot& shader(ShaderHandle, const char* what);
     void drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                 const Uniform* uniforms);
     // The window, or the headless render texture (created here on first use).
@@ -82,7 +91,7 @@ private:
     mutable std::once_flag caps_once_;   // caps() may be first called off the device thread
     mutable std::unique_ptr<Caps> caps_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;
-    std::unordered_map<std::uint32_t, std::unique_ptr<sf::Shader>> shaders_;
+    std::unordered_map<std::uint32_t, ShaderSlot> shaders_;
     std::vector<Vertex> turned_;   // drawOn's scratch: vertices of a BottomLeft texture's draw
     std::uint32_t next_texture_ = 1, next_shader_ = 1;
 };

@@ -54,8 +54,10 @@ void RenderContext::drawTexture(TextureHandle texture, mcrf::FloatRect src, mcrf
 }
 
 void RenderContext::drawSmallStrip(const Vertex* strip, std::size_t n, const Affine2D& t,
-                                    TextureHandle texture, Pipeline pipeline) {
+                                    TextureHandle texture, Pipeline pipeline, UniformSpan uniforms) {
     if (n > 4) throw std::logic_error("RenderContext::drawSmallStrip: more than 4 vertices");
+    if (uniforms.count && std::size_t(uniforms.first) + uniforms.count > uniforms_.size())
+        throw std::logic_error("RenderContext::drawSmallStrip: uniform span outside this frame's snapshots");
     if (n < 3) return;
     // sf::RenderTarget::draw, vertexCount <= 4: each position through states.transform
     // (sf::Transform::transformPoint, which is Affine2D::apply), the rest copied.
@@ -71,8 +73,10 @@ void RenderContext::drawSmallStrip(const Vertex* strip, std::size_t n, const Aff
     cmd.vertex_count = static_cast<std::uint32_t>(quad_.size());
     cmd.texture = texture;
     cmd.pipeline = pipeline;
+    cmd.uniforms = uniforms;
     requireTarget();
-    device_.drawImmediate(passes_.back().target, cmd, quad_.data(), nullptr);
+    device_.drawImmediate(passes_.back().target, cmd, quad_.data(),
+                          uniforms.count ? uniforms_.data() + uniforms.first : nullptr);
     stats_.draws++;
     stats_.vertices += cmd.vertex_count;
 }
@@ -84,11 +88,14 @@ void RenderContext::drawLegacy(const sf::Drawable& drawable, const Affine2D& t, 
 }
 
 UniformSpan RenderContext::uniforms(std::initializer_list<Uniform> values) {
+    return uniforms(values.begin(), values.size());
+}
+
+UniformSpan RenderContext::uniforms(const Uniform* values, std::size_t count) {
     if (passes_.empty())
         throw std::logic_error("RenderContext::uniforms: no pass is open");
-    UniformSpan span{static_cast<std::uint32_t>(uniforms_.size()),
-                     static_cast<std::uint32_t>(values.size())};
-    uniforms_.insert(uniforms_.end(), values.begin(), values.end());
+    UniformSpan span{static_cast<std::uint32_t>(uniforms_.size()), static_cast<std::uint32_t>(count)};
+    uniforms_.insert(uniforms_.end(), values, values + count);
     return span;
 }
 

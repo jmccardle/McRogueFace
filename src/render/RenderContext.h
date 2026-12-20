@@ -90,10 +90,15 @@ public:
     // vertex cache), so a quad drawn here has sf::Sprite's pixels to the last bit; a quad
     // given to draw() would be transformed by the GPU instead.
     void drawSmallStrip(const Vertex* strip, std::size_t n, const Affine2D& t,
-                        TextureHandle texture = {}, Pipeline pipeline = {});
-    // Snapshot uniform values for one or more later draws. Valid until the outermost pass
-    // closes (the end of the frame or of the off-frame render that opened it).
+                        TextureHandle texture = {}, Pipeline pipeline = {}, UniformSpan uniforms = {});
+    // Snapshot uniform values for one or more later draws with a shader (S6): copied into the
+    // frame's arena, so the caller's values may change or go at once. Valid until the outermost
+    // pass closes (the end of the frame or of the off-frame render that opened it). The device
+    // applies a draw's span in order (a later value of a name wins) at that draw, never between
+    // draws; the draw's texture is bound to the dialect's sampler by the device, not here.
     UniformSpan uniforms(std::initializer_list<Uniform> values);
+    UniformSpan uniforms(const Uniform* values, std::size_t count);
+    UniformSpan uniforms(const std::vector<Uniform>& values) { return uniforms(values.data(), values.size()); }
 
     // ---- Transform -----------------------------------------------------------------------
     class TransformScope {

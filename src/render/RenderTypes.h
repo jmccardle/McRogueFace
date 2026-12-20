@@ -105,23 +105,25 @@ struct TextureDesc {
 std::uint32_t internUniform(std::string_view name);
 const std::string& uniformName(std::uint32_t id);   // throws std::out_of_range for an unknown id
 
-// One uniform value: count floats (1-4) of v. Snapshotted per draw (RenderContext::uniforms),
-// never written into a shared program object.
+// One uniform value: count floats (1-4) of v, a float or a vec2/vec3/vec4. Snapshotted per
+// draw (RenderContext::uniforms) and applied by the device at the draw, never written into a
+// shared program object. These are the only kinds a user uniform has (Shader.set_uniform,
+// UniformCollection: floats and 2-4 tuples; Python ints are floats there). The one sampler is
+// not a Uniform: the device binds the draw's texture (DrawCmd::texture, unit 0) to the
+// dialect's sampler itself (`texture` in glsl120-sfml, u_texture in glsl-es100-mcrf).
 struct Uniform {
     std::uint32_t name = 0;
     std::uint8_t count = 0;
     float v[4] = {0.f, 0.f, 0.f, 0.f};
 };
+// A run of uniforms in the current frame's arena (RenderContext::uniforms).
 struct UniformSpan { std::uint32_t first = 0, count = 0; };
 
-// Immutable per-draw state (shaped like a pipeline state object).
+// Immutable per-draw state (shaped like a pipeline state object). A null shader draws with the
+// device's own (vertex colour times texture).
 struct Pipeline {
     ShaderHandle shader;
     Blend blend = Blend::Alpha;
-    // Migration hatch until S6: a user shader that is still the backend's own object
-    // (PyShader's), type-erased so that no backend name appears here. Used when `shader` is
-    // null; its uniforms are set on the object by the caller before the draw (immediate mode).
-    const void* legacy_shader = nullptr;
 };
 
 struct DrawCmd {
@@ -176,7 +178,13 @@ struct Caps {
     bool shaders = false;
     bool native_gl = false;
     unsigned max_texture_size = 0;
-    const char* shader_dialect = "";   // "glsl120-sfml" | "glsl-es100-mcrf" | ...
+    // The fragment-source convention createShader() accepts (a name only, #755 Q2; #731 makes
+    // one engine dialect):
+    //   "glsl120-sfml":    desktop SFML. GLSL 1.20, gl_TexCoord[0] (normalised), gl_Color,
+    //                      `uniform sampler2D texture`.
+    //   "glsl-es100-mcrf": the web shim (SDL2Renderer). GLSL ES 1.00, v_texcoord, v_color,
+    //                      `uniform sampler2D u_texture`; a default float precision is added.
+    const char* shader_dialect = "";
 };
 
 } // namespace mcrf::render

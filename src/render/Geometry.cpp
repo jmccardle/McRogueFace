@@ -239,7 +239,8 @@ void Sprite::draw(RenderContext& ctx, TextureHandle texture, Pipeline pipeline) 
     draw(ctx, texture, Affine2D{}, pipeline);
 }
 
-void Sprite::draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline) const {
+void Sprite::draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline,
+                  UniformSpan uniforms) const {
     if (rect_.width == 0 || rect_.height == 0) return;   // nothing to draw (no area)
     const mcrf::FloatRect b = getLocalBounds();
     const float left = static_cast<float>(rect_.left);
@@ -253,7 +254,7 @@ void Sprite::draw(RenderContext& ctx, TextureHandle texture, const Affine2D& sta
         {{b.width, b.height}, color_, {right, bottom}},
     };
     // states.transform *= getTransform(), then the vertex cache (RenderContext::drawSmallStrip).
-    ctx.drawSmallStrip(strip, 4, states * getTransform(), texture, pipeline);
+    ctx.drawSmallStrip(strip, 4, states * getTransform(), texture, pipeline, uniforms);
 }
 
 } // namespace mcrf::render

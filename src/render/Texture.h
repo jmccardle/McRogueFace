@@ -1,12 +1,16 @@
 #pragma once
-// #755: owning device textures from engine code (plan-755 §2.2), and the device-thread rule.
+// #755: owning device textures and shaders from engine code (plan-755 §2.2), and the
+// device-thread rule.
 //
 // THE DEVICE THREAD. Device calls are made on one thread: the one that registered the device
 // (GameEngine's main thread). SFML hides this by giving every thread its own GL context; the
 // single-context backends to come (SDL3 + GLES, SDL_GPU) will not. So engine objects that
 // can be made on another thread (a Texture built under mcrfpy.lock(), #755 U1) keep their CPU
 // data and create their device object on the device thread, on first use ("lazy realise"),
-// and give it back through the device thread too (destroy() below queues it).
+// and give it back through the device thread too (reset() below queues it). A Shader is not
+// realised lazily: its compile error is Shader()'s ValueError, so a Shader() made under
+// mcrfpy.lock() on another thread is compiled by the device thread while the holder waits
+// (GameEngine::runOnDeviceThread, as a screenshot is).
 // SfmlDevice checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
 // once known, any thread). Rendering itself (passes, draws, readback) happens on the device
 // thread only: a render asked for on another thread -- a screenshot or Sprite(snapshot=) from
@@ -16,6 +20,7 @@
 #include "render/RenderDevice.h"
 
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 namespace mcrf::render {
@@ -30,13 +35,14 @@ bool onDeviceThread();
 // Debug builds: abort with a message naming `what` when called off the device thread while a
 // device is registered. Release builds: nothing.
 void assertDeviceThread(const char* what);
-// On the device thread: destroy the textures that were released on other threads. Called
-// before each texture is made and at the start of every frame; a no-op elsewhere.
-void collectReleasedTextures();
+// On the device thread: destroy the textures and shaders that were released on other threads.
+// Called before each texture or shader is made and at the start of every frame; a no-op
+// elsewhere.
+void collectReleased();
 
 // A device texture, owned: destroyed with its owner. Move-only. Made on the device thread
 // (create()); released from any thread: at once on the device thread, otherwise queued for
-// collectReleasedTextures(). One that outlives its device (a texture held by a static past
+// collectReleased(). One that outlives its device (a texture held by a static past
 // engine shutdown) releases nothing: the device freed it already.
 class Texture {
 public:
@@ -84,6 +90,31 @@ public:
 private:
     Texture texture_;
     mcrf::Vector2u size_{0, 0};
+};
+
+// A device shader program (plan-755 §2.5, S6), owned: destroyed with its owner, released from
+// any thread as a Texture is (queued off the device thread; nothing once its device is gone).
+// Move-only. Drawn with by putting handle() in a draw's Pipeline, its uniforms snapshotted per
+// draw (RenderContext::uniforms); the program object itself holds no per-drawable state.
+class Shader {
+public:
+    Shader() = default;
+    // createShader on the current device, on the device thread. Throws ShaderError (the
+    // compile failed: what() is the info log) or DeviceError (no device, no shaders, ...).
+    static Shader create(std::string_view fragment_source);
+    ~Shader() { reset(); }
+    Shader(Shader&& o) noexcept : handle_(o.handle_), generation_(o.generation_) { o.handle_ = {}; }
+    Shader& operator=(Shader&& o) noexcept;
+    Shader(const Shader&) = delete;
+    Shader& operator=(const Shader&) = delete;
+
+    ShaderHandle handle() const { return handle_; }
+    explicit operator bool() const { return bool(handle_); }
+    void reset();
+
+private:
+    ShaderHandle handle_;
+    std::uint64_t generation_ = 0;
 };
 
 } // namespace mcrf::render

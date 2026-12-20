@@ -96,7 +96,7 @@ bool UIFrame::containsLocal(mcrf::Vector2f local) const
 // a texture that cannot be created at run time falls back to the plain draw for that frame only.
 bool UIFrame::rendersToTexture() const
 {
-    return (clip_children && !children->empty()) || cache_subtree || (shader && shader->shader);
+    return (clip_children && !children->empty()) || cache_subtree || (shader && shader->program);
 }
 
 mcrf::Vector2f UIFrame::localToChildren(mcrf::Vector2f local) const
@@ -183,7 +183,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 
     // #562/#563: the cached/clipped/shader texture is premultiplied, on every path. A shader samples
     // premultiplied colour, receives gl_Color = (o, o, o, o) and returns premultiplied colour.
-    const bool shader_path = shader && shader->shader;
+    const bool shader_path = shader && shader->program;
 
     if (use_texture) {
         // Update RenderTexture if dirty
@@ -243,21 +243,17 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 
             // #106: Apply shader if set
             if (shader_path) {
-                // Apply engine uniforms (time, resolution, mouse, texture)
+                // #755 S6: this draw's uniforms (the shader's, the engine's, then this
+                // frame's), snapshotted; the texture is the sampler
                 mcrf::Vector2f resolution(render_sprite.getLocalBounds().width,
                                         render_sprite.getLocalBounds().height);
-                PyShader::applyEngineUniforms(*shader->shader, resolution);
-
-                // Apply user-defined uniforms
-                if (uniforms) {
-                    uniforms->applyTo(*shader->shader);
-                }
+                const auto values = PyShader::drawUniforms(ctx, *shader, resolution, uniforms.get());
 
                 // #563: premultiplied out, composited once
                 mcrf::render::Pipeline p;
+                p.shader = shader->program.handle();
                 p.blend = mcrf::render::Blend::Premultiplied;
-                p.legacy_shader = shader->shader.get();   // #755: an sf::Shader until S6
-                render_sprite.draw(ctx, render_texture.handle(), placed, p);
+                render_sprite.draw(ctx, render_texture.handle(), placed, p, values);
             } else {
                 mcrf::render::Pipeline p;
                 p.blend = mcrf::render::Blend::Premultiplied;

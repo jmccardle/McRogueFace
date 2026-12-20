@@ -950,7 +950,7 @@ device thread** (the one that created the engine; debug builds abort otherwise,
 `assertDeviceThread`): a texture made there uploads at once; one made under `mcrfpy.lock()` on
 another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
 realise), and one released on another thread is queued and destroyed at the next frame
-(`collectReleasedTextures`). So code that may run on another thread (constructors, setters) never
+(`collectReleased`, which takes shaders too). So code that may run on another thread (constructors, setters) never
 calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
 holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
 Readbacks are `RenderDevice::read(handle, rect)` (a render target or a texture) and
@@ -983,8 +983,7 @@ colour attachment) is created with `Origin::BottomLeft`, and the device turns it
 coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
 saves, restores and resets SFML's state, #583). **Text** still draws SFML objects until S7:
 Caption through `ctx.drawLegacy(text, affine, blend)`, the widget, console and profiler labels on
-`ctx.legacyTarget()`. A user `Shader` is still an `sf::Shader` until S6, carried type-erased in
-`Pipeline::legacy_shader`.
+`ctx.legacyTarget()`. A user `Shader` is a device shader in the draw's `Pipeline` (S6, below).
 **Transform stack:** every context draw, `drawLegacy` included, is transformed by
 `ctx.transform()`; a pass starts its own stack at identity; transforms are pushed around leaf
 geometry only, never around a `render()`; and `ctx.legacyTarget()` (the raw target, for text)
@@ -1019,6 +1018,30 @@ while the holder waits, and hands back its result or exception; a thread without
 a background clock owner, #411) gets a `RuntimeError` naming `mcrfpy.lock()`. The holder already
 has the lock, so the main thread is parked and cannot be waiting on it: no deadlock. Gate:
 `tests/regression/issue_755_offthread_capture_test.py`.
+
+**Shaders and uniforms (#755 S6).** A `Shader` (`PyShaderObject::program`) is a
+`render::Shader` (`src/render/Texture.h`): an RAII device handle made by
+`RenderDevice::createShader(source)`, which throws `ShaderError` with the info log (that text is
+`Shader()`'s `ValueError`). It is compiled on the device thread: `Shader()` goes through
+`runOnDeviceThread`, so a `mcrfpy.lock()` holder's compile (and its error) works and a thread
+without the lock gets the `RuntimeError`; it is released like a texture (queued off the device
+thread). A device without `caps().shaders` makes `Shader()` raise. A draw names the program in
+its `Pipeline{shader, blend}` and passes a `UniformSpan`, a snapshot copied into the frame's arena
+by `ctx.uniforms(...)` (valid until the outermost pass closes); the device applies it at that
+draw, in order, a later value of a name winning. Nothing writes uniforms into a program between
+draws: `PyShader::drawUniforms(ctx, shader, resolution, collection)` builds every draw's snapshot
+-- the shader's `set_uniform` values (kept on the `PyShaderObject`), then the engine's (`time`,
+`delta_time`, `resolution`, `mouse`), then the drawable's `UniformCollection::snapshot()` (bindings
+evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipeline, span)`). A
+`render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
+uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
+dialect's sampler. `caps().shader_dialect` names the convention the device compiles
+(`glsl120-sfml`: `gl_TexCoord[0]`, `gl_Color`, `uniform sampler2D texture`; the web shim's
+`glsl-es100-mcrf`: `v_texcoord`, `v_color`, `u_texture`); it is a name only (#731 makes one engine
+dialect), and Python cannot read it. Uniform locations are cached per program (SFML's own cache,
+the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
+Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
+`tests/unit/render_shaders_probe_test.py` (hooks build).
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what

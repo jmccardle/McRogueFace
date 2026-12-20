@@ -494,7 +494,7 @@ sf::Font & GameEngine::getFont() {
     return Resources::font;
 }
 void GameEngine::drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
-    mcrf::render::collectReleasedTextures();   // #755: textures released on other threads
+    mcrf::render::collectReleased();   // #755: textures and shaders released on other threads
     if (!target) requireBackbuffer();
     // The pass clears the target black: a scene draws over nothing (an invisible scene draws
     // nothing at all).
