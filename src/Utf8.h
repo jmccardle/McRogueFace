@@ -6,7 +6,9 @@
 // It is decoded only where glyphs are drawn:
 //   - SFML: sf::String(std::string) widens through std::locale(), one code point
 //     per byte, so text must cross into SFML through from_utf8() and back out
-//     through to_utf8(). Never hand SFML a bare std::string of text.
+//     through to_utf8(). Never hand SFML a bare std::string of text. Window titles
+//     and the clipboard take UTF-8 (platform/Platform.h, #755): the platform backend
+//     converts; drawn text (sf::Text) still converts here until text leaves SFML.
 //   - SDL2: the glyph loops walk code points with next_codepoint().
 //   - Headless: stores the bytes; nothing to decode.
 

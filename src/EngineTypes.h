@@ -11,9 +11,10 @@
 //
 // Included by Common.h after the backend selection; include Common.h, not this file.
 //
-// Still sf:: on purpose (the platform edge, #755): rendering and window objects
-// (RenderTarget, Texture, Sprite, Text, Font, Shader, View, Event, ...) and the input
-// queries sf::Keyboard::isKeyPressed, sf::Mouse::isButtonPressed / getPosition.
+// Still sf:: on purpose until their #755 step: rendering objects (RenderTarget, Texture,
+// Sprite, Text, Font, Shader, View, ...). The window, its events, the clipboard and the
+// real-time input queries are src/platform/Platform.h (#755 S9); clocks are mcrf::Clock
+// (src/EngineClock.h).
 // Fixed-width integers are std:: (<cstdint>), not sf::Uint8 and friends.
 
 #include <cstdint>

@@ -1,0 +1,213 @@
+// SfmlPlatform.cpp -- the window, events, clipboard and input queries (platform/Platform.h)
+// over SFML Window (#755 S9).
+//
+// The only engine file that names sf::RenderWindow's window side, sf::Event, sf::VideoMode,
+// sf::Style, sf::Clipboard and the real-time sf::Keyboard / sf::Mouse queries. The web
+// build compiles it against the SDL2 shim (platform/SDL2Types.h, which implements the same
+// sf:: names) and the headless build against its stubs (platform/HeadlessTypes.h).
+#include "platform/Platform.h"
+#include "Utf8.h"   // #477: text crosses into SFML only as UTF-8
+
+#if defined(MCRF_HEADLESS)
+// No window system: no clipboard (mcrf::clipboard keeps an in-process store).
+#elif defined(MCRF_SDL2)
+// The shim has no sf::Clipboard: SDL's own, which reports errors.
+#ifdef __EMSCRIPTEN__
+#include <SDL.h>
+#else
+#include <SDL2/SDL.h>
+#endif
+#else
+#include <SFML/Window/Clipboard.hpp>
+#endif
+
+namespace mcrf::platform {
+
+namespace {
+
+uint32_t sfStyle(WindowStyle style)
+{
+    switch (style) {
+        case WindowStyle::Fullscreen: return sf::Style::Fullscreen;
+        case WindowStyle::Fixed:      return sf::Style::Titlebar | sf::Style::Close;
+        case WindowStyle::Resizable:  break;
+    }
+    return sf::Style::Titlebar | sf::Style::Close | sf::Style::Resize;
+}
+
+// sf::Event -> RawEvent. false for the events the engine has no use for (the deprecated
+// MouseWheelMoved, which SFML 2 sends beside MouseWheelScrolled; joystick, touch, sensor).
+bool translate(const sf::Event& in, RawEvent& out)
+{
+    out = RawEvent{};
+    using T = RawEvent::Type;
+    switch (in.type) {
+        case sf::Event::Closed:      out.type = T::Closed; return true;
+        case sf::Event::LostFocus:   out.type = T::FocusLost; return true;
+        case sf::Event::GainedFocus: out.type = T::FocusGained; return true;
+        case sf::Event::MouseEntered: out.type = T::MouseEntered; return true;
+        case sf::Event::MouseLeft:   out.type = T::MouseLeft; return true;
+        case sf::Event::Resized:
+            out.type = T::Resized;
+            out.size = mcrf::Vector2u(in.size.width, in.size.height);
+            return true;
+        case sf::Event::TextEntered:
+            out.type = T::TextEntered;
+            out.codepoint = in.text.unicode;
+            return true;
+        case sf::Event::KeyPressed:
+        case sf::Event::KeyReleased:
+            out.type = in.type == sf::Event::KeyPressed ? T::KeyPressed : T::KeyReleased;
+            out.key = in.key.code;
+            out.mods.shift = in.key.shift;
+            out.mods.ctrl = in.key.control;
+            out.mods.alt = in.key.alt;
+            out.mods.system = in.key.system;
+            return true;
+        case sf::Event::MouseButtonPressed:
+        case sf::Event::MouseButtonReleased:
+            out.type = in.type == sf::Event::MouseButtonPressed ? T::MouseButtonPressed
+                                                                : T::MouseButtonReleased;
+            out.button = in.mouseButton.button;
+            out.pos = mcrf::Vector2i(in.mouseButton.x, in.mouseButton.y);
+            return true;
+        case sf::Event::MouseMoved:
+            out.type = T::MouseMoved;
+            out.pos = mcrf::Vector2i(in.mouseMove.x, in.mouseMove.y);
+            return true;
+        case sf::Event::MouseWheelScrolled:
+            out.type = T::MouseWheelScrolled;
+            out.pos = mcrf::Vector2i(in.mouseWheelScroll.x, in.mouseWheelScroll.y);
+            out.horizontal = in.mouseWheelScroll.wheel == mcrf::MouseWheel::HorizontalWheel;
+            // SFML's (and the SDL2 shim's) horizontal delta is positive to the left (#548);
+            // RawEvent's is positive to the right.
+            out.delta = out.horizontal ? -in.mouseWheelScroll.delta : in.mouseWheelScroll.delta;
+            return true;
+        default:
+            return false;
+    }
+}
+
+class SfmlWindow final : public Window {
+    sf::RenderWindow window_;
+
+public:
+    void create(const WindowDesc& desc) override
+    {
+        window_.create(sf::VideoMode(desc.size.x, desc.size.y), mcrf::from_utf8(desc.title),
+                       sfStyle(desc.style));
+    }
+    void close() override { window_.close(); }
+    bool isOpen() const override { return window_.isOpen(); }
+    bool hasFocus() const override
+    {
+#if defined(MCRF_HEADLESS)
+        return true;   // the stub window has no focus to lose (headless starts focused, #591)
+#else
+        return window_.hasFocus();
+#endif
+    }
+
+    mcrf::Vector2u size() const override { return window_.getSize(); }
+    void setSize(mcrf::Vector2u size) override { window_.setSize(size); }
+    void setPosition(mcrf::Vector2i position) override { window_.setPosition(position); }
+    void setTitleUtf8(const std::string& title) override { window_.setTitle(mcrf::from_utf8(title)); }
+    void setVisible(bool visible) override { window_.setVisible(visible); }
+
+    void setVsync(bool enabled) override { window_.setVerticalSyncEnabled(enabled); }
+    void setFramerateLimit(unsigned limit) override { window_.setFramerateLimit(limit); }
+
+    void setCursorVisible(bool visible) override { window_.setMouseCursorVisible(visible); }
+    void setCursorGrabbed(bool grabbed) override { window_.setMouseCursorGrabbed(grabbed); }
+
+    bool pollEvent(RawEvent& event) override
+    {
+        sf::Event e;
+        while (window_.pollEvent(e)) {
+            if (translate(e, event)) return true;
+        }
+        return false;
+    }
+
+    sf::RenderWindow& renderWindow() override { return window_; }
+};
+
+class SfmlClipboard final : public Clipboard {
+public:
+    bool get(std::string& out, std::string* error) override
+    {
+#if defined(MCRF_HEADLESS)
+        if (error) *error = "this build has no system clipboard";
+        return false;
+#elif defined(MCRF_SDL2)
+        SDL_ClearError();
+        char* text = SDL_GetClipboardText();   // never NULL: "" on failure, with the error set
+        if (!text) {
+            if (error) *error = "out of memory";
+            return false;
+        }
+        if (!*text && *SDL_GetError()) {
+            if (error) *error = SDL_GetError();
+            SDL_free(text);
+            return false;
+        }
+        out.assign(text);
+        SDL_free(text);
+        return true;
+#else
+        (void)error;
+        out = mcrf::to_utf8(sf::Clipboard::getString());
+        return true;
+#endif
+    }
+
+    bool set(const std::string& text, std::string* error) override
+    {
+#if defined(MCRF_HEADLESS)
+        (void)text;
+        if (error) *error = "this build has no system clipboard";
+        return false;
+#elif defined(MCRF_SDL2)
+        if (SDL_SetClipboardText(text.c_str()) < 0) {
+            if (error) *error = SDL_GetError();
+            return false;
+        }
+        return true;
+#else
+        (void)error;
+        sf::Clipboard::setString(mcrf::from_utf8(text));
+        return true;
+#endif
+    }
+};
+
+} // namespace
+
+std::unique_ptr<Window> createWindow()
+{
+    return std::make_unique<SfmlWindow>();
+}
+
+Clipboard& clipboard()
+{
+    static SfmlClipboard instance;
+    return instance;
+}
+
+mcrf::Vector2u desktopSize()
+{
+    const auto mode = sf::VideoMode::getDesktopMode();
+    return mcrf::Vector2u(mode.width, mode.height);
+}
+
+bool isKeyPressed(mcrf::Key key)
+{
+    return sf::Keyboard::isKeyPressed(key);
+}
+
+bool isButtonPressed(mcrf::MouseButton button)
+{
+    return sf::Mouse::isButtonPressed(button);
+}
+
+} // namespace mcrf::platform

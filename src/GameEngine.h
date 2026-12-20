@@ -13,6 +13,7 @@
 #include "Profiler.h"
 #include "InputEvent.h"
 #include "EngineClock.h"
+#include "platform/Platform.h"
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
 #include <optional>
@@ -287,7 +288,11 @@ public:
     };
 
 private:
-    std::unique_ptr<sf::RenderWindow> window;
+    // #755: the window (events, title, size, focus) is the platform backend's. Null headless.
+    std::unique_ptr<mcrf::platform::Window> platform_window;
+    // The render seam (#755 S9): what windowed frames are drawn into, the platform window's
+    // own render target (platform_window->renderWindow()). Null headless.
+    sf::RenderWindow* window = nullptr;
     std::unique_ptr<HeadlessRenderer> headless_renderer;
     sf::RenderTarget* render_target;
 
@@ -391,7 +396,11 @@ public:
     void quit();
     void setPause(bool);
     sf::Font & getFont();
+    // The render target of the window (the render seam, #755 S9); throws headless.
     sf::RenderWindow & getWindow();
+    // #755: the platform window, or nullptr headless. Window state (title, size, focus,
+    // cursor) goes through this, never through getWindow().
+    mcrf::platform::Window* platformWindow() { return platform_window.get(); }
     // The target frames draw to. Headless creates it here on first use (#451), which needs a
     // display: throws mcrf::NoDisplayError without one.
     sf::RenderTarget & getRenderTarget();
@@ -430,7 +439,7 @@ public:
     // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
     // unless a dev tool took the event. injected: an automation event (#601), whose mouse
     // position is already in game coordinates; a real window event's is in window pixels.
-    void routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window = 0);
+    void routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window = 0);
 
     // #730: the input state of a window. One window today (id 0); any other id is a bug.
     mcrf::WindowInput& windowInput(mcrf::WindowId window = 0);
@@ -534,19 +543,19 @@ private:
     // The steps of routeEvent(), each run exactly once per event, in this order.
     // #497/#549: held keys, repeat and modifiers; before any filtering, so a key a dev tool
     // swallows still updates them.
-    void noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event);
+    void noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event);
     // The one place developer-tool input is intercepted. True when `event` belongs to a dev
     // tool's hotkey and must not reach the game; injected events are treated like real ones
     // (#496). Keys for a focused tool are not taken here: they reach it through the engine
     // overlay (routeOverlayKey). The console and explorer hotkeys are inert while the tools are
     // disabled (devToolsEnabled(): headless by default, or mcrfpy.set_dev_console(False)); the
     // profiler's wherever there is no window.
-    bool filterDevInput(mcrf::WindowInput& in, const sf::Event& event);
+    bool filterDevInput(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event);
     // #613: a key event's effect on the game's held keys; `reached_game` is false when
     // filterDevInput() took it.
-    void noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game);
+    void noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game);
     // Translate into an InputEvent and dispatch it.
-    void processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected);
+    void processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected);
 
     // #730 (plan 3): pointer routing over the window's ordered roots, [overlay, current scene].
     // The roots, topmost first: the engine overlay's, then the current scene's (if it is a

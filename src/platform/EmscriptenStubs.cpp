@@ -223,9 +223,8 @@ void sync_storage() {
 EMSCRIPTEN_KEEPALIVE
 void notify_canvas_resize(int width, int height) {
     // Forward to SDL so it generates a proper resize event
-    if (Resources::game) {
-        auto& win = Resources::game->getWindow();
-        win.setSize(sf::Vector2u(width, height));
+    if (Resources::game && Resources::game->platformWindow()) {
+        Resources::game->platformWindow()->setSize(mcrf::Vector2u(width, height));
     }
 }
 
