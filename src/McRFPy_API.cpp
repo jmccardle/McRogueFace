@@ -2307,7 +2307,7 @@ PyObject* McRFPy_API::_setScene(PyObject* self, PyObject* args) {
 	
 	try {
 		game->changeScene(newscene, transition_type, duration);
-	} catch (const mcrf::NoDisplayError& e) {  // #451
+	} catch (const std::runtime_error& e) {  // #451 no display; #755 a transition's targets
 		PyErr_SetString(PyExc_RuntimeError, e.what());
 		return NULL;
 	}

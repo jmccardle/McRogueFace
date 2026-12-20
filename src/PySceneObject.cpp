@@ -223,7 +223,7 @@ PyObject* PySceneClass::activate(PySceneObject* self, PyObject* args, PyObject* 
     // Call game->changeScene directly with proper transition
     try {
         game->changeScene(self->name, transition_type, duration);
-    } catch (const mcrf::NoDisplayError& e) {  // #451
+    } catch (const std::runtime_error& e) {  // #451 no display; #755 a transition's targets
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return NULL;
     }
@@ -879,7 +879,7 @@ int McRFPy_API::api_set_current_scene(PyObject* value)
     // Use changeScene with default transition settings
     try {
         game->changeScene(scene_name, PyTransition::default_transition, PyTransition::default_duration);
-    } catch (const mcrf::NoDisplayError& e) {  // #451
+    } catch (const std::runtime_error& e) {  // #451 no display; #755 a transition's targets
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return -1;
     }

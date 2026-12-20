@@ -5,7 +5,6 @@
 #include <climits>
 #include "Scene.h"
 #include "McRFPy_API.h"
-#include "IndexTexture.h"
 #include "Timer.h"
 #include "PyCallable.h"
 #include "McRogueFaceConfig.h"
@@ -374,8 +373,12 @@ public:
     Scene* currentScene();
     Scene* getScene(const std::string& name);  // #118: Get scene by name
     std::shared_ptr<Scene> getSceneShared(const std::string& name);  // #464: for weak links
-    std::vector<std::string> getSceneNames() const;  // #136: Get all scene names for explorer
-    size_t sceneCount() const { return scenes.size(); }  // #730: the explorer checks it every frame (no allocation)
+    std::vector<std::string> getSceneNames() const;  // #136: Python's scene names, for the explorer
+    // The engine's scene before Python activates one (GameEngine.cpp); not one of Python's.
+    static constexpr const char* kBootstrapSceneName = "__bootstrap__";
+    // #730: the explorer checks it every frame (no allocation). Python's scenes, as
+    // getSceneNames(): the bootstrap scene, always registered, is not counted.
+    size_t sceneCount() const { return scenes.size() - scenes.count(kBootstrapSceneName); }
     void changeScene(std::string);
     void changeScene(std::string sceneName, TransitionType transitionType, float duration);
     void createScene(std::string);
@@ -681,9 +684,6 @@ public:
     // is treated as the owner, as it always was.
     bool claimClock();
     bool ownsClock() const;
-
-    // global textures for scripts to access
-    std::vector<IndexTexture> textures;
 
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> scene_ui(std::string scene);
 
