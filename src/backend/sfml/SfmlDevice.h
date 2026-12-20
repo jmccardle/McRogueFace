@@ -8,6 +8,7 @@
 #include "render/RenderDevice.h"
 
 #include <functional>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -17,8 +18,10 @@ namespace mcrf::render {
 
 class SfmlDevice final : public RenderDevice {
 public:
-    // `backbuffer` yields the window, or the headless texture (created on first use, #451).
-    explicit SfmlDevice(std::function<sf::RenderTarget&()> backbuffer);
+    // The backbuffer is `window`, or (window null, --headless) an offscreen render texture of
+    // `headless_size`, created when a pass first draws into it (#451: the engine checks for a
+    // display before it renders).
+    SfmlDevice(sf::RenderWindow* window, mcrf::Vector2u headless_size);
     ~SfmlDevice() override;
 
     const Caps& caps() const override;
@@ -41,13 +44,17 @@ public:
     unsigned nativeTexture(TextureHandle) override;
     void runNative(const std::function<void()>& gl_work) override;
 
-    void drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
-                    const Uniform* uniforms) override;
-    void drawLegacyDrawable(sf::RenderTarget& target, const sf::Drawable& drawable,
-                            const Affine2D& transform, Blend blend, const sf::Shader* shader) override;
-    void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) override;
-    sf::RenderTexture& legacyRenderTexture(TextureHandle) override;
-    Image readLegacy(sf::RenderTarget& target) override;
+    void beginPassImmediate(TextureHandle target, const std::optional<mcrf::Color>& clear,
+                            const View& view) override;
+    void setViewImmediate(TextureHandle target, const View& view) override;
+    void endPassImmediate(TextureHandle target) override;
+    void drawImmediate(TextureHandle target, const DrawCmd& cmd, const Vertex* vertices,
+                       const Uniform* uniforms) override;
+    void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) override;
+
+    sf::RenderTarget& legacyTarget(TextureHandle target) override;
+    void drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
+                            const Affine2D& transform, Blend blend) override;
 
 private:
     struct TextureSlot {
@@ -63,8 +70,15 @@ private:
     sf::Shader& shader(ShaderHandle, const char* what);
     void drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                 const Uniform* uniforms);
+    // The window, or the headless render texture (created here on first use).
+    sf::RenderTarget& backbuffer();
+    // The backend target a handle names: the backbuffer for null, else a render target's
+    // texture (DeviceError for a plain texture or an unknown handle).
+    sf::RenderTarget& targetOf(TextureHandle h, const char* what);
 
-    std::function<sf::RenderTarget&()> backbuffer_;
+    sf::RenderWindow* window_ = nullptr;
+    mcrf::Vector2u headless_size_;
+    std::unique_ptr<sf::RenderTexture> headless_;
     mutable std::once_flag caps_once_;   // caps() may be first called off the device thread
     mutable std::unique_ptr<Caps> caps_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;

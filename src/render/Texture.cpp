@@ -90,6 +90,17 @@ Texture Texture::create(const TextureDesc& desc) {
     return t;
 }
 
+Target Target::create(mcrf::Vector2u size, Filter filter) {
+    TextureDesc desc;
+    desc.size = size;
+    desc.filter = filter;
+    desc.render_target = true;
+    Target t;
+    t.texture_ = Texture::create(desc);
+    t.size_ = size;
+    return t;
+}
+
 Texture& Texture::operator=(Texture&& o) noexcept {
     if (this != &o) {
         reset();

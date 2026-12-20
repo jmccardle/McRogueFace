@@ -43,7 +43,7 @@ public:
 
     // Per-chunk dirty flags and RenderTextures
     std::vector<bool> chunk_dirty;                              // One flag per chunk
-    std::vector<std::unique_ptr<sf::RenderTexture>> chunk_textures;  // One texture per chunk
+    std::vector<mcrf::render::Target> chunk_textures;           // One render target per chunk (#755 S5)
     std::vector<bool> chunk_texture_initialized;                // Track which textures are created
     // #470: size (w, h) whose create() failed for each chunk, (0, 0) = none. A failed
     // size is not retried (and not re-reported) until the required size changes.
@@ -98,6 +98,13 @@ public:
 
     // Ensure a specific chunk's texture is properly sized
     void ensureChunkTexture(int chunk_idx, int cell_width, int cell_height);
+    // #755 S5: repaint chunk `chunk_idx` (its target exists): cleared, then `verts` (chunk
+    // coordinates) painted with `texture` (null: vertex colour) and Blend::CachePaint.
+    void paintChunk(mcrf::render::RenderContext& ctx, int chunk_idx,
+                    const std::vector<mcrf::render::Vertex>& verts, mcrf::render::TextureHandle texture);
+    // Composite chunk `chunk_idx` at (dest_x, dest_y) of the current target, scaled by `zoom`,
+    // with Blend::Premultiplied (the chunk is premultiplied, #562).
+    void drawChunk(mcrf::render::RenderContext& ctx, int chunk_idx, float dest_x, float dest_y, float zoom);
 
     // Initialize chunk tracking arrays
     void initChunks();

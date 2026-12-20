@@ -24,6 +24,7 @@
 #include "PyWindow.h"  // #591: focus callbacks
 #include "InputRouter.h"  // #730
 #include "ViewMapping.h"  // #730
+#include "PyWrap.h"      // #755 S5: mcrf::PyRef
 #include "UIFrame.h"     // #730: the engine overlay's root
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
@@ -48,13 +49,10 @@ public:
     explicit BootstrapScene(GameEngine* g) : Scene(g) {}
     void update() override {}
     void doAction(std::string, std::string) override {}
-    void render(mcrf::render::RenderContext& ctx) override { ctx.legacyTarget().clear(); }
+    void render(mcrf::render::RenderContext&) override {}   // the frame pass cleared it
 };
 }
 
-// Static member definitions for shader intermediate texture (#106)
-std::unique_ptr<sf::RenderTexture> GameEngine::shaderIntermediate;
-bool GameEngine::shaderIntermediateInitialized = false;
 
 // #219 - FrameLock implementation for thread-safe UI updates
 
@@ -140,8 +138,9 @@ void FrameLock::release() {
     }
 }
 
-void FrameLock::openWindow() {
+void FrameLock::openWindow(bool serve_tasks) {
     std::lock_guard<std::mutex> lock(mtx);
+    serving = serve_tasks;   // #755 S5
     // #410 - every thread waiting right now arrived before this window and is owed
     // service in it; closeWindow() waits for exactly those (`eligible`).
     eligible = waiting.load();
@@ -156,6 +155,40 @@ void FrameLock::closeWindow() {
     // wait is bounded by the threads that were waiting when the window opened (plus
     // nested acquires of current holders): let them all enter, then let all holders finish.
     cv.wait(lock, [this]{ return eligible == 0 && active == 0; });
+    serving = false;
+}
+
+// #755 S5: the device thread's half. A holder that posted a task is active, so the window
+// cannot close before its task has run: no task is ever left behind.
+FrameLock::DeviceTask* FrameLock::closeWindowOrTask() {
+    std::unique_lock<std::mutex> lock(mtx);
+    cv.wait(lock, [this]{ return !tasks.empty() || (eligible == 0 && active == 0); });
+    if (!tasks.empty()) {
+        DeviceTask* t = tasks.front();
+        tasks.pop_front();
+        return t;
+    }
+    serving = false;
+    return nullptr;
+}
+
+void FrameLock::finished(DeviceTask* task) {
+    std::lock_guard<std::mutex> lock(mtx);
+    task->done = true;
+    cv.notify_all();
+}
+
+bool FrameLock::post(DeviceTask* task) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!serving) return false;
+    tasks.push_back(task);
+    cv.notify_all();
+    return true;
+}
+
+void FrameLock::waitFor(DeviceTask* task) {
+    std::unique_lock<std::mutex> lock(mtx);
+    cv.wait(lock, [task]{ return task->done; });
 }
 
 GameEngine::GameEngine() : GameEngine(McRogueFaceConfig{})
@@ -194,8 +227,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     if (headless) {
         // #451: the render texture is created by the first frame that draws; until then
         // there is no target, and a process that never renders never needs a display.
-        headless_renderer = std::make_unique<HeadlessRenderer>(1024, 768);
-        render_target = nullptr;
     } else {
         platform_window = mcrf::platform::createWindow();   // #755
         mcrf::platform::WindowDesc desc;
@@ -212,8 +243,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
 #endif
         platform_window->create(desc);
         platform_window->setFramerateLimit(60);
-        window = &platform_window->renderWindow();   // the render seam (#755 S9)
-        render_target = window;
         main_input.focused = platform_window->hasFocus();   // #591: the events report changes from here on
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
@@ -225,19 +254,12 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         }
     }
 
-    // #755: the render device presents on getRenderTarget(), looked up when it is needed
-    // (headless creates it on first use, #451), never here.
-    render_device = mcrf::render::createDevice([this]() -> sf::RenderTarget& { return getRenderTarget(); });
+    // #755: the render device owns the backbuffer: the window, or (headless) an offscreen
+    // buffer it creates on the first draw (#451), never here.
+    render_device = mcrf::render::createDevice(platform_window.get(), headless_size);
     render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
     mcrf::render::setCurrentDevice(render_device.get());   // this thread is the device thread
 
-    const mcrf::Vector2u size = renderSize();
-    visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
-    
-    // Initialize the game view
-    gameView.setSize(static_cast<float>(gameResolution.x), static_cast<float>(gameResolution.y));
-    // Use integer center coordinates for pixel-perfect rendering
-    gameView.setCenter(std::floor(gameResolution.x / 2.0f), std::floor(gameResolution.y / 2.0f));
     updateViewport();
     scene = kBootstrapSceneName;
     scenes[kBootstrapSceneName] = std::make_shared<BootstrapScene>(this);
@@ -418,31 +440,40 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
     else
     {
         mcrf::require_display("a scene transition");  // #451: renders to two textures
-        // Start transition with current game resolution
-        transition.width = gameResolution.x;
-        transition.height = gameResolution.y;
-        transition.start(transitionType, scene, sceneName, duration);
-        
-        // Render current scene to texture
-        sf::RenderTarget* original_target = render_target;
-        render_target = &transition.oldSceneTarget();
-        transition.oldSceneTarget().clear();
-        drawCurrentScene();
-        transition.oldSceneTarget().display();
-        
-        // Change to new scene
-        std::string old_scene = scene;
-        scene = sceneName;
-        
-        // Render new scene to texture
-        render_target = &transition.newSceneTarget();
-        transition.newSceneTarget().clear();
-        drawCurrentScene();
-        transition.newSceneTarget().display();
-        
-        // Restore original render target and scene
-        render_target = original_target;
-        scene = old_scene;
+        // #755 S5: the snapshots are drawn on the device thread (for a mcrfpy.lock() holder,
+        // by the main thread while it waits). A C++ failure (the targets, #451) is rethrown
+        // here; a Python one is handed to the callers as their std::runtime_error.
+        const bool drawn = runOnDeviceThread("a scene transition", [&] {
+            // Start transition with current game resolution
+            transition.width = gameResolution.x;
+            transition.height = gameResolution.y;
+            transition.start(transitionType, scene, sceneName, duration);
+
+            // Render current scene to texture (one world unit per pixel: the game resolution)
+            drawCurrentScene(&transition.oldScene, mcrf::render::View::pixels(transition.oldScene.size()));
+
+            // Change to new scene
+            std::string old_scene = scene;
+            scene = sceneName;
+
+            // Render new scene to texture
+            drawCurrentScene(&transition.newScene, mcrf::render::View::pixels(transition.newScene.size()));
+
+            // Restore the scene
+            scene = old_scene;
+            return true;
+        });
+        if (!drawn) {
+            std::string why = "scene transition failed";
+            if (PyObject* e = PyErr_GetRaisedException()) {
+                mcrf::PyRef text(PyObject_Str(e));
+                const char* utf8 = text ? PyUnicode_AsUTF8(text.get()) : nullptr;
+                if (utf8) why = utf8;
+                PyErr_Clear();
+                Py_DECREF(e);
+            }
+            throw std::runtime_error(why);
+        }
     }
 }
 void GameEngine::quit() { running = false; }
@@ -462,30 +493,23 @@ sf::Font & GameEngine::getFont() {
     loadEngineFont();
     return Resources::font;
 }
-sf::RenderWindow & GameEngine::getWindow() { 
-    if (!window) {
-        throw std::runtime_error("Window not available in headless mode");
-    }
-    return *window; 
-}
-
-void GameEngine::drawCurrentScene() {
+void GameEngine::drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
     mcrf::render::collectReleasedTextures();   // #755: textures released on other threads
-    auto pass = render_context->legacyPass(getRenderTarget());
+    if (!target) requireBackbuffer();
+    // The pass clears the target black: a scene draws over nothing (an invisible scene draws
+    // nothing at all).
+    auto pass = target ? render_context->beginPass(*target, mcrf::Color::Black, view)
+                       : render_context->beginBackbufferPass(mcrf::Color::Black, view);
     currentScene()->render(*render_context);
 }
 
-sf::RenderTarget & GameEngine::getRenderTarget() {
-    if (!render_target) {
-        // #451: headless creates its texture here, on first use. Throws NoDisplayError.
-        render_target = &headless_renderer->getRenderTarget();
-        render_target->setView(gameView);
-    }
-    return *render_target;
+void GameEngine::requireBackbuffer() const {
+    // #451: the headless backbuffer is a GL resource, created by the device on the first draw.
+    if (headless) mcrf::require_display("rendering");
 }
 
 mcrf::Vector2u GameEngine::renderSize() const {
-    if (headless) return headless_renderer->getSize();
+    if (headless) return headless_size;
     return platform_window->size();
 }
 
@@ -539,7 +563,7 @@ void GameEngine::unregisterScene(const std::string& name) {
 
 void GameEngine::setWindowScale(float multiplier)
 {
-    if (!headless && window) {
+    if (!headless && platform_window) {
         platform_window->setSize(mcrf::Vector2u(gameResolution.x * multiplier, gameResolution.y * multiplier));
         updateViewport();
     }
@@ -734,15 +758,15 @@ void GameEngine::doFrame()
         else
         {
             // Render transition
-            getRenderTarget().clear();
-            auto pass = render_context->legacyPass(getRenderTarget());
+            requireBackbuffer();
+            auto pass = render_context->beginBackbufferPass(mcrf::Color::Black, gameView());
             transition.render(*render_context);
         }
     }
     else
     {
         // Normal scene rendering
-        drawCurrentScene();
+        drawCurrentScene(nullptr, gameView());
     }
 
     metrics.endRender();  // #341: publish this frame's counters for get_metrics()
@@ -751,15 +775,17 @@ void GameEngine::doFrame()
     if (profilerOverlay && !headless) {
         profilerOverlay->update(metrics, profiler_key == mcrf::Key::Unknown ? nullptr
                                                        : PyKey::name_of(profiler_key));
-        auto pass = render_context->legacyPass(*render_target);
+        auto pass = render_context->beginBackbufferPass(std::nullopt, gameView());
         profilerOverlay->render(*render_context);
     }
 
     // #730: the engine overlay, in window pixels: after the scene, its transition and the
-    // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
-    // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
+    // profiler: the developer tools are drawn here too. A second pass on the backbuffer
+    // (#755 S5), never in renderScene(), so no screenshot shows it; after endRender(), so
+    // get_metrics() does not count it. Nothing at all while it is empty.
     if (!main_overlay.empty()) {
-        auto pass = render_context->legacyPass(getRenderTarget());
+        auto pass = render_context->beginBackbufferPass(std::nullopt,
+                                                        main_overlay.view(render_device->backbufferSize()));
         main_overlay.draw(*render_context);
     }
 
@@ -769,27 +795,15 @@ void GameEngine::doFrame()
 
     // Display the frame
     // #219 - Release GIL during display() to allow background threads to run
-    if (headless) {
-        Py_BEGIN_ALLOW_THREADS
-        headless_renderer->display();
-        Py_END_ALLOW_THREADS
-        // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
-    } else {
-        Py_BEGIN_ALLOW_THREADS
-        window->display();
-        Py_END_ALLOW_THREADS
-    }
+    // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
+    Py_BEGIN_ALLOW_THREADS
+    render_device->present();
+    Py_END_ALLOW_THREADS
     renderScope.end();
 
     // #219 - Safe window for background threads to modify UI
     // This runs AFTER display() but BEFORE the next frame's processing
-    if (frameLock.hasWaiting()) {
-        frameLock.openWindow();
-        // Release GIL so waiting threads can proceed with their mcrfpy.lock() blocks
-        Py_BEGIN_ALLOW_THREADS
-        frameLock.closeWindow();  // Wait for all lock holders to complete
-        Py_END_ALLOW_THREADS
-    }
+    parkForLockHolders();
 
     currentFrame++;
     frameTime = clock.restart();
@@ -1885,7 +1899,7 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> GameEngine::scene_ui(s
 void GameEngine::setWindowTitle(const std::string& title)
 {
     window_title = title;
-    if (!headless && window) {
+    if (!headless && platform_window) {
         platform_window->setTitleUtf8(title);  // #477: the backend converts
     }
 }
@@ -1893,7 +1907,7 @@ void GameEngine::setWindowTitle(const std::string& title)
 void GameEngine::setVSync(bool enabled)
 {
     vsync_enabled = enabled;
-    if (!headless && window) {
+    if (!headless && platform_window) {
         platform_window->setVsync(enabled);
     }
 }
@@ -1914,7 +1928,7 @@ void GameEngine::setFramerateLimit(unsigned int limit)
     }
 #else
     // For desktop: the window's own limit
-    if (!headless && window) {
+    if (!headless && platform_window) {
         platform_window->setFramerateLimit(limit);
     }
 #endif
@@ -1922,9 +1936,6 @@ void GameEngine::setFramerateLimit(unsigned int limit)
 
 void GameEngine::setGameResolution(unsigned int width, unsigned int height) {
     gameResolution = mcrf::Vector2u(width, height);
-    gameView.setSize(static_cast<float>(width), static_cast<float>(height));
-    // Use integer center coordinates for pixel-perfect rendering
-    gameView.setCenter(std::floor(width / 2.0f), std::floor(height / 2.0f));
     updateViewport();
 }
 
@@ -1942,48 +1953,45 @@ std::string GameEngine::getViewportModeString() const {
     return "unknown";
 }
 
-void GameEngine::updateViewport() {
-    auto windowSize = renderSize();
-    
+// #755 S5: the letterboxing of every viewport mode, as fractions of the target, computed as
+// sf::View::setViewport was given them (gameViewFor() rounds them to pixels as SFML did).
+mcrf::FloatRect GameEngine::viewportFraction(mcrf::Vector2u windowSize) const {
     switch (viewportMode) {
         case ViewportMode::Center: {
             // 1:1 pixels, centered in window
             float viewportWidth = std::min(static_cast<float>(gameResolution.x), static_cast<float>(windowSize.x));
             float viewportHeight = std::min(static_cast<float>(gameResolution.y), static_cast<float>(windowSize.y));
-            
+
             // Floor offsets to ensure integer pixel alignment
             float offsetX = std::floor((windowSize.x - viewportWidth) / 2.0f);
             float offsetY = std::floor((windowSize.y - viewportHeight) / 2.0f);
-            
-            gameView.setViewport(mcrf::FloatRect(
+
+            return mcrf::FloatRect(
                 offsetX / windowSize.x,
                 offsetY / windowSize.y,
                 viewportWidth / windowSize.x,
                 viewportHeight / windowSize.y
-            ));
-            break;
+            );
         }
-        
-        case ViewportMode::Stretch: {
+
+        case ViewportMode::Stretch:
             // Fill entire window, ignore aspect ratio
-            gameView.setViewport(mcrf::FloatRect(0, 0, 1, 1));
-            break;
-        }
-        
+            return mcrf::FloatRect(0, 0, 1, 1);
+
         case ViewportMode::Fit: {
             // Maintain aspect ratio with black bars
             float windowAspect = static_cast<float>(windowSize.x) / windowSize.y;
             float gameAspect = static_cast<float>(gameResolution.x) / gameResolution.y;
-            
+
             float viewportWidth, viewportHeight;
             float offsetX = 0, offsetY = 0;
-            
+
             if (windowAspect > gameAspect) {
                 // Window is wider - black bars on sides
                 // Calculate viewport size in pixels and floor for pixel-perfect scaling
                 float pixelHeight = static_cast<float>(windowSize.y);
                 float pixelWidth = std::floor(pixelHeight * gameAspect);
-                
+
                 viewportHeight = 1.0f;
                 viewportWidth = pixelWidth / windowSize.x;
                 offsetX = (1.0f - viewportWidth) / 2.0f;
@@ -1992,20 +2000,36 @@ void GameEngine::updateViewport() {
                 // Calculate viewport size in pixels and floor for pixel-perfect scaling
                 float pixelWidth = static_cast<float>(windowSize.x);
                 float pixelHeight = std::floor(pixelWidth / gameAspect);
-                
+
                 viewportWidth = 1.0f;
                 viewportHeight = pixelHeight / windowSize.y;
                 offsetY = (1.0f - viewportHeight) / 2.0f;
             }
-            
-            gameView.setViewport(mcrf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
-            break;
+
+            return mcrf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight);
         }
     }
-    
-    // Apply the view (a headless target not yet created gets it when it is, #451)
-    if (render_target) render_target->setView(gameView);
-    main_overlay.resize(windowSize);   // #730: the overlay spans the window, in window pixels
+    return mcrf::FloatRect(0, 0, 1, 1);
+}
+
+mcrf::render::View GameEngine::gameViewFor(mcrf::Vector2u target) const {
+    // The game resolution, centred on whole-pixel coordinates for pixel-perfect rendering:
+    // centre floor(res / 2), size res (the world's left edge is centre - size / 2, which is
+    // where ViewMapping.h puts it too).
+    const float w = static_cast<float>(gameResolution.x), h = static_cast<float>(gameResolution.y);
+    const float cx = std::floor(gameResolution.x / 2.0f), cy = std::floor(gameResolution.y / 2.0f);
+    const mcrf::FloatRect vp = viewportFraction(target);
+    // Rounded as SFML's RenderTarget::getViewport rounds a view's fractional viewport.
+    const mcrf::IntRect px(static_cast<int>(0.5f + target.x * vp.left),
+                           static_cast<int>(0.5f + target.y * vp.top),
+                           static_cast<int>(0.5f + target.x * vp.width),
+                           static_cast<int>(0.5f + target.y * vp.height));
+    return {mcrf::FloatRect(cx - w / 2.f, cy - h / 2.f, w, h), px};
+}
+
+void GameEngine::updateViewport() {
+    // The views are computed per pass (gameViewFor); only the overlay keeps a size.
+    main_overlay.resize(renderSize());   // #730: the overlay spans the window, in window pixels
 }
 
 // #730: one written-out mapping on every backend (src/ViewMapping.h): SFML's
@@ -2013,48 +2037,11 @@ void GameEngine::updateViewport() {
 // target exists yet (#451). SDL2's and the headless build's View transforms and
 // mapPixelToCoords do not agree with SFML's, so neither is used.
 mcrf::Vector2f GameEngine::windowToGameCoords(const mcrf::Vector2f& windowPos) const {
-    return mcrf::pixelToCoords(windowPos, gameView, renderSize());
+    return mcrf::pixelToCoords(windowPos, gameView());
 }
 
 mcrf::Vector2f GameEngine::gameToWindowCoords(const mcrf::Vector2f& gamePos) const {
-    return mcrf::coordsToPixel(gamePos, gameView, renderSize());
-}
-
-// #106 - Shader intermediate texture: shared texture for shader rendering
-void GameEngine::initShaderIntermediate(unsigned int width, unsigned int height) {
-    if (!sf::Shader::isAvailable()) {
-        std::cerr << "GameEngine: Shaders not available, skipping intermediate texture init" << std::endl;
-        return;
-    }
-
-    if (!shaderIntermediate) {
-        shaderIntermediate = std::make_unique<sf::RenderTexture>();
-    }
-
-    if (!shaderIntermediate->create(width, height)) {
-        std::cerr << "GameEngine: Failed to create shader intermediate texture ("
-                  << width << "x" << height << ")" << std::endl;
-        shaderIntermediate.reset();
-        shaderIntermediateInitialized = false;
-        return;
-    }
-
-    shaderIntermediate->setSmooth(false);  // Pixel-perfect rendering
-    shaderIntermediateInitialized = true;
-}
-
-sf::RenderTexture& GameEngine::getShaderIntermediate() {
-    if (!shaderIntermediateInitialized) {
-        // Initialize with game resolution from the engine instance
-        unsigned int w = 1024, h = 768;
-        if (Resources::game) {
-            auto res = Resources::game->getGameResolution();
-            w = res.x;
-            h = res.y;
-        }
-        initShaderIntermediate(w, h);
-    }
-    return *shaderIntermediate;
+    return mcrf::coordsToPixel(gamePos, gameView());
 }
 
 // #153 - Headless simulation control: step() advances simulation time
@@ -2196,12 +2183,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     // lock holders observe a fully-settled frame, and the main thread parks here (GIL
     // released) until every holder is done. Guarded by hasWaiting(), so the no-threads
     // case is one relaxed atomic load per frame.
-    if (frameLock.hasWaiting()) {
-        frameLock.openWindow();
-        Py_BEGIN_ALLOW_THREADS
-        frameLock.closeWindow();  // Wait for all lock holders to complete
-        Py_END_ALLOW_THREADS
-    }
+    parkForLockHolders();
 
     currentFrame++;
 
@@ -2266,8 +2248,8 @@ int GameEngine::advance(int ms) {
 // the path a screenshot takes, and -- since step() deliberately never renders -- it is
 // how a headless script gets real render metrics without the clock moving. Draws into the
 // current render target; captureFrame() points that at an offscreen texture first.
-void GameEngine::renderScene() {
-    sf::RenderTarget& target = getRenderTarget();  // #451: created here when headless
+void GameEngine::renderScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
+    if (!target) requireBackbuffer();   // #451
 
     RenderScope renderScope(render_in_progress);
     metrics.beginRender();
@@ -2275,12 +2257,12 @@ void GameEngine::renderScene() {
     // Handle scene transitions
     if (transition.type != TransitionType::None) {
         transition.update(0);  // Don't advance transition time, just render current state
-        target.clear();
-        auto pass = render_context->legacyPass(target);
+        auto pass = target ? render_context->beginPass(*target, mcrf::Color::Black, view)
+                           : render_context->beginBackbufferPass(mcrf::Color::Black, view);
         transition.render(*render_context);
     } else {
         // Normal scene rendering
-        drawCurrentScene();
+        drawCurrentScene(target, view);
     }
 
     metrics.endRender();
@@ -2314,18 +2296,12 @@ int GameEngine::saveStartupScreenshot() {
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.
-bool GameEngine::captureFrame(mcrf::Image& out) {
-    // #755: the readback; false with a RuntimeError set when the device cannot read.
-    auto readCapture = [this](auto& target, mcrf::Image& image) {
-        try {
-            image = render_device->readLegacy(target);
-            return true;
-        } catch (const mcrf::render::DeviceError& e) {
-            PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());
-            return false;
-        }
-    };
-    getRenderTarget();  // raises NoDisplayError here, before any state is touched
+bool GameEngine::captureFrame(mcrf::Image& out, bool with_overlay) {
+    return runOnDeviceThread("screenshot", [&] { return captureOnDeviceThread(out, with_overlay); });
+}
+
+bool GameEngine::captureOnDeviceThread(mcrf::Image& out, bool with_overlay) {
+    requireBackbuffer();  // raises NoDisplayError here, before any state is touched
     if (render_in_progress) {
         // From inside a render pass (a warnings hook run by a first-draw TextureWarning, in
         // the capture's own render or in a normal frame's): the frame is half drawn, and
@@ -2336,32 +2312,92 @@ bool GameEngine::captureFrame(mcrf::Image& out) {
         return false;
     }
 
-    if (headless) {
-        // The headless target is already an offscreen texture.
-        renderScene();
-        return readCapture(headless_renderer->getRenderTarget(), out);   // #755
-    }
-
-    // Windowed: draw into an offscreen texture the size of the window, through the same
-    // view (so letterboxing matches the window), and leave the window alone.
-    const mcrf::Vector2u size = window->getSize();
-    if (!capture_target || capture_target->getSize() != size) {
-        auto fresh = std::make_unique<sf::RenderTexture>();
-        if (!fresh->create(size.x, size.y)) {
-            PyErr_Format(PyExc_RuntimeError,
-                "screenshot: could not create a %ux%u offscreen render target", size.x, size.y);
-            return false;
+    // Headless: the backbuffer is already an offscreen texture. Windowed: draw into an
+    // offscreen target the size of the window, through the same view (so letterboxing
+    // matches the window), and leave the window alone.
+    const mcrf::Vector2u size = renderSize();
+    const mcrf::render::Target* target = nullptr;
+    if (!headless) {
+        if (!capture_target || capture_target.size() != size) {
+            try {
+                capture_target = mcrf::render::Target::create(size);
+            } catch (const mcrf::render::DeviceError&) {
+                PyErr_Format(PyExc_RuntimeError,
+                    "screenshot: could not create a %ux%u offscreen render target", size.x, size.y);
+                return false;
+            }
         }
-        capture_target = std::move(fresh);
+        target = &capture_target;
     }
-    capture_target->setView(gameView);
+    renderScene(target, gameViewFor(size));
+    try {
+        if (with_overlay && !main_overlay.empty()) {   // a second pass, as doFrame draws it
+            const mcrf::render::View v = main_overlay.view(size);
+            auto pass = target ? render_context->beginPass(*target, std::nullopt, v)
+                               : render_context->beginBackbufferPass(std::nullopt, v);
+            main_overlay.draw(*render_context);
+        }
+        // #755: the readback; false with a RuntimeError set when the device cannot read.
+        out = target ? render_device->read(target->handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)))
+                     : render_device->readBackbuffer();
+        return true;
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());
+        return false;
+    }
+}
 
-    struct TargetSwap {  // restores the window as the render target, however the render ends
-        sf::RenderTarget*& slot;
-        sf::RenderTarget* saved;
-        TargetSwap(sf::RenderTarget*& s, sf::RenderTarget* t) : slot(s), saved(s) { slot = t; }
-        ~TargetSwap() { slot = saved; }
-    } swap(render_target, capture_target.get());
-    renderScene();
-    return readCapture(*capture_target, out);   // #755
+// #755 S5: see GameEngine.h.
+bool GameEngine::runOnDeviceThread(const char* what, const std::function<bool()>& work) {
+    if (mcrf::render::onDeviceThread()) return work();
+    if (!FrameLock::heldByCurrentThread()) {
+        PyErr_Format(PyExc_RuntimeError,
+            "%s: called on a thread other than the engine's main thread without holding "
+            "mcrfpy.lock(); rendering happens on the main thread, which does it for a thread "
+            "inside a `with mcrfpy.lock():` block", what);
+        return false;
+    }
+    bool ok = false;
+    PyObject* raised = nullptr;          // the Python exception `work` set, handed over
+    std::exception_ptr thrown;           // or the C++ one it threw
+    FrameLock::DeviceTask task;
+    task.run = [&] {
+        try {
+            ok = work();
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+        if (!ok && PyErr_Occurred()) raised = PyErr_GetRaisedException();
+    };
+    if (!frameLock.post(&task)) {
+        PyErr_Format(PyExc_RuntimeError,
+            "%s: this thread holds mcrfpy.lock(), but the thread waiting for it is not the "
+            "engine's main thread (another thread drives the clock with step()/advance()), so "
+            "nothing can render for it; call it on the main thread", what);
+        return false;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    frameLock.waitFor(&task);
+    Py_END_ALLOW_THREADS
+    if (thrown) {
+        Py_XDECREF(raised);
+        std::rethrow_exception(thrown);
+    }
+    if (raised) PyErr_SetRaisedException(raised);
+    return ok;
+}
+
+void GameEngine::parkForLockHolders() {
+    if (!frameLock.hasWaiting()) return;
+    frameLock.openWindow(mcrf::render::onDeviceThread());
+    // Release the GIL so waiting threads can run their mcrfpy.lock() blocks; take it back
+    // only to run a holder's DeviceTask (#755 S5).
+    Py_BEGIN_ALLOW_THREADS
+    while (FrameLock::DeviceTask* task = frameLock.closeWindowOrTask()) {
+        Py_BLOCK_THREADS
+        task->run();
+        Py_UNBLOCK_THREADS
+        frameLock.finished(task);
+    }
+    Py_END_ALLOW_THREADS
 }

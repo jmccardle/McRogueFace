@@ -953,8 +953,8 @@ realise), and one released on another thread is queued and destroyed at the next
 (`collectReleasedTextures`). So code that may run on another thread (constructors, setters) never
 calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
 holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
-`RenderDevice::readLegacy` is the migration hatch for the readbacks that still use SFML objects;
-3D samples a texture by
+Readbacks are `RenderDevice::read(handle, rect)` (a render target or a texture) and
+`readBackbuffer()`; 3D samples a texture by
 `PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
 `issue_755_texture_release_thread_test.py`.
 
@@ -981,14 +981,44 @@ cache did, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`Cache
 `Premultiplied` are defined in the backend only). A texture written by native GL (the 3D FBO's
 colour attachment) is created with `Origin::BottomLeft`, and the device turns its texture
 coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
-saves, restores and resets SFML's state, #583). **What still draws SFML objects**, until S5/S7,
-does it through `ctx.drawLegacy(drawable, affine, blend, shader)`: render-texture sprites (Frame
-cache / opacity group, chunk composites, GridView output and its rotation, shader composites)
-and Caption's text; the widget, console and profiler labels still draw on `ctx.legacyTarget()`.
+saves, restores and resets SFML's state, #583). **Text** still draws SFML objects until S7:
+Caption through `ctx.drawLegacy(text, affine, blend)`, the widget, console and profiler labels on
+`ctx.legacyTarget()`. A user `Shader` is still an `sf::Shader` until S6, carried type-erased in
+`Pipeline::legacy_shader`.
 **Transform stack:** every context draw, `drawLegacy` included, is transformed by
-`ctx.transform()`; a target scope (`legacyPass`) starts its own stack at identity; transforms are
-pushed around leaf geometry only, never around a `render()`; and `ctx.legacyTarget()` (the raw
-target: text draws, views, clears) throws while a transform is pushed in the current scope.
+`ctx.transform()`; a pass starts its own stack at identity; transforms are pushed around leaf
+geometry only, never around a `render()`; and `ctx.legacyTarget()` (the raw target, for text)
+throws while a transform is pushed in the current pass.
+
+**Render targets and passes (#755 S5).** Everything drawn offscreen is a `render::Target`
+(`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
+by `Target::create(size)`, which throws `DeviceError`): the Frame cache (`cache_subtree`,
+`clip_children`, a shader), the GridView raster and its rotation target, layer and terminal
+chunks, the screenshot target, `Sprite(snapshot=)` and the scene transition's two snapshots
+(made again when the game resolution changed). Drawing into one is a pass:
+`ctx.beginPass(target, clear, view)` (`clear` is an optional colour: nullopt loads what is
+there) or `ctx.beginBackbufferPass(clear, view)`; passes nest (LIFO), each has its own
+transform stack, and closing a nested pass on another target restores the outer one's view.
+`ctx.pushView(view)` changes the view of the current pass for a scope (the opacity group
+composites under `View::pixels(size)`). Views are `render::View` (world rectangle + pixel
+viewport, `src/render/RenderTypes.h`; never `sf::View`): `GameEngine::gameViewFor(size)` is the
+letterboxed game view, `EngineOverlay::view()` the window-pixel one, and `src/ViewMapping.h`
+maps pixels and coordinates through either. A composite draws the target's texture
+(`render::Sprite` + `target.handle()`, `Blend::Premultiplied`): target textures read and sample
+top-left first on every backend. Per-draw scratch targets come from `ctx.transient(size)`, lent
+for the rest of the outermost pass (two shader draws in one frame get two), pooled by exact size
+and destroyed after 240 idle frames: the opacity group and the Sprite/Caption shader
+intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks build) and the
+snippet shots, which S5 left byte-identical.
+
+**Rendering is on the device thread (#755 S5).** Screenshots, `Window.screenshot()`,
+`Sprite(snapshot=)` and a scene transition's snapshots render, so they run on the main thread.
+From a thread that holds `mcrfpy.lock()`, `GameEngine::runOnDeviceThread()` posts the work to
+the main thread, which runs it in the lock's window (`parkForLockHolders`, both frame paths)
+while the holder waits, and hands back its result or exception; a thread without the lock (and
+a background clock owner, #411) gets a `RuntimeError` naming `mcrfpy.lock()`. The holder already
+has the lock, so the main thread is parked and cannot be waiting on it: no deadlock. Gate:
+`tests/regression/issue_755_offthread_capture_test.py`.
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
@@ -1117,9 +1147,10 @@ stepping but stays alive while a non-daemon thread waits in `lock()` still hangs
 root, one per window, owned by `GameEngine` beside the window's `WindowInput`
 (`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
 content (the developer tools are its first occupant). Content joins and leaves only through
-`add()`/`remove()`. **Draw slot:** `doFrame()` only, in window pixels (a pixel view, not
-`gameView`), after `endRender()` and the profiler, and not at all while empty;
-never `renderScene()`, so no screenshot and no `get_metrics()` count shows it. **Routing:**
+`add()`/`remove()`. **Draw slot:** `doFrame()` only, a second pass on the backbuffer after the
+scene and the profiler, in window pixels (`EngineOverlay::view()`, not the game view), and not at
+all while empty; never `renderScene()`, so no screenshot and no `get_metrics()` count shows it
+(the `window_image` test hook draws it as a second pass over a capture). **Routing:**
 pointer input runs over the window's ordered roots `[overlay, current scene]`
 (`GameEngine::routeButton`/`routeScroll`/`routeHover`, `inputStack()`): the capture's holder
 first, whichever root it is under (`mcrf::rootOf`); else the overlay if its hit path is
@@ -1262,7 +1293,8 @@ timer = mcrfpy.Timer("test", run_test, 100)
 ### Key Testing Principles
 - **Screenshots draw, then capture (#568)**: `automation.screenshot()` / `Window.screenshot()`
   render the current state into an offscreen target and save it, synchronously, wherever they
-  are called: inside a Timer callback or outside, headless or windowed. A shot inside a callback
+  are called: inside a Timer callback or outside, headless or windowed, on the main thread or
+  in a thread holding `mcrfpy.lock()` (the main thread draws it, #755). A shot inside a callback
   includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
   shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
   and the developer tools (the engine overlay) are not part of it. A shot from a warnings hook during a draw raises.

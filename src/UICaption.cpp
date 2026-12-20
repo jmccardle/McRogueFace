@@ -117,9 +117,18 @@ void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // Get the text bounds for rendering
         auto bounds = text.getGlobalBounds();
 
-        // Get or create intermediate texture
-        auto& intermediate = GameEngine::getShaderIntermediate();
-        intermediate.clear(mcrf::Color::Transparent);
+        // #755 S5: this draw's own intermediate (a transient target the game resolution's size,
+        // as the shared intermediate was): a later shader draw in the frame gets another.
+        mcrf::render::Target* intermediate = nullptr;
+        try {
+            intermediate = &ctx.transient(Resources::game->getGameResolution());
+        } catch (const mcrf::render::DeviceError& e) {
+            PyErr_Format(PyExc_RuntimeError, "Caption: could not create its shader's render target: %s", e.what());
+            mcrf::print_callback_exception();
+            color.a = original_alpha;
+            text.setFillColor(color);
+            return;
+        }
 
         // #692 (Review S8): the intermediate holds the text in its local space, moved by a
         // whole-pixel `shift` so that ink above or left of pos (a BASELINE caption's glyphs)
@@ -132,11 +141,16 @@ void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         sf::Text temp_text = text;
         temp_text.setFillColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_text.setPosition(shift);
-        intermediate.draw(temp_text);
-        intermediate.display();
+        {
+            auto pass = ctx.beginPass(*intermediate, mcrf::Color::Transparent,
+                                      mcrf::render::View::pixels(intermediate->size()));
+            ctx.drawLegacy(temp_text);   // #755: SFML text until S7
+        }
 
-        // Create result sprite from intermediate texture
-        sf::Sprite result_sprite(intermediate.getTexture());
+        // Create result sprite from intermediate texture (the whole of it)
+        mcrf::render::Sprite result_sprite;
+        result_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(intermediate->size().x),
+                                                   static_cast<int>(intermediate->size().y)));
         result_sprite.setPosition(-shift);
         const auto o = static_cast<std::uint8_t>(255 * opacity);
         result_sprite.setColor(mcrf::Color(o, o, o, o));
@@ -151,9 +165,11 @@ void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        ctx.drawLegacy(result_sprite,
-                       mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
-                       mcrf::render::Blend::Premultiplied, shader->shader.get());
+        mcrf::render::Pipeline p;
+        p.blend = mcrf::render::Blend::Premultiplied;
+        p.legacy_shader = shader->shader.get();   // #755: an sf::Shader until S6
+        result_sprite.draw(ctx, intermediate->handle(),
+                           mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(), p);
     } else {
         // Standard rendering path (no shader). #755: SFML text until S7.
         ctx.drawLegacy(text, drawAffine(offset));

@@ -67,15 +67,6 @@ UISprite& UISprite::operator=(UISprite&& other) noexcept {
     return *this;
 }
 
-/*
-void UISprite::render(mcrf::Vector2f offset)
-{
-    sprite.move(offset);
-    Resources::game->getWindow().draw(sprite);
-    sprite.move(-offset);
-}
-*/
-
 void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
     if (ptex) render(offset, ctx, *ptex);
@@ -106,9 +97,18 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         // Get the sprite bounds for rendering
         auto bounds = sprite.getGlobalBounds();
 
-        // Get or create intermediate texture
-        auto& intermediate = GameEngine::getShaderIntermediate();
-        intermediate.clear(mcrf::Color::Transparent);
+        // #755 S5: this draw's own intermediate (a transient target the game resolution's size,
+        // as the shared intermediate was): a later shader draw in the frame gets another.
+        mcrf::render::Target* intermediate = nullptr;
+        try {
+            intermediate = &ctx.transient(Resources::game->getGameResolution());
+        } catch (const mcrf::render::DeviceError& e) {
+            PyErr_Format(PyExc_RuntimeError, "Sprite: could not create its shader's render target: %s", e.what());
+            mcrf::print_callback_exception();
+            color.a = original_alpha;
+            sprite.setColor(color);
+            return;
+        }
 
         // Render sprite at origin in intermediate texture
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
@@ -119,13 +119,15 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         temp_sprite.setColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_sprite.setPosition(0, 0);  // Render at origin of intermediate texture
         {
-            auto pass = ctx.legacyPass(intermediate);   // #755 (S5: a transient target)
+            auto pass = ctx.beginPass(*intermediate, mcrf::Color::Transparent,
+                                      mcrf::render::View::pixels(intermediate->size()));
             temp_sprite.draw(ctx, handle);
         }
-        intermediate.display();
 
-        // Create result sprite from intermediate texture
-        sf::Sprite result_sprite(intermediate.getTexture());
+        // Create result sprite from intermediate texture (the whole of it)
+        mcrf::render::Sprite result_sprite;
+        result_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(intermediate->size().x),
+                                                   static_cast<int>(intermediate->size().y)));
         const auto o = static_cast<std::uint8_t>(255 * opacity);
         result_sprite.setColor(mcrf::Color(o, o, o, o));
 
@@ -139,9 +141,11 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        ctx.drawLegacy(result_sprite,
-                       mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
-                       mcrf::render::Blend::Premultiplied, shader->shader.get());
+        mcrf::render::Pipeline p;
+        p.blend = mcrf::render::Blend::Premultiplied;
+        p.legacy_shader = shader->shader.get();   // #755: an sf::Shader until S6
+        result_sprite.draw(ctx, intermediate->handle(),
+                           mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(), p);
     } else {
         // Standard rendering path (no shader)
         sprite.draw(ctx, handle, drawAffine(offset));
@@ -552,29 +556,35 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
             }
 
             if (!mcrf::require_display_py("Sprite(snapshot=...)")) return -1;  // #451
-            sf::RenderTexture render_tex;
-            if (!render_tex.create(static_cast<unsigned int>(bounds.width),
-                                   static_cast<unsigned int>(bounds.height))) {
-                PyErr_SetString(PyExc_RuntimeError, "Failed to create RenderTexture for snapshot");
-                return -1;
-            }
-
-            // Render the frame to the texture
             if (!Resources::game) {
                 PyErr_SetString(PyExc_RuntimeError, "Sprite(snapshot=...): no engine to render with");
                 return -1;
             }
-            render_tex.clear(mcrf::Color::Transparent);
-            {   // #755: drawn through the engine's context, into this texture
-                auto& ctx = Resources::game->renderContext();
-                auto pass = ctx.legacyPass(render_tex);
-                pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
-            }
-            // Create PyTexture from the rendered content: read back once (#755: the texture keeps
-            // the pixels as its CPU mirror and uploads them to its own device texture).
+            // #755 S5: rendered into a device target and read back once (the texture keeps the
+            // pixels as its CPU mirror and uploads them to its own device texture), on the
+            // device thread: a lock holder's snapshot is drawn by the main thread meanwhile.
+            const mcrf::Vector2u size(static_cast<unsigned int>(bounds.width),
+                                      static_cast<unsigned int>(bounds.height));
+            mcrf::Image pixels;
+            const bool drawn = Resources::game->runOnDeviceThread("Sprite(snapshot=...)", [&] {
+                try {
+                    const mcrf::render::Target target = mcrf::render::Target::create(size);
+                    auto& ctx = Resources::game->renderContext();
+                    {
+                        auto pass = ctx.beginPass(target, mcrf::Color::Transparent,
+                                                  mcrf::render::View::pixels(size));
+                        pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
+                    }
+                    pixels = ctx.device().read(target.handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)));
+                    return true;
+                } catch (const mcrf::render::DeviceError& e) {
+                    PyErr_Format(PyExc_RuntimeError, "Sprite(snapshot=...): %s", e.what());
+                    return false;
+                }
+            });
+            if (!drawn) return -1;
             try {
-                texture_ptr = PyTexture::from_rendered(
-                    Resources::game->renderContext().device().readLegacy(render_tex));
+                texture_ptr = PyTexture::from_rendered(std::move(pixels));
             } catch (const std::exception& e) {
                 PyErr_Format(PyExc_RuntimeError, "Sprite(snapshot=...): %s", e.what());
                 return -1;

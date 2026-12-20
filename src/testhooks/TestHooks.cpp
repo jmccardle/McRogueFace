@@ -48,6 +48,22 @@ OverlayPanel& overlayPanel()
     return s;
 }
 
+// Draw `d` into a throwaway render target of `size` (#755 S5), so that its cells are current;
+// false with a RuntimeError naming `hook` when the target cannot be made.
+bool drawOffscreen(UIDrawable& d, mcrf::Vector2u size, const char* hook)
+{
+    try {
+        const mcrf::render::Target rt = mcrf::render::Target::create(size);
+        auto& ctx = McRFPy_API::game->renderContext();
+        auto pass = ctx.beginPass(rt, mcrf::Color::Transparent, mcrf::render::View::pixels(size));
+        d.render({0.f, 0.f}, ctx);
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.%s: no render target: %s", hook, e.what());
+        return false;
+    }
+    return true;
+}
+
 mcrf::EngineOverlay* overlayOrRaise()
 {
     if (!McRFPy_API::game) {
@@ -307,15 +323,10 @@ PyObject* treeState(PyObject*, PyObject*)
     mcrf::PyRef sel(view->selected() ? PyUnicode_FromString(view->model()->row(view->selected()).label.c_str())
                                      : Py_NewRef(Py_None));
     {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
-        sf::RenderTexture rt;
         const mcrf::FloatRect b = view->layoutBounds();
-        if (!rt.create(static_cast<unsigned>(b.left + b.width) + 1, static_cast<unsigned>(b.top + b.height) + 1)) {
-            PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
+        if (!drawOffscreen(*view, mcrf::Vector2u(static_cast<unsigned>(b.left + b.width) + 1,
+                                                 static_cast<unsigned>(b.top + b.height) + 1), "tree_state"))
             return nullptr;
-        }
-        auto& ctx = McRFPy_API::game->renderContext();   // #755
-        auto pass = ctx.legacyPass(rt);
-        view->render({0.f, 0.f}, ctx);
     }
     TerminalLayer* term = view->surface().term();
     const std::string screen = term ? term->screenText() : std::string();
@@ -507,16 +518,10 @@ PyObject* consoleState(PyObject*, PyObject*)
         if (!walk(0, 0)) return nullptr;
         const std::string detail = x->detail()->text();
         const mcrf::FloatRect tr = tree.layoutBounds();
-        {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
-            sf::RenderTexture rt;
-            if (!rt.create(static_cast<unsigned>(tr.left + tr.width) + 1, static_cast<unsigned>(tr.top + tr.height) + 1)) {
-                PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.console_state: no render target");
-                return nullptr;
-            }
-            auto& ctx = McRFPy_API::game->renderContext();   // #755
-            auto pass = ctx.legacyPass(rt);
-            tree.render({0.f, 0.f}, ctx);
-        }
+        // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
+        if (!drawOffscreen(tree, mcrf::Vector2u(static_cast<unsigned>(tr.left + tr.width) + 1,
+                                                static_cast<unsigned>(tr.top + tr.height) + 1), "console_state"))
+            return nullptr;
         TerminalLayer* term = tree.surface().term();
         const std::string screen = term ? term->screenText() : std::string();
         auto content = x->content();
@@ -546,8 +551,9 @@ PyObject* consoleState(PyObject*, PyObject*)
 }
 
 // window_image, path -> None: what the window shows, saved as an image: the frame
-// automation.screenshot() captures (captureFrame), then the engine overlay drawn on top, as
-// doFrame draws it. The screenshot never has the overlay; this does.
+// automation.screenshot() captures (captureFrame), then the engine overlay drawn on top as a
+// second pass, as doFrame draws it (#755 S5: no readback and re-upload in between). The
+// screenshot never has the overlay; this does.
 PyObject* windowImage(PyObject*, PyObject* arg)
 {
     const char* path = PyUnicode_Check(arg) ? PyUnicode_AsUTF8(arg) : nullptr;
@@ -555,33 +561,8 @@ PyObject* windowImage(PyObject*, PyObject* arg)
         PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.window_image: a path (str), with an engine");
         return nullptr;
     }
-    mcrf::Image frame;
-    if (!McRFPy_API::game->captureFrame(frame)) return nullptr;
-    // #755: the frame goes back up as a device texture and is drawn under the overlay. S5
-    // draws the overlay as a second pass over the capture instead, with no readback.
-    auto& ctx = McRFPy_API::game->renderContext();
-    sf::RenderTexture rt;
-    if (!rt.create(frame.size().x, frame.size().y)) {
-        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
-        return nullptr;
-    }
-    rt.clear(mcrf::Color::Transparent);
     mcrf::Image shown;
-    try {
-        auto tex = mcrf::render::Texture::create({frame.size()});
-        const mcrf::FloatRect whole(0.f, 0.f, float(frame.size().x), float(frame.size().y));
-        tex.device().upload(tex.handle(), mcrf::IntRect(0, 0, int(frame.size().x), int(frame.size().y)),
-                            frame.pixels(), std::size_t(frame.size().x) * 4);
-        {
-            auto pass = ctx.legacyPass(rt);
-            ctx.drawTexture(tex.handle(), whole, whole, mcrf::Color::White, mcrf::render::Blend::Alpha);
-            McRFPy_API::game->overlay().draw(ctx);
-        }
-        shown = ctx.device().readLegacy(rt);
-    } catch (const mcrf::render::DeviceError& e) {
-        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: %s", e.what());
-        return nullptr;
-    }
+    if (!McRFPy_API::game->captureFrame(shown, /*with_overlay=*/true)) return nullptr;
     std::string why;
     if (!shown.saveToFile(path, &why)) {
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s: %s", path, why.c_str());
@@ -640,13 +621,20 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
     R::RenderDevice& dev = ctx.device();
     const unsigned W = 64, H = 48;
     const mcrf::Color bg(40, 90, 160, 200);
+    // #755 S5: the context draws into a device target (a pass cleared with bg); the
+    // reference is SFML drawing into its own render texture, cleared the same.
+    const mcrf::Vector2u WH(W, H);
+    const mcrf::IntRect whole(0, 0, int(W), int(H));
     auto fresh = [&](sf::RenderTexture& rt) {
         if (!rt.create(W, H)) throw std::runtime_error("no render target");
         rt.clear(bg);
     };
-    auto same = [&dev](sf::RenderTexture& a, sf::RenderTexture& b) {
-        return dev.readLegacy(a) == dev.readLegacy(b);   // #755: readLegacy displays first
+    auto readRef = [](sf::RenderTexture& rt) {
+        rt.display();
+        const auto img = rt.getTexture().copyToImage();   // the SFML reference side
+        return mcrf::Image(img.getSize(), img.getPixelsPtr());
     };
+    auto same = [&](const R::Target& a, sf::RenderTexture& b) { return dev.read(a.handle(), whole) == readRef(b); };
     // A checker pattern with alpha, uploaded to the device and to a plain sf::Texture.
     const unsigned TW = 8, TH = 8;
     std::vector<std::uint8_t> px(TW * TH * 4);
@@ -674,10 +662,11 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         const R::Affine2D xf = R::Affine2D::translate({7.5f, 4.f}) * R::Affine2D::rotate(17.f, {20.f, 15.f}) *
                                R::Affine2D::scale({1.1f, 0.9f});
         {
-            sf::RenderTexture a, b;
-            fresh(a); fresh(b);
+            R::Target a = R::Target::create(WH);
+            sf::RenderTexture b;
+            fresh(b);
             {
-                auto pass = ctx.legacyPass(a);
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 auto t = ctx.push(xf);
                 ctx.draw(tri, 3);
             }
@@ -703,10 +692,11 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
                 {{36.f, 4.f}, mcrf::Color(255, 200, 255, 180), {8.f, 0.f}},
                 {{36.f, 36.f}, mcrf::Color(255, 255, 255, 180), {8.f, 8.f}},
             };
-            sf::RenderTexture a, b;
-            fresh(a); fresh(b);
+            R::Target a = R::Target::create(WH);
+            sf::RenderTexture b;
+            fresh(b);
             {
-                auto pass = ctx.legacyPass(a);
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 R::Pipeline p;
                 p.blend = blend;
                 ctx.draw(quad, 6, tex, p);
@@ -721,11 +711,12 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         //    on whole pixels, then at a fractional position and scale.
         //    A rotation goes through the context's transform stack, as a Sprite's through its own.
         auto spriteCase = [&](mcrf::Vector2f pos, mcrf::Vector2f scale, float degrees = 0.f) {
-            sf::RenderTexture a, b;
-            fresh(a); fresh(b);
+            R::Target a = R::Target::create(WH);
+            sf::RenderTexture b;
+            fresh(b);
             const mcrf::Color c(255, 255, 255, 220);
             {
-                auto pass = ctx.legacyPass(a);
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 auto t = ctx.push(R::Affine2D::rotate(degrees, pos));
                 ctx.drawTexture(tex, mcrf::FloatRect(2.f, 1.f, 5.f, 6.f),
                                 mcrf::FloatRect(pos.x, pos.y, 5.f * scale.x, 6.f * scale.y), c, R::Blend::Alpha);
@@ -780,6 +771,96 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// render_targets_probe -> dict (#755 S5): render targets, passes and transients. Each entry is
+// True when the device behaved as specified: rows read back top-down whatever the device
+// stores, and a target sampled into another keeps its orientation; a nested pass on another
+// target, and a view pushed on this one, leave the outer pass's view as it was; transient
+// targets are distinct within a frame and pooled after it.
+PyObject* renderTargetsProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.render_targets_probe: no engine");
+        return nullptr;
+    }
+    namespace R = mcrf::render;
+    R::RenderContext& ctx = McRFPy_API::game->renderContext();
+    R::RenderDevice& dev = ctx.device();
+    const unsigned W = 64, H = 48;
+    const mcrf::Vector2u WH(W, H);
+    const mcrf::IntRect whole(0, 0, int(W), int(H));
+    const mcrf::Color bg(40, 90, 160, 200);
+    const R::Vertex tri[] = {
+        {{2.f, 3.f}, mcrf::Color(255, 0, 0, 255), {0.f, 0.f}},
+        {{40.f, 5.5f}, mcrf::Color(0, 255, 0, 128), {0.f, 0.f}},
+        {{10.25f, 30.f}, mcrf::Color(0, 0, 255, 200), {0.f, 0.f}},
+    };
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    try {
+        {
+            R::Target a = R::Target::create(WH), b = R::Target::create(WH);
+            const mcrf::Color red(255, 0, 0, 255);
+            const R::Vertex top[] = {{{0.f, 0.f}, red}, {{4.f, 0.f}, red}, {{0.f, 2.f}, red},
+                                     {{0.f, 2.f}, red}, {{4.f, 0.f}, red}, {{4.f, 2.f}, red}};
+            {
+                auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                ctx.draw(top, 6);
+            }
+            {
+                auto pass = ctx.beginPass(b, mcrf::Color::Transparent, R::View::pixels(WH));
+                const mcrf::FloatRect all(0.f, 0.f, float(W), float(H));
+                ctx.drawTexture(a.handle(), all, all, mcrf::Color::White, R::Blend::Premultiplied);
+            }
+            const mcrf::Image ia = dev.read(a.handle(), whole), ib = dev.read(b.handle(), whole);
+            mcrf::dict_steal(out.get(), "target_orientation",
+                             PyBool_FromLong(ia.getPixel(0, 0) == red && ia.getPixel(3, 1) == red &&
+                                             ia.getPixel(0, H - 1) == bg && ia.getPixel(4, 0) == bg &&
+                                             ia == ib));
+        }
+        {
+            // The outer pass's view is offset; draws after a nested pass and after a pushed
+            // view must land where the same draws land with neither.
+            const R::View offset_view{mcrf::FloatRect(-5.f, -3.f, float(W), float(H)), whole};
+            R::Target a = R::Target::create(WH), ref = R::Target::create(WH), inner = R::Target::create(WH);
+            auto drawAll = [&](bool nest) {
+                ctx.draw(tri, 3);
+                if (nest) {
+                    { auto p2 = ctx.beginPass(inner, mcrf::Color::Transparent, R::View::pixels(WH)); ctx.draw(tri, 3); }
+                    { auto v = ctx.pushView(R::View::pixels(WH)); }
+                }
+                auto t = ctx.push(R::Affine2D::translate({10.f, 6.f}));
+                ctx.draw(tri, 3);
+            };
+            { auto pass = ctx.beginPass(a, bg, offset_view); drawAll(true); }
+            { auto pass = ctx.beginPass(ref, bg, offset_view); drawAll(false); }
+            mcrf::dict_steal(out.get(), "nested_view_restored",
+                             PyBool_FromLong(dev.read(a.handle(), whole) == dev.read(ref.handle(), whole)));
+        }
+        {
+            // Transients: distinct within a frame, pooled after it.
+            R::Target host = R::Target::create(WH);
+            R::TextureHandle first, second;
+            {
+                auto pass = ctx.beginPass(host, bg, R::View::pixels(WH));
+                first = ctx.transient(WH).handle();
+                second = ctx.transient(WH).handle();
+            }
+            R::TextureHandle again;
+            {
+                auto pass = ctx.beginPass(host, bg, R::View::pixels(WH));
+                again = ctx.transient(WH).handle();
+            }
+            mcrf::dict_steal(out.get(), "transients",
+                             PyBool_FromLong(first && second && first != second && (again == first || again == second)));
+        }
+        mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.render_targets_probe: %s", e.what());
+        return nullptr;
+    }
+    return out.release();
+}
+
 PyMethodDef methods[] = {
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
@@ -819,6 +900,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {"render_context_probe", renderContextProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and SFML directly, offscreen; which results are byte-identical (#755)."))},
+    {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, mcrf::testhooks::MODULE_NAME,

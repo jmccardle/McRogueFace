@@ -182,7 +182,7 @@ void PyScene::render(mcrf::render::RenderContext& ctx)
         return;
     }
 
-    ctx.legacyTarget().clear();   // #755: the target the caller's scope names
+    // #755 S5: the frame's pass cleared the target (GameEngine::drawCurrentScene).
 
     // Only sort if z_index values have changed
     UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);

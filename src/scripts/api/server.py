@@ -217,11 +217,9 @@ def _validate_origins(origins: Optional[Iterable[str]]) -> frozenset:
 class _ScreenCapture:
     """Takes screenshots on ONE thread, for the life of the process.
 
-    The renderer's GL context becomes current on the thread that first captures with it
-    and cannot be made current on another while that one lives (GLX BadAccess, then an
-    abort, when each connection's own thread tried; a server started again after
-    stop_server() would do the same). Every capture therefore runs on this thread, which
-    holds the frame lock only for the render itself.
+    A capture renders on the engine's main thread (#755): this thread asks for it under the
+    frame lock and the main thread draws it in the lock's window. Captures are serialised
+    here, one lock hold each, so connections never queue for the lock with a render in hand.
     """
 
     def __init__(self):

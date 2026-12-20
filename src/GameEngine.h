@@ -11,7 +11,7 @@
 #include "Timer.h"
 #include "PyCallable.h"
 #include "McRogueFaceConfig.h"
-#include "HeadlessRenderer.h"
+#include "render/Texture.h"   // #755 S5: render::Target
 #include "SceneTransition.h"
 #include "Profiler.h"
 #include "InputEvent.h"
@@ -20,6 +20,8 @@
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
 #include <optional>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <mutex>
@@ -184,6 +186,8 @@ struct ProfilingMetrics {
  * returns, so I/O or a blocking wait under the lock stalls the whole engine.
  */
 class FrameLock {
+public:
+    struct DeviceTask;   // #755 S5, below
 private:
     std::mutex mtx;
     std::condition_variable cv;
@@ -197,6 +201,9 @@ private:
     std::atomic<uint64_t> admissions_total{0};
     // #556: set once, never cleared. After it, acquire() admits no new holder.
     std::atomic<bool> closed{false};
+    // #755 S5: the window's opener runs posted DeviceTasks (under mtx).
+    bool serving = false;
+    std::deque<DeviceTask*> tasks;
 
 public:
     /// Threads currently blocked in acquire() (0 when none).
@@ -237,9 +244,11 @@ public:
     /**
      * @brief Open the safe window, allowing waiting threads to proceed
      *
-     * Called once per frame by doFrame() (windowed) and runSimFrame() (headless)
+     * Called once per frame by doFrame() (windowed) and runSimFrame() (headless), through
+     * GameEngine::parkForLockHolders(). `serve_tasks`: the opener is the render device's
+     * thread and runs the DeviceTasks holders post while it waits (#755 S5).
      */
-    void openWindow();
+    void openWindow(bool serve_tasks = false);
 
     /**
      * @brief Close the safe window, waiting for all active threads to finish
@@ -248,6 +257,27 @@ public:
      * before the main thread resumes
      */
     void closeWindow();
+
+    /**
+     * #755 S5: work a lock holder needs done on the render device's thread (a screenshot,
+     * Sprite(snapshot=)): device calls are made on that thread only (render/Texture.h). The
+     * device thread opened the window and is parked in it, so it runs the task, with the
+     * GIL, while the holder waits; nothing else touches the world meanwhile, exactly as if
+     * the holder had rendered itself.
+     */
+    struct DeviceTask {
+        std::function<void()> run;   // on the device thread, with the GIL
+        bool done = false;           // under mtx
+    };
+    // Called by a holder: hand `task` to the thread parked in this window. False (nothing
+    // posted) when that thread does not serve tasks (it is not the device thread).
+    bool post(DeviceTask* task);
+    // Called by the poster, GIL released: wait until `task` has run.
+    void waitFor(DeviceTask* task);
+    // closeWindow() for an opener that serves tasks: returns the next posted task to run
+    // (then finished(task) once it has), or nullptr once the window has closed.
+    DeviceTask* closeWindowOrTask();
+    void finished(DeviceTask* task);
 
     /**
      * @brief Check if any threads are waiting for the lock
@@ -293,17 +323,24 @@ public:
 private:
     // #755: the window (events, title, size, focus) is the platform backend's. Null headless.
     std::unique_ptr<mcrf::platform::Window> platform_window;
-    // The render seam (#755 S9): what windowed frames are drawn into, the platform window's
-    // own render target (platform_window->renderWindow()). Null headless.
-    sf::RenderWindow* window = nullptr;
-    std::unique_ptr<HeadlessRenderer> headless_renderer;
-    sf::RenderTarget* render_target;
+    // --headless: the size of the device's offscreen backbuffer, which the device creates on
+    // the first draw into it (#451: renderSize() never needs a display).
+    mcrf::Vector2u headless_size{1024, 768};
     // #755: this window's render device and context (plan-755 §2.2-2.3). The device is made
-    // by render/DeviceFactory; the context is what every render() draws through.
+    // by render/DeviceFactory and owns the backbuffer (the window, or the headless buffer);
+    // the context is what every render() draws through.
     std::unique_ptr<mcrf::render::RenderDevice> render_device;
     std::unique_ptr<mcrf::render::RenderContext> render_context;
-    // #755: draws the current scene into getRenderTarget(), opening the context's scope on it.
-    void drawCurrentScene();
+    // #755 S5: the current scene drawn in one pass on `target` (null: the backbuffer), cleared
+    // black, in `view`.
+    void drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view);
+    // #451: a draw into the headless backbuffer needs a display. Throws mcrf::NoDisplayError.
+    void requireBackbuffer() const;
+    // #568: captureFrame()'s work, on the device thread.
+    bool captureOnDeviceThread(mcrf::Image& out, bool with_overlay);
+    // #219: open the frame lock's window for waiting threads and park until they are done;
+    // the device thread runs their DeviceTasks meanwhile (#755 S5).
+    void parkForLockHolders();
 
     sf::Font font;
     std::map<std::string, std::shared_ptr<Scene>> scenes;
@@ -322,8 +359,7 @@ private:
     };
     // #568: windowed captures draw here, never into the window (whose back buffer is
     // undefined after a swap, #554). Sized to the window; recreated when that changes.
-    std::unique_ptr<sf::RenderTexture> capture_target;
-    sf::View visible;
+    mcrf::render::Target capture_target;
     mcrf::Clock clock;
     float frameTime;
     std::string window_title;
@@ -345,12 +381,10 @@ private:
     
     // Viewport system
     mcrf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
-    sf::View gameView;                        // View for the game content
     ViewportMode viewportMode = ViewportMode::Fit;
-
-    // Shader intermediate texture (#106) - shared texture for shader rendering
-    static std::unique_ptr<sf::RenderTexture> shaderIntermediate;
-    static bool shaderIntermediateInitialized;
+    // Where the game view sits in a target of `target` size, as fractions (the viewport
+    // mode's letterboxing; gameViewFor() rounds it to pixels).
+    mcrf::FloatRect viewportFraction(mcrf::Vector2u target) const;
 
     // Profiling overlay
     bool showProfilerOverlay = false;         // F3 key toggles this
@@ -405,19 +439,11 @@ public:
     void quit();
     void setPause(bool);
     sf::Font & getFont();
-    // The render target of the window (the render seam, #755 S9); throws headless.
-    sf::RenderWindow & getWindow();
     // #755: the platform window, or nullptr headless. Window state (title, size, focus,
     // cursor) goes through this, never through getWindow().
     mcrf::platform::Window* platformWindow() { return platform_window.get(); }
-    // The target frames draw to. Headless creates it here on first use (#451), which needs a
-    // display: throws mcrf::NoDisplayError without one.
-    sf::RenderTarget & getRenderTarget();
-    // The target if it exists yet; nullptr before a headless engine's first frame. Never
-    // creates it, so size queries and window checks don't need a display.
-    sf::RenderTarget* getRenderTargetPtr() { return render_target; }
     // #755: the context render() draws through. A render outside a frame (a snapshot, a test
-    // hook) opens its own scope on it, on its own target.
+    // hook) opens its own pass on it, on its own target.
     mcrf::render::RenderContext& renderContext() { return *render_context; }
     // The size of the render target, whether or not it has been created.
     mcrf::Vector2u renderSize() const;
@@ -433,7 +459,6 @@ public:
     bool executeStartupScripts(); // Execute --exec scripts (called once after final engine setup)
     int getFrame() { return currentFrame; }
     float getFrameTime() { return frameTime; }
-    sf::View getView() { return visible; }
     // Note: manageTimer() removed in #173 - use Timer objects directly
     std::shared_ptr<Timer> getTimer(const std::string& name);
     void setWindowScale(float);
@@ -654,10 +679,18 @@ public:
     // the game view and the render size, so they are exact inverses on every backend.
     mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
 
-    // Shader system (#106) - shared intermediate texture for shader rendering
-    static sf::RenderTexture& getShaderIntermediate();
-    static void initShaderIntermediate(unsigned int width, unsigned int height);
-    static bool isShaderIntermediateReady() { return shaderIntermediateInitialized; }
+    // #755 S5: the game view (game resolution, letterboxed by the viewport mode) for a target
+    // of `target` size; gameView() is the one for the render size. Every frame pass, capture
+    // and coordinate mapping (ViewMapping.h) uses it.
+    mcrf::render::View gameViewFor(mcrf::Vector2u target) const;
+    mcrf::render::View gameView() const { return gameViewFor(renderSize()); }
+    // #755 S5: run `work` on the render device's thread, with the GIL, and return its result.
+    // On the device thread it runs at once. On another thread that holds mcrfpy.lock() while
+    // the device thread waits in the lock's window, the device thread runs it and the caller
+    // waits; a Python exception `work` set (it returns false) is raised in the caller, and a
+    // C++ exception it threw is rethrown there. Any other thread: RuntimeError (naming
+    // `what`), false. Device calls are made on the device thread only (render/Texture.h).
+    bool runOnDeviceThread(const char* what, const std::function<bool()>& work);
 
     // #153 - Headless simulation control
     float step(float dt = -1.0f);  // Advance simulation ONE frame; dt<0 means advance to next event
@@ -666,18 +699,24 @@ public:
     // an interval. Returns the milliseconds actually advanced (0 in windowed mode).
     int advance(int ms);
     int getSimulationTime() const { return simulation_time; }
-    // Render the current scene into the current render target; zero simulation time.
-    void renderScene();
+    // Render the current state (the scene, or a transition) into `target` (null: the
+    // backbuffer) in `view`; zero simulation time. Device thread only.
+    void renderScene(const mcrf::render::Target* target, const mcrf::render::View& view);
     // #568: THE capture every screenshot goes through. Draw, then capture: renders the
-    // current state on demand into an offscreen target (headless: its RenderTexture;
-    // windowed: capture_target, never the window) and copies it into `out`, synchronously,
+    // current state on demand into an offscreen target (headless: the device's offscreen
+    // backbuffer; windowed: capture_target, never the window) and reads it back into `out`
+    // (#755: RenderDevice::read), synchronously, on the device thread (runOnDeviceThread: a
+    // lock holder's capture is drawn by the main thread while the holder waits),
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
     // passes and the window is not touched. Overlays (profiler, the engine
-    // overlay of #730 and the developer tools on it) are not drawn.
+    // overlay of #730 and the developer tools on it) are not drawn; `with_overlay` (the
+    // window_image test hook) draws the engine overlay over it as a second pass, as doFrame.
     // Returns false with a Python RuntimeError set if called while a render pass is running
-    // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
-    bool captureFrame(mcrf::Image& out);
+    // (a warnings hook during a draw), when the device cannot read, or from a thread that is
+    // neither the main thread nor a mcrfpy.lock() holder it is waiting for. Throws
+    // mcrf::NoDisplayError without a display.
+    bool captureFrame(mcrf::Image& out, bool with_overlay = false);
     // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
     // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
     // configured path (default screenshot.png). Returns the process exit status: 0 if the

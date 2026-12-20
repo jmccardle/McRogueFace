@@ -238,7 +238,6 @@ void GridLayer::syncDrawnCellSize(int cell_width, int cell_height) {
 
 void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_height) {
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
-    if (!chunk_textures[chunk_idx]) chunk_textures[chunk_idx] = std::make_unique<sf::RenderTexture>();
 
     // Calculate chunk dimensions in cells
     int cx = chunk_idx % chunks_x;
@@ -254,8 +253,8 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
 
     // Check if texture needs (re)creation
     if (chunk_texture_initialized[chunk_idx] &&
-        chunk_textures[chunk_idx]->getSize().x == required_width &&
-        chunk_textures[chunk_idx]->getSize().y == required_height &&
+        chunk_textures[chunk_idx].size().x == required_width &&
+        chunk_textures[chunk_idx].size().y == required_height &&
         cached_cell_width == cell_width &&
         cached_cell_height == cell_height) {
         return;  // Already properly sized
@@ -270,7 +269,12 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
     }
 
     // Create the texture for this chunk
-    if (!chunk_textures[chunk_idx]->create(required_width, required_height)) {
+    try {
+        chunk_textures[chunk_idx] = mcrf::render::Target::create(mcrf::Vector2u(required_width, required_height));
+    } catch (const mcrf::render::DeviceError&) {
+        chunk_textures[chunk_idx].reset();
+    }
+    if (!chunk_textures[chunk_idx]) {
         chunk_texture_initialized[chunk_idx] = false;
         chunk_texture_failed_size[chunk_idx] = {required_width, required_height};
         // Report once per chunk and size, not once per frame.
@@ -292,6 +296,27 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
     chunk_dirty[chunk_idx] = true;  // Force re-render after resize
     cached_cell_width = cell_width;
     cached_cell_height = cell_height;
+}
+
+void GridLayer::paintChunk(mcrf::render::RenderContext& ctx, int chunk_idx,
+                           const std::vector<mcrf::render::Vertex>& verts, mcrf::render::TextureHandle texture) {
+    const mcrf::render::Target& target = chunk_textures[chunk_idx];
+    auto pass = ctx.beginPass(target, mcrf::Color::Transparent, mcrf::render::View::pixels(target.size()));
+    if (verts.empty()) return;
+    mcrf::render::Pipeline paint;
+    paint.blend = mcrf::render::Blend::CachePaint;
+    ctx.draw(verts, texture, paint);
+}
+
+void GridLayer::drawChunk(mcrf::render::RenderContext& ctx, int chunk_idx, float dest_x, float dest_y, float zoom) {
+    const mcrf::render::Target& target = chunk_textures[chunk_idx];
+    mcrf::render::Sprite chunk_sprite;   // the whole chunk texture
+    chunk_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(target.size().x), static_cast<int>(target.size().y)));
+    chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
+    chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
+    mcrf::render::Pipeline p;
+    p.blend = mcrf::render::Blend::Premultiplied;
+    chunk_sprite.draw(ctx, target.handle(), p);
 }
 
 // =============================================================================
@@ -454,8 +479,6 @@ void ColorLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chun
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    chunk_textures[chunk_idx]->clear(mcrf::Color::Transparent);
-
     // #539: one vertex array for the whole chunk (two triangles per non-transparent cell,
     // positions relative to the chunk origin), drawn once.
     std::vector<mcrf::render::Vertex>& verts = chunkVertexScratch();
@@ -475,14 +498,7 @@ void ColorLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chun
             verts.emplace_back(mcrf::Vector2f(px + cw, py + ch), color);
         }
     }
-    if (!verts.empty()) {
-        auto pass = ctx.legacyPass(*chunk_textures[chunk_idx]);   // #755 (S5: a chunk target)
-        mcrf::render::Pipeline paint;
-        paint.blend = mcrf::render::Blend::CachePaint;
-        ctx.draw(verts, {}, paint);
-    }
-
-    chunk_textures[chunk_idx]->display();
+    paintChunk(ctx, chunk_idx, verts, {});
     chunk_dirty[chunk_idx] = false;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
@@ -549,11 +565,7 @@ void ColorLayer::render(mcrf::render::RenderContext& ctx,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
-            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
-
-            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
 }
@@ -645,8 +657,6 @@ void TileLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    chunk_textures[chunk_idx]->clear(mcrf::Color::Transparent);
-
     // #539: one vertex array for the whole chunk, drawn once with the layer's texture.
     // Each quad is what PyTexture::sprite() built: the sprite's display rectangle
     // (#235), scaled by cellFit (#480: a tile fills exactly its cell, whatever the
@@ -684,15 +694,7 @@ void TileLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk
             verts.emplace_back(mcrf::Vector2f(px + qw, py + qh), white, mcrf::Vector2f(u + dw, v + dh));
         }
     }
-    if (!verts.empty()) {
-        const mcrf::render::TextureHandle tex = texture->handle();
-        auto pass = ctx.legacyPass(*chunk_textures[chunk_idx]);   // #755 (S5: a chunk target)
-        mcrf::render::Pipeline paint;
-        paint.blend = mcrf::render::Blend::CachePaint;
-        ctx.draw(verts, tex, paint);
-    }
-
-    chunk_textures[chunk_idx]->display();
+    paintChunk(ctx, chunk_idx, verts, verts.empty() ? mcrf::render::TextureHandle{} : texture->handle());
     chunk_dirty[chunk_idx] = false;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
@@ -764,11 +766,7 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
-            chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
-
-            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
 }

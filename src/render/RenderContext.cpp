@@ -2,6 +2,7 @@
 #include "render/RenderDevice.h"
 #include "render/Geometry.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -13,7 +14,12 @@ namespace {
     std::fprintf(stderr, "mcrogueface: internal error: RenderContext %s closed out of order\n", what);
     std::abort();
 }
+// A transient target that no outermost pass has lent for this many closes is destroyed. A
+// frame closes about three (the scene, the profiler, the overlay), so about 80 frames.
+constexpr unsigned kTransientIdleLimit = 240;
 } // namespace
+
+RenderContext::~RenderContext() = default;
 
 void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandle texture,
                          Pipeline pipeline, UniformSpan uniforms) {
@@ -28,8 +34,8 @@ void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandl
     cmd.transform = transforms_.back();
     // Immediate: the device draws from the caller's vertices; nothing is copied.
     requireTarget();
-    device_.drawLegacy(*targets_.back(), cmd, vertices,
-                       uniforms.count ? uniforms_.data() + uniforms.first : nullptr);
+    device_.drawImmediate(passes_.back().target, cmd, vertices,
+                          uniforms.count ? uniforms_.data() + uniforms.first : nullptr);
     stats_.draws++;
     stats_.vertices += cmd.vertex_count;
 }
@@ -66,21 +72,20 @@ void RenderContext::drawSmallStrip(const Vertex* strip, std::size_t n, const Aff
     cmd.texture = texture;
     cmd.pipeline = pipeline;
     requireTarget();
-    device_.drawLegacy(*targets_.back(), cmd, quad_.data(), nullptr);
+    device_.drawImmediate(passes_.back().target, cmd, quad_.data(), nullptr);
     stats_.draws++;
     stats_.vertices += cmd.vertex_count;
 }
 
-void RenderContext::drawLegacy(const sf::Drawable& drawable, const Affine2D& t, Blend blend,
-                               const sf::Shader* shader) {
+void RenderContext::drawLegacy(const sf::Drawable& drawable, const Affine2D& t, Blend blend) {
     requireTarget();
-    device_.drawLegacyDrawable(*targets_.back(), drawable, transforms_.back() * t, blend, shader);
+    device_.drawLegacyDrawable(passes_.back().target, drawable, transforms_.back() * t, blend);
     stats_.draws++;
 }
 
 UniformSpan RenderContext::uniforms(std::initializer_list<Uniform> values) {
-    if (targets_.empty())
-        throw std::logic_error("RenderContext::uniforms: no target scope is open");
+    if (passes_.empty())
+        throw std::logic_error("RenderContext::uniforms: no pass is open");
     UniformSpan span{static_cast<std::uint32_t>(uniforms_.size()),
                      static_cast<std::uint32_t>(values.size())};
     uniforms_.insert(uniforms_.end(), values.begin(), values.end());
@@ -104,30 +109,101 @@ void RenderContext::popTransform(std::size_t depth) {
     transforms_.pop_back();
 }
 
-RenderContext::LegacyPass RenderContext::legacyPass(sf::RenderTarget& target) {
-    targets_.push_back(&target);
-    transforms_.push_back(Affine2D{});   // a target scope starts at identity
+// ---- Passes -------------------------------------------------------------------------------
+
+RenderContext::PassScope RenderContext::open(TextureHandle target, mcrf::Vector2u size,
+                                             const std::optional<mcrf::Color>& clear,
+                                             const View& view, bool own) {
+    if (own)
+        device_.beginPassImmediate(target, clear, view);
+    else
+        device_.setViewImmediate(target, view);
+    passes_.push_back({target, size, view, own});
+    transforms_.push_back(Affine2D{});   // a pass starts at identity
     pass_base_.push_back(transforms_.size());
-    return LegacyPass(this, targets_.size());
+    stats_.passes++;
+    return PassScope(this, passes_.size());
 }
 
-RenderContext::LegacyPass::~LegacyPass() {
-    if (ctx_) ctx_->popTarget(depth_);
+RenderContext::PassScope RenderContext::beginPass(const Target& target, std::optional<mcrf::Color> clear,
+                                                  const View& view) {
+    if (!target) throw std::logic_error("RenderContext::beginPass: the target has no texture");
+    return open(target.handle(), target.size(), clear, view, true);
 }
 
-void RenderContext::popTarget(std::size_t depth) {
-    if (depth != targets_.size() || depth == 0) scopeOrderBroken("target scope");
-    if (transforms_.size() != pass_base_.back()) scopeOrderBroken("transform scope (inside a target scope)");
-    targets_.pop_back();
+RenderContext::PassScope RenderContext::beginBackbufferPass(std::optional<mcrf::Color> clear,
+                                                            const View& view) {
+    return open(TextureHandle{}, device_.backbufferSize(), clear, view, true);
+}
+
+RenderContext::PassScope RenderContext::pushView(const View& view) {
+    requireTarget();
+    const PassState& cur = passes_.back();
+    return open(cur.target, cur.size, std::nullopt, view, false);
+}
+
+RenderContext::PassScope::~PassScope() {
+    if (ctx_) ctx_->closePass(depth_);
+}
+
+void RenderContext::closePass(std::size_t depth) {
+    if (depth != passes_.size() || depth == 0) scopeOrderBroken("pass scope");
+    if (transforms_.size() != pass_base_.back()) scopeOrderBroken("transform scope (inside a pass)");
+    const PassState closing = passes_.back();
+    passes_.pop_back();
     pass_base_.pop_back();
     transforms_.pop_back();
-    if (targets_.empty()) uniforms_.clear();   // the outermost scope: the frame's snapshots end
+    if (closing.own) device_.endPassImmediate(closing.target);
+    // The outer pass continues in its own view. A pass on another target leaves the outer
+    // target's view alone; one on the same target (a pushView, or a re-entered target) set its
+    // own, which is put back.
+    if (!passes_.empty() && passes_.back().target == closing.target)
+        device_.setViewImmediate(passes_.back().target, passes_.back().view);
+    if (passes_.empty()) endOfFrame();
+}
+
+void RenderContext::endOfFrame() {
+    uniforms_.clear();   // the frame's snapshots end
+    // Transients go back to the pool; ones unused for a while are destroyed.
+    for (auto& t : pool_) {
+        if (t->lent) { t->lent = false; t->idle = 0; }
+        else ++t->idle;
+    }
+    pool_.erase(std::remove_if(pool_.begin(), pool_.end(),
+                               [](const std::unique_ptr<Transient>& t) { return t->idle > kTransientIdleLimit; }),
+                pool_.end());
+}
+
+Target& RenderContext::transient(mcrf::Vector2u size) {
+    if (passes_.empty())
+        throw std::logic_error("RenderContext::transient: no pass is open (the outermost pass ends the loan)");
+    for (auto& t : pool_) {
+        if (!t->lent && t->target.size() == size) {
+            t->lent = true;
+            return t->target;
+        }
+    }
+    auto t = std::make_unique<Transient>();
+    t->target = Target::create(size);   // throws DeviceError
+    t->lent = true;
+    pool_.push_back(std::move(t));
+    return pool_.back()->target;
+}
+
+mcrf::Vector2u RenderContext::targetSize() const {
+    requireTarget();
+    return passes_.back().size;
+}
+
+const View& RenderContext::view() const {
+    requireTarget();
+    return passes_.back().view;
 }
 
 void RenderContext::requireTarget() const {
-    if (targets_.empty())
-        throw std::logic_error("RenderContext: drawing with no target scope open "
-                               "(open one with legacyPass() at the render's entry point)");
+    if (passes_.empty())
+        throw std::logic_error("RenderContext: drawing with no pass open "
+                               "(open one with beginPass() at the render's entry point)");
 }
 
 sf::RenderTarget& RenderContext::legacyTarget() const {
@@ -135,14 +211,14 @@ sf::RenderTarget& RenderContext::legacyTarget() const {
     if (transforms_.size() != pass_base_.back())
         throw std::logic_error("RenderContext::legacyTarget: a transform is pushed, and the raw "
                                "target would ignore it (draw through the context instead)");
-    return *targets_.back();
+    return device_.legacyTarget(passes_.back().target);
 }
 
 void RenderContext::runNative(const std::function<void()>& gl_work) {
     if (!device_.caps().native_gl)
         throw DeviceError("RenderContext::runNative: this device has no native GL");
     requireTarget();
-    device_.runNativeLegacy(*targets_.back(), gl_work);
+    device_.runNativeImmediate(passes_.back().target, gl_work);
 }
 
 } // namespace mcrf::render
