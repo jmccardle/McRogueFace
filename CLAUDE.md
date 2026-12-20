@@ -486,9 +486,23 @@ spelled `mcrf::Vector2f` / `Vector2i` / `Vector2u` / `FloatRect` / `IntRect` / `
 `mcrf::Key` (`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`),
 `mcrf::MouseWheel`, and `std::uint8_t` (not `sf::Uint8`). `src/EngineTypes.h` aliases them to
 the backend's `sf::` types today (#755 will make them engine-owned); the binding lint's
-`backend-type` rule fails on the `sf::` spelling. Still `sf::` until #755: rendering, window and
-audio objects (`sf::RenderTarget`, `sf::Texture`, `sf::Event`, ...) and the input queries
-(`sf::Keyboard::isKeyPressed`, `sf::Mouse::isButtonPressed`).
+`backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: rendering
+objects (`sf::RenderTarget`, `sf::Texture`, `sf::Text`, ...).
+
+**Platform (#755).** The window, its events, the clipboard and the real-time input queries are
+`src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
+`clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`); the only implementation is
+`src/backend/sfml/SfmlPlatform.cpp`, which the web and headless builds compile against their
+`sf::` shims. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
+or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automation.*` injector
+builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
+delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
+Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
+(`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
+also the render target, so `GameEngine::window` / `getWindow()` is the backend's
+`sf::RenderWindow` (`Window::renderWindow()`), for drawing only, until the render device replaces
+it. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
+`sf::Clock`.
 
 ### SDL2 Backend Architecture
 
@@ -865,8 +879,9 @@ mcrf::Vector2f v; if (!mcrf::to_vector2f(value, v, "pos")) return -1;
 // default inside it; an optional arg checks for None itself. (fromPy/from_arg are gone.)
 mcrf::Color c; if (!PyColor::to_color(value, c)) return -1;
 // Text (#477): every std::string of text is UTF-8, regardless of locale (as in Python
-// 3.15). Text crosses into SFML only through src/Utf8.h -- never a bare std::string,
+// 3.15). Drawn text crosses into SFML only through src/Utf8.h -- never a bare std::string,
 // which SFML widens byte-per-code-point -- and the SDL2 glyph loops walk code points.
+// Window titles and the clipboard take UTF-8; the platform backend converts (#755).
 text.setString(mcrf::from_utf8(s));  std::string s = mcrf::to_utf8(text.getString());
 // New references handed to non-stealing calls:
 mcrf::dict_steal(d, "fps", PyLong_FromLong(fps));      // steals; fails cleanly on nullptr

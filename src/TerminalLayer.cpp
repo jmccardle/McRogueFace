@@ -53,7 +53,7 @@ mcrf::Color rgb(const GhosttyColorRgb& c) { return mcrf::Color(c.r, c.g, c.b, 25
 int engineNowMs() {
     GameEngine* g = Resources::game;
     if (!g) return 0;
-    return g->isHeadless() ? g->getSimulationTime() : g->runtime.getElapsedTime().asMilliseconds();
+    return g->isHeadless() ? g->getSimulationTime() : g->runtime.elapsedMilliseconds();
 }
 
 constexpr int kHoldTimeoutMs = 1000;   // a synchronized-output hold longer than this is ended

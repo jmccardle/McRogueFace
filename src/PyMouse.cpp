@@ -6,6 +6,7 @@
 #include "McRFPy_Doc.h"
 #include "PyVector.h"
 #include "PyWrap.h"      // #590: mcrf::to_python
+#include "platform/Platform.h"  // #755: real-time button state, the platform window
 
 int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 {
@@ -25,9 +26,9 @@ static mcrf::Vector2i getMousePosition()
 PyObject* PyMouse::repr(PyObject* obj)
 {
     mcrf::Vector2i pos = getMousePosition();
-    bool left = sf::Mouse::isButtonPressed(mcrf::MouseButton::Left);
-    bool right = sf::Mouse::isButtonPressed(mcrf::MouseButton::Right);
-    bool middle = sf::Mouse::isButtonPressed(mcrf::MouseButton::Middle);
+    bool left = mcrf::platform::isButtonPressed(mcrf::MouseButton::Left);
+    bool right = mcrf::platform::isButtonPressed(mcrf::MouseButton::Right);
+    bool middle = mcrf::platform::isButtonPressed(mcrf::MouseButton::Middle);
 
     PyMouseObject* self = (PyMouseObject*)obj;
 
@@ -65,19 +66,19 @@ PyObject* PyMouse::get_pos(PyObject* self, void* closure)
 
 PyObject* PyMouse::get_left(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Left);
+    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Left);
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_right(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Right);
+    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Right);
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_middle(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Middle);
+    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Middle);
     return PyBool_FromLong(pressed);
 }
 
@@ -103,8 +104,8 @@ int PyMouse::set_visible(PyObject* self, PyObject* value, void* closure)
     // Apply to window if available
     GameEngine* engine = McRFPy_API::game;
     if (engine && !engine->isHeadless()) {
-        if (auto* window = dynamic_cast<sf::RenderWindow*>(engine->getRenderTargetPtr())) {
-            window->setMouseCursorVisible(visible);
+        if (auto* window = engine->platformWindow()) {
+            window->setCursorVisible(visible);
         }
     }
 
@@ -133,8 +134,8 @@ int PyMouse::set_grabbed(PyObject* self, PyObject* value, void* closure)
     // Apply to window if available
     GameEngine* engine = McRFPy_API::game;
     if (engine && !engine->isHeadless()) {
-        if (auto* window = dynamic_cast<sf::RenderWindow*>(engine->getRenderTargetPtr())) {
-            window->setMouseCursorGrabbed(grabbed);
+        if (auto* window = engine->platformWindow()) {
+            window->setCursorGrabbed(grabbed);
         }
     }
 

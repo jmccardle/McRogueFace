@@ -13,6 +13,9 @@
 #include <sstream>
 #include <unordered_map>
 
+// #755: the raw event every injector builds, the same struct a window delivers.
+using RawType = mcrf::platform::RawEvent::Type;
+
 // #601: the pointer is the engine's (GameEngine::pointerPosition, game coordinates), moved
 // by injected and real mouse events alike. (0, 0) before there is an engine.
 mcrf::Vector2i McRFPy_Automation::pointerPosition() {
@@ -129,84 +132,71 @@ static PyObject* exitOrNone() {
 
 // #367 - Inject a window-level event. These carry no coordinates and no button, which
 // is why they get their own entry point rather than riding injectMouseEvent.
-void McRFPy_Automation::injectWindowEvent(sf::Event::EventType type) {
+void McRFPy_Automation::injectWindowEvent(mcrf::platform::RawEvent::Type type) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
+    mcrf::platform::RawEvent event;
     event.type = type;
     engine->routeEvent(event, /*injected=*/true);  // #730: the window's own front door
 }
 
 // Inject mouse event into the game engine
-void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y, mcrf::MouseButton button, float scrollDelta, bool horizontal) {
+void McRFPy_Automation::injectMouseEvent(mcrf::platform::RawEvent::Type type, int x, int y, mcrf::MouseButton button, float scrollDelta, bool horizontal) {
     auto engine = getGameEngine();
     if (!engine) return;
 
     // x, y are game coordinates (#601): routeEvent(injected) uses them as they are, and
-    // they become the engine's pointer position.
-    sf::Event event;
+    // they become the engine's pointer position (#317: on both axes, the wheel's too).
+    mcrf::platform::RawEvent event;
     event.type = type;
-
-    switch (type) {
-        case sf::Event::MouseMoved:
-            event.mouseMove.x = x;
-            event.mouseMove.y = y;
-            break;
-        case sf::Event::MouseButtonPressed:
-        case sf::Event::MouseButtonReleased:
-            event.mouseButton.button = button;
-            event.mouseButton.x = x;
-            event.mouseButton.y = y;
-            break;
-        case sf::Event::MouseWheelScrolled:
-            event.mouseWheelScroll.wheel = horizontal ? mcrf::MouseWheel::HorizontalWheel : mcrf::MouseWheel::VerticalWheel;  // #548
-            event.mouseWheelScroll.delta = scrollDelta; // #317: scroll amount is its own arg
-            event.mouseWheelScroll.x = x;               // position now honored on both axes
-            event.mouseWheelScroll.y = y;
-            break;
-        default:
-            break;
+    event.pos = mcrf::Vector2i(x, y);
+    if (type == mcrf::platform::RawEvent::Type::MouseButtonPressed ||
+        type == mcrf::platform::RawEvent::Type::MouseButtonReleased)
+        event.button = button;
+    if (type == mcrf::platform::RawEvent::Type::MouseWheelScrolled) {
+        event.delta = scrollDelta;      // #317: scroll amount is its own arg
+        event.horizontal = horizontal;  // #548
     }
 
     engine->routeEvent(event, /*injected=*/true);  // #730
 }
 
 // Inject keyboard event into the game engine
-void McRFPy_Automation::injectKeyEvent(sf::Event::EventType type, mcrf::Key key) {
+void McRFPy_Automation::injectKeyEvent(mcrf::platform::RawEvent::Type type, mcrf::Key key) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
+    mcrf::platform::RawEvent event;
     event.type = type;
 
-    if (type == sf::Event::KeyPressed || type == sf::Event::KeyReleased) {
+    if (type == RawType::KeyPressed || type == RawType::KeyReleased) {
         // #497: a synthesized event never touches the hardware, so its modifiers are the
         // modifier keys the window's key stream holds (#730: the engine's held set, which a
         // focus loss forgets). As with a real keyboard, the modifier's own press already
         // counts and its release does not.
         const auto& keys_held = engine->windowInput().keys_held;
         auto held = [&](mcrf::Key k) {
-            return k == key ? type == sf::Event::KeyPressed : static_cast<bool>(keys_held[k]);
+            return k == key ? type == RawType::KeyPressed : static_cast<bool>(keys_held[k]);
         };
-        event.key.code = key;
-        event.key.shift = held(mcrf::Key::LShift) || held(mcrf::Key::RShift);
-        event.key.control = held(mcrf::Key::LControl) || held(mcrf::Key::RControl);
-        event.key.alt = held(mcrf::Key::LAlt) || held(mcrf::Key::RAlt);
-        event.key.system = held(mcrf::Key::LSystem) || held(mcrf::Key::RSystem);
+        event.key = key;
+        event.mods.shift = held(mcrf::Key::LShift) || held(mcrf::Key::RShift);
+        event.mods.ctrl = held(mcrf::Key::LControl) || held(mcrf::Key::RControl);
+        event.mods.alt = held(mcrf::Key::LAlt) || held(mcrf::Key::RAlt);
+        event.mods.system = held(mcrf::Key::LSystem) || held(mcrf::Key::RSystem);
     }
 
     engine->routeEvent(event, /*injected=*/true);  // #730; dev hotkeys filtered as for a window (#496)
 }
 
-// #495 - Inject a typed code point (sf::Event::TextEntered -> scene.on_text).
+// #495 - Inject a typed code point (RawEvent TextEntered -> scene.on_text).
 void McRFPy_Automation::injectTextEvent(uint32_t codepoint) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
-    event.type = sf::Event::TextEntered;
-    event.text.unicode = codepoint;
+    mcrf::platform::RawEvent event;
+    event.type = RawType::TextEntered;
+    event.codepoint = codepoint;
     engine->routeEvent(event, /*injected=*/true);  // #730; the console owns the keyboard while open (#496)
 }
 
@@ -336,7 +326,7 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
     }
 
     // TODO: Implement smooth movement with duration
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     if (duration > 0) {
         sleep_ms(static_cast<int>(duration * 1000));
@@ -345,14 +335,14 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
     return exitOrNone();
 }
 
-// #363 - Simulate the cursor leaving the window. sf::Event::MouseLeft carries no
+// #363 - Simulate the cursor leaving the window. RawEvent MouseLeft carries no
 // coordinates, so this takes none; the engine reports the last known position to the
 // exit callbacks it fires. The simulated position is deliberately NOT moved -- the
 // cursor is outside the window, not at some new point inside it.
 PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
     const mcrf::Vector2i p = pointerPosition();
-    injectMouseEvent(sf::Event::MouseLeft, p.x, p.y);
+    injectMouseEvent(RawType::MouseLeft, p.x, p.y);
     return exitOrNone();
 }
 
@@ -362,7 +352,7 @@ PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
 // alone -- focus and pointer location are independent, and the pointer has not moved.
 PyObject* McRFPy_Automation::_loseFocus(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    injectWindowEvent(sf::Event::LostFocus);
+    injectWindowEvent(RawType::FocusLost);
     return exitOrNone();
 }
 
@@ -370,7 +360,7 @@ PyObject* McRFPy_Automation::_loseFocus(PyObject* self, PyObject* args) {
 // mouse movement, as it does for a real window.
 PyObject* McRFPy_Automation::_gainFocus(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    injectWindowEvent(sf::Event::GainedFocus);
+    injectWindowEvent(RawType::FocusGained);
     return exitOrNone();
 }
 
@@ -404,7 +394,7 @@ PyObject* McRFPy_Automation::_moveRel(PyObject* self, PyObject* args, PyObject* 
     Py_DECREF(pos);
 
     // Move to new position
-    injectMouseEvent(sf::Event::MouseMoved, currentX + xOffset, currentY + yOffset);
+    injectMouseEvent(RawType::MouseMoved, currentX + xOffset, currentY + yOffset);
 
     if (duration > 0) {
         sleep_ms(static_cast<int>(duration * 1000));
@@ -450,7 +440,7 @@ PyObject* McRFPy_Automation::_click(PyObject* self, PyObject* args, PyObject* kw
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
     // Move to position first
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     // Perform clicks
     for (int i = 0; i < clicks; i++) {
@@ -458,9 +448,9 @@ PyObject* McRFPy_Automation::_click(PyObject* self, PyObject* args, PyObject* kw
             sleep_ms(static_cast<int>(interval * 1000));
         }
 
-        injectMouseEvent(sf::Event::MouseButtonPressed, x, y, sfButton);
+        injectMouseEvent(RawType::MouseButtonPressed, x, y, sfButton);
         sleep_ms(10);  // Small delay between press and release
-        injectMouseEvent(sf::Event::MouseButtonReleased, x, y, sfButton);
+        injectMouseEvent(RawType::MouseButtonReleased, x, y, sfButton);
     }
 
     return exitOrNone();
@@ -550,11 +540,11 @@ PyObject* McRFPy_Automation::_typewrite(PyObject* self, PyObject* args, PyObject
             sleep_ms(static_cast<int>(interval * 1000));
         }
         const KeyStroke& s = strokes[i];
-        if (s.shift) injectKeyEvent(sf::Event::KeyPressed, mcrf::Key::LShift);
-        injectKeyEvent(sf::Event::KeyPressed, s.key);
+        if (s.shift) injectKeyEvent(RawType::KeyPressed, mcrf::Key::LShift);
+        injectKeyEvent(RawType::KeyPressed, s.key);
         if (isTypeable(s.ch)) injectTextEvent(s.ch);
-        injectKeyEvent(sf::Event::KeyReleased, s.key);
-        if (s.shift) injectKeyEvent(sf::Event::KeyReleased, mcrf::Key::LShift);
+        injectKeyEvent(RawType::KeyReleased, s.key);
+        if (s.shift) injectKeyEvent(RawType::KeyReleased, mcrf::Key::LShift);
     }
 
     return exitOrNone();
@@ -600,7 +590,7 @@ PyObject* McRFPy_Automation::_keyDown(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-    injectKeyEvent(sf::Event::KeyPressed, key);
+    injectKeyEvent(RawType::KeyPressed, key);
     return exitOrNone();
 }
 
@@ -618,7 +608,7 @@ PyObject* McRFPy_Automation::_keyUp(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-    injectKeyEvent(sf::Event::KeyReleased, key);
+    injectKeyEvent(RawType::KeyReleased, key);
     return exitOrNone();
 }
 
@@ -652,13 +642,13 @@ PyObject* McRFPy_Automation::_hotkey(PyObject* self, PyObject* args) {
 
     // Press all keys
     for (mcrf::Key key : keys) {
-        injectKeyEvent(sf::Event::KeyPressed, key);
+        injectKeyEvent(RawType::KeyPressed, key);
         sleep_ms(10);  // Small delay between key presses
     }
 
     // Release all keys in reverse order
     for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
-        injectKeyEvent(sf::Event::KeyReleased, *it);
+        injectKeyEvent(RawType::KeyReleased, *it);
         sleep_ms(10);
     }
 
@@ -698,14 +688,13 @@ PyObject* McRFPy_Automation::_scroll(PyObject* self, PyObject* args, PyObject* k
 
     // #432: dispatch hit-tests at the simulated mouse position, so move there first,
     // exactly as click(pos) does. Without this the scroll landed under the cursor.
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     // Inject scroll event (#317: forward the resolved x/y position; clicks is
     // the scroll delta, passed via its own argument). #730: on_scroll's delta is (0, clicks), or
-    // (clicks, 0) horizontally: positive is right. The raw event carries the backends' horizontal
-    // convention (positive = left, as SFML's), which GameEngine::processEvent negates.
-    const float raw = static_cast<float>(horizontal ? -clicks : clicks);
-    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, mcrf::MouseButton::Left, raw, horizontal != 0);
+    // (clicks, 0) horizontally: positive is right, as RawEvent's is.
+    injectMouseEvent(RawType::MouseWheelScrolled, x, y, mcrf::MouseButton::Left,
+                     static_cast<float>(clicks), horizontal != 0);
 
     return exitOrNone();
 }
@@ -787,7 +776,7 @@ PyObject* McRFPy_Automation::_mouseDown(PyObject* self, PyObject* args, PyObject
     mcrf::MouseButton sfButton;
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
-    injectMouseEvent(sf::Event::MouseButtonPressed, x, y, sfButton);
+    injectMouseEvent(RawType::MouseButtonPressed, x, y, sfButton);
     return exitOrNone();
 }
 
@@ -825,7 +814,7 @@ PyObject* McRFPy_Automation::_mouseUp(PyObject* self, PyObject* args, PyObject* 
     mcrf::MouseButton sfButton;
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
-    injectMouseEvent(sf::Event::MouseButtonReleased, x, y, sfButton);
+    injectMouseEvent(RawType::MouseButtonReleased, x, y, sfButton);
     return exitOrNone();
 }
 
@@ -876,11 +865,11 @@ PyObject* McRFPy_Automation::_dragTo(PyObject* self, PyObject* args, PyObject* k
         for (int i = 1; i <= steps; i++) {
             int currentX = startX + (x - startX) * i / steps;
             int currentY = startY + (y - startY) * i / steps;
-            injectMouseEvent(sf::Event::MouseMoved, currentX, currentY);
+            injectMouseEvent(RawType::MouseMoved, currentX, currentY);
             sleep_ms(1000 / 60);  // 60 FPS
         }
     } else {
-        injectMouseEvent(sf::Event::MouseMoved, x, y);
+        injectMouseEvent(RawType::MouseMoved, x, y);
     }
 
     // Mouse up at target position
