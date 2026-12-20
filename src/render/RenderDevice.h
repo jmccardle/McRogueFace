@@ -11,8 +11,6 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace sf { class RenderTarget; class Drawable; }   // the text hatch below; gone by S7
-
 namespace mcrf::render {
 
 struct DeviceError : std::runtime_error { using std::runtime_error::runtime_error; };
@@ -72,13 +70,6 @@ public:
     // runNative() inside the pass on `target`, with the backend's state saved, restored and
     // its cache reset afterwards (#583).
     virtual void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) = 0;
-
-    // ---- Migration hatch for text (until S7: sf::Text draws itself on an SFML target) ------
-    // The backend object behind `target` (null: the backbuffer), in its pass's view.
-    virtual sf::RenderTarget& legacyTarget(TextureHandle target) = 0;
-    // An SFML drawable drawn at once into `target` under `transform`, with `blend`.
-    virtual void drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
-                                    const Affine2D& transform, Blend blend) = 0;
 };
 
 } // namespace mcrf::render

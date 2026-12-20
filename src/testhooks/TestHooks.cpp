@@ -760,7 +760,7 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         bool no_target = false;
         R::RenderContext bare(dev);
         try {
-            bare.legacyTarget();
+            (void)bare.targetSize();
         } catch (const std::logic_error&) {
             no_target = true;
         }

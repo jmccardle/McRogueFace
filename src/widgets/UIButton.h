@@ -15,6 +15,7 @@
 #include "UIDrawable.h"
 #include "UIBase.h"
 #include "render/Geometry.h"   // #755 S3
+#include "render/text/TextLayout.h"   // #755 S7
 #include "PyDrawable.h"
 #include "WidgetClock.h"
 #include "widgets/WidgetCommon.h"
@@ -47,7 +48,7 @@ public:
 
 private:
     mcrf::Vector2f size_;
-    sf::Text label_;
+    mcrf::render::text::TextLayout label_;   // #755 S7
     mcrf::render::RectShape box_;
 };
 
@@ -120,7 +121,7 @@ private:
     const std::string& shownIcon() const { return toggled && toggled_icon ? *toggled_icon : icon; }
 
     mcrf::Vector2f size_{0.f, 0.f};
-    sf::Text label_;
+    mcrf::render::text::TextLayout label_;   // #755 S7
     mcrf::render::RectShape box_;
     bool hovered_ = false, pressed_ = false, pressed_over_ = false;
     mcrf::Vector2f pointer_;                     // the last hover position, in the root's space

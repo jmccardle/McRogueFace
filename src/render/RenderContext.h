@@ -2,9 +2,8 @@
 // #755: the engine side of the render interface (plan-755 §2.3). One per window, owned by
 // GameEngine (renderContext()); every UIDrawable::render(offset, RenderContext&) receives it.
 //
-// MODE: IMMEDIATE (S1-S7). Every draw() executes on the device at once, so it interleaves
-// correctly with the text that still draws with SFML through legacyTarget() / drawLegacy().
-// S8 makes it deferred: passes recorded, submitted post-order at frame end.
+// MODE: IMMEDIATE (S1-S7). Every draw() executes on the device at once. S8 makes it
+// deferred: passes recorded, submitted post-order at frame end.
 //
 // PASSES (S5). Draws go to the target of the innermost open pass. A pass is a scope:
 //
@@ -34,14 +33,14 @@
 // would otherwise hit). Released targets are pooled and reused by size; one left unused for
 // a while is destroyed.
 //
-// THE TRANSFORM STACK (S4). Every draw through the context -- draw(), drawSmallStrip(),
-// drawTexture() and the text hatch drawLegacy() -- is transformed by transform(). A pass
-// starts its own stack at identity (a transform never crosses into another target) and must
-// leave it as it found it. Transforms are pushed around leaf geometry only (a shape, an arc, a
-// sprite), never around a drawable's render(); and the raw target that legacyTarget() returns
-// knows nothing of the stack, so legacyTarget() throws while a transform is pushed in the
-// current pass. That is the guarantee that nothing drawn on the raw target (text until S7)
-// can be misplaced by a transform it ignores.
+// THE TRANSFORM STACK (S4). Every draw through the context -- draw(), drawList(),
+// drawSmallStrip() and drawTexture() -- is transformed by transform(). A pass starts its own
+// stack at identity (a transform never crosses into another target) and must leave it as it
+// found it. Transforms are pushed around leaf geometry only (a shape, an arc, a sprite, a
+// text's quads), never around a drawable's render().
+//
+// TEXT (S7) is engine geometry like any other: render::text::TextLayout lays it out on the
+// CPU and draws its glyph quads with drawList() from its font's page texture.
 
 #include "render/RenderTypes.h"
 #include "render/Texture.h"
@@ -52,8 +51,6 @@
 #include <memory>
 #include <optional>
 #include <vector>
-
-namespace sf { class RenderTarget; class Drawable; }   // the text hatch; gone by S7
 
 namespace mcrf::render {
 
@@ -81,6 +78,11 @@ public:
               UniformSpan uniforms = {}) {
         draw(v.data(), v.size(), texture, pipeline, uniforms);
     }
+    // The same, drawn as the list given: a device never turns a 6-vertex quad into a strip
+    // (DrawCmd::as_list). Text uses it: sf::Text drew every glyph array through the GPU
+    // transform, a one-glyph text included.
+    void drawList(const Vertex* vertices, std::size_t count, TextureHandle texture = {},
+                  Pipeline pipeline = {}, UniformSpan uniforms = {});
     // `src_px` of `texture` (texels) onto `dst` (current coordinates), modulated by `color`.
     void drawTexture(TextureHandle texture, mcrf::FloatRect src_px, mcrf::FloatRect dst,
                      mcrf::Color color, Blend blend);
@@ -151,14 +153,6 @@ public:
     // frame's loan); throws DeviceError when one cannot be made.
     Target& transient(mcrf::Vector2u size);
 
-    // ---- Migration hatch for text (until S7) ---------------------------------------------
-    // The backend target the innermost pass names, in that pass's view. Throws
-    // std::logic_error when none is open, and while a transform is pushed in that pass (the
-    // raw target ignores the stack).
-    sf::RenderTarget& legacyTarget() const;
-    // Draw an SFML drawable (text) on the current target under transform() * t, with `blend`.
-    void drawLegacy(const sf::Drawable& drawable, const Affine2D& t = {}, Blend blend = Blend::Alpha);
-
     // Run raw GL (3D) on the current target's context with the backend's state saved and
     // restored (#583). Needs caps().native_gl.
     void runNative(const std::function<void()>& gl_work);
@@ -185,6 +179,8 @@ private:
                    const View& view, bool own);
     void closePass(std::size_t depth);
     void popTransform(std::size_t depth);
+    void drawCmd(const Vertex* vertices, std::size_t count, TextureHandle texture, Pipeline pipeline,
+                 UniformSpan uniforms, bool as_list);
     void requireTarget() const;   // throws std::logic_error when no pass is open
     void endOfFrame();            // the outermost pass closed
 

@@ -2,10 +2,9 @@
 // lookup, a reserved box tile and solid white tile, and the font's line metrics.
 // EXPERIMENTAL: this surface is not part of the 1.0 freeze.
 //
-// Rasterisation is FreeType directly, on every backend: the SFML build opens a second FT_Face
-// on the font file (PyFont::metrics_face) and the SDL2/web build already holds one in sf::Font
-// (getFTFace()). Both are reached through PyFont::ftFace(). An MCRF_HEADLESS build has no
-// rasteriser and raises.
+// Rasterisation is FreeType directly, on every backend, from the face of the Font's engine font
+// (render/text/Font, reached through PyFont::ftFace(); #755 S7: the one face a Font has, also
+// the one Captions are laid out from).
 #include "PyTexture.h"
 #include "PyTextureFont.h"
 #include "FontAtlas.h"

@@ -23,6 +23,16 @@ RenderContext::~RenderContext() = default;
 
 void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandle texture,
                          Pipeline pipeline, UniformSpan uniforms) {
+    drawCmd(vertices, count, texture, pipeline, uniforms, false);
+}
+
+void RenderContext::drawList(const Vertex* vertices, std::size_t count, TextureHandle texture,
+                             Pipeline pipeline, UniformSpan uniforms) {
+    drawCmd(vertices, count, texture, pipeline, uniforms, true);
+}
+
+void RenderContext::drawCmd(const Vertex* vertices, std::size_t count, TextureHandle texture,
+                            Pipeline pipeline, UniformSpan uniforms, bool as_list) {
     if (count == 0) return;
     if (uniforms.count && std::size_t(uniforms.first) + uniforms.count > uniforms_.size())
         throw std::logic_error("RenderContext::draw: uniform span outside this frame's snapshots");
@@ -32,6 +42,7 @@ void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandl
     cmd.pipeline = pipeline;
     cmd.uniforms = uniforms;
     cmd.transform = transforms_.back();
+    cmd.as_list = as_list;
     // Immediate: the device draws from the caller's vertices; nothing is copied.
     requireTarget();
     device_.drawImmediate(passes_.back().target, cmd, vertices,
@@ -79,12 +90,6 @@ void RenderContext::drawSmallStrip(const Vertex* strip, std::size_t n, const Aff
                           uniforms.count ? uniforms_.data() + uniforms.first : nullptr);
     stats_.draws++;
     stats_.vertices += cmd.vertex_count;
-}
-
-void RenderContext::drawLegacy(const sf::Drawable& drawable, const Affine2D& t, Blend blend) {
-    requireTarget();
-    device_.drawLegacyDrawable(passes_.back().target, drawable, transforms_.back() * t, blend);
-    stats_.draws++;
 }
 
 UniformSpan RenderContext::uniforms(std::initializer_list<Uniform> values) {
@@ -211,14 +216,6 @@ void RenderContext::requireTarget() const {
     if (passes_.empty())
         throw std::logic_error("RenderContext: drawing with no pass open "
                                "(open one with beginPass() at the render's entry point)");
-}
-
-sf::RenderTarget& RenderContext::legacyTarget() const {
-    requireTarget();
-    if (transforms_.size() != pass_base_.back())
-        throw std::logic_error("RenderContext::legacyTarget: a transform is pushed, and the raw "
-                               "target would ignore it (draw through the context instead)");
-    return device_.legacyTarget(passes_.back().target);
 }
 
 void RenderContext::runNative(const std::function<void()>& gl_work) {

@@ -6,7 +6,7 @@
 // build compiles it against the SDL2 shim (platform/SDL2Types.h, which implements the same
 // sf:: names) and the headless build against its stubs (platform/HeadlessTypes.h).
 #include "platform/Platform.h"
-#include "Utf8.h"   // #477: text crosses into SFML only as UTF-8
+#include "backend/sfml/SfmlUtf8.h"   // #477: text crosses into SFML only as UTF-8
 
 #if defined(MCRF_HEADLESS)
 // No window system: no clipboard (mcrf::clipboard keeps an in-process store).

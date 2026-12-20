@@ -13,14 +13,13 @@ typedef struct {
     PyObject* weakreflist;  // the wrapper cache holds weak references (#430)
 } PyFontObject;
 
+namespace mcrf::render::text { class Font; }
+
 class PyFont : public std::enable_shared_from_this<PyFont>
 {
 private:
     std::string source;
-    bool load_ok = false;
-    // #478, SFML desktop only: SFML 2.6 does not expose a font's ascent, so a second
-    // FreeType face on the same file answers it (FT_Face, typeless as in sf::Font).
-    void* metrics_face = nullptr;
+    std::string load_error;   // why the file did not load (empty when it did)
 public:
     // #478: vertical metrics in px at a character size (FreeType size metrics).
     struct Metrics {
@@ -35,24 +34,27 @@ public:
     ~PyFont();
     PyFont(const PyFont&) = delete;
     PyFont& operator=(const PyFont&) = delete;
-    sf::Font font;
+    // #755 S7: the engine font (render/text/Font.h): the one FreeType face this font has.
+    // Text is laid out from it (TextLayout), and the metrics below and Texture.from_font (#547)
+    // read it. Null when the file did not load.
+    std::shared_ptr<mcrf::render::text::Font> font;
     // #478: the font's ascent in px at `characterSize` (FreeType's
     // face->size->metrics.ascender after FT_Set_Pixel_Sizes(face, 0, characterSize), the
-    // call SFML and the SDL2 backend both make). False when the font has no face.
+    // call the text layout makes). False when the font has no face.
     bool ascent(unsigned int characterSize, float& out);
-    // All three metrics; false when the font has none at that size (always in headless).
+    // All three metrics; false when the font has none at that size.
     bool metrics(unsigned int characterSize, Metrics& out);
-    // metrics() for Python-facing paths: ValueError, or RuntimeError in MCRF_HEADLESS.
+    // metrics() for Python-facing paths: ValueError.
     bool metricsOrRaise(unsigned int characterSize, Metrics& out);
     static PyObject* py_metrics(PyFontObject* self, PyObject* args, PyObject* kwds);
-    // #547: the FT_Face (typeless, as in sf::Font) this font rasterises from; nullptr in an
-    // MCRF_HEADLESS build. SFML desktop: the metrics face. SDL2/web: the backend's own face.
-    // Callers set the pixel size themselves; the face is shared and its size is not stable.
+    // #547: the FT_Face (typeless) this font rasterises from: font->face(). Callers set the
+    // pixel size themselves; the face is shared and its size is not stable.
     void* ftFace();
     const std::string& sourcePath() const { return source; }
     static PyMethodDef methods[];
-    // #478: whether the file loaded (SFML's face, and on desktop our own metrics face).
-    bool loaded() const { return load_ok; }
+    // #478: whether the file loaded; loadError() says why not.
+    bool loaded() const { return font != nullptr; }
+    const std::string& loadError() const { return load_error; }
     // #430: PythonObjectCache key for this font's one Python wrapper (0 = none yet).
     uint64_t serial_number = 0;
     // #430: the one cache-aware conversion (see PyTexture::pyobject_for). nullptr -> None.

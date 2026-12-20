@@ -13,6 +13,7 @@
 #include "Theme.h"
 #include "UIFrame.h"
 #include "Utf8.h"
+#include "render/text/Font.h"
 #include "widgets/Icons.h"
 #include "widgets/UIButton.h"
 #include "widgets/UITextArea.h"
@@ -208,7 +209,6 @@ void ConsolePanel::applyFont(unsigned px)
 
 void ConsolePanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Theme& t = theme();
     if (t.generation != laid_theme_gen_) layoutContent();   // the theme's font or padding moved
@@ -220,14 +220,13 @@ void ConsolePanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ct
     // The prompt, on the input line's row, in the echo colour.
     prompt_text_.setFont(font->font);
     prompt_text_.setCharacterSize(W::effectiveFontSize(input_->font_choice, t));
-    prompt_text_.setString(mcrf::from_utf8(prompt_));   // #477
+    prompt_text_.setString(prompt_);   // #477: UTF-8
     prompt_text_.setFillColor(W::faded(t.ansi[3], opacity));
     const mcrf::Vector2f at = offset + position + c->position + input_->position;
-    const float line = font->font.getLineSpacing(prompt_text_.getCharacterSize());
+    const float line = font->font->lineSpacing(prompt_text_.characterSize());
     const float row_h = input_->localBounds().height;
-    prompt_text_.setPosition(std::round(offset.x + position.x + c->position.x + t.padding),
-                             std::round(at.y + (row_h - line) / 2.f));
-    target.draw(prompt_text_);
+    prompt_text_.draw(ctx, mcrf::render::geom::placement(
+        {std::round(offset.x + position.x + c->position.x + t.padding), std::round(at.y + (row_h - line) / 2.f)}));
 }
 
 // ---- running Python ------------------------------------------------------------------------
