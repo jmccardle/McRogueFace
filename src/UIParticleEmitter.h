@@ -58,7 +58,7 @@ public:
     void setMaxParticles(int n);
 
     // UIDrawable interface
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPARTICLEEMITTER; }
     // Geometry (#692): particles live in parent coordinates; the emitter is never hit
     mcrf::FloatRect localBounds() const override;

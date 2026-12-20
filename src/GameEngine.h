@@ -2,6 +2,8 @@
 
 #include <bitset>
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
+#include "render/RenderDevice.h"
 #include <climits>
 #include "Scene.h"
 #include "McRFPy_API.h"
@@ -295,6 +297,12 @@ private:
     sf::RenderWindow* window = nullptr;
     std::unique_ptr<HeadlessRenderer> headless_renderer;
     sf::RenderTarget* render_target;
+    // #755: this window's render device and context (plan-755 §2.2-2.3). The device is made
+    // by render/DeviceFactory; the context is what every render() draws through.
+    std::unique_ptr<mcrf::render::RenderDevice> render_device;
+    std::unique_ptr<mcrf::render::RenderContext> render_context;
+    // #755: draws the current scene into getRenderTarget(), opening the context's scope on it.
+    void drawCurrentScene();
 
     sf::Font font;
     std::map<std::string, std::shared_ptr<Scene>> scenes;
@@ -407,6 +415,9 @@ public:
     // The target if it exists yet; nullptr before a headless engine's first frame. Never
     // creates it, so size queries and window checks don't need a display.
     sf::RenderTarget* getRenderTargetPtr() { return render_target; }
+    // #755: the context render() draws through. A render outside a frame (a snapshot, a test
+    // hook) opens its own scope on it, on its own target.
+    mcrf::render::RenderContext& renderContext() { return *render_context; }
     // The size of the render target, whether or not it has been created.
     mcrf::Vector2u renderSize() const;
     void run();
@@ -722,5 +733,5 @@ public:
     bool isVisible() const;
     // toggleKey: name of the hotkey that hides the overlay, or nullptr when none is bound.
     void update(const ProfilingMetrics& metrics, const char* toggleKey);
-    void render(sf::RenderTarget& target);
+    void render(mcrf::render::RenderContext& ctx);
 };

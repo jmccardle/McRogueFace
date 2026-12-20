@@ -33,10 +33,10 @@ public:
     UISprite(UISprite&& other) noexcept;
     UISprite& operator=(UISprite&& other) noexcept;
     void update();
-    void render(mcrf::Vector2f, sf::RenderTarget&) override final;
+    void render(mcrf::Vector2f, mcrf::render::RenderContext&) override final;
     // #454: draw with `inherited` when this sprite has no texture of its own (an
     // entity inheriting its grid's). The sprite keeps no reference to it.
-    void render(mcrf::Vector2f, sf::RenderTarget&, const std::shared_ptr<PyTexture>& inherited);
+    void render(mcrf::Vector2f, mcrf::render::RenderContext&, const std::shared_ptr<PyTexture>& inherited);
     
     //void render(mcrf::Vector2f, sf::RenderTexture&);
 

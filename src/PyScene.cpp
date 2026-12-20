@@ -175,14 +175,14 @@ void PyScene::doAction(std::string name, std::string type)
     }
 }
 
-void PyScene::render()
+void PyScene::render(mcrf::render::RenderContext& ctx)
 {
     // #118: Skip rendering if scene is not visible
     if (!visible) {
         return;
     }
 
-    game->getRenderTarget().clear();
+    ctx.legacyTarget().clear();   // #755: the target the caller's scope names
 
     // Only sort if z_index values have changed
     UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);
@@ -206,7 +206,7 @@ void PyScene::render()
             }
 
             // #118: Render with scene position offset
-            e->render(position, game->getRenderTarget());
+            e->render(position, ctx);
 
             // #118: Restore original opacity
             if (opacity < 1.0f) {
@@ -219,7 +219,7 @@ void PyScene::render()
     // list, but nothing here should depend on that).
     const auto popups_now = popups;
     for (const auto& p : popups_now)
-        if (p && p->visible) p->render(position, game->getRenderTarget());
+        if (p && p->visible) p->render(position, ctx);
 
     // Display is handled by GameEngine
 }

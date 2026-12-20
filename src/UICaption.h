@@ -32,7 +32,7 @@ public:
     bool syncTextLayout();
     // syncTextLayout() for the Python-facing paths: ValueError when it fails.
     bool syncTextLayoutOrRaise();
-    void render(mcrf::Vector2f, sf::RenderTarget&) override final;
+    void render(mcrf::Vector2f, mcrf::render::RenderContext&) override final;
     PyObjectsEnum derived_type() override final;
     
     // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,

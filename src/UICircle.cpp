@@ -117,7 +117,8 @@ void UICircle::setOutline(float t) {
     shape.setOutlineThickness(t);
 }
 
-void UICircle::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
+void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     // #692: the shape holds the layout placement (centred on position); drawTransform()

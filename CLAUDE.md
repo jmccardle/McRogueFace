@@ -1117,10 +1117,15 @@ link without `canAdopt` (`adopt-unchecked`), an entity-list insert without
 `removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text
 (`setString`/`getString`/`setTitle`/window `create`) not passed through `mcrf::from_utf8`/`to_utf8`
 (`text-unencoded`, #477), and a value or input-enum type spelled `sf::` outside the backends
-(`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list). Every
+(`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
+SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
+or a `backend/` header included anywhere but `src/render/DeviceFactory.cpp`; only
+`src/backend/sfml/` and `src/platform/` may use SFML). Every
 constructed type must be classified identity/value in its `TYPE_CLASS` table. The baseline
-(`tools/lint_bindings_baseline.txt`) is empty and may only shrink; the pre-commit hook and
-CI fail on any finding. `tools/refactor_check.py FILE --site KEY` is the fast per-file
+(`tools/lint_bindings_baseline.txt`) is empty and may only shrink; `backend-leak` has its own,
+`tools/lint_backend_baseline.txt`, the sites the render-waist steps have still to move, also
+shrink-only (a step that moves a site drops its line with `--update-baseline`). The pre-commit
+hook and CI fail on any finding either baseline does not cover. `tools/refactor_check.py FILE --site KEY` is the fast per-file
 check (syntax-only compile + lint) used for migrations.
 
 #### Collection Patterns

@@ -50,7 +50,7 @@ namespace mcrf {
 class PanelGrip : public UIDrawable {
 public:
     explicit PanelGrip(std::weak_ptr<UIPanel> panel) : panel_(std::move(panel)) {}
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
     mcrf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
     mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
@@ -88,7 +88,7 @@ public:
     void build(const std::shared_ptr<UIPanel>& self);
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPANEL; }
     mcrf::FloatRect localBounds() const override;
     mcrf::FloatRect layoutBounds() const override;

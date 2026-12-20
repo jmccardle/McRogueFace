@@ -88,8 +88,9 @@ bool UICaption::syncTextLayoutOrRaise()
     return false;
 }
 
-void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
+void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
 

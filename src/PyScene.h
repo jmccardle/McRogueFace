@@ -12,7 +12,7 @@ public:
     PyScene(GameEngine*);
     void update() override final;
     void doAction(std::string, std::string) override final;
-    void render() override final;
+    void render(mcrf::render::RenderContext& ctx) override final;
 
     // #730: a mouse button event that no capture took and the engine overlay did not cover
     // (GameEngine::routeButton): hit-tested (HitClass::Click) and bubbled from the target up to

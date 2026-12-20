@@ -59,7 +59,7 @@ public:
     void build(const std::shared_ptr<UITreeView>& self);
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UITREEVIEW; }
     mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
     mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }

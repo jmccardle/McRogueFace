@@ -14,6 +14,7 @@
 // (#468), so the first content that ever holds a callable is released before CPython finalizes.
 
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include "InputEvent.h"
 #include "InputRouter.h"
 #include <memory>
@@ -78,7 +79,7 @@ public:
     void resize(mcrf::Vector2u size);
     // Draw the content in window pixels onto `target` (the window, never a capture target);
     // nothing, and no view change, when the overlay is empty.
-    void draw(sf::RenderTarget& target);
+    void draw(mcrf::render::RenderContext& ctx);
 
     // #468: drop the content (and the focus). The root itself stays.
     void release();

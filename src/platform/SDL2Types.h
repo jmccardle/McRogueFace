@@ -234,6 +234,11 @@ class Transform {
 
 public:
     Transform() = default;
+    // As sf::Transform's: the 3x3 matrix given row by row.
+    Transform(float a00, float a01, float a02,
+              float a10, float a11, float a12,
+              float a20, float a21, float a22)
+        : m{a00, a10, a20, a01, a11, a21, a02, a12, a22} {}
 
     Transform& translate(float x, float y) {
         // Combine with translation matrix

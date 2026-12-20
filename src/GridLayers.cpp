@@ -492,10 +492,11 @@ void ColorLayer::renderToTexture(int cell_width, int cell_height) {
     }
 }
 
-void ColorLayer::render(sf::RenderTarget& target,
+void ColorLayer::render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
 
@@ -710,10 +711,11 @@ void TileLayer::renderToTexture(int cell_width, int cell_height) {
     }
 }
 
-void TileLayer::render(sf::RenderTarget& target,
+void TileLayer::render(mcrf::render::RenderContext& ctx,
                       float left_spritepixels, float top_spritepixels,
                       int left_edge, int top_edge, int x_limit, int y_limit,
                       float zoom, int cell_width, int cell_height) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     auto texture = drawTexture();
     if (!visible || !texture) return;
     syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes

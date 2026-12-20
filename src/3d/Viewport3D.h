@@ -62,7 +62,7 @@ public:
     ~Viewport3D();
 
     // UIDrawable interface
-    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override final;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override final;
     PyObjectsEnum derived_type() override final;
     // Geometry (#692): no rotation or origin is exposed, so localToParent() is translate(pos)
     mcrf::FloatRect localBounds() const override { return mcrf::FloatRect(0.f, 0.f, size_.x, size_.y); }
@@ -467,7 +467,7 @@ private:
     void beginPass(Shader3D& shader, const mat4& view, const mat4& proj);
 
     // Blit FBO to screen
-    void blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target);
+    void blitToScreen(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx);
 };
 
 /// #659: a nav cell (x, z) from a Python object, as 2D reads a grid cell: an Entity3D in

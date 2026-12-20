@@ -1904,8 +1904,9 @@ void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_widt
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
+void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                                float zoom, int cell_width, int cell_height) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!show_cursor || !cursor_in_view_ || !cursor_visible_) return;
     if (cursor_blinking_ && blink_interval_ms_ > 0 && !blink_on_) return;
     if (cursor_x_ >= grid_x || cursor_y_ >= grid_y) return;
@@ -1975,10 +1976,11 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
     if (!v.empty()) target.draw(v.data(), v.size(), sf::Triangles, sf::RenderStates(&tex.sfTexture()));
 }
 
-void TerminalLayer::render(sf::RenderTarget& target,
+void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                            float left_spritepixels, float top_spritepixels,
                            int left_edge, int top_edge, int x_limit, int y_limit,
                            float zoom, int cell_width, int cell_height) {
+    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     try {
         sync(false);
     } catch (const std::exception& e) {
@@ -2024,7 +2026,7 @@ void TerminalLayer::render(sf::RenderTarget& target,
         }
     }
     // The cursor is drawn over the cached chunks, never into them.
-    drawCursor(target, left_spritepixels, top_spritepixels, zoom, cell_width, cell_height);
+    drawCursor(ctx, left_spritepixels, top_spritepixels, zoom, cell_width, cell_height);
 }
 
 // =============================================================================
