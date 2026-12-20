@@ -78,9 +78,18 @@ void UISprite::render(mcrf::Vector2f offset)
 
 void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
+    if (ptex) render(offset, ctx, *ptex);
+}
+
+void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, const PyTexture& tex)
+{
     sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
+    // #755: `sprite` carries no texture (it may be set up on any thread); bind the device's
+    // here, at draw time, on the render thread. The rect stays.
+    if (tex.getSheetWidth() == 0) return;   // a texture with no sheet: nothing to draw
+    sprite.setTexture(tex.sfTexture());
 
     // Apply opacity (multiply with sprite color alpha)
     auto color = sprite.getColor();
@@ -149,10 +158,11 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
         if (ptex) render(offset, ctx);
         return;   // no texture anywhere: nothing to draw
     }
+    // Drawn as if `inherited` were this sprite's own texture, for this one draw.
     sf::Sprite own = sprite;
     sprite = inherited->sprite(sprite_index, own.getPosition(), own.getScale());
     sprite.setColor(own.getColor());
-    render(offset, ctx);
+    render(offset, ctx, *inherited);
     sprite = own;   // don't keep a pointer into a texture we don't own
 }
 
@@ -558,10 +568,15 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
                 auto pass = ctx.legacyPass(render_tex);
                 pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
             }
-            render_tex.display();
-
-            // Create PyTexture from the rendered content
-            texture_ptr = PyTexture::from_rendered(render_tex);
+            // Create PyTexture from the rendered content: read back once (#755: the texture keeps
+            // the pixels as its CPU mirror and uploads them to its own device texture).
+            try {
+                texture_ptr = PyTexture::from_rendered(
+                    Resources::game->renderContext().device().readLegacy(render_tex));
+            } catch (const std::exception& e) {
+                PyErr_Format(PyExc_RuntimeError, "Sprite(snapshot=...): %s", e.what());
+                return -1;
+            }
             sprite_index = 0;  // Snapshot is always sprite index 0
         } else {
             PyErr_SetString(PyExc_TypeError, "snapshot must be a Frame instance");

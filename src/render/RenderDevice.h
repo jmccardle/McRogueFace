@@ -1,7 +1,8 @@
 #pragma once
 // #755: the backend interface (plan-755 §2.2). A backend (src/backend/<name>/) implements it;
 // engine code reaches it through RenderContext and never includes a backend header (the one
-// exception is the factory, render/DeviceFactory.cpp). Device calls are main-thread-only.
+// exception is the factory, render/DeviceFactory.cpp). Device calls are made on the device
+// thread only (render/Texture.h states the rule and its exemptions).
 
 #include "render/RenderTypes.h"
 
@@ -9,7 +10,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace sf { class RenderTarget; }   // the migration hatch below; gone by S8
+namespace sf { class RenderTarget; class Texture; }   // the migration hatches below; gone by S8
 
 namespace mcrf::render {
 
@@ -20,6 +21,8 @@ class RenderDevice {
 public:
     virtual ~RenderDevice() = default;
     // Evaluated on first call: probing the GPU needs a context, which needs a display (#451).
+    // Callable from any thread (immutable once known): a Texture made off the device thread
+    // checks its size against max_texture_size without touching the device.
     virtual const Caps& caps() const = 0;
 
     // Textures. createTexture throws DeviceError when the texture cannot be made.
@@ -59,6 +62,14 @@ public:
     // runNative on `target`'s GL context, with the backend's state of that target saved,
     // restored and its cache reset afterwards (#583).
     virtual void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) = 0;
+    // The backend texture behind a handle, for the draw paths that still draw sf::Sprite and
+    // sf::RenderStates on a legacy target (sprites, grid layers, terminals, particles) until
+    // S4 moves them onto RenderContext::draw. Valid until the handle is destroyed.
+    virtual const sf::Texture& legacyTexture(TextureHandle) = 0;
+    // The pixels of a target the engine still owns as an SFML object (a render texture, or the
+    // window): screenshots, Sprite(snapshot=), the test hooks. S5 makes those device targets
+    // and read() replaces this. Throws DeviceError when the read fails.
+    virtual Image readLegacy(sf::RenderTarget& target) = 0;
 };
 
 } // namespace mcrf::render

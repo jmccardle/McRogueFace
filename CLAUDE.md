@@ -487,7 +487,8 @@ spelled `mcrf::Vector2f` / `Vector2i` / `Vector2u` / `FloatRect` / `IntRect` / `
 `mcrf::MouseWheel`, and `std::uint8_t` (not `sf::Uint8`). `src/EngineTypes.h` aliases them to
 the backend's `sf::` types today (#755 will make them engine-owned); the binding lint's
 `backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: rendering
-objects (`sf::RenderTarget`, `sf::Texture`, `sf::Text`, ...).
+objects (`sf::RenderTarget`, `sf::Texture`, `sf::Text`, ...). Images are engine-owned already:
+`mcrf::Image` (below), never `sf::Image`.
 
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
@@ -936,6 +937,24 @@ through a pin. Drawables use `UIDrawable::traverseWrapper/clearWrapper` and exte
 `traverseOwned()/clearOwned()`; owners of children/entities descend via `traverseChildren`.
 Pinning plain wrappers too (#443) is what makes this complete: otherwise a contained object
 with a live wrapper has two owners, and neither may report its callbacks.
+
+**Textures and images (#755).** `mcrf::Image` (`src/render/Image.h`) is THE CPU image: RGBA8,
+top-left origin, decoded and encoded with the stb_image / stb_image_write copies SFML vendors
+(`deps/stb`), called as SFML called them, so pixels and saved files (screenshots included) are
+byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the digests). A
+`PyTexture` owns its pixels (`pixelImage()`, the #515 mirror: every texture has one) and a
+`render::Texture` (`src/render/Texture.h`), an RAII device handle. **Device calls are made on the
+device thread** (the one that created the engine; debug builds abort otherwise,
+`assertDeviceThread`): a texture made there uploads at once; one made under `mcrfpy.lock()` on
+another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
+realise), and one released on another thread is queued and destroyed at the next frame
+(`collectReleasedTextures`). So code that may run on another thread (constructors, setters) never
+calls `handle()`, `sfTexture()` or `nativeTexture()`; `PyTexture::sprite()` returns an unbound
+sprite, which a draw path binds with `sprite.setTexture(ptex->sfTexture())`. `sfTexture()`
+(`RenderDevice::legacyTexture`) and `RenderDevice::readLegacy` are migration hatches for the draw
+paths and readbacks that still use SFML objects; 3D samples a texture by
+`PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
+`issue_755_texture_release_thread_test.py`.
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what

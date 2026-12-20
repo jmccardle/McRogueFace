@@ -1,6 +1,7 @@
 #include "WidgetClock.h"  // #730
 #include "GameEngine.h"
 #include "render/DeviceFactory.h"
+#include "render/Texture.h"  // #755: the device registry
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
 #include "Display.h"
@@ -228,6 +229,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     // (headless creates it on first use, #451), never here.
     render_device = mcrf::render::createDevice([this]() -> sf::RenderTarget& { return getRenderTarget(); });
     render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
+    mcrf::render::setCurrentDevice(render_device.get());   // this thread is the device thread
 
     const mcrf::Vector2u size = renderSize();
     visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
@@ -328,6 +330,9 @@ GameEngine::~GameEngine()
     // scenes map uses shared_ptr, will clean up automatically
     scenes.clear();
     delete profilerOverlay;
+    // #755: textures that outlive this engine (a static, a leaked wrapper) release nothing:
+    // the device frees every texture when it is destroyed with the engine's members.
+    if (mcrf::render::currentDevice() == render_device.get()) mcrf::render::setCurrentDevice(nullptr);
 }
 
 void GameEngine::cleanup()
@@ -465,6 +470,7 @@ sf::RenderWindow & GameEngine::getWindow() {
 }
 
 void GameEngine::drawCurrentScene() {
+    mcrf::render::collectReleasedTextures();   // #755: textures released on other threads
     auto pass = render_context->legacyPass(getRenderTarget());
     currentScene()->render(*render_context);
 }
@@ -2283,7 +2289,7 @@ void GameEngine::renderScene() {
 // #584: see GameEngine.h.
 int GameEngine::saveStartupScreenshot() {
     const std::string path = config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path;
-    sf::Image image;
+    mcrf::Image image;
     if (!captureFrame(image)) {   // a Python error is set
         PyErr_Print();
         std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
@@ -2299,15 +2305,26 @@ int GameEngine::saveStartupScreenshot() {
         const int code = McRFPy_API::exit_code.load();
         return code != 0 ? code : 1;
     }
-    if (!image.saveToFile(path)) {  // SFML has printed its own reason
-        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;
+    std::string why;
+    if (!image.saveToFile(path, &why)) {
+        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "': " << why << std::endl;
         return 1;
     }
     return 0;
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.
-bool GameEngine::captureFrame(sf::Image& out) {
+bool GameEngine::captureFrame(mcrf::Image& out) {
+    // #755: the readback; false with a RuntimeError set when the device cannot read.
+    auto readCapture = [this](auto& target, mcrf::Image& image) {
+        try {
+            image = render_device->readLegacy(target);
+            return true;
+        } catch (const mcrf::render::DeviceError& e) {
+            PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());
+            return false;
+        }
+    };
     getRenderTarget();  // raises NoDisplayError here, before any state is touched
     if (render_in_progress) {
         // From inside a render pass (a warnings hook run by a first-draw TextureWarning, in
@@ -2322,10 +2339,7 @@ bool GameEngine::captureFrame(sf::Image& out) {
     if (headless) {
         // The headless target is already an offscreen texture.
         renderScene();
-        headless_renderer->display();
-        out = static_cast<sf::RenderTexture&>(headless_renderer->getRenderTarget())
-                  .getTexture().copyToImage();
-        return true;
+        return readCapture(headless_renderer->getRenderTarget(), out);   // #755
     }
 
     // Windowed: draw into an offscreen texture the size of the window, through the same
@@ -2349,7 +2363,5 @@ bool GameEngine::captureFrame(sf::Image& out) {
         ~TargetSwap() { slot = saved; }
     } swap(render_target, capture_target.get());
     renderScene();
-    capture_target->display();
-    out = capture_target->getTexture().copyToImage();
-    return true;
+    return readCapture(*capture_target, out);   // #755
 }

@@ -28,6 +28,7 @@
 #include "devtools/ConsolePanel.h"
 #include "devtools/EditorPanel.h"
 #include "devtools/ExplorerPanel.h"
+#include "render/Texture.h"   // #755
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -554,24 +555,36 @@ PyObject* windowImage(PyObject*, PyObject* arg)
         PyErr_SetString(PyExc_TypeError, "_mcrf_testhooks.window_image: a path (str), with an engine");
         return nullptr;
     }
-    sf::Image frame;
+    mcrf::Image frame;
     if (!McRFPy_API::game->captureFrame(frame)) return nullptr;
-    sf::Texture tex;
+    // #755: the frame goes back up as a device texture and is drawn under the overlay. S5
+    // draws the overlay as a second pass over the capture instead, with no readback.
+    auto& ctx = McRFPy_API::game->renderContext();
     sf::RenderTexture rt;
-    if (!tex.loadFromImage(frame) || !rt.create(frame.getSize().x, frame.getSize().y)) {
+    if (!rt.create(frame.size().x, frame.size().y)) {
         PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
         return nullptr;
     }
     rt.clear(mcrf::Color::Transparent);
-    rt.draw(sf::Sprite(tex));
-    {
-        auto& ctx = McRFPy_API::game->renderContext();   // #755
-        auto pass = ctx.legacyPass(rt);
-        McRFPy_API::game->overlay().draw(ctx);
+    mcrf::Image shown;
+    try {
+        auto tex = mcrf::render::Texture::create({frame.size()});
+        const mcrf::FloatRect whole(0.f, 0.f, float(frame.size().x), float(frame.size().y));
+        tex.device().upload(tex.handle(), mcrf::IntRect(0, 0, int(frame.size().x), int(frame.size().y)),
+                            frame.pixels(), std::size_t(frame.size().x) * 4);
+        {
+            auto pass = ctx.legacyPass(rt);
+            ctx.drawTexture(tex.handle(), whole, whole, mcrf::Color::White, mcrf::render::Blend::Alpha);
+            McRFPy_API::game->overlay().draw(ctx);
+        }
+        shown = ctx.device().readLegacy(rt);
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: %s", e.what());
+        return nullptr;
     }
-    rt.display();
-    if (!rt.getTexture().copyToImage().saveToFile(path)) {
-        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s", path);
+    std::string why;
+    if (!shown.saveToFile(path, &why)) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: could not save %s: %s", path, why.c_str());
         return nullptr;
     }
     Py_RETURN_NONE;
@@ -631,10 +644,8 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         if (!rt.create(W, H)) throw std::runtime_error("no render target");
         rt.clear(bg);
     };
-    auto same = [](sf::RenderTexture& a, sf::RenderTexture& b) {
-        a.display(); b.display();
-        const sf::Image ia = a.getTexture().copyToImage(), ib = b.getTexture().copyToImage();
-        return std::memcmp(ia.getPixelsPtr(), ib.getPixelsPtr(), std::size_t(W) * H * 4) == 0;
+    auto same = [&dev](sf::RenderTexture& a, sf::RenderTexture& b) {
+        return dev.readLegacy(a) == dev.readLegacy(b);   // #755: readLegacy displays first
     };
     // A checker pattern with alpha, uploaded to the device and to a plain sf::Texture.
     const unsigned TW = 8, TH = 8;
@@ -729,13 +740,13 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         mcrf::dict_steal(out.get(), "texture_rotated",
                          PyBool_FromLong(spriteCase({20.37f, 8.61f}, {2.71f, 3.33f}, 23.f)));
         // 4. upload then read back
-        const R::Image back = dev.read(tex, mcrf::IntRect(0, 0, TW, TH));
+        const mcrf::Image back = dev.read(tex, mcrf::IntRect(0, 0, TW, TH));
         mcrf::dict_steal(out.get(), "roundtrip",
-                         PyBool_FromLong(back.size == mcrf::Vector2u(TW, TH) && back.rgba == px));
-        const R::Image part = dev.read(tex, mcrf::IntRect(3, 2, 2, 3));
-        bool part_ok = part.size == mcrf::Vector2u(2, 3);
+                         PyBool_FromLong(back == mcrf::Image(mcrf::Vector2u(TW, TH), px.data())));
+        const mcrf::Image part = dev.read(tex, mcrf::IntRect(3, 2, 2, 3));
+        bool part_ok = part.size() == mcrf::Vector2u(2, 3);
         for (unsigned y = 0; part_ok && y < 3; ++y)
-            part_ok = std::memcmp(&part.rgba[y * 2 * 4], &px[((y + 2) * TW + 3) * 4], 8) == 0;
+            part_ok = std::memcmp(part.pixels() + y * 2 * 4, &px[((y + 2) * TW + 3) * 4], 8) == 0;
         mcrf::dict_steal(out.get(), "read_region", PyBool_FromLong(part_ok));
         dev.destroyTexture(tex);
         // 5. a fragment shader that does not compile raises ShaderError with the info log

@@ -15,16 +15,6 @@ sf::RenderTarget& HeadlessRenderer::getRenderTarget() {
     return *render_texture;
 }
 
-void HeadlessRenderer::saveScreenshot(const std::string& path) {
-    auto& texture = static_cast<sf::RenderTexture&>(getRenderTarget());
-    sf::Image screenshot = texture.getTexture().copyToImage();
-    if (!screenshot.saveToFile(path)) {
-        std::cerr << "Failed to save screenshot to: " << path << std::endl;
-    } else {
-        std::cout << "Screenshot saved to: " << path << std::endl;
-    }
-}
-
 void HeadlessRenderer::display() {
     if (render_texture) render_texture->display();
 }

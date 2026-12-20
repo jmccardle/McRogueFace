@@ -1,6 +1,8 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "render/Image.h"
+#include "render/Texture.h"   // #755
 
 class PyTexture;
 #include "PyTextureFont.h"  // #547: FontAtlasData
@@ -16,17 +18,20 @@ typedef struct {
 class PyTexture : public std::enable_shared_from_this<PyTexture>
 {
 private:
-    sf::Texture texture;
     std::string source;
     int sheet_width, sheet_height;
 
-    // #515: CPU mirror of `texture`'s pixels, RGBA8, top-to-bottom. Filled when the texture
-    // is made from CPU data (a file, from_image and every factory built on it), so reading
-    // pixels and deriving textures never reads back from the GPU. A texture made on the GPU
-    // (from_rendered) has none until pixelImage() reads it back once. An in-place write
-    // (#516) updates this image and re-uploads it to `texture`; the two never diverge.
-    sf::Image image;
-    bool has_image = false;
+    // #515: the texture's pixels, RGBA8, rows top to bottom: the CPU mirror. Every texture
+    // has it (a file and every factory decode or compute it; a snapshot reads its render back
+    // once, when made), so reading pixels and deriving textures never touch the GPU. Pixels
+    // never change after a texture is made; an in-place write (#516) would update `image` and
+    // upload it again.
+    mcrf::Image image;
+    // #755: the device texture holding `image`. Made with the texture when that happens on
+    // the device thread; a texture made on another thread (under mcrfpy.lock()) makes it at its
+    // first draw instead (lazy realise, render/Texture.h). Mutable: realising is not a change.
+    mutable mcrf::render::Texture gpu;
+    std::string load_error;   // why the file did not load (init() puts it in the IOError)
 
     // Private default constructor for factory methods
     PyTexture() : source("<uninitialized>"), sprite_width(0), sprite_height(0), sheet_width(0), sheet_height(0),
@@ -57,31 +62,45 @@ public:
     PyTexture(const PyTexture&) = delete;
     PyTexture& operator=(const PyTexture&) = delete;
 
-    // #144: Factory method to create texture from rendered content (snapshot)
-    static std::shared_ptr<PyTexture> from_rendered(sf::RenderTexture& render_tex);
+    // #144: a texture of rendered content (Sprite(snapshot=)): `pixels`, one sprite of its size.
+    static std::shared_ptr<PyTexture> from_rendered(mcrf::Image pixels);
 
-    // Factory method to create texture from an sf::Image (for LDtk flip-baked atlases).
-    // #514: on failure (bad sprite size, upload refused) sets a Python exception and returns nullptr.
-    // #515: a copy of the image becomes the texture's CPU mirror.
+    // A texture from an image (for LDtk flip-baked atlases and every factory).
+    // #514: on failure (bad sprite size, too large for the device) sets a Python exception and
+    // returns nullptr. #515: the image becomes the texture's CPU mirror.
     static std::shared_ptr<PyTexture> from_image(
-        const sf::Image& img, int sprite_w, int sprite_h,
+        mcrf::Image img, int sprite_w, int sprite_h,
         const std::string& name = "<generated>");
     // #730: from_image without Python: throws std::invalid_argument (from_image's ValueError text).
     static std::shared_ptr<PyTexture> fromImageOrThrow(
-        const sf::Image& img, int sprite_w, int sprite_h,
+        mcrf::Image img, int sprite_w, int sprite_h,
         const std::string& name = "<generated>");
 
-    // #515: this texture's pixels (the CPU mirror), read back from the GPU once for a
-    // texture made there (from_rendered). Never empty for a texture that loaded.
-    const sf::Image& pixelImage();
-    sf::Sprite sprite(int index, mcrf::Vector2f pos = mcrf::Vector2f(0, 0), mcrf::Vector2f s = mcrf::Vector2f(1.0, 1.0));
+    // #515: this texture's pixels (the CPU mirror). Never empty for a texture that loaded.
+    const mcrf::Image& pixelImage() const { return image; }
+    mcrf::Vector2u size() const { return image.size(); }
+
+    // #755: the device texture, realised on first use (render/Texture.h). Device thread only:
+    // draw paths call it, never code that may run under mcrfpy.lock() on another thread.
+    // Throws DeviceError for a texture with no pixels (one that failed to load).
+    mcrf::render::TextureHandle handle() const;
+    // The GL name of handle(), for the 3D code that samples 2D textures (the composite slot).
+    unsigned nativeTexture() const;
+
+    // The texture rect of sprite `index` (display bounds applied, #235).
+    mcrf::IntRect spriteRect(int index) const;
+    // Sprite `index` placed at `pos` with scale `s`, WITHOUT a texture (#755): made anywhere,
+    // since a UISprite's setters run under mcrfpy.lock() on other threads, while the device
+    // texture exists on the device thread. A draw path binds it first, keeping the rect:
+    //     sprite.setTexture(ptex->sfTexture());
+    // An empty sprite (no rect) when the texture has no sheet; never bind that one.
+    sf::Sprite sprite(int index, mcrf::Vector2f pos = mcrf::Vector2f(0, 0), mcrf::Vector2f s = mcrf::Vector2f(1.0, 1.0)) const;
     int getSpriteCount() const { return sheet_width * sheet_height; }
     int getSheetWidth() const { return sheet_width; }
     // The backing texture, for drawing vertex arrays (#539). Texture coordinates are pixels.
-    const sf::Texture& sfTexture() const { return texture; }
-
-    // Get the underlying sf::Texture for 3D rendering
-    const sf::Texture* getSFMLTexture() const { return &texture; }
+    // #755 migration hatch: the backend's texture for handle() (RenderDevice::legacyTexture),
+    // for the draw paths S4 moves onto RenderContext::draw. Draw paths only (realises).
+    const sf::Texture& sfTexture() const { const auto h = handle(); return gpu.device().legacyTexture(h); }
 
     // #430: the one cache-aware conversion. Returns the live wrapper for `tex` if one
     // exists (so `x.texture is x.texture`, and a Texture the user built comes back as
@@ -148,7 +167,7 @@ public:
     static PyObject* py_tinted(PyTextureObject* self, PyObject* args, PyObject* kwds);
     // #515: a new texture from `img` with this texture's geometry (sprite size, display
     // bounds, font-atlas tables): for derivations that keep every pixel where it was.
-    std::shared_ptr<PyTexture> derive(const sf::Image& img, const std::string& name) const;
+    std::shared_ptr<PyTexture> derive(mcrf::Image img, const std::string& name) const;
     static PyMethodDef methods[];
 };
 

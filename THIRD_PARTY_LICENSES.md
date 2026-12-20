@@ -42,7 +42,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `libtcod` | libtcod, fork `jmccardle/libtcod-headless` | 2.2.2 plus fork commits | BSD-3-Clause | all |
 | `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
 | `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
-| `stb` | stb_image, stb_image_write, stb_truetype (in SFML, libtcod and the web renderer) | stb_image 2.28, stb_image_write 1.16, stb_truetype 1.20 | MIT or public domain | all |
+| `stb` | stb_image, stb_image_write, stb_truetype (in the engine, SFML, libtcod and the web renderer) | stb_image 2.28, stb_image_write 1.16, stb_truetype 1.20 | MIT or public domain | all |
 | `zlib` | zlib (`libz.dll` on Windows) and zlib-ng (in python.org's `python315.dll`) | Windows: zlib 1.3.1.2 (libtcod's pinned copy) and zlib-ng 2.2.5; web: 1.3.1 | zlib | Windows, web |
 | `nlohmann-json` | JSON for Modern C++ | 3.12.0 | MIT | all |
 | `rapidxml` | RapidXML, `Fe-Bell/RapidXML` | 1.17 | Boost-1.0 or MIT | all |
@@ -111,7 +111,7 @@ assets are the game's business.
 
 ## Where each component is
 
-* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has JSON for Modern C++, RapidXML, cgltf, glad and libghostty-vt compiled in. `lib/`
+* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has JSON for Modern C++, RapidXML, cgltf, glad, libghostty-vt, stb_image and stb_image_write compiled in. `lib/`
   holds CPython, SFML (with stb_image and dr_mp3 compiled in), libtcod (with LodePNG, utf8proc
   and stb_truetype compiled in) and libFLAC, which `libsfml-audio` was linked against and which
   is copied from the build host (#525).

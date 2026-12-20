@@ -477,7 +477,7 @@ struct SurfaceState {
         hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
         unlitLoc = glGetUniformLocation(shader, "u_unlit");
         if (tex) {
-            texHandle = tex->getSFMLTexture()->getNativeHandle();
+            texHandle = tex->nativeTexture();   // #755: the device's GL name
             // UVs span the whole texture (0..1, an atlas): identity mapping, whole-texture
             // clamp. Set explicitly rather than trusted from whatever drew before.
             int off = glGetUniformLocation(shader, "u_uv_offset");

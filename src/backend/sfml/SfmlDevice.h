@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace mcrf::render {
@@ -42,6 +43,8 @@ public:
     void drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                     const Uniform* uniforms) override;
     void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) override;
+    const sf::Texture& legacyTexture(TextureHandle) override;
+    Image readLegacy(sf::RenderTarget& target) override;
 
 private:
     struct TextureSlot {
@@ -58,6 +61,7 @@ private:
                 const Uniform* uniforms);
 
     std::function<sf::RenderTarget&()> backbuffer_;
+    mutable std::once_flag caps_once_;   // caps() may be first called off the device thread
     mutable std::unique_ptr<Caps> caps_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;
     std::unordered_map<std::uint32_t, std::unique_ptr<sf::Shader>> shaders_;

@@ -2,7 +2,6 @@
 # The engine code that still uses SFML outside src/backend/sfml/ and src/platform/: the sites
 # the render-waist steps have still to move. This list only shrinks: move a site behind the
 # backend, then run --update-baseline to drop it. New code must not add entries.
-1 backend-leak|src/3d/Billboard.cpp|Billboard::render|sf::Texture
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::blitToScreen|sf::RenderTarget
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::blitToScreen|sf::Sprite
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::initFBO|sf::Texture
@@ -23,9 +22,8 @@
 1 backend-leak|src/GameEngine.cpp|<file-scope>|sf::RenderTexture
 1 backend-leak|src/GameEngine.cpp|GameEngine::GameEngine/<lambda>|sf::RenderTarget
 1 backend-leak|src/GameEngine.cpp|GameEngine::GameEngine|sf::View
-1 backend-leak|src/GameEngine.cpp|GameEngine::captureFrame|sf::Image
 2 backend-leak|src/GameEngine.cpp|GameEngine::captureFrame|sf::RenderTarget
-2 backend-leak|src/GameEngine.cpp|GameEngine::captureFrame|sf::RenderTexture
+1 backend-leak|src/GameEngine.cpp|GameEngine::captureFrame|sf::RenderTexture
 1 backend-leak|src/GameEngine.cpp|GameEngine::changeScene|sf::RenderTarget
 1 backend-leak|src/GameEngine.cpp|GameEngine::getFont|sf::Font
 1 backend-leak|src/GameEngine.cpp|GameEngine::getRenderTarget|sf::RenderTarget
@@ -34,10 +32,8 @@
 1 backend-leak|src/GameEngine.cpp|GameEngine::initShaderIntermediate|sf::RenderTexture
 1 backend-leak|src/GameEngine.cpp|GameEngine::initShaderIntermediate|sf::Shader
 1 backend-leak|src/GameEngine.cpp|GameEngine::renderScene|sf::RenderTarget
-1 backend-leak|src/GameEngine.cpp|GameEngine::saveStartupScreenshot|sf::Image
 2 backend-leak|src/GameEngine.cpp|TargetSwap|sf::RenderTarget
 4 backend-leak|src/GameEngine.h|<file-scope>|sf::Font
-1 backend-leak|src/GameEngine.h|<file-scope>|sf::Image
 1 backend-leak|src/GameEngine.h|<file-scope>|sf::RectangleShape
 2 backend-leak|src/GameEngine.h|<file-scope>|sf::RenderTarget
 3 backend-leak|src/GameEngine.h|<file-scope>|sf::RenderTexture
@@ -62,11 +58,8 @@
 1 backend-leak|src/GridLayers.h|<file-scope>|sf::RenderTexture
 1 backend-leak|src/HeadlessRenderer.cpp|HeadlessRenderer::getRenderTarget|sf::RenderTarget
 1 backend-leak|src/HeadlessRenderer.cpp|HeadlessRenderer::getRenderTarget|sf::RenderTexture
-1 backend-leak|src/HeadlessRenderer.cpp|HeadlessRenderer::saveScreenshot|sf::Image
-1 backend-leak|src/HeadlessRenderer.cpp|HeadlessRenderer::saveScreenshot|sf::RenderTexture
 1 backend-leak|src/HeadlessRenderer.h|<file-scope>|sf::RenderTarget
 1 backend-leak|src/HeadlessRenderer.h|<file-scope>|sf::RenderTexture
-1 backend-leak|src/McRFPy_Automation.cpp|McRFPy_Automation::_screenshot|sf::Image
 1 backend-leak|src/ProfilerOverlay.cpp|GameEngine::ProfilerOverlay::ProfilerOverlay|sf::Font
 1 backend-leak|src/ProfilerOverlay.cpp|GameEngine::ProfilerOverlay::render|sf::RenderTarget
 1 backend-leak|src/PyFont.cpp|PyFont::PyFont|sf::Font
@@ -77,27 +70,9 @@
 1 backend-leak|src/PyShader.cpp|PyShader::isAvailable|sf::Shader
 3 backend-leak|src/PyShader.cpp|PyShader::set_uniform|sf::Glsl
 2 backend-leak|src/PyShader.h|<file-scope>|sf::Shader
-1 backend-leak|src/PyTexture.cpp|PyTexture::PyTexture|sf::Texture
-3 backend-leak|src/PyTexture.cpp|PyTexture::composite|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::derive|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::fromImageOrThrow|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::fromImageOrThrow|sf::Texture
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_bytes|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_image|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_rendered|sf::RenderTexture
-1 backend-leak|src/PyTexture.cpp|PyTexture::hsl_shift|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::pixelImage|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::py_pixels|sf::Image
-2 backend-leak|src/PyTexture.cpp|PyTexture::py_tinted|sf::Image
 3 backend-leak|src/PyTexture.cpp|PyTexture::sprite|sf::Sprite
-5 backend-leak|src/PyTexture.h|<file-scope>|sf::Image
-1 backend-leak|src/PyTexture.h|<file-scope>|sf::RenderTexture
 1 backend-leak|src/PyTexture.h|<file-scope>|sf::Sprite
-1 backend-leak|src/PyTexture.h|<file-scope>|sf::Texture
-1 backend-leak|src/PyTexture.h|getSFMLTexture|sf::Texture
 1 backend-leak|src/PyTexture.h|sfTexture|sf::Texture
-1 backend-leak|src/PyTextureFont.cpp|buildFontAtlas|sf::Image
-1 backend-leak|src/PyTextureFont.cpp|buildFontAtlas|sf::Texture
 3 backend-leak|src/PyUniformBinding.h|<file-scope>|sf::Glsl
 3 backend-leak|src/PyUniformCollection.cpp|PyUniformCollectionType::mp_subscript/<lambda>|sf::Glsl
 3 backend-leak|src/PyUniformCollection.cpp|UniformCollection::applyTo/<lambda>|sf::Glsl
@@ -106,7 +81,6 @@
 1 backend-leak|src/PyUniformCollection.cpp|UniformCollection::setVec3|sf::Glsl
 1 backend-leak|src/PyUniformCollection.cpp|UniformCollection::setVec4|sf::Glsl
 1 backend-leak|src/PyUniformCollection.h|<file-scope>|sf::Shader
-1 backend-leak|src/PyWindow.cpp|PyWindow::screenshot|sf::Image
 1 backend-leak|src/Resources.cpp|<file-scope>|sf::Font
 1 backend-leak|src/Resources.h|<file-scope>|sf::Font
 1 backend-leak|src/SceneTransition.cpp|SceneTransition::render|sf::RenderTarget
@@ -172,7 +146,6 @@
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::BlendAlpha
 3 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::RenderStates
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::RenderTarget
-1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Sprite
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Texture
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Triangles
 7 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Vertex
@@ -199,9 +172,9 @@
 1 backend-leak|src/render/RenderContext.h|<file-scope>|namespace sf
 3 backend-leak|src/render/RenderContext.h|<file-scope>|sf::RenderTarget
 1 backend-leak|src/render/RenderDevice.h|<file-scope>|namespace sf
-2 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
+3 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Texture
 1 backend-leak|src/testhooks/TestHooks.cpp|consoleState|sf::RenderTexture
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::Image
 4 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::RenderTexture
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::Sprite
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::BlendAdd
@@ -214,10 +187,7 @@
 2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Triangles
 2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Vertex
 1 backend-leak|src/testhooks/TestHooks.cpp|treeState|sf::RenderTexture
-1 backend-leak|src/testhooks/TestHooks.cpp|windowImage|sf::Image
 1 backend-leak|src/testhooks/TestHooks.cpp|windowImage|sf::RenderTexture
-1 backend-leak|src/testhooks/TestHooks.cpp|windowImage|sf::Sprite
-1 backend-leak|src/testhooks/TestHooks.cpp|windowImage|sf::Texture
 1 backend-leak|src/widgets/UIButton.cpp|Tooltip::render|sf::RenderTarget
 1 backend-leak|src/widgets/UIButton.cpp|UIButton::render|sf::RenderTarget
 1 backend-leak|src/widgets/UIButton.cpp|drawCentred|sf::RenderTarget

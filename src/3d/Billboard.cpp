@@ -229,8 +229,7 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
 
     // Handle texture. Every draw sets the full texture state it depends on (#582, #608):
     // u_has_texture, the sprite cell's UV mapping and its sampling clamp.
-    const sf::Texture* sfTexture = texture_ ? texture_->getSFMLTexture() : nullptr;
-    bool hasTexture = (sfTexture != nullptr);
+    bool hasTexture = (texture_ != nullptr);
     int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
     int uvOffsetLoc = glGetUniformLocation(shader, "u_uv_offset");
     int uvScaleLoc = glGetUniformLocation(shader, "u_uv_scale");
@@ -239,12 +238,12 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
 
     if (hasTexture) {
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, sfTexture->getNativeHandle());
+        glBindTexture(GL_TEXTURE_2D, texture_->nativeTexture());   // #755: the device's GL name
 
         // Use PyTexture's sprite sheet configuration
         int sheetW = texture_->sprite_width > 0 ? texture_->sprite_width : 1;
         int sheetH = texture_->sprite_height > 0 ? texture_->sprite_height : 1;
-        mcrf::Vector2u texSize = sfTexture->getSize();
+        mcrf::Vector2u texSize = texture_->size();
         int tilesPerRow = texSize.x / sheetW;
         int tilesPerCol = texSize.y / sheetH;
         if (tilesPerRow < 1) tilesPerRow = 1;

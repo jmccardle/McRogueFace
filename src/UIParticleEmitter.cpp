@@ -157,8 +157,7 @@ void UIParticleEmitter::render(mcrf::Vector2f offset, mcrf::render::RenderContex
     mcrf::FloatRect tr(0, 0, 0, 0);
     const sf::Texture* tex = nullptr;
     if (ptex) {
-        sf::Sprite s = ptex->sprite(sprite_index);
-        mcrf::IntRect ir = s.getTextureRect();
+        mcrf::IntRect ir = ptex->spriteRect(sprite_index);
         tr = mcrf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
                            static_cast<float>(ir.width), static_cast<float>(ir.height));
         tex = &ptex->sfTexture();

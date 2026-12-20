@@ -10,23 +10,44 @@
 #include <stdexcept>
 #include <string>
 
+namespace {
+using mcrf::render::DeviceError;
+
+// #755: may `size` become a device texture? Checked when the texture is made, on any thread
+// (caps() is callable from any), so a texture made off the device thread fails where it is
+// made, as one made on it does. Empty string: yes; else why not.
+std::string deviceRefuses(mcrf::Vector2u size) {
+    auto* device = mcrf::render::currentDevice();
+    if (!device) return "there is no render device";
+    const unsigned max = device->caps().max_texture_size;
+    if (size.x > max || size.y > max)
+        return std::to_string(size.x) + "x" + std::to_string(size.y) +
+               " exceeds the maximum texture size " + std::to_string(max) + " on this device";
+    return "";
+}
+} // namespace
+
 PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
 : source(filename), sprite_width(sprite_w), sprite_height(sprite_h), sheet_width(0), sheet_height(0),
   display_width(-1), display_height(-1), display_offset_x(0), display_offset_y(0)
 {
-    texture = sf::Texture();
-    // Failed to load: leave sheet dimensions as 0, checked in init().
-#if defined(MCRF_HEADLESS)
-    // No image decoder in a headless build: its texture stub reports a size without
-    // pixels, and pixelImage() mirrors that stub (as from_rendered textures do).
-    if (!texture.loadFromFile(source)) return;
-#else
-    // #515: decode into the CPU mirror, then upload it (what loadFromFile does inside).
-    if (!image.loadFromFile(source) || !texture.loadFromImage(image)) return;
-    has_image = true;
-#endif
-    texture.setSmooth(false);  // Disable smoothing for pixel art
-    auto size = texture.getSize();
+    // Failed to load: leave the image empty and the sheet 0x0; init() raises with load_error.
+    // #515: decode into the CPU mirror; #755: the device texture is made from it.
+    mcrf::Image decoded;
+    if (!decoded.loadFromFile(source, &load_error)) return;
+    load_error = deviceRefuses(decoded.size());
+    if (!load_error.empty()) return;
+    image = std::move(decoded);
+    if (mcrf::render::onDeviceThread()) {
+        try {
+            handle();
+        } catch (const DeviceError& e) {
+            load_error = e.what();
+            image = mcrf::Image();
+            return;
+        }
+    }
+    auto size = image.size();
     if (!sprite_size_fits(sprite_width, sprite_height, size)) return;  // #690: init() raises
     sheet_width = (size.x / sprite_width);
     sheet_height = (size.y / sprite_height);
@@ -52,8 +73,17 @@ bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, mcrf::Vector2u ima
     return false;
 }
 
-// #144: Factory method to create texture from rendered content (snapshot)
-std::shared_ptr<PyTexture> PyTexture::from_rendered(sf::RenderTexture& render_tex)
+// #144: a texture of rendered content (snapshot)
+std::shared_ptr<PyTexture> PyTexture::from_rendered(mcrf::Image pixels)
+{
+    // Treat the entire image as a single sprite
+    const auto size = pixels.size();
+    return fromImageOrThrow(std::move(pixels), int(size.x), int(size.y), "<snapshot>");
+}
+
+std::shared_ptr<PyTexture> PyTexture::fromImageOrThrow(
+    mcrf::Image img, int sprite_w, int sprite_h,
+    const std::string& name)
 {
     // Use a custom shared_ptr construction to access private default constructor
     struct MakeSharedEnabler : public PyTexture {
@@ -61,89 +91,85 @@ std::shared_ptr<PyTexture> PyTexture::from_rendered(sf::RenderTexture& render_te
     };
     auto ptex = std::make_shared<MakeSharedEnabler>();
 
-    // Copy the rendered texture data
-    ptex->texture = render_tex.getTexture();
-    ptex->texture.setSmooth(false);  // Maintain pixel art aesthetic
-
-    // Set source to indicate this is a snapshot
-    ptex->source = "<snapshot>";
-
-    // Treat entire texture as single sprite
-    auto size = ptex->texture.getSize();
-    ptex->sprite_width = size.x;
-    ptex->sprite_height = size.y;
-    ptex->sheet_width = 1;
-    ptex->sheet_height = 1;
-
-    return ptex;
-}
-
-// Factory method to create texture from an sf::Image (for LDtk flip-baked atlases)
-std::shared_ptr<PyTexture> PyTexture::fromImageOrThrow(
-    const sf::Image& img, int sprite_w, int sprite_h,
-    const std::string& name)
-{
-    struct MakeSharedEnabler : public PyTexture {
-        MakeSharedEnabler() : PyTexture() {}
-    };
-    auto ptex = std::make_shared<MakeSharedEnabler>();
-
-    auto isz = img.getSize();
+    auto isz = img.size();
     if (!sprite_size_fits(sprite_w, sprite_h, isz)) {
         throw std::invalid_argument(
             "sprite size " + std::to_string(sprite_w) + "x" + std::to_string(sprite_h) +
             " must be at least 1x1 and no larger than the " + std::to_string(isz.x) + "x" +
             std::to_string(isz.y) + " image");
     }
-    if (!ptex->texture.loadFromImage(img)) {
-        throw std::invalid_argument(
-            std::to_string(isz.x) + "x" + std::to_string(isz.y) + " exceeds the maximum texture size " +
-            std::to_string((unsigned)sf::Texture::getMaximumSize()) +
-            " on this device (or the texture could not be created)");
-    }
-    ptex->texture.setSmooth(false);
-    ptex->image = img;  // #515: the CPU mirror
-    ptex->has_image = true;
-
+    const std::string refused = deviceRefuses(isz);
+    if (!refused.empty()) throw std::invalid_argument(refused);
+    ptex->image = std::move(img);  // #515: the CPU mirror
     ptex->source = name;
+    if (mcrf::render::onDeviceThread()) {
+        try {
+            ptex->handle();
+        } catch (const DeviceError& e) {
+            throw std::invalid_argument(std::to_string(isz.x) + "x" + std::to_string(isz.y) +
+                                        " texture could not be created: " + e.what());
+        }
+    }
+
     ptex->sprite_width = sprite_w;
     ptex->sprite_height = sprite_h;
-
-    auto size = ptex->texture.getSize();
-    ptex->sheet_width = size.x / sprite_w;    // #690: sprite_size_fits passed above
-    ptex->sheet_height = size.y / sprite_h;
+    ptex->sheet_width = isz.x / sprite_w;    // #690: sprite_size_fits passed above
+    ptex->sheet_height = isz.y / sprite_h;
 
     return ptex;
 }
 
 std::shared_ptr<PyTexture> PyTexture::from_image(
-    const sf::Image& img, int sprite_w, int sprite_h,
+    mcrf::Image img, int sprite_w, int sprite_h,
     const std::string& name)
 {
     try {
-        return fromImageOrThrow(img, sprite_w, sprite_h, name);
+        return fromImageOrThrow(std::move(img), sprite_w, sprite_h, name);
     } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
         return nullptr;
     }
 }
 
-sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s)
+mcrf::render::TextureHandle PyTexture::handle() const
+{
+    if (!gpu) {
+        if (image.empty())
+            throw DeviceError("texture '" + source + "' has no pixels (it failed to load)");
+        const auto size = image.size();
+        auto t = mcrf::render::Texture::create({size});   // Filter::Nearest: pixel art
+        t.device().upload(t.handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)),
+                          image.pixels(), std::size_t(size.x) * 4);
+        gpu = std::move(t);
+    }
+    return gpu.handle();
+}
+
+unsigned PyTexture::nativeTexture() const
+{
+    const auto h = handle();
+    return gpu.device().nativeTexture(h);
+}
+
+mcrf::IntRect PyTexture::spriteRect(int index) const
+{
+    if (sheet_width == 0 || sheet_height == 0) return mcrf::IntRect();
+    int tx = index % sheet_width, ty = index / sheet_width;
+    // #235: Apply display bounds within the cell
+    return mcrf::IntRect(tx * sprite_width + display_offset_x,
+                         ty * sprite_height + display_offset_y,
+                         getDisplayWidth(), getDisplayHeight());
+}
+
+sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s) const
 {
     // Protect against division by zero if texture failed to load
     if (sheet_width == 0 || sheet_height == 0) {
         // Return an empty sprite
         return sf::Sprite();
     }
-
-    int tx = index % sheet_width, ty = index / sheet_width;
-    // #235: Apply display bounds within the cell
-    int dw = getDisplayWidth();
-    int dh = getDisplayHeight();
-    auto ir = mcrf::IntRect(tx * sprite_width + display_offset_x,
-                          ty * sprite_height + display_offset_y,
-                          dw, dh);
-    auto sprite = sf::Sprite(texture, ir);
+    auto sprite = sf::Sprite();
+    sprite.setTextureRect(spriteRect(index));
     sprite.setPosition(pos);
     sprite.setScale(s);
     return sprite;
@@ -231,9 +257,10 @@ int PyTexture::init(PyTextureObject* self, PyObject* args, PyObject* kwds)
 
     // A texture that failed to load has no size; one that loaded but whose sprite size
     // does not fit has no sheet (#690).
-    auto image_size = self->data->texture.getSize();
+    auto image_size = self->data->size();
     if (image_size.x == 0 || image_size.y == 0) {
-        PyErr_Format(PyExc_IOError, "Failed to load texture from file: %s", filename);
+        PyErr_Format(PyExc_IOError, "Failed to load texture from file: %s (%s)", filename,
+                     self->data->load_error.c_str());
         return -1;
     }
     if (!PyTexture::check_sprite_size(sprite_width, sprite_height, image_size)) return -1;
@@ -393,11 +420,11 @@ PyObject* PyTexture::from_bytes(PyObject* cls, PyObject* args, PyObject* kwds)
         return NULL;
     }
 
-    sf::Image img;
-    img.create(width, height, (const std::uint8_t*)buf.buf);
+    mcrf::Image img(mcrf::Vector2u(width > 0 ? unsigned(width) : 0u, height > 0 ? unsigned(height) : 0u),
+                    (const std::uint8_t*)buf.buf);
     PyBuffer_Release(&buf);
 
-    auto ptex = PyTexture::from_image(img, sprite_w, sprite_h, name);
+    auto ptex = PyTexture::from_image(std::move(img), sprite_w, sprite_h, name);
     if (!ptex) return NULL;
     return PyTexture::pyobject_for(ptex);
 }
@@ -430,7 +457,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     // Validate all elements are Texture objects and collect images
-    std::vector<const sf::Image*> images;  // #515: the layers' CPU mirrors
+    std::vector<const mcrf::Image*> images;  // #515: the layers' CPU mirrors
     unsigned int tex_w = 0, tex_h = 0;
 
     PyTypeObject* texture_type = &mcrfpydef::PyTextureType;
@@ -449,8 +476,8 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
             return NULL;
         }
 
-        const sf::Image& img = ptex->pixelImage();
-        auto size = img.getSize();
+        const mcrf::Image& img = ptex->pixelImage();
+        auto size = img.size();
 
         if (i == 0) {
             tex_w = size.x;
@@ -466,8 +493,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     // Alpha-composite all layers bottom-to-top
-    sf::Image result;
-    result.create(tex_w, tex_h, mcrf::Color::Transparent);
+    mcrf::Image result(mcrf::Vector2u(tex_w, tex_h), mcrf::Color::Transparent);
 
     for (unsigned int y = 0; y < tex_h; y++) {
         for (unsigned int x = 0; x < tex_w; x++) {
@@ -499,7 +525,7 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
         }
     }
 
-    auto ptex = PyTexture::from_image(result, sprite_w, sprite_h, name);
+    auto ptex = PyTexture::from_image(std::move(result), sprite_w, sprite_h, name);
     if (!ptex) return NULL;
     return PyTexture::pyobject_for(ptex);
 }
@@ -595,8 +621,8 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
         return NULL;
     }
 
-    sf::Image img = self->data->pixelImage();  // #515: a copy of the CPU mirror
-    auto size = img.getSize();
+    mcrf::Image img = self->data->pixelImage();  // #515: a copy of the CPU mirror
+    auto size = img.size();
 
     for (unsigned int y = 0; y < size.y; y++) {
         for (unsigned int x = 0; x < size.x; x++) {
@@ -616,7 +642,7 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
         }
     }
 
-    auto ptex = PyTexture::from_image(img,
+    auto ptex = PyTexture::from_image(std::move(img),
         self->data->sprite_width, self->data->sprite_height,
         self->data->source + "+hsl");
     if (!ptex) return NULL;
@@ -626,20 +652,9 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
 // ============================================================================
 // #515: pixel access -- pixels(), copy(), tinted(color)
 // ============================================================================
-const sf::Image& PyTexture::pixelImage()
+std::shared_ptr<PyTexture> PyTexture::derive(mcrf::Image img, const std::string& name) const
 {
-    // Only a texture made on the GPU (from_rendered) lacks a mirror. Its pixels never
-    // change after it is made, so one readback serves every later call.
-    if (!has_image) {
-        image = texture.copyToImage();
-        has_image = true;
-    }
-    return image;
-}
-
-std::shared_ptr<PyTexture> PyTexture::derive(const sf::Image& img, const std::string& name) const
-{
-    auto out = PyTexture::from_image(img, sprite_width, sprite_height, name);
+    auto out = PyTexture::from_image(std::move(img), sprite_width, sprite_height, name);
     if (!out) return nullptr;
     out->display_width = display_width;
     out->display_height = display_height;
@@ -662,10 +677,9 @@ PyObject* PyTexture::py_pixels(PyTextureObject* self, PyObject* Py_UNUSED(args))
     if (!texture_valid_or_raise(self)) return NULL;
     // No display check: the mirror is CPU memory, and a texture exists only if one was
     // available when it was made.
-    const sf::Image& img = self->data->pixelImage();
-    auto size = img.getSize();
-    Py_ssize_t len = (Py_ssize_t)size.x * size.y * 4;
-    return PyBytes_FromStringAndSize(len ? (const char*)img.getPixelsPtr() : "", len);
+    const mcrf::Image& img = self->data->pixelImage();
+    Py_ssize_t len = (Py_ssize_t)img.byteSize();
+    return PyBytes_FromStringAndSize(len ? (const char*)img.pixels() : "", len);
 }
 
 PyObject* PyTexture::py_copy(PyTextureObject* self, PyObject* Py_UNUSED(args))
@@ -690,18 +704,15 @@ PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* 
 
     // Per-channel multiply, alpha included: out = (src * c + 127) / 255, integer maths,
     // so white x c == c exactly and the result is the same on every backend.
-    const sf::Image& src = self->data->pixelImage();
-    auto size = src.getSize();
-    size_t n = (size_t)size.x * size.y * 4;
-    const std::uint8_t* in = src.getPixelsPtr();
+    const mcrf::Image& src = self->data->pixelImage();
+    auto size = src.size();
+    size_t n = src.byteSize();
+    const std::uint8_t* in = src.pixels();
     const unsigned mul[4] = {c.r, c.g, c.b, c.a};
     std::vector<std::uint8_t> buf(n);
     for (size_t i = 0; i < n; i++)
         buf[i] = (std::uint8_t)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
-    sf::Image img;
-    img.create(size.x, size.y, buf.data());
-
-    auto out = self->data->derive(img, self->data->source + "+tint");
+    auto out = self->data->derive(mcrf::Image(size, buf.data()), self->data->source + "+tint");
     if (!out) return NULL;
     return PyTexture::pyobject_for(out);
 }
