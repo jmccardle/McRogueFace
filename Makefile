@@ -29,6 +29,9 @@
 #
 # SDL3 backend (#731, being built; draws nothing until step B4), beside SFML until it replaces it:
 #   make sdl3         - Build build-sdl3/mcrogueface (-DMCRF_BACKEND=sdl3)
+#   make sdl3-hooks   - The same with the test hooks, in build-sdl3-hooks/
+#   make sdl3-shots   - Snippet shots on build-sdl3 on a GL 3.3 core and a GLES 3.0 context:
+#                       the two must be byte-identical (#731 Q13); SHOT_BASE=<dir> also diffs core
 #   make windows-sdl3 - The same for Windows (MinGW) in build-windows-sdl3/
 #   make wasm-sdl3    - The same for the web (full game + REPL shell) in build-emscripten-sdl3/
 #
@@ -64,7 +67,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
-.PHONY: sdl3 windows-sdl3 wasm-sdl3
+.PHONY: sdl3 sdl3-hooks sdl3-shots windows-sdl3 wasm-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -308,6 +311,23 @@ sdl3:
 	@mkdir -p build-sdl3
 	@cd build-sdl3 && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 && make -j$(JOBS)
 	@echo "SDL3-backend build complete! Output: build-sdl3/mcrogueface"
+
+sdl3-hooks:
+	@mkdir -p build-sdl3-hooks
+	@cd build-sdl3-hooks && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 -DMCRF_TEST_HOOKS=ON && make -j$(JOBS)
+	@echo "SDL3-backend test-hooks build complete! Output: build-sdl3-hooks/mcrogueface"
+
+# #731 Q13: the device is the GLES 3.0 subset of GL 3.3, so the same shots on an ES context
+# must be byte-identical to the core run. SHOT_BASE (a directory of shots, e.g. the SFML
+# baseline) is compared with the core run too.
+SDL3_SHOTS := build-sdl3/shots
+SHOT_JOBS ?= 6
+sdl3-shots: sdl3
+	@rm -rf $(SDL3_SHOTS) && mkdir -p $(SDL3_SHOTS)
+	MCRF_GL=core MCRF_BUILD_DIR=$(CURDIR)/build-sdl3 python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SDL3_SHOTS)/core
+	MCRF_GL=es MCRF_BUILD_DIR=$(CURDIR)/build-sdl3 python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SDL3_SHOTS)/es
+	python3 tools/shot_diff.py $(SDL3_SHOTS)/core $(SDL3_SHOTS)/es
+	@if [ -n "$(SHOT_BASE)" ]; then python3 tools/shot_diff.py $(SHOT_BASE) $(SDL3_SHOTS)/core; fi
 
 windows-sdl3:
 	@mkdir -p build-windows-sdl3
