@@ -7,43 +7,43 @@
 PyMusic::PyMusic(const std::string& filename)
     : source(filename)
 {
-    if (!mcrf::audio::enabled()) {
-        loaded = mcrf::audio::probe_file(filename, duration);
+    music = mcrf::audio::backend().stream(filename);
+    if (!music) {
+        music = mcrf::audio::silent_stream(0.0f);
         return;
     }
-    music = std::make_unique<sf::Music>();
-    if (music->openFromFile(filename)) {
-        duration = music->getDuration().asSeconds();
-        loaded = true;
-    }
+    duration = music->duration();
+    loaded = true;
 }
 
 bool PyMusic::active() const
 {
-    return music && music->getStatus() == sf::Music::Playing;
+    return music->playing();
 }
 
 void PyMusic::releaseDevice()
 {
-    music.reset();
+    // The position is kept, as the null device keeps it for a game that seeks.
+    float at = music->offset();
+    music = mcrf::audio::silent_stream(duration);
+    music->seek(at);
 }
 
 void PyMusic::play()
 {
-    if (!loaded || !music) return;
+    if (!loaded) return;
     music->play();
-    mcrf::audio::retain(shared_from_this());
+    if (active()) mcrf::audio::retain(shared_from_this());
 }
 
 void PyMusic::pause()
 {
-    if (music) music->pause();
+    music->pause();
 }
 
 void PyMusic::stop()
 {
-    if (music) music->stop();
-    position = 0.0f;
+    music->stop();
 }
 
 float PyMusic::getVolume() const
@@ -54,7 +54,7 @@ float PyMusic::getVolume() const
 void PyMusic::setVolume(float vol)
 {
     volume = std::max(0.0f, std::min(100.0f, vol));
-    if (music) music->setVolume(volume);
+    music->setVolume(volume);
 }
 
 bool PyMusic::getLoop() const
@@ -65,7 +65,7 @@ bool PyMusic::getLoop() const
 void PyMusic::setLoop(bool l)
 {
     loop = l;
-    if (music) music->setLoop(loop);
+    music->setLoop(loop);
 }
 
 bool PyMusic::isPlaying() const
@@ -80,13 +80,12 @@ float PyMusic::getDuration() const
 
 float PyMusic::getPosition() const
 {
-    return music ? music->getPlayingOffset().asSeconds() : position;
+    return music->offset();
 }
 
 void PyMusic::setPosition(float pos)
 {
-    if (music) music->setPlayingOffset(sf::seconds(pos));
-    else position = pos;
+    music->seek(pos);
 }
 
 PyObject* PyMusic::repr(PyObject* obj)

@@ -18,9 +18,8 @@
     #include "platform/SDL2Types.h"
     #define MCRF_GRAPHICS_BACKEND "sdl2"
 #else
-    // Use SFML for graphics and audio (default desktop build)
+    // Use SFML for graphics (default desktop build); audio is in backend/sfml/SfmlAudio.cpp
     #include <SFML/Graphics.hpp>
-    #include <SFML/Audio.hpp>
     #define MCRF_GRAPHICS_BACKEND "sfml"
 #endif
 

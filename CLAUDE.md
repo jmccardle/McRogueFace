@@ -924,11 +924,14 @@ with a live wrapper has two owners, and neither may report its callbacks.
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
-makes `Sound(...).play()` work without a held reference. Device resources (`sf::Sound`,
-`sf::Music`, `sf::SoundBuffer`, each of which opens the OpenAL device when constructed)
-exist only while `mcrf::audio::enabled()`. They live behind a `unique_ptr` in an
-`mcrf::audio::Source`, so that `shutdown()` (part of the exit teardown below) can close
-the device before `exit()`. Never add an `sf::` audio member anywhere else: an unused one
+makes `Sound(...).play()` work without a held reference. Device resources are backend
+objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
+`mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
+null backend, whose silent objects behave the same with no device (so code never asks whether
+audio is on). Only `src/backend/sfml/SfmlAudio.cpp` names `sf::` audio types (its objects open
+the OpenAL device). They live in an `mcrf::audio::Source`, so that `shutdown()` (part of the exit
+teardown below) can swap them for silent ones and close the device before `exit()`. A Buffer
+must outlive its Voices. Never hold a device object anywhere else: an unused `sf::` audio member
 on `GameEngine` kept a device open in every run, and it is what caused #400.
 
 **Exit teardown (#468).** Every Python reference the engine holds is released by ONE
