@@ -444,7 +444,7 @@ McRogueFace supports WebGL deployment via Emscripten with an SDL2+OpenGL ES 2 ba
 
 ```bash
 source ~/emsdk/emsdk_env.sh  # Activate Emscripten SDK
-tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, deps/stb
+tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, SDL3
 make wasm                     # Full game web build
 make playground               # REPL-focused web build
 make serve                    # Serve at http://localhost:8080
@@ -469,7 +469,21 @@ CMake compiles only the selected one's directory (#755):
 cmake ..                        # sfml backend: SFML 2.6 (desktop)
 emcmake cmake -DMCRF_SDL2=ON .. # sfml backend over the SDL2 + OpenGL ES 2 shim (web; required for Emscripten)
 cmake -DMCRF_BACKEND=null ..    # null backend: no window, rasterizer or audio device (`make null`)
+cmake -DMCRF_BACKEND=sdl3 ..    # sdl3 backend (#731, being built): `make sdl3`, `windows-sdl3`, `wasm-sdl3`
 ```
+
+**The sdl3 backend (#731, in progress).** `src/backend/sdl3/` over SDL 3.4 and SDL_mixer 3.2, built
+from the `modules/SDL` and `modules/SDL_mixer` submodules (pinned release tags, `tools/sdl3_common.sh`)
+by `tools/build_deps*.sh` on all three platforms: shared into `__lib/` (Linux; SDL_mixer with
+`RUNPATH=$ORIGIN`), `__lib_windows/sdl3/` (MinGW), static into `__lib_wasm/sdl3/` (web, not
+Emscripten's ports). Headers through `deps/SDL3` and `deps/SDL3_mixer`. SDL opens its window-system
+and audio libraries with dlopen, so a missing -dev header silently drops a driver: the scripts check
+SDL's generated `SDL_build_config.h` for the drivers we need (Linux: X11 with XInput2/Xcursor/Xrandr/
+Xfixes, Wayland, GL/GLX/EGL/ES2, ALSA, PulseAudio, PipeWire, dummy) and fail naming the -dev package;
+SDL_mixer is built with its own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
+`tools/fetch_dev_headers.sh` fetches those headers for a machine without root. Until step B4 its device
+draws nothing (it refuses as the null device does), its audio is the null backend's and its platform
+opens a window and reports only Closed.
 
 Engine code never sees the choice: `Common.h` includes no backend header (#755 S11), only
 `EngineTypes.h`. The SFML backend selects its `sf::` headers in one place,
@@ -562,7 +576,7 @@ When developing features that must work in WebGL:
 | Dynamic assets | ✅ Filesystem | ⚠️ Preloaded | unverified (build-time invariant) |
 | Developer tools (console, editor, explorer) | ✅ Native | ✅ Native | ✅ `devtools_*_test.py`, `run_wasm_tests.py::dev_console` (#730) |
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
-| Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
+| Shaders (custom) | ✅ Full | ✅ One dialect (#731); compile errors escape (no `-fexceptions`) | desktop: `shader_dialect_test.py`, `shaders_guide_recipes_test.py`; web: `run_wasm_tests.py::shader_dialect` (two shaders' pixels) |
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
 | Text kerning | ✅ Full | ✅ Engine atlas (#755 S7), pixel-unverified | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
@@ -977,7 +991,7 @@ with a live wrapper has two owners, and neither may report its callbacks.
 
 **Textures and images (#755).** `mcrf::Image` (`src/render/Image.h`) is THE CPU image: RGBA8,
 top-left origin, decoded and encoded with the stb_image / stb_image_write copies SFML vendors
-(`deps/stb`), called as SFML called them, so pixels and saved files (screenshots included) are
+(copied into `src/render/stb/`, #731), called as SFML called them, so pixels and saved files (screenshots included) are
 byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the digests). A
 `PyTexture` owns its pixels (`pixelImage()`, the #515 mirror: every texture has one) and a
 `render::Texture` (`src/render/Texture.h`), an RAII device handle. **Device calls are made on the
@@ -1097,13 +1111,19 @@ draws: `PyShader::drawUniforms(ctx, shader, resolution, collection)` builds ever
 evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipeline, span)`). A
 `render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
 uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
-dialect's sampler. `caps().shader_dialect` names the convention the device compiles
-(`glsl120-sfml`: `gl_TexCoord[0]`, `gl_Color`, `uniform sampler2D texture`; the web shim's
-`glsl-es100-mcrf`: `v_texcoord`, `v_color`, `u_texture`); it is a name only (#731 makes one engine
-dialect), and Python cannot read it. Uniform locations are cached per program (SFML's own cache,
+dialect's sampler. **One engine dialect (#731, `src/render/ShaderDialect.h`, user page
+`docs/shaders.md`):** the user reads `mcrf_texture`, `mcrf_uv` (y 1 at the top, as before) and
+`mcrf_color` and writes `mcrf_out`; each device prepends its own prologue declaring them, ending in
+a `#line` that keeps the log's line numbers the user's (SFML: `#version 130` over its fixed-function
+inputs; the web shim: macros onto its GLSL ES 1.00 names). `PyShader::init` refuses an old
+construct (`gl_FragColor`, `gl_TexCoord`, `gl_Color`, `texture2D`, `sampler2D texture`,
+`#version`) with a `ValueError` before compiling (`oldShaderConstruct`): never translate one.
+`caps().shader_dialect` is `"mcrf-glsl-1"` (`""` on the null device), a name only; Python cannot
+read it. Uniform locations are cached per program (SFML's own cache,
 the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
-Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
-`tests/unit/render_shaders_probe_test.py` (hooks build).
+Gates: `tests/regression/issue_755_shader_uniforms_test.py`, `tests/unit/shader_dialect_test.py`,
+`tests/integration/shaders_guide_recipes_test.py` and `tests/unit/render_shaders_probe_test.py`
+(hooks build).
 
 **Text (#755 S7).** The engine draws its own text on every backend: `src/render/text/`, ported
 from SFML 2.6 (`sfml-port` in THIRD_PARTY_LICENSES.md). A `Font` (`render/text/Font.h`) is one

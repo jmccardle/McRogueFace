@@ -151,8 +151,8 @@ checker(cached.layer("tilesprite"), 4, 2)
 shaded = mcrfpy.Grid(grid_size=(4, 2), texture=tall, pos=(400, 10), size=(96, 96), parent=sc)
 shaded.zoom = 3
 checker(shaded.layer("tilesprite"), 4, 2)
-shaded.shader = mcrfpy.Shader("uniform sampler2D texture; void main() { "
-                              "gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color; }")
+shaded.shader = mcrfpy.Shader("void main() { "
+                              "mcrf_out = texture(mcrf_texture, mcrf_uv) * mcrf_color; }")
 s = Shot("paths", (512, 120))
 
 line = s.row(15, 10, 106)

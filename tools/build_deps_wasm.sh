@@ -3,7 +3,8 @@
 # Build the Emscripten inputs CMakeLists.txt links a web build against, in the
 # places it looks for them. Needs an active emsdk (source emsdk_env.sh).
 #
-#   deps/stb/stb_image{,_write}.h                  (mcrf::Image's decoder and encoder, src/render/Image.cpp)
+#   __lib_wasm/sdl3/                               SDL3 + SDL3_mixer, static, from modules/SDL and
+#                                                  modules/SDL_mixer (#731; not Emscripten's ports)
 #   modules/libtcod-headless/build-emscripten/     libtcod.a plus its fetched
 #                                                  lodepng-c and utf8proc builds
 #   __lib_wasm/ghostty-vt/                         libghostty-vt static archive (Zig, via build_libghostty.sh)
@@ -52,11 +53,11 @@ if [ "$SUBMODULES_ONLY" -eq 0 ]; then
 fi
 
 cd "$PROJECT_ROOT"
-# Every submodule the web build reads: SFML (stb_image, freetype headers), libtcod,
-# CPython, and the header-only RapidXML and json the engine includes on every
-# backend.
+# Every submodule the web build reads: SFML (the sfml backend over the shim), SDL and
+# SDL_mixer (the sdl3 backend), libtcod, CPython, and the header-only RapidXML and json the
+# engine includes on every backend.
 git submodule update --init --depth 1 --jobs 6 modules/SFML modules/libtcod-headless modules/cpython \
-    modules/RapidXML modules/json modules/ghostty
+    modules/RapidXML modules/json modules/ghostty modules/SDL modules/SDL_mixer
 git -C modules/libtcod-headless submodule update --init --depth 1 src/vendor/utf8proc
 [ "$SUBMODULES_ONLY" -eq 1 ] && exit 0
 
@@ -68,19 +69,52 @@ mkdir -p deps
 ln -sfn ../modules/cpython deps/cpython
 ln -sfn ../modules/cpython/Include deps/Python
 ln -sfn ../modules/libtcod-headless/src/libtcod deps/libtcod
+ln -sfn ../modules/SDL/include/SDL3 deps/SDL3
+ln -sfn ../modules/SDL_mixer/include/SDL3_mixer deps/SDL3_mixer
+# stb_image / stb_image_write are in the tree (src/render/stb/, #731); the old link into SFML's
+# copy is not used by anything.
+if [ -L deps/stb ]; then rm deps/stb; fi
 
-# --- stb_image.h, stb_image_write.h ------------------------------------------
-# The copies SFML vendors, which the desktop build already decodes and encodes images with.
-# An older checkout may have a real deps/stb directory (copied headers): ln -sfn would put
-# the link inside it, so replace it; it only ever held generated copies.
-if [ -d deps/stb ] && [ ! -L deps/stb ]; then
-    echo "deps/stb is an old copied-header directory; replacing it with the link to SFML's stb"
-    rm -rf deps/stb
+# --- SDL3 + SDL3_mixer (#731) -------------------------------------------------
+# Static, from the same submodules as the desktop builds: Emscripten's SDL3 port is an older,
+# experimental SDL and it has no SDL3_mixer (plan-731 section 2.4). The engine links them
+# through their CMake package files in __lib_wasm/sdl3 (CMakeLists.txt, MCRF_BACKEND=sdl3).
+# shellcheck source=tools/sdl3_common.sh
+. "$SCRIPT_DIR/sdl3_common.sh"
+sdl3_check_pins "$PROJECT_ROOT"
+SDL3_PREFIX="$PROJECT_ROOT/__lib_wasm/sdl3"
+SDL3_BUILD="$PROJECT_ROOT/build-wasm-deps"
+SDL3_STAMP="$(git -C modules/SDL rev-parse HEAD) $(git -C modules/SDL_mixer rev-parse HEAD) $(cat "$SCRIPT_DIR/sdl3_common.sh" "$SCRIPT_DIR/build_deps_wasm.sh" | sha256sum | cut -c1-16) $(emcc --version | head -1)"
+if [ "$CLEAN" -eq 1 ] || [ "$(cat "$SDL3_PREFIX/.stamp" 2>/dev/null)" != "$SDL3_STAMP" ]; then
+    log "SDL3 ($SDL3_TAG)"
+    rm -rf "$SDL3_BUILD/sdl3" "$SDL3_BUILD/sdl3-mixer" "$SDL3_PREFIX"
+    mkdir -p "$SDL3_BUILD"
+    emcmake cmake -S modules/SDL -B "$SDL3_BUILD/sdl3" "${SDL3_CMAKE_COMMON[@]}" \
+        -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_OPENGLES=ON \
+        -DCMAKE_INSTALL_PREFIX="$SDL3_PREFIX" > "$SDL3_BUILD/sdl3-configure.log" 2>&1 \
+        || { tail -40 "$SDL3_BUILD/sdl3-configure.log"; exit 1; }
+    sdl3_assert_config "$SDL3_BUILD/sdl3/include-config-release/build_config/SDL_build_config.h" web \
+        "${SDL3_FEATURES_WEB[@]}"
+    cmake --build "$SDL3_BUILD/sdl3" -j"$JOBS" > "$SDL3_BUILD/sdl3/build.log" 2>&1 \
+        || { tail -40 "$SDL3_BUILD/sdl3/build.log"; exit 1; }
+    cmake --install "$SDL3_BUILD/sdl3" > /dev/null
+
+    log "SDL3_mixer ($SDL3_MIXER_TAG)"
+    emcmake cmake -S modules/SDL_mixer -B "$SDL3_BUILD/sdl3-mixer" "${SDL3_MIXER_CMAKE_COMMON[@]}" \
+        -DBUILD_SHARED_LIBS=OFF -DSDL3_DIR="$SDL3_PREFIX/lib/cmake/SDL3" \
+        -DCMAKE_INSTALL_PREFIX="$SDL3_PREFIX" > "$SDL3_BUILD/sdl3-mixer-configure.log" 2>&1 \
+        || { tail -40 "$SDL3_BUILD/sdl3-mixer-configure.log"; exit 1; }
+    sdl3_assert_mixer_cache "$SDL3_BUILD/sdl3-mixer/CMakeCache.txt"
+    cmake --build "$SDL3_BUILD/sdl3-mixer" -j"$JOBS" > "$SDL3_BUILD/sdl3-mixer/build.log" 2>&1 \
+        || { tail -40 "$SDL3_BUILD/sdl3-mixer/build.log"; exit 1; }
+    cmake --install "$SDL3_BUILD/sdl3-mixer" > /dev/null
+    for f in lib/libSDL3.a lib/libSDL3_mixer.a; do
+        [ -f "$SDL3_PREFIX/$f" ] || { echo "ERROR: SDL3 web build did not produce $f" >&2; exit 1; }
+    done
+    echo "$SDL3_STAMP" > "$SDL3_PREFIX/.stamp"
+else
+    log "SDL3 + SDL3_mixer already built (skip)"
 fi
-ln -sfn ../modules/SFML/extlibs/headers/stb_image deps/stb
-for h in stb_image.h stb_image_write.h; do
-    [ -f "deps/stb/$h" ] || { echo "ERROR: deps/stb/$h missing" >&2; exit 1; }
-done
 
 # --- libtcod ----------------------------------------------------------------
 # CMakeLists.txt links build-emscripten/libtcod.a and the FetchContent builds

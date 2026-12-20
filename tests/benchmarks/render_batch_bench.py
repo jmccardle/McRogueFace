@@ -68,11 +68,10 @@ def scene_text():
 
 
 SHADER = """
-uniform sampler2D texture;
 uniform float intensity;
 void main() {
-    vec4 c = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
-    gl_FragColor = vec4(c.rgb * intensity, c.a);
+    vec4 c = texture(mcrf_texture, mcrf_uv) * mcrf_color;
+    mcrf_out = vec4(c.rgb * intensity, c.a);
 }
 """
 

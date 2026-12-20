@@ -742,6 +742,73 @@ def _screenshot_file(page):
                    f"frame pixel red: {red}")
 
 
+# #731: the engine shader dialect on the web. One source for desktop and web: the page compiles
+# a shader that reads mcrf_texture / mcrf_uv / mcrf_color and writes mcrf_out, and draws it.
+#   tint: a white Frame at (100, 100) 100x100 through tex * vec4(0, 1, 1, 1) * mcrf_color: cyan.
+#   ramp: a Frame at (300, 100) 200x100 drawing (mcrf_uv.x, mcrf_uv.y, 0): y is 1 at the top
+#         (Q6), so its top edge is green, its right edge red, its bottom-left corner black.
+# An old-dialect construct is a ValueError naming it, before compiling. (A compile error is
+# not checked here: the web build compiles without -fexceptions, so the device's ShaderError
+# escapes to JavaScript instead of becoming Shader()'s ValueError and wedges the page; desktop
+# checks the user's line numbers, tests/unit/shader_dialect_test.py.)
+SHADER_SCENE_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('shader731')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(0, 0, 0)))\n"
+    "tint = mcrfpy.Frame(pos=(100, 100), size=(100, 100), fill_color=mcrfpy.Color(255, 255, 255))\n"
+    "tint.shader = mcrfpy.Shader('void main() {\\n"
+    "  mcrf_out = texture(mcrf_texture, mcrf_uv) * vec4(0.0, 1.0, 1.0, 1.0) * mcrf_color;\\n}\\n')\n"
+    "ramp = mcrfpy.Frame(pos=(300, 100), size=(200, 100))\n"
+    "ramp.shader = mcrfpy.Shader('void main() { mcrf_out = vec4(mcrf_uv.x, mcrf_uv.y, 0.0, 1.0); }')\n"
+    "sc.children.extend([tint, ramp])\n"
+    "mcrfpy.current_scene = sc\n"
+)
+SHADER_ERRORS_SRC = (
+    "import mcrfpy\n"
+    "for src in ['void main() { gl_FragColor = vec4(1.0); }',\n"
+    "            'void main() {\\n  mcrf_out = texture2D(mcrf_texture, mcrf_uv);\\n}']:\n"
+    "    try:\n"
+    "        mcrfpy.Shader(src)\n"
+    "        print('compiled')\n"
+    "    except ValueError as e:\n"
+    "        print(repr(str(e)))\n"
+)
+
+
+def t_shader_dialect(page):
+    return with_scene_viewport(page, lambda: _shader_dialect(page))
+
+
+def _shader_dialect(page):
+    out = rp(page, SHADER_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the shader scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    bad = []
+
+    def px(xy):
+        return img.getpixel(xy)[:3]
+
+    if any(abs(a - b) > 2 for a, b in zip(px((150, 150)), (0, 255, 255))):
+        bad.append(f"tint at (150, 150): {px((150, 150))} != (0, 255, 255)")
+    top, right, bl = px((400, 101)), px((498, 150)), px((301, 198))
+    if not (top[1] > 247 and top[2] < 8):
+        bad.append(f"ramp top edge (400, 101) not green: {top}")
+    if not right[0] > 247:
+        bad.append(f"ramp right edge (498, 150) not red: {right}")
+    if max(bl) > 8:
+        bad.append(f"ramp bottom-left (301, 198) not black: {bl}")
+    errs = rp(page, SHADER_ERRORS_SRC).strip().split("\n")
+    if len(errs) != 2:
+        bad.append(f"shader errors printed {errs!r}")
+    else:
+        if "'gl_FragColor' (line 1)" not in errs[0] or "mcrf_out" not in errs[0]:
+            bad.append(f"gl_FragColor not refused by name: {errs[0]!r}")
+        if "'texture2D' (line 2)" not in errs[1] or "texture(mcrf_texture, mcrf_uv)" not in errs[1]:
+            bad.append(f"texture2D not refused by name: {errs[1]!r}")
+    return _expect(not bad, "; ".join(bad) or "dialect shaders draw; old constructs refused by name")
+
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -764,6 +831,7 @@ TESTS = [
     ("widgets", t_widgets),
     ("dev_console", t_dev_console),
     ("screenshot_file", t_screenshot_file),
+    ("shader_dialect", t_shader_dialect),
 ]
 
 

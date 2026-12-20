@@ -2,14 +2,14 @@
 opacity did not reach children.
 
 The shader contract (decided 2026-12-07, option (a)): a user shader samples PREMULTIPLIED
-colour, receives gl_Color = (o, o, o, o) for the drawable's opacity o, and returns premultiplied
+colour, receives mcrf_color = (o, o, o, o) for the drawable's opacity o, and returns premultiplied
 colour, which the engine composites once (One, OneMinusSrcAlpha). The idiomatic shader is
-`gl_FragColor = texture2D(texture, uv) * gl_Color;`. A shader that ignores gl_Color does not
+`mcrf_out = texture(mcrf_texture, uv) * mcrf_color;`. A shader that ignores mcrf_color does not
 apply opacity: opacity is the shader's job, as tint is.
 
 Measured on master over a blue background (the issue's table):
-  Frame, opaque white, opacity 0.5, shader `tex * gl_Color`        (31, 31, 223)  want (127, 127, 255)
-  Frame, white @128, opacity 1, shader that ignores gl_Color       (64, 64, 191)  want (128, 128, 255)
+  Frame, opaque white, opacity 0.5, shader `tex * mcrf_color`        (31, 31, 223)  want (127, 127, 255)
+  Frame, white @128, opacity 1, shader that ignores mcrf_color       (64, 64, 191)  want (128, 128, 255)
   Transparent Frame, opacity 0.5, solid white child, uncached      (255, 255, 255) want (127, 127, 255)
   Same, cache_subtree                                              (127, 127, 255) (control)
 
@@ -52,15 +52,13 @@ HALF = (127, 127, 255)      # white at 0.5 over blue (opacity 0.5 -> 127 or 128)
 HALF128 = (128, 128, 255)   # white @128 over blue
 
 TINTED = """
-uniform sampler2D texture;
 void main() {
-    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy) * gl_Color;
+    mcrf_out = texture(mcrf_texture, mcrf_uv) * mcrf_color;
 }
 """
 PASSTHROUGH = """
-uniform sampler2D texture;
 void main() {
-    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+    mcrf_out = texture(mcrf_texture, mcrf_uv);
 }
 """
 
@@ -147,7 +145,7 @@ automation.screenshot(path)
 img = _png.read_png(path, *CROP)
 
 print("Frames")
-check(near(px(img, 25, 25), HALF), "opaque Frame, opacity 0.5, tex*gl_Color: %s, want %s" % (px(img, 25, 25), HALF))
+check(near(px(img, 25, 25), HALF), "opaque Frame, opacity 0.5, tex*mcrf_color: %s, want %s" % (px(img, 25, 25), HALF))
 check(near(px(img, 65, 25), HALF128), "Frame white@128, passthrough shader: %s, want %s" % (px(img, 65, 25), HALF128))
 check(near(px(img, 105, 25), HALF), "uncached Frame opacity reaches its child: %s, want %s" % (px(img, 105, 25), HALF))
 check(near(px(img, 145, 25), HALF), "cache_subtree Frame opacity (control): %s, want %s" % (px(img, 145, 25), HALF))
@@ -158,14 +156,14 @@ check(near(px(img, 225, 25), HALF) and near(px(img, 245, 25), HALF) and near(px(
 check(near(px(img, 285, 25), (63, 63, 255), tol=3), "uncached nested opacity multiplies: %s, want ~(63, 63, 255)" % (px(img, 285, 25),))
 
 print("Sprites")
-check(near(px(img, 18, 68), HALF), "Sprite opaque, opacity 0.5, tex*gl_Color: %s, want %s" % (px(img, 18, 68), HALF))
+check(near(px(img, 18, 68), HALF), "Sprite opaque, opacity 0.5, tex*mcrf_color: %s, want %s" % (px(img, 18, 68), HALF))
 check(near(px(img, 58, 68), HALF128), "Sprite white@128, passthrough: %s, want %s" % (px(img, 58, 68), HALF128))
 check(near(px(img, 98, 68), px(img, 138, 68)),
-      "Sprite white@128, opacity 0.5, tex*gl_Color equals no shader: %s vs %s" % (px(img, 98, 68), px(img, 138, 68)))
+      "Sprite white@128, opacity 0.5, tex*mcrf_color equals no shader: %s vs %s" % (px(img, 98, 68), px(img, 138, 68)))
 
 print("Grids")
 check(near(px(img, 18, 108), px(img, 98, 108)),
-      "Grid opacity 0.5, tex*gl_Color equals no shader: %s vs %s" % (px(img, 18, 108), px(img, 98, 108)))
+      "Grid opacity 0.5, tex*mcrf_color equals no shader: %s vs %s" % (px(img, 18, 108), px(img, 98, 108)))
 check(near(px(img, 18, 108), HALF), "Grid opacity 0.5 reads %s, want %s" % (px(img, 18, 108), HALF))
 check(near(px(img, 58, 108), HALF128), "Grid white@128 tile, passthrough: %s, want %s" % (px(img, 58, 108), HALF128))
 
@@ -176,7 +174,7 @@ pa = (int(ba[0].x + ba[1].x / 2), int(ba[0].y + ba[1].y / 2))
 pb = (int(bb[0].x + bb[1].x / 2), int(bb[0].y + bb[1].y / 2))
 check(near(px(img, *pb), HALF), "Caption opacity 0.5, no shader (ground truth): %s at %s" % (px(img, *pb), pb))
 check(near(px(img, *pa), px(img, *pb)),
-      "Caption opacity 0.5, tex*gl_Color equals no shader: %s vs %s" % (px(img, *pa), px(img, *pb)))
+      "Caption opacity 0.5, tex*mcrf_color equals no shader: %s vs %s" % (px(img, *pa), px(img, *pb)))
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))

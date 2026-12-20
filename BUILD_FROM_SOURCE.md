@@ -9,12 +9,15 @@ sudo apt install build-essential cmake git rsync xvfb \
     libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev \
     libgl-dev libopenal-dev curl xz-utils \
     zlib1g-dev libssl-dev libffi-dev liblzma-dev libbz2-dev libreadline-dev \
-    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev
-make deps        # SFML, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
+    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev \
+    libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev \
+    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev \
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
+make deps        # SFML, SDL3, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
 make             # McRogueFace -> build/mcrogueface
 ```
 
-The last two lines are CPython's optional-module dependencies. `build_python.sh` fails,
+The two lines from `zlib1g-dev` are CPython's optional-module dependencies. `build_python.sh` fails,
 naming the module and its package, if any is missing (the list is
 `tools/cpython_required_modules.tsv`). The WebAssembly deps build
 (`tools/build_deps_wasm.sh`) also needs the native build-python to have `ssl`: CPython's
@@ -24,7 +27,11 @@ No submodule commands are needed: `make deps` shallow-initialises the ones it
 uses. Submodule URLs are HTTPS, so no GitHub SSH key is required (to push over
 SSH: `git config --global url."git@github.com:".pushInsteadOf "https://github.com/"`).
 
-SDL is **not** required — libtcod-headless is built without it.
+The last four lines are SDL3's (#731: the SDL3 backend, built beside SFML from the
+`modules/SDL` and `modules/SDL_mixer` submodules). SDL loads the window-system and audio
+libraries itself at run time, so a missing header would silently leave a driver out;
+`build_deps.sh` fails instead, naming the missing package. libtcod-headless is still built
+without SDL.
 
 ---
 

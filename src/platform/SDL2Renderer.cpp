@@ -1347,16 +1347,11 @@ bool Shader::loadFromMemory(const std::string& shader, Type type) {
         return false;
     }
 
-    // WebGL GLSL ES 1.00 requires an explicit float precision qualifier in the
-    // fragment stage. Inject a guarded default when the author didn't declare
-    // one, so ES-valid shaders that omit precision still compile. (This does not
-    // translate desktop-only constructs like gl_TexCoord / a `texture` sampler —
-    // shaders must target the built-in contract: sample u_texture, read
-    // v_texcoord / v_color. See docs/renderer-parity-investigation.md.)
-    std::string fragSrc = shader;
-    if (fragSrc.find("precision ") == std::string::npos) {
-        fragSrc = "#ifdef GL_ES\nprecision mediump float;\n#endif\n" + fragSrc;
-    }
+    // The source is compiled as given, as sf::Shader does. It is GLSL ES 1.00 against the
+    // vertex stage below (u_texture, v_texcoord, v_color); the engine dialect's prologue that
+    // maps mcrf_texture / mcrf_uv / mcrf_color / mcrf_out onto those names, and declares the
+    // float precision WebGL requires, is the device's (SfmlDevice::createShader, #731).
+    const std::string& fragSrc = shader;
 
     const std::string defaultVertex = R"(
         attribute vec2 a_position;

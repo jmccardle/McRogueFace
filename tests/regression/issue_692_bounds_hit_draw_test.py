@@ -44,9 +44,8 @@ ROTATIONS = (0.0, 30.0, 90.0)
 ORIGINS = ((0.0, 0.0), (20.0, 10.0))
 
 PASSTHROUGH = """
-uniform sampler2D texture;
 void main() {
-    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);
+    mcrf_out = texture(mcrf_texture, mcrf_uv);
 }
 """
 

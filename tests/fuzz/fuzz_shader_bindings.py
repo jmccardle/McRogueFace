@@ -35,7 +35,7 @@ PROP_NAMES = ("x", "y", "opacity", "w", "h", "z_index", "radius", "thickness",
               "rotation", "outline", "not_a_real_property")
 
 GOOD_FRAG = (
-    "uniform float u; void main(){ gl_FragColor = vec4(u,0.0,0.0,1.0); }"
+    "uniform float u; void main(){ mcrf_out = vec4(u,0.0,0.0,1.0); }"
 )
 BAD_FRAG = "this is not glsl {{{"
 

@@ -110,7 +110,7 @@ const std::string& uniformName(std::uint32_t id);   // throws std::out_of_range 
 // shared program object. These are the only kinds a user uniform has (Shader.set_uniform,
 // UniformCollection: floats and 2-4 tuples; Python ints are floats there). The one sampler is
 // not a Uniform: the device binds the draw's texture (DrawCmd::texture, unit 0) to the
-// dialect's sampler itself (`texture` in glsl120-sfml, u_texture in glsl-es100-mcrf).
+// dialect's sampler itself (mcrf_texture, render/ShaderDialect.h).
 struct Uniform {
     std::uint32_t name = 0;
     std::uint8_t count = 0;
@@ -182,12 +182,11 @@ struct Caps {
     bool shaders = false;
     bool native_gl = false;
     unsigned max_texture_size = 0;
-    // The fragment-source convention createShader() accepts (a name only, #755 Q2; #731 makes
-    // one engine dialect):
-    //   "glsl120-sfml":    desktop SFML. GLSL 1.20, gl_TexCoord[0] (normalised), gl_Color,
-    //                      `uniform sampler2D texture`.
-    //   "glsl-es100-mcrf": the web shim (SDL2Renderer). GLSL ES 1.00, v_texcoord, v_color,
-    //                      `uniform sampler2D u_texture`; a default float precision is added.
+    // The fragment-source convention createShader() accepts, a name only (not readable from
+    // Python): "mcrf-glsl-1" (kShaderDialect, render/ShaderDialect.h, #731) on every device that
+    // has shaders: the common subset of GLSL 3.30 and GLSL ES 3.00, reading mcrf_texture,
+    // mcrf_uv and mcrf_color and writing mcrf_out, which the device's prologue declares.
+    // "" on a device without shaders (the null device).
     const char* shader_dialect = "";
 };
 

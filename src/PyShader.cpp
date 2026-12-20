@@ -6,6 +6,7 @@
 #include "Resources.h"
 #include "PyUniformCollection.h"
 #include "render/RenderContext.h"
+#include "render/ShaderDialect.h"
 #include <sstream>
 
 // Static clock for time uniform
@@ -81,6 +82,12 @@ int PyShader::init(PyShaderObject* self, PyObject* args, PyObject* kwds)
 
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|p", const_cast<char**>(keywords),
                                      &source, &dynamic)) {
+        return -1;
+    }
+    // #731: the engine dialect on every device; an old-dialect construct is a source error,
+    // reported before anything is compiled (and whatever the device), never translated.
+    if (auto old = mcrf::render::oldShaderConstruct(source)) {
+        PyErr_Format(PyExc_ValueError, "Shader(): %s", old->c_str());
         return -1;
     }
     if (!mcrf::require_display_py("Shader()")) return -1;  // #451: compiled on the GPU
