@@ -3,7 +3,6 @@
 #include "Common.h"
 #include "Python.h"
 #include "structmember.h"
-#include "IndexTexture.h"
 #include "Resources.h"
 #include <cstring>
 #include <list>

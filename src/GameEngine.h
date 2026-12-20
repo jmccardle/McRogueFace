@@ -5,7 +5,6 @@
 #include <climits>
 #include "Scene.h"
 #include "McRFPy_API.h"
-#include "IndexTexture.h"
 #include "Timer.h"
 #include "PyCallable.h"
 #include "McRogueFaceConfig.h"
@@ -681,9 +680,6 @@ public:
     // is treated as the owner, as it always was.
     bool claimClock();
     bool ownsClock() const;
-
-    // global textures for scripts to access
-    std::vector<IndexTexture> textures;
 
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> scene_ui(std::string scene);
 
