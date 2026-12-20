@@ -67,7 +67,7 @@ struct LoadProps {
 
 // The file is opened here, not by MIX_CreateAudioDecoder(path): SDL_mixer 3.2.6 does not
 // close the stream it opened when the file is not audio it can decode (a leaked FILE and
-// descriptor per failed probe, found by LSan), so the decoder never owns it.
+// descriptor per failed probe, found by LSan), so the decoder never owns it. Tracked as #771.
 struct Decoder {
     SDL_IOStream* io = nullptr;
     MIX_AudioDecoder* d = nullptr;
