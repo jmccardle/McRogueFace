@@ -25,6 +25,7 @@
 #include <ostream>
 #include <sstream>
 #include <vector>
+#include <unordered_map>
 #include <functional>
 #include <chrono>
 #include <algorithm>
@@ -1426,6 +1427,10 @@ struct CurrentTextureType {};
 class Shader {
     unsigned int programId_ = 0;  // OpenGL shader program handle
     bool loaded_ = false;
+    // Uniform locations by name, looked up once per program (as sf::Shader caches them; -1 for
+    // a name the program does not have). #755 S6: every draw with a shader sets its snapshot.
+    std::unordered_map<std::string, int> locations_;
+    int location(const std::string& name);   // Implemented in SDL2Renderer.cpp
 
 public:
     enum Type { Vertex, Geometry, Fragment };

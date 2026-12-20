@@ -2439,6 +2439,7 @@ bool Shader::loadFromMemory(const std::string& shader, Type type) {
             v_texcoord = a_texcoord;
         }
     )";
+    locations_.clear();
     programId_ = SDL2Renderer::getInstance().compileShader(defaultVertex, fragSrc);
     loaded_ = programId_ != 0;
     if (!loaded_) {
@@ -2449,10 +2450,18 @@ bool Shader::loadFromMemory(const std::string& shader, Type type) {
     return loaded_;
 }
 
+int Shader::location(const std::string& name) {
+    auto it = locations_.find(name);
+    if (it != locations_.end()) return it->second;
+    const int loc = glGetUniformLocation(programId_, name.c_str());
+    locations_.emplace(name, loc);
+    return loc;
+}
+
 void Shader::setUniform(const std::string& name, float x) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform1f(loc, x);
     }
 }
@@ -2460,7 +2469,7 @@ void Shader::setUniform(const std::string& name, float x) {
 void Shader::setUniform(const std::string& name, const Vector2f& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform2f(loc, v.x, v.y);
     }
 }
@@ -2468,7 +2477,7 @@ void Shader::setUniform(const std::string& name, const Vector2f& v) {
 void Shader::setUniform(const std::string& name, const Color& color) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform4f(loc, color.r/255.f, color.g/255.f, color.b/255.f, color.a/255.f);
     }
 }
@@ -2480,7 +2489,7 @@ void Shader::setUniform(const std::string& name, const Texture& texture) {
 void Shader::setUniform(const std::string& name, const Glsl::Vec3& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform3f(loc, v.x, v.y, v.z);
     }
 }
@@ -2488,7 +2497,7 @@ void Shader::setUniform(const std::string& name, const Glsl::Vec3& v) {
 void Shader::setUniform(const std::string& name, const Glsl::Vec4& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform4f(loc, v.x, v.y, v.z, v.w);
     }
 }
