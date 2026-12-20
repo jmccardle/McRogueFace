@@ -685,10 +685,14 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
             b.draw(reinterpret_cast<const sf::Vertex*>(tri), 3, sf::Triangles, sf::RenderStates(sx));
             mcrf::dict_steal(out.get(), "triangles", PyBool_FromLong(same(a, b)));
         }
-        // 2. each blend state, textured, against the SFML blend mode it names
-        const std::pair<R::Blend, sf::BlendMode> blends[] = {
+        // 2. each blend state, textured, against the SFML blend mode it names (spelled out
+        //    here, independently of the backend's definitions, #562/#563)
+        using BM = sf::BlendMode;
+        const BM cache_paint(BM::SrcAlpha, BM::OneMinusSrcAlpha, BM::Add, BM::One, BM::OneMinusSrcAlpha, BM::Add);
+        const BM premultiplied(BM::One, BM::OneMinusSrcAlpha, BM::Add);
+        const std::pair<R::Blend, BM> blends[] = {
             {R::Blend::Alpha, sf::BlendAlpha}, {R::Blend::Add, sf::BlendAdd},
-            {R::Blend::CachePaint, kCachePaintBlend}, {R::Blend::Premultiplied, kPremultipliedBlend}};
+            {R::Blend::CachePaint, cache_paint}, {R::Blend::Premultiplied, premultiplied}};
         bool all_blends = true;
         for (const auto& [blend, mode] : blends) {
             const R::Vertex quad[] = {

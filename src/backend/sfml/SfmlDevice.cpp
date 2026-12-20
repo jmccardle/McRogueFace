@@ -16,6 +16,16 @@ static_assert(offsetof(Vertex, uv) == offsetof(sf::Vertex, texCoords), "render::
 
 namespace {
 
+// #562/#563: a cache texture is painted with kCachePaintBlend (the stored colour is
+// premultiplied; stored alpha accumulates as a + (1-a)*dst_a), then composited with
+// kPremultipliedBlend so alpha is not applied twice. Blend::CachePaint and
+// Blend::Premultiplied name them; nothing outside this backend spells them (#755 S4).
+const sf::BlendMode kCachePaintBlend(
+    sf::BlendMode::SrcAlpha, sf::BlendMode::OneMinusSrcAlpha, sf::BlendMode::Add,
+    sf::BlendMode::One, sf::BlendMode::OneMinusSrcAlpha, sf::BlendMode::Add);
+const sf::BlendMode kPremultipliedBlend(
+    sf::BlendMode::One, sf::BlendMode::OneMinusSrcAlpha, sf::BlendMode::Add);
+
 const sf::BlendMode& blendMode(Blend b) {
     switch (b) {
         case Blend::Alpha:         return sf::BlendAlpha;
@@ -194,10 +204,6 @@ Image SfmlDevice::readLegacy(sf::RenderTarget& target) {
         return toImage(img, whole(img.getSize()));
     }
     throw DeviceError("SfmlDevice::readLegacy: the target is neither a window nor a texture");
-}
-
-const sf::Texture& SfmlDevice::legacyTexture(TextureHandle h) {
-    return slot(h, "legacyTexture").sampled();
 }
 
 sf::RenderTexture& SfmlDevice::legacyRenderTexture(TextureHandle h) {

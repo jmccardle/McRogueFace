@@ -27,7 +27,7 @@ public:
     // ascent and the font has none at this size.
     bool baselineShift(float& dy) const;
     // Applies the baseline shift to `text` (its origin; #692: never the drawable's origin or
-    // rotation, which drawTransform() applies at draw time), so `text` holds the unrotated
+    // rotation, which drawAffine() applies at draw time), so `text` holds the unrotated
     // layout placement. False, leaving `text` unchanged, when baselineShift() fails.
     bool syncTextLayout();
     // syncTextLayout() for the Python-facing paths: ValueError when it fails.

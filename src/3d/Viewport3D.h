@@ -7,6 +7,7 @@
 #include "Python.h"
 #include "structmember.h"
 #include "UIDrawable.h"
+#include "render/Texture.h"   // #755
 #include "UIBase.h"
 #include "PyDrawable.h"
 #include "Math3D.h"
@@ -444,8 +445,10 @@ private:
     std::unique_ptr<Shader3D> shader_;
     std::unique_ptr<Shader3D> skinnedShader_;  // For skeletal animation
 
-    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
-    std::unique_ptr<sf::Texture> blitTexture_;
+    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612).
+    // #755: a device texture with a BottomLeft origin (GL rows run bottom-up), so the device
+    // turns its texture coordinates; the engine samples it top-left like any other.
+    mcrf::render::Texture blitTexture_;
 
     // Initialize/cleanup FBO
     void initFBO();

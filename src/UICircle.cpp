@@ -120,7 +120,7 @@ void UICircle::setOutline(float t) {
 void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     if (!visible) return;
 
-    // #692: the shape holds the layout placement (centred on position); drawTransform()
+    // #692: the shape holds the layout placement (centred on position); drawAffine()
     // turns it about position + origin
     shape.setPosition(position);
     shape.setOrigin(radius, radius);

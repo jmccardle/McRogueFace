@@ -102,11 +102,10 @@ public:
     // Initialize chunk tracking arrays
     void initChunks();
 
-    // Render a specific chunk to its cached texture (called when chunk is dirty)
-    virtual void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) = 0;
-
-    // Render the layer content to the cached texture (legacy - marks all dirty)
-    virtual void renderToTexture(int cell_width, int cell_height) = 0;
+    // Render a specific chunk to its cached texture (called when chunk is dirty). #755: through
+    // `ctx`, in a target scope of its own on the chunk's texture.
+    virtual void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                      int cell_width, int cell_height) = 0;
 
     // Render the layer to a RenderTarget with the given transformation parameters
     // Uses cached chunk textures, only re-renders visible dirty chunks
@@ -169,10 +168,8 @@ public:
     void clearPerspective();
 
     // Render a specific chunk to its texture (called when chunk is dirty AND visible)
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
-
-    // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
-    void renderToTexture(int cell_width, int cell_height) override;
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
 
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
@@ -208,10 +205,8 @@ public:
     void fillRect(int x, int y, int width, int height, int tile_index);
 
     // Render a specific chunk to its texture (called when chunk is dirty AND visible)
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
-
-    // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
-    void renderToTexture(int cell_width, int cell_height) override;
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
 
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,

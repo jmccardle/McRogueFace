@@ -1,6 +1,8 @@
 #pragma once
 #include "Common.h"
 #include "render/RenderContext.h"   // #755: what render() draws through
+#include "render/Geometry.h"        // render::Sprite
+#include "render/Texture.h"
 #include <string>
 #include <memory>
 
@@ -23,13 +25,16 @@ public:
     std::string fromScene;
     std::string toScene;
     
-    // Render textures for transition
-    std::unique_ptr<sf::RenderTexture> oldSceneTexture;
-    std::unique_ptr<sf::RenderTexture> newSceneTexture;
-    
-    // Sprites for rendering textures
-    sf::Sprite oldSprite;
-    sf::Sprite newSprite;
+    // The two scene snapshots: device render targets (#755), drawn as sprites by render().
+    mcrf::render::Texture oldScene;
+    mcrf::render::Texture newScene;
+    // #755 hatch until S5: the SFML render texture behind each, which GameEngine points its
+    // render target at to draw a snapshot. Valid after start().
+    auto& oldSceneTarget() { return oldScene.device().legacyRenderTexture(oldScene.handle()); }
+    auto& newSceneTarget() { return newScene.device().legacyRenderTexture(newScene.handle()); }
+
+    mcrf::render::Sprite oldSprite;
+    mcrf::render::Sprite newSprite;
     
     SceneTransition() = default;
     

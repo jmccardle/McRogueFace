@@ -18,7 +18,7 @@ class UISprite: public UIDrawable
 {
 private:
     int sprite_index;
-    sf::Sprite sprite;
+    mcrf::render::Sprite sprite;   // #755: placement, rect and colour; the draw names the texture
 protected:
     std::shared_ptr<PyTexture> ptex;
 public:
@@ -38,8 +38,8 @@ public:
     // entity inheriting its grid's). The sprite keeps no reference to it.
     void render(mcrf::Vector2f, mcrf::render::RenderContext&, const std::shared_ptr<PyTexture>& inherited);
 private:
-    // #755: the draw itself, with `tex` bound to `sprite` for it (the overloads above pass
-    // this sprite's own texture, or the inherited one).
+    // #755: the draw itself, of `sprite` with `tex` (the overloads above pass this sprite's
+    // own texture, or the inherited one).
     void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, const PyTexture& tex);
 public:
     

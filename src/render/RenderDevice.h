@@ -71,10 +71,6 @@ public:
     // snapshots) until S5 gives targets passes of their own. Throws DeviceError for a handle
     // that is not a render target. Valid until the handle is destroyed.
     virtual sf::RenderTexture& legacyRenderTexture(TextureHandle) = 0;
-    // The backend texture behind a handle, for the draw paths that still draw sf::Sprite and
-    // sf::RenderStates on a legacy target until they move onto RenderContext. Valid until the
-    // handle is destroyed.
-    virtual const sf::Texture& legacyTexture(TextureHandle) = 0;
     // The pixels of a target the engine still owns as an SFML object (a render texture, or the
     // window): screenshots, Sprite(snapshot=), the test hooks. S5 makes those device targets
     // and read() replaces this. Throws DeviceError when the read fails.

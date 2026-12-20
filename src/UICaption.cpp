@@ -73,7 +73,7 @@ bool UICaption::syncTextLayout()
     float dy;
     if (!baselineShift(dy)) return false;
     // sf::Transformable maps glyph p to position + (p - origin): moving the glyphs by dy
-    // is origin -dy. #692: origin and rotation are applied at draw time (drawTransform).
+    // is origin -dy. #692: origin and rotation are applied at draw time (drawAffine).
     text.setOrigin(0.0f, -dy);
     text.setRotation(0.0f);
     return true;
@@ -90,7 +90,6 @@ bool UICaption::syncTextLayoutOrRaise()
 
 void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
 
@@ -100,7 +99,7 @@ void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     color.a = static_cast<std::uint8_t>(original_alpha * opacity);
     text.setFillColor(color);
 
-    // The baseline (#478; origin and rotation come from drawTransform). Text that can't be placed is not
+    // The baseline (#478; origin and rotation come from drawAffine). Text that can't be placed is not
     // drawn at a guessed position; say so once.
     if (!syncTextLayout()) {
         if (!layout_warned) {
@@ -152,13 +151,12 @@ void UICaption::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        sf::RenderStates states(sf::Transform().translate(offset) * localToParent());
-        states.shader = shader->shader.get();
-        states.blendMode = kPremultipliedBlend;
-        target.draw(result_sprite, states);
+        ctx.drawLegacy(result_sprite,
+                       mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
+                       mcrf::render::Blend::Premultiplied, shader->shader.get());
     } else {
-        // Standard rendering path (no shader)
-        target.draw(text, drawTransform(offset));
+        // Standard rendering path (no shader). #755: SFML text until S7.
+        ctx.drawLegacy(text, drawAffine(offset));
     }
 
     // Restore original alpha

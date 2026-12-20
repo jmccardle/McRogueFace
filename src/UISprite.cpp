@@ -83,13 +83,12 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 
 void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, const PyTexture& tex)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
-    // #755: `sprite` carries no texture (it may be set up on any thread); bind the device's
-    // here, at draw time, on the render thread. The rect stays.
+    // #755: `sprite` names no texture (it may be set up on any thread); the draw names the
+    // device's, here on the render thread.
     if (tex.getSheetWidth() == 0) return;   // a texture with no sheet: nothing to draw
-    sprite.setTexture(tex.sfTexture());
+    const mcrf::render::TextureHandle handle = tex.handle();
 
     // Apply opacity (multiply with sprite color alpha)
     auto color = sprite.getColor();
@@ -98,7 +97,7 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
     sprite.setColor(color);
 
     // #692: `sprite` holds the layout placement (position and scale, never origin or
-    // rotation); drawTransform() adds the rotation about the origin.
+    // rotation); drawAffine() adds the rotation about the origin.
     sprite.setOrigin(0, 0);
     sprite.setRotation(0);
 
@@ -116,10 +115,13 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         // applied once, as the shader's gl_Color = (o, o, o, o).
         // #692 (Review S8): the intermediate holds the sprite in its local space (top-left at
         // (0, 0)) and is placed with the same transform as the plain path.
-        sf::Sprite temp_sprite = sprite;
+        mcrf::render::Sprite temp_sprite = sprite;
         temp_sprite.setColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_sprite.setPosition(0, 0);  // Render at origin of intermediate texture
-        intermediate.draw(temp_sprite);
+        {
+            auto pass = ctx.legacyPass(intermediate);   // #755 (S5: a transient target)
+            temp_sprite.draw(ctx, handle);
+        }
         intermediate.display();
 
         // Create result sprite from intermediate texture
@@ -137,13 +139,12 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         }
 
         // Draw with shader: premultiplied out, composited once (#563)
-        sf::RenderStates states(sf::Transform().translate(offset) * localToParent());
-        states.shader = shader->shader.get();
-        states.blendMode = kPremultipliedBlend;
-        target.draw(result_sprite, states);
+        ctx.drawLegacy(result_sprite,
+                       mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
+                       mcrf::render::Blend::Premultiplied, shader->shader.get());
     } else {
         // Standard rendering path (no shader)
-        target.draw(sprite, drawTransform(offset));
+        sprite.draw(ctx, handle, drawAffine(offset));
     }
 
     // Restore original alpha
@@ -158,12 +159,13 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
         if (ptex) render(offset, ctx);
         return;   // no texture anywhere: nothing to draw
     }
-    // Drawn as if `inherited` were this sprite's own texture, for this one draw.
-    sf::Sprite own = sprite;
+    // Drawn as if `inherited` were this sprite's own texture (its rect for sprite_index), for
+    // this one draw.
+    mcrf::render::Sprite own = sprite;
     sprite = inherited->sprite(sprite_index, own.getPosition(), own.getScale());
     sprite.setColor(own.getColor());
     render(offset, ctx, *inherited);
-    sprite = own;   // don't keep a pointer into a texture we don't own
+    sprite = own;   // this sprite's own (empty) rect again
 }
 
 void UISprite::setPosition(mcrf::Vector2f pos)
@@ -186,7 +188,7 @@ void UISprite::setTexture(std::shared_ptr<PyTexture> _ptex, int _sprite_index)
         sprite = ptex->sprite(sprite_index, position, sprite.getScale());  // Use base class position
     } else {
         // #454: no texture of its own (an entity inheriting its grid's)
-        sf::Sprite empty;
+        mcrf::render::Sprite empty;
         empty.setPosition(sprite.getPosition());
         empty.setScale(sprite.getScale());
         empty.setColor(sprite.getColor());

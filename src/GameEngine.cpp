@@ -425,20 +425,20 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
         
         // Render current scene to texture
         sf::RenderTarget* original_target = render_target;
-        render_target = transition.oldSceneTexture.get();
-        transition.oldSceneTexture->clear();
+        render_target = &transition.oldSceneTarget();
+        transition.oldSceneTarget().clear();
         drawCurrentScene();
-        transition.oldSceneTexture->display();
+        transition.oldSceneTarget().display();
         
         // Change to new scene
         std::string old_scene = scene;
         scene = sceneName;
         
         // Render new scene to texture
-        render_target = transition.newSceneTexture.get();
-        transition.newSceneTexture->clear();
+        render_target = &transition.newSceneTarget();
+        transition.newSceneTarget().clear();
         drawCurrentScene();
-        transition.newSceneTexture->display();
+        transition.newSceneTarget().display();
         
         // Restore original render target and scene
         render_target = original_target;

@@ -22,8 +22,8 @@ static bool is_terminal(PyTileLayerObject* self) {
     return PyObject_TypeCheck(reinterpret_cast<PyObject*>(self), &mcrfpydef::PyTerminalLayerType);
 }
 
-// #562: a chunk is painted into a transparent RenderTexture with kCachePaintBlend, then
-// composited onto the target with kPremultipliedBlend (see Common.h).
+// #562: a chunk is painted into a transparent RenderTexture with Blend::CachePaint, then
+// composited onto the target with Blend::Premultiplied (see Common.h).
 
 // =============================================================================
 // HeightMap helper functions for layer operations
@@ -223,8 +223,8 @@ void GridLayer::getChunkBounds(int chunk_x, int chunk_y, int& start_x, int& star
 // thread is safe only while holding mcrfpy.lock() (the main thread is then parked between
 // frames); without it, it races this buffer exactly as it already raced the GL context and
 // the chunk state. Its capacity tops out at one full chunk (CHUNK_SIZE^2 cells x 6 vertices).
-static std::vector<sf::Vertex>& chunkVertexScratch() {
-    static std::vector<sf::Vertex> verts;
+static std::vector<mcrf::render::Vertex>& chunkVertexScratch() {
+    static std::vector<mcrf::render::Vertex> verts;
     return verts;
 }
 
@@ -442,7 +442,8 @@ void ColorLayer::resize(int new_grid_x, int new_grid_y) {
 }
 
 // Render a single chunk to its cached texture
-void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void ColorLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                      int cell_width, int cell_height) {
     int chunk_idx = chunk_y * chunks_x + chunk_x;
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
 
@@ -457,7 +458,7 @@ void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, 
 
     // #539: one vertex array for the whole chunk (two triangles per non-transparent cell,
     // positions relative to the chunk origin), drawn once.
-    std::vector<sf::Vertex>& verts = chunkVertexScratch();
+    std::vector<mcrf::render::Vertex>& verts = chunkVertexScratch();
     verts.clear();
     const float cw = static_cast<float>(cell_width), ch = static_cast<float>(cell_height);
     for (int x = start_x; x < end_x; ++x) {
@@ -475,8 +476,10 @@ void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, 
         }
     }
     if (!verts.empty()) {
-        chunk_textures[chunk_idx]->draw(verts.data(), verts.size(), sf::Triangles,
-                                        sf::RenderStates(kCachePaintBlend));
+        auto pass = ctx.legacyPass(*chunk_textures[chunk_idx]);   // #755 (S5: a chunk target)
+        mcrf::render::Pipeline paint;
+        paint.blend = mcrf::render::Blend::CachePaint;
+        ctx.draw(verts, {}, paint);
     }
 
     chunk_textures[chunk_idx]->display();
@@ -484,20 +487,10 @@ void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, 
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-// Legacy: render all chunks (used by fill, resize, etc.)
-void ColorLayer::renderToTexture(int cell_width, int cell_height) {
-    for (int cy = 0; cy < chunks_y; ++cy) {
-        for (int cx = 0; cx < chunks_x; ++cx) {
-            renderChunkToTexture(cx, cy, cell_width, cell_height);
-        }
-    }
-}
-
 void ColorLayer::render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
 
@@ -517,7 +510,7 @@ void ColorLayer::render(mcrf::render::RenderContext& ctx,
 
             // Re-render chunk only if dirty AND visible
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx]) {
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             }
 
             if (!chunk_texture_initialized[chunk_idx]) {
@@ -556,11 +549,11 @@ void ColorLayer::render(mcrf::render::RenderContext& ctx,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
+            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
             chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
             chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
 
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
         }
     }
 }
@@ -637,7 +630,8 @@ std::shared_ptr<PyTexture> TileLayer::drawTexture() const {
 }
 
 // Render a single chunk to its cached texture
-void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void TileLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                     int cell_width, int cell_height) {
     auto texture = drawTexture();
     if (!texture) return;
 
@@ -664,7 +658,7 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
     const float dh = static_cast<float>(texture->getDisplayHeight());
     const float qw = dw * fit.x, qh = dh * fit.y;
 
-    std::vector<sf::Vertex>& verts = chunkVertexScratch();
+    std::vector<mcrf::render::Vertex>& verts = chunkVertexScratch();
     verts.clear();
     // Same cell order as the per-sprite loop this replaces, so that sprites whose display
     // rectangle is larger than the cell overlap their neighbours the same way.
@@ -691,9 +685,11 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
         }
     }
     if (!verts.empty()) {
-        sf::RenderStates states(&texture->sfTexture());
-        states.blendMode = kCachePaintBlend;
-        chunk_textures[chunk_idx]->draw(verts.data(), verts.size(), sf::Triangles, states);
+        const mcrf::render::TextureHandle tex = texture->handle();
+        auto pass = ctx.legacyPass(*chunk_textures[chunk_idx]);   // #755 (S5: a chunk target)
+        mcrf::render::Pipeline paint;
+        paint.blend = mcrf::render::Blend::CachePaint;
+        ctx.draw(verts, tex, paint);
     }
 
     chunk_textures[chunk_idx]->display();
@@ -701,20 +697,10 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-// Legacy: render all chunks (used by fill, resize, etc.)
-void TileLayer::renderToTexture(int cell_width, int cell_height) {
-    for (int cy = 0; cy < chunks_y; ++cy) {
-        for (int cx = 0; cx < chunks_x; ++cx) {
-            renderChunkToTexture(cx, cy, cell_width, cell_height);
-        }
-    }
-}
-
 void TileLayer::render(mcrf::render::RenderContext& ctx,
                       float left_spritepixels, float top_spritepixels,
                       int left_edge, int top_edge, int x_limit, int y_limit,
                       float zoom, int cell_width, int cell_height) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     auto texture = drawTexture();
     if (!visible || !texture) return;
     syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
@@ -741,7 +727,7 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
 
             // Re-render chunk only if dirty AND visible
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx]) {
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             }
 
             if (!chunk_texture_initialized[chunk_idx]) {
@@ -760,9 +746,7 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
                             (x * cell_width - left_spritepixels) * zoom,
                             (y * cell_height - top_spritepixels) * zoom
                         );
-                        sf::Sprite sprite = texture->sprite(tile_index, pixel_pos, fit * zoom);
-                        sprite.setTexture(texture->sfTexture());   // #755: bound at draw time
-                        target.draw(sprite);
+                        texture->sprite(tile_index, pixel_pos, fit * zoom).draw(ctx, texture->handle());
                     }
                 }
                 continue;
@@ -780,11 +764,11 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
+            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
             chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
             chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
 
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
         }
     }
 }

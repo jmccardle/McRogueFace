@@ -47,7 +47,6 @@ public:
                             const Affine2D& transform, Blend blend, const sf::Shader* shader) override;
     void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) override;
     sf::RenderTexture& legacyRenderTexture(TextureHandle) override;
-    const sf::Texture& legacyTexture(TextureHandle) override;
     Image readLegacy(sf::RenderTarget& target) override;
 
 private:
