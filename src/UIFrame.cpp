@@ -146,7 +146,6 @@ void UIFrame::onPositionChanged()
 
 void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // Check visibility
     if (!visible) return;
 
@@ -239,7 +238,8 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // Draw the RenderTexture sprite (single blit!)
         if (use_render_texture) {
             // #692: the texture is the frame's local space; place it like the box.
-            sf::RenderStates placed(sf::Transform().translate(offset) * localToParent());
+            const mcrf::render::Affine2D placed =
+                mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent();
             render_sprite.setPosition(0, 0);
             render_sprite.setOrigin(0, 0);
             render_sprite.setRotation(0);
@@ -261,12 +261,10 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                     uniforms->applyTo(*shader->shader);
                 }
 
-                placed.shader = shader->shader.get();
-                placed.blendMode = kPremultipliedBlend;  // #563: premultiplied out, composited once
-                target.draw(render_sprite, placed);
+                // #563: premultiplied out, composited once
+                ctx.drawLegacy(render_sprite, placed, mcrf::render::Blend::Premultiplied, shader->shader.get());
             } else {
-                placed.blendMode = kPremultipliedBlend;
-                target.draw(render_sprite, placed);
+                ctx.drawLegacy(render_sprite, placed, mcrf::render::Blend::Premultiplied);
             }
         }
     } else if (opacity < 1.0f && !children->empty() && renderOpacityGroup(offset, ctx, original_fill_alpha, original_outline_alpha)) {
@@ -277,7 +275,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             opacity_group.reset();
             opacity_group_size = {0, 0};
         }
-        // #692: box holds the layout position; origin and rotation come from drawTransform
+        // #692: box holds the layout position; origin and rotation come from drawAffine
         box.setPosition(position);
         box.setOrigin(0, 0);
         box.setRotation(0);
@@ -373,7 +371,7 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
     composite.setColor(mcrf::Color(o, o, o, o));
     const sf::View saved = target.getView();
     target.setView(target.getDefaultView());
-    target.draw(composite, kPremultipliedBlend);
+    ctx.drawLegacy(composite, {}, mcrf::render::Blend::Premultiplied);
     target.setView(saved);
     return true;
 }

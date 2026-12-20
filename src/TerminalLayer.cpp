@@ -1759,7 +1759,7 @@ bool TerminalLayer::deliverCompletedSelection() {
 // =============================================================================
 
 void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float ch,
-                                      float ox, float oy, float s, std::vector<sf::Vertex>& verts) const {
+                                      float ox, float oy, float s, std::vector<mcrf::render::Vertex>& verts) const {
     const PyTexture& tex = *texture;
     const FontAtlasData& fa = *tex.font_atlas;
     const int sheet_w = tex.getSheetWidth();
@@ -1875,12 +1875,13 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
 }
 
 // One buffer for every terminal layer: a chunk is built and drawn before the next one starts.
-static std::vector<sf::Vertex>& terminalVertexScratch() {
-    static std::vector<sf::Vertex> verts;
+static std::vector<mcrf::render::Vertex>& terminalVertexScratch() {
+    static std::vector<mcrf::render::Vertex> verts;
     return verts;
 }
 
-void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void TerminalLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                         int cell_width, int cell_height) {
     if (!texture || !texture->font_atlas) return;
     const int chunk_idx = chunk_y * chunks_x + chunk_x;
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
@@ -1894,9 +1895,11 @@ void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_widt
     fillChunkVertices(chunk_x, chunk_y, static_cast<float>(cell_width), static_cast<float>(cell_height),
                       0.f, 0.f, 1.f, verts);
     if (!verts.empty()) {
-        sf::RenderStates states(&texture->sfTexture());
-        states.blendMode = kCachePaintBlend;
-        rt.draw(verts.data(), verts.size(), sf::Triangles, states);
+        const mcrf::render::TextureHandle tex = texture->handle();
+        auto pass = ctx.legacyPass(rt);   // #755 (S5: a chunk target)
+        mcrf::render::Pipeline paint;
+        paint.blend = mcrf::render::Blend::CachePaint;
+        ctx.draw(verts, tex, paint);
     }
     rt.display();
     chunk_dirty[chunk_idx] = false;
@@ -1906,7 +1909,6 @@ void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_widt
 
 void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                                float zoom, int cell_width, int cell_height) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!show_cursor || !cursor_in_view_ || !cursor_visible_) return;
     if (cursor_blinking_ && blink_interval_ms_ > 0 && !blink_on_) return;
     if (cursor_x_ >= grid_x || cursor_y_ >= grid_y) return;
@@ -1931,7 +1933,9 @@ void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spri
     const float ox = (x0 * cw - left_spritepixels) * zoom, oy = (cursor_y_ * ch - top_spritepixels) * zoom;
     const float w = cw * span;
 
-    std::vector<sf::Vertex> v;
+    // A member scratch (#755 plan §3: no vector allocated per draw).
+    std::vector<mcrf::render::Vertex>& v = cursor_verts_;
+    v.clear();
     auto solid = [&](float a, float b, float c, float d, mcrf::Color col) {
         const mcrf::Vector2f uv(wu, wv);
         const mcrf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
@@ -1973,14 +1977,13 @@ void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spri
             break;
         }
     }
-    if (!v.empty()) target.draw(v.data(), v.size(), sf::Triangles, sf::RenderStates(&tex.sfTexture()));
+    if (!v.empty()) ctx.draw(v, tex.handle());
 }
 
 void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                            float left_spritepixels, float top_spritepixels,
                            int left_edge, int top_edge, int x_limit, int y_limit,
                            float zoom, int cell_width, int cell_height) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     try {
         sync(false);
     } catch (const std::exception& e) {
@@ -2004,7 +2007,7 @@ void TerminalLayer::render(mcrf::render::RenderContext& ctx,
         for (int cx = chunk_left; cx <= chunk_right; ++cx) {
             const int chunk_idx = cy * chunks_x + cx;
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx])
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             int start_x, start_y, end_x, end_y;
             getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
             const float dest_x = (start_x * cell_width - left_spritepixels) * zoom;
@@ -2015,14 +2018,13 @@ void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                 verts.clear();
                 fillChunkVertices(cx, cy, static_cast<float>(cell_width), static_cast<float>(cell_height),
                                   dest_x, dest_y, zoom, verts);
-                if (!verts.empty())
-                    target.draw(verts.data(), verts.size(), sf::Triangles, sf::RenderStates(&texture->sfTexture()));
+                if (!verts.empty()) ctx.draw(verts, texture->handle());
                 continue;
             }
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
+            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());   // #755: S5 makes it a target
             chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
             chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            ctx.drawLegacy(chunk_sprite, {}, mcrf::render::Blend::Premultiplied);
         }
     }
     // The cursor is drawn over the cached chunks, never into them.

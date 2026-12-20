@@ -109,40 +109,31 @@ Viewport3D::~Viewport3D() {
 // =============================================================================
 
 void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
 #ifdef MCRF_HAS_GL
+    // Every raw GL call -- GL initialisation and the one-time FBO/shader/geometry setup
+    // included, which bind textures, buffers and framebuffers -- runs in ctx.runNative(), on
+    // the current target's GL context with the backend's own state saved and restored around
+    // it (#755; on SFML that is push/popGLStates plus the #583 cache reset, in the backend).
     // #585: GL is initialised on first need, on the context of the target being drawn
     // (headless that context exists only once a frame is drawn, #451). When it cannot be,
     // the viewport fails loudly; it never draws a stand-in.
-    if (!gl::isGLReady()) {
-        target.setActive(true);
-        if (!gl::initGL()) {
-            reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
-                                "(GLAD failed to load the GL functions on the render context)");
+    bool gl_ready = true;
+    ctx.runNative([&] {
+        if (!gl::isGLReady() && !gl::initGL()) {
+            gl_ready = false;
             return;
         }
+        if (fbo_ == 0) initFBO();
+        if (!shader_) initShader();
+        if (fbo_ != 0) render3DContent();
+    });
+    if (!gl_ready) {
+        reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
+                            "(GLAD failed to load the GL functions on the render context)");
+        return;
     }
-
-    // Every raw GL call -- the one-time FBO/shader/geometry setup included, which binds
-    // textures, buffers and framebuffers -- runs between push/popGLStates, so SFML's own
-    // state is restored after it.
-#if !defined(MCRF_SDL2)
-    target.pushGLStates();
-#endif
-    if (fbo_ == 0) initFBO();
-    if (!shader_) initShader();
-
-    if (fbo_ != 0) render3DContent();
-
-#if !defined(MCRF_SDL2)
-    target.popGLStates();
-    // #583: popGLStates restores the real client-array state but not SFML's cache of it, so
-    // after an untextured draw the cache says "texcoords enabled" while they are disabled,
-    // and every later textured draw (this viewport's blit included) samples one texel.
-    target.resetGLStates();
-#endif
 
     if (fbo_ == 0 || !blitTexture_) {
         reportRenderFailure("Viewport3D cannot render: its framebuffer could not be created");
@@ -815,19 +806,24 @@ void Viewport3D::renderBillboards(const mat4& view, const mat4& proj) {
 void Viewport3D::initFBO() {
     if (fbo_ != 0) return;  // Already initialized
 
-    // #612: the 3D pass renders straight into the sf::Texture the viewport draws, so the
-    // frame never leaves the GPU (it used to be read back with glReadPixels, flipped on the
-    // CPU and re-uploaded every frame). The FBO does not own the texture.
-    auto texture = std::make_unique<sf::Texture>();
-    if (!texture->create(internalWidth_, internalHeight_)) return;  // render() reports it
-    texture->setSmooth(false);  // nearest-neighbour upscaling: the PS1 look
-#if defined(MCRF_SDL2)
-    // GL rows run bottom-up; SDL2's Sprite flips V for textures marked like a RenderTexture's.
-    // (SFML: the blit flips with a negative-height texture rect instead.)
-    texture->setFlippedY(true);
-#endif
-    fbo_ = gl::createFramebufferForTexture(texture->getNativeHandle(), internalWidth_, internalHeight_,
-                                           &depthRenderbuffer_);
+    // #612: the 3D pass renders straight into the texture the viewport draws, so the frame
+    // never leaves the GPU (it used to be read back with glReadPixels, flipped on the CPU and
+    // re-uploaded every frame). The FBO does not own the texture.
+    // #755: a device texture; its origin is BottomLeft because GL rows run bottom-up, and the
+    // device turns its texture coordinates when it is drawn (the flip that used to be a
+    // negative-height sprite rect on SFML and a flipped texture on the web shim).
+    mcrf::render::TextureDesc desc;
+    desc.size = mcrf::Vector2u(static_cast<unsigned>(internalWidth_), static_cast<unsigned>(internalHeight_));
+    desc.filter = mcrf::render::Filter::Nearest;   // nearest-neighbour upscaling: the PS1 look
+    desc.origin = mcrf::render::Origin::BottomLeft;
+    mcrf::render::Texture texture;
+    try {
+        texture = mcrf::render::Texture::create(desc);
+    } catch (const mcrf::render::DeviceError&) {
+        return;  // render() reports it
+    }
+    fbo_ = gl::createFramebufferForTexture(texture.device().nativeTexture(texture.handle()),
+                                           internalWidth_, internalHeight_, &depthRenderbuffer_);
     if (fbo_ != 0) blitTexture_ = std::move(texture);
 }
 
@@ -1224,30 +1220,30 @@ void Viewport3D::render3DContent() {
 }
 
 void Viewport3D::blitToScreen(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
-    // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
-    // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
-    // texture, a clip_children/cache_subtree parent's texture) through the target's view and
-    // the states SFML tracks; no raw GL here.
+    // render_resolution to the viewport's size, nearest-neighbour. A sprite draw through the
+    // context (#755), so it goes to whatever the target is (the window, a screenshot's
+    // offscreen texture, a clip_children/cache_subtree parent's texture); no raw GL here. The
+    // texture's rows are bottom-up (Origin::BottomLeft): the device turns the coordinates.
+    // A render::Sprite, not drawTexture(): its corners come from the scale, as the
+    // sf::Sprite this replaced computed them, so the pixels are the same to the last bit.
     //
     // ALPHA CONVENTION: the framebuffer holds PREMULTIPLIED colour. The clear colour is
     // premultiplied, the fragment shader writes (rgb * a, a), and the only blending 3D pass
     // (billboards) blends with (ONE, ONE_MINUS_SRC_ALPHA). So the blit composites with
-    // kPremultipliedBlend, and `opacity` scales colour and alpha alike with a sprite colour of
-    // (o, o, o, o) -- the same contract as a Frame's cached texture (#562, Common.h). Drawn
-    // into such a cache it stores premultiplied colour, as that cache expects.
-    sf::Sprite sprite(*blitTexture_);
-#if !defined(MCRF_SDL2)
-    // GL rows run bottom-up: flip V with a negative-height texture rect.
-    sprite.setTextureRect(mcrf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
-#endif
+    // Blend::Premultiplied, and `opacity` scales colour and alpha alike with a sprite colour
+    // of (o, o, o, o) -- the same contract as a Frame's cached texture (#562). Drawn into such
+    // a cache it stores premultiplied colour, as that cache expects.
+    mcrf::render::Sprite sprite;
+    sprite.setTextureRect(mcrf::IntRect(0, 0, internalWidth_, internalHeight_));
     sprite.setPosition(position + offset);
     sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
     // UIDrawable opacity, premultiplied (see above)
     const auto o = static_cast<std::uint8_t>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
     sprite.setColor(mcrf::Color(o, o, o, o));
-    target.draw(sprite, kPremultipliedBlend);
+    mcrf::render::Pipeline composite;
+    composite.blend = mcrf::render::Blend::Premultiplied;
+    sprite.draw(ctx, blitTexture_.handle(), composite);
 }
 
 // =============================================================================

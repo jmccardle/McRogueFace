@@ -447,7 +447,7 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     // #562/#563: the whole chain is premultiplied, with or without a shader -- the textures are
     // cleared with the premultiplied fill, layers/entities/overlays draw into them with plain alpha
     // blending (which keeps a premultiplied destination premultiplied), and the result is composited
-    // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
+    // with Blend::Premultiplied (drawOutput). A shader samples it premultiplied and returns
     // premultiplied colour.
     const mcrf::Color clear_fill = mcrf::Color(
         static_cast<std::uint8_t>(fill_color.r * fill_color.a / 255.0f + 0.5f),
@@ -633,7 +633,10 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         rotatedSprite.setRotation(camera_rotation);
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
         rotatedSprite.setTextureRect(mcrf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
-        renderTexture.draw(rotatedSprite, kPremultipliedBlend);
+        {
+            auto pass = ctx.legacyPass(renderTexture);   // #755
+            ctx.drawLegacy(rotatedSprite, {}, mcrf::render::Blend::Premultiplied);
+        }
         renderTexture.display();
         output.setPosition(box.getPosition());
         output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
@@ -663,25 +666,23 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
 // which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
 // applied: the output sprite was always drawn at full opacity.)
-// #692: `output` holds the layout placement (the box's top-left); drawTransform() turns it
+// #692: `output` holds the layout placement (the box's top-left); drawAffine() turns it
 // about pos + origin.
 void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     const auto o = static_cast<std::uint8_t>(255 * opacity);
     output.setColor(mcrf::Color(o, o, o, o));
     output.setPosition(box.getPosition());
     output.setOrigin(0, 0);
     output.setRotation(0);
-    sf::RenderStates states(drawTransform(offset));
-    states.blendMode = kPremultipliedBlend;
-    if (shader && shader->shader) {
+    auto* sh = (shader && shader->shader) ? shader->shader.get() : nullptr;
+    if (sh) {
         mcrf::Vector2f resolution(box.getSize().x, box.getSize().y);
-        PyShader::applyEngineUniforms(*shader->shader, resolution);
-        if (uniforms) uniforms->applyTo(*shader->shader);
-        states.shader = shader->shader.get();
+        PyShader::applyEngineUniforms(*sh, resolution);
+        if (uniforms) uniforms->applyTo(*sh);
     }
-    target.draw(output, states);
+    // #755: the raster is a render texture until S5
+    ctx.drawLegacy(output, drawAffine(offset), mcrf::render::Blend::Premultiplied, sh);
 }
 
 // #730: the hit-test descends into the overlay children (grid-world pixels, #360) in the

@@ -3,6 +3,7 @@
 #include "Python.h"
 #include "render/Image.h"
 #include "render/Texture.h"   // #755
+#include "render/Geometry.h"  // #755: render::Sprite
 
 class PyTexture;
 #include "PyTextureFont.h"  // #547: FontAtlasData
@@ -89,18 +90,14 @@ public:
 
     // The texture rect of sprite `index` (display bounds applied, #235).
     mcrf::IntRect spriteRect(int index) const;
-    // Sprite `index` placed at `pos` with scale `s`, WITHOUT a texture (#755): made anywhere,
-    // since a UISprite's setters run under mcrfpy.lock() on other threads, while the device
-    // texture exists on the device thread. A draw path binds it first, keeping the rect:
-    //     sprite.setTexture(ptex->sfTexture());
-    // An empty sprite (no rect) when the texture has no sheet; never bind that one.
-    sf::Sprite sprite(int index, mcrf::Vector2f pos = mcrf::Vector2f(0, 0), mcrf::Vector2f s = mcrf::Vector2f(1.0, 1.0)) const;
+    // Sprite `index` placed at `pos` with scale `s` (#755: a render::Sprite holds no texture,
+    // so this is made anywhere -- a UISprite's setters run under mcrfpy.lock() on other
+    // threads -- and the draw names handle(), on the device thread):
+    //     sprite.draw(ctx, ptex->handle());
+    // An empty sprite (no rect: it draws nothing) when the texture has no sheet.
+    mcrf::render::Sprite sprite(int index, mcrf::Vector2f pos = mcrf::Vector2f(0, 0), mcrf::Vector2f s = mcrf::Vector2f(1.0, 1.0)) const;
     int getSpriteCount() const { return sheet_width * sheet_height; }
     int getSheetWidth() const { return sheet_width; }
-    // The backing texture, for drawing vertex arrays (#539). Texture coordinates are pixels.
-    // #755 migration hatch: the backend's texture for handle() (RenderDevice::legacyTexture),
-    // for the draw paths S4 moves onto RenderContext::draw. Draw paths only (realises).
-    const sf::Texture& sfTexture() const { const auto h = handle(); return gpu.device().legacyTexture(h); }
 
     // #430: the one cache-aware conversion. Returns the live wrapper for `tex` if one
     // exists (so `x.texture is x.texture`, and a Texture the user built comes back as

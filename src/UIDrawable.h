@@ -452,7 +452,7 @@ public:
     // `origin` is a point in local space, in drawn pixels, and only the rotation pivot: with
     // rotation 0 it has no effect. render(), the click and hover tests and `bounds` all derive
     // from localToParent(); no type keeps transform code of its own.
-    sf::Transform localToParent() const;
+    mcrf::render::Affine2D localToParent() const;
     mcrf::Vector2f localToParentPoint(mcrf::Vector2f local) const;   // localToParent() applied to one point
     mcrf::Vector2f parentToLocal(mcrf::Vector2f p) const;             // its inverse
     // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
@@ -473,12 +473,10 @@ public:
     virtual mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const { return c; }   // its exact inverse
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
-    // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
-    // origin or rotation: translate(offset) * localToParent() * translate(-position).
-    sf::Transform drawTransform(mcrf::Vector2f offset) const;
-    // #755: the same transform for RenderContext draws (render/Geometry.h shapes), combined
-    // step for step as drawTransform() is, so both give the same matrix to the last bit.
-    // drawTransform() goes when the last sf::Sprite / sf::Text draw does (S4, S7).
+    // shape / sprite / text / vertex positions each type stores, which never carry origin or
+    // rotation: translate(offset) * localToParent() * translate(-position). #755: combined
+    // step for step as the sf::Transform it replaces (drawTransform, gone in S4) was, so the
+    // matrix is the same to the last bit.
     mcrf::render::Affine2D drawAffine(mcrf::Vector2f offset) const;
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset

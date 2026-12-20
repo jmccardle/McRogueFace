@@ -161,14 +161,14 @@ mcrf::IntRect PyTexture::spriteRect(int index) const
                          getDisplayWidth(), getDisplayHeight());
 }
 
-sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s) const
+mcrf::render::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s) const
 {
     // Protect against division by zero if texture failed to load
     if (sheet_width == 0 || sheet_height == 0) {
         // Return an empty sprite
-        return sf::Sprite();
+        return mcrf::render::Sprite();
     }
-    auto sprite = sf::Sprite();
+    mcrf::render::Sprite sprite;
     sprite.setTextureRect(spriteRect(index));
     sprite.setPosition(pos);
     sprite.setScale(s);

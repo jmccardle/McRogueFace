@@ -1,5 +1,6 @@
 #include "render/RenderContext.h"
 #include "render/RenderDevice.h"
+#include "render/Geometry.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -26,7 +27,8 @@ void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandl
     cmd.uniforms = uniforms;
     cmd.transform = transforms_.back();
     // Immediate: the device draws from the caller's vertices; nothing is copied.
-    device_.drawLegacy(legacyTarget(), cmd, vertices,
+    requireTarget();
+    device_.drawLegacy(*targets_.back(), cmd, vertices,
                        uniforms.count ? uniforms_.data() + uniforms.first : nullptr);
     stats_.draws++;
     stats_.vertices += cmd.vertex_count;
@@ -43,6 +45,37 @@ void RenderContext::drawTexture(TextureHandle texture, mcrf::FloatRect src, mcrf
     Pipeline p;
     p.blend = blend;
     draw(quad_.data(), quad_.size(), texture, p);
+}
+
+void RenderContext::drawSmallStrip(const Vertex* strip, std::size_t n, const Affine2D& t,
+                                    TextureHandle texture, Pipeline pipeline) {
+    if (n > 4) throw std::logic_error("RenderContext::drawSmallStrip: more than 4 vertices");
+    if (n < 3) return;
+    // sf::RenderTarget::draw, vertexCount <= 4: each position through states.transform
+    // (sf::Transform::transformPoint, which is Affine2D::apply), the rest copied.
+    const Affine2D full = transforms_.back() * t;
+    Vertex placed[4];
+    for (std::size_t i = 0; i < n; ++i) {
+        placed[i] = strip[i];
+        placed[i].pos = full.apply(strip[i].pos);
+    }
+    quad_.clear();
+    geom::stripToList(placed, n, quad_);
+    DrawCmd cmd;   // transform: identity, as SFML's vertex cache loads it
+    cmd.vertex_count = static_cast<std::uint32_t>(quad_.size());
+    cmd.texture = texture;
+    cmd.pipeline = pipeline;
+    requireTarget();
+    device_.drawLegacy(*targets_.back(), cmd, quad_.data(), nullptr);
+    stats_.draws++;
+    stats_.vertices += cmd.vertex_count;
+}
+
+void RenderContext::drawLegacy(const sf::Drawable& drawable, const Affine2D& t, Blend blend,
+                               const sf::Shader* shader) {
+    requireTarget();
+    device_.drawLegacyDrawable(*targets_.back(), drawable, transforms_.back() * t, blend, shader);
+    stats_.draws++;
 }
 
 UniformSpan RenderContext::uniforms(std::initializer_list<Uniform> values) {
@@ -66,12 +99,15 @@ RenderContext::TransformScope::~TransformScope() {
 }
 
 void RenderContext::popTransform(std::size_t depth) {
-    if (depth != transforms_.size() || depth < 2) scopeOrderBroken("transform scope");
+    if (depth != transforms_.size() || depth < 2 || (!pass_base_.empty() && depth <= pass_base_.back()))
+        scopeOrderBroken("transform scope");
     transforms_.pop_back();
 }
 
 RenderContext::LegacyPass RenderContext::legacyPass(sf::RenderTarget& target) {
     targets_.push_back(&target);
+    transforms_.push_back(Affine2D{});   // a target scope starts at identity
+    pass_base_.push_back(transforms_.size());
     return LegacyPass(this, targets_.size());
 }
 
@@ -81,21 +117,32 @@ RenderContext::LegacyPass::~LegacyPass() {
 
 void RenderContext::popTarget(std::size_t depth) {
     if (depth != targets_.size() || depth == 0) scopeOrderBroken("target scope");
+    if (transforms_.size() != pass_base_.back()) scopeOrderBroken("transform scope (inside a target scope)");
     targets_.pop_back();
+    pass_base_.pop_back();
+    transforms_.pop_back();
     if (targets_.empty()) uniforms_.clear();   // the outermost scope: the frame's snapshots end
 }
 
-sf::RenderTarget& RenderContext::legacyTarget() const {
+void RenderContext::requireTarget() const {
     if (targets_.empty())
         throw std::logic_error("RenderContext: drawing with no target scope open "
                                "(open one with legacyPass() at the render's entry point)");
+}
+
+sf::RenderTarget& RenderContext::legacyTarget() const {
+    requireTarget();
+    if (transforms_.size() != pass_base_.back())
+        throw std::logic_error("RenderContext::legacyTarget: a transform is pushed, and the raw "
+                               "target would ignore it (draw through the context instead)");
     return *targets_.back();
 }
 
 void RenderContext::runNative(const std::function<void()>& gl_work) {
     if (!device_.caps().native_gl)
         throw DeviceError("RenderContext::runNative: this device has no native GL");
-    device_.runNativeLegacy(legacyTarget(), gl_work);
+    requireTarget();
+    device_.runNativeLegacy(*targets_.back(), gl_work);
 }
 
 } // namespace mcrf::render

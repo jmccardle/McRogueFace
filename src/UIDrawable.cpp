@@ -1081,13 +1081,15 @@ void UIDrawable::removeFromParent() {
 
 // #692: the one origin convention (UIDrawable.h). origin is only the pivot, so an
 // unrotated drawable is a plain translation whatever its origin.
-sf::Transform UIDrawable::localToParent() const {
-    sf::Transform t;
-    t.translate(position);
+// #755: combined step for step as sf::Transform's translate/rotate combine (the matrix is
+// bit-identical to the sf::Transform this used to return).
+mcrf::render::Affine2D UIDrawable::localToParent() const {
+    using mcrf::render::Affine2D;
+    Affine2D t = Affine2D{} * Affine2D::translate(position);
     if (rotation != 0.0f) {
-        t.translate(origin);
-        t.rotate(rotation);
-        t.translate(-origin);
+        t = t * Affine2D::translate(origin);
+        t = t * Affine2D::rotate(rotation);
+        t = t * Affine2D::translate(-origin);
     }
     return t;
 }
@@ -1126,19 +1128,6 @@ mcrf::FloatRect UIDrawable::drawnBounds() const {
     const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
                                      {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
     return boundsOfLocalPoints(corners, 4);
-}
-
-sf::Transform UIDrawable::drawTransform(mcrf::Vector2f offset) const {
-    sf::Transform t;
-    t.translate(offset);
-    if (rotation != 0.0f) {
-        // translate(position) * pivot * translate(-position) = rotation about position + origin
-        const mcrf::Vector2f pivot = position + origin;
-        t.translate(pivot);
-        t.rotate(rotation);
-        t.translate(-pivot);
-    }
-    return t;
 }
 
 mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {

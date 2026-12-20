@@ -60,7 +60,8 @@ public:
 
     // ---- GridLayer / TileLayer --------------------------------------------------------
     void resize(int new_grid_x, int new_grid_y) override;
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
@@ -286,7 +287,7 @@ private:
     void endHold();
     void fillChunkVertices(int chunk_x, int chunk_y, float cell_w, float cell_h,
                            float origin_x, float origin_y, float scale,
-                           std::vector<sf::Vertex>& verts) const;
+                           std::vector<mcrf::render::Vertex>& verts) const;
     // A mouse event the selection gesture takes (it is then neither reported nor swallowed).
     bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
                         bool reporting);
@@ -295,6 +296,7 @@ private:
     // True when a selection exists and its last cell has been pruned from the scrollback; the
     // emulator then moves its ends to the oldest retained cell, which is not what was selected.
     bool selectionPruned() const;
+    std::vector<mcrf::render::Vertex> cursor_verts_;   // drawCursor's scratch, reused (#755)
     void drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                     float zoom, int cell_width, int cell_height);
 

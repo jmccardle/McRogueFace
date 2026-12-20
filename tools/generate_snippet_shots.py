@@ -15,6 +15,18 @@ review -- see Gitea #381.
 --out writes the images to DIR instead of snippet-shots/; tools/shot_diff.py compares two
 such directories pixel by pixel (the desktop pixel gate of #755, workflow in its docstring).
 
+ENVIRONMENT. The pixels depend on the Mesa rasterizer: shots must come from llvmpipe, Mesa's
+default software GL. Under GALLIUM_DRIVER=softpipe (the slow reference rasterizer) about 168
+of 358 shots differ from an llvmpipe capture, 2D ones by one level in a channel and 3D ones
+(Viewport3D) by up to ~190 levels on edge pixels. Xvfb depth (16/24/30), -noreset, screen
+size, LIBGL_ALWAYS_SOFTWARE, LP_NUM_THREADS and LP_NATIVE_VECTOR_WIDTH made no difference.
+So this tool starts its own Xvfb (1280x1024x24 -noreset, a free display number, stopped at
+exit), runs the engine with DISPLAY pointing at it and GALLIUM_DRIVER=llvmpipe, and ignores
+any DISPLAY or GALLIUM_DRIVER it inherits; wrapping it in xvfb-run is harmless but
+unnecessary:
+
+    python3 tools/generate_snippet_shots.py -j 8 --out <empty dir>
+
 For each snippet it runs a THREE-stage --exec chain in headless mode:
 
     _seed.py  ->  <snippet>.py  ->  _screenshot.py
@@ -161,6 +173,29 @@ def capture(path, env_base):
     return "fail", f"no SHOT_OK (exit {proc.returncode})"
 
 
+def start_xvfb():
+    """Start a private Xvfb with fixed settings; return (process, display name).
+
+    The fixed server, not whatever DISPLAY the caller has, is what keeps captures
+    comparable. Xvfb picks a free display number itself and reports it on -displayfd.
+    """
+    rfd, wfd = os.pipe()
+    try:
+        proc = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1280x1024x24", "-noreset"],
+            pass_fds=(wfd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        sys.exit("generate_snippet_shots: Xvfb not found (install xvfb)")
+    finally:
+        os.close(wfd)
+    with os.fdopen(rfd) as f:
+        number = f.readline().strip()
+    if not number.isdigit():
+        proc.kill()
+        sys.exit("generate_snippet_shots: Xvfb did not start")
+    return proc, ":" + number
+
+
 def main():
     global SHOT_DIR
     ap = argparse.ArgumentParser(description="Generate snippet preview screenshots.")
@@ -191,7 +226,19 @@ def main():
         sys.exit(f"engine not built: {MCROGUEFACE} (run `make` first, or set MCRF_BUILD_DIR)")
     SHOT_DIR = os.path.abspath(args.out)
     os.makedirs(SHOT_DIR, exist_ok=True)
+    xvfb, display = start_xvfb()
+    try:
+        run(args, wanted, display)
+    finally:
+        xvfb.terminate()
+        xvfb.wait()
+
+
+def run(args, wanted, display):
     env_base = os.environ.copy()
+    env_base["DISPLAY"] = display
+    env_base["GALLIUM_DRIVER"] = "llvmpipe"
+    env_base.pop("LIBGL_ALWAYS_SOFTWARE", None)
     lib = os.path.join(BUILD_DIR, "lib")
     env_base["LD_LIBRARY_PATH"] = os.pathsep.join(
         p for p in (lib, env_base.get("LD_LIBRARY_PATH", "")) if p

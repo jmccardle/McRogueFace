@@ -170,4 +170,49 @@ private:
     std::vector<mcrf::Vector2f> points_;
 };
 
+// sf::Sprite (S4): a textured quad with sf::Transformable's placement. The sprite holds no
+// texture: the draw names it (a sprite may be set up on any thread, while a device texture is
+// used on the device thread only, render/Texture.h). Defaults are SFML's: an empty texture
+// rect, white, at (0, 0) with origin (0, 0), rotation 0 and scale 1.
+// Its four vertices are sf::Sprite's (updatePositions / updateTexCoords: corners from the
+// rect's absolute size, texture coordinates from its signed edges, so a negative width or
+// height mirrors), drawn with RenderContext::drawSmallStrip, which transforms them on the CPU
+// as SFML transforms every draw of 4 vertices or fewer: the pixels are sf::Sprite's.
+class Sprite {
+public:
+    void setPosition(mcrf::Vector2f p) { position_ = p; }
+    void setPosition(float x, float y) { position_ = {x, y}; }
+    const mcrf::Vector2f& getPosition() const { return position_; }
+    void move(mcrf::Vector2f d) { position_.x += d.x; position_.y += d.y; }
+    void setOrigin(mcrf::Vector2f o) { origin_ = o; }
+    void setOrigin(float x, float y) { origin_ = {x, y}; }
+    const mcrf::Vector2f& getOrigin() const { return origin_; }
+    void setRotation(float degrees);   // kept in [0, 360), as sf::Transformable keeps it
+    float getRotation() const { return rotation_; }
+    void setScale(mcrf::Vector2f s) { scale_ = s; }
+    void setScale(float x, float y) { scale_ = {x, y}; }
+    const mcrf::Vector2f& getScale() const { return scale_; }
+    Affine2D getTransform() const { return geom::placement(position_, origin_, rotation_, scale_); }
+
+    void setTextureRect(const mcrf::IntRect& r) { rect_ = r; }
+    const mcrf::IntRect& getTextureRect() const { return rect_; }
+    void setColor(mcrf::Color c) { color_ = c; }
+    const mcrf::Color& getColor() const { return color_; }
+
+    // sf::Sprite::getLocalBounds ({0, 0, |w|, |h|} of the rect) and getGlobalBounds.
+    mcrf::FloatRect getLocalBounds() const;
+    mcrf::FloatRect getGlobalBounds() const;
+
+    // Under ctx's transform * this sprite's (sf::Sprite::draw); the second form puts `states`
+    // between them, as target.draw(sprite, states) did. An empty rect draws nothing.
+    void draw(RenderContext& ctx, TextureHandle texture, Pipeline pipeline = {}) const;
+    void draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline = {}) const;
+
+private:
+    mcrf::Vector2f position_{0.f, 0.f}, origin_{0.f, 0.f}, scale_{1.f, 1.f};
+    float rotation_ = 0.f;
+    mcrf::IntRect rect_{0, 0, 0, 0};
+    mcrf::Color color_{255, 255, 255};
+};
+
 } // namespace mcrf::render

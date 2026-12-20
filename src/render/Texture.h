@@ -9,7 +9,7 @@
 // and give it back through the device thread too (destroy() below queues it).
 // SfmlDevice checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
 // once known, any thread), and the migration hatches, which run on whichever thread renders
-// a legacy target (drawLegacy, runNativeLegacy, legacyTexture, readLegacy) until S5/S8.
+// a legacy target (drawLegacy, drawLegacyDrawable, runNativeLegacy, legacyRenderTexture, readLegacy) until S5/S8.
 
 #include "render/RenderDevice.h"
 

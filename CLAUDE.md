@@ -951,10 +951,10 @@ device thread** (the one that created the engine; debug builds abort otherwise,
 another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
 realise), and one released on another thread is queued and destroyed at the next frame
 (`collectReleasedTextures`). So code that may run on another thread (constructors, setters) never
-calls `handle()`, `sfTexture()` or `nativeTexture()`; `PyTexture::sprite()` returns an unbound
-sprite, which a draw path binds with `sprite.setTexture(ptex->sfTexture())`. `sfTexture()`
-(`RenderDevice::legacyTexture`) and `RenderDevice::readLegacy` are migration hatches for the draw
-paths and readbacks that still use SFML objects; 3D samples a texture by
+calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
+holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
+`RenderDevice::readLegacy` is the migration hatch for the readbacks that still use SFML objects;
+3D samples a texture by
 `PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
 `issue_755_texture_release_thread_test.py`.
 
@@ -967,9 +967,28 @@ has the free functions (`tessellate`, `placement`, `transformRect`, `bounds`, `r
 `CircleShape` and `ConvexShape` are retained shapes with SFML's setters and defaults, rebuilt
 lazily, drawn with `shape.draw(ctx)` or `shape.draw(ctx, states)` (the transform pushed on the
 context, combined as `sf::Transform` combines). Geometry kept in parent coordinates is drawn
-under `UIDrawable::drawAffine(offset)`, the `render::Affine2D` twin of `drawTransform()` (which
-stays for the sprite and text paths until they move). Hit-testing never asks a shape: it is
-`containsLocal()` / `localBounds()` per drawable (#692).
+under `UIDrawable::drawAffine(offset)`; `localToParent()` is a `render::Affine2D` too (both
+combined step for step as the `sf::Transform`s they replaced). Hit-testing never asks a shape: it
+is `containsLocal()` / `localBounds()` per drawable (#692).
+
+**Textured batches (#755 S4).** Sprites, entities, particles, tile/colour layer chunks, the
+TerminalLayer (chunks, fallback, cursor), the scene transition and the Viewport3D blit draw
+through `RenderContext` with device texture handles (`PyTexture::handle()`): vertex lists with
+`ctx.draw(verts, handle, pipeline)` (`render::Vertex` is `sf::Vertex`'s layout; scratch buffers
+are `std::vector<render::Vertex>`), quads with `render::Sprite` (`sf::Sprite`'s vertices, drawn by
+`ctx.drawSmallStrip`, which transforms a draw of 4 vertices or fewer on the CPU as SFML's vertex
+cache did, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`CachePaint` and
+`Premultiplied` are defined in the backend only). A texture written by native GL (the 3D FBO's
+colour attachment) is created with `Origin::BottomLeft`, and the device turns its texture
+coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
+saves, restores and resets SFML's state, #583). **What still draws SFML objects**, until S5/S7,
+does it through `ctx.drawLegacy(drawable, affine, blend, shader)`: render-texture sprites (Frame
+cache / opacity group, chunk composites, GridView output and its rotation, shader composites)
+and Caption's text; the widget, console and profiler labels still draw on `ctx.legacyTarget()`.
+**Transform stack:** every context draw, `drawLegacy` included, is transformed by
+`ctx.transform()`; a target scope (`legacyPass`) starts its own stack at identity; transforms are
+pushed around leaf geometry only, never around a `render()`; and `ctx.legacyTarget()` (the raw
+target: text draws, views, clears) throws while a transform is pushed in the current scope.
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what

@@ -123,7 +123,7 @@ private:
     std::vector<float> px, py, vx, vy, age, life;
     double emit_accum = 0.0;            // fractional particles owed by `rate`
     uint64_t rng_state = 0;             // PCG32
-    std::vector<sf::Vertex> verts;      // render scratch, reused between frames
+    std::vector<mcrf::render::Vertex> verts;   // render scratch, reused between frames
 
     uint32_t nextU32();
     float nextUnit();                   // [0, 1)

@@ -151,16 +151,15 @@ void UIParticleEmitter::setMaxParticles(int n) {
 // =============================================================================
 
 void UIParticleEmitter::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible || px.empty()) return;
 
     mcrf::FloatRect tr(0, 0, 0, 0);
-    const sf::Texture* tex = nullptr;
+    mcrf::render::TextureHandle tex;   // null: untextured (vertex colour only)
     if (ptex) {
         mcrf::IntRect ir = ptex->spriteRect(sprite_index);
         tr = mcrf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
                            static_cast<float>(ir.width), static_cast<float>(ir.height));
-        tex = &ptex->sfTexture();
+        tex = ptex->handle();
     }
 
     const size_t n = px.size();
@@ -180,15 +179,14 @@ void UIParticleEmitter::render(mcrf::Vector2f offset, mcrf::render::RenderContex
         const mcrf::Vector2f p2(x + half, y + half), p3(x - half, y + half);
         const mcrf::Vector2f t0(tr.left, tr.top), t1(tr.left + tr.width, tr.top);
         const mcrf::Vector2f t2(tr.left + tr.width, tr.top + tr.height), t3(tr.left, tr.top + tr.height);
-        sf::Vertex* v = &verts[i * 6];
-        v[0] = sf::Vertex(p0, c, t0); v[1] = sf::Vertex(p1, c, t1); v[2] = sf::Vertex(p2, c, t2);
-        v[3] = sf::Vertex(p0, c, t0); v[4] = sf::Vertex(p2, c, t2); v[5] = sf::Vertex(p3, c, t3);
+        mcrf::render::Vertex* v = &verts[i * 6];
+        v[0] = {p0, c, t0}; v[1] = {p1, c, t1}; v[2] = {p2, c, t2};
+        v[3] = {p0, c, t0}; v[4] = {p2, c, t2}; v[5] = {p3, c, t3};
     }
 
-    // RenderStates(const Texture*) is the one textured form all three backends share (#539).
-    sf::RenderStates states = tex ? sf::RenderStates(tex) : sf::RenderStates();
-    states.blendMode = (blend == Blend::ADD) ? sf::BlendAdd : sf::BlendAlpha;
-    target.draw(verts.data(), verts.size(), sf::Triangles, states);
+    mcrf::render::Pipeline pipeline;
+    pipeline.blend = (blend == Blend::ADD) ? mcrf::render::Blend::Add : mcrf::render::Blend::Alpha;
+    ctx.draw(verts, tex, pipeline);
 }
 
 mcrf::FloatRect UIParticleEmitter::layoutBounds() const {

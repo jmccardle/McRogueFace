@@ -25,6 +25,11 @@ the desktop snippet shots byte-identical (except the steps that keep a ledger):
     # 3. compare
     python3 tools/shot_diff.py .claude/scratch/shots-base .claude/scratch/shots-tip
 
+The captures must come from Mesa's llvmpipe rasterizer (GALLIUM_DRIVER=softpipe differs
+from it in about half the shots, by up to ~190 levels in 3D); generate_snippet_shots.py
+starts its own Xvfb (1280x1024x24 -noreset) and forces llvmpipe, so the command above gives
+the same pixels wherever it runs. Xvfb depth, -noreset and -j do not matter.
+
 Use an empty --out directory for each capture: the generator overwrites but never deletes,
 so an old directory can hold an image of a snippet that no longer produces one.
 generate_snippet_shots.py reads the engine from build/ (or MCRF_BUILD_DIR), so a base
