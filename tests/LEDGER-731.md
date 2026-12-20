@@ -53,3 +53,30 @@ backend name in text.
 | `tests/unit/shader_dialect_test.py` | the dialect compiles; `Shader.source` is the user's text; `mcrf_uv` orientation (y 1 at the top); compile-error lines are the user's; every old construct is a ValueError naming it, its line and its replacement; comments and longer identifiers are not | feat/shader-dialect |
 | `tests/integration/shaders_guide_recipes_test.py` | every fence of docs/shaders.md runs and its claims hold by pixels | feat/shader-dialect |
 | `tests/wasm/run_wasm_tests.py::shader_dialect` | on the web: two dialect shaders draw (tint, `mcrf_uv` ramp) and old constructs are refused by name | feat/shader-dialect |
+
+### feat/sdl3-platform
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/integration/_x11_input.py` | (helper, not a test) private Xvfb; a windowed child that drives its own window with xdotool in its startup script, so the first frame's input pass reads the events before anything is drawn | feat/sdl3-platform |
+| `tests/integration/platform_key_table_x11_test.py` | all 101 keys from a real X keyboard (XTEST) arrive as SFML 2.6 named them (value = position in `mcrf::Key`), PRESSED then RELEASED; KP_Enter is ENTER, KP_Delete is PERIOD; keypad digits stay NUMPAD_n with NumLock on. The plan's `key_table_sdl3_test` (hooks) is instead compile-time `static_assert`s in `src/backend/sdl3/Sdl3Keys.h` (every Key once, no SDL key code twice, round trip) plus this test | feat/sdl3-platform |
+| `tests/integration/text_control_chars_test.py` | Backspace, Tab, Enter, Escape, KP_Enter, Delete reach `on_key` and never `on_text`; printable and shifted keys type their text (pinned on SFML first) | feat/sdl3-platform |
+| `tests/integration/key_repeat_x11_test.py` | T6 on the desktop: a held key is PRESSED, REPEATED (>= 3), RELEASED, and each repeat types its text | feat/sdl3-platform |
+| `tests/integration/platform_events_x11_test.py` | real pointer motion, buttons LEFT/MIDDLE/RIGHT/X1/X2, wheel in four directions (#548 signs), `mouse.left/middle/right` real-time state, a window-system resize (`on_resize`), focus out and back (`on_unfocus`, `on_focus`) | feat/sdl3-platform |
+| `tests/integration/platform_clipboard_x11_test.py` | the clipboard both ways with another X client (xclip), non-ASCII text, before the first frame (`clipboard_system_test.py` needs the owner to run frames) | feat/sdl3-platform |
+| `tests/integration/window_recreate_test.py` | #757: `resolution` and `fullscreen` keep the style (WM_NORMAL_HINTS), `framerate_limit` and `vsync`; a windowed window the desktop's size reads `fullscreen` False; leaving fullscreen restores style and size | feat/sdl3-platform |
+
+## 4. Behaviour that differs below the engine (no test or shot changes)
+
+A difference between the backends' raw events that no engine path reads. Entered only with the
+reason it cannot be observed, demonstrated.
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+
+### feat/sdl3-platform
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| SFML on X11 sends `TextEntered` 8, 9, 13, 27 (and 127) for Backspace, Tab, Enter, Escape (and Delete): it forwards whatever `Xutf8LookupString` returns (SFML `WindowImplX11.cpp:1831-1859`, only 0 skipped); SDL3 sends no text for them (`SDL_SendKeyboardText` drops text that starts with a control character, SDL `src/events/SDL_keyboard.c:777`) | `GameEngine::dispatchText` drops every code point below 0x20 and 0x7F-0x9F before `scene.on_text`, the overlay or any drawable (#495); `filterDevInput` only swallows text after a hotkey, without reading it; the TerminalLayer gets text only through `dispatchText` | `tests/integration/text_control_chars_test.py` passes on both builds | feat/sdl3-platform |
+| **Open, needs a decision (observable):** Alt+letter. Measured on Xvfb (XTEST): SFML types the letter (`on_text('a')` for LAlt+A and RAlt+A); SDL3 types nothing (SDL X11 sends no text while Ctrl or Alt is held, `SDL_x11events.c:1141`). Super+A types `a` on both; Ctrl+A on neither (SFML's 0x01 is dropped by `dispatchText`) | It is seen: a focused TextInput/TextArea gets `a` on Alt+A in the SFML build only. Not matched in B3 (it would mean synthesising text from key codes in the backend, around SDL's IME path); reported to the coordinator | none yet (probe: `.claude/scratch/dbg_alt.py` in the B3 worktree, not committed) | feat/sdl3-platform |
