@@ -1097,13 +1097,19 @@ draws: `PyShader::drawUniforms(ctx, shader, resolution, collection)` builds ever
 evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipeline, span)`). A
 `render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
 uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
-dialect's sampler. `caps().shader_dialect` names the convention the device compiles
-(`glsl120-sfml`: `gl_TexCoord[0]`, `gl_Color`, `uniform sampler2D texture`; the web shim's
-`glsl-es100-mcrf`: `v_texcoord`, `v_color`, `u_texture`); it is a name only (#731 makes one engine
-dialect), and Python cannot read it. Uniform locations are cached per program (SFML's own cache,
+dialect's sampler. **One engine dialect (#731, `src/render/ShaderDialect.h`, user page
+`docs/shaders.md`):** the user reads `mcrf_texture`, `mcrf_uv` (y 1 at the top, as before) and
+`mcrf_color` and writes `mcrf_out`; each device prepends its own prologue declaring them, ending in
+a `#line` that keeps the log's line numbers the user's (SFML: `#version 130` over its fixed-function
+inputs; the web shim: macros onto its GLSL ES 1.00 names). `PyShader::init` refuses an old
+construct (`gl_FragColor`, `gl_TexCoord`, `gl_Color`, `texture2D`, `sampler2D texture`,
+`#version`) with a `ValueError` before compiling (`oldShaderConstruct`): never translate one.
+`caps().shader_dialect` is `"mcrf-glsl-1"` (`""` on the null device), a name only; Python cannot
+read it. Uniform locations are cached per program (SFML's own cache,
 the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
-Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
-`tests/unit/render_shaders_probe_test.py` (hooks build).
+Gates: `tests/regression/issue_755_shader_uniforms_test.py`, `tests/unit/shader_dialect_test.py`,
+`tests/integration/shaders_guide_recipes_test.py` and `tests/unit/render_shaders_probe_test.py`
+(hooks build).
 
 **Text (#755 S7).** The engine draws its own text on every backend: `src/render/text/`, ported
 from SFML 2.6 (`sfml-port` in THIRD_PARTY_LICENSES.md). A `Font` (`render/text/Font.h`) is one

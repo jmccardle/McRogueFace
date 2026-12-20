@@ -24,11 +24,10 @@ import mcrfpy
 
 W, H = mcrfpy.Window.get().game_resolution
 COLOR = """
-uniform sampler2D texture;
 uniform vec4 col;
 void main() {
-    vec4 t = texture2D(texture, gl_TexCoord[0].xy);
-    gl_FragColor = vec4(col.rgb, 1.0) * t.a;
+    vec4 t = texture(mcrf_texture, mcrf_uv);
+    mcrf_out = vec4(col.rgb, 1.0) * t.a;
 }
 """
 failures = []
@@ -79,10 +78,9 @@ check(near(pixel(img, 155, 35), (255, 255, 0)),
 
 # A binding is evaluated per draw: one shader, two callables.
 GREEN = """
-uniform sampler2D texture;
 uniform float g;
 void main() {
-    gl_FragColor = vec4(0.0, g, 0.0, 1.0) * texture2D(texture, gl_TexCoord[0].xy).a;
+    mcrf_out = vec4(0.0, g, 0.0, 1.0) * texture(mcrf_texture, mcrf_uv).a;
 }
 """
 gshader = mcrfpy.Shader(GREEN)

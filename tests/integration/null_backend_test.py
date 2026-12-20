@@ -122,7 +122,7 @@ expect_raise("Sprite(snapshot=)", lambda: mcrfpy.Sprite(snapshot=frame), "NO_RAS
 other = mcrfpy.Scene("null_probe_2")
 expect_raise("a scene transition",
              lambda: other.activate(transition=mcrfpy.Transition.FADE, duration=0.5), "NO_RASTERIZER")
-expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { gl_FragColor = vec4(1.0); }"),
+expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { mcrf_out = vec4(1.0); }"),
              "no rasterizer")
 expect_raise("Sound(file)", lambda: mcrfpy.Sound("assets/sfx/splat1.ogg"), "Failed to load")
 mcrfpy.step(0.016)   # the engine carries on
