@@ -270,11 +270,15 @@ PyObject* McRFPy_Automation::_screenshot(PyObject* self, PyObject* args) {
 
     // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("automation.screenshot()")) return NULL;
-    sf::Image image;
+    mcrf::Image image;
     if (!engine->captureFrame(image)) return NULL;
-    if (image.saveToFile(filename)) {
+    std::string why;
+    if (image.saveToFile(filename, &why)) {
         Py_RETURN_TRUE;
     }
+    // A save that fails returns False (pinned by validate_screenshot_test.py); the reason goes
+    // to stderr, as SFML's encoder reported it before #755.
+    std::cerr << "Failed to save image \"" << filename << "\": " << why << std::endl;
     Py_RETURN_FALSE;
 }
 

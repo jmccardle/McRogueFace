@@ -42,6 +42,7 @@ public:
     void drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                     const Uniform* uniforms) override;
     void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) override;
+    Image readLegacy(sf::RenderTarget& target) override;
 
 private:
     struct TextureSlot {

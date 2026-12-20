@@ -6,6 +6,7 @@
 // the device through RenderContext (RenderContext.h).
 
 #include "Common.h"   // mcrf::Vector2f, mcrf::Color, ... (#754); engine structs from S11
+#include "render/Image.h"
 
 #include <cmath>
 #include <cstdint>
@@ -136,12 +137,8 @@ struct Frame {
     void clear() { vertices.clear(); uniforms.clear(); cmds.clear(); passes.clear(); }
 };
 
-// RGBA8 pixels, rows top to bottom, origin top-left. S2 replaces this with mcrf::Image
-// (stb_image / stb_image_write); the layout stays.
-struct Image {
-    mcrf::Vector2u size;
-    std::vector<std::uint8_t> rgba;
-};
+// Readback returns mcrf::Image (render/Image.h): RGBA8, rows top to bottom, origin top-left.
+using mcrf::Image;
 
 // What this build's device can do.
 struct Caps {

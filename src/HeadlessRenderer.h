@@ -19,7 +19,6 @@ public:
     bool created() const { return render_texture != nullptr; }
     // Creates the texture. Throws mcrf::NoDisplayError when there is no display.
     sf::RenderTarget& getRenderTarget();
-    void saveScreenshot(const std::string& path);
     void display();  // Finalize the current frame
     bool isOpen() const { return true; }  // Always "open" in headless mode
 };

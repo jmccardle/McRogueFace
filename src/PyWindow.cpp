@@ -389,23 +389,21 @@ PyObject* PyWindow::screenshot(PyWindowObject* self, PyObject* args, PyObject* k
     
     // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("Window.screenshot()")) return NULL;
-    sf::Image screenshot;
+    mcrf::Image screenshot;
     if (!game->captureFrame(screenshot)) return NULL;  // #568: same rule as automation.screenshot()
 
     // Save to file if filename provided
     if (filename) {
-        if (!screenshot.saveToFile(filename)) {
-            PyErr_SetString(PyExc_IOError, "Failed to save screenshot");
+        std::string why;
+        if (!screenshot.saveToFile(filename, &why)) {
+            PyErr_Format(PyExc_IOError, "Failed to save screenshot: %s", why.c_str());
             return NULL;
         }
         Py_RETURN_NONE;
     }
     
     // Otherwise return as bytes
-    auto pixels = screenshot.getPixelsPtr();
-    auto size = screenshot.getSize();
-    
-    return PyBytes_FromStringAndSize((const char*)pixels, size.x * size.y * 4);
+    return PyBytes_FromStringAndSize((const char*)screenshot.pixels(), (Py_ssize_t)screenshot.byteSize());
 }
 
 PyObject* PyWindow::get_game_resolution(PyWindowObject* self, void* closure)

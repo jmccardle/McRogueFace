@@ -36,12 +36,13 @@ Image toImage(const sf::Image& img, mcrf::IntRect region) {
     if (region.left < 0 || region.top < 0 || region.width < 0 || region.height < 0 ||
         unsigned(region.left + region.width) > size.x || unsigned(region.top + region.height) > size.y)
         throw DeviceError("SfmlDevice: read region outside the texture");
-    Image out;
-    out.size = mcrf::Vector2u(unsigned(region.width), unsigned(region.height));
-    out.rgba.resize(std::size_t(region.width) * region.height * 4);
+    if (region.left == 0 && region.top == 0 && unsigned(region.width) == size.x &&
+        unsigned(region.height) == size.y)   // (the web shim's IntRect has no operator==)
+        return Image(size, img.getPixelsPtr());
+    Image out(mcrf::Vector2u(unsigned(region.width), unsigned(region.height)), mcrf::Color::Transparent);
     const std::uint8_t* src = img.getPixelsPtr();
     for (int y = 0; y < region.height; ++y)
-        std::memcpy(out.rgba.data() + std::size_t(y) * region.width * 4,
+        std::memcpy(out.pixels() + std::size_t(y) * region.width * 4,
                     src + (std::size_t(region.top + y) * size.x + region.left) * 4,
                     std::size_t(region.width) * 4);
     return out;
@@ -142,20 +143,24 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
 }
 
 Image SfmlDevice::readBackbuffer() {
-    sf::RenderTarget& bb = backbuffer_();
-    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
+    return readLegacy(backbuffer_());
+}
+
+Image SfmlDevice::readLegacy(sf::RenderTarget& target) {
+    if (auto* rt = dynamic_cast<sf::RenderTexture*>(&target)) {
+        rt->display();   // what has been drawn so far
         const sf::Image img = rt->getTexture().copyToImage();
         return toImage(img, whole(img.getSize()));
     }
-    if (auto* win = dynamic_cast<sf::RenderWindow*>(&bb)) {
+    if (auto* win = dynamic_cast<sf::RenderWindow*>(&target)) {
         sf::Texture tex;
         if (!tex.create(win->getSize().x, win->getSize().y))
-            throw DeviceError("SfmlDevice::readBackbuffer: could not create the readback texture");
+            throw DeviceError("SfmlDevice::readLegacy: could not create the readback texture");
         tex.update(*win);
         const sf::Image img = tex.copyToImage();
         return toImage(img, whole(img.getSize()));
     }
-    throw DeviceError("SfmlDevice::readBackbuffer: the backbuffer is neither a window nor a texture");
+    throw DeviceError("SfmlDevice::readLegacy: the target is neither a window nor a texture");
 }
 
 // ---- Shaders ------------------------------------------------------------------------------

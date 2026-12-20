@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace sf { class RenderTarget; }   // the migration hatch below; gone by S8
+namespace sf { class RenderTarget; }   // the migration hatches below; gone by S8
 
 namespace mcrf::render {
 
@@ -59,6 +59,10 @@ public:
     // runNative on `target`'s GL context, with the backend's state of that target saved,
     // restored and its cache reset afterwards (#583).
     virtual void runNativeLegacy(sf::RenderTarget& target, const std::function<void()>& gl_work) = 0;
+    // The pixels of a target the engine still owns as an SFML object (a render texture, or the
+    // window): screenshots, Sprite(snapshot=), the test hooks. S5 makes those device targets
+    // and read() replaces this. Throws DeviceError when the read fails.
+    virtual Image readLegacy(sf::RenderTarget& target) = 0;
 };
 
 } // namespace mcrf::render
