@@ -2328,8 +2328,10 @@ bool GameEngine::captureOnDeviceThread(mcrf::Image& out, bool with_overlay) {
         }
         target = &capture_target;
     }
-    renderScene(target, gameViewFor(size));
     try {
+        // #755 S12: inside the try, so a device that cannot draw at all (the null backend's
+        // acquireBackbuffer) is this call's RuntimeError.
+        renderScene(target, gameViewFor(size));
         if (with_overlay && !main_overlay.empty()) {   // a second pass, as doFrame draws it
             const mcrf::render::View v = main_overlay.view(size);
             auto pass = target ? render_context->beginPass(*target, std::nullopt, v)

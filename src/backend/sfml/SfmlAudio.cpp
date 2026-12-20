@@ -8,12 +8,12 @@
 // before exit() (#400, #468). sf::InputSoundFile is not an AlResource, so probe() and
 // decode() never open the device (#406).
 //
-// The web build (MCRF_SDL2) and the headless build (MCRF_HEADLESS) compile this same
-// file against their sf:: stand-ins (platform/SDL2Types.h: SDL_mixer; HeadlessTypes.h:
-// silent stubs). Neither has InputSoundFile, and their SoundBuffer opens no device.
+// The web build (MCRF_SDL2) compiles this same file against the shim's sf:: stand-ins
+// (platform/SDL2Types.h: SDL_mixer), which has no InputSoundFile and whose SoundBuffer
+// opens no device.
 
-#include "backend/sfml/Convert.h"   // the SFML graphics headers, or the web/headless sf:: stand-ins
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
+#include "backend/sfml/Convert.h"   // the SFML graphics headers, or the web shim's sf:: stand-ins
+#if !defined(MCRF_SDL2)
 #include <SFML/Audio.hpp>
 #define MCRF_SFML_INPUT_SOUND_FILE 1
 #endif

@@ -12,9 +12,7 @@
 
 #include "Common.h"
 
-#if defined(MCRF_HEADLESS)
-#include "platform/HeadlessTypes.h"
-#elif defined(MCRF_SDL2)
+#if defined(MCRF_SDL2)
 #include "platform/SDL2Types.h"
 #else
 #include <SFML/Graphics.hpp>

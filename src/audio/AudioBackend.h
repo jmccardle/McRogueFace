@@ -6,10 +6,10 @@
 // and streams that play a file. A backend implements it; engine code never names the
 // backend's own types.
 //
-//   * backend/sfml/SfmlAudio.cpp  -- the device backend (`platform_backend()`). On the
-//     desktop it is SFML Audio (OpenAL); compiled against the web shim it is SDL_mixer,
-//     and against the headless stubs it is silent.
-//   * backend/null/NullAudio.cpp  -- the null device, used while audio is off and after
+//   * backend/<name>/  -- the device backend (`platform_backend()`). backend/sfml/SfmlAudio.cpp
+//     is SFML Audio (OpenAL) on the desktop and SDL_mixer compiled against the web shim;
+//     backend/null/NullAudioBackend.cpp (the null build) has no device and no decoder.
+//   * audio/NullAudio.cpp  -- the null device, used while audio is off and after
 //     shutdown(): silent voices and streams that keep their settings, built on the
 //     device backend's file functions (probe, decode), which open no device.
 //
@@ -92,7 +92,7 @@ public:
 // opens nothing; its device objects open the device on first use.
 Backend& platform_backend();
 
-// The null device (backend/null/): what a Source holds while audio is off or after
+// The null device (audio/NullAudio.cpp): what a Source holds while audio is off or after
 // shutdown(). Its file functions are the device backend's.
 Backend& null_backend();
 std::unique_ptr<Buffer> silent_buffer(float seconds);

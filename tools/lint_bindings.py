@@ -80,9 +80,11 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    backend-type's), `namespace sf` (a forward declaration), `using namespace
                    sf`, an #include <SFML/...>, an #include of a backend/ header outside
                    src/backend/ (the backend defines the engine's factory functions instead:
-                   render/DeviceFactory.h, platform/Platform.h), or of the web/headless sf::
-                   stand-ins (platform/SDL2Types.h, HeadlessTypes.h, SDL2Renderer.h). Only
-                   src/backend/sfml/ and src/platform/ may use SFML. Its baseline is its own
+                   render/DeviceFactory.h, platform/Platform.h) or of another backend's
+                   header inside one, or of the web shim's sf:: stand-ins
+                   (platform/SDL2Types.h, SDL2Renderer.h). Only src/backend/sfml/ and
+                   src/platform/ may use SFML: src/backend/null/ is backend code (it may
+                   include its own headers) with no SFML at all. Its baseline is its own
                    file, tools/lint_backend_baseline.txt (same format, also shrink-only; empty
                    since #755 S11). HARD_FILES (src/Common.h, src/EngineTypes.h: every engine
                    file includes them) can never be baselined: a finding there always fails,
@@ -709,9 +711,10 @@ def check_backend_types(src: bytes, tree, rel: str) -> list:
 
 # #755: where SFML may appear at all. Engine code includes no backend/ header (S11: the backend
 # defines render::createDevice and the platform functions), and none of the platform headers
-# that define the web/headless sf:: stand-ins.
+# that define the web shim's sf:: stand-ins. A backend (src/backend/<name>/) includes its own
+# headers only; the null backend (S12) is not in BACKEND_LEAK_DIRS: it has no SFML at all.
 BACKEND_LEAK_DIRS = ("src/backend/sfml/", "src/platform/")
-SF_STANDIN_HEADERS = ("SDL2Types.h", "HeadlessTypes.h", "SDL2Renderer.h")
+SF_STANDIN_HEADERS = ("SDL2Types.h", "SDL2Renderer.h")
 # #755 S11: every engine file includes these; their findings are never baselined.
 HARD_FILES = ("src/Common.h", "src/EngineTypes.h")
 HARD_RULES = ("backend-leak", "backend-type")
@@ -752,6 +755,9 @@ def check_backend_leak(src: bytes, tree, rel: str) -> list:
                 add(n, f"#include {inc}")
             elif re.match(r'"backend/', inc) and not rel.startswith("src/backend/"):
                 add(n, f"#include {inc}: engine code includes no backend header")
+            elif re.match(r'"backend/', inc) and \
+                    inc.strip('"').split("/")[1] != rel.split("/")[2]:
+                add(n, f"#include {inc}: a backend includes only its own headers")
             elif inc.strip('"<>').rsplit("/", 1)[-1] in SF_STANDIN_HEADERS:
                 add(n, f"#include {inc}: the backend's sf:: stand-ins, for src/backend/ and src/platform/ only")
     return out

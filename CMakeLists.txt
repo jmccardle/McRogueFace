@@ -8,8 +8,14 @@ project(McRogueFace)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-# Headless build option (no SFML, no graphics - for server/testing/Emscripten prep)
-option(MCRF_HEADLESS "Build without graphics dependencies (SFML)" OFF)
+# The backend (#755): what implements the render device, the window/platform layer and audio
+# (src/backend/<name>/, the only code that names a backend library).
+#   sfml  SFML 2.6 on the desktop; on the web (MCRF_SDL2) the same backend compiled over the
+#         SDL2 + OpenGL ES 2 shim (src/platform/SDL2Types.h).
+#   null  No window system, no rasterizer, no audio device (src/backend/null/): links no SFML,
+#         GL or X11. Runs --headless only; anything that draws or reads pixels raises.
+set(MCRF_BACKEND "sfml" CACHE STRING "Render/platform/audio backend: sfml or null")
+set_property(CACHE MCRF_BACKEND PROPERTY STRINGS sfml null)
 
 # SDL2 backend option (SDL2 + OpenGL ES 2 - for Emscripten/WebGL, Android, cross-platform)
 option(MCRF_SDL2 "Build with SDL2+OpenGL ES 2 backend instead of SFML" OFF)
@@ -37,6 +43,21 @@ option(MCRF_PROFILE "Profiling build for perf/Callgrind (use with RelWithDebInfo
 # it (runtime.check_no_test_hooks refuses such a binary), and mcrfpy is identical either way.
 option(MCRF_TEST_HOOKS "Build the _mcrf_testhooks module for tests (never for release)" OFF)
 option(MCRF_FRAME_POINTERS "Keep the frame-pointer chain so perf/eBPF/gdb can unwind engine <-> Python stacks (PEP 831)" ON)
+
+if(NOT MCRF_BACKEND MATCHES "^(sfml|null)$")
+    message(FATAL_ERROR "MCRF_BACKEND must be sfml or null, not '${MCRF_BACKEND}'")
+endif()
+if(MCRF_BACKEND STREQUAL "null")
+    if(MCRF_SDL2 OR EMSCRIPTEN OR WIN32)
+        message(FATAL_ERROR "MCRF_BACKEND=null is a native Linux build: the web uses the sfml "
+            "backend over the SDL2 shim, and Windows the sfml backend")
+    endif()
+    if(MCRF_TEST_HOOKS)
+        # _mcrf_testhooks compares the device with the backend library's own drawing
+        # (testhooks/BackendReference.h); a backend that draws nothing has no reference.
+        message(FATAL_ERROR "MCRF_TEST_HOOKS needs a backend that rasterises (not MCRF_BACKEND=null)")
+    endif()
+endif()
 
 # Validate mutually exclusive sanitizers
 if(MCRF_SANITIZE_ADDRESS AND MCRF_SANITIZE_THREAD)
@@ -119,15 +140,12 @@ if(MCRF_SYSROOT AND NOT EMSCRIPTEN AND NOT WIN32)
 endif()
 
 
-# Emscripten builds: use SDL2 if specified, otherwise fall back to headless
+# Emscripten builds: the sfml backend over the SDL2 shim
 if(EMSCRIPTEN)
-    if(MCRF_SDL2)
-        message(STATUS "Emscripten detected - using SDL2 backend")
-        set(MCRF_HEADLESS OFF)
-    else()
-        set(MCRF_HEADLESS ON)
-        message(STATUS "Emscripten detected - forcing HEADLESS mode (use -DMCRF_SDL2=ON for graphics)")
+    if(NOT MCRF_SDL2)
+        message(FATAL_ERROR "A web build needs -DMCRF_SDL2=ON (the sfml backend over the SDL2 shim)")
     endif()
+    message(STATUS "Emscripten detected - using SDL2 backend")
 endif()
 
 if(MCRF_SDL2)
@@ -138,8 +156,8 @@ if(MCRF_PLAYGROUND)
     message(STATUS "Building in PLAYGROUND mode - minimal scripts for web REPL")
 endif()
 
-if(MCRF_HEADLESS)
-    message(STATUS "Building in HEADLESS mode - no SFML dependencies")
+if(MCRF_BACKEND STREQUAL "null")
+    message(STATUS "Building the null backend - no window, no rasterizer, no audio device (--headless only)")
 endif()
 
 # Detect cross-compilation for Windows (MinGW)
@@ -202,15 +220,22 @@ if(NOT MCRF_TEST_HOOKS)
     # The backend's half of the test hooks (#755 S11: testhooks/BackendReference.h)
     list(FILTER SOURCES EXCLUDE REGEX "/src/backend/[^/]+/[^/]*TestHooks\\.cpp$")
 endif()
+# Only the selected backend's directory (#755): each defines render::createDevice(), the
+# platform functions and audio::platform_backend().
+foreach(_mcrf_backend sfml null)
+    if(NOT _mcrf_backend STREQUAL MCRF_BACKEND)
+        list(FILTER SOURCES EXCLUDE REGEX "/src/backend/${_mcrf_backend}/")
+    endif()
+endforeach()
 
-if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
+if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     # Add GLAD for OpenGL function loading (needed for 3D rendering on SFML)
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 
-# Find OpenGL (3D rendering via GLAD, and SFML) - not needed in headless mode
+# Find OpenGL (3D rendering via GLAD, and SFML) - not needed by the null backend
 # SDL2 builds handle OpenGL ES 2 differently (via SDL2 or Emscripten)
-if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)
+if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     if(MCRF_CROSS_WINDOWS)
         # For cross-compilation, OpenGL is provided by MinGW
         set(OPENGL_LIBRARIES opengl32)
@@ -245,10 +270,6 @@ if(EMSCRIPTEN)
         ${LIBTCOD_WASM_BUILD}/_deps/lodepng-c-build/liblodepng-c.a
         ${LIBTCOD_WASM_BUILD}/_deps/utf8proc-build/libutf8proc.a)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)  # Use Linux platform stubs for now
-    # For SDL2 builds, add stb headers for image/font loading
-    if(MCRF_SDL2)
-        include_directories(${CMAKE_SOURCE_DIR}/deps/stb)
-    endif()
     message(STATUS "Linking Emscripten Python: ${PYTHON_WASM_BUILD}/libpython${MCRF_PYTHON_VERSION}.a")
     message(STATUS "Linking Emscripten libtcod: ${LIBTCOD_WASM_BUILD}/libtcod.a")
 elseif(MCRF_SDL2)
@@ -263,36 +284,22 @@ elseif(MCRF_SDL2)
         python${MCRF_PYTHON_VERSION}
         m dl util pthread)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
-    include_directories(${CMAKE_SOURCE_DIR}/deps/stb)  # stb_image.h, stb_image_write.h
     link_directories(${CMAKE_SOURCE_DIR}/__lib)
     message(STATUS "Building with SDL2 backend (desktop)")
-elseif(MCRF_HEADLESS)
-    # Headless build: no SFML, no OpenGL
-    if(WIN32 OR MCRF_CROSS_WINDOWS)
-        set(LINK_LIBS
-            libtcod
-            python${MCRF_PYTHON_NODOT})
-        if(MCRF_CROSS_WINDOWS)
-            include_directories(${CMAKE_SOURCE_DIR}/deps/platform/windows)
-            link_directories(${CMAKE_SOURCE_DIR}/__lib_windows/libtcod/lib)
-            link_directories(${CMAKE_SOURCE_DIR}/__lib_windows)
-        else()
-            include_directories(${CMAKE_SOURCE_DIR}/deps/platform/windows)
-            link_directories(${CMAKE_SOURCE_DIR}/__lib)
-        endif()
-    else()
-        # Unix/Linux headless build
-        # PYTHON_LIB (python3.X + t/d abiflags) is set near the top
-        set(LINK_LIBS
-            tcod
-            ${PYTHON_LIB}
-            m dl util pthread)
-        include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
-        if(MCRF_DEBUG_PYTHON OR MCRF_FREE_THREADED_PYTHON)
-            link_directories(${MCRF_PYTHON_LIB_DIR})
-        endif()
-        link_directories(${CMAKE_SOURCE_DIR}/__lib)
+elseif(MCRF_BACKEND STREQUAL "null")
+    # The null backend (Linux, validated above): no SFML, no OpenGL, no X11. FreeType stays:
+    # the engine's text (src/render/text/) lays out and measures with it, no GPU needed.
+    set(LINK_LIBS
+        tcod
+        ${PYTHON_LIB}
+        m dl util pthread)
+    find_package(Freetype REQUIRED)
+    list(APPEND LINK_LIBS Freetype::Freetype)
+    include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
+    if(MCRF_DEBUG_PYTHON OR MCRF_FREE_THREADED_PYTHON)
+        link_directories(${MCRF_PYTHON_LIB_DIR})
     endif()
+    link_directories(${CMAKE_SOURCE_DIR}/__lib)
 elseif(MCRF_CROSS_WINDOWS)
     # MinGW cross-compilation: use full library names
     set(LINK_LIBS
@@ -490,8 +497,8 @@ if(MCRF_FUZZER)
     if(MCRF_FREE_THREADED_PYTHON)
         target_compile_definitions(mcrfpy_fuzz PRIVATE Py_GIL_DISABLED)
     endif()
-    if(MCRF_HEADLESS)
-        target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_HEADLESS)
+    if(MCRF_BACKEND STREQUAL "null")
+        target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_BACKEND_NULL)
     endif()
     if(MCRF_SDL2)
         target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_SDL2)
@@ -537,9 +544,10 @@ if(MCRF_FREE_THREADED_PYTHON)
     target_compile_definitions(mcrogueface PRIVATE Py_GIL_DISABLED)
 endif()
 
-# Define MCRF_HEADLESS for headless builds (excludes SFML code)
-if(MCRF_HEADLESS)
-    target_compile_definitions(mcrogueface PRIVATE MCRF_HEADLESS)
+# MCRF_BACKEND_NULL for the null backend (#755): code that would call GL (3D) compiles
+# without it, and the X11 display probe is left out
+if(MCRF_BACKEND STREQUAL "null")
+    target_compile_definitions(mcrogueface PRIVATE MCRF_BACKEND_NULL)
 endif()
 
 # Define MCRF_SDL2 for SDL2 builds (uses SDL2+OpenGL ES 2 instead of SFML)

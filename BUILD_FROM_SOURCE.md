@@ -39,7 +39,7 @@ export MCRF_SYSROOT=$PWD/build-sysroot  # read by build_deps.sh, build_python.sh
 make deps && make
 ```
 
-You still need `xvfb` for the tests (or use the `MCRF_HEADLESS` build below).
+You still need `xvfb` for the tests (or use the null-backend build below for display-free logic work).
 
 ---
 
@@ -192,16 +192,18 @@ cd tests && ALSOFT_DRIVERS=null xvfb-run -a python3 run_tests.py
   `--no-skip` makes them fail.
 - A suite run must leave `git status` clean; CI checks this.
 
-### Fully headless build (no display, no Xvfb)
+### Null-backend build (no display, no Xvfb)
 
 ```bash
-mkdir build-headless && cd build-headless
-cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_HEADLESS=ON && make -j$(nproc)
+make null    # build-null/: cmake -DMCRF_BACKEND=null
 ```
 
-This links no SFML, X11 or OpenGL and runs with `DISPLAY` unset. Rendering,
-screenshots and audio are stubbed, so it suits simulation/logic work rather
-than the full test suite.
+This links no SFML, X11, OpenGL or OpenAL and runs with `DISPLAY` unset, with
+`--headless` only. Python, scenes, textures, text metrics, grids, timers and
+animations work; anything that draws or reads pixels (screenshots, render
+targets, shaders, 3D drawing) and audio files raise an error saying the build
+has no rasterizer (or decoder). It suits simulation/logic work rather than the
+full test suite; `make null-test` runs its own test.
 
 ---
 

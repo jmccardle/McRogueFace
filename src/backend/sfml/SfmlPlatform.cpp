@@ -4,14 +4,13 @@
 // The only engine file that names sf::RenderWindow's window side, sf::Event, sf::VideoMode,
 // sf::Style, sf::Clipboard and the real-time sf::Keyboard / sf::Mouse queries. The web
 // build compiles it against the SDL2 shim (platform/SDL2Types.h, which implements the same
-// sf:: names) and the headless build against its stubs (platform/HeadlessTypes.h).
+// sf:: names).
 #include "platform/Platform.h"
 #include "backend/sfml/Convert.h"   // SFML (or the web shim), and toSf()/fromSf()
+#include "backend/sfml/SfmlWindow.h"
 #include "backend/sfml/SfmlUtf8.h"   // #477: text crosses into SFML only as UTF-8
 
-#if defined(MCRF_HEADLESS)
-// No window system: no clipboard (mcrf::clipboard keeps an in-process store).
-#elif defined(MCRF_SDL2)
+#if defined(MCRF_SDL2)
 // The shim has no sf::Clipboard: SDL's own, which reports errors.
 #ifdef __EMSCRIPTEN__
 #include <SDL.h>
@@ -100,14 +99,7 @@ public:
     }
     void close() override { window_.close(); }
     bool isOpen() const override { return window_.isOpen(); }
-    bool hasFocus() const override
-    {
-#if defined(MCRF_HEADLESS)
-        return true;   // the stub window has no focus to lose (headless starts focused, #591)
-#else
-        return window_.hasFocus();
-#endif
-    }
+    bool hasFocus() const override { return window_.hasFocus(); }
 
     mcrf::Vector2u size() const override { return fromSf(window_.getSize()); }
     void setSize(mcrf::Vector2u size) override { window_.setSize(toSf(size)); }
@@ -130,17 +122,14 @@ public:
         return false;
     }
 
-    sf::RenderWindow& renderWindow() override { return window_; }
+    sf::RenderWindow& renderWindow() { return window_; }   // for the device (SfmlWindow.h)
 };
 
 class SfmlClipboard final : public Clipboard {
 public:
     bool get(std::string& out, std::string* error) override
     {
-#if defined(MCRF_HEADLESS)
-        if (error) *error = "this build has no system clipboard";
-        return false;
-#elif defined(MCRF_SDL2)
+#if defined(MCRF_SDL2)
         SDL_ClearError();
         char* text = SDL_GetClipboardText();   // never NULL: "" on failure, with the error set
         if (!text) {
@@ -164,11 +153,7 @@ public:
 
     bool set(const std::string& text, std::string* error) override
     {
-#if defined(MCRF_HEADLESS)
-        (void)text;
-        if (error) *error = "this build has no system clipboard";
-        return false;
-#elif defined(MCRF_SDL2)
+#if defined(MCRF_SDL2)
         if (SDL_SetClipboardText(text.c_str()) < 0) {
             if (error) *error = SDL_GetError();
             return false;
@@ -183,6 +168,13 @@ public:
 };
 
 } // namespace
+
+sf::RenderWindow& sfml::renderWindowOf(Window& window)
+{
+    auto* own = dynamic_cast<SfmlWindow*>(&window);
+    if (!own) throw std::logic_error("the SFML device was given a window another backend made");
+    return own->renderWindow();
+}
 
 std::unique_ptr<Window> createWindow()
 {

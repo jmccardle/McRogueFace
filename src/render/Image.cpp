@@ -7,8 +7,8 @@
 #include <cstring>
 
 // The stb copies SFML 2.6 vendors, with SFML's configuration (none). Static: SFML's own
-// copy is compiled into libsfml-graphics, and on the web the shim compiles another into
-// SDL2Renderer.cpp; these symbols stay in this translation unit.
+// copy is compiled into libsfml-graphics; these symbols stay in this translation unit. This
+// is the engine's only image decoder and encoder on every backend (the web shim has none).
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC

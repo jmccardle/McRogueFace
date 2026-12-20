@@ -1080,8 +1080,8 @@ mcrf::render::Affine2D UIDrawable::localToParent() const {
     return t;
 }
 
-// The point versions do their own arithmetic rather than go through sf::Transform: the
-// MCRF_HEADLESS build's Transform is a no-op, and hit-testing and bounds must work there.
+// The point versions do their own arithmetic: hit-testing and bounds need nothing from a
+// renderer (they work in the null backend, which has none).
 mcrf::Vector2f UIDrawable::localToParentPoint(mcrf::Vector2f l) const {
     if (rotation == 0.0f) return position + l;
     const double rad = rotation * 3.14159265358979323846 / 180.0;

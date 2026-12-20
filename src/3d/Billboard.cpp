@@ -18,7 +18,7 @@
         #include <GL/glext.h>
     #endif
     #define MCRF_HAS_GL 1
-#elif !defined(MCRF_HEADLESS)
+#elif !defined(MCRF_BACKEND_NULL)
     #include <glad/glad.h>
     #define MCRF_HAS_GL 1
 #endif

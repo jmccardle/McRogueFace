@@ -1,6 +1,6 @@
 #include "Display.h"
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2) && !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(MCRF_BACKEND_NULL) && !defined(MCRF_SDL2) && !defined(_WIN32) && !defined(__APPLE__)
 #define MCRF_PROBE_X11 1
 #include <X11/Xlib.h>
 #endif

@@ -340,18 +340,26 @@ std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b)
 #include "platform/GLContext.h"
 #include "platform/SDL2Types.h"
 #include "SDL2Renderer.h"
-#include "platform/HeadlessTypes.h"
 """,
      [("backend-leak", '#include "platform/SDL2Types.h": the backend'),
-      ("backend-leak", '#include "SDL2Renderer.h": the backend'),
-      ("backend-leak", '#include "platform/HeadlessTypes.h": the backend')]),
+      ("backend-leak", '#include "SDL2Renderer.h": the backend')]),
     ("#755 S11: the backend includes the stand-ins: ok", "src/backend/sfml/Convert.h", """
 #include "platform/SDL2Types.h"
-#include "platform/HeadlessTypes.h"
 """, []),
     ("#755: another backend directory may include its own headers, not SFML", "src/backend/null/NullDevice.cpp", """
 #include "backend/null/NullDevice.h"
 #include <SFML/Graphics.hpp>""", [("backend-leak", "#include <SFML/Graphics.hpp>")]),
+    ("#755 S12: the null backend has no SFML: no sf:: name, value types included, no shim", "src/backend/null/NullDevice.cpp", """
+#include "platform/SDL2Types.h"
+mcrf::Vector2u f(sf::Vector2u v, sf::RenderTexture& t);""",
+     [("backend-leak", '#include "platform/SDL2Types.h": the backend'),
+      ("backend-leak", "sf::Vector2u"), ("backend-leak", "sf::RenderTexture")]),
+    ("#755 S12: a backend includes only its own headers", "src/backend/null/NullDevice.cpp", """
+#include "backend/sfml/Convert.h"
+#include "backend/null/NullThing.h"
+#include "render/DeviceFactory.h"
+""",
+     [("backend-leak", '#include "backend/sfml/Convert.h": a backend includes only its own headers')]),
     ("#755 S11: EngineTypes.h is engine code: an alias of a backend type is backend-type's", "src/EngineTypes.h", """
 namespace mcrf { using Vector2f = sf::Vector2f; using Key = sf::Keyboard::Key; }""",
      [("backend-type", "sf::Vector2f: use mcrf::Vector2f"), ("backend-type", "sf::Keyboard::Key: use mcrf::Key")]),

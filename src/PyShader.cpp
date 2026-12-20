@@ -92,8 +92,9 @@ int PyShader::init(PyShaderObject* self, PyObject* args, PyObject* kwds)
     }
     // Check if shaders are available (caps() may be asked on any thread)
     if (!device->caps().shaders) {
-        PyErr_SetString(PyExc_RuntimeError,
-            "Shaders are not available on this system (no GPU support or OpenGL too old)");
+        PyErr_SetString(PyExc_RuntimeError, device->caps().rasterizer
+            ? "Shaders are not available on this system (no GPU support or OpenGL too old)"
+            : "Shaders are not available: this build has no rasterizer (the null backend)");
         return -1;
     }
 

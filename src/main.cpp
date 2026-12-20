@@ -9,6 +9,7 @@
 #include "PyTexture.h"
 #include "Animation.h"
 #include "Timer.h"
+#include "render/RenderDevice.h"   // DeviceError
 #include <Python.h>
 #include <iostream>
 #include <fstream>
@@ -94,6 +95,11 @@ int main(int argc, char* argv[])
     } catch (const mcrf::NoDisplayError& e) {
         // #451: the engine needed a display outside any Python call (a headless frame
         // loop rendering, say). Python entry points raise RuntimeError instead.
+        std::cerr << "mcrogueface: " << e.what() << std::endl;
+        return 1;
+    } catch (const mcrf::render::DeviceError& e) {
+        // #755 S12: the device could not render outside any Python call (the null backend's
+        // frame loop: --headless --run-forever draws every frame). Python entry points raise.
         std::cerr << "mcrogueface: " << e.what() << std::endl;
         return 1;
     }

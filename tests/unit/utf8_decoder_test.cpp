@@ -1,6 +1,6 @@
 // utf8_decoder_test.cpp - mcrf::utf8::next_codepoint reports malformed input distinctly
 // from a legitimate U+FFFD (#511). Utf8.h is header-only; no engine needed.
-// Compile: g++ -std=c++17 -DMCRF_HEADLESS -I../../src utf8_decoder_test.cpp -o /tmp/utf8_decoder_test && /tmp/utf8_decoder_test
+// Compile: g++ -std=c++17 -I../../src utf8_decoder_test.cpp -o /tmp/utf8_decoder_test && /tmp/utf8_decoder_test
 
 #include "Utf8.h"
 #include <iostream>

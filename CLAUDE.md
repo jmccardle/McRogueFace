@@ -193,6 +193,7 @@ make linux              # Same as above
 make run                # Build and run
 make clean              # Remove Linux build artifacts
 make hooks              # Release build with the test hooks (build-hooks/, never packaged)
+make null               # The null backend (build-null/: no SFML/GL/X11, --headless only)
 
 # Windows cross-compilation (requires MinGW-w64)
 make windows            # Release build for Windows
@@ -460,22 +461,22 @@ make serve                    # Serve at http://localhost:8080
 
 ### Rendering Backend Selection
 
-The build system supports three backends via CMake defines:
+A backend (`src/backend/<name>/`) implements the render device (`render/DeviceFactory.h`'s
+`createDevice()`), the platform (`platform/Platform.h`) and audio (`audio::platform_backend()`);
+CMake compiles only the selected one's directory (#755):
 
 ```bash
-cmake ..                      # SFML (default desktop)
-cmake -DMCRF_SDL2=ON ..       # SDL2 + OpenGL ES 2 (Emscripten)
-cmake -DMCRF_HEADLESS=ON ..   # No graphics (CI/testing)
+cmake ..                        # sfml backend: SFML 2.6 (desktop)
+emcmake cmake -DMCRF_SDL2=ON .. # sfml backend over the SDL2 + OpenGL ES 2 shim (web; required for Emscripten)
+cmake -DMCRF_BACKEND=null ..    # null backend: no window, rasterizer or audio device (`make null`)
 ```
 
-Emscripten builds automatically select SDL2 mode. Engine code never sees the choice: `Common.h`
-includes no backend header (#755 S11), only `EngineTypes.h`. The backend selects its `sf::`
-headers in one place, `src/backend/sfml/Convert.h`:
+Engine code never sees the choice: `Common.h` includes no backend header (#755 S11), only
+`EngineTypes.h`. The SFML backend selects its `sf::` headers in one place,
+`src/backend/sfml/Convert.h`:
 
 ```cpp
-#if defined(MCRF_HEADLESS)
-#include "platform/HeadlessTypes.h"
-#elif defined(MCRF_SDL2)
+#if defined(MCRF_SDL2)
 #include "platform/SDL2Types.h"
 #else
 #include <SFML/Graphics.hpp>
@@ -483,8 +484,29 @@ headers in one place, `src/backend/sfml/Convert.h`:
 ```
 
 Only files in `src/backend/sfml/` include `Convert.h`, and only they (and `src/platform/`) parse
-SFML or a shim; no other translation unit does. (`MCRF_HEADLESS` does not build: SfmlDevice and
-the engine text need what `HeadlessTypes.h` lacks; #755 S12 replaces it with a null device.)
+SFML or the shim; no other translation unit does. The shim (`SDL2Types.h`, `SDL2Renderer.*`)
+holds exactly the `sf::` subset the SFML backend uses (pruned in #755 S12); something the backend
+starts to use must be added there, as SFML 2.6 defines it. #731 replaces it with an SDL3 backend.
+
+**The null backend (#755 S12).** `src/backend/null/`, built with `-DMCRF_BACKEND=null` (`make null`,
+`build-null/`; native Linux only, never with `MCRF_TEST_HOOKS`), links no SFML, GL, X11 or OpenAL
+(FreeType stays: engine text measures with it). `NullDevice`'s `Caps` say nothing but textures:
+plain textures are handles with a size and no storage (the CPU image is the content), and a
+render target, a shader, `read()`, `acquireBackbuffer()` and the composite slot throw
+`DeviceError`, so a screenshot, `Sprite(snapshot=)`, a scene transition or `Shader()` raises
+RuntimeError naming the missing rasterizer; `submit()` drops the frame. `NullPlatform` cannot open
+a window (the run exits 1: "run it with --headless"); a frame loop that draws
+(`--headless --run-forever`) and `--screenshot` exit 1 the same way. `NullAudioBackend` plays
+sounds made from samples silently and fails audio files (they raise; `warnOnce` says why). 3D
+compiles without GL under `MCRF_BACKEND_NULL`. Gate: `tests/integration/null_backend_test.py`
+(`make null-test`; an external input of the default suite), run with no `DISPLAY`. It is not a
+display-free `--headless` for the default build: that is a separate issue.
+
+**Capability absent versus operation failed (#755, `src/Capability.h`).** A capability a build
+lacks degrades where the work can still be done (or is a no-op by nature, such as sound with no
+audio device), warns once (`mcrf::warnOnce(capability, what)`) and is queryable (the device's
+`Caps`); an explicit request it cannot meet, or an operation that failed, raises. C++ only: no
+`mcrfpy.capabilities` until a backend that lacks something designs its Python shape.
 
 **Engine value types (#754, #755 S11).** The value, math and input-enum types are engine
 structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
@@ -504,27 +526,27 @@ struct lacks is added to the struct, computing what SFML computes. Images are en
 
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
-`clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`); the only implementation is
-`src/backend/sfml/SfmlPlatform.cpp`, which the web build compiles against the `sf::` shim. The
-render device the same way: `render/DeviceFactory.h` declares `createDevice()`, and the backend
-defines it (`SfmlDevice.cpp`); no engine file includes a `backend/` header. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
+`clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`), implemented by
+`src/backend/sfml/SfmlPlatform.cpp` (which the web build compiles against the `sf::` shim) and
+`src/backend/null/NullPlatform.cpp`. The render device the same way: `render/DeviceFactory.h`
+declares `createDevice()`, and the backend defines it (`SfmlDevice.cpp`, `NullDevice.cpp`); no
+engine file includes a `backend/` header. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
 or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automation.*` injector
 builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
 delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
 Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
 (`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
-also the backbuffer, so `Window::renderWindow()` hands the backend's `sf::RenderWindow` to the
-backend's `createDevice()`, its only caller (`Platform.h` forward-declares it; #731 gives the
-platform window its own device). Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
+also the backbuffer, so `createDevice()` is given the `platform::Window` and the backend reaches
+its own window type from it (`backend/sfml/SfmlWindow.h`, #755 S12); `Platform.h` names no
+backend type. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
 `sf::Clock`.
 
 ### SDL2 Backend Architecture
 
-Game code remains unchanged because `SDL2Types.h` provides SFML-compatible type stubs:
-- `sf::Vector2f`, `sf::Color`, `sf::RectangleShape`, etc. all work identically for the SFML
-  backend, the only code that names them (engine code has its own value types, above)
-- Rendering uses OpenGL ES 2 shaders internally
-- Text rendering uses FreeType 2 (with outline support)
+The web build is the SFML backend compiled over `SDL2Types.h`, which implements the subset of
+SFML 2.6's `sf::` interface that backend uses (window and events, textures and render textures,
+one vertex-array draw, fragment shaders, SDL_mixer sounds) over SDL2 and OpenGL ES 2. Text,
+shapes, sprites and images are the engine's own (`src/render/`), on every backend.
 
 ### Web Build Constraints
 
@@ -606,9 +628,9 @@ The playground build (`-DMCRF_PLAYGROUND=ON`) provides:
 ### Key Files
 
 - `src/render/text/` - the engine's text (Font, GlyphCache, TextLayout; #755 S7), every backend
-- `src/platform/SDL2Types.h` - SFML-compatible type stubs
-- `src/platform/SDL2Renderer.cpp` - OpenGL ES 2 rendering implementation
-- `src/platform/HeadlessTypes.h` - No-op types for headless mode
+- `src/platform/SDL2Types.h` - the web shim: the `sf::` subset the SFML backend uses
+- `src/platform/SDL2Renderer.cpp` - its OpenGL ES 2 implementation
+- `src/backend/null/` - the null backend (no window, rasterizer or audio device)
 - `src/EmscriptenStubs.cpp` - JavaScript interop functions
 - `emscripten_pre.js` - Browser quirk fixes
 - `shell.html` - HTML template with REPL widget
@@ -1106,8 +1128,8 @@ underline. Gates: `tests/regression/issue_755_text_no_display_test.py`, the snip
 makes `Sound(...).play()` work without a held reference. Device resources are backend
 objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
 `mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
-null backend, whose silent objects behave the same with no device (so code never asks whether
-audio is on). Only `src/backend/sfml/SfmlAudio.cpp` names `sf::` audio types (its objects open
+null device (`src/audio/NullAudio.cpp`), whose silent objects behave the same with no device (so
+code never asks whether audio is on). Only `src/backend/sfml/SfmlAudio.cpp` names `sf::` audio types (its objects open
 the OpenAL device). They live in an `mcrf::audio::Source`, so that `shutdown()` (part of the exit
 teardown below) can swap them for silent ones and close the device before `exit()`. A Buffer
 must outlive its Voices. Never hold a device object anywhere else: an unused `sf::` audio member
@@ -1285,9 +1307,9 @@ from `backend/sfml/SfmlUtf8.h` (`text-unencoded`, #477; engine code has no backe
 #755 S7: `TextLayout::setString` takes UTF-8 by type), and a value or input-enum type spelled `sf::` outside the backends
 (`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
 SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
-a `backend/` header included outside `src/backend/`, or an include of the `sf::` stand-ins
-`SDL2Types.h` / `HeadlessTypes.h` / `SDL2Renderer.h`; only `src/backend/sfml/` and `src/platform/`
-may use SFML). Every
+a `backend/` header included outside `src/backend/` or another backend's inside one, or an
+include of the web shim's `SDL2Types.h` / `SDL2Renderer.h`; only `src/backend/sfml/` and
+`src/platform/` may use SFML, and `src/backend/null/` none at all). Every
 constructed type must be classified identity/value in its `TYPE_CLASS` table. The baseline
 (`tools/lint_bindings_baseline.txt`) is empty and may only shrink; `backend-leak` has its own,
 `tools/lint_backend_baseline.txt`, empty since #755 S11 and also shrink-only. A backend finding

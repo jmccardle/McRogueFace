@@ -6,9 +6,10 @@
 // A backend implements it; engine code never names the backend's own window, event or
 // clipboard types.
 //
-//   * backend/sfml/SfmlPlatform.cpp -- the only implementation today. On the desktop it is
-//     SFML Window; compiled against the web shim (platform/SDL2Types.h) it is SDL2, and
-//     against the headless stubs (platform/HeadlessTypes.h) a window that never opens.
+//   * backend/sfml/SfmlPlatform.cpp -- SFML Window on the desktop; compiled against the web
+//     shim (platform/SDL2Types.h) it is SDL2.
+//   * backend/null/NullPlatform.cpp -- no window system: a window cannot be opened (the
+//     null build runs --headless only), no clipboard, nothing is ever pressed.
 //
 // Conventions: text is UTF-8 (#477; the backend converts), sizes and positions are pixels,
 // keys and buttons are the engine's names (src/EngineTypes.h, #754).
@@ -18,12 +19,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-
-// The seam between the window and rendering (#755 S9). A window is also the backbuffer its
-// frames are drawn into: the backend's render::createDevice() (backend/sfml/SfmlDevice.cpp,
-// the only caller) takes it from Window::renderWindow(). Engine code draws through the device (S5).
-// When the platform gives a window its own device (#731) the forward declaration goes.
-namespace sf { class RenderWindow; }
 
 namespace mcrf::platform {
 
@@ -67,12 +62,15 @@ struct WindowDesc {
     WindowStyle style = WindowStyle::Resizable;
 };
 
+// A window is also the backbuffer its frames are drawn into: render::createDevice() is given
+// the window this build's createWindow() made, and the backend reaches its own window type
+// from it (backend/sfml/SfmlWindow.h). Engine code draws through the device, never the window.
 class Window {
 public:
     virtual ~Window() = default;
 
     // Opens the window, or re-opens it with new settings (mcrfpy.Window.resolution and
-    // .fullscreen re-create it). The object, and its renderWindow(), stay the same.
+    // .fullscreen re-create it). The object stays the same.
     virtual void create(const WindowDesc& desc) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
@@ -92,10 +90,6 @@ public:
 
     // The next pending event; false when there is none.
     virtual bool pollEvent(RawEvent& event) = 0;
-
-    // The render seam (see above): what this window's frames are drawn into. For the device
-    // factory only.
-    virtual sf::RenderWindow& renderWindow() = 0;
 };
 
 // The system clipboard. mcrf::clipboard (src/Clipboard.h) decides whether a run uses it
