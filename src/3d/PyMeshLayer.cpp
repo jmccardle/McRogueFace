@@ -1158,7 +1158,7 @@ static PyObject* MeshInstance_get_color(PyMeshInstanceObject* self, void*) {
     MeshInstance* inst = instance_of(self);
     if (!inst) return NULL;
     if (!inst->tinted) Py_RETURN_NONE;
-    auto ch = [](float f) { return (sf::Uint8)std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f); };
+    auto ch = [](float f) { return (std::uint8_t)std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f); };
     return PyColor(mcrf::Color(ch(inst->tint.x), ch(inst->tint.y), ch(inst->tint.z), ch(inst->tint.w))).pyObject();
 }
 

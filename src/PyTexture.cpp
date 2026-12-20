@@ -394,7 +394,7 @@ PyObject* PyTexture::from_bytes(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     sf::Image img;
-    img.create(width, height, (const sf::Uint8*)buf.buf);
+    img.create(width, height, (const std::uint8_t*)buf.buf);
     PyBuffer_Release(&buf);
 
     auto ptex = PyTexture::from_image(img, sprite_w, sprite_h, name);
@@ -489,10 +489,10 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
                 float out_a = sa + da * (1.0f - sa);
 
                 if (out_a > 0.0f) {
-                    dst.r = (sf::Uint8)((src.r * sa + dst.r * da * (1.0f - sa)) / out_a);
-                    dst.g = (sf::Uint8)((src.g * sa + dst.g * da * (1.0f - sa)) / out_a);
-                    dst.b = (sf::Uint8)((src.b * sa + dst.b * da * (1.0f - sa)) / out_a);
-                    dst.a = (sf::Uint8)(out_a * 255.0f);
+                    dst.r = (std::uint8_t)((src.r * sa + dst.r * da * (1.0f - sa)) / out_a);
+                    dst.g = (std::uint8_t)((src.g * sa + dst.g * da * (1.0f - sa)) / out_a);
+                    dst.b = (std::uint8_t)((src.b * sa + dst.b * da * (1.0f - sa)) / out_a);
+                    dst.a = (std::uint8_t)(out_a * 255.0f);
                 }
             }
             result.setPixel(x, y, dst);
@@ -513,7 +513,7 @@ struct HSL {
     float h, s, l;
 };
 
-HSL rgb_to_hsl(sf::Uint8 r, sf::Uint8 g, sf::Uint8 b)
+HSL rgb_to_hsl(std::uint8_t r, std::uint8_t g, std::uint8_t b)
 {
     float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
     float mx = std::max({rf, gf, bf});
@@ -546,10 +546,10 @@ static float hue_to_rgb(float p, float q, float t)
     return p;
 }
 
-mcrf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
+mcrf::Color hsl_to_rgb(float h, float s, float l, std::uint8_t a)
 {
     if (s <= 0.0f) {
-        sf::Uint8 v = (sf::Uint8)(l * 255.0f);
+        std::uint8_t v = (std::uint8_t)(l * 255.0f);
         return mcrf::Color(v, v, v, a);
     }
 
@@ -562,9 +562,9 @@ mcrf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
     float b = hue_to_rgb(p, q, hn - 1.0f/3.0f);
 
     return mcrf::Color(
-        (sf::Uint8)(r * 255.0f),
-        (sf::Uint8)(g * 255.0f),
-        (sf::Uint8)(b * 255.0f),
+        (std::uint8_t)(r * 255.0f),
+        (std::uint8_t)(g * 255.0f),
+        (std::uint8_t)(b * 255.0f),
         a);
 }
 
@@ -693,11 +693,11 @@ PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* 
     const sf::Image& src = self->data->pixelImage();
     auto size = src.getSize();
     size_t n = (size_t)size.x * size.y * 4;
-    const sf::Uint8* in = src.getPixelsPtr();
+    const std::uint8_t* in = src.getPixelsPtr();
     const unsigned mul[4] = {c.r, c.g, c.b, c.a};
-    std::vector<sf::Uint8> buf(n);
+    std::vector<std::uint8_t> buf(n);
     for (size_t i = 0; i < n; i++)
-        buf[i] = (sf::Uint8)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
+        buf[i] = (std::uint8_t)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
     sf::Image img;
     img.create(size.x, size.y, buf.data());
 

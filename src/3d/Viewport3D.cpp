@@ -218,9 +218,9 @@ void Viewport3D::setFogColor(const mcrf::Color& color) {
 
 mcrf::Color Viewport3D::getFogColor() const {
     return mcrf::Color(
-        static_cast<sf::Uint8>(fogColor_.x * 255),
-        static_cast<sf::Uint8>(fogColor_.y * 255),
-        static_cast<sf::Uint8>(fogColor_.z * 255)
+        static_cast<std::uint8_t>(fogColor_.x * 255),
+        static_cast<std::uint8_t>(fogColor_.y * 255),
+        static_cast<std::uint8_t>(fogColor_.z * 255)
     );
 }
 
@@ -251,7 +251,7 @@ static vec3 colorToLinear(const mcrf::Color& c) {
 
 static mcrf::Color linearToColor(const vec3& v) {
     auto ch = [](float f) {
-        return static_cast<sf::Uint8>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
+        return static_cast<std::uint8_t>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
     };
     return mcrf::Color(ch(v.x), ch(v.y), ch(v.z));
 }
@@ -1243,7 +1243,7 @@ void Viewport3D::blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target) {
     sprite.setPosition(position + offset);
     sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
     // UIDrawable opacity, premultiplied (see above)
-    const auto o = static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
+    const auto o = static_cast<std::uint8_t>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
     sprite.setColor(mcrf::Color(o, o, o, o));
     target.draw(sprite, kPremultipliedBlend);
 }

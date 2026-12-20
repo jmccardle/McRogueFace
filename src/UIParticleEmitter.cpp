@@ -171,10 +171,10 @@ void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) 
         const float t = age[i] / life[i];  // [0, 1): expired particles are already gone
         const float half = (size_start + (size_end - size_start) * t) * 0.5f;
         const mcrf::Color c(
-            static_cast<sf::Uint8>(cs[0] + (ce[0] - cs[0]) * t),
-            static_cast<sf::Uint8>(cs[1] + (ce[1] - cs[1]) * t),
-            static_cast<sf::Uint8>(cs[2] + (ce[2] - cs[2]) * t),
-            static_cast<sf::Uint8>((cs[3] + (ce[3] - cs[3]) * t) * opacity));
+            static_cast<std::uint8_t>(cs[0] + (ce[0] - cs[0]) * t),
+            static_cast<std::uint8_t>(cs[1] + (ce[1] - cs[1]) * t),
+            static_cast<std::uint8_t>(cs[2] + (ce[2] - cs[2]) * t),
+            static_cast<std::uint8_t>((cs[3] + (ce[3] - cs[3]) * t) * opacity));
         const float x = px[i] + offset.x, y = py[i] + offset.y;
         const mcrf::Vector2f p0(x - half, y - half), p1(x + half, y - half);
         const mcrf::Vector2f p2(x + half, y + half), p3(x - half, y + half);

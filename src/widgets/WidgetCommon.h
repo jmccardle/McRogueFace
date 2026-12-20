@@ -74,7 +74,7 @@ bool fontSizeFromPython(PyObject* value, FontChoice& own);
 // mcrf::Color with its alpha scaled by an opacity.
 inline mcrf::Color faded(mcrf::Color c, float opacity)
 {
-    c.a = static_cast<sf::Uint8>(c.a * opacity);
+    c.a = static_cast<std::uint8_t>(c.a * opacity);
     return c;
 }
 

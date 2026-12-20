@@ -450,9 +450,9 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
     // premultiplied colour.
     const mcrf::Color clear_fill = mcrf::Color(
-        static_cast<sf::Uint8>(fill_color.r * fill_color.a / 255.0f + 0.5f),
-        static_cast<sf::Uint8>(fill_color.g * fill_color.a / 255.0f + 0.5f),
-        static_cast<sf::Uint8>(fill_color.b * fill_color.a / 255.0f + 0.5f),
+        static_cast<std::uint8_t>(fill_color.r * fill_color.a / 255.0f + 0.5f),
+        static_cast<std::uint8_t>(fill_color.g * fill_color.a / 255.0f + 0.5f),
+        static_cast<std::uint8_t>(fill_color.b * fill_color.a / 255.0f + 0.5f),
         fill_color.a);
 
     if (has_camera_rotation) {
@@ -665,7 +665,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 // about pos + origin.
 void UIGridView::drawOutput(sf::RenderTarget& target, mcrf::Vector2f offset)
 {
-    const auto o = static_cast<sf::Uint8>(255 * opacity);
+    const auto o = static_cast<std::uint8_t>(255 * opacity);
     output.setColor(mcrf::Color(o, o, o, o));
     output.setPosition(box.getPosition());
     output.setOrigin(0, 0);

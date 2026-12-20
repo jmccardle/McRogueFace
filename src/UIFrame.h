@@ -44,7 +44,7 @@ public:
     void render(mcrf::Vector2f, sf::RenderTarget&) override;   // #730: a ScrollView adds its scrollbars
     // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
     bool renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target,
-                            sf::Uint8 fill_alpha, sf::Uint8 outline_alpha);
+                            std::uint8_t fill_alpha, std::uint8_t outline_alpha);
     void move(mcrf::Vector2f);
     PyObjectsEnum derived_type() override;
     // #730: where the children's space starts in local space (a ScrollView: minus its scroll).

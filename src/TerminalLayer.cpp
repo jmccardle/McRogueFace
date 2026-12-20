@@ -665,9 +665,9 @@ void TerminalLayer::sync(bool notify) {
                 }
                 if (default_bg) fl |= CF_DEFAULT_BG;
                 if (sflags & GHOSTTY_STYLE_FLAG_FAINT) {
-                    fg.r = static_cast<sf::Uint8>(fg.r / 2);
-                    fg.g = static_cast<sf::Uint8>(fg.g / 2);
-                    fg.b = static_cast<sf::Uint8>(fg.b / 2);
+                    fg.r = static_cast<std::uint8_t>(fg.r / 2);
+                    fg.g = static_cast<std::uint8_t>(fg.g / 2);
+                    fg.b = static_cast<std::uint8_t>(fg.b / 2);
                 }
                 // #565: SGR 58 colours the underline; without it the line is the text's colour.
                 mcrf::Color ulc = fg;

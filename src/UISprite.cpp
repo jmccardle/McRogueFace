@@ -83,8 +83,8 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
     // Apply opacity (multiply with sprite color alpha)
     auto color = sprite.getColor();
-    sf::Uint8 original_alpha = color.a;
-    color.a = static_cast<sf::Uint8>(original_alpha * opacity);
+    std::uint8_t original_alpha = color.a;
+    color.a = static_cast<std::uint8_t>(original_alpha * opacity);
     sprite.setColor(color);
 
     // #692: `sprite` holds the layout placement (position and scale, never origin or
@@ -114,7 +114,7 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
-        const auto o = static_cast<sf::Uint8>(255 * opacity);
+        const auto o = static_cast<std::uint8_t>(255 * opacity);
         result_sprite.setColor(mcrf::Color(o, o, o, o));
 
         // Apply engine uniforms

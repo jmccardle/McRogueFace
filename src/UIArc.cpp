@@ -109,7 +109,7 @@ void UIArc::rebuildVertices() {
 
     // Apply opacity to color
     mcrf::Color render_color = color;
-    render_color.a = static_cast<sf::Uint8>(render_color.a * opacity);
+    render_color.a = static_cast<std::uint8_t>(render_color.a * opacity);
 
     // Build the triangle strip
     for (int i = 0; i <= num_segments; ++i) {

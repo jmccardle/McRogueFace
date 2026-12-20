@@ -128,11 +128,11 @@ void UICircle::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
 
     // Apply opacity to colors
     mcrf::Color render_fill = fill_color;
-    render_fill.a = static_cast<sf::Uint8>(fill_color.a * opacity);
+    render_fill.a = static_cast<std::uint8_t>(fill_color.a * opacity);
     shape.setFillColor(render_fill);
 
     mcrf::Color render_outline = outline_color;
-    render_outline.a = static_cast<sf::Uint8>(outline_color.a * opacity);
+    render_outline.a = static_cast<std::uint8_t>(outline_color.a * opacity);
     shape.setOutlineColor(render_outline);
 
     target.draw(shape, drawTransform(offset));

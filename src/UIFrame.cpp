@@ -152,10 +152,10 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     // Apply opacity (multiply with fill/outline color alpha)
     auto fill_color = box.getFillColor();
     auto outline_color = box.getOutlineColor();
-    sf::Uint8 original_fill_alpha = fill_color.a;
-    sf::Uint8 original_outline_alpha = outline_color.a;
-    fill_color.a = static_cast<sf::Uint8>(original_fill_alpha * opacity);
-    outline_color.a = static_cast<sf::Uint8>(original_outline_alpha * opacity);
+    std::uint8_t original_fill_alpha = fill_color.a;
+    std::uint8_t original_outline_alpha = outline_color.a;
+    fill_color.a = static_cast<std::uint8_t>(original_fill_alpha * opacity);
+    outline_color.a = static_cast<std::uint8_t>(original_outline_alpha * opacity);
     box.setFillColor(fill_color);
     box.setOutlineColor(outline_color);
 
@@ -241,7 +241,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
             // #562: the texture is premultiplied, so opacity scales colour and alpha alike. On the
             // shader path this is the shader's gl_Color (#563).
-            const auto o = static_cast<sf::Uint8>(255 * opacity);
+            const auto o = static_cast<std::uint8_t>(255 * opacity);
             render_sprite.setColor(mcrf::Color(o, o, o, o));
 
             // #106: Apply shader if set
@@ -309,7 +309,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 // into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
 // then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
 bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target,
-                                 sf::Uint8 fill_alpha, sf::Uint8 outline_alpha)
+                                 std::uint8_t fill_alpha, std::uint8_t outline_alpha)
 {
     const mcrf::Vector2u size = target.getSize();
     if (size.x == 0 || size.y == 0) return false;
@@ -360,7 +360,7 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target
     group.display();
 
     sf::Sprite composite(group.getTexture());
-    const auto o = static_cast<sf::Uint8>(255 * opacity);
+    const auto o = static_cast<std::uint8_t>(255 * opacity);
     composite.setColor(mcrf::Color(o, o, o, o));
     const sf::View saved = target.getView();
     target.setView(target.getDefaultView());
@@ -856,14 +856,14 @@ bool UIFrame::setProperty(const std::string& name, float value) {
     int channel;
     if (colorChannelName(name, "fill_color", channel)) {
         auto color = box.getFillColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         box.setFillColor(color);
         markDirty();
         return true;
     }
     if (colorChannelName(name, "outline_color", channel)) {
         auto color = box.getOutlineColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         box.setOutlineColor(color);
         markDirty();
         return true;

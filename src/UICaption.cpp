@@ -95,8 +95,8 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
     // Apply opacity (multiply with fill_color alpha)
     auto color = text.getFillColor();
-    sf::Uint8 original_alpha = color.a;
-    color.a = static_cast<sf::Uint8>(original_alpha * opacity);
+    std::uint8_t original_alpha = color.a;
+    color.a = static_cast<std::uint8_t>(original_alpha * opacity);
     text.setFillColor(color);
 
     // The baseline (#478; origin and rotation come from drawTransform). Text that can't be placed is not
@@ -138,7 +138,7 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
         result_sprite.setPosition(-shift);
-        const auto o = static_cast<sf::Uint8>(255 * opacity);
+        const auto o = static_cast<std::uint8_t>(255 * opacity);
         result_sprite.setColor(mcrf::Color(o, o, o, o));
 
         // Apply engine uniforms
@@ -807,14 +807,14 @@ bool UICaption::setProperty(const std::string& name, float value) {
     int channel;
     if (colorChannelName(name, "fill_color", channel)) {
         auto color = text.getFillColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         text.setFillColor(color);
         markDirty();  // #144 - Content change
         return true;
     }
     if (colorChannelName(name, "outline_color", channel)) {
         auto color = text.getOutlineColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         text.setOutlineColor(color);
         markDirty();  // #144 - Content change
         return true;

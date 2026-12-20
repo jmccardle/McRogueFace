@@ -114,10 +114,10 @@ static bool ParseOptionalColorArg(PyObject* obj, mcrf::Color& out) {
 static mcrf::Color LerpColor(const mcrf::Color& a, const mcrf::Color& b, float t) {
     t = std::max(0.0f, std::min(1.0f, t));  // Clamp t to [0, 1]
     return mcrf::Color(
-        static_cast<sf::Uint8>(a.r + (b.r - a.r) * t),
-        static_cast<sf::Uint8>(a.g + (b.g - a.g) * t),
-        static_cast<sf::Uint8>(a.b + (b.b - a.b) * t),
-        static_cast<sf::Uint8>(a.a + (b.a - a.a) * t)
+        static_cast<std::uint8_t>(a.r + (b.r - a.r) * t),
+        static_cast<std::uint8_t>(a.g + (b.g - a.g) * t),
+        static_cast<std::uint8_t>(a.b + (b.b - a.b) * t),
+        static_cast<std::uint8_t>(a.a + (b.a - a.a) * t)
     );
 }
 

@@ -525,7 +525,7 @@ public:
         }
         return false;
     }
-    static sf::Uint8& colorChannel(mcrf::Color& c, int channel) {
+    static std::uint8_t& colorChannel(mcrf::Color& c, int channel) {
         return channel == 0 ? c.r : channel == 1 ? c.g : channel == 2 ? c.b : c.a;
     }
 

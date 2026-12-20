@@ -129,7 +129,7 @@ void UILine::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
 
     // Apply opacity to color
     mcrf::Color render_color = color;
-    render_color.a = static_cast<sf::Uint8>(color.a * opacity);
+    render_color.a = static_cast<std::uint8_t>(color.a * opacity);
 
     // Use ConvexShape to draw the line as a quad
     sf::ConvexShape line_shape(4);

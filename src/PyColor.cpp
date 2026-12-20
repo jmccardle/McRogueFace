@@ -263,7 +263,7 @@ int PyColor::init(PyColorObject* self, PyObject* args, PyObject* kwds) {
                 PyErr_Format(PyExc_ValueError, "Color components must be ints in 0-255, got a=%d", a);
                 return -1;
             }
-            c.a = (sf::Uint8)a;
+            c.a = (std::uint8_t)a;
         }
         self->data = c;
         return 0;
@@ -334,16 +334,16 @@ int PyColor::set_member(PyObject* obj, PyObject* value, void* closure)
     
     switch (member) {
         case 0: // r
-            self->data.r = static_cast<sf::Uint8>(val);
+            self->data.r = static_cast<std::uint8_t>(val);
             break;
         case 1: // g
-            self->data.g = static_cast<sf::Uint8>(val);
+            self->data.g = static_cast<std::uint8_t>(val);
             break;
         case 2: // b
-            self->data.b = static_cast<sf::Uint8>(val);
+            self->data.b = static_cast<std::uint8_t>(val);
             break;
         case 3: // a
-            self->data.a = static_cast<sf::Uint8>(val);
+            self->data.a = static_cast<std::uint8_t>(val);
             break;
         default:
             PyErr_SetString(PyExc_AttributeError, "Invalid color member");
@@ -429,10 +429,10 @@ PyObject* PyColor::lerp(PyColorObject* self, PyObject* args)
     if (t > 1.0f) t = 1.0f;
 
     // Perform linear interpolation
-    sf::Uint8 r = static_cast<sf::Uint8>(self->data.r + (other->data.r - self->data.r) * t);
-    sf::Uint8 g = static_cast<sf::Uint8>(self->data.g + (other->data.g - self->data.g) * t);
-    sf::Uint8 b = static_cast<sf::Uint8>(self->data.b + (other->data.b - self->data.b) * t);
-    sf::Uint8 a = static_cast<sf::Uint8>(self->data.a + (other->data.a - self->data.a) * t);
+    std::uint8_t r = static_cast<std::uint8_t>(self->data.r + (other->data.r - self->data.r) * t);
+    std::uint8_t g = static_cast<std::uint8_t>(self->data.g + (other->data.g - self->data.g) * t);
+    std::uint8_t b = static_cast<std::uint8_t>(self->data.b + (other->data.b - self->data.b) * t);
+    std::uint8_t a = static_cast<std::uint8_t>(self->data.a + (other->data.a - self->data.a) * t);
 
     // Create new Color object
     auto type = &mcrfpydef::PyColorType;
@@ -476,13 +476,13 @@ PyObject* PyColor::richcompare(PyObject* left, PyObject* right, int op)
             Py_DECREF(r); Py_DECREF(g); Py_DECREF(b);
             Py_RETURN_NOTIMPLEMENTED;
         }
-        right_c.r = (sf::Uint8)PyLong_AsLong(r);
-        right_c.g = (sf::Uint8)PyLong_AsLong(g);
-        right_c.b = (sf::Uint8)PyLong_AsLong(b);
+        right_c.r = (std::uint8_t)PyLong_AsLong(r);
+        right_c.g = (std::uint8_t)PyLong_AsLong(g);
+        right_c.b = (std::uint8_t)PyLong_AsLong(b);
         Py_DECREF(r); Py_DECREF(g); Py_DECREF(b);
         if (size == 4) {
             PyObject* a = PySequence_GetItem(right, 3);
-            if (PyLong_Check(a)) right_c.a = (sf::Uint8)PyLong_AsLong(a);
+            if (PyLong_Check(a)) right_c.a = (std::uint8_t)PyLong_AsLong(a);
             Py_DECREF(a);
         } else {
             right_c.a = 255;
