@@ -1,29 +1,10 @@
 # pragma once
 
-// =============================================================================
-// Platform Selection
-// =============================================================================
-// Define MCRF_HEADLESS to build without SFML graphics/audio dependencies.
-// This enables headless operation for servers, CI, and Emscripten builds.
-//
-// Build with: cmake -DMCRF_HEADLESS=ON ..
-// =============================================================================
-
-#ifdef MCRF_HEADLESS
-    // Use headless type stubs instead of SFML (no graphics, for CI/testing)
-    #include "platform/HeadlessTypes.h"
-    #define MCRF_GRAPHICS_BACKEND "headless"
-#elif defined(MCRF_SDL2)
-    // Use SDL2 + OpenGL ES 2 backend (for Emscripten/WebGL, Android, cross-platform)
-    #include "platform/SDL2Types.h"
-    #define MCRF_GRAPHICS_BACKEND "sdl2"
-#else
-    // Use SFML for graphics (default desktop build); audio is in backend/sfml/SfmlAudio.cpp
-    #include <SFML/Graphics.hpp>
-    #define MCRF_GRAPHICS_BACKEND "sfml"
-#endif
-
-// #754: mcrf::Vector2f, mcrf::Color, mcrf::Key, ... (engine names for the backend's types)
+// The engine's common header. It includes no backend header (#755 S11): the value types
+// (mcrf::Vector2f, mcrf::Color, mcrf::Key, ...) are engine structs, and only the backend
+// (src/backend/sfml/, compiled over SFML on the desktop and over the SDL2 shim,
+// platform/SDL2Types.h, on the web) names sf::. `make lint-bindings` fails an SFML include
+// here (backend-leak, never baselined).
 #include "EngineTypes.h"
 
 // Maximum dimension for grids, layers, and heightmaps (8192x8192 = 256MB of float data)

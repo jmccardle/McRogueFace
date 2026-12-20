@@ -67,7 +67,7 @@ mcrf::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
         {"enter", mcrf::Key::Enter}, {"return", mcrf::Key::Enter},
         {"space", mcrf::Key::Space}, {" ", mcrf::Key::Space},
         {"tab", mcrf::Key::Tab}, {"\t", mcrf::Key::Tab},
-        {"backspace", mcrf::Key::BackSpace},
+        {"backspace", mcrf::Key::Backspace},
         {"delete", mcrf::Key::Delete}, {"del", mcrf::Key::Delete},
         {"insert", mcrf::Key::Insert},
         {"home", mcrf::Key::Home},
@@ -93,10 +93,10 @@ mcrf::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
 
         // Punctuation
         {",", mcrf::Key::Comma}, {".", mcrf::Key::Period},
-        {"/", mcrf::Key::Slash}, {"\\", mcrf::Key::BackSlash},
-        {";", mcrf::Key::SemiColon}, {"'", mcrf::Key::Quote},
+        {"/", mcrf::Key::Slash}, {"\\", mcrf::Key::Backslash},
+        {";", mcrf::Key::Semicolon}, {"'", mcrf::Key::Apostrophe},
         {"[", mcrf::Key::LBracket}, {"]", mcrf::Key::RBracket},
-        {"-", mcrf::Key::Dash}, {"=", mcrf::Key::Equal},
+        {"-", mcrf::Key::Hyphen}, {"=", mcrf::Key::Equal},
         {"`", mcrf::Key::Grave}, {"grave", mcrf::Key::Grave},
 
         // Numpad

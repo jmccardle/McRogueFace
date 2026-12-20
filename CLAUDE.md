@@ -468,26 +468,35 @@ cmake -DMCRF_SDL2=ON ..       # SDL2 + OpenGL ES 2 (Emscripten)
 cmake -DMCRF_HEADLESS=ON ..   # No graphics (CI/testing)
 ```
 
-Emscripten builds automatically select SDL2 mode. Backend selection happens in `Common.h`:
+Emscripten builds automatically select SDL2 mode. Engine code never sees the choice: `Common.h`
+includes no backend header (#755 S11), only `EngineTypes.h`. The backend selects its `sf::`
+headers in one place, `src/backend/sfml/Convert.h`:
 
 ```cpp
-#ifdef MCRF_HEADLESS
-    #include "platform/HeadlessTypes.h"
+#if defined(MCRF_HEADLESS)
+#include "platform/HeadlessTypes.h"
 #elif defined(MCRF_SDL2)
-    #include "platform/SDL2Types.h"
+#include "platform/SDL2Types.h"
 #else
-    #include <SFML/Graphics.hpp>
+#include <SFML/Graphics.hpp>
 #endif
-#include "EngineTypes.h"   // #754: mcrf::Vector2f, mcrf::Color, mcrf::Key, ...
 ```
 
-**Engine type names (#754).** Outside `src/platform/`, value, math and input-enum types are
-spelled `mcrf::Vector2f` / `Vector2i` / `Vector2u` / `FloatRect` / `IntRect` / `Color`,
-`mcrf::Key` (`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`),
-`mcrf::MouseWheel`, and `std::uint8_t` (not `sf::Uint8`). `src/EngineTypes.h` aliases them to
-the backend's `sf::` types today (#755 will make them engine-owned); the binding lint's
-`backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: the
-remaining rendering objects in the backend baseline. Images are engine-owned already:
+Only files in `src/backend/sfml/` include `Convert.h`, and only they (and `src/platform/`) parse
+SFML or a shim; no other translation unit does. (`MCRF_HEADLESS` does not build: SfmlDevice and
+the engine text need what `HeadlessTypes.h` lacks; #755 S12 replaces it with a null device.)
+
+**Engine value types (#754, #755 S11).** The value, math and input-enum types are engine
+structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
+`FloatRect` / `IntRect` (`mcrf::Rect<T>`), `Color` (with SFML's named colours), `mcrf::Key`
+(`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`), `mcrf::MouseWheel`; fixed-width
+integers are `std::uint8_t` and friends. They have the API the engine uses and no more; what they
+compute (`Rect::contains`) and how they are laid out is SFML 2.6's, and the input enums keep
+SFML's values (they are `mcrfpy.Key`'s and `mcrfpy.MouseButton`'s, and api/manifest.json's). The
+backend converts at its edge with `toSf()` / `fromSf()` from `src/backend/sfml/Convert.h`, which
+also asserts the layouts (a `render::Vertex` array goes to SFML as an `sf::Vertex` array) and
+every enum value (the key list is the `MCRF_KEY_LIST` X-macro). A new engine use of an API the
+struct lacks is added to the struct, computing what SFML computes. Images are engine-owned too:
 `mcrf::Image` (below), never `sf::Image`; so are shapes: `mcrf::render::RectShape` / `CircleShape`
 / `ConvexShape` (below), never `sf::RectangleShape`, `sf::CircleShape`, `sf::ConvexShape` or
 `sf::VertexArray`; and so is text: `mcrf::render::text::Font` / `TextLayout` (below), never
@@ -496,23 +505,24 @@ remaining rendering objects in the backend baseline. Images are engine-owned alr
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
 `clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`); the only implementation is
-`src/backend/sfml/SfmlPlatform.cpp`, which the web and headless builds compile against their
-`sf::` shims. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
+`src/backend/sfml/SfmlPlatform.cpp`, which the web build compiles against the `sf::` shim. The
+render device the same way: `render/DeviceFactory.h` declares `createDevice()`, and the backend
+defines it (`SfmlDevice.cpp`); no engine file includes a `backend/` header. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
 or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automation.*` injector
 builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
 delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
 Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
 (`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
-also the render target, so `GameEngine::window` / `getWindow()` is the backend's
-`sf::RenderWindow` (`Window::renderWindow()`), for drawing only, until the render device replaces
-it. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
+also the backbuffer, so `Window::renderWindow()` hands the backend's `sf::RenderWindow` to the
+backend's `createDevice()`, its only caller (`Platform.h` forward-declares it; #731 gives the
+platform window its own device). Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
 `sf::Clock`.
 
 ### SDL2 Backend Architecture
 
 Game code remains unchanged because `SDL2Types.h` provides SFML-compatible type stubs:
-- `sf::Vector2f`, `sf::Color`, `sf::RectangleShape`, etc. all work identically (engine code
-  names the value types through the `mcrf::` aliases above)
+- `sf::Vector2f`, `sf::Color`, `sf::RectangleShape`, etc. all work identically for the SFML
+  backend, the only code that names them (engine code has its own value types, above)
 - Rendering uses OpenGL ES 2 shaders internally
 - Text rendering uses FreeType 2 (with outline support)
 
@@ -1275,12 +1285,14 @@ from `backend/sfml/SfmlUtf8.h` (`text-unencoded`, #477; engine code has no backe
 #755 S7: `TextLayout::setString` takes UTF-8 by type), and a value or input-enum type spelled `sf::` outside the backends
 (`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
 SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
-or a `backend/` header included anywhere but `src/render/DeviceFactory.cpp`; only
-`src/backend/sfml/` and `src/platform/` may use SFML). Every
+a `backend/` header included outside `src/backend/`, or an include of the `sf::` stand-ins
+`SDL2Types.h` / `HeadlessTypes.h` / `SDL2Renderer.h`; only `src/backend/sfml/` and `src/platform/`
+may use SFML). Every
 constructed type must be classified identity/value in its `TYPE_CLASS` table. The baseline
 (`tools/lint_bindings_baseline.txt`) is empty and may only shrink; `backend-leak` has its own,
-`tools/lint_backend_baseline.txt`, the sites the render-waist steps have still to move, also
-shrink-only (a step that moves a site drops its line with `--update-baseline`). The pre-commit
+`tools/lint_backend_baseline.txt`, empty since #755 S11 and also shrink-only. A backend finding
+in `src/Common.h` or `src/EngineTypes.h` (`HARD_FILES`) can never be baselined: it always fails,
+and `--update-baseline` refuses it even with `--allow-growth`. The pre-commit
 hook and CI fail on any finding either baseline does not cover. `tools/refactor_check.py FILE --site KEY` is the fast per-file
 check (syntax-only compile + lint) used for migrations.
 

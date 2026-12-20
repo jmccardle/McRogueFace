@@ -1,7 +1,7 @@
 #pragma once
 // #755: the backend interface (plan-755 §2.2). A backend (src/backend/<name>/) implements it;
-// engine code reaches it through RenderContext and never includes a backend header (the one
-// exception is the factory, render/DeviceFactory.cpp). Device calls are made on the device
+// engine code reaches it through RenderContext and never includes a backend header (the
+// backend defines render::createDevice(), render/DeviceFactory.h). Device calls are made on the device
 // thread only (render/Texture.h states the rule and its exemptions).
 
 #include "render/RenderTypes.h"

@@ -12,11 +12,10 @@
 // file against their sf:: stand-ins (platform/SDL2Types.h: SDL_mixer; HeadlessTypes.h:
 // silent stubs). Neither has InputSoundFile, and their SoundBuffer opens no device.
 
+#include "backend/sfml/Convert.h"   // the SFML graphics headers, or the web/headless sf:: stand-ins
 #if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
 #include <SFML/Audio.hpp>
 #define MCRF_SFML_INPUT_SOUND_FILE 1
-#else
-#include "Common.h"
 #endif
 
 #include "audio/AudioBackend.h"

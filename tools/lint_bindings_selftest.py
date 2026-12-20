@@ -305,7 +305,7 @@ void f(mcrf::render::RenderContext& ctx, std::unique_ptr<sf::RenderTexture> rt) 
     // sf::Shader in a comment, and "sf::Shader" in a string, are not code
     const char* s = "sf::Shader";
 }""", [("backend-leak", "#include <SFML/Graphics.hpp>"),
-       ("backend-leak", '#include "backend/sfml/SfmlDevice.h": only src/render/DeviceFactory.cpp'),
+       ("backend-leak", '#include "backend/sfml/SfmlDevice.h": engine code includes no backend header'),
        ("backend-leak", "namespace sf"), ("backend-leak", "using namespace sf"),
        ("backend-leak", "sf::RenderTexture"), ("backend-leak", "sf::RenderTarget"),
        ("backend-leak", "sf::Sprite"), ("backend-leak", "sf::BlendMode"),
@@ -330,16 +330,38 @@ void f(sf::RenderTarget& t) { t.draw(sf::Sprite()); sf::Color c; }""", []),
     ("#755: the platform shim may use SFML", "src/platform/SDL2Types.h", """
 namespace sf { class RenderTarget; }
 void f(sf::RenderTexture& t) { sf::Vector2f v; }""", []),
-    ("#755: the factory may include a backend header, and only that", "src/render/DeviceFactory.cpp", """
+    ("#755 S11: no engine file includes a backend header, the old factory neither", "src/render/DeviceFactory.cpp", """
 #include "backend/sfml/SfmlDevice.h"
 std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b) { return {}; }""",
-     [("backend-leak", "sf::RenderTarget")]),
+     [("backend-leak", '#include "backend/sfml/SfmlDevice.h": engine code includes no backend header'),
+      ("backend-leak", "sf::RenderTarget")]),
+    ("#755 S11: engine code includes none of the sf:: stand-ins", "src/GameEngine.cpp", """
+#include "platform/Platform.h"
+#include "platform/GLContext.h"
+#include "platform/SDL2Types.h"
+#include "SDL2Renderer.h"
+#include "platform/HeadlessTypes.h"
+""",
+     [("backend-leak", '#include "platform/SDL2Types.h": the backend'),
+      ("backend-leak", '#include "SDL2Renderer.h": the backend'),
+      ("backend-leak", '#include "platform/HeadlessTypes.h": the backend')]),
+    ("#755 S11: the backend includes the stand-ins: ok", "src/backend/sfml/Convert.h", """
+#include "platform/SDL2Types.h"
+#include "platform/HeadlessTypes.h"
+""", []),
     ("#755: another backend directory may include its own headers, not SFML", "src/backend/null/NullDevice.cpp", """
 #include "backend/null/NullDevice.h"
 #include <SFML/Graphics.hpp>""", [("backend-leak", "#include <SFML/Graphics.hpp>")]),
-    ("#755: EngineTypes.h aliases are backend-leak's until S11, not backend-type's", "src/EngineTypes.h", """
+    ("#755 S11: EngineTypes.h is engine code: an alias of a backend type is backend-type's", "src/EngineTypes.h", """
 namespace mcrf { using Vector2f = sf::Vector2f; using Key = sf::Keyboard::Key; }""",
-     [("backend-leak", "sf::Vector2f"), ("backend-leak", "sf::Keyboard")]),
+     [("backend-type", "sf::Vector2f: use mcrf::Vector2f"), ("backend-type", "sf::Keyboard::Key: use mcrf::Key")]),
+    ("#755 S11: Common.h includes no backend", "src/Common.h", """
+#include <SFML/Graphics.hpp>
+#include "platform/SDL2Types.h"
+#include "EngineTypes.h"
+""",
+     [("backend-leak", "#include <SFML/Graphics.hpp>"),
+      ("backend-leak", '#include "platform/SDL2Types.h": the backend')]),
     ("#477: a backend text API takes text only through from_utf8 / to_utf8", "src/backend/sfml/SfmlPlatform.cpp", """
 void Win::title(const std::string& t) { window_.setTitle(t); }
 std::string Win::clip() { return text_.getString(); }""",
@@ -377,7 +399,15 @@ def main() -> int:
                      lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel) +
                      lb.check_text_encoding(b, tree, rel))
         failures += not check(name, got, expected)
-    total = len(CASES) + len(PLACED_CASES)
+    # #755 S11: a backend finding in Common.h / EngineTypes.h can never be baselined.
+    hard = [("backend-leak|src/Common.h|<file-scope>|#include <SFML/Graphics.hpp>", True),
+            ("backend-type|src/EngineTypes.h|<file-scope>|sf::Color: use mcrf::Color", True),
+            ("backend-leak|src/UIFrame.cpp|f|sf::Sprite", False),
+            ("identity-alloc|src/Common.h|f|tp_alloc PyUIEntityType", False)]
+    for key, want in hard:
+        failures += not check(f"is_hard({key.split('|')[1]}, {key.split('|')[0]})",
+                              [("hard", str(lb.is_hard(key)))], [("hard", str(want))])
+    total = len(CASES) + len(PLACED_CASES) + len(hard)
     print(f"lint_bindings self-test: {total - failures}/{total} passed")
     return 1 if failures else 0
 
