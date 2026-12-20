@@ -32,6 +32,7 @@ public:
     
     SceneTransition() = default;
     
+    // Throws std::runtime_error when a render target cannot be created; nothing is started.
     void start(TransitionType t, const std::string& from, const std::string& to, float dur);
     void update(float dt);
     void render(sf::RenderTarget& target);
