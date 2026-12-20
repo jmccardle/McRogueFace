@@ -197,30 +197,31 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             // Clear the RenderTexture
             render_texture->clear(mcrf::Color::Transparent);
 
-            // Draw the frame box to RenderTexture (without rotation - that's applied to the final sprite)
-            box.setPosition(0, 0);  // Render at origin in texture
-            box.setOrigin(0, 0);    // No origin offset in texture
-            box.setRotation(0);     // No rotation in texture
-            // #562: opacity is applied once, to the whole cached subtree, when the texture is
-            // blitted below -- not also to the box's own colours inside the texture.
-            fill_color.a = original_fill_alpha;
-            outline_color.a = original_outline_alpha;
-            box.setFillColor(fill_color);
-            box.setOutlineColor(outline_color);
-            render_texture->draw(box);
-
-            // Sort children by z_index if needed
-            if (children_need_sort && !children->empty()) {
-                std::stable_sort(children->begin(), children->end(),
-                    [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
-                        return a->z_index < b->z_index;
-                    });
-                children_need_sort = false;
-            }
-
-            // Render children to RenderTexture at local coordinates
             {
-                auto pass = ctx.legacyPass(*render_texture);   // #755: children draw into the cache
+                auto pass = ctx.legacyPass(*render_texture);   // #755: the box and children draw into the cache
+
+                // Draw the frame box to RenderTexture (without rotation - that's applied to the final sprite)
+                box.setPosition(0, 0);  // Render at origin in texture
+                box.setOrigin(0, 0);    // No origin offset in texture
+                box.setRotation(0);     // No rotation in texture
+                // #562: opacity is applied once, to the whole cached subtree, when the texture is
+                // blitted below -- not also to the box's own colours inside the texture.
+                fill_color.a = original_fill_alpha;
+                outline_color.a = original_outline_alpha;
+                box.setFillColor(fill_color);
+                box.setOutlineColor(outline_color);
+                box.draw(ctx);
+
+                // Sort children by z_index if needed
+                if (children_need_sort && !children->empty()) {
+                    std::stable_sort(children->begin(), children->end(),
+                        [](const std::shared_ptr<UIDrawable>& a, const std::shared_ptr<UIDrawable>& b) {
+                            return a->z_index < b->z_index;
+                        });
+                    children_need_sort = false;
+                }
+
+                // Render children to RenderTexture at local coordinates
                 for (auto drawable : *children) {
                     drawable->render(childrenOffset(), ctx);
                 }
@@ -280,7 +281,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         box.setPosition(position);
         box.setOrigin(0, 0);
         box.setRotation(0);
-        target.draw(box, drawTransform(offset));
+        box.draw(ctx, drawAffine(offset));
 
         // Sort children by z_index if needed
         if (children_need_sort && !children->empty()) {
@@ -350,7 +351,6 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
     box.setPosition(position);
     box.setOrigin(0, 0);
     box.setRotation(0);
-    group.draw(box, drawTransform(offset));
 
     if (children_need_sort) {
         std::stable_sort(children->begin(), children->end(),
@@ -360,7 +360,8 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
         children_need_sort = false;
     }
     {
-        auto pass = ctx.legacyPass(group);   // #755: children draw into the group
+        auto pass = ctx.legacyPass(group);   // #755: the box and children draw into the group
+        box.draw(ctx, drawAffine(offset));
         for (auto drawable : *children) {
             drawable->render(offset + position + childrenOffset(), ctx);
         }

@@ -88,7 +88,7 @@ UIArc& UIArc::operator=(UIArc&& other) noexcept {
 
 void UIArc::rebuildVertices() {
     vertices.clear();
-    vertices.setPrimitiveType(sf::TriangleStrip);
+    std::vector<mcrf::render::Vertex> strip;   // inner, outer, inner, outer, ...
 
     // Calculate the arc parameters
     float inner_radius = radius - thickness / 2.0f;
@@ -122,21 +122,21 @@ void UIArc::rebuildVertices() {
             center.x + inner_radius * cos_a,
             center.y + inner_radius * sin_a
         );
-        vertices.append(sf::Vertex(inner_pos, render_color));
+        strip.push_back({inner_pos, render_color, {0.f, 0.f}});
 
         // Outer vertex
         mcrf::Vector2f outer_pos(
             center.x + outer_radius * cos_a,
             center.y + outer_radius * sin_a
         );
-        vertices.append(sf::Vertex(outer_pos, render_color));
+        strip.push_back({outer_pos, render_color, {0.f, 0.f}});
     }
+    mcrf::render::geom::stripToList(strip.data(), strip.size(), vertices);
 
     vertices_dirty = false;
 }
 
 void UIArc::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     if (vertices_dirty) {
@@ -144,8 +144,9 @@ void UIArc::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     }
 
     // #692: the vertices stay in unrotated parent coordinates (around `center`, which is
-    // `position`); drawTransform() turns them about pos + origin.
-    target.draw(vertices, drawTransform(offset));
+    // `position`); drawAffine() turns them about pos + origin.
+    auto placed = ctx.push(drawAffine(offset));
+    ctx.draw(vertices);
 }
 
 bool UIArc::containsLocal(mcrf::Vector2f local) const {

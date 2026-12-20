@@ -16,6 +16,7 @@
 // No rotation support (as the other widgets).
 #include "UIFrame.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 
 class UIScrollView : public UIFrame
 {
@@ -64,7 +65,7 @@ private:
     mcrf::Vector2f scroll_{0.f, 0.f};
     int drag_axis_ = -1;                        // -1: no thumb drag
     float drag_grab_ = 0.f;                     // the grabbed point's offset into the thumb
-    sf::RectangleShape bar_;
+    mcrf::render::RectShape bar_;
 };
 
 namespace mcrfpydef {

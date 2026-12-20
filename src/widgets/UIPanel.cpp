@@ -232,10 +232,10 @@ void UIPanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setPosition(at);
     box_.setSize({drawn.width, drawn.height});
     box_.setFillColor(W::faded(t.panel_bg, opacity));
-    target.draw(box_);
+    box_.draw(ctx);
     box_.setSize({drawn.width, std::min(title_h_, drawn.height)});
     box_.setFillColor(W::faded(focused ? t.title_bg_focused : t.title_bg, opacity));
-    target.draw(box_);
+    box_.draw(ctx);
     // The title, left of the buttons.
     if (!title.empty()) {
         if (auto font = W::effectiveFont(font_choice, t)) {
@@ -260,7 +260,7 @@ void UIPanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setFillColor(mcrf::Color::Transparent);
     box_.setOutlineColor(W::faded(focused ? t.panel_outline_focused : t.panel_outline, opacity));
     box_.setOutlineThickness(-t.outline_thickness);
-    target.draw(box_);
+    box_.draw(ctx);
 }
 
 // ---- state ------------------------------------------------------------------------------------

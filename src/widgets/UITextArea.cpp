@@ -203,7 +203,6 @@ void UITextArea::resize(float w, float h)
 
 void UITextArea::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible || !term()) return;
     try {
         restyle();
@@ -217,7 +216,7 @@ void UITextArea::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setFillColor(mcrf::widgets::faded(focused_ ? t.input_bg_focused : t.input_bg, opacity));
     box_.setOutlineColor(mcrf::widgets::faded(focused_ ? t.input_outline_focused : t.input_outline, opacity));
     box_.setOutlineThickness(-t.outline_thickness);   // inside the box: bounds stay the size
-    target.draw(box_, sf::Transform().translate(offset));
+    box_.draw(ctx, mcrf::render::Affine2D::translate(offset));
     if (paint_dirty_ && mode_ != Mode::Log) {
         try {
             paint();

@@ -488,7 +488,9 @@ spelled `mcrf::Vector2f` / `Vector2i` / `Vector2u` / `FloatRect` / `IntRect` / `
 the backend's `sf::` types today (#755 will make them engine-owned); the binding lint's
 `backend-type` rule fails on the `sf::` spelling. Still `sf::` until their #755 step: rendering
 objects (`sf::RenderTarget`, `sf::Texture`, `sf::Text`, ...). Images are engine-owned already:
-`mcrf::Image` (below), never `sf::Image`.
+`mcrf::Image` (below), never `sf::Image`; so are shapes: `mcrf::render::RectShape` / `CircleShape`
+/ `ConvexShape` (below), never `sf::RectangleShape`, `sf::CircleShape`, `sf::ConvexShape` or
+`sf::VertexArray`.
 
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
@@ -955,6 +957,19 @@ sprite, which a draw path binds with `sprite.setTexture(ptex->sfTexture())`. `sf
 paths and readbacks that still use SFML objects; 3D samples a texture by
 `PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
 `issue_755_texture_release_thread_test.py`.
+
+**Shapes and geometry (#755).** `src/render/Geometry.h` is the engine's tessellation, ported from
+SFML 2.6 `sf::Shape` operation for operation (fan centre, mitred outline normals, point order,
+texture coordinates, `getLocalBounds`/`getGlobalBounds`, `sf::Transformable::getTransform`):
+the vertices and bounds are bit-identical to SFML's and the pixels byte-identical. `geom::`
+has the free functions (`tessellate`, `placement`, `transformRect`, `bounds`, `rectPoint`,
+`circlePoint`, `fanToList`, `stripToList`, which keep OpenGL's vertex order); `RectShape`,
+`CircleShape` and `ConvexShape` are retained shapes with SFML's setters and defaults, rebuilt
+lazily, drawn with `shape.draw(ctx)` or `shape.draw(ctx, states)` (the transform pushed on the
+context, combined as `sf::Transform` combines). Geometry kept in parent coordinates is drawn
+under `UIDrawable::drawAffine(offset)`, the `render::Affine2D` twin of `drawTransform()` (which
+stays for the sprite and text paths until they move). Hit-testing never asks a shape: it is
+`containsLocal()` / `localBounds()` per drawable (#692).
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what

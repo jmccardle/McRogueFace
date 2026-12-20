@@ -2,6 +2,7 @@
 
 #include <bitset>
 #include "Common.h"
+#include "render/Geometry.h"   // #755 S3: the profiler's background
 #include "render/RenderContext.h"   // #755: what render() draws through
 #include "render/RenderDevice.h"
 #include <climits>
@@ -717,7 +718,7 @@ class GameEngine::ProfilerOverlay {
 private:
     sf::Font& font;
     sf::Text text;
-    sf::RectangleShape background;
+    mcrf::render::RectShape background;   // #755 S3
     bool visible;
     int updateInterval;
     int frameCounter;

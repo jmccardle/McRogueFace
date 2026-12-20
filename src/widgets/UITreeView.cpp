@@ -452,7 +452,6 @@ void UITreeView::paint()
 
 void UITreeView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible || !surface_.built()) return;
     try {
         restyle();
@@ -467,7 +466,7 @@ void UITreeView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setFillColor(W::faded(focused_ ? t.input_bg_focused : t.input_bg, opacity));
     box_.setOutlineColor(W::faded(focused_ ? t.input_outline_focused : t.input_outline, opacity));
     box_.setOutlineThickness(-t.outline_thickness);
-    target.draw(box_, sf::Transform().translate(offset));
+    box_.draw(ctx, mcrf::render::Affine2D::translate(offset));
     surface_.draw(contentOrigin(), opacity, offset + position, ctx);
 }
 

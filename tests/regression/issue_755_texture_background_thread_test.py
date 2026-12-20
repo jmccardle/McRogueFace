@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 
 import mcrfpy
 from mcrfpy import automation
@@ -53,8 +54,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert on_main != blank, "the main-thread scene drew nothing"
 
     result = {}
+    ready = threading.Event()
 
     def worker():
+        ready.set()   # about to ask for the lock
         try:
             with mcrfpy.lock():
                 result["scene"] = build_scene("u1_thread", make_textures())
@@ -63,10 +66,14 @@ with tempfile.TemporaryDirectory() as tmp:
 
     thread = threading.Thread(target=worker)
     thread.start()
-    for _ in range(1000):  # step() opens the lock's window once per frame
-        if not thread.is_alive():
-            break
+    assert ready.wait(30), "the worker thread never started"
+    # step() opens the lock's window once per frame; a window that passes before the worker
+    # is waiting in lock() grants nothing, so keep stepping until it is done or a wall-clock
+    # deadline passes (a step count alone raced the thread's start: 2 runs in 5 failed).
+    deadline = time.monotonic() + 30
+    while thread.is_alive() and time.monotonic() < deadline:
         mcrfpy.step(0.016)
+        time.sleep(0.001)   # hand the GIL to the worker between frames
     thread.join(5)
     assert not thread.is_alive(), "the worker never got the lock"
     assert "error" not in result, f"creating textures on the worker raised {result['error']}"

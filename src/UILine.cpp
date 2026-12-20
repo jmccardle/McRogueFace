@@ -20,7 +20,7 @@ UILine::UILine()
       end_pos(0.0f, 0.0f),
       color(mcrf::Color::White),
       thickness(1.0f),
-      vertices(sf::TriangleStrip, 4),
+      quad(4),
       vertices_dirty(true)
 {
     position = mcrf::Vector2f(0.0f, 0.0f);
@@ -31,7 +31,7 @@ UILine::UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness, mcrf::
       end_pos(end),
       color(color),
       thickness(thickness),
-      vertices(sf::TriangleStrip, 4),
+      quad(4),
       vertices_dirty(true)
 {
     // Set position to the midpoint for consistency with other UIDrawables
@@ -44,7 +44,7 @@ UILine::UILine(const UILine& other)
       end_pos(other.end_pos),
       color(other.color),
       thickness(other.thickness),
-      vertices(sf::TriangleStrip, 4),
+      quad(4),
       vertices_dirty(true)
 {
 }
@@ -67,7 +67,7 @@ UILine::UILine(UILine&& other) noexcept
       end_pos(other.end_pos),
       color(other.color),
       thickness(other.thickness),
-      vertices(std::move(other.vertices)),
+      quad(std::move(other.quad)),
       vertices_dirty(other.vertices_dirty)
 {
 }
@@ -79,7 +79,7 @@ UILine& UILine::operator=(UILine&& other) noexcept {
         end_pos = other.end_pos;
         color = other.color;
         thickness = other.thickness;
-        vertices = std::move(other.vertices);
+        quad = std::move(other.quad);
         vertices_dirty = other.vertices_dirty;
     }
     return *this;
@@ -92,13 +92,14 @@ void UILine::updateVertices() const {
     mcrf::Vector2f direction = end_pos - start_pos;
     float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
 
+    // The quad's corners, in drawing order: 0=start+perp, 1=end+perp, 2=end-perp, 3=start-perp
     if (length < 0.0001f) {
         // Zero-length line - make a small dot
         float half = thickness / 2.0f;
-        vertices[0].position = start_pos + mcrf::Vector2f(-half, -half);
-        vertices[1].position = start_pos + mcrf::Vector2f(half, -half);
-        vertices[2].position = start_pos + mcrf::Vector2f(-half, half);
-        vertices[3].position = start_pos + mcrf::Vector2f(half, half);
+        quad.setPoint(0, start_pos + mcrf::Vector2f(-half, -half));
+        quad.setPoint(1, start_pos + mcrf::Vector2f(-half, half));
+        quad.setPoint(2, start_pos + mcrf::Vector2f(half, half));
+        quad.setPoint(3, start_pos + mcrf::Vector2f(half, -half));
     } else {
         // Normalize direction
         direction /= length;
@@ -107,23 +108,16 @@ void UILine::updateVertices() const {
         mcrf::Vector2f perpendicular(-direction.y, direction.x);
         perpendicular *= thickness / 2.0f;
 
-        // Create a quad (triangle strip) for the thick line
-        vertices[0].position = start_pos + perpendicular;
-        vertices[1].position = start_pos - perpendicular;
-        vertices[2].position = end_pos + perpendicular;
-        vertices[3].position = end_pos - perpendicular;
-    }
-
-    // Set colors
-    for (int i = 0; i < 4; ++i) {
-        vertices[i].color = color;
+        quad.setPoint(0, start_pos + perpendicular);
+        quad.setPoint(1, end_pos + perpendicular);
+        quad.setPoint(2, end_pos - perpendicular);
+        quad.setPoint(3, start_pos - perpendicular);
     }
 
     vertices_dirty = false;
 }
 
 void UILine::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     updateVertices();
@@ -131,21 +125,11 @@ void UILine::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     // Apply opacity to color
     mcrf::Color render_color = color;
     render_color.a = static_cast<std::uint8_t>(color.a * opacity);
+    quad.setFillColor(render_color);
 
-    // Use ConvexShape to draw the line as a quad
-    sf::ConvexShape line_shape(4);
-    // Vertices are: 0=start+perp, 1=start-perp, 2=end+perp, 3=end-perp
-    // ConvexShape needs points in clockwise/counter-clockwise order
-    // #692 (Review B2): the points stay in unrotated parent coordinates and drawTransform()
+    // #692 (Review B2): the points stay in unrotated parent coordinates and drawAffine()
     // turns them about pos + origin; the parent offset is applied outside the rotation.
-    line_shape.setPoint(0, vertices[0].position);  // start + perp
-    line_shape.setPoint(1, vertices[2].position);  // end + perp
-    line_shape.setPoint(2, vertices[3].position);  // end - perp
-    line_shape.setPoint(3, vertices[1].position);  // start - perp
-    line_shape.setFillColor(render_color);
-    line_shape.setOutlineThickness(0);
-
-    target.draw(line_shape, drawTransform(offset));
+    quad.draw(ctx, drawAffine(offset));
 }
 
 PyObjectsEnum UILine::derived_type() {

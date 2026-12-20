@@ -27,6 +27,7 @@
 // use theme.selection_bg.
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "PyDrawable.h"
 #include "widgets/PythonLexer.h"
 #include "widgets/Surface.h"
@@ -249,7 +250,7 @@ private:
     unsigned styled_size_ = 0;
     uint64_t styled_gen_ = 0;
     const mcrf::Theme* styled_theme_ = nullptr;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
     bool focused_ = false;
     bool color_ = true;
     bool last_was_cr_ = false;                 // the last byte written was '\r'
