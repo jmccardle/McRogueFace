@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace mcrf::render {
@@ -18,6 +19,9 @@ struct Registry {
     std::thread::id thread;                  // the device thread
     std::vector<TextureHandle> released;     // released off the device thread, not yet destroyed
     std::vector<ShaderHandle> released_shaders;   // the same for shaders
+    // Ids a recorded, unsubmitted command names (#755 S8). Device thread only (recording is),
+    // but read under the mutex by reset() and collectReleased(), so kept with the rest.
+    std::unordered_set<std::uint32_t> used, written, used_shaders;
 };
 Registry& registry() {
     static Registry* r = new Registry;   // never destroyed: a static texture may outlive main()
@@ -39,6 +43,9 @@ void setCurrentDevice(RenderDevice* device) {
     r.thread = device ? std::this_thread::get_id() : std::thread::id{};
     r.released.clear();   // the previous device's: it frees them itself
     r.released_shaders.clear();
+    r.used.clear();
+    r.written.clear();
+    r.used_shaders.clear();
 }
 
 bool onDeviceThread() {
@@ -71,12 +78,113 @@ void collectReleased() {
         std::lock_guard<std::mutex> lock(r.mutex);
         if (!r.device || r.thread != std::this_thread::get_id()) return;
         if (r.released.empty() && r.released_shaders.empty()) return;
-        doomed.swap(r.released);
-        doomed_shaders.swap(r.released_shaders);
+        // One still named by a recorded command stays queued until that command is submitted.
+        auto take = [](auto& queue, auto& out, const std::unordered_set<std::uint32_t>& busy) {
+            std::size_t keep = 0;
+            for (auto h : queue) {
+                if (busy.count(h.id)) queue[keep++] = h;
+                else out.push_back(h);
+            }
+            queue.resize(keep);
+        };
+        take(r.released, doomed, r.used);
+        take(r.released_shaders, doomed_shaders, r.used_shaders);
         device = r.device;
     }
     for (TextureHandle h : doomed) device->destroyTexture(h);
     for (ShaderHandle h : doomed_shaders) device->destroyShader(h);
+}
+
+namespace {
+void requireRecordingThread(const Registry& r, const char* what) {
+#ifndef NDEBUG
+    if (r.device && r.thread != std::this_thread::get_id()) {
+        std::fprintf(stderr, "mcrogueface: render::%s off the device thread (#755: recording is "
+                             "on the device thread)\n", what);
+        std::abort();
+    }
+#else
+    (void)r; (void)what;
+#endif
+}
+} // namespace
+
+void noteRecordedUse(TextureHandle h) {
+    if (!h) return;
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    requireRecordingThread(r, "noteRecordedUse");
+    r.used.insert(h.id);
+}
+
+void noteRecordedUse(ShaderHandle h) {
+    if (!h) return;
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    requireRecordingThread(r, "noteRecordedUse");
+    r.used_shaders.insert(h.id);
+}
+
+void noteRecordedWrite(TextureHandle h) {
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    requireRecordingThread(r, "noteRecordedWrite");
+    if (h) r.used.insert(h.id);
+    r.written.insert(h.id);   // id 0: the backbuffer
+}
+
+bool recordedUse(TextureHandle h) {
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    return h && r.used.count(h.id) != 0;
+}
+
+bool recordedUse(ShaderHandle h) {
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    return h && r.used_shaders.count(h.id) != 0;
+}
+
+bool recordedWrite(TextureHandle h) {
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    return r.written.count(h.id) != 0;   // id 0: the backbuffer
+}
+
+void noteSubmitted() {
+    auto& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    requireRecordingThread(r, "noteSubmitted");
+    r.used.clear();
+    r.written.clear();
+    r.used_shaders.clear();
+}
+
+void assertNotRecorded(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedUse(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: texture %u uploaded after a recorded use in "
+                     "the same frame (#755 S8: the recorded draw would see the new texels)\n",
+                     what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
+}
+
+void assertNoRecordedWrite(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedWrite(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: target %u read while a recorded pass has not "
+                     "drawn it yet (#755 S8: submit first, RenderContext::read)\n", what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
 }
 
 Texture Texture::create(const TextureDesc& desc) {
@@ -134,7 +242,9 @@ void Texture::reset() {
     {
         std::lock_guard<std::mutex> lock(r.mutex);
         if (!r.device || r.generation != generation_) return;   // its device freed it
-        if (r.thread != std::this_thread::get_id()) {
+        // Off the device thread, or named by a recorded, unsubmitted command (#755 S8): queued
+        // for collectReleased(), which runs after the submit.
+        if (r.thread != std::this_thread::get_id() || r.used.count(h.id)) {
             r.released.push_back(h);
             return;
         }
@@ -181,7 +291,7 @@ void Shader::reset() {
     {
         std::lock_guard<std::mutex> lock(r.mutex);
         if (!r.device || r.generation != generation_) return;   // its device freed it
-        if (r.thread != std::this_thread::get_id()) {
+        if (r.thread != std::this_thread::get_id() || r.used_shaders.count(h.id)) {
             r.released_shaders.push_back(h);
             return;
         }

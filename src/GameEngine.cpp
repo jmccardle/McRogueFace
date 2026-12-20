@@ -2337,8 +2337,8 @@ bool GameEngine::captureOnDeviceThread(mcrf::Image& out, bool with_overlay) {
             main_overlay.draw(*render_context);
         }
         // #755: the readback; false with a RuntimeError set when the device cannot read.
-        out = target ? render_device->read(target->handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)))
-                     : render_device->readBackbuffer();
+        out = render_context->read(target ? target->handle() : mcrf::render::TextureHandle{},
+                                   mcrf::IntRect(0, 0, int(size.x), int(size.y)));
         return true;
     } catch (const mcrf::render::DeviceError& e) {
         PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());

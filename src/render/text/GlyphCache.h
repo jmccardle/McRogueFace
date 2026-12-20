@@ -21,7 +21,9 @@
 // THREADS. The pixels are a CPU image (packing never touches the device), so text is laid out
 // and measured on any thread and without a display (#451). The device texture of a page is
 // made, grown and uploaded on the device thread, lazily, when the page is first drawn after a
-// change (texture(), the render::Texture lazy-realise rule in render/Texture.h). Like sf::Font,
+// change (texture(), the render::Texture lazy-realise rule in render/Texture.h). A page whose
+// texture a recorded, unsubmitted draw samples is never written in place (#755 S8, deferred
+// frames): it gets a new texture, and the old one lives until the submit. Like sf::Font,
 // a GlyphCache is not itself locked: one thread at a time (the engine's mcrfpy.lock() rule).
 
 #include "render/RenderTypes.h"

@@ -571,7 +571,8 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
                                                   mcrf::render::View::pixels(size));
                         pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
                     }
-                    pixels = ctx.device().read(target.handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)));
+                    // ctx.read submits first (#755 S8): this render may be nested in another
+                    pixels = ctx.read(target.handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)));
                     return true;
                 } catch (const mcrf::render::DeviceError& e) {
                     PyErr_Format(PyExc_RuntimeError, "Sprite(snapshot=...): %s", e.what());
