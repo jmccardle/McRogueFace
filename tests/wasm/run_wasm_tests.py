@@ -226,11 +226,12 @@ def t_utf8_text(page):
 
 
 def t_text_baseline(page):
-    # #478: Caption.baseline places text the same way on every backend. The SDL2 Text
-    # draws its first baseline at the font's ascent, sf::Text at font_size; UICaption
-    # corrects each to the mode. A generated font (tests/regression/_synthetic_font.py)
-    # has ascent 16 px at size 20, so pos.y=60 puts the line top (SDL2 bounds are the
-    # line box) at 60 for TOP, 60 - 16 for BASELINE, 60 + 20 - 16 for EM_TOP.
+    # #478: Caption.baseline places text the same way on every backend. A generated font
+    # (tests/regression/_synthetic_font.py) has ascent 16 px at size 20, so pos.y=60 puts
+    # the baseline at 76 for TOP, 60 for BASELINE, 80 for EM_TOP. #755 S7: every backend
+    # lays text out with the engine's text (render/text/), whose bounds are the ink's, as
+    # sf::Text's were: the 'X' box is 14 px tall, so its top is the baseline - 14. (Before
+    # S7 the web drew with the shim's text, whose bounds were the line box: 60, 44, 64.)
     font_src = (REPO_ROOT / "tests" / "regression" / "_synthetic_font.py").read_text()
     out = rp(page, font_src + (
         "\nimport mcrfpy\n"
@@ -245,8 +246,8 @@ def t_text_baseline(page):
         " for m in ('TOP', 'BASELINE', 'EM_TOP')]\n"
         "print(tops, ys, f.metrics(20), mcrfpy.default_text_baseline)\n"
     )).strip()
-    # Same values as desktop (tests/regression/issue_478_font_metrics_test.py).
-    want = "[60.0, 44.0, 64.0] [76.0, 60.0, 80.0] (16.0, 4.0, 20.0) TOP"
+    # The desktop's values, the same before and after S7.
+    want = "[62.0, 46.0, 66.0] [76.0, 60.0, 80.0] (16.0, 4.0, 20.0) TOP"
     return _expect(out == want, f"line tops, baseline_y, metrics, default -> {out!r}")
 
 
