@@ -14,7 +14,7 @@
 // GL headers based on backend
 #if defined(MCRF_SDL2)
     #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
+        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
     #else
         #include <GL/gl.h>
         #include <GL/glext.h>
@@ -593,6 +593,10 @@ size_t VoxelGrid::syncGPU() {
             if (vbo_ == 0) {
                 throw std::runtime_error("VoxelGrid: glGenBuffers failed (no vertex buffer for the voxel mesh)");
             }
+            vao_ = createMeshVertexArray(vbo_);
+            if (vao_ == 0) {
+                throw std::runtime_error("VoxelGrid: glGenVertexArrays failed (no vertex array for the voxel mesh)");
+            }
         }
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
         if (bytes <= vboCapacityBytes_) {
@@ -622,6 +626,7 @@ VoxelGrid::~VoxelGrid() {
 #ifdef MCRF_HAS_GL
     // Same rule as MeshLayer::cleanupGPU: without a ready GL there is no buffer to delete
     // (the context went away and took its objects with it).
+    deleteVertexArray(vao_);
     if (vbo_ != 0 && gl::isGLReady()) {
         glDeleteBuffers(1, &vbo_);
     }

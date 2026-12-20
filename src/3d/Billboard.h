@@ -153,6 +153,7 @@ private:
     // Shared quad geometry (one VBO for all billboards)
     static unsigned int sharedVBO_;
     static unsigned int sharedEBO_;
+    static unsigned int sharedVAO_;   // reads the two above (#731)
     static bool geometryInitialized_;
 
     // Compute billboard model matrix based on facing mode

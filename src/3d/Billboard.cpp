@@ -12,7 +12,7 @@
 // GL headers based on backend
 #if defined(MCRF_SDL2)
     #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
+        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
     #else
         #include <GL/gl.h>
         #include <GL/glext.h>
@@ -28,6 +28,7 @@ namespace mcrf {
 // Static members
 unsigned int Billboard::sharedVBO_ = 0;
 unsigned int Billboard::sharedEBO_ = 0;
+unsigned int Billboard::sharedVAO_ = 0;
 bool Billboard::geometryInitialized_ = false;
 
 // =============================================================================
@@ -125,12 +126,15 @@ void Billboard::initSharedGeometry() {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
+    sharedVAO_ = createMeshVertexArray(sharedVBO_, sharedEBO_);
+
     geometryInitialized_ = true;
 #endif
 }
 
 void Billboard::cleanupSharedGeometry() {
 #ifdef MCRF_HAS_GL
+    deleteVertexArray(sharedVAO_);
     if (sharedVBO_ != 0 && gl::isGLReady()) {
         glDeleteBuffers(1, &sharedVBO_);
         sharedVBO_ = 0;
@@ -271,40 +275,11 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
         glUniform4f(uvClampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
-    // Bind VBO
-    glBindBuffer(GL_ARRAY_BUFFER, sharedVBO_);
-
-    // Set up vertex attributes
-    int stride = sizeof(MeshVertex);
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-    glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
-                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, position)));
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-    glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, texcoord)));
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-    glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
-                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, normal)));
-
-    glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-    glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
-                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, color)));
-
-    // Bind EBO and draw
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sharedEBO_);
+    glBindVertexArray(sharedVAO_);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
     glUniform1f(tintOnLoc, 0.0f);
 
-    // Cleanup
-    glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-    glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-    glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-    glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 
     // Unbind texture and leave the untextured defaults for whatever draws next
     if (hasTexture) {

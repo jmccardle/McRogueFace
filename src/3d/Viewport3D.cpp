@@ -33,7 +33,7 @@
 // Include appropriate GL headers based on backend
 #if defined(MCRF_SDL2)
     #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
+        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
     #else
         #include <GL/gl.h>
         #include <GL/glext.h>
@@ -1124,37 +1124,13 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         // Set model matrix for this grid
         setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
-        glBindBuffer(GL_ARRAY_BUFFER, grid->gpuBuffer());
+        glBindVertexArray(grid->gpuVertexArray());
         VoxelUploadStats::gridsDrawn++;
-
-        // Set up vertex attributes (same as MeshLayer)
-        size_t stride = sizeof(MeshVertex);
-
-        // Position
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, position));
-
-        // TexCoord
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, texcoord));
-
-        // Normal
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, normal));
-
-        // Color
-        glEnableVertexAttribArray(3);
-        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, color));
 
         // Draw
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertexCount));
 
-        // Cleanup
-        glDisableVertexAttribArray(0);
-        glDisableVertexAttribArray(1);
-        glDisableVertexAttribArray(2);
-        glDisableVertexAttribArray(3);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
     }
 
     shader_->unbind();

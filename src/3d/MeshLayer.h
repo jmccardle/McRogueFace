@@ -46,6 +46,16 @@ struct MeshVertex {
     {}
 };
 
+// The vertex array object for a buffer of MeshVertex (#731): position, texcoord, normal and
+// colour at Shader3D's attribute locations, read from `vbo`, with `ebo` (0: none) as its
+// element buffer. Every 3D vertex buffer has one, made with the buffer (on the render context,
+// in a draw: a VAO is not shared between contexts) and bound around each draw of it, which a
+// core-profile context requires. Leaves no vertex array bound. Returns 0 without GL.
+unsigned int createMeshVertexArray(unsigned int vbo, unsigned int ebo = 0);
+
+// Deletes `vao` (if not 0 and GL is ready) and sets it to 0.
+void deleteVertexArray(unsigned int& vao);
+
 // =============================================================================
 // TextureRange - Height-based texture selection from sprite sheet
 // =============================================================================
@@ -316,6 +326,7 @@ private:
 
     // GPU resources
     unsigned int vbo_ = 0;
+    unsigned int vao_ = 0;   // reads vbo_ (#731)
     bool dirty_ = false;  // Needs GPU re-upload
 
     // Texture

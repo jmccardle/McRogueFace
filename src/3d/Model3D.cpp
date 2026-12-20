@@ -12,7 +12,7 @@
 // Include appropriate GL headers based on backend
 #if defined(MCRF_SDL2)
     #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
+        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
     #else
         #include <GL/gl.h>
         #include <GL/glext.h>
@@ -42,6 +42,7 @@ std::string Model3D::lastError_;
 ModelMesh::ModelMesh(ModelMesh&& other) noexcept
     : vbo(other.vbo)
     , ebo(other.ebo)
+    , vao(other.vao)
     , vertex_count(other.vertex_count)
     , index_count(other.index_count)
     , material_index(other.material_index)
@@ -52,6 +53,7 @@ ModelMesh::ModelMesh(ModelMesh&& other) noexcept
 {
     other.vbo = 0;
     other.ebo = 0;
+    other.vao = 0;
     other.vertex_count = 0;
     other.index_count = 0;
 }
@@ -61,6 +63,7 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
     if (this != &other) {
         vbo = other.vbo;
         ebo = other.ebo;
+        vao = other.vao;
         vertex_count = other.vertex_count;
         index_count = other.index_count;
         material_index = other.material_index;
@@ -70,6 +73,7 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
         pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
+        other.vao = 0;
         other.vertex_count = 0;
         other.index_count = 0;
     }
@@ -83,6 +87,7 @@ ModelMesh& ModelMesh::operator=(ModelMesh&& other) noexcept
 SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     : vbo(other.vbo)
     , ebo(other.ebo)
+    , vao(other.vao)
     , vertex_count(other.vertex_count)
     , index_count(other.index_count)
     , material_index(other.material_index)
@@ -93,6 +98,7 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
 {
     other.vbo = 0;
     other.ebo = 0;
+    other.vao = 0;
     other.vertex_count = 0;
     other.index_count = 0;
 }
@@ -102,6 +108,7 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
     if (this != &other) {
         vbo = other.vbo;
         ebo = other.ebo;
+        vao = other.vao;
         vertex_count = other.vertex_count;
         index_count = other.index_count;
         material_index = other.material_index;
@@ -111,6 +118,7 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
         pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
         other.ebo = 0;
+        other.vao = 0;
         other.vertex_count = 0;
         other.index_count = 0;
     }
@@ -304,6 +312,7 @@ void Model3D::cleanupGPU()
 #ifdef MCRF_HAS_GL
     if (gl::isGLReady()) {
         for (auto& mesh : meshes_) {
+            deleteVertexArray(mesh.vao);
             if (mesh.vbo) {
                 glDeleteBuffers(1, &mesh.vbo);
                 mesh.vbo = 0;
@@ -314,6 +323,7 @@ void Model3D::cleanupGPU()
             }
         }
         for (auto& mesh : skinned_meshes_) {
+            deleteVertexArray(mesh.vao);
             if (mesh.vbo) {
                 glDeleteBuffers(1, &mesh.vbo);
                 mesh.vbo = 0;
@@ -362,6 +372,47 @@ ModelMesh Model3D::createMesh(const std::vector<MeshVertex>& vertices,
 }
 
 #ifdef MCRF_HAS_GL
+// The vertex array of a mesh's buffers (#731): MeshVertex's attributes for a plain mesh, plus
+// the bone ids and weights (locations 4 and 5) for a skinned one.
+static unsigned int makeVertexArray(const ModelMesh& mesh)
+{
+    return createMeshVertexArray(mesh.vbo, mesh.ebo);
+}
+
+static unsigned int makeVertexArray(const SkinnedMesh& mesh)
+{
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    if (vao == 0) return 0;
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+    const GLsizei stride = sizeof(SkinnedVertex);
+    glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
+    glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, position));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
+    glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, texcoord));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
+    glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, normal));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
+    glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, color));
+    // Bone IDs (location 4), as vec4 float for GLES2 compatibility
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, bone_ids));
+    // Bone weights (location 5)
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE,
+                          stride, (void*)offsetof(SkinnedVertex, bone_weights));
+    if (mesh.ebo != 0) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return vao;
+}
+
 // Upload one mesh's pending data into new buffers, then free the CPU copy.
 template <typename Mesh>
 static void uploadMesh(Mesh& mesh)
@@ -385,6 +436,7 @@ static void uploadMesh(Mesh& mesh)
                      GL_STATIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
+    mesh.vao = makeVertexArray(mesh);
 
     decltype(mesh.pending_vertices)().swap(mesh.pending_vertices);
     std::vector<uint32_t>().swap(mesh.pending_indices);
@@ -548,46 +600,15 @@ void Model3D::render(unsigned int shader, const mat4& model,
         if (mesh.vertex_count == 0) continue;
 
         surface.apply(mesh.has_uvs, unlit || mesh.unlit);
-        glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-
-        // Set up vertex attributes (matching MeshVertex layout)
-        // Position (location 0)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, position));
-
-        // Texcoord (location 1)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, texcoord));
-
-        // Normal (location 2)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, normal));
-
-        // Color (location 3)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, color));
-
-        // Draw
+        glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         } else {
             glDrawArrays(GL_TRIANGLES, 0, mesh.vertex_count);
         }
-
-        // Cleanup
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
+        glBindVertexArray(0);
     }
 
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
     surface.end();
     if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif
@@ -1554,54 +1575,13 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
         if (mesh.vertex_count == 0) continue;
 
         surface.apply(mesh.has_uvs, unlit);
-        glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-
-        // Position (location 0)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, position));
-
-        // Texcoord (location 1)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, texcoord));
-
-        // Normal (location 2)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, normal));
-
-        // Color (location 3)
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, color));
-
-        // Bone IDs (location 4) - as vec4 float for GLES2 compatibility
-        glEnableVertexAttribArray(4);
-        glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, bone_ids));
-
-        // Bone Weights (location 5)
-        glEnableVertexAttribArray(5);
-        glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE,
-                              sizeof(SkinnedVertex), (void*)offsetof(SkinnedVertex, bone_weights));
-
-        // Draw
+        glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         } else {
             glDrawArrays(GL_TRIANGLES, 0, mesh.vertex_count);
         }
-
-        // Cleanup
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glDisableVertexAttribArray(4);
-        glDisableVertexAttribArray(5);
+        glBindVertexArray(0);
     }
 
     // Also render regular meshes (may not have skinning)
@@ -1609,39 +1589,15 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
         if (mesh.vertex_count == 0) continue;
 
         surface.apply(mesh.has_uvs, unlit || mesh.unlit);
-        glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, position));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, texcoord));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, normal));
-
-        glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-        glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
-                              sizeof(MeshVertex), (void*)offsetof(MeshVertex, color));
-
+        glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         } else {
             glDrawArrays(GL_TRIANGLES, 0, mesh.vertex_count);
         }
-
-        glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-        glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
+        glBindVertexArray(0);
     }
 
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
     surface.end();
     if (tint && tintOnLoc >= 0) glUniform1f(tintOnLoc, 0.0f);
 #endif

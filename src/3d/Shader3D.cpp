@@ -7,7 +7,7 @@
 // Include appropriate GL headers based on backend
 #if defined(MCRF_SDL2)
     #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
+        #include <GLES3/gl3.h>   // WebGL 2: vertex arrays (#731)
     #else
         #include <GL/gl.h>
         #include <GL/glext.h>

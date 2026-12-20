@@ -113,6 +113,7 @@ private:
     // the grid is a layer of (they all draw on the one render context). Uploaded by syncGPU()
     // only when meshGeneration_ moved on; never per frame.
     unsigned int vbo_ = 0;                // 0 = not created yet
+    unsigned int vao_ = 0;                // reads vbo_; made with it (#731)
     size_t vboCapacityBytes_ = 0;         // storage allocated by the last glBufferData
     size_t gpuVertexCount_ = 0;           // vertices of the mesh the buffer holds
     uint64_t gpuGeneration_ = 0;          // meshGeneration_ the buffer holds; 0 = nothing uploaded
@@ -249,6 +250,9 @@ public:
 
     /// The grid's vertex buffer name (0 until the first non-empty syncGPU()).
     unsigned int gpuBuffer() const { return vbo_; }
+
+    /// The vertex array that reads gpuBuffer() (#731): bind it around a draw of the grid.
+    unsigned int gpuVertexArray() const { return vao_; }
 
     /// Uploads of this grid's mesh to the GPU since the grid was created.
     uint64_t gpuUploadCount() const { return gpuUploadCount_; }
