@@ -702,6 +702,45 @@ def _dev_console(page):
                        f"below it blue: {below_blue}")
 
 
+def t_screenshot_file(page):
+    """#752: automation.screenshot(path) writes the PNG to the in-memory file system, the same
+    image window.screenshot() returns; an unknown extension writes nothing and returns False,
+    as on desktop (the shim's Image::saveToFile used to return False for every path)."""
+    return with_scene_viewport(page, lambda: _screenshot_file(page))
+
+
+def _screenshot_file(page):
+    import base64
+    import io
+    from PIL import Image
+    out = rp(page, (
+        "import base64, os, mcrfpy\n"
+        "from mcrfpy import automation\n"
+        "_s752 = mcrfpy.Scene('s752')\n"
+        "_s752.children.append(mcrfpy.Frame(pos=(10, 20), size=(200, 100), fill_color=(200, 30, 40)))\n"
+        "_s752.activate()\n"
+        "for p in ('/tmp/s752.png', '/tmp/s752.xyz'):\n"
+        "    if os.path.exists(p): os.remove(p)\n"
+        "ok = automation.screenshot('/tmp/s752.png')\n"
+        "bad = automation.screenshot('/tmp/s752.xyz')\n"
+        "print(ok, bad, os.path.exists('/tmp/s752.xyz'))\n"
+        "print(base64.b64encode(open('/tmp/s752.png', 'rb').read()).decode())\n"
+        "print(base64.b64encode(mcrfpy.window.screenshot()).decode())\n"))
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    try:
+        flags = lines[-3]
+        png = Image.open(io.BytesIO(base64.b64decode(lines[-2]))).convert("RGBA")
+        raw = Image.frombytes("RGBA", png.size, base64.b64decode(lines[-1]))
+    except Exception as e:
+        return _expect(False, f"could not read the screenshot back ({e}): {out[:400]!r}")
+    same = png.tobytes() == raw.tobytes()
+    red = png.getpixel((100, 70))[:3] == (200, 30, 40)
+    return _expect(flags == "True False False" and same and red,
+                   f"screenshot(.png), screenshot(.xyz), .xyz exists -> {flags!r}; file is "
+                   f"{png.size[0]}x{png.size[1]}, equals window.screenshot(): {same}; "
+                   f"frame pixel red: {red}")
+
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -723,6 +762,7 @@ TESTS = [
     ("viewport3d_pixels", t_viewport3d_pixels),
     ("widgets", t_widgets),
     ("dev_console", t_dev_console),
+    ("screenshot_file", t_screenshot_file),
 ]
 
 

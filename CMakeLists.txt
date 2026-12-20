@@ -261,7 +261,7 @@ elseif(MCRF_SDL2)
         python${MCRF_PYTHON_VERSION}
         m dl util pthread)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
-    include_directories(${CMAKE_SOURCE_DIR}/deps/stb)  # stb_image.h, stb_truetype.h
+    include_directories(${CMAKE_SOURCE_DIR}/deps/stb)  # stb_image.h, stb_image_write.h
     link_directories(${CMAKE_SOURCE_DIR}/__lib)
     message(STATUS "Building with SDL2 backend (desktop)")
 elseif(MCRF_HEADLESS)

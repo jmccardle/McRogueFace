@@ -8,6 +8,7 @@
 #include "../Utf8.h"  // #477: text is UTF-8
 
 #include <iostream>
+#include <cctype>
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
@@ -35,6 +36,9 @@
 // stb_image for image loading (from deps/stb/)
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
+// stb_image_write for Image::saveToFile (#752), the copy SFML ships beside stb_image
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 
 // FreeType for font loading and text rendering with proper outline support
 #include <ft2build.h>
@@ -1585,8 +1589,25 @@ bool Image::loadFromFile(const std::string& filename) {
     return true;
 }
 
+// As sf::Image::saveToFile in SFML 2.6 (ImageLoader::saveImageToFile): the format comes from
+// the extension (bmp, tga, png, jpg/jpeg at quality 90); an empty image, another extension
+// or a write that fails prints the same message and returns false (#752: this returned
+// false without writing anything, so a web screenshot never reached the file system).
 bool Image::saveToFile(const std::string& filename) const {
-    // TODO: Use stb_image_write
+    if (!pixels_.empty() && size_.x > 0 && size_.y > 0) {
+        const std::size_t dot = filename.find_last_of('.');
+        std::string ext = dot != std::string::npos ? filename.substr(dot + 1) : "";
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const int w = static_cast<int>(size_.x), h = static_cast<int>(size_.y);
+        const unsigned char* px = pixels_.data();
+        int ok = 0;
+        if (ext == "bmp") ok = stbi_write_bmp(filename.c_str(), w, h, 4, px);
+        else if (ext == "tga") ok = stbi_write_tga(filename.c_str(), w, h, 4, px);
+        else if (ext == "png") ok = stbi_write_png(filename.c_str(), w, h, 4, px, 0);
+        else if (ext == "jpg" || ext == "jpeg") ok = stbi_write_jpg(filename.c_str(), w, h, 4, px, 90);
+        if (ok) return true;
+    }
+    std::cerr << "Failed to save image \"" << filename << "\"" << std::endl;
     return false;
 }
 
