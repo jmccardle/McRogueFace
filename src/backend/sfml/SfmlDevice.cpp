@@ -252,7 +252,9 @@ ShaderHandle SfmlDevice::createShader(std::string_view fragment_source) {
         throw ShaderError(msg.empty() ? "Shader compilation failed (unknown error)" : msg);
     }
     const ShaderHandle h{next_shader_++};
-    shaders_.emplace(h.id, std::move(sh));
+    ShaderSlot slot;
+    slot.program = std::move(sh);
+    shaders_.emplace(h.id, std::move(slot));
     return h;
 }
 
@@ -262,11 +264,17 @@ void SfmlDevice::destroyShader(ShaderHandle h) {
         throw DeviceError("SfmlDevice::destroyShader: no shader has id " + std::to_string(h.id));
 }
 
-sf::Shader& SfmlDevice::shader(ShaderHandle h, const char* what) {
+SfmlDevice::ShaderSlot& SfmlDevice::shader(ShaderHandle h, const char* what) {
     auto it = shaders_.find(h.id);
     if (it == shaders_.end())
         throw DeviceError(std::string("SfmlDevice::") + what + ": no shader has id " + std::to_string(h.id));
-    return *it->second;
+    return it->second;
+}
+
+const std::string& SfmlDevice::ShaderSlot::name(std::uint32_t id) {
+    auto it = names.find(id);
+    if (it != names.end()) return it->second;
+    return names.emplace(id, uniformName(id)).first->second;   // uniformName throws for an unknown id
 }
 
 // ---- Drawing ------------------------------------------------------------------------------
@@ -290,12 +298,18 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
         }
     }
     if (cmd.pipeline.shader) {
-        sf::Shader& sh = shader(cmd.pipeline.shader, "draw");
-        // The SFML dialect samples the draw's texture through `uniform sampler2D texture`.
+        ShaderSlot& slot = shader(cmd.pipeline.shader, "draw");
+        sf::Shader& sh = *slot.program;
+        // The draw's texture is the dialect's sampler: `uniform sampler2D texture` in
+        // glsl120-sfml (the web shim binds u_texture at the draw and ignores this).
         sh.setUniform("texture", sf::Shader::CurrentTexture);
+        // The draw's snapshot, in order (a later value of a name wins), applied at this draw.
+        // A name the snapshot leaves out keeps the program's last value (GL keeps uniform
+        // values in the program object), as it did when drawables set them on a shared
+        // sf::Shader.
         for (std::uint32_t i = 0; i < cmd.uniforms.count; ++i) {
             const Uniform& u = uniforms[i];
-            const std::string& name = uniformName(u.name);
+            const std::string& name = slot.name(u.name);
             switch (u.count) {
                 case 1: sh.setUniform(name, u.v[0]); break;
                 case 2: sh.setUniform(name, sf::Glsl::Vec2(u.v[0], u.v[1])); break;
@@ -308,9 +322,6 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
         states.shader = &sh;
     } else if (cmd.uniforms.count) {
         throw DeviceError("SfmlDevice: uniforms given to a draw without a shader");
-    } else if (cmd.pipeline.legacy_shader) {
-        // Until S6: PyShader's sf::Shader, its uniforms already set by the caller.
-        states.shader = static_cast<const sf::Shader*>(cmd.pipeline.legacy_shader);
     }
     const sf::Vertex* v = reinterpret_cast<const sf::Vertex*>(vertices);
     // One quad given as the two triangles of a 4-vertex strip (s0 s1 s2, s2 s1 s3: what

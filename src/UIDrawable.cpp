@@ -1296,18 +1296,14 @@ bool UIDrawable::getShaderProperty(const std::string& name, float& value) const 
         return false;
     }
 
-    // UniformEntry is variant<UniformValue, shared_ptr<PropertyBinding>, shared_ptr<CallableBinding>>
-    // UniformValue is variant<float, vec2, vec3, vec4>
-    // So we need to check for UniformValue first, then extract the float from it
-
-    // Try to extract static UniformValue from the entry
+    // UniformEntry is variant<UniformValue, shared_ptr<PropertyBinding>, shared_ptr<CallableBinding>>;
+    // a UniformValue is a float when its count is 1 (vec2/vec3/vec4 otherwise)
     if (const auto* uval = std::get_if<UniformValue>(entry)) {
-        // Now try to extract float from UniformValue
-        if (const float* fval = std::get_if<float>(uval)) {
-            value = *fval;
+        if (uval->count == 1) {
+            value = uval->v[0];
             return true;
         }
-        // Could be vec2/vec3/vec4 - not a float, return false
+        // vec2/vec3/vec4 - not a float, return false
         return false;
     }
 
@@ -1374,7 +1370,7 @@ int UIDrawable::set_shader(PyObject* self, PyObject* value, void* closure) {
     }
 
     PyShaderObject* shader_obj = (PyShaderObject*)value;
-    if (!shader_obj->shader) {
+    if (!shader_obj->program) {
         PyErr_SetString(PyExc_ValueError, "Shader is not valid (compilation failed?)");
         return -1;
     }

@@ -10,16 +10,15 @@
 class UIDrawable;
 
 /**
- * @brief Variant type for uniform values
+ * @brief A static uniform value: a float (count 1) or a vec2/vec3/vec4 (count 2-4)
  *
- * Supports float, vec2, vec3, and vec4 uniform types.
+ * The first `count` floats of v are the value (#755 S6: what sf::Glsl::VecN was; the same
+ * layout as render::Uniform, which a draw's snapshot is made of).
  */
-using UniformValue = std::variant<
-    float,
-    sf::Glsl::Vec2,
-    sf::Glsl::Vec3,
-    sf::Glsl::Vec4
->;
+struct UniformValue {
+    std::uint8_t count = 1;
+    float v[4] = {0.f, 0.f, 0.f, 0.f};
+};
 
 /**
  * @brief Base class for uniform bindings

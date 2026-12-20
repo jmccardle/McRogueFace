@@ -4,6 +4,8 @@
 #include "McRFPy_Doc.h"
 #include "GameEngine.h"
 #include "Resources.h"
+#include "PyUniformCollection.h"
+#include "render/RenderContext.h"
 #include <sstream>
 
 // Static clock for time uniform
@@ -44,7 +46,8 @@ PyObject* PyShader::pynew(PyTypeObject* type, PyObject* args, PyObject* kwds)
 {
     PyShaderObject* self = (PyShaderObject*)type->tp_alloc(type, 0);
     if (self) {
-        self->shader = nullptr;
+        new (&self->program) mcrf::render::Shader();
+        new (&self->own_uniforms) std::vector<mcrf::render::Uniform>();
         self->dynamic = false;
         self->weakreflist = NULL;
         new (&self->fragment_source) std::string();
@@ -60,8 +63,9 @@ void PyShader::dealloc(PyShaderObject* self)
         PyObject_ClearWeakRefs((PyObject*)self);
     }
 
-    // Destroy C++ objects
-    self->shader.reset();
+    // Destroy C++ objects (the program: at once on the device thread, else queued, #755)
+    self->program.~Shader();
+    self->own_uniforms.~vector();
     self->fragment_source.~basic_string();
 
     // Free Python object
@@ -81,40 +85,46 @@ int PyShader::init(PyShaderObject* self, PyObject* args, PyObject* kwds)
     }
     if (!mcrf::require_display_py("Shader()")) return -1;  // #451: compiled on the GPU
 
-    // Check if shaders are available
-    if (!sf::Shader::isAvailable()) {
+    mcrf::render::RenderDevice* device = mcrf::render::currentDevice();
+    if (!device || !Resources::game) {
+        PyErr_SetString(PyExc_RuntimeError, "Shader(): there is no render device to compile it on");
+        return -1;
+    }
+    // Check if shaders are available (caps() may be asked on any thread)
+    if (!device->caps().shaders) {
         PyErr_SetString(PyExc_RuntimeError,
             "Shaders are not available on this system (no GPU support or OpenGL too old)");
         return -1;
     }
 
-    // Store source and dynamic flag
-    self->fragment_source = source;
-    self->dynamic = (bool)dynamic;
-
-    // Create and compile the shader
-    self->shader = std::make_shared<sf::Shader>();
-
-    // Capture sf::err() output during shader compilation
-    std::streambuf* oldBuf = sf::err().rdbuf();
-    std::ostringstream errStream;
-    sf::err().rdbuf(errStream.rdbuf());
-
-    bool success = self->shader->loadFromMemory(source, sf::Shader::Fragment);
-
-    // Restore sf::err() and check for errors
-    sf::err().rdbuf(oldBuf);
-
-    if (!success) {
-        std::string error_msg = errStream.str();
-        if (error_msg.empty()) {
-            error_msg = "Shader compilation failed (unknown error)";
+    // #755 S6: compiled on the device thread (for a mcrfpy.lock() holder, by the main thread
+    // while it waits), so a compile error is still this call's ValueError.
+    const std::string src(source);
+    mcrf::render::Shader compiled;
+    const bool ok = Resources::game->runOnDeviceThread("Shader()", [&] {
+        try {
+            compiled = mcrf::render::Shader::create(src);
+            return true;
+        } catch (const mcrf::render::ShaderError& e) {
+            PyErr_Format(PyExc_ValueError, "Shader compilation failed: %s", e.what());
+        } catch (const mcrf::render::DeviceError& e) {
+            PyErr_Format(PyExc_RuntimeError, "Shader(): %s", e.what());
         }
-        PyErr_Format(PyExc_ValueError, "Shader compilation failed: %s", error_msg.c_str());
-        self->shader.reset();
+        return false;
+    });
+    if (!ok) {
+        // A re-run __init__ that failed leaves no program, as before #755 S6.
+        self->program.reset();
+        self->own_uniforms.clear();
         return -1;
     }
 
+    // Store source and dynamic flag; a re-run __init__ starts with no uniforms of its own
+    // (a new program had none).
+    self->fragment_source = source;
+    self->dynamic = (bool)dynamic;
+    self->program = std::move(compiled);
+    self->own_uniforms.clear();
     return 0;
 }
 
@@ -124,7 +134,7 @@ PyObject* PyShader::repr(PyObject* obj)
     PyShaderObject* self = (PyShaderObject*)obj;
     std::ostringstream ss;
     ss << "<Shader";
-    if (self->shader) {
+    if (self->program) {
         ss << " valid";
     } else {
         ss << " invalid";
@@ -163,7 +173,7 @@ PyObject* PyShader::get_source(PyShaderObject* self, void* closure)
 // Property: is_valid (read-only)
 PyObject* PyShader::get_is_valid(PyShaderObject* self, void* closure)
 {
-    return PyBool_FromLong(self->shader != nullptr);
+    return PyBool_FromLong(bool(self->program));
 }
 
 // Method: set_uniform
@@ -207,29 +217,53 @@ PyObject* PyShader::set_uniform(PyShaderObject* self, PyObject* args, PyObject* 
         return NULL;
     }
 
-    if (!self->shader) {
+    if (!self->program) {
         PyErr_SetString(PyExc_RuntimeError, "Shader is not valid");
         return NULL;
     }
-    switch (count) {
-        case 1: self->shader->setUniform(name, v[0]); break;
-        case 2: self->shader->setUniform(name, sf::Glsl::Vec2(v[0], v[1])); break;
-        case 3: self->shader->setUniform(name, sf::Glsl::Vec3(v[0], v[1], v[2])); break;
-        default: self->shader->setUniform(name, sf::Glsl::Vec4(v[0], v[1], v[2], v[3])); break;
+    // #755 S6: kept with the shader and snapshotted into every draw with it (drawUniforms),
+    // as the value it set on the shared program used to stay for every later draw.
+    mcrf::render::Uniform u;
+    u.name = mcrf::render::internUniform(name);
+    u.count = static_cast<std::uint8_t>(count);
+    for (int i = 0; i < 4; ++i) u.v[i] = v[i];
+    for (auto& own : self->own_uniforms) {
+        if (own.name == u.name) {
+            own = u;
+            Py_RETURN_NONE;
+        }
     }
-
+    self->own_uniforms.push_back(u);
     Py_RETURN_NONE;
 }
 
-// Static helper: apply engine-provided uniforms
-void PyShader::applyEngineUniforms(sf::Shader& shader, mcrf::Vector2f resolution)
+// #755 S6: see PyShader.h.
+mcrf::render::UniformSpan PyShader::drawUniforms(mcrf::render::RenderContext& ctx,
+                                                 const PyShaderObject& shader,
+                                                 mcrf::Vector2f resolution,
+                                                 const UniformCollection* uniforms)
 {
-    // Time uniforms
-    shader.setUniform("time", shader_engine_clock.elapsedSeconds());
-    shader.setUniform("delta_time", shader_frame_clock.restart());
+    using mcrf::render::Uniform;
+    static const std::uint32_t kTime = mcrf::render::internUniform("time");
+    static const std::uint32_t kDeltaTime = mcrf::render::internUniform("delta_time");
+    static const std::uint32_t kResolution = mcrf::render::internUniform("resolution");
+    static const std::uint32_t kMouse = mcrf::render::internUniform("mouse");
+    auto one = [](std::uint32_t name, float x) { Uniform u; u.name = name; u.count = 1; u.v[0] = x; return u; };
+    auto two = [](std::uint32_t name, mcrf::Vector2f p) {
+        Uniform u; u.name = name; u.count = 2; u.v[0] = p.x; u.v[1] = p.y; return u;
+    };
+
+    // Built here first, then copied into the arena in one piece: evaluating a binding runs
+    // Python, which may render (a snapshot) and add its own spans to the arena meanwhile.
+    std::vector<Uniform> values(shader.own_uniforms);
+
+    // Time uniforms. delta_time is the time since the previous shader draw (of any drawable),
+    // as it was before #755 S6.
+    values.push_back(one(kTime, shader_engine_clock.elapsedSeconds()));
+    values.push_back(one(kDeltaTime, shader_frame_clock.restart()));
 
     // Resolution
-    shader.setUniform("resolution", resolution);
+    values.push_back(two(kResolution, resolution));
 
     // Mouse: the engine's pointer (#601), in game coordinates (origin top-left, y down) --
     // what mcrfpy.Mouse.pos and click handlers report, real or injected, headless included.
@@ -237,14 +271,10 @@ void PyShader::applyEngineUniforms(sf::Shader& shader, mcrf::Vector2f resolution
     // resolution scaling, and (0, 0) headless.
     mcrf::Vector2f mouse(0.f, 0.f);
     if (Resources::game) mouse = Resources::game->pointerPosition();
-    shader.setUniform("mouse", mouse);
+    values.push_back(two(kMouse, mouse));
 
-    // CurrentTexture is handled by SFML automatically when drawing
-    shader.setUniform("texture", sf::Shader::CurrentTexture);
-}
+    // The drawable's own uniforms (static values and bindings), last.
+    if (uniforms) uniforms->snapshot(values);
 
-// Static helper: check availability
-bool PyShader::isAvailable()
-{
-    return sf::Shader::isAvailable();
+    return ctx.uniforms(values);
 }

@@ -93,7 +93,7 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
     sprite.setRotation(0);
 
     // #106: Shader rendering path
-    if (shader && shader->shader) {
+    if (shader && shader->program) {
         // Get the sprite bounds for rendering
         auto bounds = sprite.getGlobalBounds();
 
@@ -131,21 +131,17 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         const auto o = static_cast<std::uint8_t>(255 * opacity);
         result_sprite.setColor(mcrf::Color(o, o, o, o));
 
-        // Apply engine uniforms
+        // #755 S6: this draw's uniforms (the shader's, the engine's, then this sprite's)
         mcrf::Vector2f resolution(bounds.width, bounds.height);
-        PyShader::applyEngineUniforms(*shader->shader, resolution);
-
-        // Apply user uniforms
-        if (uniforms) {
-            uniforms->applyTo(*shader->shader);
-        }
+        const auto values = PyShader::drawUniforms(ctx, *shader, resolution, uniforms.get());
 
         // Draw with shader: premultiplied out, composited once (#563)
         mcrf::render::Pipeline p;
+        p.shader = shader->program.handle();
         p.blend = mcrf::render::Blend::Premultiplied;
-        p.legacy_shader = shader->shader.get();   // #755: an sf::Shader until S6
         result_sprite.draw(ctx, intermediate->handle(),
-                           mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(), p);
+                           mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
+                           p, values);
     } else {
         // Standard rendering path (no shader)
         sprite.draw(ctx, handle, drawAffine(offset));

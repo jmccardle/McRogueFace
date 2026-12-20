@@ -2,8 +2,10 @@
 #include "Common.h"
 #include "Python.h"
 #include "PyUniformBinding.h"
+#include "render/RenderTypes.h"
 #include <map>
 #include <variant>
+#include <vector>
 
 // Forward declarations
 class UIDrawable;
@@ -20,9 +22,8 @@ using UniformEntry = std::variant<
 /**
  * @brief Collection of shader uniforms for a UIDrawable
  *
- * Stores both static uniform values and dynamic bindings. When applying
- * uniforms to a shader, static values are used directly while bindings
- * are evaluated each frame.
+ * Stores both static uniform values and dynamic bindings. Each draw with a shader
+ * snapshots them (snapshot()): static values are copied, bindings evaluated then.
  */
 class UniformCollection {
 public:
@@ -62,9 +63,13 @@ public:
     std::vector<std::string> getNames() const;
 
     /**
-     * @brief Apply all uniforms to a shader
+     * @brief Append this collection's current values to `out`, for one draw's snapshot
+     *
+     * Bindings are evaluated here (a CallableBinding runs Python). A binding with no value
+     * (its target gone, its property unknown, its callable raised or returned a non-number)
+     * contributes nothing, as it set nothing on the shader before #755 S6.
      */
-    void applyTo(sf::Shader& shader) const;
+    void snapshot(std::vector<mcrf::render::Uniform>& out) const;
 
     /**
      * @brief Check if any binding is dynamic (callable)
@@ -77,7 +82,12 @@ public:
     const UniformEntry* getEntry(const std::string& name) const;
 
 private:
-    std::map<std::string, UniformEntry> entries;
+    struct Slot {
+        std::uint32_t name = 0;   // interned (render::internUniform), once per set
+        UniformEntry entry;
+    };
+    void set(const std::string& name, UniformEntry entry);
+    std::map<std::string, Slot> entries;
 };
 
 // Python object structure for UniformCollection

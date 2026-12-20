@@ -206,7 +206,8 @@ public:
     // Under ctx's transform * this sprite's (sf::Sprite::draw); the second form puts `states`
     // between them, as target.draw(sprite, states) did. An empty rect draws nothing.
     void draw(RenderContext& ctx, TextureHandle texture, Pipeline pipeline = {}) const;
-    void draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline = {}) const;
+    void draw(RenderContext& ctx, TextureHandle texture, const Affine2D& states, Pipeline pipeline = {},
+              UniformSpan uniforms = {}) const;
 
 private:
     mcrf::Vector2f position_{0.f, 0.f}, origin_{0.f, 0.f}, scale_{1.f, 1.f};

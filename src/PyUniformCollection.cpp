@@ -8,28 +8,41 @@
 // UniformCollection Implementation
 // ============================================================================
 
+void UniformCollection::set(const std::string& name, UniformEntry entry) {
+    auto it = entries.find(name);
+    if (it != entries.end()) {
+        it->second.entry = std::move(entry);
+        return;
+    }
+    entries.emplace(name, Slot{mcrf::render::internUniform(name), std::move(entry)});
+}
+
 void UniformCollection::setFloat(const std::string& name, float value) {
-    entries[name] = UniformValue(value);
+    UniformValue u; u.count = 1; u.v[0] = value;
+    set(name, u);
 }
 
 void UniformCollection::setVec2(const std::string& name, float x, float y) {
-    entries[name] = UniformValue(sf::Glsl::Vec2(x, y));
+    UniformValue u; u.count = 2; u.v[0] = x; u.v[1] = y;
+    set(name, u);
 }
 
 void UniformCollection::setVec3(const std::string& name, float x, float y, float z) {
-    entries[name] = UniformValue(sf::Glsl::Vec3(x, y, z));
+    UniformValue u; u.count = 3; u.v[0] = x; u.v[1] = y; u.v[2] = z;
+    set(name, u);
 }
 
 void UniformCollection::setVec4(const std::string& name, float x, float y, float z, float w) {
-    entries[name] = UniformValue(sf::Glsl::Vec4(x, y, z, w));
+    UniformValue u; u.count = 4; u.v[0] = x; u.v[1] = y; u.v[2] = z; u.v[3] = w;
+    set(name, u);
 }
 
 void UniformCollection::setPropertyBinding(const std::string& name, std::shared_ptr<PropertyBinding> binding) {
-    entries[name] = binding;
+    set(name, std::move(binding));
 }
 
 void UniformCollection::setCallableBinding(const std::string& name, std::shared_ptr<CallableBinding> binding) {
-    entries[name] = binding;
+    set(name, std::move(binding));
 }
 
 void UniformCollection::remove(const std::string& name) {
@@ -49,51 +62,39 @@ std::vector<std::string> UniformCollection::getNames() const {
     return names;
 }
 
-void UniformCollection::applyTo(sf::Shader& shader) const {
-    for (const auto& [name, entry] : entries) {
-        std::visit([&shader, &name](auto&& arg) {
-            using T = std::decay_t<decltype(arg)>;
+void UniformCollection::snapshot(std::vector<mcrf::render::Uniform>& out) const {
+    // A CallableBinding runs Python, which may change this collection: evaluate a copy of the
+    // entries (values and shared bindings), never the map being iterated.
+    std::vector<Slot> slots;
+    slots.reserve(entries.size());
+    for (const auto& [_, slot] : entries) slots.push_back(slot);
 
-            if constexpr (std::is_same_v<T, UniformValue>) {
-                // Static value
-                std::visit([&shader, &name](auto&& val) {
-                    using V = std::decay_t<decltype(val)>;
-                    if constexpr (std::is_same_v<V, float>) {
-                        shader.setUniform(name, val);
-                    } else if constexpr (std::is_same_v<V, sf::Glsl::Vec2>) {
-                        shader.setUniform(name, val);
-                    } else if constexpr (std::is_same_v<V, sf::Glsl::Vec3>) {
-                        shader.setUniform(name, val);
-                    } else if constexpr (std::is_same_v<V, sf::Glsl::Vec4>) {
-                        shader.setUniform(name, val);
-                    }
-                }, arg);
-            }
-            else if constexpr (std::is_same_v<T, std::shared_ptr<PropertyBinding>>) {
-                // Property binding - evaluate and apply
-                if (arg && arg->isValid()) {
-                    auto val = arg->evaluate();
-                    if (val) {
-                        shader.setUniform(name, *val);
-                    }
-                }
-            }
-            else if constexpr (std::is_same_v<T, std::shared_ptr<CallableBinding>>) {
-                // Callable binding - evaluate and apply
-                if (arg && arg->isValid()) {
-                    auto val = arg->evaluate();
-                    if (val) {
-                        shader.setUniform(name, *val);
-                    }
-                }
-            }
-        }, entry);
+    for (const Slot& slot : slots) {
+        mcrf::render::Uniform u;
+        u.name = slot.name;
+        if (const auto* value = std::get_if<UniformValue>(&slot.entry)) {
+            u.count = value->count;
+            for (int i = 0; i < 4; ++i) u.v[i] = value->v[i];
+            out.push_back(u);
+            continue;
+        }
+        std::optional<float> val;
+        if (const auto* pb = std::get_if<std::shared_ptr<PropertyBinding>>(&slot.entry)) {
+            if (*pb && (*pb)->isValid()) val = (*pb)->evaluate();
+        } else if (const auto* cb = std::get_if<std::shared_ptr<CallableBinding>>(&slot.entry)) {
+            if (*cb && (*cb)->isValid()) val = (*cb)->evaluate();
+        }
+        if (val) {
+            u.count = 1;
+            u.v[0] = *val;
+            out.push_back(u);
+        }
     }
 }
 
 bool UniformCollection::hasDynamicBindings() const {
-    for (const auto& [_, entry] : entries) {
-        if (std::holds_alternative<std::shared_ptr<CallableBinding>>(entry)) {
+    for (const auto& [_, slot] : entries) {
+        if (std::holds_alternative<std::shared_ptr<CallableBinding>>(slot.entry)) {
             return true;
         }
     }
@@ -103,7 +104,7 @@ bool UniformCollection::hasDynamicBindings() const {
 const UniformEntry* UniformCollection::getEntry(const std::string& name) const {
     auto it = entries.find(name);
     if (it == entries.end()) return nullptr;
-    return &it->second;
+    return &it->second.entry;
 }
 
 // ============================================================================
@@ -222,19 +223,14 @@ PyObject* PyUniformCollectionType::mp_subscript(PyObject* obj, PyObject* key) {
         using T = std::decay_t<decltype(arg)>;
 
         if constexpr (std::is_same_v<T, UniformValue>) {
-            return std::visit([](auto&& val) -> PyObject* {
-                using V = std::decay_t<decltype(val)>;
-                if constexpr (std::is_same_v<V, float>) {
-                    return PyFloat_FromDouble(val);
-                } else if constexpr (std::is_same_v<V, sf::Glsl::Vec2>) {
-                    return Py_BuildValue("(ff)", val.x, val.y);
-                } else if constexpr (std::is_same_v<V, sf::Glsl::Vec3>) {
-                    return Py_BuildValue("(fff)", val.x, val.y, val.z);
-                } else if constexpr (std::is_same_v<V, sf::Glsl::Vec4>) {
-                    return Py_BuildValue("(ffff)", val.x, val.y, val.z, val.w);
-                }
-                Py_RETURN_NONE;
-            }, arg);
+            switch (arg.count) {
+                case 1: return PyFloat_FromDouble(arg.v[0]);
+                case 2: return Py_BuildValue("(ff)", arg.v[0], arg.v[1]);
+                case 3: return Py_BuildValue("(fff)", arg.v[0], arg.v[1], arg.v[2]);
+                case 4: return Py_BuildValue("(ffff)", arg.v[0], arg.v[1], arg.v[2], arg.v[3]);
+            }
+            PyErr_Format(PyExc_SystemError, "uniform value has %d components (1-4)", int(arg.count));
+            return NULL;
         }
         else if constexpr (std::is_same_v<T, std::shared_ptr<PropertyBinding>>) {
             // Return the current value for now
