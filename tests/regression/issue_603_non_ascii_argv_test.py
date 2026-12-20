@@ -30,7 +30,7 @@ def check(cond, msg):
 
 
 engine = os.path.realpath(sys.executable)
-env = dict(os.environ, ALSOFT_DRIVERS="null", LANG="C", LC_ALL="C")  # C locale: worst case
+env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy", LANG="C", LC_ALL="C")  # C locale: worst case
 
 PROBE = "import sys\nprint('ARGV', ascii(sys.argv), flush=True)\nsys.exit(0)\n"
 

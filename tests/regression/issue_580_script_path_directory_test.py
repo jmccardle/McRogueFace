@@ -24,7 +24,7 @@ def check(cond, msg):
 
 
 engine = os.path.realpath(sys.executable)
-env = dict(os.environ, ALSOFT_DRIVERS="null")
+env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
 
 
 def run(*args):

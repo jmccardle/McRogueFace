@@ -13,7 +13,7 @@ Before this, no test loaded a FLAC or an MP3 at all, and the OGG tests ran only 
 untracked asset pack happened to be. The Linux package bundles libFLAC for exactly this
 (#525), and dr_mp3 is compiled into SFML's audio module.
 
-ALSOFT_DRIVERS=null (the suite's setting) gives the engine a silent device, so play() works.
+ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy (the suite's setting) gives the engine a silent device, so play() works.
 """
 import sys
 

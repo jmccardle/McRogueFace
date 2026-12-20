@@ -58,7 +58,7 @@ def tsan_signatures(text):
 def run_one(cfg, scenario, mode, render, seconds, threads, rep):
     build, extra = CONFIGS[cfg]
     exe = ROOT / build / "mcrogueface"
-    env = dict(os.environ, ALSOFT_DRIVERS="null", MCRF_TS_SCENARIO=scenario,
+    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy", MCRF_TS_SCENARIO=scenario,
                MCRF_TS_MODE=mode, MCRF_TS_SECONDS=str(seconds),
                MCRF_TS_THREADS=str(threads), MCRF_TS_RENDER=str(render), **extra)
     if cfg.startswith("tsan"):

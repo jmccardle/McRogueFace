@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as d:
     script = os.path.join(d, "child.py")
     with open(script, "w") as f:
         f.write(CHILD)
-    env = dict(os.environ, ALSOFT_DRIVERS="null")
+    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
     proc = subprocess.run([sys.executable, "--exec", script], capture_output=True, text=True,
                           timeout=90, env=env, cwd=os.path.dirname(sys.executable))
 lines = [l for l in proc.stdout.splitlines() if l.startswith("RESULT ")]
