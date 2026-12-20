@@ -363,6 +363,9 @@ def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
     env['LD_LIBRARY_PATH'] = f"{LIB_DIR}:{existing_ld}" if existing_ld else str(LIB_DIR)
     # Keep the committed demo gallery (tests/demo/screenshots/) out of suite runs
     env.setdefault('MCRF_DEMO_SCREENSHOT_DIR', str(BUILD_DIR / "demo-screenshots"))
+    # A test with audio on plays into SDL's silent dummy device, never the host's speakers
+    # (#731; the sfml build's equivalent is ALSOFT_DRIVERS=null, set by whoever runs the suite).
+    env['SDL_AUDIO_DRIVER'] = 'dummy'
 
     # Build the command
     cmd = []

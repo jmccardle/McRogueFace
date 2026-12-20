@@ -60,6 +60,57 @@ backend name in text.
 | `tests/regression/issue_480_stretch_sprites_test.py` | section 3's precondition ("the chunk render target really failed") reads the engine's own `TextureWarning` ("...RenderTexture for chunk..."), recorded with `warnings.catch_warnings`, instead of looking for SFML's "render texture" line on stderr (the test ignores TextureWarning, so only SFML's message reached stderr). Passes on SFML and sdl3 | backend name in text | 81257bb0 |
 | `src/backend/sdl3/Sdl3TestHooks.cpp` (`render_context_probe_test`'s reference) | on the sdl3 backend the reference is raw GL (own program, buffer, framebuffer, matrices) instead of SFML; the test file is unchanged and passes on core and ES | SFML-only reference removed (replaced on sdl3; the SFML one stays until B10) | 75f61883 |
 
+### feat/sdl3-audio
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/benchmarks/run_terrain_voxel_vs_050.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/benchmarks/terrain_chunk_cull_bench.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/benchmarks/terrain_voxel_vs_050.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/benchmarks/viewport3d_blit_bench.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/benchmarks/voxel_upload_bench.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/cookbook_audio_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/cookbook_demos_standalone_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/issue_500_engine_locate_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/issue_509_deps_keeps_foreign_venv_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/issue_517_console_scripts_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/mcrf_project_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/integration/venv_pip_end_to_end_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/packaging/issue_498_sysconfigdata_packaged_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/packaging/issue_499_project_deps_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/packaging/network_stdlib_packaged_windows_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/packaging/venv_packaged_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/callback_sys_exit_quiet_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_422_script_filename_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_440_audio_voices_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_451_no_display_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_452_main_script_path_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_453_454_grid_texture_cell_size_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_468_exit_teardown_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_496_dev_hotkeys_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_502_sys_path_order_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_503_profiler_key_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_505_interpreter_flags_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_505_python_mode_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_505_venv_prefix_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_505_virtual_env_ignored_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_508_hotkey_text_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_511_x11_modifier_state_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_518_init_ready_path_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_566_windows_freetype_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_580_script_path_directory_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_585_headless_3d_screenshot_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_603_non_ascii_argv_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_605_windows_utf8_argv_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_709_exec_script_dir_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_718_running_engine_first_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/regression/issue_755_text_no_display_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/run_tests.py` | sets `SDL_AUDIO_DRIVER=dummy` in every test's environment (the runner did not set `ALSOFT_DRIVERS`; it still does not) | env var rename | 948beecc |
+| `tests/snippets/CONTRIBUTING.md` | the documented test environment gains `SDL_AUDIO_DRIVER=dummy` | env var rename | 948beecc |
+| `tests/stress/run_thread_matrix.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/unit/audio_formats_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+| `tests/unit/engine_config_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -72,3 +123,38 @@ backend name in text.
 | `tests/unit/shader_dialect_test.py` | the dialect compiles; `Shader.source` is the user's text; `mcrf_uv` orientation (y 1 at the top); compile-error lines are the user's; every old construct is a ValueError naming it, its line and its replacement; comments and longer identifiers are not | feat/shader-dialect |
 | `tests/integration/shaders_guide_recipes_test.py` | every fence of docs/shaders.md runs and its claims hold by pixels | feat/shader-dialect |
 | `tests/wasm/run_wasm_tests.py::shader_dialect` | on the web: two dialect shaders draw (tint, `mcrf_uv` ramp) and old constructs are refused by name | feat/shader-dialect |
+
+### feat/sdl3-audio
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/unit/sound_pitch_live_test.py` | T1: pitch 2 / 0.5 finish a sound in half / twice the time, a pitch set while playing applies live (wall clock of a silent real-time device); `Sound.pitch` refuses values outside 0.01..100, NaN and inf (ValueError, value kept); `play_varied` keeps its draw in range. Passes on SFML and build-sdl3; fails on a backend whose setPitch does nothing | feat/sdl3-audio |
+| `tests/unit/music_duration_position_test.py` | T3: `Music.duration` is the file's (WAV, FLAC, MP3, OGG); `position` advances while playing, holds while paused, is 0 after stop() and at the end of the file; a seek while playing jumps, a seek while stopped is where play() starts (sf::Music's behaviour, measured). Passes on SFML and build-sdl3; fails on a stream whose position is always 0 | feat/sdl3-audio |
+| `tests/unit/soundbuffer_format_test.py` | T4: `SoundBuffer(path)` reports the file's channels and rate and all its samples; `from_samples` keeps (2 ch, 22050 Hz) and (1 ch, 11025 Hz) and plays each for its 0.6 s on the device. Passes on SFML and build-sdl3; fails on a device buffer forced to mono 44100 Hz (the old shim) | feat/sdl3-audio |
+
+### feat/sdl3-platform
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/integration/_x11_input.py` | (helper, not a test) private Xvfb; a windowed child that drives its own window with xdotool in its startup script, so the first frame's input pass reads the events before anything is drawn | feat/sdl3-platform |
+| `tests/integration/platform_key_table_x11_test.py` | all 101 keys from a real X keyboard (XTEST) arrive as SFML 2.6 named them (value = position in `mcrf::Key`), PRESSED then RELEASED; KP_Enter is ENTER, KP_Delete is PERIOD; keypad digits stay NUMPAD_n with NumLock on. The plan's `key_table_sdl3_test` (hooks) is instead compile-time `static_assert`s in `src/backend/sdl3/Sdl3Keys.h` (every Key once, no SDL key code twice, round trip) plus this test | feat/sdl3-platform |
+| `tests/integration/text_control_chars_test.py` | Backspace, Tab, Enter, Escape, KP_Enter, Delete reach `on_key` and never `on_text`; printable and shifted keys type their text (pinned on SFML first) | feat/sdl3-platform |
+| `tests/integration/key_repeat_x11_test.py` | T6 on the desktop: a held key is PRESSED, REPEATED (>= 3), RELEASED, and each repeat types its text | feat/sdl3-platform |
+| `tests/integration/platform_events_x11_test.py` | real pointer motion, buttons LEFT/MIDDLE/RIGHT/X1/X2, wheel in four directions (#548 signs), `mouse.left/middle/right` real-time state, a window-system resize (`on_resize`), focus out and back (`on_unfocus`, `on_focus`) | feat/sdl3-platform |
+| `tests/integration/platform_clipboard_x11_test.py` | the clipboard both ways with another X client (xclip), non-ASCII text, before the first frame (`clipboard_system_test.py` needs the owner to run frames) | feat/sdl3-platform |
+| `tests/integration/window_recreate_test.py` | #757: `resolution` and `fullscreen` keep the style (WM_NORMAL_HINTS), `framerate_limit` and `vsync`; a windowed window the desktop's size reads `fullscreen` False; leaving fullscreen restores style and size | feat/sdl3-platform |
+
+## 4. Behaviour that differs below the engine (no test or shot changes)
+
+A difference between the backends' raw events that no engine path reads. Entered only with the
+reason it cannot be observed, demonstrated.
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+
+### feat/sdl3-platform
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| SFML on X11 sends `TextEntered` 8, 9, 13, 27 (and 127) for Backspace, Tab, Enter, Escape (and Delete): it forwards whatever `Xutf8LookupString` returns (SFML `WindowImplX11.cpp:1831-1859`, only 0 skipped); SDL3 sends no text for them (`SDL_SendKeyboardText` drops text that starts with a control character, SDL `src/events/SDL_keyboard.c:777`) | `GameEngine::dispatchText` drops every code point below 0x20 and 0x7F-0x9F before `scene.on_text`, the overlay or any drawable (#495); `filterDevInput` only swallows text after a hotkey, without reading it; the TerminalLayer gets text only through `dispatchText` | `tests/integration/text_control_chars_test.py` passes on both builds | feat/sdl3-platform |
+| **Open, needs a decision (observable):** Alt+letter. Measured on Xvfb (XTEST): SFML types the letter (`on_text('a')` for LAlt+A and RAlt+A); SDL3 types nothing (SDL X11 sends no text while Ctrl or Alt is held, `SDL_x11events.c:1141`). Super+A types `a` on both; Ctrl+A on neither (SFML's 0x01 is dropped by `dispatchText`) | It is seen: a focused TextInput/TextArea gets `a` on Alt+A in the SFML build only. Not matched in B3 (it would mean synthesising text from key codes in the backend, around SDL's IME path); reported to the coordinator | none yet (probe: `.claude/scratch/dbg_alt.py` in the B3 worktree, not committed) | feat/sdl3-platform |

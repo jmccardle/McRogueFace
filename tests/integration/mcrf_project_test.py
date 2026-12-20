@@ -28,6 +28,7 @@ PY = "%d.%d" % sys.version_info[:2]
 ENV = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE")}
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()  # no per-user engine installs (#500)
 ENV["ALSOFT_DRIVERS"] = "null"
+ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 
 def tool(*args, cwd):

@@ -71,7 +71,7 @@ PROBE = ("import json, sys, mcrfpy\n"
          "  run_forever=c.run_forever, exec=list(c.exec_scripts), script=c.script_path,\n"
          "  args=list(c.script_args))))\n"
          "sys.exit(0)\n")
-env = dict(os.environ, ALSOFT_DRIVERS="null")
+env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
 
 
 def run(args):

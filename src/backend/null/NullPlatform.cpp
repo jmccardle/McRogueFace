@@ -22,6 +22,7 @@ public:
     bool isOpen() const override { return false; }
     bool hasFocus() const override { return false; }
 
+    WindowStyle style() const override { return WindowStyle::Resizable; }
     mcrf::Vector2u size() const override { return {0, 0}; }
     void setSize(mcrf::Vector2u) override { closed(); }
     void setPosition(mcrf::Vector2i) override { closed(); }
@@ -29,6 +30,8 @@ public:
     void setVisible(bool) override { closed(); }
     void setVsync(bool) override { closed(); }
     void setFramerateLimit(unsigned) override { closed(); }
+    bool vsync() const override { return false; }
+    unsigned framerateLimit() const override { return 0; }
     void setCursorVisible(bool) override { closed(); }
     void setCursorGrabbed(bool) override { closed(); }
 

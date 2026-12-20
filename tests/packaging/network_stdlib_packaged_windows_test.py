@@ -194,6 +194,7 @@ def run_probe(pkg_dir, probe_path):
         env.pop(var, None)
     env["WINEDEBUG"] = "-all"
     env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     return subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", str(probe_path)],
                           cwd=pkg_dir, env=env, capture_output=True, text=True, timeout=120)
 

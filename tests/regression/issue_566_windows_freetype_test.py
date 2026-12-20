@@ -171,7 +171,7 @@ def linux_main():
     env = os.environ.copy()
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
         env.pop(var, None)
-    env.update(WINEDEBUG="-all", ALSOFT_DRIVERS="null", ISSUE566_OUT=raw_out)
+    env.update(WINEDEBUG="-all", ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy", ISSUE566_OUT=raw_out)
     try:
         r = subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", os.path.abspath(__file__)],
                            cwd=exe_dir, env=env, capture_output=True, text=True, timeout=150)

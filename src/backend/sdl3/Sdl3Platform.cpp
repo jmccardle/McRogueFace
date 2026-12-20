@@ -1,17 +1,34 @@
-// Sdl3Platform.cpp -- platform/Platform.h over SDL3 (#731).
+// Sdl3Platform.cpp -- platform/Platform.h over SDL3 (#731 B3, plan-731 section 7).
 //
-// B0 SKELETON. What is here: a window that opens (SDL_CreateWindow) and reports being closed
-// (SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_QUIT -> RawEvent::Closed), its plain setters, the
-// clipboard and the desktop size. What is not, until step B3 (plan-731 section 7): every other
-// event (keys, text, mouse, focus, resize are read and dropped), the key table and so the
-// real-time key query (which throws), and the in-place re-create of an open window (#757: a
-// second create() throws). The frame limit and vsync are kept, not applied: both take effect
-// at present(), which the B0 device refuses (Sdl3Device.cpp), and vsync needs the GL context
-// the device will own (B4).
+// The window (SDL_Window, made with SDL_WINDOW_OPENGL for the device), its events translated to
+// RawEvent, the clipboard, the desktop size and the real-time input queries. The specification
+// is what the SFML build does on the desktop (backend/sfml/SfmlPlatform.cpp and SFML 2.6's X11
+// code); where SDL3 differs it is said below.
+//
+//   * Keys are the letter on the key (decision Q4): the SDL key code, through the table in
+//     Sdl3Keys.h. Auto-repeats arrive as KeyPressed, and GameEngine reports them as REPEATED
+//     (#549).
+//   * Text: SDL3 sends none until asked (SDL_StartTextInput, at create()). One TextEntered per
+//     code point, in order. SFML on X11 also reported Backspace, Tab, Enter and Escape as text
+//     (8, 9, 13, 27); SDL3 does not, and nothing in the engine reads them (GameEngine's
+//     dispatchText drops every control character, #495): tests/LEDGER-731.md, B3.
+//   * Wheel: SDL3's y is positive up and x positive right, which is RawEvent's convention; a
+//     diagonal scroll is two events, vertical first.
+//   * Re-creating an open window (#757) reconfigures it in place: the GL context, vsync, the
+//     frame limit, the title and the cursor settings survive.
+//   * Vsync and the frame limit belong to the window, but take effect at present(), which is
+//     the device's (Sdl3Window.h: applyVsync(), waitForFrameLimit()).
+//   * Linux video driver (decision Q3): X11 first (it also runs on Wayland desktops, through
+//     XWayland), native Wayland only where there is no X server, with a warning that the window
+//     cannot be positioned there. SDL_VIDEO_DRIVER in the environment overrides this.
 
 #include "platform/Platform.h"
 #include "backend/sdl3/Sdl3Window.h"
-#include "Display.h"   // NoDisplayError
+#include "backend/sdl3/Sdl3Keys.h"
+#include "Capability.h"   // warnOnce
+#include "Display.h"      // NoDisplayError
+#include "Utf8.h"         // next_codepoint
+#include "render/Texture.h"   // render::onDeviceThread
 
 #include <SDL3/SDL.h>
 // The engine keeps its own main() (plan-731 section 2.3): SDL_MAIN_HANDLED stops SDL_main.h
@@ -19,6 +36,9 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 
+#include <cmath>
+#include <cstring>
+#include <deque>
 #include <stdexcept>
 #include <string>
 
@@ -28,7 +48,14 @@ namespace sdl3 {
 
 void initVideo()
 {
-    static const bool main_ready = [] { SDL_SetMainReady(); return true; }();
+    static const bool main_ready = [] {
+        SDL_SetMainReady();
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+        // Q3: X11 before Wayland. A hint, so SDL_VIDEO_DRIVER in the environment still wins.
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+#endif
+        return true;
+    }();
     (void)main_ready;
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         throw mcrf::NoDisplayError(std::string("SDL could not start its video subsystem: ") +
@@ -41,10 +68,43 @@ void quitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
 
 namespace {
 
-[[noreturn]] void notYet(const char* what)
+// A reference on the video subsystem for as long as the process runs, taken by the first
+// thing that needs one without a window (the clipboard, the mouse query). false, with the
+// reason in `error`, when it cannot start.
+bool videoForQueries(std::string* error)
 {
-    throw std::runtime_error(std::string(what) +
-                             " is not implemented in the SDL3 backend yet (#731 step B3)");
+    static bool started = false;
+    if (started) return true;
+    try {
+        sdl3::initVideo();
+    } catch (const mcrf::NoDisplayError& e) {
+        if (error) *error = e.what();
+        return false;
+    }
+    started = true;
+    return true;
+}
+
+mcrf::Modifiers modsFrom(SDL_Keymod mod)
+{
+    mcrf::Modifiers m;
+    m.shift = (mod & SDL_KMOD_SHIFT) != 0;
+    m.ctrl = (mod & SDL_KMOD_CTRL) != 0;
+    m.alt = (mod & SDL_KMOD_ALT) != 0;
+    m.system = (mod & SDL_KMOD_GUI) != 0;
+    return m;
+}
+
+bool buttonFrom(Uint8 sdl_button, mcrf::MouseButton& out)
+{
+    switch (sdl_button) {
+        case SDL_BUTTON_LEFT:   out = mcrf::MouseButton::Left; return true;
+        case SDL_BUTTON_RIGHT:  out = mcrf::MouseButton::Right; return true;
+        case SDL_BUTTON_MIDDLE: out = mcrf::MouseButton::Middle; return true;
+        case SDL_BUTTON_X1:     out = mcrf::MouseButton::XButton1; return true;
+        case SDL_BUTTON_X2:     out = mcrf::MouseButton::XButton2; return true;
+        default:                return false;   // an unknown button is dropped
+    }
 }
 
 class Sdl3Window final : public Window {
@@ -53,27 +113,43 @@ public:
 
     void create(const WindowDesc& desc) override
     {
-        if (window_) notYet("re-creating an open window (mcrfpy.Window.resolution/fullscreen)");
+        if (window_) {   // #757: in place
+            apply(desc);
+            return;
+        }
         sdl3::initVideo();
         SDL_WindowFlags flags = SDL_WINDOW_OPENGL;
-        switch (desc.style) {
-            case WindowStyle::Fullscreen: flags |= SDL_WINDOW_FULLSCREEN; break;
-            case WindowStyle::Resizable:  flags |= SDL_WINDOW_RESIZABLE; break;
-            case WindowStyle::Fixed:      break;
-        }
+        if (desc.style == WindowStyle::Resizable) flags |= SDL_WINDOW_RESIZABLE;
         window_ = SDL_CreateWindow(desc.title.c_str(), int(desc.size.x), int(desc.size.y), flags);
         if (!window_) {
             const std::string err = SDL_GetError();
             sdl3::quitVideo();
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
+        id_ = SDL_GetWindowID(window_);
+        size_ = pixelSize();
+        style_ = desc.style == WindowStyle::Fullscreen ? WindowStyle::Fixed : desc.style;
+        if (desc.style == WindowStyle::Fullscreen) apply(desc);
+        if (!SDL_StartTextInput(window_)) {
+            const std::string err = SDL_GetError();
+            close();
+            throw std::runtime_error("SDL_StartTextInput failed: " + err);
+        }
+        if (std::strcmp(SDL_GetCurrentVideoDriver(), "wayland") == 0)
+            mcrf::warnOnce("window positioning",
+                           "SDL is using native Wayland (no X server was found), where a "
+                           "window cannot be placed on the desktop: Window.center() and "
+                           "positions are ignored");
     }
 
     void close() override
     {
         if (!window_) return;
+        SDL_StopTextInput(window_);
         SDL_DestroyWindow(window_);
         window_ = nullptr;
+        id_ = 0;
+        pending_.clear();
         sdl3::quitVideo();
     }
 
@@ -83,21 +159,23 @@ public:
         return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS);
     }
 
-    mcrf::Vector2u size() const override
-    {
-        int w = 0, h = 0;
-        if (window_) SDL_GetWindowSizeInPixels(window_, &w, &h);
-        return {unsigned(w), unsigned(h)};
-    }
+    WindowStyle style() const override { return style_; }
+
+    // The size as of the last Resized this window reported (or the last size it was given), as
+    // SFML's getSize(): SDL updates its own as soon as it reads the window system's events, so
+    // pointer events read in the same batch, before the Resized, would otherwise be mapped with
+    // a size they did not happen in.
+    mcrf::Vector2u size() const override { return window_ ? size_ : mcrf::Vector2u(0, 0); }
 
     void setSize(mcrf::Vector2u s) override
     {
         SDL_SetWindowSize(open("setSize"), int(s.x), int(s.y));
         SDL_SyncWindow(window_);
+        size_ = pixelSize();
     }
     void setPosition(mcrf::Vector2i p) override
     {
-        SDL_SetWindowPosition(open("setPosition"), p.x, p.y);
+        SDL_SetWindowPosition(open("setPosition"), p.x, p.y);   // Wayland: warned at create()
         SDL_SyncWindow(window_);
     }
     void setTitleUtf8(const std::string& title) override
@@ -109,8 +187,17 @@ public:
         if (visible) SDL_ShowWindow(open("setVisible"));
         else SDL_HideWindow(open("setVisible"));
     }
-    void setVsync(bool enabled) override { vsync_ = enabled; }              // see the header
+
+    void setVsync(bool enabled) override
+    {
+        vsync_requested_ = enabled;
+        vsync_ = enabled;
+        if (SDL_GL_GetCurrentContext()) applyVsync();   // else the device applies it (Sdl3Window.h)
+    }
     void setFramerateLimit(unsigned limit) override { frame_limit_ = limit; }
+    bool vsync() const override { return vsync_; }
+    unsigned framerateLimit() const override { return frame_limit_; }
+
     void setCursorVisible(bool visible) override
     {
         open("setCursorVisible");
@@ -124,21 +211,48 @@ public:
 
     bool pollEvent(RawEvent& event) override
     {
+        if (!window_) return false;
+        if (!pending_.empty()) {
+            event = pending_.front();
+            pending_.pop_front();
+            return true;
+        }
         SDL_Event e;
-        while (window_ && SDL_PollEvent(&e)) {
-            if (e.type == SDL_EVENT_QUIT ||
-                (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                 e.window.windowID == SDL_GetWindowID(window_))) {
-                event = RawEvent{};
-                event.type = RawEvent::Type::Closed;
-                return true;
-            }
-            // B3 translates the rest (plan-731 section 7.2).
+        while (SDL_PollEvent(&e)) {
+            if (translate(e, event)) return true;
         }
         return false;
     }
 
+    // -- for the device (Sdl3Window.h) --
+
     SDL_Window* sdl() const { return window_; }
+
+    bool applyVsync()
+    {
+        if (SDL_GL_SetSwapInterval(vsync_requested_ ? 1 : 0)) {
+            vsync_ = vsync_requested_;
+            return true;
+        }
+        if (vsync_requested_)
+            mcrf::warnOnce("vsync", std::string("the GL driver refused a swap interval of 1 (") +
+                                        SDL_GetError() + "); frames are not synchronised");
+        vsync_ = false;
+        return false;
+    }
+
+    void waitForFrameLimit()
+    {
+        // As SFML's Window::display(): sleep out what is left of 1/limit since the last
+        // present, then start counting the next frame.
+        if (frame_limit_ > 0) {
+            const Uint64 period = 1000000000ull / frame_limit_;
+            const Uint64 now = SDL_GetTicksNS();
+            if (last_present_ns_ && now - last_present_ns_ < period)
+                SDL_DelayPrecise(period - (now - last_present_ns_));
+        }
+        last_present_ns_ = SDL_GetTicksNS();
+    }
 
 private:
     SDL_Window* open(const char* what) const
@@ -147,19 +261,189 @@ private:
         return window_;
     }
 
+    // New settings on the open window: style, then size, then title; SDL_SyncWindow waits
+    // for the window system to carry them out (they are requests in SDL3).
+    void apply(const WindowDesc& desc)
+    {
+        if (desc.style == WindowStyle::Fullscreen) {
+            // The desktop's mode is SDL's borderless fullscreen; any other size is a video mode
+            // change to the closest mode the display has (SFML also switched modes).
+            const SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+            const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+            if (!desktop)
+                throw std::runtime_error(std::string("SDL could not read the display mode: ") +
+                                         SDL_GetError());
+            bool ok;
+            if (int(desc.size.x) == desktop->w && int(desc.size.y) == desktop->h) {
+                ok = SDL_SetWindowFullscreenMode(window_, nullptr);
+            } else {
+                SDL_DisplayMode mode;
+                if (!SDL_GetClosestFullscreenDisplayMode(display, int(desc.size.x),
+                                                         int(desc.size.y), 0.f, false, &mode))
+                    throw std::runtime_error("the display has no fullscreen mode near " +
+                                             std::to_string(desc.size.x) + "x" +
+                                             std::to_string(desc.size.y) + ": " + SDL_GetError());
+                ok = SDL_SetWindowFullscreenMode(window_, &mode);
+            }
+            if (!ok || !SDL_SetWindowFullscreen(window_, true))
+                throw std::runtime_error(std::string("SDL could not make the window fullscreen: ") +
+                                         SDL_GetError());
+        } else {
+            if (style_ == WindowStyle::Fullscreen && !SDL_SetWindowFullscreen(window_, false))
+                throw std::runtime_error(std::string("SDL could not leave fullscreen: ") +
+                                         SDL_GetError());
+            SDL_SetWindowResizable(window_, desc.style == WindowStyle::Resizable);
+            SDL_SetWindowSize(window_, int(desc.size.x), int(desc.size.y));
+        }
+        SDL_SetWindowTitle(window_, desc.title.c_str());
+        SDL_SyncWindow(window_);
+        // SDL3 makes an X11 window fullscreen by asking the window manager; with none, nothing
+        // happens. Say so rather than report a fullscreen window that is not.
+        const bool is_fullscreen = (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
+        if (is_fullscreen != (desc.style == WindowStyle::Fullscreen)) {
+            size_ = pixelSize();
+            if (is_fullscreen) style_ = WindowStyle::Fullscreen;   // else: as it was
+            throw std::runtime_error(std::string("the window system did not ") +
+                                     (is_fullscreen ? "leave fullscreen" : "make the window fullscreen") +
+                                     " (on X11 that takes a window manager)");
+        }
+        style_ = desc.style;
+        size_ = pixelSize();
+    }
+
+    // Window coordinates to pixels (Platform.h: positions are pixels). 1 unless the window has
+    // a pixel density above 1, which B never asks for (plan-731 section 7.1).
+    mcrf::Vector2i pixels(float x, float y) const
+    {
+        const float d = SDL_GetWindowPixelDensity(window_);
+        const float k = d > 0.f ? d : 1.f;
+        return mcrf::Vector2i(int(x * k), int(y * k));   // truncated, as SFML's integers are
+    }
+
+    bool ours(SDL_WindowID id) const { return id == id_; }
+
+    mcrf::Vector2u pixelSize() const
+    {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window_, &w, &h);
+        return {unsigned(w), unsigned(h)};
+    }
+
+    // SDL event -> RawEvent(s). false for the events the engine has no use for.
+    bool translate(const SDL_Event& in, RawEvent& out)
+    {
+        out = RawEvent{};
+        using T = RawEvent::Type;
+        switch (in.type) {
+            case SDL_EVENT_QUIT:
+                out.type = T::Closed;
+                return true;
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                if (!ours(in.window.windowID)) return false;
+                out.type = T::Closed;
+                return true;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                if (!ours(in.window.windowID)) return false;
+                out.type = T::Resized;
+                out.size = mcrf::Vector2u(unsigned(in.window.data1), unsigned(in.window.data2));
+                size_ = out.size;
+                return true;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (!ours(in.window.windowID)) return false;
+                out.type = in.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? T::FocusGained : T::FocusLost;
+                return true;
+            case SDL_EVENT_WINDOW_MOUSE_ENTER:
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                if (!ours(in.window.windowID)) return false;
+                out.type = in.type == SDL_EVENT_WINDOW_MOUSE_ENTER ? T::MouseEntered : T::MouseLeft;
+                return true;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                out.type = in.type == SDL_EVENT_KEY_DOWN ? T::KeyPressed : T::KeyReleased;
+                out.key = sdl3::keyFromSdl(in.key.key);
+                out.mods = modsFrom(in.key.mod);
+                return true;
+            case SDL_EVENT_TEXT_INPUT: {
+                const std::string text = in.text.text ? in.text.text : "";
+                bool first = true;
+                for (size_t i = 0; i < text.size();) {
+                    RawEvent t;
+                    t.type = T::TextEntered;
+                    t.codepoint = mcrf::utf8::next_codepoint(text, i);
+                    if (first) out = t;
+                    else pending_.push_back(t);
+                    first = false;
+                }
+                return !first;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (!buttonFrom(in.button.button, out.button)) return false;
+                out.type = in.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? T::MouseButtonPressed
+                                                                  : T::MouseButtonReleased;
+                out.pos = pixels(in.button.x, in.button.y);
+                return true;
+            case SDL_EVENT_MOUSE_MOTION:
+                out.type = T::MouseMoved;
+                out.pos = pixels(in.motion.x, in.motion.y);
+                return true;
+            case SDL_EVENT_MOUSE_WHEEL: {
+                const float k = in.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
+                const float dy = in.wheel.y * k, dx = in.wheel.x * k;
+                if (dy == 0.f && dx == 0.f) return false;
+                RawEvent w;
+                w.type = T::MouseWheelScrolled;
+                w.pos = pixels(in.wheel.mouse_x, in.wheel.mouse_y);
+                if (dy != 0.f) {
+                    out = w;
+                    out.delta = dy;
+                }
+                if (dx != 0.f) {
+                    w.horizontal = true;
+                    w.delta = dx;
+                    if (dy != 0.f) pending_.push_back(w);
+                    else out = w;
+                }
+                return true;
+            }
+            default:
+                return false;   // joystick, touch, IME composition, drop, display changes
+        }
+    }
+
     SDL_Window* window_ = nullptr;
+    SDL_WindowID id_ = 0;
+    mcrf::Vector2u size_;
+    WindowStyle style_ = WindowStyle::Resizable;
+    bool vsync_requested_ = false;
     bool vsync_ = false;
     unsigned frame_limit_ = 0;
+    Uint64 last_present_ns_ = 0;
+    std::deque<RawEvent> pending_;   // the rest of a multi-code-point text, a diagonal scroll
 };
+
+Sdl3Window& own(Window& window)
+{
+    auto* w = dynamic_cast<Sdl3Window*>(&window);
+    if (!w) throw std::logic_error("not a window of the SDL3 backend");
+    return *w;
+}
 
 class Sdl3Clipboard final : public Clipboard {
 public:
     bool get(std::string& out, std::string* error) override
     {
-        if (!ready(error)) return false;
-        char* text = SDL_GetClipboardText();   // never null: "" when empty or on failure
+        if (!videoForQueries(error)) return false;
+        SDL_ClearError();
+        char* text = SDL_GetClipboardText();   // "" when empty or on failure, with the error set
         if (!text) {
             if (error) *error = SDL_GetError();
+            return false;
+        }
+        if (!*text && *SDL_GetError()) {
+            if (error) *error = SDL_GetError();
+            SDL_free(text);
             return false;
         }
         out = text;
@@ -168,37 +452,28 @@ public:
     }
     bool set(const std::string& text, std::string* error) override
     {
-        if (!ready(error)) return false;
-        if (SDL_SetClipboardText(text.c_str())) return true;
-        if (error) *error = SDL_GetError();
-        return false;
-    }
-
-private:
-    // The clipboard belongs to the video subsystem; it stays started once asked for.
-    static bool ready(std::string* error)
-    {
-        static bool started = false;
-        if (started) return true;
-        try {
-            sdl3::initVideo();
-        } catch (const mcrf::NoDisplayError& e) {
-            if (error) *error = e.what();
+        if (!videoForQueries(error)) return false;
+        if (!SDL_SetClipboardText(text.c_str())) {
+            if (error) *error = SDL_GetError();
             return false;
         }
-        started = true;
+        // On X11, SDL asks for the selection without sending the request: until SDL next talks
+        // to the server (the next frame's events), another program asking for the clipboard is
+        // told there is no owner. Reading the events sends it, so the text is the system's when
+        // set() returns, as it was on the SFML build. (The device thread only, where SDL's
+        // events may be read; they stay queued for pollEvent().)
+        if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
         return true;
     }
 };
 
 } // namespace
 
-SDL_Window* sdl3::sdlWindowOf(Window& window)
-{
-    auto* w = dynamic_cast<Sdl3Window*>(&window);
-    if (!w) throw std::logic_error("sdlWindowOf: not a window of the SDL3 backend");
-    return w->sdl();
-}
+SDL_Window* sdl3::sdlWindowOf(Window& window) { return own(window).sdl(); }
+
+bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
+
+void sdl3::waitForFrameLimit(Window& window) { own(window).waitForFrameLimit(); }
 
 std::unique_ptr<Window> createWindow() { return std::make_unique<Sdl3Window>(); }
 
@@ -210,18 +485,47 @@ Clipboard& clipboard()
 
 mcrf::Vector2u desktopSize()
 {
-    sdl3::initVideo();
-    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
-    const mcrf::Vector2u size = mode ? mcrf::Vector2u(unsigned(mode->w), unsigned(mode->h))
-                                     : mcrf::Vector2u(0, 0);
-    const std::string err = mode ? std::string() : SDL_GetError();
-    sdl3::quitVideo();
-    if (!mode) throw mcrf::NoDisplayError("SDL could not read the desktop's display mode: " + err);
-    return size;
+    std::string why;
+    if (!videoForQueries(&why)) throw mcrf::NoDisplayError(why);
+    const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (!mode)
+        throw mcrf::NoDisplayError(std::string("SDL could not read the desktop's display mode: ") +
+                                   SDL_GetError());
+    return mcrf::Vector2u(unsigned(mode->w), unsigned(mode->h));
 }
 
-bool isKeyPressed(mcrf::Key) { notYet("platform::isKeyPressed (the SDL key table)"); }
+bool isKeyPressed(mcrf::Key key)
+{
+    // SDL keeps the keyboard's state from the events it has processed (it has no query of the
+    // device itself, which SFML made on X11): this is the state as of the last event poll, for
+    // a window of ours that had keyboard focus.
+    const SDL_Keycode code = sdl3::sdlFromKey(key);
+    if (code == SDLK_UNKNOWN) return false;
+    const SDL_Scancode sc = SDL_GetScancodeFromKey(code, nullptr);
+    if (sc == SDL_SCANCODE_UNKNOWN) return false;   // not on this keyboard layout
+    int count = 0;
+    const bool* state = SDL_GetKeyboardState(&count);
+    return state && int(sc) < count && state[sc];
+}
 
-bool isButtonPressed(mcrf::MouseButton) { notYet("platform::isButtonPressed"); }
+bool isButtonPressed(mcrf::MouseButton button)
+{
+    // The pointer's buttons now, from the window system (as SFML's query on X11). SDL keeps the
+    // answer cached until its events say the pointer changed, so on the device thread (where
+    // SDL's events may be read) they are read first; they stay queued, in order, for
+    // pollEvent(). Another thread gets the answer as of the last event poll.
+    std::string why;
+    if (!videoForQueries(&why)) throw mcrf::NoDisplayError(why);
+    if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
+    const SDL_MouseButtonFlags flags = SDL_GetGlobalMouseState(nullptr, nullptr);
+    switch (button) {
+        case mcrf::MouseButton::Left:     return flags & SDL_BUTTON_LMASK;
+        case mcrf::MouseButton::Right:    return flags & SDL_BUTTON_RMASK;
+        case mcrf::MouseButton::Middle:   return flags & SDL_BUTTON_MMASK;
+        case mcrf::MouseButton::XButton1: return flags & SDL_BUTTON_X1MASK;
+        case mcrf::MouseButton::XButton2: return flags & SDL_BUTTON_X2MASK;
+        default:                          return false;
+    }
+}
 
 } // namespace mcrf::platform

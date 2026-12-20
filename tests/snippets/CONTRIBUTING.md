@@ -109,7 +109,7 @@ the engine worktree you edit, the site worktree, `BASE` (the commit your work st
 your number range `A-B`. Run everything with a display stub:
 
 ```bash
-export ALSOFT_DRIVERS=null MCRF_BUILD_DIR=<given>
+export ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy MCRF_BUILD_DIR=<given>
 W="xvfb-run -a -s -noreset"      # same as xvfb-run -a -s "-noreset"
 ```
 

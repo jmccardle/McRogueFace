@@ -42,6 +42,10 @@ private:
     std::shared_ptr<SoundBufferData> bufferData;
 
 public:
+    // The pitch range a voice plays (SDL_mixer's MIX_SetTrackFrequencyRatio, #731).
+    static constexpr float kMinPitch = 0.01f;
+    static constexpr float kMaxPitch = 100.0f;
+
     PySound(const std::string& filename);
     PySound(std::shared_ptr<SoundBufferData> bufData);
 

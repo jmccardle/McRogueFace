@@ -90,28 +90,62 @@ bool translate(const sf::Event& in, RawEvent& out)
 
 class SfmlWindow final : public Window {
     sf::RenderWindow window_;
+    // #757: SFML re-creates its window on every create(), which resets these; they are the
+    // window's, so they are kept here and applied again.
+    WindowStyle style_ = WindowStyle::Resizable;
+    bool vsync_ = false;
+    unsigned frame_limit_ = 0;
+    bool cursor_visible_ = true;
+    bool cursor_grabbed_ = false;
 
 public:
     void create(const WindowDesc& desc) override
     {
+        const bool reopen = window_.isOpen();
         window_.create(sf::VideoMode(desc.size.x, desc.size.y), mcrf::from_utf8(desc.title),
                        sfStyle(desc.style));
+        style_ = desc.style;
+        if (!reopen) return;
+        window_.setVerticalSyncEnabled(vsync_);
+        window_.setFramerateLimit(frame_limit_);
+        window_.setMouseCursorVisible(cursor_visible_);
+        window_.setMouseCursorGrabbed(cursor_grabbed_);
     }
     void close() override { window_.close(); }
     bool isOpen() const override { return window_.isOpen(); }
     bool hasFocus() const override { return window_.hasFocus(); }
 
+    WindowStyle style() const override { return style_; }
     mcrf::Vector2u size() const override { return fromSf(window_.getSize()); }
     void setSize(mcrf::Vector2u size) override { window_.setSize(toSf(size)); }
     void setPosition(mcrf::Vector2i position) override { window_.setPosition(toSf(position)); }
     void setTitleUtf8(const std::string& title) override { window_.setTitle(mcrf::from_utf8(title)); }
     void setVisible(bool visible) override { window_.setVisible(visible); }
 
-    void setVsync(bool enabled) override { window_.setVerticalSyncEnabled(enabled); }
-    void setFramerateLimit(unsigned limit) override { window_.setFramerateLimit(limit); }
+    void setVsync(bool enabled) override
+    {
+        window_.setVerticalSyncEnabled(enabled);
+        vsync_ = enabled;
+    }
+    void setFramerateLimit(unsigned limit) override
+    {
+        window_.setFramerateLimit(limit);
+        frame_limit_ = limit;
+    }
+    // SFML does not report a refused swap interval: vsync() is what was asked.
+    bool vsync() const override { return vsync_; }
+    unsigned framerateLimit() const override { return frame_limit_; }
 
-    void setCursorVisible(bool visible) override { window_.setMouseCursorVisible(visible); }
-    void setCursorGrabbed(bool grabbed) override { window_.setMouseCursorGrabbed(grabbed); }
+    void setCursorVisible(bool visible) override
+    {
+        window_.setMouseCursorVisible(visible);
+        cursor_visible_ = visible;
+    }
+    void setCursorGrabbed(bool grabbed) override
+    {
+        window_.setMouseCursorGrabbed(grabbed);
+        cursor_grabbed_ = grabbed;
+    }
 
     bool pollEvent(RawEvent& event) override
     {

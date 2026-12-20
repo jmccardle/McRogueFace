@@ -159,6 +159,7 @@ def clean_env(pkg_dir):
         env.pop(var, None)
     env["LD_LIBRARY_PATH"] = os.path.join(pkg_dir, "lib")
     env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     return env
 

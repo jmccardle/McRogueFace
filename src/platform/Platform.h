@@ -8,6 +8,7 @@
 //
 //   * backend/sfml/SfmlPlatform.cpp -- SFML Window on the desktop; compiled against the web
 //     shim (platform/SDL2Types.h) it is SDL2.
+//   * backend/sdl3/Sdl3Platform.cpp -- SDL3 (#731).
 //   * backend/null/NullPlatform.cpp -- no window system: a window cannot be opened (the
 //     null build runs --headless only), no clipboard, nothing is ever pressed.
 //
@@ -69,13 +70,17 @@ class Window {
 public:
     virtual ~Window() = default;
 
-    // Opens the window, or re-opens it with new settings (mcrfpy.Window.resolution and
-    // .fullscreen re-create it). The object stays the same.
+    // Opens the window; on an open window, applies new settings (mcrfpy.Window.resolution and
+    // .fullscreen). The object stays the same, and so do the window's vsync, frame limit,
+    // title and cursor settings (#757): a backend that has to re-create its native window
+    // re-applies them.
     virtual void create(const WindowDesc& desc) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
     virtual bool hasFocus() const = 0;
 
+    // The style it was last created with (#757: fullscreen is this, never a size comparison).
+    virtual WindowStyle style() const = 0;
     virtual mcrf::Vector2u size() const = 0;
     virtual void setSize(mcrf::Vector2u size) = 0;
     virtual void setPosition(mcrf::Vector2i position) = 0;   // of the window on the desktop
@@ -84,6 +89,10 @@ public:
 
     virtual void setVsync(bool enabled) = 0;
     virtual void setFramerateLimit(unsigned limit) = 0;    // 0: unlimited
+    // What the window does now (#757): kept across create(). vsync() is false when the
+    // system refused it.
+    virtual bool vsync() const = 0;
+    virtual unsigned framerateLimit() const = 0;
 
     virtual void setCursorVisible(bool visible) = 0;
     virtual void setCursorGrabbed(bool grabbed) = 0;
