@@ -15,21 +15,54 @@
 #include <cstdlib>
 #include <algorithm>
 
-// GL headers based on backend
-#if defined(MCRF_SDL2)
-    #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
-    #else
-        #include <GL/gl.h>
-        #include <GL/glext.h>
-    #endif
-    #define MCRF_HAS_GL 1
-#elif !defined(MCRF_BACKEND_NULL)
-    #include <glad/glad.h>
-    #define MCRF_HAS_GL 1
-#endif
+#include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
 
 namespace mcrf {
+
+// =============================================================================
+// Vertex arrays (#731)
+// =============================================================================
+
+unsigned int createMeshVertexArray(unsigned int vbo, unsigned int ebo) {
+#ifdef MCRF_HAS_GL
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    if (vao == 0) return 0;
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    const GLsizei stride = sizeof(MeshVertex);
+    glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
+    glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
+                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, position)));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
+    glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
+                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, texcoord)));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
+    glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
+                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, normal)));
+    glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
+    glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
+                          stride, reinterpret_cast<void*>(offsetof(MeshVertex, color)));
+    // The element buffer binding is part of the vertex array's state.
+    if (ebo != 0) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return vao;
+#else
+    (void)vbo; (void)ebo;
+    return 0;
+#endif
+}
+
+void deleteVertexArray(unsigned int& vao) {
+#ifdef MCRF_HAS_GL
+    if (vao != 0 && gl::isGLReady()) {
+        GLuint name = vao;
+        glDeleteVertexArrays(1, &name);
+    }
+#endif
+    vao = 0;
+}
 
 // =============================================================================
 // Constructor / Destructor
@@ -457,6 +490,7 @@ void MeshLayer::uploadToGPU() {
     if (vbo_ == 0) {
         glGenBuffers(1, &vbo_);
         vboBytes_ = 0;
+        vao_ = createMeshVertexArray(vbo_);
     }
 
     chunks_.clear();
@@ -532,28 +566,7 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
         }
 
         if (vbo_ != 0) {
-            // Bind VBO
-            glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-
-            // Vertex format: pos(3) + texcoord(2) + normal(3) + color(4) = 12 floats = 48 bytes
-            int stride = sizeof(MeshVertex);
-
-            // Set up vertex attributes
-            glEnableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-            glVertexAttribPointer(Shader3D::ATTRIB_POSITION, 3, GL_FLOAT, GL_FALSE,
-                                  stride, reinterpret_cast<void*>(offsetof(MeshVertex, position)));
-
-            glEnableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-            glVertexAttribPointer(Shader3D::ATTRIB_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                                  stride, reinterpret_cast<void*>(offsetof(MeshVertex, texcoord)));
-
-            glEnableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-            glVertexAttribPointer(Shader3D::ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE,
-                                  stride, reinterpret_cast<void*>(offsetof(MeshVertex, normal)));
-
-            glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-            glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
-                                  stride, reinterpret_cast<void*>(offsetof(MeshVertex, color)));
+            glBindVertexArray(vao_);
 
             // #671: a layer with a texture draws its terrain from it, bound as Model3D's
             // SurfaceState binds a model's: UVs span the sheet (0..1) with whole-texture clamp.
@@ -624,12 +637,7 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
                 if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
             }
 
-            // Cleanup
-            glDisableVertexAttribArray(Shader3D::ATTRIB_POSITION);
-            glDisableVertexAttribArray(Shader3D::ATTRIB_TEXCOORD);
-            glDisableVertexAttribArray(Shader3D::ATTRIB_NORMAL);
-            glDisableVertexAttribArray(Shader3D::ATTRIB_COLOR);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindVertexArray(0);
         }
     }
 
@@ -644,6 +652,7 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
 
 void MeshLayer::cleanupGPU() {
 #ifdef MCRF_HAS_GL
+    deleteVertexArray(vao_);
     if (vbo_ != 0 && gl::isGLReady()) {
         glDeleteBuffers(1, &vbo_);
         vbo_ = 0;

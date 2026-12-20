@@ -30,20 +30,7 @@
 #include <cmath>
 #include <algorithm>
 
-// Include appropriate GL headers based on backend
-#if defined(MCRF_SDL2)
-    #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
-    #else
-        #include <GL/gl.h>
-        #include <GL/glext.h>
-    #endif
-    #define MCRF_HAS_GL 1
-#elif !defined(MCRF_BACKEND_NULL)
-    // SFML backend - use GLAD
-    #include <glad/glad.h>
-    #define MCRF_HAS_GL 1
-#endif
+#include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
 
 namespace mcrf {
 
@@ -117,11 +104,12 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     // the current target's GL context with the backend's own state saved and restored around
     // it (#755; on SFML that is push/popGLStates plus the #583 cache reset, in the backend).
     // #585: GL is initialised on first need, on the context of the target being drawn
-    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
-    // the viewport fails loudly; it never draws a stand-in.
+    // (headless that context exists only once a frame is drawn, #451): the backend calls
+    // gl::initGL() in runNative (#731). When it could not, the viewport fails loudly; it never
+    // draws a stand-in.
     bool gl_ready = true;
     ctx.runNative([&] {
-        if (!gl::isGLReady() && !gl::initGL()) {
+        if (!gl::isGLReady()) {
             gl_ready = false;
             return;
         }
@@ -131,7 +119,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     });
     if (!gl_ready) {
         reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
-                            "(GLAD failed to load the GL functions on the render context)");
+                            "(no GL functions could be loaded on the render context)");
         return;
     }
 
@@ -1124,37 +1112,13 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         // Set model matrix for this grid
         setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
-        glBindBuffer(GL_ARRAY_BUFFER, grid->gpuBuffer());
+        glBindVertexArray(grid->gpuVertexArray());
         VoxelUploadStats::gridsDrawn++;
-
-        // Set up vertex attributes (same as MeshLayer)
-        size_t stride = sizeof(MeshVertex);
-
-        // Position
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, position));
-
-        // TexCoord
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, texcoord));
-
-        // Normal
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, normal));
-
-        // Color
-        glEnableVertexAttribArray(3);
-        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, color));
 
         // Draw
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertexCount));
 
-        // Cleanup
-        glDisableVertexAttribArray(0);
-        glDisableVertexAttribArray(1);
-        glDisableVertexAttribArray(2);
-        glDisableVertexAttribArray(3);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
     }
 
     shader_->unbind();
