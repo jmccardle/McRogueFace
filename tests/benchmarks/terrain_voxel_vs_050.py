@@ -23,7 +23,7 @@ and voxel_uploads / voxel_upload_bytes per frame (cumulative counters, so deltas
 temperature and the thermal-throttle counters are sampled at the start and end of each scenario.
 Modes whose API is missing (hasattr) are listed under "skipped" and not run.
 
-  cd build && BENCH_OUT=/tmp/out.json ALSOFT_DRIVERS=null ./mcrogueface --exec ../tests/benchmarks/terrain_voxel_vs_050.py
+  cd build && BENCH_OUT=/tmp/out.json ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy ./mcrogueface --exec ../tests/benchmarks/terrain_voxel_vs_050.py
 
 Env: BENCH_FRAMES (600) BENCH_WARMUP (60) BENCH_ONLY (comma list of scenario-name prefixes)
      BENCH_OUT (json path) BENCH_LABEL (free text) VOXEL_SIZE (48) VOXEL_MULTI (6).

@@ -27,6 +27,7 @@ PY = "%d.%d" % sys.version_info[:2]
 BASE_ENV = {k: v for k, v in os.environ.items()
             if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE", "XDG_DATA_HOME")}
 BASE_ENV["ALSOFT_DRIVERS"] = "null"
+BASE_ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 
 def tool(*args, cwd, engine=None, **env):

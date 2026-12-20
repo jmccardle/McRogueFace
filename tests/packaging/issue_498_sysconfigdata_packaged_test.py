@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
            if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
     env["LD_LIBRARY_PATH"] = str(pkg / "lib")
     env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=60)
     text = r.stdout + r.stderr

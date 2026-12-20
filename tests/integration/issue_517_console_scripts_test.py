@@ -32,6 +32,7 @@ ENV = {k: v for k, v in os.environ.items()
        if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE", "PYTHONPATH", "PYTHONHOME",
                     "VIRTUAL_ENV")}
 ENV["ALSOFT_DRIVERS"] = "null"
+ENV["SDL_AUDIO_DRIVER"] = "dummy"
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()
 
 NAME = "mcrf_cli_517"

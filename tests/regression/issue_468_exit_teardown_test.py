@@ -160,7 +160,7 @@ TAGS = ["key_callback", "scene_child_pin", "reinit_child_pin", "reinit_dropped_c
 
 
 def run(args, expect_rc, label):
-    env = dict(os.environ, ALSOFT_DRIVERS="null")
+    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
     out = subprocess.run([sys.executable, "--headless"] + args, capture_output=True,
                          text=True, timeout=600, env=env, cwd=os.path.dirname(sys.executable))
     err = out.stderr
