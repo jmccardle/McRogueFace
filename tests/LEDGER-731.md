@@ -55,6 +55,7 @@ backend name in text.
 | File | What changed | Reason class | Commit |
 |---|---|---|---|
 | `src/testhooks/TestHooks.cpp` (`render_deferred_probe`'s shader) | `gl_FragColor = col` -> `mcrf_out = col`: B1 missed this source, which reaches the device directly (no old-dialect check); Mesa's 3.30 core accepts `gl_FragColor`, GLSL ES 3.00 refuses it, so the probe failed only under `MCRF_GL=es` | dialect port | c3c0241c |
+| `tests/regression/issue_480_stretch_sprites_test.py` | section 3's precondition ("the chunk render target really failed") reads the engine's own `TextureWarning` ("...RenderTexture for chunk..."), recorded with `warnings.catch_warnings`, instead of looking for SFML's "render texture" line on stderr (the test ignores TextureWarning, so only SFML's message reached stderr). Passes on SFML and sdl3 | backend name in text | (this commit) |
 | `src/backend/sdl3/Sdl3TestHooks.cpp` (`render_context_probe_test`'s reference) | on the sdl3 backend the reference is raw GL (own program, buffer, framebuffer, matrices) instead of SFML; the test file is unchanged and passes on core and ES | SFML-only reference removed (replaced on sdl3; the SFML one stays until B10) | 75f61883 |
 
 ## 3. Tests added
