@@ -5,7 +5,7 @@
 // only SfmlDevice.cpp includes this header. It also defines render::createDevice()
 // (render/DeviceFactory.h), so no engine file includes a backend header (#755 S11).
 
-#include "Common.h"
+#include "backend/sfml/Convert.h"   // SFML (or the web shim), and toSf()/fromSf()
 #include "render/RenderDevice.h"
 
 #include <functional>

@@ -6,6 +6,7 @@
 // build compiles it against the SDL2 shim (platform/SDL2Types.h, which implements the same
 // sf:: names) and the headless build against its stubs (platform/HeadlessTypes.h).
 #include "platform/Platform.h"
+#include "backend/sfml/Convert.h"   // SFML (or the web shim), and toSf()/fromSf()
 #include "backend/sfml/SfmlUtf8.h"   // #477: text crosses into SFML only as UTF-8
 
 #if defined(MCRF_HEADLESS)
@@ -58,7 +59,7 @@ bool translate(const sf::Event& in, RawEvent& out)
         case sf::Event::KeyPressed:
         case sf::Event::KeyReleased:
             out.type = in.type == sf::Event::KeyPressed ? T::KeyPressed : T::KeyReleased;
-            out.key = in.key.code;
+            out.key = fromSf(in.key.code);
             out.mods.shift = in.key.shift;
             out.mods.ctrl = in.key.control;
             out.mods.alt = in.key.alt;
@@ -68,7 +69,7 @@ bool translate(const sf::Event& in, RawEvent& out)
         case sf::Event::MouseButtonReleased:
             out.type = in.type == sf::Event::MouseButtonPressed ? T::MouseButtonPressed
                                                                 : T::MouseButtonReleased;
-            out.button = in.mouseButton.button;
+            out.button = fromSf(in.mouseButton.button);
             out.pos = mcrf::Vector2i(in.mouseButton.x, in.mouseButton.y);
             return true;
         case sf::Event::MouseMoved:
@@ -78,7 +79,7 @@ bool translate(const sf::Event& in, RawEvent& out)
         case sf::Event::MouseWheelScrolled:
             out.type = T::MouseWheelScrolled;
             out.pos = mcrf::Vector2i(in.mouseWheelScroll.x, in.mouseWheelScroll.y);
-            out.horizontal = in.mouseWheelScroll.wheel == mcrf::MouseWheel::HorizontalWheel;
+            out.horizontal = fromSf(in.mouseWheelScroll.wheel) == mcrf::MouseWheel::HorizontalWheel;
             // SFML's (and the SDL2 shim's) horizontal delta is positive to the left (#548);
             // RawEvent's is positive to the right.
             out.delta = out.horizontal ? -in.mouseWheelScroll.delta : in.mouseWheelScroll.delta;
@@ -108,9 +109,9 @@ public:
 #endif
     }
 
-    mcrf::Vector2u size() const override { return window_.getSize(); }
-    void setSize(mcrf::Vector2u size) override { window_.setSize(size); }
-    void setPosition(mcrf::Vector2i position) override { window_.setPosition(position); }
+    mcrf::Vector2u size() const override { return fromSf(window_.getSize()); }
+    void setSize(mcrf::Vector2u size) override { window_.setSize(toSf(size)); }
+    void setPosition(mcrf::Vector2i position) override { window_.setPosition(toSf(position)); }
     void setTitleUtf8(const std::string& title) override { window_.setTitle(mcrf::from_utf8(title)); }
     void setVisible(bool visible) override { window_.setVisible(visible); }
 
@@ -202,12 +203,12 @@ mcrf::Vector2u desktopSize()
 
 bool isKeyPressed(mcrf::Key key)
 {
-    return sf::Keyboard::isKeyPressed(key);
+    return sf::Keyboard::isKeyPressed(toSf(key));
 }
 
 bool isButtonPressed(mcrf::MouseButton button)
 {
-    return sf::Mouse::isButtonPressed(button);
+    return sf::Mouse::isButtonPressed(toSf(button));
 }
 
 } // namespace mcrf::platform

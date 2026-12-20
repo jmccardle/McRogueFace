@@ -31,6 +31,7 @@
 #include "render/Texture.h"   // #755
 #include "render/text/Font.h"
 #include "render/text/TextLayout.h"
+#include "testhooks/BackendReference.h"   // #755 S11: the SFML reference side of render_context_probe
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -611,8 +612,8 @@ PyObject* consoleFault(PyObject*, PyObject* arg)
     Py_RETURN_NONE;
 }
 
-// render_context_probe -> dict (#755): the engine's RenderContext and its device against SFML
-// drawing the same thing directly, offscreen. Each entry is True when the two images are
+// render_context_probe -> dict (#755): the engine's RenderContext and its device against the
+// backend library (SFML) drawing the same thing directly, offscreen (testhooks/BackendReference.h). Each entry is True when the two images are
 // byte-identical (or the device behaved as specified).
 PyObject* renderContextProbe(PyObject*, PyObject*)
 {
@@ -626,20 +627,12 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
     const unsigned W = 64, H = 48;
     const mcrf::Color bg(40, 90, 160, 200);
     // #755 S5: the context draws into a device target (a pass cleared with bg); the
-    // reference is SFML drawing into its own render texture, cleared the same.
+    // reference is the backend library drawing into its own render texture, cleared the same.
+    namespace ref = mcrf::testhooks::reference;
     const mcrf::Vector2u WH(W, H);
     const mcrf::IntRect whole(0, 0, int(W), int(H));
-    auto fresh = [&](sf::RenderTexture& rt) {
-        if (!rt.create(W, H)) throw std::runtime_error("no render target");
-        rt.clear(bg);
-    };
-    auto readRef = [](sf::RenderTexture& rt) {
-        rt.display();
-        const auto img = rt.getTexture().copyToImage();   // the SFML reference side
-        return mcrf::Image(img.getSize(), img.getPixelsPtr());
-    };
-    auto same = [&](const R::Target& a, sf::RenderTexture& b) { return dev.read(a.handle(), whole) == readRef(b); };
-    // A checker pattern with alpha, uploaded to the device and to a plain sf::Texture.
+    auto same = [&](const R::Target& a, const mcrf::Image& b) { return dev.read(a.handle(), whole) == b; };
+    // A checker pattern with alpha, uploaded to the device and to the reference's texture.
     const unsigned TW = 8, TH = 8;
     std::vector<std::uint8_t> px(TW * TH * 4);
     for (unsigned y = 0; y < TH; ++y)
@@ -653,9 +646,7 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
     try {
         const R::TextureHandle tex = dev.createTexture({mcrf::Vector2u(TW, TH)});
         dev.upload(tex, mcrf::IntRect(0, 0, TW, TH), px.data(), TW * 4);
-        sf::Texture ref_tex;
-        if (!ref_tex.create(TW, TH)) throw std::runtime_error("no texture");
-        ref_tex.update(px.data());
+        const mcrf::Vector2u TWH(TW, TH);
 
         // 1. a transformed, coloured triangle list
         const R::Vertex tri[] = {
@@ -667,27 +658,20 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
                                R::Affine2D::scale({1.1f, 0.9f});
         {
             R::Target a = R::Target::create(WH);
-            sf::RenderTexture b;
-            fresh(b);
             {
                 auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 auto t = ctx.push(xf);
                 ctx.draw(tri, 3);
             }
-            sf::Transform sx(xf.a, xf.b, xf.tx, xf.c, xf.d, xf.ty, 0.f, 0.f, 1.f);
-            b.draw(reinterpret_cast<const sf::Vertex*>(tri), 3, sf::Triangles, sf::RenderStates(sx));
-            mcrf::dict_steal(out.get(), "triangles", PyBool_FromLong(same(a, b)));
+            mcrf::dict_steal(out.get(), "triangles",
+                             PyBool_FromLong(same(a, ref::triangles(WH, bg, tri, 3, xf))));
         }
-        // 2. each blend state, textured, against the SFML blend mode it names (spelled out
-        //    here, independently of the backend's definitions, #562/#563)
-        using BM = sf::BlendMode;
-        const BM cache_paint(BM::SrcAlpha, BM::OneMinusSrcAlpha, BM::Add, BM::One, BM::OneMinusSrcAlpha, BM::Add);
-        const BM premultiplied(BM::One, BM::OneMinusSrcAlpha, BM::Add);
-        const std::pair<R::Blend, BM> blends[] = {
-            {R::Blend::Alpha, sf::BlendAlpha}, {R::Blend::Add, sf::BlendAdd},
-            {R::Blend::CachePaint, cache_paint}, {R::Blend::Premultiplied, premultiplied}};
+        // 2. each blend state, textured, against the SFML blend mode it names (spelled out by
+        //    the reference, independently of the device's definitions, #562/#563)
+        const R::Blend blends[] = {R::Blend::Alpha, R::Blend::Add, R::Blend::CachePaint,
+                                   R::Blend::Premultiplied};
         bool all_blends = true;
-        for (const auto& [blend, mode] : blends) {
+        for (const R::Blend blend : blends) {
             const R::Vertex quad[] = {
                 {{4.f, 4.f}, mcrf::Color(255, 255, 255, 180), {0.f, 0.f}},
                 {{36.f, 4.f}, mcrf::Color(255, 200, 255, 180), {8.f, 0.f}},
@@ -697,18 +681,13 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
                 {{36.f, 36.f}, mcrf::Color(255, 255, 255, 180), {8.f, 8.f}},
             };
             R::Target a = R::Target::create(WH);
-            sf::RenderTexture b;
-            fresh(b);
             {
                 auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 R::Pipeline p;
                 p.blend = blend;
                 ctx.draw(quad, 6, tex, p);
             }
-            sf::RenderStates st(mode);
-            st.texture = &ref_tex;
-            b.draw(reinterpret_cast<const sf::Vertex*>(quad), 6, sf::Triangles, st);
-            all_blends = all_blends && same(a, b);
+            all_blends = all_blends && same(a, ref::texturedList(WH, bg, quad, 6, blend, px.data(), TWH));
         }
         mcrf::dict_steal(out.get(), "blends", PyBool_FromLong(all_blends));
         // 3. drawTexture against an sf::Sprite of the same rect, colour, position and scale:
@@ -716,8 +695,6 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         //    A rotation goes through the context's transform stack, as a Sprite's through its own.
         auto spriteCase = [&](mcrf::Vector2f pos, mcrf::Vector2f scale, float degrees = 0.f) {
             R::Target a = R::Target::create(WH);
-            sf::RenderTexture b;
-            fresh(b);
             const mcrf::Color c(255, 255, 255, 220);
             {
                 auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
@@ -725,13 +702,8 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
                 ctx.drawTexture(tex, mcrf::FloatRect(2.f, 1.f, 5.f, 6.f),
                                 mcrf::FloatRect(pos.x, pos.y, 5.f * scale.x, 6.f * scale.y), c, R::Blend::Alpha);
             }
-            sf::Sprite s(ref_tex, mcrf::IntRect(2, 1, 5, 6));
-            s.setPosition(pos);
-            s.setScale(scale);
-            s.setRotation(degrees);
-            s.setColor(c);
-            b.draw(s);
-            return same(a, b);
+            return same(a, ref::sprite(WH, bg, px.data(), TWH, mcrf::IntRect(2, 1, 5, 6), pos, scale,
+                                       degrees, c));
         };
         mcrf::dict_steal(out.get(), "texture_whole", PyBool_FromLong(spriteCase({6.f, 5.f}, {3.f, 4.f})));
         mcrf::dict_steal(out.get(), "texture_fractional",

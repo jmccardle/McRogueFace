@@ -199,6 +199,8 @@ endif()
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 if(NOT MCRF_TEST_HOOKS)
     list(FILTER SOURCES EXCLUDE REGEX "/src/testhooks/")
+    # The backend's half of the test hooks (#755 S11: testhooks/BackendReference.h)
+    list(FILTER SOURCES EXCLUDE REGEX "/src/backend/[^/]+/[^/]*TestHooks\\.cpp$")
 endif()
 
 if(NOT MCRF_HEADLESS AND NOT MCRF_SDL2)

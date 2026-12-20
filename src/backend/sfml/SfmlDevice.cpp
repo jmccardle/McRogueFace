@@ -45,7 +45,7 @@ sf::Transform toSf(const Affine2D& t) {
 }
 
 Image toImage(const sf::Image& img, mcrf::IntRect region) {
-    const mcrf::Vector2u size = img.getSize();
+    const mcrf::Vector2u size = fromSf(img.getSize());
     if (region.left < 0 || region.top < 0 || region.width < 0 || region.height < 0 ||
         unsigned(region.left + region.width) > size.x || unsigned(region.top + region.height) > size.y)
         throw DeviceError("SfmlDevice: read region outside the texture");
@@ -67,8 +67,8 @@ mcrf::IntRect whole(mcrf::Vector2u size) { return mcrf::IntRect(0, 0, int(size.x
 // An engine View as an SFML one for a target of `size`: the world rectangle, and the pixel
 // viewport as the fraction SFML stores (which SFML's getViewport rounds back to these pixels).
 sf::View toSfView(const View& v, mcrf::Vector2u size) {
-    sf::View view(v.world);
-    view.setViewport(mcrf::FloatRect(
+    sf::View view(toSf(v.world));
+    view.setViewport(sf::FloatRect(
         float(v.viewport_px.left) / size.x, float(v.viewport_px.top) / size.y,
         float(v.viewport_px.width) / size.x, float(v.viewport_px.height) / size.y));
     return view;
@@ -144,7 +144,7 @@ const SfmlDevice::TextureSlot& SfmlDevice::slot(TextureHandle h, const char* wha
 
 mcrf::Vector2u SfmlDevice::textureSize(TextureHandle h) const {
     assertDeviceThread("textureSize");
-    return slot(h, "textureSize").sampled().getSize();
+    return fromSf(slot(h, "textureSize").sampled().getSize());
 }
 
 void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_t* rgba,
@@ -155,7 +155,7 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
     if (s.target) throw DeviceError("SfmlDevice::upload: a render target is drawn into, not uploaded to");
     if (s.origin != Origin::TopLeft)
         throw DeviceError("SfmlDevice::upload: a BottomLeft texture is written by native rendering only");
-    const mcrf::Vector2u size = s.texture->getSize();
+    const mcrf::Vector2u size = fromSf(s.texture->getSize());
     if (region.left < 0 || region.top < 0 || region.width <= 0 || region.height <= 0 ||
         unsigned(region.left + region.width) > size.x || unsigned(region.top + region.height) > size.y)
         throw DeviceError("SfmlDevice::upload: region outside the texture");
@@ -180,7 +180,7 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
     const sf::Image img = s.sampled().copyToImage();
     if (s.origin == Origin::TopLeft) return toImage(img, region);
     // BottomLeft: the rows come back top to bottom, as read() promises.
-    Image all = toImage(img, whole(img.getSize()));
+    Image all = toImage(img, whole(fromSf(img.getSize())));
     const mcrf::Vector2u size = all.size();
     const std::size_t row = std::size_t(size.x) * 4;
     std::vector<std::uint8_t> tmp(row);
@@ -207,7 +207,7 @@ Image SfmlDevice::readBackbuffer() {
     if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
         rt->display();   // what has been drawn so far
         const sf::Image img = rt->getTexture().copyToImage();
-        return toImage(img, whole(img.getSize()));
+        return toImage(img, whole(fromSf(img.getSize())));
     }
     auto* win = dynamic_cast<sf::RenderWindow*>(&bb);
     if (!win) throw DeviceError("SfmlDevice::readBackbuffer: the backbuffer is neither a window nor a texture");
@@ -216,7 +216,7 @@ Image SfmlDevice::readBackbuffer() {
         throw DeviceError("SfmlDevice::readBackbuffer: could not create the readback texture");
     tex.update(*win);
     const sf::Image img = tex.copyToImage();
-    return toImage(img, whole(img.getSize()));
+    return toImage(img, whole(fromSf(img.getSize())));
 }
 
 sf::RenderTarget& SfmlDevice::backbuffer() {
@@ -355,14 +355,14 @@ void SfmlDevice::submit(const Frame& frame) {
         // Clear first, then the view: on the web shim clear() is what binds a render texture's
         // framebuffer and resets its view; a pass that keeps the contents binds without clearing.
         if (pass.clear) {
-            t.clear(*pass.clear);
+            t.clear(toSf(*pass.clear));
         }
 #if defined(MCRF_SDL2)
         else if (rt) {
             rt->bindForDrawing();
         }
 #endif
-        t.setView(toSfView(pass.view, t.getSize()));
+        t.setView(toSfView(pass.view, fromSf(t.getSize())));
         for (std::uint32_t i = 0; i < pass.cmd_count; ++i) {
             const DrawCmd& cmd = frame.cmds[pass.first_cmd + i];
             if (std::size_t(cmd.first_vertex) + cmd.vertex_count > frame.vertices.size() ||
@@ -379,7 +379,7 @@ void SfmlDevice::submit(const Frame& frame) {
 
 // Never creates the headless backbuffer: a size query needs no display (#451).
 mcrf::Vector2u SfmlDevice::backbufferSize() const {
-    return window_ ? window_->getSize() : headless_size_;
+    return window_ ? fromSf(window_->getSize()) : headless_size_;
 }
 
 void SfmlDevice::acquireBackbuffer() {

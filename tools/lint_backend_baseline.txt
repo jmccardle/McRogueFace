@@ -2,23 +2,3 @@
 # The engine code that still uses SFML outside src/backend/sfml/ and src/platform/: the sites
 # the render-waist steps have still to move. This list only shrinks: move a site behind the
 # backend, then run --update-baseline to drop it. New code must not add entries.
-1 backend-leak|src/Common.h|<file-scope>|#include <SFML/Graphics.hpp>
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Color
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::FloatRect
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::IntRect
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Keyboard
-2 backend-leak|src/EngineTypes.h|<file-scope>|sf::Mouse
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2f
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2i
-1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2u
-4 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::RenderTexture
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::Sprite
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::BlendAdd
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::BlendAlpha
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::BlendMode
-2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::RenderStates
-2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::RenderTexture
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Texture
-1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Transform
-2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Triangles
-2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Vertex
