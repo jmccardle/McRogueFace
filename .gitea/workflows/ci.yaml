@@ -41,6 +41,9 @@ env:
     zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev
     libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev
     libgl-dev libopenal-dev libzstd-dev uuid-dev
+    libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev
+    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
     curl xz-utils ca-certificates zstd ccache
   # The web job's toolchain: the emsdk tools/release.sh built 0.3.6's WASM package with.
   EMSDK_VERSION: "5.0.0"
@@ -81,8 +84,8 @@ jobs:
         id: web-key
         shell: bash
         run: |
-          tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/SFML modules/ghostty)
-          files=$(cat tools/build_deps_wasm.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
+          tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/SFML modules/ghostty modules/SDL modules/SDL_mixer)
+          files=$(cat tools/build_deps_wasm.sh tools/sdl3_common.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)-$EMSDK_VERSION" >> "$GITHUB_OUTPUT"
           echo "emsdk=$EMSDK_VERSION-$(sha256sum < /etc/os-release | cut -c1-8)" >> "$GITHUB_OUTPUT"
 
@@ -258,7 +261,7 @@ jobs:
       - name: Dependency cache key
         id: deps-key
         run: |
-          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       # Restore, build, then save right after the build: a later test failure must not
@@ -377,7 +380,7 @@ jobs:
       - name: Dependency cache key
         id: deps-key
         run: |
-          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore built dependencies
@@ -486,7 +489,7 @@ jobs:
       - name: Dependency cache key
         id: deps-key
         run: |
-          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore built dependencies
@@ -587,7 +590,7 @@ jobs:
       - name: Dependency cache key
         id: deps-key
         run: |
-          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore built dependencies
@@ -688,7 +691,7 @@ jobs:
       - name: Dependency cache key
         id: deps-key
         run: |
-          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh tools/build_debug_libs.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh tools/build_debug_libs.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore built dependencies

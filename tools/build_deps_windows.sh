@@ -4,7 +4,7 @@
 # in __lib_windows/, where CMake expects them for `make windows`.
 #
 # Usage:
-#   tools/build_deps_windows.sh          # CPython + FreeType + SFML + libtcod -> __lib_windows/
+#   tools/build_deps_windows.sh          # CPython + FreeType + SFML + SDL3 + libtcod -> __lib_windows/
 #   tools/build_deps_windows.sh --clean  # rebuild everything from scratch
 #
 # Output layout (CMakeLists.txt, MCRF_CROSS_WINDOWS):
@@ -18,11 +18,14 @@
 #                                             (its static codec libs and openal32.dll are
 #                                             the upstream extlibs/ the submodule carries; its
 #                                             FreeType 2.5.5 is not used or staged)
+#   __lib_windows/sdl3/{include,lib,bin}      SDL3.dll + SDL3_mixer.dll, shared, built from modules/SDL
+#                                             and modules/SDL_mixer (#731; tools/sdl3_common.sh: the
+#                                             options, the feature assertion, built-in decoders only)
 #   __lib_windows/libtcod/{include,lib,bin}   libtcod.dll, self-contained: utf8proc, lodepng
 #                                             and stb are compiled in, no SDL (zlib is libz.dll)
 #   __lib_windows/ghostty-vt/{include,lib}    libghostty-vt, STATIC (ghostty-vt-static.lib), cross-built
 #                                             with Zig by tools/build_libghostty.sh
-#   build-windows-deps/{freetype,sfml,libtcod}/  the build trees (gitignored; submodules
+#   build-windows-deps/{freetype,sfml,sdl3,sdl3-mixer,libtcod}/  the build trees (gitignored; submodules
 #                                             stay clean)
 #
 # A component is rebuilt when what it was built from changed: FreeType, SFML and libtcod
@@ -67,11 +70,15 @@ cd "$ROOT"
 # --- Submodules and deps/ links ---------------------------------------------
 # Only what the Windows build uses: libtcod's nested vcpkg and docs theme are never built.
 log "Submodules"
-git submodule update --init --depth 1 modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty
+git submodule update --init --depth 1 modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty \
+    modules/SDL modules/SDL_mixer
 (cd modules/libtcod-headless && git submodule update --init --depth 1 src/vendor/utf8proc src/vendor/zlib)
 # CMake reads the Windows pyconfig.h through deps/cpython; build_deps.sh makes the same link.
 mkdir -p deps "$STAMPS"
 ln -sfn ../modules/cpython deps/cpython
+# The SDL3 backend's headers are the submodules' (#731), on every platform.
+ln -sfn ../modules/SDL/include/SDL3 deps/SDL3
+ln -sfn ../modules/SDL_mixer/include/SDL3_mixer deps/SDL3_mixer
 
 submodule_head() { (cd "$1" && git rev-parse HEAD); }
 # A recipe change (this script, the toolchain) invalidates FreeType, SFML and libtcod like a new commit.
@@ -179,6 +186,54 @@ for f in sfml-system-2 sfml-window-2 sfml-graphics-2 sfml-audio-2 openal32; do
 done
 [ ! -e "$DEST/sfml/lib/libfreetype.a" ] || die "stale SFML extlibs libfreetype.a in $DEST/sfml/lib"
 [ -e "$DEST/sfml/include/SFML/Graphics.hpp" ] || die "SFML headers not staged"
+
+# --- SDL3 + SDL3_mixer (#731) -----------------------------------------------
+# shellcheck source=tools/sdl3_common.sh
+. "$SCRIPT_DIR/sdl3_common.sh"
+sdl3_check_pins "$ROOT"
+SDL3_RECIPE="$(cat "$SCRIPT_DIR/sdl3_common.sh" | sha256sum | cut -c1-16)"
+SDL3_STAMP="$(submodule_head modules/SDL) $(submodule_head modules/SDL_mixer) $RECIPE $SDL3_RECIPE"
+if [ "$CLEAN" -eq 1 ] || ! stamp_matches sdl3 "$SDL3_STAMP"; then
+    log "SDL3 ($SDL3_TAG)"
+    B="$BUILD/sdl3"
+    rm -rf "$B" "$BUILD/sdl3-mixer" "$DEST/sdl3" "$STAMPS/sdl3"
+    cmake -S modules/SDL -B "$B" -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" "${SDL3_CMAKE_COMMON[@]}" \
+        -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_OPENGL=ON -DSDL_OPENGLES=ON \
+        -DCMAKE_INSTALL_PREFIX="$DEST/sdl3" > /dev/null 2>"$BUILD/sdl3-configure.err" \
+        || { tail -40 "$BUILD/sdl3-configure.err"; exit 1; }
+    sdl3_assert_config "$B/include-config-release/build_config/SDL_build_config.h" windows \
+        "${SDL3_FEATURES_WINDOWS[@]}"
+    cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -40 "$B/build.log"; exit 1; }
+    cmake --install "$B" > /dev/null
+
+    log "SDL3_mixer ($SDL3_MIXER_TAG)"
+    B="$BUILD/sdl3-mixer"
+    cmake -S modules/SDL_mixer -B "$B" -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+        "${SDL3_MIXER_CMAKE_COMMON[@]}" -DBUILD_SHARED_LIBS=ON \
+        -DSDL3_DIR="$DEST/sdl3/lib/cmake/SDL3" \
+        -DCMAKE_INSTALL_PREFIX="$DEST/sdl3" > /dev/null 2>"$BUILD/sdl3-mixer-configure.err" \
+        || { tail -40 "$BUILD/sdl3-mixer-configure.err"; exit 1; }
+    sdl3_assert_mixer_cache "$B/CMakeCache.txt"
+    cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -40 "$B/build.log"; exit 1; }
+    cmake --install "$B" > /dev/null
+    echo "$SDL3_STAMP" > "$STAMPS/sdl3"
+else
+    log "SDL3 + SDL3_mixer already staged"
+fi
+for f in bin/SDL3.dll bin/SDL3_mixer.dll lib/libSDL3.dll.a lib/libSDL3_mixer.dll.a; do
+    [ -e "$DEST/sdl3/$f" ] || die "$DEST/sdl3/$f missing"
+done
+# SDL3.dll may import Windows system DLLs only; SDL3_mixer.dll those and SDL3.dll. A codec
+# or runtime DLL here would be one more file to ship, and none is expected.
+dll_imports() { x86_64-w64-mingw32-objdump -p "$1" | sed -n 's/.*DLL Name: //p' | sort -u | tr 'A-Z' 'a-z'; }
+WIN_SYSTEM_DLLS='^(kernel32|user32|gdi32|winmm|imm32|ole32|oleaut32|version|advapi32|setupapi|shell32|msvcrt|cfgmgr32|hid|uxtheme|dwmapi|winspool)\.dll$|^api-ms-win-'
+for d in SDL3 SDL3_mixer; do
+    imports="$(dll_imports "$DEST/sdl3/bin/$d.dll")"
+    echo "$d.dll imports: $(echo $imports)"
+    unexpected="$(echo "$imports" | grep -Ev "$WIN_SYSTEM_DLLS" | grep -Ev '^sdl3\.dll$' || true)"
+    [ -z "$unexpected" ] || die "$d.dll imports unexpected DLLs: $unexpected"
+done
+dll_imports "$DEST/sdl3/bin/SDL3_mixer.dll" | grep -qx sdl3.dll || die "SDL3_mixer.dll does not import SDL3.dll"
 
 # --- libtcod-headless -------------------------------------------------------
 TCOD_STAMP="$(submodule_head modules/libtcod-headless) $RECIPE"
