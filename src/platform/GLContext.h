@@ -1,5 +1,6 @@
 // GLContext.h - OpenGL context abstraction for McRogueFace 3D
-// Provides uniform GL access across SFML and SDL2 backends
+// Implemented by platform/GLContext.cpp over any current GL context (GL 3.3 core / GLES 3.0
+// subset, #731), and by backend/null/NullGLContext.cpp where there is no GL.
 
 #pragma once
 
@@ -12,8 +13,10 @@ namespace gl {
 // Initialization
 // =============================================================================
 
-// Initialize OpenGL function pointers if needed (GLAD for desktop SFML)
-// Returns true if GL is ready to use
+// Called by the backend that made the GL context, with that context current (the SFML
+// backend does it in RenderDevice::runNative, before the 3D work): loads the GL function
+// pointers where the build needs a loader (glad, desktop) and records isGLES(). Returns true
+// if GL is ready to use; a no-op after the first success, and a failure is remembered.
 bool initGL();
 
 // Check if GL is initialized and ready

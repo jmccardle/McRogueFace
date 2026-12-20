@@ -2,6 +2,7 @@
 #include "render/Texture.h"   // assertDeviceThread
 #include "render/DeviceFactory.h"
 #include "backend/sfml/SfmlWindow.h"   // the sf::RenderWindow behind a platform::Window
+#include "platform/GLContext.h"        // gl::initGL in runNative (#731)
 
 #include <cstddef>
 #include <cstring>
@@ -413,10 +414,15 @@ void SfmlDevice::runNative(TextureHandle h, const std::function<void()>& gl_work
 #if defined(MCRF_SDL2)
     // The shim keeps no GL state cache of its own: there is nothing to save or reset.
     (void)target;
+    gl::initGL();   // #731: this backend made the context (the shim's window); a no-op after the first
     gl_work();
 #else
     target.pushGLStates();
     try {
+        // #731: SFML made the context, and pushGLStates made the target's current: load the
+        // GL functions the 3D code uses on it (a no-op after the first success). The work
+        // asks gl::isGLReady() and reports a failure itself.
+        gl::initGL();
         gl_work();
     } catch (...) {
         target.popGLStates();

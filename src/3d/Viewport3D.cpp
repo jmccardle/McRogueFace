@@ -104,11 +104,12 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     // the current target's GL context with the backend's own state saved and restored around
     // it (#755; on SFML that is push/popGLStates plus the #583 cache reset, in the backend).
     // #585: GL is initialised on first need, on the context of the target being drawn
-    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
-    // the viewport fails loudly; it never draws a stand-in.
+    // (headless that context exists only once a frame is drawn, #451): the backend calls
+    // gl::initGL() in runNative (#731). When it could not, the viewport fails loudly; it never
+    // draws a stand-in.
     bool gl_ready = true;
     ctx.runNative([&] {
-        if (!gl::isGLReady() && !gl::initGL()) {
+        if (!gl::isGLReady()) {
             gl_ready = false;
             return;
         }
@@ -118,7 +119,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     });
     if (!gl_ready) {
         reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
-                            "(GLAD failed to load the GL functions on the render context)");
+                            "(no GL functions could be loaded on the render context)");
         return;
     }
 
