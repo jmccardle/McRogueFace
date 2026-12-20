@@ -70,19 +70,23 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    converter calls, only state read through `self->`.
   backend-type     A backend value, math or input-enum type spelled sf:: (sf::Vector2f,
                    sf::Color, sf::FloatRect, sf::Uint8, sf::Keyboard::Key, sf::Mouse::Left, ...)
-                   outside the backends (src/platform/, src/backend/) and
-                   src/EngineTypes.h. Engine code uses the engine names (mcrf::Vector2f,
-                   mcrf::Color, mcrf::Key, std::uint8_t, ...) so that #755 can make them
-                   engine-owned types (#754). BACKEND_TYPES is the one list. Input queries
-                   (sf::Keyboard::isKeyPressed, sf::Mouse::getPosition) are not types and pass.
+                   outside the backends (src/platform/, src/backend/). Engine code uses the
+                   engine types (mcrf::Vector2f, mcrf::Color, mcrf::Key, std::uint8_t, ...:
+                   src/EngineTypes.h, engine structs since #755 S11), and the message names the
+                   one to use. BACKEND_TYPES is the one list (#754). Any other sf:: name is
+                   backend-leak's.
   backend-leak     Anything else of the backend in engine code (#755): an sf:: name (render,
                    window, event and audio objects, input queries, ...; the value types are
                    backend-type's), `namespace sf` (a forward declaration), `using namespace
-                   sf`, an #include <SFML/...>, or an #include of a backend/ header outside
-                   src/backend/ and the one factory, src/render/DeviceFactory.cpp. Only
+                   sf`, an #include <SFML/...>, an #include of a backend/ header outside
+                   src/backend/ (the backend defines the engine's factory functions instead:
+                   render/DeviceFactory.h, platform/Platform.h), or of the web/headless sf::
+                   stand-ins (platform/SDL2Types.h, HeadlessTypes.h, SDL2Renderer.h). Only
                    src/backend/sfml/ and src/platform/ may use SFML. Its baseline is its own
-                   file, tools/lint_backend_baseline.txt (same format, also shrink-only): the
-                   sites the render-waist steps (plan for #755) have still to move.
+                   file, tools/lint_backend_baseline.txt (same format, also shrink-only; empty
+                   since #755 S11). HARD_FILES (src/Common.h, src/EngineTypes.h: every engine
+                   file includes them) can never be baselined: a finding there always fails,
+                   and --update-baseline refuses it even with --allow-growth.
 
 Findings are matched against tools/lint_bindings_baseline.txt (backend-leak:
 tools/lint_backend_baseline.txt), keyed by
@@ -652,7 +656,7 @@ def check_text_encoding(src: bytes, tree, rel: str) -> list:
 # #754: backend types that engine code names by their engine spelling (src/EngineTypes.h).
 # THE list: backend name (after "sf::") -> what to write instead. Keyboard / Mouse members
 # that start with a capital are enumerators (mcrf::Key::A, mcrf::MouseButton::Left); the ones
-# that start lower-case are input queries, the platform edge, and stay sf:: until #755.
+# that start lower-case are input queries (backend-leak's: platform/Platform.h has them).
 BACKEND_TYPES = {
     "Vector2f": "mcrf::Vector2f", "Vector2i": "mcrf::Vector2i", "Vector2u": "mcrf::Vector2u",
     "Vector2": "mcrf::Vector2f / mcrf::Vector2i / mcrf::Vector2u",
@@ -671,7 +675,6 @@ BACKEND_TYPES = {
     "Keyboard::Scancode": "an engine name added to src/EngineTypes.h",
 }
 BACKEND_TYPE_DIRS = ("src/platform/", "src/backend/")
-BACKEND_TYPE_FILES = ("src/EngineTypes.h",)
 
 
 def backend_type_replacement(name: str):
@@ -688,7 +691,7 @@ def backend_type_replacement(name: str):
 
 def check_backend_types(src: bytes, tree, rel: str) -> list:
     """#754: value, math and input-enum types are spelled mcrf:: / std:: outside the backends."""
-    if rel.startswith(BACKEND_TYPE_DIRS) or rel in BACKEND_TYPE_FILES:
+    if rel.startswith(BACKEND_TYPE_DIRS):
         return []
     out = []
     for n in walk(tree.root_node):
@@ -704,16 +707,21 @@ def check_backend_types(src: bytes, tree, rel: str) -> list:
     return out
 
 
-# #755: where SFML may appear at all, and the one engine file that may include a backend header.
+# #755: where SFML may appear at all. Engine code includes no backend/ header (S11: the backend
+# defines render::createDevice and the platform functions), and none of the platform headers
+# that define the web/headless sf:: stand-ins.
 BACKEND_LEAK_DIRS = ("src/backend/sfml/", "src/platform/")
-BACKEND_FACTORY = "src/render/DeviceFactory.cpp"
+SF_STANDIN_HEADERS = ("SDL2Types.h", "HeadlessTypes.h", "SDL2Renderer.h")
+# #755 S11: every engine file includes these; their findings are never baselined.
+HARD_FILES = ("src/Common.h", "src/EngineTypes.h")
+HARD_RULES = ("backend-leak", "backend-type")
 
 
 def check_backend_leak(src: bytes, tree, rel: str) -> list:
     """#755: the backend (SFML) stays in src/backend/sfml/ and src/platform/."""
     if rel.startswith(BACKEND_LEAK_DIRS):
         return []
-    value_types_ok = rel.startswith(BACKEND_TYPE_DIRS) or rel in BACKEND_TYPE_FILES
+    value_types_ok = rel.startswith(BACKEND_TYPE_DIRS)
     out = []
 
     def add(n, detail):
@@ -742,8 +750,10 @@ def check_backend_leak(src: bytes, tree, rel: str) -> list:
             inc = text(src, path).strip()
             if re.match(r"<SFML/", inc):
                 add(n, f"#include {inc}")
-            elif re.match(r'"backend/', inc) and not rel.startswith("src/backend/") and rel != BACKEND_FACTORY:
-                add(n, f"#include {inc}: only {BACKEND_FACTORY} includes a backend")
+            elif re.match(r'"backend/', inc) and not rel.startswith("src/backend/"):
+                add(n, f"#include {inc}: engine code includes no backend header")
+            elif inc.strip('"<>').rsplit("/", 1)[-1] in SF_STANDIN_HEADERS:
+                add(n, f"#include {inc}: the backend's sf:: stand-ins, for src/backend/ and src/platform/ only")
     return out
 
 
@@ -1014,6 +1024,12 @@ def baseline_file(rule: str) -> Path:
     return BACKEND_BASELINE if rule == "backend-leak" else BASELINE
 
 
+def is_hard(key: str) -> bool:
+    """A finding no baseline may cover (#755 S11): backend findings in HARD_FILES."""
+    rule, file = key.split("|", 2)[:2]
+    return rule in HARD_RULES and file in HARD_FILES
+
+
 def load_baseline() -> Counter:
     """Both baseline files, as one counter (keys carry their rule)."""
     c = Counter()
@@ -1035,9 +1051,9 @@ BASELINE_HEADERS = {
                "# New code must not add entries (CI fails on any finding not covered here).\n"),
     BACKEND_BASELINE: (
         "# lint_bindings.py backend-leak allowlist (#755). Each line: <count> rule|file|function|detail.\n"
-        "# The engine code that still uses SFML outside src/backend/sfml/ and src/platform/: the sites\n"
-        "# the render-waist steps have still to move. This list only shrinks: move a site behind the\n"
-        "# backend, then run --update-baseline to drop it. New code must not add entries.\n"),
+        "# Engine code that uses SFML outside src/backend/sfml/ and src/platform/. Empty since #755 S11,\n"
+        "# and it only shrinks: new code must not add entries. Common.h and EngineTypes.h can never be\n"
+        "# listed (HARD_FILES).\n"),
 }
 
 
@@ -1091,7 +1107,14 @@ def main() -> int:
         for f in sorted(findings, key=lambda f: (f.rule, f.file, f.line)):
             print(f"{f.file}:{f.line}: [{f.rule}] {f.function}: {f.detail}")
         return 0
+    hard = Counter({k: n for k, n in current.items() if is_hard(k)})
     if a.update_baseline:
+        if hard:
+            for k, n in hard.items():
+                print(f"cannot baseline {n} {k}: {k.split('|')[1]} is in HARD_FILES", file=sys.stderr)
+            print("refusing to baseline a backend finding in Common.h / EngineTypes.h (#755 S11)",
+                  file=sys.stderr)
+            return 1
         grown = current - baseline
         if grown and not a.allow_growth:
             for k, n in grown.items():
@@ -1103,7 +1126,7 @@ def main() -> int:
         print(f"baseline: {sum(baseline.values())} -> {sum(current.values())} entries")
         return 0
 
-    new = current - baseline
+    new = (current - baseline) + hard   # a hard finding fails even if a baseline lists it
     stale = baseline - current
     rc = 0
     if new:
