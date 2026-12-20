@@ -1,6 +1,7 @@
 #include "WidgetClock.h"  // #730
 #include "GameEngine.h"
 #include "render/DeviceFactory.h"
+#include "render/Texture.h"  // #755: the device registry
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
 #include "Display.h"
@@ -223,6 +224,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     // (headless creates it on first use, #451), never here.
     render_device = mcrf::render::createDevice([this]() -> sf::RenderTarget& { return getRenderTarget(); });
     render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
+    mcrf::render::setCurrentDevice(render_device.get());   // this thread is the device thread
 
     const mcrf::Vector2u size = renderSize();
     visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
@@ -323,6 +325,9 @@ GameEngine::~GameEngine()
     // scenes map uses shared_ptr, will clean up automatically
     scenes.clear();
     delete profilerOverlay;
+    // #755: textures that outlive this engine (a static, a leaked wrapper) release nothing:
+    // the device frees every texture when it is destroyed with the engine's members.
+    if (mcrf::render::currentDevice() == render_device.get()) mcrf::render::setCurrentDevice(nullptr);
 }
 
 void GameEngine::cleanup()
@@ -460,6 +465,7 @@ sf::RenderWindow & GameEngine::getWindow() {
 }
 
 void GameEngine::drawCurrentScene() {
+    mcrf::render::collectReleasedTextures();   // #755: textures released on other threads
     auto pass = render_context->legacyPass(getRenderTarget());
     currentScene()->render(*render_context);
 }

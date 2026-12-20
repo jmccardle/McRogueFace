@@ -74,6 +74,13 @@ with tempfile.TemporaryDirectory() as tmp:
     except IOError as e:
         check("webp" in str(e), f"Window.screenshot('.webp') raises naming the format: {e}")
 
+# A file that does not decode: IOError with the decoder's reason after the file name.
+try:
+    mcrfpy.Texture("no/such/file.png", 16, 16)
+    check(False, "a missing file raises")
+except IOError as e:
+    check("no/such/file.png (" in str(e), f"a missing file raises with a reason: {e}")
+
 if FAILURES:
     print(f"FAIL: {len(FAILURES)} check(s)")
     sys.exit(1)

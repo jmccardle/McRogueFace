@@ -1,4 +1,5 @@
 #include "backend/sfml/SfmlDevice.h"
+#include "render/Texture.h"   // assertDeviceThread
 
 #include <cstddef>
 #include <cstring>
@@ -58,7 +59,7 @@ SfmlDevice::SfmlDevice(std::function<sf::RenderTarget&()> backbuffer)
 SfmlDevice::~SfmlDevice() = default;
 
 const Caps& SfmlDevice::caps() const {
-    if (!caps_) {
+    std::call_once(caps_once_, [this] {
         auto c = std::make_unique<Caps>();
         c->rasterizer = true;
         c->render_targets = true;
@@ -72,13 +73,14 @@ const Caps& SfmlDevice::caps() const {
         c->shader_dialect = "glsl120-sfml";      // gl_TexCoord[0], gl_Color, uniform sampler2D texture
 #endif
         caps_ = std::move(c);
-    }
+    });
     return *caps_;
 }
 
 // ---- Textures -----------------------------------------------------------------------------
 
 TextureHandle SfmlDevice::createTexture(const TextureDesc& desc) {
+    assertDeviceThread("createTexture");
     if (desc.size.x == 0 || desc.size.y == 0)
         throw DeviceError("SfmlDevice: a texture needs a non-zero size");
     TextureSlot s;
@@ -101,6 +103,7 @@ TextureHandle SfmlDevice::createTexture(const TextureDesc& desc) {
 }
 
 void SfmlDevice::destroyTexture(TextureHandle h) {
+    assertDeviceThread("destroyTexture");
     if (textures_.erase(h.id) == 0)
         throw DeviceError("SfmlDevice::destroyTexture: no texture has id " + std::to_string(h.id));
 }
@@ -113,11 +116,13 @@ const SfmlDevice::TextureSlot& SfmlDevice::slot(TextureHandle h, const char* wha
 }
 
 mcrf::Vector2u SfmlDevice::textureSize(TextureHandle h) const {
+    assertDeviceThread("textureSize");
     return slot(h, "textureSize").sampled().getSize();
 }
 
 void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_t* rgba,
                         std::size_t row_bytes) {
+    assertDeviceThread("upload");
     TextureSlot& s = slot(h, "upload");
     if (s.target) throw DeviceError("SfmlDevice::upload: a render target is drawn into, not uploaded to");
     const mcrf::Vector2u size = s.texture->getSize();
@@ -139,10 +144,12 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
 }
 
 Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
+    assertDeviceThread("read");
     return toImage(slot(h, "read").sampled().copyToImage(), region);
 }
 
 Image SfmlDevice::readBackbuffer() {
+    assertDeviceThread("readBackbuffer");
     return readLegacy(backbuffer_());
 }
 
@@ -163,9 +170,14 @@ Image SfmlDevice::readLegacy(sf::RenderTarget& target) {
     throw DeviceError("SfmlDevice::readLegacy: the target is neither a window nor a texture");
 }
 
+const sf::Texture& SfmlDevice::legacyTexture(TextureHandle h) {
+    return slot(h, "legacyTexture").sampled();
+}
+
 // ---- Shaders ------------------------------------------------------------------------------
 
 ShaderHandle SfmlDevice::createShader(std::string_view fragment_source) {
+    assertDeviceThread("createShader");
     if (!caps().shaders)
         throw DeviceError("Shaders are not available on this system (no GPU support or OpenGL too old)");
     auto sh = std::make_unique<sf::Shader>();
@@ -184,6 +196,7 @@ ShaderHandle SfmlDevice::createShader(std::string_view fragment_source) {
 }
 
 void SfmlDevice::destroyShader(ShaderHandle h) {
+    assertDeviceThread("destroyShader");
     if (shaders_.erase(h.id) == 0)
         throw DeviceError("SfmlDevice::destroyShader: no shader has id " + std::to_string(h.id));
 }
@@ -232,6 +245,7 @@ void SfmlDevice::drawLegacy(sf::RenderTarget& target, const DrawCmd& cmd, const 
 }
 
 void SfmlDevice::submit(const Frame& frame) {
+    assertDeviceThread("submit");
     for (const Pass& pass : frame.passes) {
         sf::RenderTexture* rt = nullptr;
         if (pass.target) {
@@ -266,6 +280,7 @@ void SfmlDevice::submit(const Frame& frame) {
 mcrf::Vector2u SfmlDevice::backbufferSize() const { return backbuffer_().getSize(); }
 
 void SfmlDevice::present() {
+    assertDeviceThread("present");
     sf::RenderTarget& bb = backbuffer_();
     if (auto* win = dynamic_cast<sf::RenderWindow*>(&bb)) { win->display(); return; }
     if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) { rt->display(); return; }
@@ -274,11 +289,14 @@ void SfmlDevice::present() {
 
 // ---- The composite slot -------------------------------------------------------------------
 
+// Not checked for the device thread: a name lookup, made inside 3D work that runs on whichever
+// thread renders a legacy target (a screenshot from the API server's capture thread, #585).
 unsigned SfmlDevice::nativeTexture(TextureHandle h) {
     return slot(h, "nativeTexture").sampled().getNativeHandle();
 }
 
 void SfmlDevice::runNative(const std::function<void()>& gl_work) {
+    assertDeviceThread("runNative");
     runNativeLegacy(backbuffer_(), gl_work);
 }
 

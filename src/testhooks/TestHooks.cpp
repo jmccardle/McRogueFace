@@ -28,6 +28,7 @@
 #include "devtools/ConsolePanel.h"
 #include "devtools/EditorPanel.h"
 #include "devtools/ExplorerPanel.h"
+#include "render/Texture.h"   // #755
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -566,22 +567,18 @@ PyObject* windowImage(PyObject*, PyObject* arg)
     }
     rt.clear(mcrf::Color::Transparent);
     mcrf::Image shown;
-    auto& dev = ctx.device();
-    mcrf::render::TextureHandle tex;
     try {
-        tex = dev.createTexture({frame.size()});
+        auto tex = mcrf::render::Texture::create({frame.size()});
         const mcrf::FloatRect whole(0.f, 0.f, float(frame.size().x), float(frame.size().y));
-        dev.upload(tex, mcrf::IntRect(0, 0, int(frame.size().x), int(frame.size().y)),
-                   frame.pixels(), std::size_t(frame.size().x) * 4);
+        tex.device().upload(tex.handle(), mcrf::IntRect(0, 0, int(frame.size().x), int(frame.size().y)),
+                            frame.pixels(), std::size_t(frame.size().x) * 4);
         {
             auto pass = ctx.legacyPass(rt);
-            ctx.drawTexture(tex, whole, whole, mcrf::Color::White, mcrf::render::Blend::Alpha);
+            ctx.drawTexture(tex.handle(), whole, whole, mcrf::Color::White, mcrf::render::Blend::Alpha);
             McRFPy_API::game->overlay().draw(ctx);
         }
-        shown = dev.readLegacy(rt);
-        dev.destroyTexture(tex);
+        shown = ctx.device().readLegacy(rt);
     } catch (const mcrf::render::DeviceError& e) {
-        if (tex) dev.destroyTexture(tex);
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_image: %s", e.what());
         return nullptr;
     }

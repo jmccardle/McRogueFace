@@ -762,6 +762,7 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
                             (y * cell_height - top_spritepixels) * zoom
                         );
                         sf::Sprite sprite = texture->sprite(tile_index, pixel_pos, fit * zoom);
+                        sprite.setTexture(texture->sfTexture());   // #755: bound at draw time
                         target.draw(sprite);
                     }
                 }

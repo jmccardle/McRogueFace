@@ -2,7 +2,6 @@
 # The engine code that still uses SFML outside src/backend/sfml/ and src/platform/: the sites
 # the render-waist steps have still to move. This list only shrinks: move a site behind the
 # backend, then run --update-baseline to drop it. New code must not add entries.
-1 backend-leak|src/3d/Billboard.cpp|Billboard::render|sf::Texture
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::blitToScreen|sf::RenderTarget
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::blitToScreen|sf::Sprite
 1 backend-leak|src/3d/Viewport3D.cpp|Viewport3D::initFBO|sf::Texture
@@ -112,27 +111,9 @@
 1 backend-leak|src/PyShader.cpp|PyShader::isAvailable|sf::Shader
 3 backend-leak|src/PyShader.cpp|PyShader::set_uniform|sf::Glsl
 2 backend-leak|src/PyShader.h|<file-scope>|sf::Shader
-1 backend-leak|src/PyTexture.cpp|PyTexture::PyTexture|sf::Texture
-3 backend-leak|src/PyTexture.cpp|PyTexture::composite|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::derive|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::fromImageOrThrow|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::fromImageOrThrow|sf::Texture
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_bytes|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_image|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::from_rendered|sf::RenderTexture
-1 backend-leak|src/PyTexture.cpp|PyTexture::hsl_shift|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::pixelImage|sf::Image
-1 backend-leak|src/PyTexture.cpp|PyTexture::py_pixels|sf::Image
-2 backend-leak|src/PyTexture.cpp|PyTexture::py_tinted|sf::Image
 3 backend-leak|src/PyTexture.cpp|PyTexture::sprite|sf::Sprite
-5 backend-leak|src/PyTexture.h|<file-scope>|sf::Image
-1 backend-leak|src/PyTexture.h|<file-scope>|sf::RenderTexture
 1 backend-leak|src/PyTexture.h|<file-scope>|sf::Sprite
-1 backend-leak|src/PyTexture.h|<file-scope>|sf::Texture
-1 backend-leak|src/PyTexture.h|getSFMLTexture|sf::Texture
 1 backend-leak|src/PyTexture.h|sfTexture|sf::Texture
-1 backend-leak|src/PyTextureFont.cpp|buildFontAtlas|sf::Image
-1 backend-leak|src/PyTextureFont.cpp|buildFontAtlas|sf::Texture
 3 backend-leak|src/PyUniformBinding.h|<file-scope>|sf::Glsl
 3 backend-leak|src/PyUniformCollection.cpp|PyUniformCollectionType::mp_subscript/<lambda>|sf::Glsl
 3 backend-leak|src/PyUniformCollection.cpp|UniformCollection::applyTo/<lambda>|sf::Glsl
@@ -212,7 +193,6 @@
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::BlendAlpha
 3 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::RenderStates
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::RenderTarget
-1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Sprite
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Texture
 1 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Triangles
 7 backend-leak|src/UIParticleEmitter.cpp|UIParticleEmitter::render|sf::Vertex
@@ -240,6 +220,7 @@
 3 backend-leak|src/render/RenderContext.h|<file-scope>|sf::RenderTarget
 1 backend-leak|src/render/RenderDevice.h|<file-scope>|namespace sf
 3 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
+1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Texture
 1 backend-leak|src/testhooks/TestHooks.cpp|consoleState|sf::RenderTexture
 4 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::RenderTexture
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::Sprite

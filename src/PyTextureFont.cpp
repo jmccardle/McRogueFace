@@ -472,7 +472,11 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     data->has_italic = have[FontAtlasData::ITALIC];
 
     size_t n = data->tiles.size();
-    unsigned max_tex = sf::Texture::getMaximumSize();
+    // #755: the device's limit (caps() is callable from any thread: from_font may run under
+    // mcrfpy.lock() on another one).
+    auto* device = mcrf::render::currentDevice();
+    if (!device) throw std::invalid_argument("Texture.from_font: there is no render device");
+    unsigned max_tex = device->caps().max_texture_size;
     int cols = (int)std::ceil(std::sqrt((double)n * ch / cw));
     cols = std::max(1, std::min(cols, (int)n));
     cols = std::min(cols, std::max(1, (int)(max_tex / cw)));
@@ -484,8 +488,7 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     }
     data->tiles.resize((size_t)cols * rows);  // padding tiles stay UNUSED
 
-    sf::Image img;
-    img.create((unsigned)cols * cw, (unsigned)rows * ch, mcrf::Color::Transparent);
+    mcrf::Image img(mcrf::Vector2u((unsigned)cols * cw, (unsigned)rows * ch), mcrf::Color::Transparent);
     auto put = [&](int tile, int x, int y, uint8_t a) {
         img.setPixel((unsigned)((tile % cols) * cw + x), (unsigned)((tile / cols) * ch + y), mcrf::Color(255, 255, 255, a));
     };
@@ -517,7 +520,7 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     }
 
     std::string name = "<font:" + reg.font->sourcePath() + "@" + std::to_string(size) + ">";
-    auto ptex = PyTexture::fromImageOrThrow(img, data->cell_w, data->cell_h, name);
+    auto ptex = PyTexture::fromImageOrThrow(std::move(img), data->cell_w, data->cell_h, name);
     ptex->font_atlas = std::move(data);
     return ptex;
 #endif

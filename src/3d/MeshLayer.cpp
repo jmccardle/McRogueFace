@@ -235,7 +235,7 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     if (!texture_) {
         throw std::invalid_argument("the layer has no texture: set texture before apply_texture_ranges");
     }
-    const mcrf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
+    const mcrf::Vector2u texSize = texture_->size();
     if (texSize.x == 0 || texSize.y == 0) {
         throw std::invalid_argument("the layer's texture has no pixels");
     }
@@ -559,7 +559,7 @@ void MeshLayer::render(unsigned int shader, const mat4& model, const mat4& view,
             // SurfaceState binds a model's: UVs span the sheet (0..1) with whole-texture clamp.
             // The pass defaults (u_has_texture off, nothing bound) are put back afterwards, so
             // the mesh instances and the next layer start from them. No texture: untouched.
-            const unsigned int texHandle = texture_ ? texture_->getSFMLTexture()->getNativeHandle() : 0;
+            const unsigned int texHandle = texture_ ? texture_->nativeTexture() : 0;   // #755
             const int hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
             if (texHandle != 0) {
                 const int off = glGetUniformLocation(shader, "u_uv_offset");
