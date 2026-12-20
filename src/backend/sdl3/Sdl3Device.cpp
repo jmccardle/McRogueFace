@@ -524,12 +524,13 @@ public:
     {
         assertDeviceThread("present");
         if (!window_) return;   // headless: nothing to show
-        // The window present path: the swap. Vsync and the frame limiter are the join's
-        // (B3 owns the window's settings; plan 7.1).
+        // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
+        // display() slept after swapping.
         SDL_Window* w = platform::sdl3::sdlWindowOf(*window_);
         if (!w || !gl_) return;   // nothing was drawn
         gl_->makeCurrent(w);
         gl_->swap(w);
+        platform::sdl3::waitForFrameLimit(*window_);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -600,6 +601,8 @@ private:
             if (!on) throw DeviceError("Sdl3Device: the window is not open");
         }
         auto gl = std::make_unique<platform::sdl3::GLContext>(on);
+        // The window's vsync is a swap interval of the context current on it (Sdl3Window.h).
+        if (window_) platform::sdl3::applyVsync(*window_);
         GLint max = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
         if (max <= 0) throw DeviceError("Sdl3Device: GL reports no maximum texture size");
