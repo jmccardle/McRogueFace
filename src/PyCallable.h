@@ -57,7 +57,7 @@ public:
 class PyHoverCallable: public PyCallable
 {
 public:
-    void call(sf::Vector2f mousepos);
+    void call(mcrf::Vector2f mousepos);
     PyObject* borrow();
     PyHoverCallable(PyObject*);
     PyHoverCallable();
@@ -72,7 +72,7 @@ public:
 class PyCellHoverCallable: public PyCallable
 {
 public:
-    void call(sf::Vector2i cellpos);
+    void call(mcrf::Vector2i cellpos);
     PyObject* borrow();
     PyCellHoverCallable(PyObject*);
     PyCellHoverCallable();

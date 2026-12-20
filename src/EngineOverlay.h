@@ -14,6 +14,7 @@
 // (#468), so the first content that ever holds a callable is released before CPython finalizes.
 
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include "InputEvent.h"
 #include "InputRouter.h"
 #include <memory>
@@ -75,10 +76,13 @@ public:
     InputResult routeFocusChain(WindowInput& in, const InputEvent& ev);
 
     // The window was resized (or created): the root spans `size` window pixels.
-    void resize(sf::Vector2u size);
-    // Draw the content in window pixels onto `target` (the window, never a capture target);
-    // nothing, and no view change, when the overlay is empty.
-    void draw(sf::RenderTarget& target);
+    void resize(mcrf::Vector2u size);
+    // #755 S5: the overlay's own pass on the backbuffer (after the scene's, never in a
+    // screenshot): window pixels, the root's size over the whole of a target of `target` size.
+    mcrf::render::View view(mcrf::Vector2u target) const;
+    // Draw the content into the current pass, which the caller opened in view(); nothing
+    // when the overlay is empty.
+    void draw(mcrf::render::RenderContext& ctx);
 
     // #468: drop the content (and the focus). The root itself stays.
     void release();

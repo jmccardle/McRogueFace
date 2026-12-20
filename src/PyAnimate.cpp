@@ -102,7 +102,7 @@ bool animation_target(PyObject* value, AnimKind kind, const char* property, Anim
             break;
 
         case AnimKind::Vector: {
-            sf::Vector2f v;
+            mcrf::Vector2f v;
             if (!to_vector2f(value, v, property)) return false;
             out = v;
             return true;
@@ -114,7 +114,7 @@ bool animation_target(PyObject* value, AnimKind kind, const char* property, Anim
             // that names the property.
             if (!PyObject_TypeCheck(value, &mcrfpydef::PyColorType) && !PyTuple_Check(value)
                 && !PyUnicode_Check(value)) break;
-            sf::Color color;
+            mcrf::Color color;
             if (!PyColor::to_color(value, color)) return false;
             out = color;
             return true;

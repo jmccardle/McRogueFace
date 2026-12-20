@@ -1,5 +1,8 @@
 #include "WidgetClock.h"  // #730
 #include "GameEngine.h"
+#include "render/text/Font.h"
+#include "render/DeviceFactory.h"
+#include "render/Texture.h"  // #755: the device registry
 #include "TerminalLayer.h"  // #550: blink clock
 #include "3d/Viewport3D.h"  // #634: Viewport3D::updateAll
 #include "Display.h"
@@ -7,7 +10,6 @@
 #include <sys/stat.h>
 #include "McRFPy_API.h"
 #include "PyScene.h"
-#include "UITestScene.h"
 #include "Resources.h"
 #include "Animation.h"
 #include "UIParticleEmitter.h"
@@ -19,15 +21,18 @@
 #include <stdexcept>
 #include <Python.h>
 #include "Audio.h"
-#include "Utf8.h"  // #477
 #include "PyKey.h"
 #include "PyWindow.h"  // #591: focus callbacks
 #include "InputRouter.h"  // #730
 #include "ViewMapping.h"  // #730
+#include "PyWrap.h"      // #755 S5: mcrf::PyRef
 #include "UIFrame.h"     // #730: the engine overlay's root
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #endif
+
+// #755: the raw event's kinds, as GameEngine's event steps read them.
+using RawType = mcrf::platform::RawEvent::Type;
 
 namespace {
 // #556: the frame lock to close when the clock's owner thread ends, set by
@@ -36,11 +41,19 @@ namespace {
 // the engine is gone finds nothing.
 std::mutex deferred_close_mtx;
 FrameLock* deferred_close = nullptr;
+
+// The scene the engine is on before Python activates one: it draws nothing (a cleared
+// frame), has no actions and no Python wrapper (mcrfpy.current_scene is None for it).
+// It replaced UITestScene, an old demo that drew test frames, a grid and a hint (#755).
+class BootstrapScene : public Scene {
+public:
+    explicit BootstrapScene(GameEngine* g) : Scene(g) {}
+    void update() override {}
+    void doAction(std::string, std::string) override {}
+    void render(mcrf::render::RenderContext&) override {}   // the frame pass cleared it
+};
 }
 
-// Static member definitions for shader intermediate texture (#106)
-std::unique_ptr<sf::RenderTexture> GameEngine::shaderIntermediate;
-bool GameEngine::shaderIntermediateInitialized = false;
 
 // #219 - FrameLock implementation for thread-safe UI updates
 
@@ -126,8 +139,9 @@ void FrameLock::release() {
     }
 }
 
-void FrameLock::openWindow() {
+void FrameLock::openWindow(bool serve_tasks) {
     std::lock_guard<std::mutex> lock(mtx);
+    serving = serve_tasks;   // #755 S5
     // #410 - every thread waiting right now arrived before this window and is owed
     // service in it; closeWindow() waits for exactly those (`eligible`).
     eligible = waiting.load();
@@ -142,6 +156,40 @@ void FrameLock::closeWindow() {
     // wait is bounded by the threads that were waiting when the window opened (plus
     // nested acquires of current holders): let them all enter, then let all holders finish.
     cv.wait(lock, [this]{ return eligible == 0 && active == 0; });
+    serving = false;
+}
+
+// #755 S5: the device thread's half. A holder that posted a task is active, so the window
+// cannot close before its task has run: no task is ever left behind.
+FrameLock::DeviceTask* FrameLock::closeWindowOrTask() {
+    std::unique_lock<std::mutex> lock(mtx);
+    cv.wait(lock, [this]{ return !tasks.empty() || (eligible == 0 && active == 0); });
+    if (!tasks.empty()) {
+        DeviceTask* t = tasks.front();
+        tasks.pop_front();
+        return t;
+    }
+    serving = false;
+    return nullptr;
+}
+
+void FrameLock::finished(DeviceTask* task) {
+    std::lock_guard<std::mutex> lock(mtx);
+    task->done = true;
+    cv.notify_all();
+}
+
+bool FrameLock::post(DeviceTask* task) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!serving) return false;
+    tasks.push_back(task);
+    cv.notify_all();
+    return true;
+}
+
+void FrameLock::waitFor(DeviceTask* task) {
+    std::unique_lock<std::mutex> lock(mtx);
+    cv.wait(lock, [task]{ return task->done; });
 }
 
 GameEngine::GameEngine() : GameEngine(McRogueFaceConfig{})
@@ -157,7 +205,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     // start; headless leaves it unclaimed until the first step()/advance().
     if (!headless) claimClock();
 
-    // The engine font is loaded by getFont(), on first use (#451).
+    // The engine font is loaded by loadEngineFont(), on first use (#451).
     Resources::game = this;
     window_title = "McRogueFace Engine";
 
@@ -180,24 +228,23 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     if (headless) {
         // #451: the render texture is created by the first frame that draws; until then
         // there is no target, and a process that never renders never needs a display.
-        headless_renderer = std::make_unique<HeadlessRenderer>(1024, 768);
-        render_target = nullptr;
     } else {
-        window = std::make_unique<sf::RenderWindow>();
+        platform_window = mcrf::platform::createWindow();   // #755
+        mcrf::platform::WindowDesc desc;
+        desc.title = window_title;
+        desc.style = mcrf::platform::WindowStyle::Resizable;
 #ifdef __EMSCRIPTEN__
         // Read actual canvas size from HTML template (may be fullscreen or layout-constrained)
         // gameResolution stays at its default (1024x768) - the viewport system maps it to the canvas
         int cw = 1024, ch = 768;
         emscripten_get_canvas_element_size("#canvas", &cw, &ch);
-        window->create(sf::VideoMode(cw, ch), mcrf::from_utf8(window_title), sf::Style::Titlebar | sf::Style::Close | sf::Style::Resize);
+        desc.size = mcrf::Vector2u(cw, ch);
 #else
-        window->create(sf::VideoMode(1024, 768), mcrf::from_utf8(window_title), sf::Style::Titlebar | sf::Style::Close | sf::Style::Resize);
+        desc.size = mcrf::Vector2u(1024, 768);
 #endif
-        window->setFramerateLimit(60);
-        render_target = window.get();
-#ifndef MCRF_HEADLESS
-        main_input.focused = window->hasFocus();   // #591: the events report changes from here on
-#endif
+        platform_window->create(desc);
+        platform_window->setFramerateLimit(60);
+        main_input.focused = platform_window->hasFocus();   // #591: the events report changes from here on
 
         // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
         // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
@@ -208,16 +255,15 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         }
     }
 
-    const sf::Vector2u size = renderSize();
-    visible = sf::View(sf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
-    
-    // Initialize the game view
-    gameView.setSize(static_cast<float>(gameResolution.x), static_cast<float>(gameResolution.y));
-    // Use integer center coordinates for pixel-perfect rendering
-    gameView.setCenter(std::floor(gameResolution.x / 2.0f), std::floor(gameResolution.y / 2.0f));
+    // #755: the render device owns the backbuffer: the window, or (headless) an offscreen
+    // buffer it creates on the first draw (#451), never here.
+    render_device = mcrf::render::createDevice(platform_window.get(), headless_size);
+    render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
+    mcrf::render::setCurrentDevice(render_device.get());   // this thread is the device thread
+
     updateViewport();
-    scene = "uitest";
-    scenes["uitest"] = std::make_shared<UITestScene>(this);
+    scene = kBootstrapSceneName;
+    scenes[kBootstrapSceneName] = std::make_shared<BootstrapScene>(this);
 
     McRFPy_API::game = this;
     mcrf::audio::configure(config.audio_enabled);  // #406: before any Python runs
@@ -307,6 +353,9 @@ GameEngine::~GameEngine()
     // scenes map uses shared_ptr, will clean up automatically
     scenes.clear();
     delete profilerOverlay;
+    // #755: textures that outlive this engine (a static, a leaked wrapper) release nothing:
+    // the device frees every texture when it is destroyed with the engine's members.
+    if (mcrf::render::currentDevice() == render_device.get()) mcrf::render::setCurrentDevice(nullptr);
 }
 
 void GameEngine::cleanup()
@@ -326,8 +375,8 @@ void GameEngine::cleanup()
         McRFPy_API::game = nullptr;
     }
     
-    if (window && window->isOpen()) {
-        window->close();
+    if (platform_window && platform_window->isOpen()) {
+        platform_window->close();
     }
 }
 
@@ -346,7 +395,7 @@ std::vector<std::string> GameEngine::getSceneNames() const {
     std::vector<std::string> names;
     names.reserve(scenes.size());
     for (const auto& [name, scene] : scenes) {
-        names.push_back(name);
+        if (name != kBootstrapSceneName) names.push_back(name);
     }
     return names;
 }
@@ -365,7 +414,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
     }
     
     // #379: a transition needs something to transition FROM. Until the first Python
-    // scene is activated the engine sits on the internal "uitest" bootstrap scene, which
+    // scene is activated the engine sits on the internal bootstrap scene, which
     // is not a PyScene and has no Python wrapper -- so mcrfpy.current_scene reports None
     // for it. Because current_scene reports the OUTGOING scene until a transition
     // completes, fading from the bootstrap left current_scene as None for the whole
@@ -392,31 +441,40 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
     else
     {
         mcrf::require_display("a scene transition");  // #451: renders to two textures
-        // Start transition with current game resolution
-        transition.width = gameResolution.x;
-        transition.height = gameResolution.y;
-        transition.start(transitionType, scene, sceneName, duration);
-        
-        // Render current scene to texture
-        sf::RenderTarget* original_target = render_target;
-        render_target = transition.oldSceneTexture.get();
-        transition.oldSceneTexture->clear();
-        currentScene()->render();
-        transition.oldSceneTexture->display();
-        
-        // Change to new scene
-        std::string old_scene = scene;
-        scene = sceneName;
-        
-        // Render new scene to texture
-        render_target = transition.newSceneTexture.get();
-        transition.newSceneTexture->clear();
-        currentScene()->render();
-        transition.newSceneTexture->display();
-        
-        // Restore original render target and scene
-        render_target = original_target;
-        scene = old_scene;
+        // #755 S5: the snapshots are drawn on the device thread (for a mcrfpy.lock() holder,
+        // by the main thread while it waits). A C++ failure (the targets, #451) is rethrown
+        // here; a Python one is handed to the callers as their std::runtime_error.
+        const bool drawn = runOnDeviceThread("a scene transition", [&] {
+            // Start transition with current game resolution
+            transition.width = gameResolution.x;
+            transition.height = gameResolution.y;
+            transition.start(transitionType, scene, sceneName, duration);
+
+            // Render current scene to texture (one world unit per pixel: the game resolution)
+            drawCurrentScene(&transition.oldScene, mcrf::render::View::pixels(transition.oldScene.size()));
+
+            // Change to new scene
+            std::string old_scene = scene;
+            scene = sceneName;
+
+            // Render new scene to texture
+            drawCurrentScene(&transition.newScene, mcrf::render::View::pixels(transition.newScene.size()));
+
+            // Restore the scene
+            scene = old_scene;
+            return true;
+        });
+        if (!drawn) {
+            std::string why = "scene transition failed";
+            if (PyObject* e = PyErr_GetRaisedException()) {
+                mcrf::PyRef text(PyObject_Str(e));
+                const char* utf8 = text ? PyUnicode_AsUTF8(text.get()) : nullptr;
+                if (utf8) why = utf8;
+                PyErr_Clear();
+                Py_DECREF(e);
+            }
+            throw std::runtime_error(why);
+        }
     }
 }
 void GameEngine::quit() { running = false; }
@@ -425,36 +483,33 @@ void GameEngine::setPause(bool p) { paused = p; }
 // directory (#648), on first use (#451). A failure is not cached: a later call tries again.
 static bool loadEngineFont()
 {
-    static bool loaded = false;
-    if (!loaded) loaded = Resources::font.loadFromFile(McRFPy_API::engineFontPath().string());
-    return loaded;
-}
-
-sf::Font & GameEngine::getFont() {
-    // An engine font that can't be loaded leaves this font empty (text draws nothing); the
-    // profiler overlay, which needs it, reports the path (#648).
-    loadEngineFont();
-    return Resources::font;
-}
-sf::RenderWindow & GameEngine::getWindow() { 
-    if (!window) {
-        throw std::runtime_error("Window not available in headless mode");
+    if (!Resources::font) {
+        try {
+            Resources::font = std::make_shared<mcrf::render::text::Font>(McRFPy_API::engineFontPath().string());
+        } catch (const std::runtime_error&) {
+            return false;   // the caller reports the path (#648)
+        }
     }
-    return *window; 
+    return true;
+}
+void GameEngine::drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
+    mcrf::render::collectReleased();   // #755: textures and shaders released on other threads
+    if (!target) requireBackbuffer();
+    // The pass clears the target black: a scene draws over nothing (an invisible scene draws
+    // nothing at all).
+    auto pass = target ? render_context->beginPass(*target, mcrf::Color::Black, view)
+                       : render_context->beginBackbufferPass(mcrf::Color::Black, view);
+    currentScene()->render(*render_context);
 }
 
-sf::RenderTarget & GameEngine::getRenderTarget() {
-    if (!render_target) {
-        // #451: headless creates its texture here, on first use. Throws NoDisplayError.
-        render_target = &headless_renderer->getRenderTarget();
-        render_target->setView(gameView);
-    }
-    return *render_target;
+void GameEngine::requireBackbuffer() const {
+    // #451: the headless backbuffer is a GL resource, created by the device on the first draw.
+    if (headless) mcrf::require_display("rendering");
 }
 
-sf::Vector2u GameEngine::renderSize() const {
-    if (headless) return headless_renderer->getSize();
-    return window->getSize();
+mcrf::Vector2u GameEngine::renderSize() const {
+    if (headless) return headless_size;
+    return platform_window->size();
 }
 
 void GameEngine::createScene(std::string s) { scenes[s] = std::make_shared<PyScene>(this); }
@@ -507,8 +562,8 @@ void GameEngine::unregisterScene(const std::string& name) {
 
 void GameEngine::setWindowScale(float multiplier)
 {
-    if (!headless && window) {
-        window->setSize(sf::Vector2u(gameResolution.x * multiplier, gameResolution.y * multiplier));
+    if (!headless && platform_window) {
+        platform_window->setSize(mcrf::Vector2u(gameResolution.x * multiplier, gameResolution.y * multiplier));
         updateViewport();
     }
 }
@@ -640,12 +695,12 @@ void GameEngine::doFrame()
     currentScene()->update();
     refreshOverlayHover();   // #730: overlay content changed under a still pointer
     if (McRFPy_API::exitPending()) return;
-    testTimers(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    testTimers(headless ? simulation_time : runtime.elapsedMilliseconds());
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
-    TerminalLayer::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    TerminalLayer::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
     // #730: the native widgets' presentation timing (tooltip delay), on the same clock
-    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
 
     // Update Python scenes
     {
@@ -702,60 +757,55 @@ void GameEngine::doFrame()
         else
         {
             // Render transition
-            getRenderTarget().clear();
-            transition.render(getRenderTarget());
+            requireBackbuffer();
+            auto pass = render_context->beginBackbufferPass(mcrf::Color::Black, gameView());
+            transition.render(*render_context);
         }
     }
     else
     {
         // Normal scene rendering
-        currentScene()->render();
+        drawCurrentScene(nullptr, gameView());
     }
 
     metrics.endRender();  // #341: publish this frame's counters for get_metrics()
 
     // Update and render profiler overlay (if enabled)
     if (profilerOverlay && !headless) {
-        profilerOverlay->update(metrics, profiler_key == sf::Keyboard::Unknown ? nullptr
+        profilerOverlay->update(metrics, profiler_key == mcrf::Key::Unknown ? nullptr
                                                        : PyKey::name_of(profiler_key));
-        profilerOverlay->render(*render_target);
+        auto pass = render_context->beginBackbufferPass(std::nullopt, gameView());
+        profilerOverlay->render(*render_context);
     }
 
     // #730: the engine overlay, in window pixels: after the scene, its transition and the
-    // profiler: the developer tools are drawn here too. Never in renderScene(), so no screenshot shows it;
-    // after endRender(), so get_metrics() does not count it. Nothing at all while it is empty.
-    if (!main_overlay.empty()) main_overlay.draw(getRenderTarget());
+    // profiler: the developer tools are drawn here too. A second pass on the backbuffer
+    // (#755 S5), never in renderScene(), so no screenshot shows it; after endRender(), so
+    // get_metrics() does not count it. Nothing at all while it is empty.
+    if (!main_overlay.empty()) {
+        auto pass = render_context->beginBackbufferPass(std::nullopt,
+                                                        main_overlay.view(render_device->backbufferSize()));
+        main_overlay.draw(*render_context);
+    }
 
 
     // Record work time before display (which may block for vsync/framerate limit)
-    metrics.workTime = clock.getElapsedTime().asSeconds() * 1000.0f;
+    metrics.workTime = clock.elapsedSeconds() * 1000.0f;
 
     // Display the frame
     // #219 - Release GIL during display() to allow background threads to run
-    if (headless) {
-        Py_BEGIN_ALLOW_THREADS
-        headless_renderer->display();
-        Py_END_ALLOW_THREADS
-        // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
-    } else {
-        Py_BEGIN_ALLOW_THREADS
-        window->display();
-        Py_END_ALLOW_THREADS
-    }
+    // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
+    Py_BEGIN_ALLOW_THREADS
+    render_device->present();
+    Py_END_ALLOW_THREADS
     renderScope.end();
 
     // #219 - Safe window for background threads to modify UI
     // This runs AFTER display() but BEFORE the next frame's processing
-    if (frameLock.hasWaiting()) {
-        frameLock.openWindow();
-        // Release GIL so waiting threads can proceed with their mcrfpy.lock() blocks
-        Py_BEGIN_ALLOW_THREADS
-        frameLock.closeWindow();  // Wait for all lock holders to complete
-        Py_END_ALLOW_THREADS
-    }
+    parkForLockHolders();
 
     currentFrame++;
-    frameTime = clock.restart().asSeconds();
+    frameTime = clock.restart();
     float fps = 1 / frameTime;
 
     // Update profiling metrics
@@ -769,7 +819,7 @@ void GameEngine::doFrame()
     (void)whole_fps; (void)tenth_fps; (void)fps; // Suppress unused variable warnings
 
     // In windowed mode, check if window was closed
-    if (!headless && window && !window->isOpen()) {
+    if (!headless && platform_window && !platform_window->isOpen()) {
         running = false;
     }
 
@@ -926,38 +976,35 @@ void GameEngine::testTimers(int now)
 // auto-repeat. Forgetting the held set on focus loss matters: a key released while the
 // window was unfocused never delivers its release, and without the reset the next real
 // press of that key would be reported as a repeat forever.
-void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
+void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event)
 {
     in.key_event_repeat = false;
-    if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
-        const int code = static_cast<int>(event.key.code);
-        if (code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount)) {
-            if (event.type == sf::Event::KeyPressed) {
+    if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) {
+        const int code = static_cast<int>(event.key);
+        if (code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount)) {
+            if (event.type == RawType::KeyPressed) {
                 in.key_event_repeat = in.keys_held[code];
                 in.keys_held[code] = true;
             } else {
                 in.keys_held[code] = false;
             }
         }
-        in.mods.shift = event.key.shift;
-        in.mods.ctrl = event.key.control;
-        in.mods.alt = event.key.alt;
-        in.mods.system = event.key.system;
+        in.mods = event.mods;
         // #511: X11 (through SFML) reports the modifier state from BEFORE the event, so a
         // modifier key's own event carried its bit inverted (press -> False, release ->
         // True); automation and SDL2 report the state after it. For a modifier key's own
         // event that one modifier comes from the held keys instead, on every backend: its
         // press counts, its release does not, and the other side (LShift/RShift) still does.
-        using K = sf::Keyboard;
-        auto held = [&in](K::Key a, K::Key b) { return in.keys_held[a] || in.keys_held[b]; };
-        switch (event.key.code) {
+        using K = mcrf::Key;
+        auto held = [&in](K a, K b) { return in.keys_held[a] || in.keys_held[b]; };
+        switch (event.key) {
             case K::LShift:   case K::RShift:   in.mods.shift  = held(K::LShift, K::RShift); break;
             case K::LControl: case K::RControl: in.mods.ctrl   = held(K::LControl, K::RControl); break;
             case K::LAlt:     case K::RAlt:     in.mods.alt    = held(K::LAlt, K::RAlt); break;
             case K::LSystem:  case K::RSystem:  in.mods.system = held(K::LSystem, K::RSystem); break;
             default: break;
         }
-    } else if (event.type == sf::Event::LostFocus) {
+    } else if (event.type == RawType::FocusLost) {
         in.mods = mcrf::Modifiers{};
         in.keys_held.reset();
         in.game_keys_held.reset();
@@ -967,8 +1014,8 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
     }
 }
 
-// #591: one dispatch point for both backends (SDL2 translates its focus window events into
-// these sf::Event types) and for automation's injected events. The state is recorded even
+// #591: one dispatch point for every backend (each translates its focus window events into
+// RawEvent's FocusLost/FocusGained) and for automation's injected events. The state is recorded even
 // when an exit is pending; only the callback is skipped then (#557).
 void GameEngine::noteFocus(bool gained)
 {
@@ -1003,7 +1050,7 @@ bool GameEngine::isKeyHeld(int code) const
     return main_input.game_keys_held[code];
 }
 
-void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game)
+void GameEngine::noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game)
 {
     // A developer tool taking the keyboard ends every hold the game knew of: the releases now
     // go to the tool, so a key held across the opening would otherwise stay held forever.
@@ -1011,10 +1058,10 @@ void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool
     if (tools_have_keyboard && !in.devtools_had_keyboard) in.game_keys_held.reset();
     in.devtools_had_keyboard = tools_have_keyboard;
 
-    if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
-    const int code = static_cast<int>(event.key.code);
-    if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
-    if (event.type == sf::Event::KeyReleased) in.game_keys_held[code] = false;  // swallowed or not
+    if (event.type != RawType::KeyPressed && event.type != RawType::KeyReleased) return;
+    const int code = static_cast<int>(event.key);
+    if (code < 0 || code >= static_cast<int>(mcrf::Key::KeyCount)) return;
+    if (event.type == RawType::KeyReleased) in.game_keys_held[code] = false;  // swallowed or not
     else if (reached_game) in.game_keys_held[code] = true;
 }
 
@@ -1074,7 +1121,7 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     const int code = static_cast<int>(ev.key);
-    const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    const bool tracked = code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount);
     if (devToolsOwnKeyboard()) {
         // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
         // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
@@ -1159,25 +1206,25 @@ void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
 }
 
-void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window)
+void GameEngine::routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window)
 {
     mcrf::WindowInput& in = windowInput(window);
     noteKeyModifiers(in, event);                 // #497/#549: before any filtering
     const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
     // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
     // the engine overlay owns.
-    const bool overlay_key = event.type == sf::Event::KeyPressed && in.key_event_repeat &&
-                             event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount &&
-                             in.overlay_keys[event.key.code];
+    const bool overlay_key = event.type == RawType::KeyPressed && in.key_event_repeat &&
+                             event.key >= 0 && event.key < mcrf::Key::KeyCount &&
+                             in.overlay_keys[event.key];
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
         // The RELEASED of a key the engine overlay owns is the overlay's even when a dev tool
         // (its hotkey) also took it: the overlay is never left with half a key.
         // processEvent hands it to routeOverlayKey, which keeps it from the game.
-        if (event.type != sf::Event::KeyReleased) return;
-        const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
+        if (event.type != RawType::KeyReleased) return;
+        const bool tracked = event.key >= 0 && event.key < mcrf::Key::KeyCount;
         const bool overlay_release = tracked
-            ? in.overlay_keys[event.key.code]
+            ? in.overlay_keys[event.key]
             : in.unknown_key_owner == mcrf::WindowInput::KeyOwner::Overlay;
         if (!overlay_release) {
             // The game's hold on an Unknown key ends with its release, swallowed or not.
@@ -1209,25 +1256,25 @@ const mcrf::WindowInput& GameEngine::windowInput(mcrf::WindowId window) const
     return main_input;
 }
 
-void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected)
+void GameEngine::processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected)
 {
     std::string actionType;
     int actionCode = 0;
 
-    if (event.type == sf::Event::Closed) { running = false; return; }
+    if (event.type == RawType::Closed) { running = false; return; }
 
     // Handle window resize events
-    if (event.type == sf::Event::Resized) {
+    if (event.type == RawType::Resized) {
         // Update the viewport to handle the new window size
         updateViewport();
         
         // Notify Python scenes about the resize
-        McRFPy_API::triggerResize(sf::Vector2u(event.size.width, event.size.height));
+        McRFPy_API::triggerResize(mcrf::Vector2u(event.size.x, event.size.y));
     }
 
-    else if (event.type == sf::Event::KeyPressed && in.key_event_repeat) actionType = "repeat";  // #549
-    else if (event.type == sf::Event::KeyPressed) actionType = "start";
-    else if (event.type == sf::Event::KeyReleased) actionType = "end";
+    else if (event.type == RawType::KeyPressed && in.key_event_repeat) actionType = "repeat";  // #549
+    else if (event.type == RawType::KeyPressed) actionType = "start";
+    else if (event.type == RawType::KeyReleased) actionType = "end";
 
     // #601: the event's own position, in game coordinates, is where the pointer is: click
     // handlers hit-test there (never at the hardware cursor, which an injected event does
@@ -1235,7 +1282,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #730: the window-pixel position too (the engine overlay's space): a real event's own,
     // an injected one's mapped back from game coordinates.
     auto notePointer = [&](int x, int y) {
-        const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
+        const mcrf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
         in.pointer_px = injected ? gameToWindowCoords(p) : p;
         in.pointer_in_window = true;
@@ -1243,57 +1290,57 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
     // known, so every press it took is paired with a release; then this press goes as any does.
-    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
-        (in.capture.buttons & (1u << event.mouseButton.button))) {
-        if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
+    if (event.type == RawType::MouseButtonPressed && event.button < mcrf::MouseButton::ButtonCount &&
+        (in.capture.buttons & (1u << event.button))) {
+        if (!releaseCapturedButtons(1u << event.button)) return;
     }
-    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) {
-        notePointer(event.mouseButton.x, event.mouseButton.y);
-        if (event.mouseButton.button < sf::Mouse::ButtonCount) {
-            const unsigned bit = 1u << event.mouseButton.button;
-            if (event.type == sf::Event::MouseButtonPressed) in.buttons_down |= bit;
+    if (event.type == RawType::MouseButtonPressed || event.type == RawType::MouseButtonReleased) {
+        notePointer(event.pos.x, event.pos.y);
+        if (event.button < mcrf::MouseButton::ButtonCount) {
+            const unsigned bit = 1u << event.button;
+            if (event.type == RawType::MouseButtonPressed) in.buttons_down |= bit;
             else in.buttons_down &= ~bit;
         }
     }
-    else if (event.type == sf::Event::MouseWheelScrolled)
-        notePointer(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
-    else if (event.type == sf::Event::MouseMoved)
-        notePointer(event.mouseMove.x, event.mouseMove.y);
+    else if (event.type == RawType::MouseWheelScrolled)
+        notePointer(event.pos.x, event.pos.y);
+    else if (event.type == RawType::MouseMoved)
+        notePointer(event.pos.x, event.pos.y);
 
     // #730: the InputEvent this raw event becomes. Window events (resize, focus, the pointer
     // leaving the window) have no kind and dispatch without one.
     mcrf::InputEvent ev;
     bool has_kind = true;
     switch (event.type) {
-        case sf::Event::MouseButtonPressed:
-        case sf::Event::MouseButtonReleased:
+        case RawType::MouseButtonPressed:
+        case RawType::MouseButtonReleased:
             ev.kind = mcrf::InputKind::MouseButton;
-            ev.button = event.mouseButton.button;
-            ev.state = event.type == sf::Event::MouseButtonPressed ? mcrf::KeyState::Pressed
+            ev.button = event.button;
+            ev.state = event.type == RawType::MouseButtonPressed ? mcrf::KeyState::Pressed
                                                                    : mcrf::KeyState::Released;
             break;
-        case sf::Event::MouseMoved:
+        case RawType::MouseMoved:
             ev.kind = mcrf::InputKind::MouseMove;
             break;
-        case sf::Event::MouseWheelScrolled:
+        case RawType::MouseWheelScrolled:
             ev.kind = mcrf::InputKind::Scroll;
-            // +y = wheel up, +x = right; the backends' horizontal delta is positive to the left (#548)
-            if (event.mouseWheelScroll.wheel == sf::Mouse::HorizontalWheel)
-                ev.scroll = sf::Vector2f(-event.mouseWheelScroll.delta, 0.f);
+            // +y = wheel up, +x = right, as RawEvent reports it (#548)
+            if (event.horizontal)
+                ev.scroll = mcrf::Vector2f(event.delta, 0.f);
             else
-                ev.scroll = sf::Vector2f(0.f, event.mouseWheelScroll.delta);
+                ev.scroll = mcrf::Vector2f(0.f, event.delta);
             break;
-        case sf::Event::KeyPressed:
-        case sf::Event::KeyReleased:
+        case RawType::KeyPressed:
+        case RawType::KeyReleased:
             ev.kind = mcrf::InputKind::Key;
-            ev.key = event.key.code;
-            ev.state = event.type == sf::Event::KeyReleased ? mcrf::KeyState::Released
+            ev.key = event.key;
+            ev.state = event.type == RawType::KeyReleased ? mcrf::KeyState::Released
                        : in.key_event_repeat ? mcrf::KeyState::Repeated : mcrf::KeyState::Pressed;
             ev.keystroke = ++in.keystroke;   // #564: each key event starts a keystroke
             break;
-        case sf::Event::TextEntered:
+        case RawType::TextEntered:
             ev.kind = mcrf::InputKind::Text;
-            ev.codepoint = event.text.unicode;
+            ev.codepoint = event.codepoint;
             ev.keystroke = in.keystroke;     // #564: the text a key typed shares its serial
             break;
         default:
@@ -1315,20 +1362,20 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
 
     // #730: buttons go to the router as the InputEvent; the wheel (#548: both wheels) is its
     // own event, on its own hit path.
-    if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased)
+    if (event.type == RawType::MouseButtonPressed || event.type == RawType::MouseButtonReleased)
     {
         routeButton(in, ev);   // #730: [overlay, scene]
         return;
     }
-    else if (event.type == sf::Event::MouseWheelScrolled)
+    else if (event.type == RawType::MouseWheelScrolled)
     {
         routeScroll(ev);       // #730: [overlay, scene]
         return;
     }
-    else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased)
+    else if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased)
     {
         if (routeOverlayKey(in, ev)) return;   // #730 (D2): the engine overlay first
-        actionCode = ActionCode::keycode(event.key.code);
+        actionCode = ActionCode::keycode(event.key);
         if (currentScene()->hasAction(actionCode))
         {
             std::string name = currentScene()->action(actionCode);
@@ -1339,7 +1386,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         return;
     }
     // #140, #730: motion: the hover hit path over [overlay, scene]
-    else if (event.type == sf::Event::MouseMoved)
+    else if (event.type == RawType::MouseMoved)
     {
         routeHover(in, ev);
         return;
@@ -1353,26 +1400,26 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // background. Once unfocused we genuinely do not know where the pointer is, and
     // "hovering nothing" is the only truthful state to hold; the next MouseMoved after
     // focus returns restores hover.
-    else if (event.type == sf::Event::MouseLeft || event.type == sf::Event::LostFocus)
+    else if (event.type == RawType::MouseLeft || event.type == RawType::FocusLost)
     {
         // #590: an unfocused window may never receive the release of a held button, so the capture
         // ends here with the release of each button it holds. (Leaving the window does not end
         // it: the motion and the release made outside are what capture is for.)
-        if (event.type == sf::Event::LostFocus && in.capture.buttons &&
+        if (event.type == RawType::FocusLost && in.capture.buttons &&
             !releaseCapturedButtons(in.capture.buttons)) return;
         in.pointer_in_window = false;   // #730: no refresh until a motion places it again
         clearHover(in, in.hover_pos, in.hover_px);   // exits report the last hover position (#730: overlay's too)
-        if (event.type == sf::Event::LostFocus) noteFocus(false);   // #591: after hover is cleared
+        if (event.type == RawType::FocusLost) noteFocus(false);   // #591: after hover is cleared
         return;
     }
-    else if (event.type == sf::Event::GainedFocus)
+    else if (event.type == RawType::FocusGained)
     {
         noteFocus(true);   // #591
         return;
     }
     // #495 - Typed text: what a key press produced after layout, dead-key and IME
     // processing. Independent of on_key, which keeps reporting physical keys.
-    else if (event.type == sf::Event::TextEntered)
+    else if (event.type == RawType::TextEntered)
     {
         dispatchText(in, ev);
         return;
@@ -1419,7 +1466,7 @@ void GameEngine::enterSceneInput()
 bool GameEngine::releaseCapturedButtons(unsigned mask)
 {
     auto& in = main_input;
-    for (unsigned b = 0; b < sf::Mouse::ButtonCount; ++b) {
+    for (unsigned b = 0; b < mcrf::MouseButton::ButtonCount; ++b) {
         const unsigned bit = 1u << b;
         auto& capture = in.capture;
         if (!(mask & capture.buttons & bit)) continue;
@@ -1438,7 +1485,7 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         ev.pos = ev.local = in.pointer;
         ev.pixel = in.pointer_px;
         ev.buttons_down = in.buttons_down & ~bit;
-        ev.button = static_cast<sf::Mouse::Button>(b);
+        ev.button = static_cast<mcrf::MouseButton>(b);
         ev.state = mcrf::KeyState::Released;
         deliverCaptured(*holder, ev, window_space);
         if (McRFPy_API::exitPending()) return false;
@@ -1461,7 +1508,7 @@ std::vector<mcrf::InputRoot> GameEngine::inputStack()
 void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     auto& capture = in.capture;
-    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < mcrf::MouseButton::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 
@@ -1543,7 +1590,7 @@ void GameEngine::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev,
     mcrf::InputRoot detached;
     detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
     mcrf::InputEvent e = mcrf::inRootSpace(root ? *root : detached, ev);
-    sf::Vector2f local = e.pos;
+    mcrf::Vector2f local = e.pos;
     bool over = false;
     // #730: located whether or not its root is shown (a drag reads `local`); `over` needs it shown.
     e.located = root && mcrf::globalToLocal(*root, holder, e.pos, local);
@@ -1575,7 +1622,7 @@ void GameEngine::refreshOverlayHover()
     if (!main_overlay.takeHoverDirty()) return;
     auto& in = main_input;
     if (!in.pointer_in_window) return;   // the next motion into the window hit-tests anew
-    const sf::Vector2u size = renderSize();
+    const mcrf::Vector2u size = renderSize();
     if (in.pointer_px.x < 0.f || in.pointer_px.y < 0.f ||
         in.pointer_px.x >= static_cast<float>(size.x) || in.pointer_px.y >= static_cast<float>(size.y)) return;
     mcrf::InputEvent ev;
@@ -1612,7 +1659,7 @@ void GameEngine::hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool
     hoverDiff(in, ev, std::move(now), target, moves);
 }
 
-void GameEngine::clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel)
+void GameEngine::clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel)
 {
     mcrf::InputEvent ev;
     ev.kind = mcrf::InputKind::MouseExit;
@@ -1690,7 +1737,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
     };
     // `ev` in the space of the root `d` is under (or was, by `window_space`, when detached), and
     // `d`'s local position of it; false when `d` is under none of the roots.
-    auto localize = [&](const UIDrawable& d, bool window_space, mcrf::InputEvent& e, sf::Vector2f& local) {
+    auto localize = [&](const UIDrawable& d, bool window_space, mcrf::InputEvent& e, mcrf::Vector2f& local) {
         const mcrf::InputRoot* root = mcrf::rootOf(stack, d);
         mcrf::InputRoot detached;
         detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
@@ -1699,7 +1746,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         e.located = root && mcrf::globalToLocal(*root, d, e.pos, local);   // #730
         return e.located;
     };
-    auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, sf::Vector2f local, bool on_path) {
+    auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, mcrf::Vector2f local, bool on_path) {
         mcrf::InputEvent e = base;
         e.kind = k;
         mcrf::deliver(d, e, local, target, on_path);
@@ -1716,7 +1763,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         if (McRFPy_API::exitPending()) return;   // #557
         if (!handles(*l.node, InputKind::MouseExit)) continue;
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         localize(*l.node, l.window_space, e, local);
         send(*l.node, InputKind::MouseExit, e, local, false);
     }
@@ -1729,7 +1776,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         auto* h = entry(n.node.get());
         if (!h || h->notified) continue;
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         if (!localize(*n.node, n.window_space, e, local)) {
             n.node->hovered = false;
             in.hover.erase(in.hover.begin() + (h - in.hover.data()));
@@ -1751,39 +1798,39 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         if (n.node == holder || !handles(*n.node, InputKind::MouseMove)) continue;
         auto* h = entry(n.node.get());
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         if (!h || !h->notified || !localize(*n.node, n.window_space, e, local)) continue;
         send(*n.node, InputKind::MouseMove, e, local, true);
     }
     if (!holder || McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
     // `over`: the holder is hovered, so a grid holder reports the cell under the pointer.
     mcrf::InputEvent e;
-    sf::Vector2f local;
+    mcrf::Vector2f local;
     const bool attached = localize(*holder, in.capture.window_space, e, local);
     const auto* h = entry(holder.get());
     e.kind = InputKind::MouseMove;
     mcrf::deliver(*holder, e, local, holder.get(), attached && h && h->notified);
 }
 
-bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
+bool GameEngine::filterDevInput(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event)
 {
     // #508: a keystroke is KeyPressed, the text it typed (TextEntered, possibly several code
     // points from one IME commit), then KeyReleased. The text of a swallowed hotkey is part
     // of the same keystroke; the next key event ends it, so later text (typeText) passes.
-    if (event.type == sf::Event::TextEntered) {
+    if (event.type == RawType::TextEntered) {
         if (in.hotkey_text_pending) return true;
-    } else if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
+    } else if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) {
         in.hotkey_text_pending = false;
     }
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
     // has none, so there F3 always reaches the game.
-    if (!headless && profiler_key != sf::Keyboard::Unknown &&
-        (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
-        event.key.code == profiler_key) {
+    if (!headless && profiler_key != mcrf::Key::Unknown &&
+        (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) &&
+        event.key == profiler_key) {
         // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
-        if (event.type == sf::Event::KeyPressed) in.hotkey_text_pending = true;
-        if (event.type == sf::Event::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
+        if (event.type == RawType::KeyPressed) in.hotkey_text_pending = true;
+        if (event.type == RawType::KeyPressed && !in.key_event_repeat) {  // #549: not on repeats
             if (!profilerOverlay) {
                 if (loadEngineFont()) {
                     profilerOverlay = new ProfilerOverlay(Resources::font);
@@ -1801,17 +1848,17 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
     // disabled, which is the headless default). A focused tool's other keys are not taken here:
     // they reach it through the engine overlay (routeOverlayKey, D3).
     if (!devToolsEnabled()) return false;
-    if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
+    if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) {
         // A press toggles; an auto-repeat does not (#549). The text of either is the hotkey's
         // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
-        const bool press = event.type == sf::Event::KeyPressed;
+        const bool press = event.type == RawType::KeyPressed;
         const bool toggle = press && !in.key_event_repeat;
-        if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
+        if (console_key != mcrf::Key::Unknown && event.key == console_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
-        if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
+        if (explorer_key != mcrf::Key::Unknown && event.key == explorer_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleExplorer();
             return true;
@@ -1822,8 +1869,8 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
 
 void GameEngine::sUserInput()
 {
-    sf::Event event;
-    while (window && window->pollEvent(event))
+    mcrf::platform::RawEvent event;
+    while (platform_window && platform_window->pollEvent(event))
     {
         routeEvent(event, /*injected=*/false);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
@@ -1851,16 +1898,16 @@ std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> GameEngine::scene_ui(s
 void GameEngine::setWindowTitle(const std::string& title)
 {
     window_title = title;
-    if (!headless && window) {
-        window->setTitle(mcrf::from_utf8(title));  // #477
+    if (!headless && platform_window) {
+        platform_window->setTitleUtf8(title);  // #477: the backend converts
     }
 }
 
 void GameEngine::setVSync(bool enabled)
 {
     vsync_enabled = enabled;
-    if (!headless && window) {
-        window->setVerticalSyncEnabled(enabled);
+    if (!headless && platform_window) {
+        platform_window->setVsync(enabled);
     }
 }
 
@@ -1879,18 +1926,15 @@ void GameEngine::setFramerateLimit(unsigned int limit)
         emscripten_set_main_loop_timing(EM_TIMING_SETTIMEOUT, interval_ms);
     }
 #else
-    // For desktop: use SFML's setFramerateLimit
-    if (!headless && window) {
-        window->setFramerateLimit(limit);
+    // For desktop: the window's own limit
+    if (!headless && platform_window) {
+        platform_window->setFramerateLimit(limit);
     }
 #endif
 }
 
 void GameEngine::setGameResolution(unsigned int width, unsigned int height) {
-    gameResolution = sf::Vector2u(width, height);
-    gameView.setSize(static_cast<float>(width), static_cast<float>(height));
-    // Use integer center coordinates for pixel-perfect rendering
-    gameView.setCenter(std::floor(width / 2.0f), std::floor(height / 2.0f));
+    gameResolution = mcrf::Vector2u(width, height);
     updateViewport();
 }
 
@@ -1908,48 +1952,45 @@ std::string GameEngine::getViewportModeString() const {
     return "unknown";
 }
 
-void GameEngine::updateViewport() {
-    auto windowSize = renderSize();
-    
+// #755 S5: the letterboxing of every viewport mode, as fractions of the target, computed as
+// sf::View::setViewport was given them (gameViewFor() rounds them to pixels as SFML did).
+mcrf::FloatRect GameEngine::viewportFraction(mcrf::Vector2u windowSize) const {
     switch (viewportMode) {
         case ViewportMode::Center: {
             // 1:1 pixels, centered in window
             float viewportWidth = std::min(static_cast<float>(gameResolution.x), static_cast<float>(windowSize.x));
             float viewportHeight = std::min(static_cast<float>(gameResolution.y), static_cast<float>(windowSize.y));
-            
+
             // Floor offsets to ensure integer pixel alignment
             float offsetX = std::floor((windowSize.x - viewportWidth) / 2.0f);
             float offsetY = std::floor((windowSize.y - viewportHeight) / 2.0f);
-            
-            gameView.setViewport(sf::FloatRect(
+
+            return mcrf::FloatRect(
                 offsetX / windowSize.x,
                 offsetY / windowSize.y,
                 viewportWidth / windowSize.x,
                 viewportHeight / windowSize.y
-            ));
-            break;
+            );
         }
-        
-        case ViewportMode::Stretch: {
+
+        case ViewportMode::Stretch:
             // Fill entire window, ignore aspect ratio
-            gameView.setViewport(sf::FloatRect(0, 0, 1, 1));
-            break;
-        }
-        
+            return mcrf::FloatRect(0, 0, 1, 1);
+
         case ViewportMode::Fit: {
             // Maintain aspect ratio with black bars
             float windowAspect = static_cast<float>(windowSize.x) / windowSize.y;
             float gameAspect = static_cast<float>(gameResolution.x) / gameResolution.y;
-            
+
             float viewportWidth, viewportHeight;
             float offsetX = 0, offsetY = 0;
-            
+
             if (windowAspect > gameAspect) {
                 // Window is wider - black bars on sides
                 // Calculate viewport size in pixels and floor for pixel-perfect scaling
                 float pixelHeight = static_cast<float>(windowSize.y);
                 float pixelWidth = std::floor(pixelHeight * gameAspect);
-                
+
                 viewportHeight = 1.0f;
                 viewportWidth = pixelWidth / windowSize.x;
                 offsetX = (1.0f - viewportWidth) / 2.0f;
@@ -1958,69 +1999,48 @@ void GameEngine::updateViewport() {
                 // Calculate viewport size in pixels and floor for pixel-perfect scaling
                 float pixelWidth = static_cast<float>(windowSize.x);
                 float pixelHeight = std::floor(pixelWidth / gameAspect);
-                
+
                 viewportWidth = 1.0f;
                 viewportHeight = pixelHeight / windowSize.y;
                 offsetY = (1.0f - viewportHeight) / 2.0f;
             }
-            
-            gameView.setViewport(sf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
-            break;
+
+            return mcrf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight);
         }
     }
-    
-    // Apply the view (a headless target not yet created gets it when it is, #451)
-    if (render_target) render_target->setView(gameView);
-    main_overlay.resize(windowSize);   // #730: the overlay spans the window, in window pixels
+    return mcrf::FloatRect(0, 0, 1, 1);
+}
+
+mcrf::render::View GameEngine::gameViewFor(mcrf::Vector2u target) const {
+    // The game resolution, centred on whole-pixel coordinates for pixel-perfect rendering:
+    // centre floor(res / 2), size res (the world's left edge is centre - size / 2, which is
+    // where ViewMapping.h puts it too).
+    const float w = static_cast<float>(gameResolution.x), h = static_cast<float>(gameResolution.y);
+    const float cx = std::floor(gameResolution.x / 2.0f), cy = std::floor(gameResolution.y / 2.0f);
+    const mcrf::FloatRect vp = viewportFraction(target);
+    // Rounded as SFML's RenderTarget::getViewport rounds a view's fractional viewport.
+    const mcrf::IntRect px(static_cast<int>(0.5f + target.x * vp.left),
+                           static_cast<int>(0.5f + target.y * vp.top),
+                           static_cast<int>(0.5f + target.x * vp.width),
+                           static_cast<int>(0.5f + target.y * vp.height));
+    return {mcrf::FloatRect(cx - w / 2.f, cy - h / 2.f, w, h), px};
+}
+
+void GameEngine::updateViewport() {
+    // The views are computed per pass (gameViewFor); only the overlay keeps a size.
+    main_overlay.resize(renderSize());   // #730: the overlay spans the window, in window pixels
 }
 
 // #730: one written-out mapping on every backend (src/ViewMapping.h): SFML's
 // mapPixelToCoords for the (unrotated) game view, from the render size, whether or not the
 // target exists yet (#451). SDL2's and the headless build's View transforms and
 // mapPixelToCoords do not agree with SFML's, so neither is used.
-sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const {
-    return mcrf::pixelToCoords(windowPos, gameView, renderSize());
+mcrf::Vector2f GameEngine::windowToGameCoords(const mcrf::Vector2f& windowPos) const {
+    return mcrf::pixelToCoords(windowPos, gameView());
 }
 
-sf::Vector2f GameEngine::gameToWindowCoords(const sf::Vector2f& gamePos) const {
-    return mcrf::coordsToPixel(gamePos, gameView, renderSize());
-}
-
-// #106 - Shader intermediate texture: shared texture for shader rendering
-void GameEngine::initShaderIntermediate(unsigned int width, unsigned int height) {
-    if (!sf::Shader::isAvailable()) {
-        std::cerr << "GameEngine: Shaders not available, skipping intermediate texture init" << std::endl;
-        return;
-    }
-
-    if (!shaderIntermediate) {
-        shaderIntermediate = std::make_unique<sf::RenderTexture>();
-    }
-
-    if (!shaderIntermediate->create(width, height)) {
-        std::cerr << "GameEngine: Failed to create shader intermediate texture ("
-                  << width << "x" << height << ")" << std::endl;
-        shaderIntermediate.reset();
-        shaderIntermediateInitialized = false;
-        return;
-    }
-
-    shaderIntermediate->setSmooth(false);  // Pixel-perfect rendering
-    shaderIntermediateInitialized = true;
-}
-
-sf::RenderTexture& GameEngine::getShaderIntermediate() {
-    if (!shaderIntermediateInitialized) {
-        // Initialize with game resolution from the engine instance
-        unsigned int w = 1024, h = 768;
-        if (Resources::game) {
-            auto res = Resources::game->getGameResolution();
-            w = res.x;
-            h = res.y;
-        }
-        initShaderIntermediate(w, h);
-    }
-    return *shaderIntermediate;
+mcrf::Vector2f GameEngine::gameToWindowCoords(const mcrf::Vector2f& gamePos) const {
+    return mcrf::coordsToPixel(gamePos, gameView());
 }
 
 // #153 - Headless simulation control: step() advances simulation time
@@ -2162,12 +2182,7 @@ float GameEngine::runSimFrame(int ms, float actual_dt) {
     // lock holders observe a fully-settled frame, and the main thread parks here (GIL
     // released) until every holder is done. Guarded by hasWaiting(), so the no-threads
     // case is one relaxed atomic load per frame.
-    if (frameLock.hasWaiting()) {
-        frameLock.openWindow();
-        Py_BEGIN_ALLOW_THREADS
-        frameLock.closeWindow();  // Wait for all lock holders to complete
-        Py_END_ALLOW_THREADS
-    }
+    parkForLockHolders();
 
     currentFrame++;
 
@@ -2232,8 +2247,8 @@ int GameEngine::advance(int ms) {
 // the path a screenshot takes, and -- since step() deliberately never renders -- it is
 // how a headless script gets real render metrics without the clock moving. Draws into the
 // current render target; captureFrame() points that at an offscreen texture first.
-void GameEngine::renderScene() {
-    sf::RenderTarget& target = getRenderTarget();  // #451: created here when headless
+void GameEngine::renderScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
+    if (!target) requireBackbuffer();   // #451
 
     RenderScope renderScope(render_in_progress);
     metrics.beginRender();
@@ -2241,11 +2256,12 @@ void GameEngine::renderScene() {
     // Handle scene transitions
     if (transition.type != TransitionType::None) {
         transition.update(0);  // Don't advance transition time, just render current state
-        target.clear();
-        transition.render(target);
+        auto pass = target ? render_context->beginPass(*target, mcrf::Color::Black, view)
+                           : render_context->beginBackbufferPass(mcrf::Color::Black, view);
+        transition.render(*render_context);
     } else {
         // Normal scene rendering
-        currentScene()->render();
+        drawCurrentScene(target, view);
     }
 
     metrics.endRender();
@@ -2254,7 +2270,7 @@ void GameEngine::renderScene() {
 // #584: see GameEngine.h.
 int GameEngine::saveStartupScreenshot() {
     const std::string path = config.screenshot_path.empty() ? "screenshot.png" : config.screenshot_path;
-    sf::Image image;
+    mcrf::Image image;
     if (!captureFrame(image)) {   // a Python error is set
         PyErr_Print();
         std::cerr << "mcrogueface: --screenshot: could not draw the scene for '" << path << "'"
@@ -2270,16 +2286,21 @@ int GameEngine::saveStartupScreenshot() {
         const int code = McRFPy_API::exit_code.load();
         return code != 0 ? code : 1;
     }
-    if (!image.saveToFile(path)) {  // SFML has printed its own reason
-        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "'" << std::endl;
+    std::string why;
+    if (!image.saveToFile(path, &why)) {
+        std::cerr << "mcrogueface: --screenshot: could not write '" << path << "': " << why << std::endl;
         return 1;
     }
     return 0;
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.
-bool GameEngine::captureFrame(sf::Image& out) {
-    getRenderTarget();  // raises NoDisplayError here, before any state is touched
+bool GameEngine::captureFrame(mcrf::Image& out, bool with_overlay) {
+    return runOnDeviceThread("screenshot", [&] { return captureOnDeviceThread(out, with_overlay); });
+}
+
+bool GameEngine::captureOnDeviceThread(mcrf::Image& out, bool with_overlay) {
+    requireBackbuffer();  // raises NoDisplayError here, before any state is touched
     if (render_in_progress) {
         // From inside a render pass (a warnings hook run by a first-draw TextureWarning, in
         // the capture's own render or in a normal frame's): the frame is half drawn, and
@@ -2290,37 +2311,94 @@ bool GameEngine::captureFrame(sf::Image& out) {
         return false;
     }
 
-    if (headless) {
-        // The headless target is already an offscreen texture.
-        renderScene();
-        headless_renderer->display();
-        out = static_cast<sf::RenderTexture&>(headless_renderer->getRenderTarget())
-                  .getTexture().copyToImage();
-        return true;
-    }
-
-    // Windowed: draw into an offscreen texture the size of the window, through the same
-    // view (so letterboxing matches the window), and leave the window alone.
-    const sf::Vector2u size = window->getSize();
-    if (!capture_target || capture_target->getSize() != size) {
-        auto fresh = std::make_unique<sf::RenderTexture>();
-        if (!fresh->create(size.x, size.y)) {
-            PyErr_Format(PyExc_RuntimeError,
-                "screenshot: could not create a %ux%u offscreen render target", size.x, size.y);
-            return false;
+    // Headless: the backbuffer is already an offscreen texture. Windowed: draw into an
+    // offscreen target the size of the window, through the same view (so letterboxing
+    // matches the window), and leave the window alone.
+    const mcrf::Vector2u size = renderSize();
+    const mcrf::render::Target* target = nullptr;
+    if (!headless) {
+        if (!capture_target || capture_target.size() != size) {
+            try {
+                capture_target = mcrf::render::Target::create(size);
+            } catch (const mcrf::render::DeviceError&) {
+                PyErr_Format(PyExc_RuntimeError,
+                    "screenshot: could not create a %ux%u offscreen render target", size.x, size.y);
+                return false;
+            }
         }
-        capture_target = std::move(fresh);
+        target = &capture_target;
     }
-    capture_target->setView(gameView);
+    try {
+        // #755 S12: inside the try, so a device that cannot draw at all (the null backend's
+        // acquireBackbuffer) is this call's RuntimeError.
+        renderScene(target, gameViewFor(size));
+        if (with_overlay && !main_overlay.empty()) {   // a second pass, as doFrame draws it
+            const mcrf::render::View v = main_overlay.view(size);
+            auto pass = target ? render_context->beginPass(*target, std::nullopt, v)
+                               : render_context->beginBackbufferPass(std::nullopt, v);
+            main_overlay.draw(*render_context);
+        }
+        // #755: the readback; false with a RuntimeError set when the device cannot read.
+        out = render_context->read(target ? target->handle() : mcrf::render::TextureHandle{},
+                                   mcrf::IntRect(0, 0, int(size.x), int(size.y)));
+        return true;
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());
+        return false;
+    }
+}
 
-    struct TargetSwap {  // restores the window as the render target, however the render ends
-        sf::RenderTarget*& slot;
-        sf::RenderTarget* saved;
-        TargetSwap(sf::RenderTarget*& s, sf::RenderTarget* t) : slot(s), saved(s) { slot = t; }
-        ~TargetSwap() { slot = saved; }
-    } swap(render_target, capture_target.get());
-    renderScene();
-    capture_target->display();
-    out = capture_target->getTexture().copyToImage();
-    return true;
+// #755 S5: see GameEngine.h.
+bool GameEngine::runOnDeviceThread(const char* what, const std::function<bool()>& work) {
+    if (mcrf::render::onDeviceThread()) return work();
+    if (!FrameLock::heldByCurrentThread()) {
+        PyErr_Format(PyExc_RuntimeError,
+            "%s: called on a thread other than the engine's main thread without holding "
+            "mcrfpy.lock(); rendering happens on the main thread, which does it for a thread "
+            "inside a `with mcrfpy.lock():` block", what);
+        return false;
+    }
+    bool ok = false;
+    PyObject* raised = nullptr;          // the Python exception `work` set, handed over
+    std::exception_ptr thrown;           // or the C++ one it threw
+    FrameLock::DeviceTask task;
+    task.run = [&] {
+        try {
+            ok = work();
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+        if (!ok && PyErr_Occurred()) raised = PyErr_GetRaisedException();
+    };
+    if (!frameLock.post(&task)) {
+        PyErr_Format(PyExc_RuntimeError,
+            "%s: this thread holds mcrfpy.lock(), but the thread waiting for it is not the "
+            "engine's main thread (another thread drives the clock with step()/advance()), so "
+            "nothing can render for it; call it on the main thread", what);
+        return false;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    frameLock.waitFor(&task);
+    Py_END_ALLOW_THREADS
+    if (thrown) {
+        Py_XDECREF(raised);
+        std::rethrow_exception(thrown);
+    }
+    if (raised) PyErr_SetRaisedException(raised);
+    return ok;
+}
+
+void GameEngine::parkForLockHolders() {
+    if (!frameLock.hasWaiting()) return;
+    frameLock.openWindow(mcrf::render::onDeviceThread());
+    // Release the GIL so waiting threads can run their mcrfpy.lock() blocks; take it back
+    // only to run a holder's DeviceTask (#755 S5).
+    Py_BEGIN_ALLOW_THREADS
+    while (FrameLock::DeviceTask* task = frameLock.closeWindowOrTask()) {
+        Py_BLOCK_THREADS
+        task->run();
+        Py_UNBLOCK_THREADS
+        frameLock.finished(task);
+    }
+    Py_END_ALLOW_THREADS
 }

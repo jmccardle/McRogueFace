@@ -1941,7 +1941,7 @@ PyStatus McRFPy_API::init_python_with_config(const McRogueFaceConfig& config)
 void McRFPy_API::setSpriteTexture(int ti)
 {
     int tx = ti % texture_width, ty = ti / texture_width;
-    sprite.setTextureRect(sf::IntRect(
+    sprite.setTextureRect(mcrf::IntRect(
                 tx * texture_size,
                 ty * texture_size,
                 texture_size, texture_size));
@@ -1972,7 +1972,7 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
     McRFPy_API::mcrf_module = PyImport_ImportModule("mcrfpy");
 
     //sprite.setTexture(texture);
-    //sprite.setScale(sf::Vector2f(4.0f, 4.0f));
+    //sprite.setScale(mcrf::Vector2f(4.0f, 4.0f));
     //setSpriteTexture(0);
 }
 
@@ -2307,7 +2307,7 @@ PyObject* McRFPy_API::_setScene(PyObject* self, PyObject* args) {
 	
 	try {
 		game->changeScene(newscene, transition_type, duration);
-	} catch (const mcrf::NoDisplayError& e) {  // #451
+	} catch (const std::runtime_error& e) {  // #451 no display; #755 a transition's targets
 		PyErr_SetString(PyExc_RuntimeError, e.what());
 		return NULL;
 	}
@@ -2908,7 +2908,7 @@ PyObject* McRFPy_API::_getMetrics(PyObject* self, PyObject* args) {
     ok &= mcrf::dict_steal(dict, "lock_waiting", PyLong_FromLong(game->getFrameLock().waitingCount())) == 0;
     ok &= mcrf::dict_steal(dict, "lock_windows", PyLong_FromUnsignedLongLong(game->getFrameLock().windowsOpened())) == 0;
     ok &= mcrf::dict_steal(dict, "lock_admissions", PyLong_FromUnsignedLongLong(game->getFrameLock().admissions())) == 0;
-    ok &= mcrf::dict_steal(dict, "runtime", PyFloat_FromDouble(game->runtime.getElapsedTime().asSeconds())) == 0;
+    ok &= mcrf::dict_steal(dict, "runtime", PyFloat_FromDouble(game->runtime.elapsedSeconds())) == 0;
 
     // #396 - The SIMULATION clock, in integer milliseconds. The _ms suffix is deliberate:
     // the sibling "runtime" key is float SECONDS, and mistaking one for the other is the

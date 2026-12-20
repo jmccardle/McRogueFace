@@ -230,11 +230,6 @@ void UIDrawable::click_unregister()
     if (input_hooks) input_hooks->click.reset();
 }
 
-void UIDrawable::render()
-{
-    render(sf::Vector2f(), Resources::game->getRenderTarget());
-}
-
 PyObject* UIDrawable::get_click(PyObject* self, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure)); // trust me bro, it's an Enum
     PyObject* ptr = nullptr;
@@ -439,8 +434,8 @@ int UIDrawable::set_name(PyObject* self, PyObject* value, void* closure) {
 
 void UIDrawable::enableRenderTexture(unsigned int width, unsigned int height) {
     // A different size discards the texture; the next draw creates it (#451).
-    if (render_texture_size != sf::Vector2u(width, height)) render_texture.reset();
-    render_texture_size = sf::Vector2u(width, height);
+    if (render_texture_size != mcrf::Vector2u(width, height)) render_texture.reset();
+    render_texture_size = mcrf::Vector2u(width, height);
     use_render_texture = true;
     render_dirty = true;
 }
@@ -448,15 +443,18 @@ void UIDrawable::enableRenderTexture(unsigned int width, unsigned int height) {
 bool UIDrawable::realizeRenderTexture() {
     if (!use_render_texture) return false;
     if (render_texture) return true;
-    auto texture = std::make_unique<sf::RenderTexture>();
-    if (!texture->create(render_texture_size.x, render_texture_size.y)) {
+    try {
+        render_texture = mcrf::render::Target::create(render_texture_size);
+    } catch (const mcrf::render::DeviceError& e) {
+        // Degrade (plan-755 §2.10): drawn uncached from now on.
         std::cerr << "[McRogueFace] Warning: Failed to create RenderTexture ("
-                  << render_texture_size.x << "x" << render_texture_size.y << ")" << std::endl;
+                  << render_texture_size.x << "x" << render_texture_size.y << "): " << e.what() << std::endl;
         use_render_texture = false;
         return false;
     }
-    render_texture = std::move(texture);
-    render_sprite.setTexture(render_texture->getTexture(), true);  // new size: reset the rect
+    // The whole texture (what sf::Sprite::setTexture(texture, true) set for a new size).
+    render_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(render_texture_size.x),
+                                               static_cast<int>(render_texture_size.y)));
     render_dirty = true;
     return true;
 }
@@ -465,37 +463,20 @@ void UIDrawable::disableRenderTexture() {
     if (!use_render_texture) return;
 
     render_texture.reset();
-    render_sprite = sf::Sprite();  // Clear stale texture reference
+    render_sprite = mcrf::render::Sprite();
     use_render_texture = false;
     render_dirty = true;
 }
 
-void UIDrawable::updateRenderTexture() {
-    if (!realizeRenderTexture()) {
-        return;
-    }
-    
-    // Clear the RenderTexture
-    render_texture->clear(sf::Color::Transparent);
-    
-    // Render content to RenderTexture
-    // This will be overridden by derived classes
-    // For now, just display the texture
-    render_texture->display();
-    
-    // Update the sprite
-    render_sprite.setTexture(render_texture->getTexture());
-}
-
 // #426: shared property setters. The Python setters and the animation system both
 // call these, so assigning and animating a shared property have the same effect.
-void UIDrawable::assignPosition(sf::Vector2f p) {
+void UIDrawable::assignPosition(mcrf::Vector2f p) {
     position = p;
     onPositionChanged();
     markCompositeDirty();  // #290: position change invalidates parent cache
 }
 
-void UIDrawable::assignSize(sf::Vector2f s) {
+void UIDrawable::assignSize(mcrf::Vector2f s) {
     resize(s.x, s.y);
     markDirty();  // #290: size change invalidates own + parent cache
 }
@@ -505,7 +486,7 @@ void UIDrawable::assignRotation(float degrees) {
     markDirty();
 }
 
-void UIDrawable::assignOrigin(sf::Vector2f o) {
+void UIDrawable::assignOrigin(mcrf::Vector2f o) {
     origin = o;
     markDirty();
 }
@@ -545,7 +526,7 @@ bool UIDrawable::setProperty(const std::string& name, int value) {
     return false;
 }
 
-bool UIDrawable::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UIDrawable::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     const unsigned shared = sharedProperties();
     if ((shared & SHARED_POSITION) && name == "pos") { assignPosition(value); return true; }
     if ((shared & SHARED_SIZE) && name == "size") { assignSize(value); return true; }
@@ -573,7 +554,7 @@ bool UIDrawable::getProperty(const std::string& name, int& value) const {
     return false;
 }
 
-bool UIDrawable::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UIDrawable::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     const unsigned shared = sharedProperties();
     if ((shared & SHARED_POSITION) && name == "pos") { value = position; return true; }
     if ((shared & SHARED_SIZE) && name == "size") {
@@ -626,8 +607,8 @@ int UIDrawable::set_float_member(PyObject* self, PyObject* value, void* closure)
     if (!mcrf::to_float(value, val, member >= 0 && member < 4 ? member_names[member] : "value")) return -1;
     
     // #426: the same setters the animation system uses
-    const sf::Vector2f p = drawable->position;
-    const sf::FloatRect b = drawable->layoutBounds();
+    const mcrf::Vector2f p = drawable->position;
+    const mcrf::FloatRect b = drawable->layoutBounds();
     switch (member) {
         case 0: drawable->assignPosition({val, p.y}); break;        // x
         case 1: drawable->assignPosition({p.x, val}); break;        // y
@@ -658,7 +639,7 @@ int UIDrawable::set_pos(PyObject* self, PyObject* value, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return -1;
 
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "pos")) return -1;
     drawable->assignPosition(v);
     return 0;
@@ -670,14 +651,14 @@ PyObject* UIDrawable::get_size_vec(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
     auto b = drawable->layoutBounds();
-    return PyVector(sf::Vector2f(b.width, b.height)).pyObject();
+    return PyVector(mcrf::Vector2f(b.width, b.height)).pyObject();
 }
 
 int UIDrawable::set_size_vec(PyObject* self, PyObject* value, void* closure) {
     PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return -1;
-    sf::Vector2f size;
+    mcrf::Vector2f size;
     if (!mcrf::to_vector2f(value, size, "size")) return -1;
     if (!drawable->checkSize(size)) return -1;  // a Grid's camera invariant (#558)
     drawable->assignSize(size);
@@ -720,7 +701,7 @@ int UIDrawable::set_origin(PyObject* self, PyObject* value, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return -1;
 
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "origin")) return -1;
     drawable->assignOrigin(v);
     return 0;
@@ -773,7 +754,7 @@ PyObject* UIDrawable::get_grid_pos(PyObject* self, void* closure) {
     }
 
     // Calculate grid position from pixel position
-    sf::Vector2f cell_size = grid->getEffectiveCellSize();
+    mcrf::Vector2f cell_size = grid->getEffectiveCellSize();
     float grid_x = drawable->position.x / cell_size.x;
     float grid_y = drawable->position.y / cell_size.y;
 
@@ -807,12 +788,12 @@ int UIDrawable::set_grid_pos(PyObject* self, PyObject* value, void* closure) {
     }
 
     // Parse the grid position value: the checked converter (#540)
-    sf::Vector2f grid_pos;
+    mcrf::Vector2f grid_pos;
     if (!mcrf::to_vector2f(value, grid_pos, "grid_pos")) return -1;
     const float grid_x = grid_pos.x, grid_y = grid_pos.y;
 
     // Convert grid position to pixel position
-    sf::Vector2f cell_size = grid->getEffectiveCellSize();
+    mcrf::Vector2f cell_size = grid->getEffectiveCellSize();
     if (!mcrf::require_finite((double)grid_x * cell_size.x, "grid_pos") ||
         !mcrf::require_finite((double)grid_y * cell_size.y, "grid_pos")) return -1;
     drawable->position.x = grid_x * cell_size.x;
@@ -843,8 +824,8 @@ PyObject* UIDrawable::get_grid_size(PyObject* self, void* closure) {
     }
 
     // Calculate grid size from pixel size
-    sf::FloatRect bounds = drawable->layoutBounds();
-    sf::Vector2f cell_size = grid->getEffectiveCellSize();
+    mcrf::FloatRect bounds = drawable->layoutBounds();
+    mcrf::Vector2f cell_size = grid->getEffectiveCellSize();
     float grid_w = bounds.width / cell_size.x;
     float grid_h = bounds.height / cell_size.y;
 
@@ -878,12 +859,12 @@ int UIDrawable::set_grid_size(PyObject* self, PyObject* value, void* closure) {
     }
 
     // Parse the grid size value: the checked converter (#540)
-    sf::Vector2f grid_sz;
+    mcrf::Vector2f grid_sz;
     if (!mcrf::to_vector2f(value, grid_sz, "grid_size")) return -1;
     const float grid_w = grid_sz.x, grid_h = grid_sz.y;
 
     // Convert grid size to pixel size and resize
-    sf::Vector2f cell_size = grid->getEffectiveCellSize();
+    mcrf::Vector2f cell_size = grid->getEffectiveCellSize();
     if (!mcrf::require_finite((double)grid_w * cell_size.x, "grid_size") ||
         !mcrf::require_finite((double)grid_h * cell_size.y, "grid_size")) return -1;
     drawable->resize(grid_w * cell_size.x, grid_h * cell_size.y);
@@ -1086,96 +1067,97 @@ void UIDrawable::removeFromParent() {
 
 // #692: the one origin convention (UIDrawable.h). origin is only the pivot, so an
 // unrotated drawable is a plain translation whatever its origin.
-sf::Transform UIDrawable::localToParent() const {
-    sf::Transform t;
-    t.translate(position);
+// #755: combined step for step as sf::Transform's translate/rotate combine (the matrix is
+// bit-identical to the sf::Transform this used to return).
+mcrf::render::Affine2D UIDrawable::localToParent() const {
+    using mcrf::render::Affine2D;
+    Affine2D t = Affine2D{} * Affine2D::translate(position);
     if (rotation != 0.0f) {
-        t.translate(origin);
-        t.rotate(rotation);
-        t.translate(-origin);
+        t = t * Affine2D::translate(origin);
+        t = t * Affine2D::rotate(rotation);
+        t = t * Affine2D::translate(-origin);
     }
     return t;
 }
 
-// The point versions do their own arithmetic rather than go through sf::Transform: the
-// MCRF_HEADLESS build's Transform is a no-op, and hit-testing and bounds must work there.
-sf::Vector2f UIDrawable::localToParentPoint(sf::Vector2f l) const {
+// The point versions do their own arithmetic: hit-testing and bounds need nothing from a
+// renderer (they work in the null backend, which has none).
+mcrf::Vector2f UIDrawable::localToParentPoint(mcrf::Vector2f l) const {
     if (rotation == 0.0f) return position + l;
     const double rad = rotation * 3.14159265358979323846 / 180.0;
     const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
-    const sf::Vector2f d = l - origin;
-    return position + origin + sf::Vector2f(c * d.x - s * d.y, s * d.x + c * d.y);
+    const mcrf::Vector2f d = l - origin;
+    return position + origin + mcrf::Vector2f(c * d.x - s * d.y, s * d.x + c * d.y);
 }
 
-sf::Vector2f UIDrawable::parentToLocal(sf::Vector2f p) const {
+mcrf::Vector2f UIDrawable::parentToLocal(mcrf::Vector2f p) const {
     if (rotation == 0.0f) return p - position;
     const double rad = rotation * 3.14159265358979323846 / 180.0;
     const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
-    const sf::Vector2f d = p - position - origin;   // R^-1 = R(-rotation)
-    return origin + sf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
+    const mcrf::Vector2f d = p - position - origin;   // R^-1 = R(-rotation)
+    return origin + mcrf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
 }
 
-sf::FloatRect UIDrawable::boundsOfLocalPoints(const sf::Vector2f* pts, size_t n) const {
-    if (n == 0) return sf::FloatRect(position.x, position.y, 0.f, 0.f);
-    sf::Vector2f lo = localToParentPoint(pts[0]), hi = lo;
+mcrf::FloatRect UIDrawable::boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const {
+    if (n == 0) return mcrf::FloatRect(position.x, position.y, 0.f, 0.f);
+    mcrf::Vector2f lo = localToParentPoint(pts[0]), hi = lo;
     for (size_t i = 1; i < n; ++i) {
-        const sf::Vector2f p = localToParentPoint(pts[i]);
+        const mcrf::Vector2f p = localToParentPoint(pts[i]);
         lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
         hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
-sf::FloatRect UIDrawable::drawnBounds() const {
-    const sf::FloatRect b = localBounds();
-    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+mcrf::FloatRect UIDrawable::drawnBounds() const {
+    const mcrf::FloatRect b = localBounds();
+    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
                                      {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
     return boundsOfLocalPoints(corners, 4);
 }
 
-sf::Transform UIDrawable::drawTransform(sf::Vector2f offset) const {
-    sf::Transform t;
-    t.translate(offset);
+mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {
+    using mcrf::render::Affine2D;
+    Affine2D t = Affine2D{} * Affine2D::translate(offset);
     if (rotation != 0.0f) {
-        // translate(position) * pivot * translate(-position) = rotation about position + origin
-        const sf::Vector2f pivot = position + origin;
-        t.translate(pivot);
-        t.rotate(rotation);
-        t.translate(-pivot);
+        const mcrf::Vector2f pivot = position + origin;
+        t = t * Affine2D::translate(pivot);
+        t = t * Affine2D::rotate(rotation);
+        t = t * Affine2D::translate(-pivot);
     }
     return t;
 }
 
 // #730: the coordinate chain (see the header). Each level is the transform the hit test applies
 // on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
-sf::Vector2f UIDrawable::rootToLocal(sf::Vector2f p) const {
+mcrf::Vector2f UIDrawable::rootToLocal(mcrf::Vector2f p) const {
     auto par = parent.lock();
     return parentToLocal(par ? par->localToChildren(par->rootToLocal(p)) : p);
 }
 
-sf::Vector2f UIDrawable::localToRoot(sf::Vector2f local) const {
-    const sf::Vector2f p = localToParentPoint(local);
+mcrf::Vector2f UIDrawable::localToRoot(mcrf::Vector2f local) const {
+    const mcrf::Vector2f p = localToParentPoint(local);
     auto par = parent.lock();
     return par ? par->localToRoot(par->childrenToLocal(p)) : p;
 }
 
-sf::Vector2f UIDrawable::sceneOffset() const {
+mcrf::Vector2f UIDrawable::sceneOffset() const {
     const UIDrawable* top = this;
     std::shared_ptr<UIDrawable> hold;
     for (auto p = parent.lock(); p; p = p->parent.lock()) hold = p;
     if (hold) top = hold.get();
     auto scene = top->parent_scene.lock();
-    return scene ? scene->position : sf::Vector2f(0.f, 0.f);
+    return scene ? scene->position : mcrf::Vector2f(0.f, 0.f);
 }
 
-sf::Vector2f UIDrawable::parentSpaceToGlobal(sf::Vector2f p) const {
+mcrf::Vector2f UIDrawable::parentSpaceToGlobal(mcrf::Vector2f p) const {
     auto par = parent.lock();
     return par ? par->localToGlobal(par->childrenToLocal(p)) : p + sceneOffset();
 }
 
 // #102 - Global position: where `pos` is in game coordinates (#730: the parents' full transform,
 // a ScrollView's scroll and the scene's pos included; it used to add the parents' positions).
-sf::Vector2f UIDrawable::get_global_position() const {
+mcrf::Vector2f UIDrawable::get_global_position() const {
     return parentSpaceToGlobal(position);
 }
 
@@ -1186,28 +1168,28 @@ sf::Vector2f UIDrawable::get_global_position() const {
 // global_position: unparented, global_bounds == bounds for every type.
 // #730: the corners go through the same chain as global_position (a rotated ancestor gives
 // the axis-aligned box of the transformed corners).
-sf::FloatRect UIDrawable::get_global_bounds() const {
-    const sf::FloatRect b = drawnBounds();
-    const sf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+mcrf::FloatRect UIDrawable::get_global_bounds() const {
+    const mcrf::FloatRect b = drawnBounds();
+    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
                                      {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
-    sf::Vector2f g[4];
+    mcrf::Vector2f g[4];
     bool translation = true;   // every corner moved by the same offset: keep the size exact
     for (int i = 0; i < 4; ++i) {
         g[i] = parentSpaceToGlobal(corners[i]);
         if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
     }
-    if (translation) return sf::FloatRect(g[0].x, g[0].y, b.width, b.height);
-    sf::Vector2f lo = g[0], hi = g[0];
+    if (translation) return mcrf::FloatRect(g[0].x, g[0].y, b.width, b.height);
+    mcrf::Vector2f lo = g[0], hi = g[0];
     for (int i = 1; i < 4; ++i) {
         lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
         hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
 // #138 - Hit testing
 bool UIDrawable::contains_point(float x, float y) const {
-    sf::FloatRect global_bounds = get_global_bounds();
+    mcrf::FloatRect global_bounds = get_global_bounds();
     return global_bounds.contains(x, y);
 }
 
@@ -1314,18 +1296,14 @@ bool UIDrawable::getShaderProperty(const std::string& name, float& value) const 
         return false;
     }
 
-    // UniformEntry is variant<UniformValue, shared_ptr<PropertyBinding>, shared_ptr<CallableBinding>>
-    // UniformValue is variant<float, vec2, vec3, vec4>
-    // So we need to check for UniformValue first, then extract the float from it
-
-    // Try to extract static UniformValue from the entry
+    // UniformEntry is variant<UniformValue, shared_ptr<PropertyBinding>, shared_ptr<CallableBinding>>;
+    // a UniformValue is a float when its count is 1 (vec2/vec3/vec4 otherwise)
     if (const auto* uval = std::get_if<UniformValue>(entry)) {
-        // Now try to extract float from UniformValue
-        if (const float* fval = std::get_if<float>(uval)) {
-            value = *fval;
+        if (uval->count == 1) {
+            value = uval->v[0];
             return true;
         }
-        // Could be vec2/vec3/vec4 - not a float, return false
+        // vec2/vec3/vec4 - not a float, return false
         return false;
     }
 
@@ -1392,7 +1370,7 @@ int UIDrawable::set_shader(PyObject* self, PyObject* value, void* closure) {
     }
 
     PyShaderObject* shader_obj = (PyShaderObject*)value;
-    if (!shader_obj->shader) {
+    if (!shader_obj->program) {
         PyErr_SetString(PyExc_ValueError, "Shader is not valid (compilation failed?)");
         return -1;
     }
@@ -1612,7 +1590,7 @@ PyObject* UIDrawable::get_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->drawnBounds();
+    mcrf::FloatRect bounds = drawable->drawnBounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -1644,7 +1622,7 @@ PyObject* UIDrawable::get_global_bounds_py(PyObject* self, void* closure) {
     UIDrawable* drawable = extractDrawable(self, objtype);
     if (!drawable) return NULL;
 
-    sf::FloatRect bounds = drawable->get_global_bounds();
+    mcrf::FloatRect bounds = drawable->get_global_bounds();
 
     // Get Vector type
     PyObject* vector_type = (PyObject*)&mcrfpydef::PyVectorType;
@@ -1908,7 +1886,7 @@ PyObject* UIDrawable_convert_impl(const std::shared_ptr<UIDrawable>& target, PyO
         PyErr_SetString(PyExc_RuntimeError, "drawable is not initialized");
         return nullptr;
     }
-    sf::Vector2f p;
+    mcrf::Vector2f p;
     if (!mcrf::to_vector2f(pos, p, "pos")) return nullptr;
     return PyVector(to_local ? target->globalToLocal(p) : target->localToGlobal(p)).pyObject();
 }
@@ -2082,7 +2060,7 @@ void UIDrawable::setDraggable(bool on) {
 
 mcrf::InputResult UIDrawable::dragInput(const mcrf::InputEvent& ev, mcrf::InputResult python) {
     using mcrf::InputKind; using mcrf::InputResult;
-    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+    if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left) {
         if (ev.state == mcrf::KeyState::Pressed) {
             // Only a press nobody consumed (nor failed on), on a drawable we can locate.
             if (python != InputResult::Pass || !draggable_ || !ev.located || McRFPy_API::exitPending())
@@ -2100,7 +2078,7 @@ mcrf::InputResult UIDrawable::dragInput(const mcrf::InputEvent& ev, mcrf::InputR
     if (ev.kind == InputKind::MouseMove && dragging_ && ev.located) {
         // The grabbed point goes under the pointer: both in the parent's space, so the parent's
         // own transform (a moved or nested parent) and this drawable's rotation are honoured.
-        const sf::Vector2f delta = localToParentPoint(ev.local) - localToParentPoint(drag_grab_);
+        const mcrf::Vector2f delta = localToParentPoint(ev.local) - localToParentPoint(drag_grab_);
         if (delta.x != 0.f || delta.y != 0.f) {
             assignPosition(position + delta);   // #426: the `pos` setter's path (marks dirty)
             if (auto* game = McRFPy_API::game) {
@@ -2124,7 +2102,7 @@ void UIDrawable::sortByZIndex(std::vector<std::shared_ptr<UIDrawable>>& kids, bo
 // (pos: Vector, button: MouseButton, action: InputState) for a button event,
 // at the event's game position. New reference, or null with the error printed (an engine-side
 // failure: user code cannot cause it).
-PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
+PyObject* mcrf::click_args(const mcrf::InputEvent& ev, mcrf::Vector2f pos) {
     mcrf::PyRef vec{PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", pos.x, pos.y)};
     mcrf::PyRef button{vec ? PyMouseButton::member_for(ev) : nullptr};
     mcrf::PyRef state{button ? PyInputState::get_enum_member(
@@ -2138,7 +2116,7 @@ PyObject* mcrf::click_args(const mcrf::InputEvent& ev, sf::Vector2f pos) {
 // always received: the event's code through its legacy name (a code without one is
 // Key.UNKNOWN). New reference, or null with the error printed (engine-side, like click_args).
 PyObject* mcrf::key_args(const mcrf::InputEvent& ev) {
-    const sf::Keyboard::Key code = PyKey::from_legacy_string(ActionCode::key_str(ev.key).c_str());
+    const mcrf::Key code = PyKey::from_legacy_string(ActionCode::key_str(ev.key).c_str());
     mcrf::PyRef key{PyKey::get_enum_member(static_cast<int>(code))};
     const int state = ev.state == KeyState::Released ? 1 : ev.state == KeyState::Repeated ? 2 : 0;
     mcrf::PyRef action{key ? PyInputState::get_enum_member(state) : nullptr};
@@ -2243,21 +2221,21 @@ void UIDrawable::applyAlignment() {
 
     if (p) {
         // Parent is another UIDrawable (Frame, Grid, etc.)
-        sf::FloatRect parent_bounds = p->layoutBounds();
+        mcrf::FloatRect parent_bounds = p->layoutBounds();
         pw = parent_bounds.width;
         ph = parent_bounds.height;
     } else if (!parent_scene.expired()) {
         // Parent is a Scene - use window's game resolution
         GameEngine* game = McRFPy_API::game;
         if (!game) return;
-        sf::Vector2u resolution = game->getGameResolution();
+        mcrf::Vector2u resolution = game->getGameResolution();
         pw = static_cast<float>(resolution.x);
         ph = static_cast<float>(resolution.y);
     } else {
         return;  // No parent at all = can't align
     }
 
-    sf::FloatRect self_bounds = layoutBounds();
+    mcrf::FloatRect self_bounds = layoutBounds();
     float cw = self_bounds.width, ch = self_bounds.height;
 
     // Use specific margins if set (>= 0), otherwise inherit from general margin
@@ -2321,7 +2299,7 @@ void UIDrawable::applyAlignment() {
         offset_y = position.y - self_bounds.top;
     }
 
-    assignPosition(sf::Vector2f(x + offset_x, y + offset_y));
+    assignPosition(mcrf::Vector2f(x + offset_x, y + offset_y));
 }
 
 void UIDrawable::setAlignment(AlignmentType align) {

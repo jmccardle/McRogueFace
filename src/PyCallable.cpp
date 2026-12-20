@@ -107,7 +107,7 @@ PyHoverCallable::PyHoverCallable()
 : PyCallable(Py_None)
 {}
 
-void PyHoverCallable::call(sf::Vector2f mousepos)
+void PyHoverCallable::call(mcrf::Vector2f mousepos)
 {
     if (target == Py_None || target == NULL) return;
 
@@ -146,7 +146,7 @@ PyCellHoverCallable::PyCellHoverCallable()
 : PyCallable(Py_None)
 {}
 
-void PyCellHoverCallable::call(sf::Vector2i cellpos)
+void PyCellHoverCallable::call(mcrf::Vector2i cellpos)
 {
     if (target == Py_None || target == NULL) return;
 

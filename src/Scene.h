@@ -6,6 +6,7 @@
 #define ACTIONAFTER(X) ((name.compare(X) == 0 && type.compare("end") == 0))
 
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include <list>
 #include "UI.h"
 #include "PyCallable.h"
@@ -34,7 +35,8 @@ public:
     // a polymorphic base held and deleted by GameEngine through a Scene*.
     virtual ~Scene();
     virtual void update() = 0;
-    virtual void render() = 0;
+    // Draws into ctx's current target (the caller opens the scope, #755).
+    virtual void render(mcrf::render::RenderContext& ctx) = 0;
     virtual void doAction(std::string, std::string) = 0;
     bool hasAction(std::string);
     bool hasAction(int);
@@ -76,12 +78,12 @@ public:
     void removePopup(const UIDrawable* d);
 
     // #118: Scene-level UIDrawable-like properties for animations/transitions
-    sf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
+    mcrf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
     bool visible = true;                 // Controls rendering of scene
     float opacity = 1.0f;                // Applied to all ui_elements (0.0-1.0)
 
     // Animation support for scene properties
     bool setProperty(const std::string& name, float value);
-    bool setProperty(const std::string& name, const sf::Vector2f& value);
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value);
     float getProperty(const std::string& name) const;
 };

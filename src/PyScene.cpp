@@ -21,7 +21,7 @@ PyScene::PyScene(GameEngine* g) : Scene(g)
     // hands their InputEvent to routeButton() / routeScroll().
 
     // console (` / ~ key) - don't hard code.
-    //registerAction(ActionCode::KEY + sf::Keyboard::Grave, "debug_menu");
+    //registerAction(ActionCode::KEY + mcrf::Key::Grave, "debug_menu");
 }
 
 void PyScene::update()
@@ -39,7 +39,7 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
     // #730: the window (GameEngine::routeButton) has already given a captured event to the
     // capture's holder and offered this one to the engine overlay.
     auto& capture = game->windowInput(ev.window).capture;
-    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < mcrf::MouseButton::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 
@@ -175,14 +175,14 @@ void PyScene::doAction(std::string name, std::string type)
     }
 }
 
-void PyScene::render()
+void PyScene::render(mcrf::render::RenderContext& ctx)
 {
     // #118: Skip rendering if scene is not visible
     if (!visible) {
         return;
     }
 
-    game->getRenderTarget().clear();
+    // #755 S5: the frame's pass cleared the target (GameEngine::drawCurrentScene).
 
     // Only sort if z_index values have changed
     UIDrawable::sortByZIndex(*ui_elements, ui_elements_need_sort);
@@ -206,7 +206,7 @@ void PyScene::render()
             }
 
             // #118: Render with scene position offset
-            e->render(position, game->getRenderTarget());
+            e->render(position, ctx);
 
             // #118: Restore original opacity
             if (opacity < 1.0f) {
@@ -219,7 +219,7 @@ void PyScene::render()
     // list, but nothing here should depend on that).
     const auto popups_now = popups;
     for (const auto& p : popups_now)
-        if (p && p->visible) p->render(position, game->getRenderTarget());
+        if (p && p->visible) p->render(position, ctx);
 
     // Display is handled by GameEngine
 }

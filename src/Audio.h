@@ -8,18 +8,21 @@
 //     the C++ object (and its device resources) outlives the wrapper exactly as long
 //     as it is audible. Released by sweep(), once per simulation frame.
 //   * Audio off (--audio-off, --headless). No device resource is ever created: Sound,
-//     Music and SoundBuffer load and report metadata, and play() is a no-op.
+//     Music and SoundBuffer load and report metadata, and play() is a no-op. backend()
+//     is then the null device (audio/AudioBackend.h), so the objects hold silent
+//     voices and never ask whether audio is on.
 //   * Closing the device. Every object holding device resources is tracked, and
 //     shutdown() (part of McRFPy_API::release_python_references(), so it runs on
 //     sys.exit() too) destroys them all, so OpenAL's own atexit cleanup finds no open
 //     device to race on.
 
+#include "audio/AudioBackend.h"
 #include <memory>
 #include <string>
 
 namespace mcrf::audio {
 
-// An object that may hold device resources (an sf::Sound or sf::Music).
+// An object that may hold device resources (a backend Buffer, Voice or Stream).
 class Source {
 public:
     Source();
@@ -30,7 +33,8 @@ public:
     // True while any of its voices is audible. Paused does not count: a paused,
     // otherwise unreferenced object could never be resumed, so it is not retained.
     virtual bool active() const = 0;
-    // Destroy every device resource (stops playback). Called by shutdown().
+    // Destroy every device resource (stops playback), keeping null-device stand-ins
+    // so the object stays usable. Called by shutdown().
     virtual void releaseDevice() = 0;
 };
 
@@ -39,6 +43,10 @@ void configure(bool enabled);
 
 // May a Source create device resources? False when audio is off, and after shutdown().
 bool enabled();
+
+// Where a Source gets its objects: platform_backend() while enabled(), else
+// null_backend(). Its file functions (probe, decode) never open the device.
+Backend& backend();
 
 // Keep `src` alive until it stops playing. Idempotent. Call after starting playback.
 void retain(std::shared_ptr<Source> src);
@@ -56,9 +64,5 @@ std::size_t retained_count();
 // sources. Runs while the interpreter is alive, before Py_Finalize (#468): releasing a
 // retained Sound frees its SoundBuffer, which touches the wrapper cache.
 void shutdown();
-
-// Check that `path` is a readable audio file and read its duration, without
-// creating any device resource. For loading while audio is off.
-bool probe_file(const std::string& path, float& seconds);
 
 } // namespace mcrf::audio

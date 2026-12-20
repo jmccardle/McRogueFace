@@ -2,7 +2,6 @@
 #include "Common.h"
 #include "Python.h"
 #include "structmember.h"
-#include "IndexTexture.h"
 #include "Resources.h"
 #include <list>
 
@@ -12,7 +11,7 @@
 #include "PyVector.h"
 #include "PyFont.h"
 
-static PyObject* sfColor_to_PyObject(sf::Color color);
+static PyObject* sfColor_to_PyObject(mcrf::Color color);
 
 class UIGrid;
 class GridData;

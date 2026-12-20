@@ -311,7 +311,7 @@ int UIEntity::init(PyUIEntityObject* self, PyObject* args, PyObject* kwds) {
     
     // grid_pos: the checked converter (#540 item 12); without it the x / y keywords are used.
     if (grid_pos_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(grid_pos_obj, v, "grid_pos")) return -1;
         x = v.x;
         y = v.y;
@@ -362,28 +362,28 @@ int UIEntity::init(PyUIEntityObject* self, PyObject* args, PyObject* kwds) {
     
     // Set texture and sprite index
     if (texture_ptr) {
-        self->data->sprite = UISprite(texture_ptr, sprite_index, sf::Vector2f(0,0), 1.0);
+        self->data->sprite = UISprite(texture_ptr, sprite_index, mcrf::Vector2f(0,0), 1.0);
     } else {
         self->data->sprite = UISprite();
         self->data->sprite.setSpriteIndex(sprite_index);
     }
     
     // Set position using grid coordinates
-    self->data->position = sf::Vector2f(x, y);
+    self->data->position = mcrf::Vector2f(x, y);
     // #295: Initialize cell_position from grid coordinates
     {
         // floored and range-checked (#540 item 3): x = 3e9 or -0.5 are not silently cast
-        sf::Vector2i cell;
+        mcrf::Vector2i cell;
         if (!mcrf::float_to_cell(x, cell.x, "grid_pos x") || !mcrf::float_to_cell(y, cell.y, "grid_pos y")) return -1;
         self->data->cell_position = cell;
         // The constructor behaves like the grid_pos setter: the entity sits ON its cell (draw_pos
         // snaps), it does not keep the fractional position it was given.
-        self->data->position = sf::Vector2f(static_cast<float>(cell.x), static_cast<float>(cell.y));
+        self->data->position = mcrf::Vector2f(static_cast<float>(cell.x), static_cast<float>(cell.y));
     }
 
     // Handle sprite_offset argument (optional tuple, default (0,0))
     if (sprite_offset_obj && sprite_offset_obj != Py_None) {
-        sf::Vector2f offset = PyObject_to_sfVector2f(sprite_offset_obj, "sprite_offset");
+        mcrf::Vector2f offset = PyObject_to_sfVector2f(sprite_offset_obj, "sprite_offset");
         if (PyErr_Occurred()) {
             return -1;
         }
@@ -442,7 +442,7 @@ PyObject* UIEntity::get_spritenumber(PyUIEntityObject* self, void* closure) {
     return PyLong_FromDouble(self->data->sprite.getSpriteIndex());
 }
 
-PyObject* sfVector2f_to_PyObject(sf::Vector2f vec) {
+PyObject* sfVector2f_to_PyObject(mcrf::Vector2f vec) {
     auto type = &mcrfpydef::PyVectorType;
     auto obj = (PyVectorObject*)type->tp_alloc(type, 0);
     if (obj) {
@@ -451,19 +451,19 @@ PyObject* sfVector2f_to_PyObject(sf::Vector2f vec) {
     return (PyObject*)obj;
 }
 
-PyObject* sfVector2i_to_PyObject(sf::Vector2i vec) {
+PyObject* sfVector2i_to_PyObject(mcrf::Vector2i vec) {
     auto type = &mcrfpydef::PyVectorType;
     auto obj = (PyVectorObject*)type->tp_alloc(type, 0);
     if (obj) {
-        obj->data = sf::Vector2f(static_cast<float>(vec.x), static_cast<float>(vec.y));
+        obj->data = mcrf::Vector2f(static_cast<float>(vec.x), static_cast<float>(vec.y));
     }
     return (PyObject*)obj;
 }
 
 // #414: callers detect failure with PyErr_Occurred(); the conversion itself must not
 // leak (PyVector::from_arg returns a new reference), so it goes through to_vector2f.
-sf::Vector2f PyObject_to_sfVector2f(PyObject* obj, const char* what) {
-    sf::Vector2f out(0, 0);
+mcrf::Vector2f PyObject_to_sfVector2f(PyObject* obj, const char* what) {
+    mcrf::Vector2f out(0, 0);
     mcrf::to_vector2f(obj, out, what);
     return out;
 }
@@ -473,7 +473,7 @@ PyObject* UIEntity::get_position(PyUIEntityObject* self, void* closure) {
         return sfVector2f_to_PyObject(self->data->position);
     } else {
         // Integer grid coordinates: the position floored (range-checked, never a raw cast)
-        sf::Vector2i int_pos;
+        mcrf::Vector2i int_pos;
         if (!mcrf::float_to_cell(self->data->position.x, int_pos.x, "grid_x") ||
             !mcrf::float_to_cell(self->data->position.y, int_pos.y, "grid_y")) return nullptr;
         return sfVector2i_to_PyObject(int_pos);
@@ -481,7 +481,7 @@ PyObject* UIEntity::get_position(PyUIEntityObject* self, void* closure) {
 }
 
 int UIEntity::set_position(PyUIEntityObject* self, PyObject* value, void* closure) {
-    sf::Vector2f tiles;
+    mcrf::Vector2f tiles;
     if (reinterpret_cast<intptr_t>(closure) == 0) {
         tiles = PyObject_to_sfVector2f(value, "pos");
         if (PyErr_Occurred()) {
@@ -489,9 +489,9 @@ int UIEntity::set_position(PyUIEntityObject* self, PyObject* value, void* closur
         }
     } else {
         // Integer position: the cell, floored like every integer position (#540 item 3)
-        sf::Vector2i vec;
+        mcrf::Vector2i vec;
         if (!mcrf::to_cell_pos(value, vec, "grid_pos")) return -1;
-        tiles = sf::Vector2f(static_cast<float>(vec.x), static_cast<float>(vec.y));
+        tiles = mcrf::Vector2f(static_cast<float>(vec.x), static_cast<float>(vec.y));
     }
     self->data->assignDrawPos(tiles);  // #423: shared with animation
     return 0;
@@ -627,23 +627,23 @@ int UIEntity::set_texture(PyUIEntityObject* self, PyObject* value, void* closure
 
 // #176 - Pixel position: pos = draw_pos * tile_size
 PyObject* UIEntity::get_pixel_pos(PyUIEntityObject* self, void* closure) {
-    sf::Vector2f cell;
+    mcrf::Vector2f cell;
     if (!self->data->cellPixelSize(cell)) {
         PyErr_SetString(PyExc_RuntimeError, "entity is not attached to a Grid");
         return NULL;
     }
 
-    sf::Vector2f pixel_pos(self->data->position.x * cell.x, self->data->position.y * cell.y);
+    mcrf::Vector2f pixel_pos(self->data->position.x * cell.x, self->data->position.y * cell.y);
     return sfVector2f_to_PyObject(pixel_pos);
 }
 
 int UIEntity::set_pixel_pos(PyUIEntityObject* self, PyObject* value, void* closure) {
     // #558: convert FIRST (user code can detach the entity or change its grid), then read the cell size
-    sf::Vector2f pixel_vec = PyObject_to_sfVector2f(value, "pos");
+    mcrf::Vector2f pixel_vec = PyObject_to_sfVector2f(value, "pos");
     if (PyErr_Occurred()) {
         return -1;
     }
-    sf::Vector2f cell;
+    mcrf::Vector2f cell;
     if (!self->data->cellPixelSize(cell)) {
         PyErr_SetString(PyExc_RuntimeError, "entity is not attached to a Grid");
         return -1;
@@ -654,7 +654,7 @@ int UIEntity::set_pixel_pos(PyUIEntityObject* self, PyObject* value, void* closu
 
 // #176 - Individual pixel coordinates (x, y)
 PyObject* UIEntity::get_pixel_member(PyUIEntityObject* self, void* closure) {
-    sf::Vector2f cell;
+    mcrf::Vector2f cell;
     if (!self->data->cellPixelSize(cell)) {
         PyErr_SetString(PyExc_RuntimeError, "entity is not attached to a Grid");
         return NULL;
@@ -671,13 +671,13 @@ int UIEntity::set_pixel_member(PyUIEntityObject* self, PyObject* value, void* cl
     // #558: convert FIRST (user code can detach the entity or change its grid), then read the cell size
     float val;
     if (!mcrf::to_float(value, val, reinterpret_cast<intptr_t>(closure) == 0 ? "draw_pos x" : "draw_pos y")) return -1;
-    sf::Vector2f cell;
+    mcrf::Vector2f cell;
     if (!self->data->cellPixelSize(cell)) {
         PyErr_SetString(PyExc_RuntimeError, "entity is not attached to a Grid");
         return -1;
     }
 
-    sf::Vector2f tiles = self->data->position;
+    mcrf::Vector2f tiles = self->data->position;
     if (reinterpret_cast<intptr_t>(closure) == 0) // x
         tiles.x = val / cell.x;
     else // y
@@ -758,7 +758,7 @@ PyObject* UIEntity::get_sprite_offset(PyUIEntityObject* self, void* closure) {
 }
 
 int UIEntity::set_sprite_offset(PyUIEntityObject* self, PyObject* value, void* closure) {
-    sf::Vector2f vec = PyObject_to_sfVector2f(value, "sprite_offset");
+    mcrf::Vector2f vec = PyObject_to_sfVector2f(value, "sprite_offset");
     if (PyErr_Occurred()) return -1;
     self->data->assignSpriteOffset(vec);
     return 0;
@@ -776,7 +776,7 @@ PyObject* UIEntity::get_sprite_offset_member(PyUIEntityObject* self, void* closu
 int UIEntity::set_sprite_offset_member(PyUIEntityObject* self, PyObject* value, void* closure) {
     float val;
     if (!mcrf::to_float(value, val, reinterpret_cast<intptr_t>(closure) == 0 ? "sprite_offset_x" : "sprite_offset_y")) return -1;
-    sf::Vector2f offset = self->data->sprite_offset;
+    mcrf::Vector2f offset = self->data->sprite_offset;
     if (reinterpret_cast<intptr_t>(closure) == 0)
         offset.x = val;
     else
@@ -787,13 +787,13 @@ int UIEntity::set_sprite_offset_member(PyUIEntityObject* self, PyObject* value, 
 
 // #236 - Multi-tile entity size
 PyObject* UIEntity::get_tile_size(PyUIEntityObject* self, void* closure) {
-    return sfVector2f_to_PyObject(sf::Vector2f(
+    return sfVector2f_to_PyObject(mcrf::Vector2f(
         static_cast<float>(self->data->tile_width),
         static_cast<float>(self->data->tile_height)));
 }
 
 int UIEntity::set_tile_size(PyUIEntityObject* self, PyObject* value, void* closure) {
-    sf::Vector2f vec = PyObject_to_sfVector2f(value, "tile_size");
+    mcrf::Vector2f vec = PyObject_to_sfVector2f(value, "tile_size");
     if (PyErr_Occurred()) return -1;
     int tw, th;
     if (!mcrf::to_int(vec.x, tw, "tile_size") || !mcrf::to_int(vec.y, th, "tile_size")) return -1;
@@ -1444,12 +1444,12 @@ PyObject* UIEntity::py_set_behavior(PyUIEntityObject* self, PyObject* args, PyOb
     // iterator's __next__) runs user code that can re-run e.__init__() (replacing self->data) or
     // set behaviour itself; a reference to self->data->behavior taken before it dangles. Only after
     // the last conversion is the entity's behaviour touched.
-    std::vector<sf::Vector2i> waypoints;
-    std::vector<sf::Vector2i> current_path;
+    std::vector<mcrf::Vector2i> waypoints;
+    std::vector<mcrf::Vector2i> current_path;
     std::unique_ptr<PathProvider> provider;
 
     auto parse_cells = [](PyObject* iterable, const char* not_iterable, const char* what,
-                          std::vector<sf::Vector2i>& out) -> bool {
+                          std::vector<mcrf::Vector2i>& out) -> bool {
         PyObject* iter = PyObject_GetIter(iterable);
         if (!iter) {
             if (PyErr_ExceptionMatches(PyExc_TypeError)) {
@@ -1490,7 +1490,7 @@ PyObject* UIEntity::py_set_behavior(PyUIEntityObject* self, PyObject* args, PyOb
         } else if (PyObject_TypeCheck(pathfinder_obj, &mcrfpydef::PyAStarPathType)) {
             auto* apath = (PyAStarPathObject*)pathfinder_obj;
             // Copy remaining steps - the provider owns its own iteration state.
-            std::vector<sf::Vector2i> steps(
+            std::vector<mcrf::Vector2i> steps(
                 apath->path.begin() + apath->current_index,
                 apath->path.end());
             provider = std::make_unique<AStarProvider>(std::move(steps));
@@ -1498,7 +1498,7 @@ PyObject* UIEntity::py_set_behavior(PyUIEntityObject* self, PyObject* args, PyOb
             int tx, ty;
             if (!PyPosition_FromObjectInt(pathfinder_obj, &tx, &ty,
                                           "pathfinder (a DijkstraMap, an AStarPath or an (x, y) cell)")) return NULL;
-            provider = std::make_unique<TargetProvider>(sf::Vector2i(tx, ty));
+            provider = std::make_unique<TargetProvider>(mcrf::Vector2i(tx, ty));
         }
     }
 
@@ -1522,7 +1522,7 @@ PyObject* UIEntity::get_cell_pos(PyUIEntityObject* self, void* closure) {
 }
 
 int UIEntity::set_cell_pos(PyUIEntityObject* self, PyObject* value, void* closure) {
-    sf::Vector2i cell;
+    mcrf::Vector2i cell;
     if (!mcrf::to_cell_pos(value, cell, "grid_pos")) return -1;
     self->data->assignCell(cell);  // #431: teleport; draw_pos follows
     return 0;
@@ -1540,7 +1540,7 @@ int UIEntity::set_cell_member(PyUIEntityObject* self, PyObject* value, void* clo
     const bool is_x = reinterpret_cast<intptr_t>(closure) == 0;
     int val;
     if (!mcrf::to_cell(value, val, is_x ? "grid_x" : "grid_y")) return -1;
-    sf::Vector2i cell = self->data->cell_position;
+    mcrf::Vector2i cell = self->data->cell_position;
     (is_x ? cell.x : cell.y) = val;
     self->data->assignCell(cell);  // #431: teleport; draw_pos follows
     return 0;
@@ -1775,7 +1775,7 @@ PyObject* UIEntity::repr(PyUIEntityObject* self) {
     return PyUnicode_DecodeUTF8(repr_str.c_str(), repr_str.size(), "replace");
 }
 
-void UIEntity::assignDrawPos(sf::Vector2f tiles)
+void UIEntity::assignDrawPos(mcrf::Vector2f tiles)
 {
     // #431: draw_pos is where the sprite is drawn, nothing more. The spatial hash is
     // keyed on cell_position, so moving (or animating) the sprite leaves it alone.
@@ -1785,23 +1785,23 @@ void UIEntity::assignDrawPos(sf::Vector2f tiles)
     }
 }
 
-void UIEntity::assignCell(sf::Vector2i cell)
+void UIEntity::assignCell(mcrf::Vector2i cell)
 {
-    const sf::Vector2i old = cell_position;
+    const mcrf::Vector2i old = cell_position;
     cell_position = cell;
-    position = sf::Vector2f(static_cast<float>(cell.x), static_cast<float>(cell.y));
+    position = mcrf::Vector2f(static_cast<float>(cell.x), static_cast<float>(cell.y));
     if (auto grid = getGrid()) {
         grid->spatial_hash.updateCell(shared_from_this(), old.x, old.y);
         grid->markCompositeDirty();  // #351
     }
 }
 
-bool UIEntity::cellPixelSize(sf::Vector2f& out) const
+bool UIEntity::cellPixelSize(mcrf::Vector2f& out) const
 {
     auto grid = getGrid();
     if (!grid) return false;
     // #453: the calculation cell size lives on the data layer
-    out = sf::Vector2f(static_cast<float>(grid->cell_width()), static_cast<float>(grid->cell_height()));
+    out = mcrf::Vector2f(static_cast<float>(grid->cell_width()), static_cast<float>(grid->cell_height()));
     return true;
 }
 
@@ -1811,7 +1811,7 @@ void UIEntity::assignOpacity(float o)
     if (auto grid = getGrid()) grid->markCompositeDirty();
 }
 
-void UIEntity::assignSpriteOffset(sf::Vector2f px)
+void UIEntity::assignSpriteOffset(mcrf::Vector2f px)
 {
     sprite_offset = px;
     if (auto grid = getGrid()) grid->markDirty();
@@ -1822,9 +1822,9 @@ void UIEntity::assignSpriteOffset(sf::Vector2f px)
 // tiles. The old tile-unit aliases draw_x/draw_y are gone; see raise_not_animatable().
 bool UIEntity::setProperty(const std::string& name, float value) {
     if (name == "x" || name == "y") {
-        sf::Vector2f cell;
+        mcrf::Vector2f cell;
         if (!cellPixelSize(cell)) return false;
-        sf::Vector2f tiles = position;
+        mcrf::Vector2f tiles = position;
         if (name == "x") tiles.x = value / cell.x; else tiles.y = value / cell.y;
         assignDrawPos(tiles);
         return true;
@@ -1845,10 +1845,10 @@ bool UIEntity::setProperty(const std::string& name, int value) {
     return false;
 }
 
-bool UIEntity::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UIEntity::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     if (name == "draw_pos") { assignDrawPos(value); return true; }
     if (name == "pos") {
-        sf::Vector2f cell;
+        mcrf::Vector2f cell;
         if (!cellPixelSize(cell)) return false;
         assignDrawPos({value.x / cell.x, value.y / cell.y});
         return true;
@@ -1859,7 +1859,7 @@ bool UIEntity::setProperty(const std::string& name, const sf::Vector2f& value) {
 
 bool UIEntity::getProperty(const std::string& name, float& value) const {
     if (name == "x" || name == "y") {
-        sf::Vector2f cell;
+        mcrf::Vector2f cell;
         if (!cellPixelSize(cell)) return false;
         value = (name == "x") ? position.x * cell.x : position.y * cell.y;
         return true;
@@ -1876,10 +1876,10 @@ bool UIEntity::getProperty(const std::string& name, int& value) const {
     return false;
 }
 
-bool UIEntity::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UIEntity::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     if (name == "draw_pos") { value = position; return true; }
     if (name == "pos") {
-        sf::Vector2f cell;
+        mcrf::Vector2f cell;
         if (!cellPixelSize(cell)) return false;
         value = {position.x * cell.x, position.y * cell.y};
         return true;

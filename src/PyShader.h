@@ -1,14 +1,22 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "render/Texture.h"   // render::Shader
+#include <vector>
 
 // Forward declarations
 class UIDrawable;
+class UniformCollection;
+namespace mcrf::render { class RenderContext; }
 
-// Python object structure for Shader
+// Python object structure for Shader. #755 S6: the program is a device shader (render::Shader,
+// an RAII handle); the values set with set_uniform are kept here and go into every draw's
+// uniform snapshot (drawUniforms), never into the program object between draws.
+// tp_alloc'd (zero-filled): the C++ members are placement-new'd in pynew, destroyed in dealloc.
 typedef struct PyShaderObjectStruct {
     PyObject_HEAD
-    std::shared_ptr<sf::Shader> shader;
+    mcrf::render::Shader program;        // null until __init__ compiled it
+    std::vector<mcrf::render::Uniform> own_uniforms;   // set_uniform values, one per name
     bool dynamic;                        // Time-varying shader (affects caching)
     std::string fragment_source;         // Source code for recompilation
     PyObject* weakreflist;               // Support weak references
@@ -32,11 +40,15 @@ public:
     // Methods
     static PyObject* set_uniform(PyShaderObject* self, PyObject* args, PyObject* kwds);
 
-    // Static helper: apply engine-provided uniforms (time, resolution, etc.)
-    static void applyEngineUniforms(sf::Shader& shader, sf::Vector2f resolution);
-
-    // Check if shaders are available on this system
-    static bool isAvailable();
+    // #755 S6: the uniforms of one draw with `shader`, snapshotted into ctx's frame arena: the
+    // shader's own (set_uniform), then the engine's (time, delta_time, resolution, mouse), then
+    // the drawable's `uniforms` (may be null; bindings are evaluated here, which may run
+    // Python); the device applies them in order, so a later value of a name wins. The draw's
+    // texture is the dialect's sampler, bound by the device. Needs a pass open on ctx.
+    static mcrf::render::UniformSpan drawUniforms(mcrf::render::RenderContext& ctx,
+                                                  const PyShaderObject& shader,
+                                                  mcrf::Vector2f resolution,
+                                                  const UniformCollection* uniforms);
 
     // Arrays for Python type definition
     static PyGetSetDef getsetters[];

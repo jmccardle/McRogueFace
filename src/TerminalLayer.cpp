@@ -47,13 +47,13 @@ void ck(GhosttyResult r, const char* call) {
                                  std::to_string(static_cast<int>(r)));
 }
 
-sf::Color rgb(const GhosttyColorRgb& c) { return sf::Color(c.r, c.g, c.b, 255); }
+mcrf::Color rgb(const GhosttyColorRgb& c) { return mcrf::Color(c.r, c.g, c.b, 255); }
 
 // The engine clock the timers run on (headless: the simulation clock step() advances).
 int engineNowMs() {
     GameEngine* g = Resources::game;
     if (!g) return 0;
-    return g->isHeadless() ? g->getSimulationTime() : g->runtime.getElapsedTime().asMilliseconds();
+    return g->isHeadless() ? g->getSimulationTime() : g->runtime.elapsedMilliseconds();
 }
 
 constexpr int kHoldTimeoutMs = 1000;   // a synchronized-output hold longer than this is ended
@@ -160,9 +160,9 @@ struct TerminalLayer::Callbacks {
 TerminalLayer::TerminalLayer(int z_index, int cols, int rows, std::shared_ptr<PyTexture> tex, size_t scrollback)
     : TileLayer(z_index, cols, rows, nullptr, std::move(tex)), scrollback_(scrollback)
 {
-    fg_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
-    ul_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
-    bg_.assign(static_cast<size_t>(cols) * rows, sf::Color::Black);
+    fg_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::White);
+    ul_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::White);
+    bg_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::Black);
     flags_.assign(static_cast<size_t>(cols) * rows, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
     if (cols > 0 && rows > 0) createTerminal(cols, rows);
@@ -515,7 +515,7 @@ void TerminalLayer::sync(bool notify) {
     ck(ghostty_render_state_get(rs_, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty), "ghostty_render_state_get(DIRTY)");
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ck(ghostty_render_state_get(rs_, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors), "ghostty_render_state_get(COLORS)");
-    const sf::Color dfg = rgb(colors.foreground), dbg = rgb(colors.background);
+    const mcrf::Color dfg = rgb(colors.foreground), dbg = rgb(colors.background);
     if (dfg != default_fg_ || dbg != default_bg_) { default_fg_ = dfg; default_bg_ = dbg; force_full_ = true; }
     cursor_colour_ = colors.cursor_has_value ? rgb(colors.cursor) : default_fg_;
 
@@ -614,9 +614,9 @@ void TerminalLayer::sync(bool notify) {
                 prev_wide = this_wide;
 
                 // Colours: the style's, else a background stored in the cell, else the defaults.
-                sf::Color fg = default_fg_, bg = default_bg_;
+                mcrf::Color fg = default_fg_, bg = default_bg_;
                 bool default_bg = false;
-                auto style_colour = [&](const GhosttyStyleColor& c, sf::Color& out) -> bool {
+                auto style_colour = [&](const GhosttyStyleColor& c, mcrf::Color& out) -> bool {
                     switch (c.tag) {
                         case GHOSTTY_STYLE_COLOR_NONE: return false;
                         case GHOSTTY_STYLE_COLOR_PALETTE: out = rgb(colors.palette[c.value.palette]); return true;
@@ -665,12 +665,12 @@ void TerminalLayer::sync(bool notify) {
                 }
                 if (default_bg) fl |= CF_DEFAULT_BG;
                 if (sflags & GHOSTTY_STYLE_FLAG_FAINT) {
-                    fg.r = static_cast<sf::Uint8>(fg.r / 2);
-                    fg.g = static_cast<sf::Uint8>(fg.g / 2);
-                    fg.b = static_cast<sf::Uint8>(fg.b / 2);
+                    fg.r = static_cast<std::uint8_t>(fg.r / 2);
+                    fg.g = static_cast<std::uint8_t>(fg.g / 2);
+                    fg.b = static_cast<std::uint8_t>(fg.b / 2);
                 }
                 // #565: SGR 58 colours the underline; without it the line is the text's colour.
-                sf::Color ulc = fg;
+                mcrf::Color ulc = fg;
                 if (!ignore_colors_) style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
@@ -811,7 +811,7 @@ void TerminalLayer::applyDefaultColours() {
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur), "ghostty_terminal_set(COLOR_CURSOR)");
 }
 
-void TerminalLayer::setCursorColour(const sf::Color* colour) {
+void TerminalLayer::setCursorColour(const mcrf::Color* colour) {
     has_cursor_colour_ = colour != nullptr;
     if (colour) cursor_nominal_ = Rgb{colour->r, colour->g, colour->b};
     if (term_) applyDefaultColours();
@@ -819,7 +819,7 @@ void TerminalLayer::setCursorColour(const sf::Color* colour) {
     markDirty();
 }
 
-void TerminalLayer::setForeground(const sf::Color& colour) {
+void TerminalLayer::setForeground(const mcrf::Color& colour) {
     nominal_fg_ = Rgb{colour.r, colour.g, colour.b};
     if (term_) applyDefaultColours();
     force_full_ = true;
@@ -827,33 +827,33 @@ void TerminalLayer::setForeground(const sf::Color& colour) {
     markDirty();
 }
 
-void TerminalLayer::setSelectionBackground(const sf::Color* colour) {
+void TerminalLayer::setSelectionBackground(const mcrf::Color* colour) {
     has_selection_bg_ = colour != nullptr;
-    selection_bg_ = colour ? *colour : sf::Color::Transparent;
+    selection_bg_ = colour ? *colour : mcrf::Color::Transparent;
     force_full_ = true;
     needs_sync_ = true;
     markDirty();
 }
 
-void TerminalLayer::setBackground(const sf::Color* colour) {
+void TerminalLayer::setBackground(const mcrf::Color* colour) {
     has_background_ = colour != nullptr;
-    background_ = colour ? *colour : sf::Color::Transparent;
+    background_ = colour ? *colour : mcrf::Color::Transparent;
     if (term_) applyDefaultColours();
     force_full_ = true;
     needs_sync_ = true;
     markDirty();
 }
 
-std::vector<sf::Color> TerminalLayer::palette() const {
+std::vector<mcrf::Color> TerminalLayer::palette() const {
     GhosttyColorRgb pal[256];
     ck(ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, pal), "ghostty_terminal_get(COLOR_PALETTE)");
-    std::vector<sf::Color> out;
+    std::vector<mcrf::Color> out;
     out.reserve(256);
     for (const auto& c : pal) out.push_back(rgb(c));
     return out;
 }
 
-void TerminalLayer::setPalette(const std::vector<sf::Color>& colours) {
+void TerminalLayer::setPalette(const std::vector<mcrf::Color>& colours) {
     if (colours.empty()) {
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, nullptr),
            "ghostty_terminal_set(COLOR_PALETTE)");
@@ -1389,50 +1389,50 @@ void TerminalLayer::flushPendingKeys() {
 // ---- input as C++ methods (#730, audit A2) --------------------------------------------
 
 namespace {
-// sf::Keyboard key -> libghostty key, and the character the key types unshifted (0 for keys
+// mcrf::Key -> libghostty key, and the character the key types unshifted (0 for keys
 // that type nothing).
 struct KeyEntry { int sf_key; int gkey; uint32_t text; };
 
-bool lookup_key_entry(sf::Keyboard::Key k, KeyEntry* out) {
+bool lookup_key_entry(mcrf::Key k, KeyEntry* out) {
     static const KeyEntry table[] = {
-        {sf::Keyboard::Escape, GHOSTTY_KEY_ESCAPE, 0},
-        {sf::Keyboard::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {sf::Keyboard::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
-        {sf::Keyboard::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {sf::Keyboard::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
-        {sf::Keyboard::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {sf::Keyboard::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
-        {sf::Keyboard::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {sf::Keyboard::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
-        {sf::Keyboard::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
-        {sf::Keyboard::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {sf::Keyboard::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
-        {sf::Keyboard::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {sf::Keyboard::Comma, GHOSTTY_KEY_COMMA, ','},
-        {sf::Keyboard::Period, GHOSTTY_KEY_PERIOD, '.'}, {sf::Keyboard::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
-        {sf::Keyboard::Slash, GHOSTTY_KEY_SLASH, '/'}, {sf::Keyboard::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
-        {sf::Keyboard::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {sf::Keyboard::Equal, GHOSTTY_KEY_EQUAL, '='},
-        {sf::Keyboard::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {sf::Keyboard::Space, GHOSTTY_KEY_SPACE, ' '},
-        {sf::Keyboard::Enter, GHOSTTY_KEY_ENTER, 0}, {sf::Keyboard::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
-        {sf::Keyboard::Tab, GHOSTTY_KEY_TAB, 0},
-        {sf::Keyboard::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {sf::Keyboard::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
-        {sf::Keyboard::End, GHOSTTY_KEY_END, 0}, {sf::Keyboard::Home, GHOSTTY_KEY_HOME, 0},
-        {sf::Keyboard::Insert, GHOSTTY_KEY_INSERT, 0}, {sf::Keyboard::Delete, GHOSTTY_KEY_DELETE, 0},
-        {sf::Keyboard::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {sf::Keyboard::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
-        {sf::Keyboard::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {sf::Keyboard::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
-        {sf::Keyboard::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {sf::Keyboard::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
-        {sf::Keyboard::Up, GHOSTTY_KEY_ARROW_UP, 0}, {sf::Keyboard::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
-        {sf::Keyboard::Pause, GHOSTTY_KEY_PAUSE, 0},
+        {mcrf::Key::Escape, GHOSTTY_KEY_ESCAPE, 0},
+        {mcrf::Key::LControl, GHOSTTY_KEY_CONTROL_LEFT, 0}, {mcrf::Key::RControl, GHOSTTY_KEY_CONTROL_RIGHT, 0},
+        {mcrf::Key::LShift, GHOSTTY_KEY_SHIFT_LEFT, 0}, {mcrf::Key::RShift, GHOSTTY_KEY_SHIFT_RIGHT, 0},
+        {mcrf::Key::LAlt, GHOSTTY_KEY_ALT_LEFT, 0}, {mcrf::Key::RAlt, GHOSTTY_KEY_ALT_RIGHT, 0},
+        {mcrf::Key::LSystem, GHOSTTY_KEY_META_LEFT, 0}, {mcrf::Key::RSystem, GHOSTTY_KEY_META_RIGHT, 0},
+        {mcrf::Key::Menu, GHOSTTY_KEY_CONTEXT_MENU, 0},
+        {mcrf::Key::LBracket, GHOSTTY_KEY_BRACKET_LEFT, '['}, {mcrf::Key::RBracket, GHOSTTY_KEY_BRACKET_RIGHT, ']'},
+        {mcrf::Key::Semicolon, GHOSTTY_KEY_SEMICOLON, ';'}, {mcrf::Key::Comma, GHOSTTY_KEY_COMMA, ','},
+        {mcrf::Key::Period, GHOSTTY_KEY_PERIOD, '.'}, {mcrf::Key::Apostrophe, GHOSTTY_KEY_QUOTE, '\''},
+        {mcrf::Key::Slash, GHOSTTY_KEY_SLASH, '/'}, {mcrf::Key::Backslash, GHOSTTY_KEY_BACKSLASH, '\\'},
+        {mcrf::Key::Grave, GHOSTTY_KEY_BACKQUOTE, '`'}, {mcrf::Key::Equal, GHOSTTY_KEY_EQUAL, '='},
+        {mcrf::Key::Hyphen, GHOSTTY_KEY_MINUS, '-'}, {mcrf::Key::Space, GHOSTTY_KEY_SPACE, ' '},
+        {mcrf::Key::Enter, GHOSTTY_KEY_ENTER, 0}, {mcrf::Key::Backspace, GHOSTTY_KEY_BACKSPACE, 0},
+        {mcrf::Key::Tab, GHOSTTY_KEY_TAB, 0},
+        {mcrf::Key::PageUp, GHOSTTY_KEY_PAGE_UP, 0}, {mcrf::Key::PageDown, GHOSTTY_KEY_PAGE_DOWN, 0},
+        {mcrf::Key::End, GHOSTTY_KEY_END, 0}, {mcrf::Key::Home, GHOSTTY_KEY_HOME, 0},
+        {mcrf::Key::Insert, GHOSTTY_KEY_INSERT, 0}, {mcrf::Key::Delete, GHOSTTY_KEY_DELETE, 0},
+        {mcrf::Key::Add, GHOSTTY_KEY_NUMPAD_ADD, '+'}, {mcrf::Key::Subtract, GHOSTTY_KEY_NUMPAD_SUBTRACT, '-'},
+        {mcrf::Key::Multiply, GHOSTTY_KEY_NUMPAD_MULTIPLY, '*'}, {mcrf::Key::Divide, GHOSTTY_KEY_NUMPAD_DIVIDE, '/'},
+        {mcrf::Key::Left, GHOSTTY_KEY_ARROW_LEFT, 0}, {mcrf::Key::Right, GHOSTTY_KEY_ARROW_RIGHT, 0},
+        {mcrf::Key::Up, GHOSTTY_KEY_ARROW_UP, 0}, {mcrf::Key::Down, GHOSTTY_KEY_ARROW_DOWN, 0},
+        {mcrf::Key::Pause, GHOSTTY_KEY_PAUSE, 0},
     };
     const int kv = static_cast<int>(k);
-    if (kv >= sf::Keyboard::A && kv <= sf::Keyboard::Z) {
-        *out = {kv, GHOSTTY_KEY_A + (kv - sf::Keyboard::A), static_cast<uint32_t>('a' + (kv - sf::Keyboard::A))};
+    if (kv >= mcrf::Key::A && kv <= mcrf::Key::Z) {
+        *out = {kv, GHOSTTY_KEY_A + (kv - mcrf::Key::A), static_cast<uint32_t>('a' + (kv - mcrf::Key::A))};
         return true;
     }
-    if (kv >= sf::Keyboard::Num0 && kv <= sf::Keyboard::Num9) {
-        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - sf::Keyboard::Num0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Num0))};
+    if (kv >= mcrf::Key::Num0 && kv <= mcrf::Key::Num9) {
+        *out = {kv, GHOSTTY_KEY_DIGIT_0 + (kv - mcrf::Key::Num0), static_cast<uint32_t>('0' + (kv - mcrf::Key::Num0))};
         return true;
     }
-    if (kv >= sf::Keyboard::Numpad0 && kv <= sf::Keyboard::Numpad9) {
-        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - sf::Keyboard::Numpad0), static_cast<uint32_t>('0' + (kv - sf::Keyboard::Numpad0))};
+    if (kv >= mcrf::Key::Numpad0 && kv <= mcrf::Key::Numpad9) {
+        *out = {kv, GHOSTTY_KEY_NUMPAD_0 + (kv - mcrf::Key::Numpad0), static_cast<uint32_t>('0' + (kv - mcrf::Key::Numpad0))};
         return true;
     }
-    if (kv >= sf::Keyboard::F1 && kv <= sf::Keyboard::F15) {
-        *out = {kv, GHOSTTY_KEY_F1 + (kv - sf::Keyboard::F1), 0};
+    if (kv >= mcrf::Key::F1 && kv <= mcrf::Key::F15) {
+        *out = {kv, GHOSTTY_KEY_F1 + (kv - mcrf::Key::F1), 0};
         return true;
     }
     for (const auto& e : table) {
@@ -1452,19 +1452,19 @@ unsigned ghostty_mods(const mcrf::Modifiers& m) {
 }
 }  // namespace
 
-bool TerminalLayer::hasKey(sf::Keyboard::Key key) {
+bool TerminalLayer::hasKey(mcrf::Key key) {
     KeyEntry e;
-    return key == sf::Keyboard::Unknown || lookup_key_entry(key, &e);
+    return key == mcrf::Key::Unknown || lookup_key_entry(key, &e);
 }
 
-bool TerminalLayer::keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
+bool TerminalLayer::keyInput(mcrf::Key key, mcrf::KeyState state, const mcrf::Modifiers& m,
                              uint64_t keystroke) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     unsigned mods = ghostty_mods(m);
     KeyEntry e{};
     // Key.UNKNOWN (a dead key, a key the backend cannot name) has no terminal identity; any
     // text it types arrives through textInput().
-    const bool unknown = key == sf::Keyboard::Unknown;
+    const bool unknown = key == mcrf::Key::Unknown;
     // #598: the table covers every Key (0 to KeyCount - 1, on every backend): a miss is an engine bug.
     if (!unknown && !lookup_key_entry(key, &e))
         throw std::logic_error("TerminalLayer: Key " + std::to_string(static_cast<int>(key)) +
@@ -1527,17 +1527,17 @@ bool TerminalLayer::textInput(const std::u32string& text, uint64_t keystroke) {
     return flushOutput();
 }
 
-bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button,
+bool TerminalLayer::mouseInput(float cell_x, float cell_y, std::optional<mcrf::MouseButton> button,
                                MouseAction maction, const mcrf::Modifiers& m) {
     if (!term_) throw std::logic_error("TerminalLayer has no size yet");
     int gbutton = 0;
     if (button) {
         switch (*button) {
-            case sf::Mouse::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
-            case sf::Mouse::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
-            case sf::Mouse::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
-            case sf::Mouse::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
-            case sf::Mouse::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
+            case mcrf::MouseButton::Left: gbutton = GHOSTTY_MOUSE_BUTTON_LEFT; break;
+            case mcrf::MouseButton::Right: gbutton = GHOSTTY_MOUSE_BUTTON_RIGHT; break;
+            case mcrf::MouseButton::Middle: gbutton = GHOSTTY_MOUSE_BUTTON_MIDDLE; break;
+            case mcrf::MouseButton::XButton1: gbutton = GHOSTTY_MOUSE_BUTTON_EIGHT; break;
+            case mcrf::MouseButton::XButton2: gbutton = GHOSTTY_MOUSE_BUTTON_NINE; break;
             default: throw std::invalid_argument("unknown MouseButton");
         }
     }
@@ -1759,7 +1759,7 @@ bool TerminalLayer::deliverCompletedSelection() {
 // =============================================================================
 
 void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float ch,
-                                      float ox, float oy, float s, std::vector<sf::Vertex>& verts) const {
+                                      float ox, float oy, float s, std::vector<mcrf::render::Vertex>& verts) const {
     const PyTexture& tex = *texture;
     const FontAtlasData& fa = *tex.font_atlas;
     const int sheet_w = tex.getSheetWidth();
@@ -1773,23 +1773,23 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    auto solid = [&](float x0, float y0, float x1, float y1, sf::Color c) {
-        const sf::Vector2f uv(wu, wv);
-        const sf::Vector2f a(ox + x0 * s, oy + y0 * s), b(ox + x1 * s, oy + y0 * s);
-        const sf::Vector2f d(ox + x0 * s, oy + y1 * s), e(ox + x1 * s, oy + y1 * s);
+    auto solid = [&](float x0, float y0, float x1, float y1, mcrf::Color c) {
+        const mcrf::Vector2f uv(wu, wv);
+        const mcrf::Vector2f a(ox + x0 * s, oy + y0 * s), b(ox + x1 * s, oy + y0 * s);
+        const mcrf::Vector2f d(ox + x0 * s, oy + y1 * s), e(ox + x1 * s, oy + y1 * s);
         verts.emplace_back(a, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(b, c, uv);
         verts.emplace_back(b, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(e, c, uv);
     };
-    auto glyph = [&](int tile, float x0, float y0, float shear_top, float shear_bottom, sf::Color c) {
+    auto glyph = [&](int tile, float x0, float y0, float shear_top, float shear_bottom, mcrf::Color c) {
         const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
         const float v = static_cast<float>((tile / sheet_w) * tex.sprite_height);
-        const sf::Vector2f a(ox + (x0 + shear_top) * s, oy + y0 * s), b(ox + (x0 + cw + shear_top) * s, oy + y0 * s);
-        const sf::Vector2f d(ox + (x0 + shear_bottom) * s, oy + (y0 + ch) * s);
-        const sf::Vector2f e(ox + (x0 + cw + shear_bottom) * s, oy + (y0 + ch) * s);
-        verts.emplace_back(a, c, sf::Vector2f(u, v)); verts.emplace_back(d, c, sf::Vector2f(u, v + sh));
-        verts.emplace_back(b, c, sf::Vector2f(u + sw, v));
-        verts.emplace_back(b, c, sf::Vector2f(u + sw, v)); verts.emplace_back(d, c, sf::Vector2f(u, v + sh));
-        verts.emplace_back(e, c, sf::Vector2f(u + sw, v + sh));
+        const mcrf::Vector2f a(ox + (x0 + shear_top) * s, oy + y0 * s), b(ox + (x0 + cw + shear_top) * s, oy + y0 * s);
+        const mcrf::Vector2f d(ox + (x0 + shear_bottom) * s, oy + (y0 + ch) * s);
+        const mcrf::Vector2f e(ox + (x0 + cw + shear_bottom) * s, oy + (y0 + ch) * s);
+        verts.emplace_back(a, c, mcrf::Vector2f(u, v)); verts.emplace_back(d, c, mcrf::Vector2f(u, v + sh));
+        verts.emplace_back(b, c, mcrf::Vector2f(u + sw, v));
+        verts.emplace_back(b, c, mcrf::Vector2f(u + sw, v)); verts.emplace_back(d, c, mcrf::Vector2f(u, v + sh));
+        verts.emplace_back(e, c, mcrf::Vector2f(u + sw, v + sh));
     };
 
     const bool hide_blink = blink_interval_ms_ > 0 && !blink_on_;
@@ -1839,9 +1839,9 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             if (fl & CF_INVISIBLE) continue;
             if ((fl & CF_BLINK) && hide_blink) continue;
             const float px = (x - start_x) * cw;
-            const sf::Color c = fg_[i];
+            const mcrf::Color c = fg_[i];
             if (fl & CF_UNDERLINE) {
-                const sf::Color u = ul_[i];
+                const mcrf::Color u = ul_[i];
                 if (fl & CF_UL_CURLY) {
                     // One wave per cell, a stripe deep: the cell's columns step down to the
                     // middle and back up, so adjacent cells join.
@@ -1875,36 +1875,30 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
 }
 
 // One buffer for every terminal layer: a chunk is built and drawn before the next one starts.
-static std::vector<sf::Vertex>& terminalVertexScratch() {
-    static std::vector<sf::Vertex> verts;
+static std::vector<mcrf::render::Vertex>& terminalVertexScratch() {
+    static std::vector<mcrf::render::Vertex> verts;
     return verts;
 }
 
-void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void TerminalLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                         int cell_width, int cell_height) {
     if (!texture || !texture->font_atlas) return;
     const int chunk_idx = chunk_y * chunks_x + chunk_x;
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
     ensureChunkTexture(chunk_idx, cell_width, cell_height);
     if (!chunk_texture_initialized[chunk_idx]) return;
 
-    auto& rt = *chunk_textures[chunk_idx];
-    rt.clear(sf::Color::Transparent);
     auto& verts = terminalVertexScratch();
     verts.clear();
     fillChunkVertices(chunk_x, chunk_y, static_cast<float>(cell_width), static_cast<float>(cell_height),
                       0.f, 0.f, 1.f, verts);
-    if (!verts.empty()) {
-        sf::RenderStates states(&texture->sfTexture());
-        states.blendMode = kCachePaintBlend;
-        rt.draw(verts.data(), verts.size(), sf::Triangles, states);
-    }
-    rt.display();
+    paintChunk(ctx, chunk_idx, verts, verts.empty() ? mcrf::render::TextureHandle{} : texture->handle());
     chunk_dirty[chunk_idx] = false;
     ++chunk_repaints;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
+void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                                float zoom, int cell_width, int cell_height) {
     if (!show_cursor || !cursor_in_view_ || !cursor_visible_) return;
     if (cursor_blinking_ && blink_interval_ms_ > 0 && !blink_on_) return;
@@ -1930,11 +1924,13 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
     const float ox = (x0 * cw - left_spritepixels) * zoom, oy = (cursor_y_ * ch - top_spritepixels) * zoom;
     const float w = cw * span;
 
-    std::vector<sf::Vertex> v;
-    auto solid = [&](float a, float b, float c, float d, sf::Color col) {
-        const sf::Vector2f uv(wu, wv);
-        const sf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
-        const sf::Vector2f p2(ox + a * zoom, oy + d * zoom), p3(ox + c * zoom, oy + d * zoom);
+    // A member scratch (#755 plan §3: no vector allocated per draw).
+    std::vector<mcrf::render::Vertex>& v = cursor_verts_;
+    v.clear();
+    auto solid = [&](float a, float b, float c, float d, mcrf::Color col) {
+        const mcrf::Vector2f uv(wu, wv);
+        const mcrf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
+        const mcrf::Vector2f p2(ox + a * zoom, oy + d * zoom), p3(ox + c * zoom, oy + d * zoom);
         v.emplace_back(p0, col, uv); v.emplace_back(p2, col, uv); v.emplace_back(p1, col, uv);
         v.emplace_back(p1, col, uv); v.emplace_back(p2, col, uv); v.emplace_back(p3, col, uv);
     };
@@ -1959,23 +1955,23 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
                 const size_t i = i0 + k;
                 const int tile = tiles[i];
                 if (tile < 0 || tile >= tex.getSpriteCount() || (flags_[i] & CF_INVISIBLE)) continue;
-                const sf::Color under = (flags_[i] & CF_DEFAULT_BG) ? default_bg_ : bg_[i];
+                const mcrf::Color under = (flags_[i] & CF_DEFAULT_BG) ? default_bg_ : bg_[i];
                 const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
                 const float tv = static_cast<float>((tile / sheet_w) * tex.sprite_height);
                 const float gx = ox + k * cw * zoom;
-                const sf::Vector2f p0(gx, oy), p1(gx + cw * zoom, oy), p2(gx, oy + ch * zoom), p3(gx + cw * zoom, oy + ch * zoom);
-                v.emplace_back(p0, under, sf::Vector2f(u, tv)); v.emplace_back(p2, under, sf::Vector2f(u, tv + sh));
-                v.emplace_back(p1, under, sf::Vector2f(u + sw, tv));
-                v.emplace_back(p1, under, sf::Vector2f(u + sw, tv)); v.emplace_back(p2, under, sf::Vector2f(u, tv + sh));
-                v.emplace_back(p3, under, sf::Vector2f(u + sw, tv + sh));
+                const mcrf::Vector2f p0(gx, oy), p1(gx + cw * zoom, oy), p2(gx, oy + ch * zoom), p3(gx + cw * zoom, oy + ch * zoom);
+                v.emplace_back(p0, under, mcrf::Vector2f(u, tv)); v.emplace_back(p2, under, mcrf::Vector2f(u, tv + sh));
+                v.emplace_back(p1, under, mcrf::Vector2f(u + sw, tv));
+                v.emplace_back(p1, under, mcrf::Vector2f(u + sw, tv)); v.emplace_back(p2, under, mcrf::Vector2f(u, tv + sh));
+                v.emplace_back(p3, under, mcrf::Vector2f(u + sw, tv + sh));
             }
             break;
         }
     }
-    if (!v.empty()) target.draw(v.data(), v.size(), sf::Triangles, sf::RenderStates(&tex.sfTexture()));
+    if (!v.empty()) ctx.draw(v, tex.handle());
 }
 
-void TerminalLayer::render(sf::RenderTarget& target,
+void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                            float left_spritepixels, float top_spritepixels,
                            int left_edge, int top_edge, int x_limit, int y_limit,
                            float zoom, int cell_width, int cell_height) {
@@ -2002,7 +1998,7 @@ void TerminalLayer::render(sf::RenderTarget& target,
         for (int cx = chunk_left; cx <= chunk_right; ++cx) {
             const int chunk_idx = cy * chunks_x + cx;
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx])
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             int start_x, start_y, end_x, end_y;
             getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
             const float dest_x = (start_x * cell_width - left_spritepixels) * zoom;
@@ -2013,18 +2009,14 @@ void TerminalLayer::render(sf::RenderTarget& target,
                 verts.clear();
                 fillChunkVertices(cx, cy, static_cast<float>(cell_width), static_cast<float>(cell_height),
                                   dest_x, dest_y, zoom, verts);
-                if (!verts.empty())
-                    target.draw(verts.data(), verts.size(), sf::Triangles, sf::RenderStates(&texture->sfTexture()));
+                if (!verts.empty()) ctx.draw(verts, texture->handle());
                 continue;
             }
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
     // The cursor is drawn over the cached chunks, never into them.
-    drawCursor(target, left_spritepixels, top_spritepixels, zoom, cell_width, cell_height);
+    drawCursor(ctx, left_spritepixels, top_spritepixels, zoom, cell_width, cell_height);
 }
 
 // =============================================================================
@@ -2385,7 +2377,7 @@ bool parse_term_colour(PyObject* value, mcrf::TermColor& out) {
         out = mcrf::TermColor::palette(static_cast<uint8_t>(n));
         return true;
     }
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return false;
     if (c.a != 255) {
         PyErr_Format(PyExc_ValueError, "terminal colours are opaque (got alpha %d)", c.a);
@@ -2462,7 +2454,7 @@ static PyObject* TL_key(PyObject* self, PyObject* args, PyObject* kwds) {
     PyObject *key_obj, *state_obj = nullptr, *mods_obj = nullptr;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|OO", const_cast<char**>(kwlist), &key_obj, &state_obj, &mods_obj))
         return nullptr;
-    sf::Keyboard::Key key;
+    mcrf::Key key;
     if (!PyKey::from_arg(key_obj, &key)) return nullptr;
     int state = 0;
     if (state_obj && state_obj != Py_None && !parse_state(state_obj, &state)) return nullptr;
@@ -2527,7 +2519,7 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    std::optional<sf::Mouse::Button> button;
+    std::optional<mcrf::MouseButton> button;
     if (button_obj && button_obj != Py_None) {
         // The MouseButton value as an int (the wheel is scroll(), #730).
         long b = -1;
@@ -2542,12 +2534,12 @@ static PyObject* TL_mouse(PyObject* self, PyObject* args, PyObject* kwds) {
             PyErr_SetString(PyExc_TypeError, "button must be a MouseButton or None");
             return nullptr;
         }
-        if (b != sf::Mouse::Left && b != sf::Mouse::Right && b != sf::Mouse::Middle &&
-            b != sf::Mouse::XButton1 && b != sf::Mouse::XButton2) {
+        if (b != mcrf::MouseButton::Left && b != mcrf::MouseButton::Right && b != mcrf::MouseButton::Middle &&
+            b != mcrf::MouseButton::XButton1 && b != mcrf::MouseButton::XButton2) {
             PyErr_SetString(PyExc_ValueError, "unknown MouseButton");
             return nullptr;
         }
-        button = static_cast<sf::Mouse::Button>(b);
+        button = static_cast<mcrf::MouseButton>(b);
     }
     TerminalLayer::MouseAction action = TerminalLayer::MouseAction::Motion;
     if (state_obj && state_obj != Py_None) {
@@ -2823,7 +2815,7 @@ static PyObject* TL_scroll(PyObject* self, PyObject* args, PyObject* kwds) {
         return nullptr;
     float x, y;
     if (!PyPosition_FromObject(pos_obj, &x, &y, "pos")) return nullptr;
-    sf::Vector2f delta;
+    mcrf::Vector2f delta;
     if (!mcrf::to_vector2f(delta_obj, delta, "delta")) return nullptr;
     if (std::fabs(delta.x) > kMaxWheelNotches || std::fabs(delta.y) > kMaxWheelNotches) {
         PyErr_Format(PyExc_ValueError, "delta is in wheel notches and must be within +/-%d per axis",
@@ -3158,7 +3150,7 @@ static int TL_set_scroll_on_input(PyObject* self, PyObject* value, void*) {
 static PyObject* TL_get_palette(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
-    std::vector<sf::Color> pal;
+    std::vector<mcrf::Color> pal;
     try { pal = L->palette(); } catch (const std::exception& e) { raise_from(e); return nullptr; }
     PyObject* list = PyList_New(static_cast<Py_ssize_t>(pal.size()));
     if (!list) return nullptr;
@@ -3171,7 +3163,7 @@ static PyObject* TL_get_palette(PyObject* self, void*) {
 }
 
 static int TL_set_palette(PyObject* self, PyObject* value, void*) {
-    std::vector<sf::Color> pal;
+    std::vector<mcrf::Color> pal;
     if (value && value != Py_None) {
         PyObject* seq = PySequence_Fast(value, "palette must be a sequence of 256 colours or None");
         if (!seq) return -1;
@@ -3204,7 +3196,7 @@ static PyObject* TL_get_background(PyObject* self, void*) {
 }
 
 static int TL_set_background(PyObject* self, PyObject* value, void*) {
-    sf::Color c;
+    mcrf::Color c;
     const bool set = value && value != Py_None;
     if (set && !PyColor::to_color(value, c)) return -1;
     auto L = layer_of(self);

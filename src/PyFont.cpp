@@ -3,77 +3,46 @@
 #include "McRFPy_Doc.h"
 #include "PyWrap.h"
 
-#if !defined(MCRF_HEADLESS)
+#include "render/text/Font.h"
+
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#endif
 
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-// #478: SFML 2.6's sf::Font keeps its FT_Face private and has no ascent getter, so the
-// SFML build opens the same file with the same FreeType (the one SFML links) for metrics.
-static FT_Library metrics_library()
-{
-    static FT_Library library = nullptr;
-    if (!library && FT_Init_FreeType(&library) != 0) library = nullptr;
-    return library;
-}
-#endif
+#include <stdexcept>
 
 PyFont::PyFont(std::string filename)
 : source(filename)
 {
-    font = sf::Font();
-    load_ok = font.loadFromFile(source);
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (load_ok) {
-        FT_Library library = metrics_library();
-        FT_Face face = nullptr;
-        if (!library || FT_New_Face(library, source.c_str(), 0, &face) != 0) {
-            load_ok = false;  // SFML read it but FreeType can't: no metrics, so no layout
-        } else {
-            metrics_face = face;
-        }
+    try {
+        font = std::make_shared<mcrf::render::text::Font>(source);
+    } catch (const std::runtime_error& e) {
+        load_error = e.what();   // no face: no metrics, so no layout
     }
-#endif
 }
 
 bool PyFont::metrics(unsigned int characterSize, Metrics& out)
 {
     auto it = metrics_cache.find(characterSize);
     if (it != metrics_cache.end()) { out = it->second; return true; }
-#if defined(MCRF_HEADLESS)
-    return false;  // no font rasterizer, no metrics
-#else
-  #if defined(MCRF_SDL2)
-    FT_Face face = static_cast<FT_Face>(font.getFTFace());
-  #else
-    FT_Face face = static_cast<FT_Face>(metrics_face);
-  #endif
-    if (!face) return false;
+    if (!font) return false;
+    FT_Face face = font->face();
     if (characterSize == 0) {
         out = Metrics{};  // nothing is drawn at size 0
     } else {
         if (FT_Set_Pixel_Sizes(face, 0, characterSize) != 0) return false;
-        // 26.6 fixed point. `height` is what both backends advance per line: SFML's
-        // Font::getLineSpacing() and the SDL2 FontAtlas line height read the same field.
+        // 26.6 fixed point. `height` is what the text layout advances per line
+        // (render::text::Font::lineSpacing reads the same field).
         out.ascent = face->size->metrics.ascender / 64.0f;
         out.descent = -face->size->metrics.descender / 64.0f;
         out.line_height = face->size->metrics.height / 64.0f;
     }
     metrics_cache[characterSize] = out;
     return true;
-#endif
 }
 
 void* PyFont::ftFace()
 {
-#if defined(MCRF_HEADLESS)
-    return nullptr;
-#elif defined(MCRF_SDL2)
-    return font.getFTFace();
-#else
-    return metrics_face;
-#endif
+    return font ? font->face() : nullptr;
 }
 
 bool PyFont::ascent(unsigned int characterSize, float& out)
@@ -87,13 +56,8 @@ bool PyFont::ascent(unsigned int characterSize, float& out)
 bool PyFont::metricsOrRaise(unsigned int characterSize, Metrics& out)
 {
     if (metrics(characterSize, out)) return true;
-#if defined(MCRF_HEADLESS)
-    PyErr_SetString(PyExc_RuntimeError,
-        "font metrics are not available in an MCRF_HEADLESS build (no font rasterizer)");
-#else
     PyErr_Format(PyExc_ValueError, "font '%s' has no metrics at size %u",
                  source.c_str(), characterSize);
-#endif
     return false;
 }
 
@@ -124,16 +88,12 @@ PyMethodDef PyFont::methods[] = {
                       "descent below it (positive), and the baseline-to-baseline distance "
                       "between lines of multi-line text")
          MCRF_RAISES("ValueError", "size is out of range, or the font has no metrics at it")
-         MCRF_RAISES("RuntimeError", "in an MCRF_HEADLESS build, which has no font rasterizer")
      )},
     {NULL}
 };
 
 PyFont::~PyFont()
 {
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    if (metrics_face) FT_Done_Face(static_cast<FT_Face>(metrics_face));
-#endif
     // #430: drop the wrapper-cache entry (a no-op once Python is gone).
     if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
 }
@@ -177,7 +137,7 @@ PyObject* PyFont::repr(PyObject* obj)
         return PyUnicode_DecodeUTF8(repr_str.c_str(), repr_str.size(), "replace");
     }
     auto& pfont = *(self->data);
-    ss << "<Font (family=" << pfont.font.getInfo().family << ") source=`" << pfont.source << "`>";
+    ss << "<Font (family=" << (pfont.font ? pfont.font->family() : std::string()) << ") source=`" << pfont.source << "`>";
     std::string repr_str = ss.str();
     return PyUnicode_DecodeUTF8(repr_str.c_str(), repr_str.size(), "replace");
 }
@@ -195,9 +155,10 @@ int PyFont::init(PyFontObject* self, PyObject* args, PyObject* kwds)
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "s", const_cast<char**>(keywords), &filename))
         return -1;
     auto font = std::make_shared<PyFont>(filename);
-    // #478: a font that did not load has no metrics to lay text out with (SFML printed why).
+    // #478: a font that did not load has no metrics to lay text out with.
     if (!font->loaded()) {
-        PyErr_Format(PyExc_IOError, "Failed to load font from file: %s", filename);
+        PyErr_Format(PyExc_IOError, "Failed to load font from file: %s: %s", filename,
+                     font->loadError().c_str());
         return -1;
     }
     // #430: a re-run __init__ swaps in a new PyFont; the old one must stop answering
@@ -218,7 +179,8 @@ PyObject* PyFont::pynew(PyTypeObject* type, PyObject* args, PyObject* kwds)
 
 PyObject* PyFont::get_family(PyFontObject* self, void* closure)
 {
-    return PyUnicode_FromString(self->data->font.getInfo().family.c_str());
+    const std::string family = self->data->font ? self->data->font->family() : std::string();
+    return PyUnicode_DecodeUTF8(family.data(), family.size(), "replace");
 }
 
 PyObject* PyFont::get_source(PyFontObject* self, void* closure)

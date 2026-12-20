@@ -1,5 +1,8 @@
 #pragma once
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
+#include "render/Geometry.h"        // render::Sprite
+#include "render/Texture.h"
 #include <string>
 #include <memory>
 
@@ -22,19 +25,21 @@ public:
     std::string fromScene;
     std::string toScene;
     
-    // Render textures for transition
-    std::unique_ptr<sf::RenderTexture> oldSceneTexture;
-    std::unique_ptr<sf::RenderTexture> newSceneTexture;
-    
-    // Sprites for rendering textures
-    sf::Sprite oldSprite;
-    sf::Sprite newSprite;
+    // The two scene snapshots: device render targets (#755), the game resolution's size (made
+    // again when it changed), drawn into by GameEngine with a pass each and drawn as sprites by
+    // render(). Valid after start().
+    mcrf::render::Target oldScene;
+    mcrf::render::Target newScene;
+
+    mcrf::render::Sprite oldSprite;
+    mcrf::render::Sprite newSprite;
     
     SceneTransition() = default;
     
+    // Throws std::runtime_error when a render target cannot be created; nothing is started.
     void start(TransitionType t, const std::string& from, const std::string& to, float dur);
     void update(float dt);
-    void render(sf::RenderTarget& target);
+    void render(mcrf::render::RenderContext& ctx);
     bool isComplete() const { return elapsed >= duration; }
     float getProgress() const { return duration > 0 ? std::min(elapsed / duration, 1.0f) : 1.0f; }
     

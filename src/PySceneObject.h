@@ -45,7 +45,7 @@ public:
     static mcrf::InputResult call_on_key(PySceneObject* self, const mcrf::InputEvent& ev);
     static mcrf::InputResult call_on_text(PySceneObject* self, const std::string& utf8);  // #495
     static void call_update(PySceneObject* self, float dt);
-    static void call_on_resize(PySceneObject* self, sf::Vector2u new_size);
+    static void call_on_resize(PySceneObject* self, mcrf::Vector2u new_size);
 
     // #183: Lookup scene by name (returns new reference or nullptr)
     static PyObject* get_scene_by_name(const std::string& name);

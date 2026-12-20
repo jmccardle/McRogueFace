@@ -6,8 +6,14 @@
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
 #include "Common.h"
-#include "Utf8.h"  // #477
+#include "platform/Platform.h"  // #755: the window is the platform backend's
 #include <cstring>
+
+// The platform window of a windowed engine (callers have checked isHeadless()).
+static mcrf::platform::Window& platformWindow(GameEngine* game)
+{
+    return *game->platformWindow();
+}
 
 // The singleton is a stateless view onto GameEngine, owned by the process. Its cache
 // key therefore lives here, as a file static, and `window_instance` holds a strong
@@ -60,8 +66,7 @@ PyObject* PyWindow::repr(PyWindowObject* self)
         return PyUnicode_FromString("<Window [headless mode]>");
     }
     
-    auto& window = game->getWindow();
-    auto size = window.getSize();
+    auto size = platformWindow(game).size();
     
     return PyUnicode_FromFormat("<Window %dx%d>", size.x, size.y);
 }
@@ -81,8 +86,7 @@ PyObject* PyWindow::get_resolution(PyWindowObject* self, void* closure)
         return Py_BuildValue("(ii)", 1024, 768);  // Default headless size
     }
     
-    auto& window = game->getWindow();
-    auto size = window.getSize();
+    auto size = platformWindow(game).size();
     return Py_BuildValue("(ii)", size.x, size.y);
 }
 
@@ -110,17 +114,19 @@ int PyWindow::set_resolution(PyWindowObject* self, PyObject* value, void* closur
         return -1;
     }
     
-    auto& window = game->getWindow();
+    auto& window = platformWindow(game);
     
     // Get current window settings
-    auto style = sf::Style::Titlebar | sf::Style::Close;
-    if (window.getSize() == sf::Vector2u(sf::VideoMode::getDesktopMode().width, 
-                                         sf::VideoMode::getDesktopMode().height)) {
-        style = sf::Style::Fullscreen;
+    mcrf::platform::WindowDesc desc;
+    desc.size = mcrf::Vector2u(width, height);
+    desc.title = game->getWindowTitle();
+    desc.style = mcrf::platform::WindowStyle::Fixed;
+    if (window.size() == mcrf::platform::desktopSize()) {
+        desc.style = mcrf::platform::WindowStyle::Fullscreen;
     }
     
     // Recreate window with new size
-    window.create(sf::VideoMode(width, height), mcrf::from_utf8(game->getWindowTitle()), style);
+    window.create(desc);
     
     // Restore vsync and framerate settings
     // Note: We'll need to store these settings in GameEngine
@@ -141,12 +147,8 @@ PyObject* PyWindow::get_fullscreen(PyWindowObject* self, void* closure)
         Py_RETURN_FALSE;
     }
     
-    auto& window = game->getWindow();
-    auto size = window.getSize();
-    auto desktop = sf::VideoMode::getDesktopMode();
-    
     // Check if window size matches desktop size (rough fullscreen check)
-    bool fullscreen = (size.x == desktop.width && size.y == desktop.height);
+    bool fullscreen = platformWindow(game).size() == mcrf::platform::desktopSize();
     
     return PyBool_FromLong(fullscreen);
 }
@@ -172,17 +174,20 @@ int PyWindow::set_fullscreen(PyWindowObject* self, PyObject* value, void* closur
     const int fullscreen_truth = PyObject_IsTrue(value);
     if (fullscreen_truth < 0) return -1;
     bool fullscreen = fullscreen_truth != 0;
-    auto& window = game->getWindow();
+    auto& window = platformWindow(game);
+    mcrf::platform::WindowDesc desc;
+    desc.title = game->getWindowTitle();
     
     if (fullscreen) {
         // Switch to fullscreen
-        auto desktop = sf::VideoMode::getDesktopMode();
-        window.create(desktop, game->getWindowTitle(), sf::Style::Fullscreen);
+        desc.size = mcrf::platform::desktopSize();
+        desc.style = mcrf::platform::WindowStyle::Fullscreen;
     } else {
         // Switch to windowed mode
-        window.create(sf::VideoMode(1024, 768), mcrf::from_utf8(game->getWindowTitle()), 
-                     sf::Style::Titlebar | sf::Style::Close);
+        desc.size = mcrf::Vector2u(1024, 768);
+        desc.style = mcrf::platform::WindowStyle::Fixed;
     }
+    window.create(desc);
     
     // Restore settings
     window.setFramerateLimit(60);
@@ -272,8 +277,7 @@ PyObject* PyWindow::get_visible(PyWindowObject* self, void* closure)
         Py_RETURN_FALSE;
     }
     
-    auto& window = game->getWindow();
-    bool visible = window.isOpen();  // Best approximation
+    bool visible = platformWindow(game).isOpen();  // Best approximation
     
     return PyBool_FromLong(visible);
 }
@@ -299,8 +303,7 @@ int PyWindow::set_visible(PyWindowObject* self, PyObject* value, void* closure)
     const int visible_truth = PyObject_IsTrue(value);
     if (visible_truth < 0) return -1;
     bool visible = visible_truth != 0;
-    auto& window = game->getWindow();
-    window.setVisible(visible);
+    platformWindow(game).setVisible(visible);
     
     return 0;
 }
@@ -360,14 +363,14 @@ PyObject* PyWindow::center(PyWindowObject* self, PyObject* args)
         return NULL;
     }
     
-    auto& window = game->getWindow();
-    auto size = window.getSize();
-    auto desktop = sf::VideoMode::getDesktopMode();
+    auto& window = platformWindow(game);
+    auto size = window.size();
+    auto desktop = mcrf::platform::desktopSize();
     
-    int x = (desktop.width - size.x) / 2;
-    int y = (desktop.height - size.y) / 2;
+    int x = (desktop.x - size.x) / 2;
+    int y = (desktop.y - size.y) / 2;
     
-    window.setPosition(sf::Vector2i(x, y));
+    window.setPosition(mcrf::Vector2i(x, y));
     
     Py_RETURN_NONE;
 }
@@ -389,23 +392,21 @@ PyObject* PyWindow::screenshot(PyWindowObject* self, PyObject* args, PyObject* k
     
     // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("Window.screenshot()")) return NULL;
-    sf::Image screenshot;
+    mcrf::Image screenshot;
     if (!game->captureFrame(screenshot)) return NULL;  // #568: same rule as automation.screenshot()
 
     // Save to file if filename provided
     if (filename) {
-        if (!screenshot.saveToFile(filename)) {
-            PyErr_SetString(PyExc_IOError, "Failed to save screenshot");
+        std::string why;
+        if (!screenshot.saveToFile(filename, &why)) {
+            PyErr_Format(PyExc_IOError, "Failed to save screenshot: %s", why.c_str());
             return NULL;
         }
         Py_RETURN_NONE;
     }
     
     // Otherwise return as bytes
-    auto pixels = screenshot.getPixelsPtr();
-    auto size = screenshot.getSize();
-    
-    return PyBytes_FromStringAndSize((const char*)pixels, size.x * size.y * 4);
+    return PyBytes_FromStringAndSize((const char*)screenshot.pixels(), (Py_ssize_t)screenshot.byteSize());
 }
 
 PyObject* PyWindow::get_game_resolution(PyWindowObject* self, void* closure)
@@ -485,28 +486,28 @@ int PyWindow::set_scaling_mode(PyWindowObject* self, PyObject* value, void* clos
 }
 
 // #496 - Developer-tool hotkeys. Key (or None for no hotkey), runtime-changeable.
-static PyObject* devkey_get(sf::Keyboard::Key k)
+static PyObject* devkey_get(mcrf::Key k)
 {
-    if (k == sf::Keyboard::Unknown) Py_RETURN_NONE;
+    if (k == mcrf::Key::Unknown) Py_RETURN_NONE;
     return PyKey::get_enum_member(static_cast<int>(k));
 }
 
 // `other`/`other2` are the keys the other tools use: two tools can't share one hotkey.
-static int devkey_set(PyObject* value, sf::Keyboard::Key other, sf::Keyboard::Key other2,
+static int devkey_set(PyObject* value, mcrf::Key other, mcrf::Key other2,
                       const char* what,
-                      sf::Keyboard::Key* out)
+                      mcrf::Key* out)
 {
     if (value == NULL) {
         PyErr_Format(PyExc_AttributeError, "cannot delete %s; set it to None for no hotkey", what);
         return -1;
     }
     if (value == Py_None) {
-        *out = sf::Keyboard::Unknown;
+        *out = mcrf::Key::Unknown;
         return 0;
     }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (!PyKey::from_arg(value, &k)) return -1;
-    if (k == sf::Keyboard::Unknown) {
+    if (k == mcrf::Key::Unknown) {
         PyErr_Format(PyExc_ValueError, "%s: Key.UNKNOWN is not a key; use None for no hotkey", what);
         return -1;
     }
@@ -529,7 +530,7 @@ int PyWindow::set_console_key(PyWindowObject* self, PyObject* value, void* closu
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getExplorerKey(), game->getProfilerKey(), "console_key", &k) < 0) return -1;
     game->setConsoleKey(k);
     return 0;
@@ -546,7 +547,7 @@ int PyWindow::set_explorer_key(PyWindowObject* self, PyObject* value, void* clos
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getConsoleKey(), game->getProfilerKey(), "explorer_key", &k) < 0) return -1;
     game->setExplorerKey(k);
     return 0;
@@ -563,7 +564,7 @@ int PyWindow::set_profiler_key(PyWindowObject* self, PyObject* value, void* clos
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) { PyErr_SetString(PyExc_RuntimeError, "No game engine initialized"); return -1; }
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (devkey_set(value, game->getConsoleKey(), game->getExplorerKey(), "profiler_key", &k) < 0) return -1;
     game->setProfilerKey(k);
     return 0;

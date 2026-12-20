@@ -1,17 +1,15 @@
-// SDL2Renderer.cpp - OpenGL ES 2 rendering implementation for SDL2 backend
-// Implements the SDL2 types defined in SDL2Types.h using SDL2 and OpenGL ES 2
+// SDL2Renderer.cpp - the web shim's implementation (#755 option A): the sf:: types declared
+// in SDL2Types.h, over SDL2 and OpenGL ES 2
 
 #ifdef MCRF_SDL2
 
 #include "SDL2Renderer.h"
 #include "SDL2Types.h"
-#include "../Utf8.h"  // #477: text is UTF-8
+#include "../Utf8.h"  // #477: SDL_TEXTINPUT is UTF-8
 
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
-#include <cmath>
-#include <map>
 #include <deque>
 #include <vector>
 
@@ -32,17 +30,6 @@
 #include <GL/gl.h>
 #endif
 
-// stb_image for image loading (from deps/stb/)
-#define STB_IMAGE_IMPLEMENTATION
-#include <stb_image.h>
-
-// FreeType for font loading and text rendering with proper outline support
-#include <ft2build.h>
-#include FT_FREETYPE_H
-#include FT_GLYPH_H
-#include FT_STROKER_H
-#include FT_OUTLINE_H
-
 namespace sf {
 
 // #495: code points of a multi-character SDL_TEXTINPUT still to be delivered as TextEntered.
@@ -52,6 +39,13 @@ static std::deque<uint32_t> g_pendingText;
 // one axis. The vertical event is returned at once, the horizontal one waits here.
 struct PendingWheel { bool valid = false; float delta = 0; int x = 0, y = 0; };
 static PendingWheel g_pendingWheel;
+
+// SDL_Event -> sf::Event (false: ignore it), and the scancode / button tables; defined below.
+static bool translateSDLEvent(const SDL_Event& sdlEvent, Event& sfEvent);
+static int sdlScancodeToSfKey(int sdlScancode);
+static int sfKeyToSdlScancode(int sfKey);
+static int sdlButtonToSfButton(int sdlButton);
+static int sfButtonToSdlButton(int sfButton);
 
 // =============================================================================
 // Built-in Shaders (GLSL ES 2.0 / GLSL 1.20 compatible)
@@ -114,24 +108,6 @@ void main() {
 }
 )";
 
-// Text shader - uses alpha from texture, color from vertex
-static const char* TEXT_VERTEX_SHADER = SPRITE_VERTEX_SHADER;
-static const char* TEXT_FRAGMENT_SHADER = R"(
-#ifdef GL_ES
-precision mediump float;
-#endif
-varying vec4 v_color;
-varying vec2 v_texcoord;
-uniform sampler2D u_texture;
-
-void main() {
-    // Font atlas stores glyph alpha in texture alpha channel
-    // RGB is white (255,255,255), alpha varies per glyph pixel
-    vec4 texSample = texture2D(u_texture, v_texcoord);
-    // Use vertex color for RGB, texture alpha for transparency
-    gl_FragColor = vec4(v_color.rgb, v_color.a * texSample.a);
-}
-)";
 
 // =============================================================================
 // SDL2Renderer Implementation
@@ -158,7 +134,6 @@ bool SDL2Renderer::init() {
     } else {
         Mix_AllocateChannels(16);
         Mix_ChannelFinished(Sound::onChannelFinished);
-        audioInitialized_ = true;
         std::cout << "SDL2Renderer: Audio initialized (16 channels, 44100 Hz)" << std::endl;
     }
 
@@ -189,26 +164,6 @@ bool SDL2Renderer::initGL() {
     return true;
 }
 
-void SDL2Renderer::shutdown() {
-    if (!initialized_) return;
-
-    // Delete built-in shader programs
-    if (shapeProgram_) glDeleteProgram(shapeProgram_);
-    if (spriteProgram_) glDeleteProgram(spriteProgram_);
-    if (textProgram_) glDeleteProgram(textProgram_);
-
-    shapeProgram_ = spriteProgram_ = textProgram_ = 0;
-
-    // Close audio before SDL_Quit
-    if (audioInitialized_) {
-        Mix_CloseAudio();
-        audioInitialized_ = false;
-    }
-
-    SDL_Quit();
-    initialized_ = false;
-}
-
 bool SDL2Renderer::initBuiltinShaders() {
     // Fail-Early: a renderer whose built-in programs did not compile is unusable
     // (every draw call would glUseProgram(0) and render nothing). Surface the
@@ -220,11 +175,6 @@ bool SDL2Renderer::initBuiltinShaders() {
     }
     if (!compileAndLinkProgram(SPRITE_VERTEX_SHADER, SPRITE_FRAGMENT_SHADER, spriteProgram_)) {
         std::cerr << "SDL2Renderer: FATAL: built-in sprite shader failed to compile:\n"
-                  << lastShaderError_ << std::endl;
-        return false;
-    }
-    if (!compileAndLinkProgram(TEXT_VERTEX_SHADER, TEXT_FRAGMENT_SHADER, textProgram_)) {
-        std::cerr << "SDL2Renderer: FATAL: built-in text shader failed to compile:\n"
                   << lastShaderError_ << std::endl;
         return false;
     }
@@ -291,15 +241,6 @@ bool SDL2Renderer::compileAndLinkProgram(const char* vertexSrc, const char* frag
     return true;
 }
 
-unsigned int SDL2Renderer::getShaderProgram(ShaderType type) const {
-    switch (type) {
-        case ShaderType::Shape: return shapeProgram_;
-        case ShaderType::Sprite: return spriteProgram_;
-        case ShaderType::Text: return textProgram_;
-        default: return 0;
-    }
-}
-
 unsigned int SDL2Renderer::compileShader(const std::string& vertexSource, const std::string& fragmentSource) {
     unsigned int program = 0;
     if (compileAndLinkProgram(vertexSource.c_str(), fragmentSource.c_str(), program)) {
@@ -355,13 +296,6 @@ void SDL2Renderer::setTextureSmooth(unsigned int textureId, bool smooth) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 }
 
-void SDL2Renderer::setTextureRepeated(unsigned int textureId, bool repeated) {
-    glBindTexture(GL_TEXTURE_2D, textureId);
-    GLint wrap = repeated ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-}
-
 unsigned int SDL2Renderer::createFBO(unsigned int width, unsigned int height, unsigned int& colorTexture) {
     // Create color texture
     colorTexture = createTexture(width, height, nullptr);
@@ -404,10 +338,6 @@ void SDL2Renderer::unbindFBO() {
     }
     unsigned int fbo = fboStack_.empty() ? 0 : fboStack_.back();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-}
-
-void SDL2Renderer::setViewport(int x, int y, unsigned int width, unsigned int height) {
-    glViewport(x, y, width, height);
 }
 
 void SDL2Renderer::setProjection(float left, float right, float bottom, float top) {
@@ -506,20 +436,8 @@ void SDL2Renderer::drawTriangles(const float* vertices, size_t vertexCount,
     if (programOverride) {
         program = programOverride;
     } else {
-        // Select built-in shader based on type parameter
-        switch (shaderType) {
-            case ShaderType::Text:
-                program = textProgram_;
-                break;
-            case ShaderType::Sprite:
-                program = spriteProgram_;
-                break;
-            case ShaderType::Shape:
-            default:
-                // Auto-select based on texture
-                program = textureId ? spriteProgram_ : shapeProgram_;
-                break;
-        }
+        // Sprite, or Shape with a texture: the textured program.
+        program = (shaderType == ShaderType::Sprite || textureId) ? spriteProgram_ : shapeProgram_;
     }
     glUseProgram(program);
 
@@ -633,7 +551,6 @@ void RenderWindow::create(VideoMode mode, const std::string& title, uint32_t sty
     sdlWindow_ = window;
     glContext_ = context;
     size_ = Vector2u(mode.width, mode.height);
-    title_ = title;
     open_ = true;
 
 #ifdef __EMSCRIPTEN__
@@ -649,10 +566,6 @@ void RenderWindow::create(VideoMode mode, const std::string& title, uint32_t sty
     if (!SDL2Renderer::getInstance().initGL()) {
         std::cerr << "RenderWindow: Failed to initialize OpenGL resources" << std::endl;
     }
-
-    // Set up initial view
-    view_ = View(FloatRect(0, 0, static_cast<float>(mode.width), static_cast<float>(mode.height)));
-    defaultView_ = view_;
 
     // Set up OpenGL state
     glViewport(0, 0, mode.width, mode.height);
@@ -694,7 +607,6 @@ void RenderWindow::display() {
 }
 
 void RenderWindow::setTitle(const std::string& title) {
-    title_ = title;
     if (sdlWindow_) {
         SDL_SetWindowTitle(static_cast<SDL_Window*>(sdlWindow_), title.c_str());
     }
@@ -737,14 +649,6 @@ void RenderWindow::setMouseCursorGrabbed(bool grabbed) {
     }
 }
 
-Vector2i RenderWindow::getPosition() const {
-    int x = 0, y = 0;
-    if (sdlWindow_) {
-        SDL_GetWindowPosition(static_cast<SDL_Window*>(sdlWindow_), &x, &y);
-    }
-    return Vector2i(x, y);
-}
-
 void RenderWindow::setPosition(const Vector2i& position) {
     if (sdlWindow_) {
         SDL_SetWindowPosition(static_cast<SDL_Window*>(sdlWindow_), position.x, position.y);
@@ -781,32 +685,9 @@ bool RenderWindow::pollEvent(Event& event) {
     }
     SDL_Event sdlEvent;
     while (SDL_PollEvent(&sdlEvent)) {
-        if (translateSDLEvent(&sdlEvent, &event)) {
+        if (translateSDLEvent(sdlEvent, event)) {
             return true;
         }
-    }
-    return false;
-}
-
-bool RenderWindow::waitEvent(Event& event) {
-    if (g_pendingWheel.valid) {  // horizontal half of a diagonal scroll (#548)
-        event.type = Event::MouseWheelScrolled;
-        event.mouseWheelScroll.wheel = Mouse::HorizontalWheel;
-        event.mouseWheelScroll.delta = g_pendingWheel.delta;
-        event.mouseWheelScroll.x = g_pendingWheel.x;
-        event.mouseWheelScroll.y = g_pendingWheel.y;
-        g_pendingWheel.valid = false;
-        return true;
-    }
-    if (!g_pendingText.empty()) {
-        event.type = Event::TextEntered;
-        event.text.unicode = g_pendingText.front();
-        g_pendingText.pop_front();
-        return true;
-    }
-    SDL_Event sdlEvent;
-    if (SDL_WaitEvent(&sdlEvent)) {
-        return translateSDLEvent(&sdlEvent, &event);
     }
     return false;
 }
@@ -823,34 +704,11 @@ VideoMode VideoMode::getDesktopMode() {
     return VideoMode(1920, 1080, 32);
 }
 
-const std::vector<VideoMode>& VideoMode::getFullscreenModes() {
-    static std::vector<VideoMode> modes;
-    static bool initialized = false;
-
-    if (!initialized) {
-        int numModes = SDL_GetNumDisplayModes(0);
-        for (int i = 0; i < numModes; ++i) {
-            SDL_DisplayMode mode;
-            if (SDL_GetDisplayMode(0, i, &mode) == 0) {
-                modes.push_back(VideoMode(mode.w, mode.h, SDL_BITSPERPIXEL(mode.format)));
-            }
-        }
-        initialized = true;
-    }
-
-    return modes;
-}
-
 // =============================================================================
 // Event Translation
 // =============================================================================
 
-// SDL scancode translation is done by sdlScancodeToSfKey() (a full switch); the
-// old single-element placeholder table here was dead and misleading — removed.
-
-bool translateSDLEvent(const void* sdlEventPtr, void* sfEventPtr) {
-    const SDL_Event& sdlEvent = *static_cast<const SDL_Event*>(sdlEventPtr);
-    Event& sfEvent = *static_cast<Event*>(sfEventPtr);
+static bool translateSDLEvent(const SDL_Event& sdlEvent, Event& sfEvent) {
 
     switch (sdlEvent.type) {
         case SDL_QUIT:
@@ -966,7 +824,7 @@ bool translateSDLEvent(const void* sdlEventPtr, void* sfEventPtr) {
 // Keyboard/Mouse Implementation
 // =============================================================================
 
-int sdlScancodeToSfKey(int sdlScancode) {
+static int sdlScancodeToSfKey(int sdlScancode) {
     // Simplified mapping - covers most common keys
     switch (sdlScancode) {
         case SDL_SCANCODE_A: return Keyboard::A;
@@ -1078,7 +936,7 @@ int sdlScancodeToSfKey(int sdlScancode) {
     }
 }
 
-int sfKeyToSdlScancode(int sfKey) {
+static int sfKeyToSdlScancode(int sfKey) {
     switch (sfKey) {
         case Keyboard::A: return SDL_SCANCODE_A;
         case Keyboard::B: return SDL_SCANCODE_B;
@@ -1185,7 +1043,7 @@ int sfKeyToSdlScancode(int sfKey) {
     }
 }
 
-int sdlButtonToSfButton(int sdlButton) {
+static int sdlButtonToSfButton(int sdlButton) {
     switch (sdlButton) {
         case SDL_BUTTON_LEFT: return Mouse::Left;
         case SDL_BUTTON_RIGHT: return Mouse::Right;
@@ -1198,7 +1056,7 @@ int sdlButtonToSfButton(int sdlButton) {
     }
 }
 
-int sfButtonToSdlButton(int sfButton) {
+static int sfButtonToSdlButton(int sfButton) {
     switch (sfButton) {
         case Mouse::Left: return SDL_BUTTON_LEFT;
         case Mouse::Right: return SDL_BUTTON_RIGHT;
@@ -1220,28 +1078,6 @@ bool Mouse::isButtonPressed(Button button) {
     return state & SDL_BUTTON(sfButtonToSdlButton(button));
 }
 
-Vector2i Mouse::getPosition() {
-    int x, y;
-    SDL_GetMouseState(&x, &y);
-    return Vector2i(x, y);
-}
-
-Vector2i Mouse::getPosition(const RenderWindow& relativeTo) {
-    // For now, same as global position (would need window-relative in multi-window setup)
-    return getPosition();
-}
-
-void Mouse::setPosition(const Vector2i& position) {
-    SDL_WarpMouseGlobal(position.x, position.y);
-}
-
-void Mouse::setPosition(const Vector2i& position, const RenderWindow& relativeTo) {
-    SDL_WarpMouseInWindow(
-        static_cast<SDL_Window*>(relativeTo.getNativeWindowHandle()),
-        position.x, position.y
-    );
-}
-
 // =============================================================================
 // RenderTarget Implementation
 // =============================================================================
@@ -1255,16 +1091,10 @@ void RenderTarget::clear(const Color& color) {
     );
 }
 
-// RenderTarget::draw(const Vertex*, ...) is defined below, next to VertexArray::draw.
-
-void RenderTarget::draw(const VertexArray& vertices, const RenderStates& states) {
-    if (vertices.getVertexCount() == 0) return;
-    draw(&vertices[0], vertices.getVertexCount(), vertices.getPrimitiveType(), states);
-}
+// RenderTarget::draw(const Vertex*, ...) is defined below, after Texture (it reads the
+// texture's size and orientation).
 
 void RenderTarget::setView(const View& view) {
-    view_ = view;
-
     // Apply the view's viewport (normalized 0-1 coords) to OpenGL
     auto vp = view.getViewport();
     int px = static_cast<int>(vp.left * size_.x);
@@ -1282,58 +1112,6 @@ void RenderTarget::setView(const View& view) {
     float top = center.y - sz.y / 2.0f;
     float bottom = center.y + sz.y / 2.0f;
     SDL2Renderer::getInstance().setProjection(left, right, bottom, top);
-}
-
-IntRect RenderTarget::getViewport(const View& view) const {
-    auto vp = view.getViewport();
-    return IntRect(
-        static_cast<int>(vp.left * size_.x),
-        static_cast<int>(vp.top * size_.y),
-        static_cast<int>(vp.width * size_.x),
-        static_cast<int>(vp.height * size_.y)
-    );
-}
-
-Vector2f RenderTarget::mapPixelToCoords(const Vector2i& point) const {
-    return mapPixelToCoords(point, view_);
-}
-
-Vector2f RenderTarget::mapPixelToCoords(const Vector2i& point, const View& view) const {
-    // Convert pixel position to world coordinates through the view
-    auto viewport = getViewport(view);
-    auto center = view.getCenter();
-    auto sz = view.getSize();
-
-    // Normalize point within viewport (0-1)
-    float nx = (static_cast<float>(point.x) - viewport.left) / viewport.width;
-    float ny = (static_cast<float>(point.y) - viewport.top) / viewport.height;
-
-    // Map to view coordinates
-    return Vector2f(
-        center.x + sz.x * (nx - 0.5f),
-        center.y + sz.y * (ny - 0.5f)
-    );
-}
-
-Vector2i RenderTarget::mapCoordsToPixel(const Vector2f& point) const {
-    return mapCoordsToPixel(point, view_);
-}
-
-Vector2i RenderTarget::mapCoordsToPixel(const Vector2f& point, const View& view) const {
-    // Convert world coordinates to pixel position through the view
-    auto viewport = getViewport(view);
-    auto center = view.getCenter();
-    auto sz = view.getSize();
-
-    // Normalize within view (0-1)
-    float nx = (point.x - center.x) / sz.x + 0.5f;
-    float ny = (point.y - center.y) / sz.y + 0.5f;
-
-    // Map to pixel coordinates within viewport
-    return Vector2i(
-        static_cast<int>(viewport.left + nx * viewport.width),
-        static_cast<int>(viewport.top + ny * viewport.height)
-    );
 }
 
 // =============================================================================
@@ -1358,11 +1136,8 @@ bool RenderTexture::create(unsigned int width, unsigned int height) {
 
     // Set up internal texture to point to FBO color attachment
     texture_.setNativeHandle(colorTexture);
-    texture_.setSize(width, height);  // Critical: Sprite::draw needs texture size for UV calc
+    texture_.setSize(width, height);  // draw() normalises texture coordinates by it
     texture_.setFlippedY(true);       // FBO textures are Y-flipped in OpenGL
-
-    view_ = View(FloatRect(0, 0, static_cast<float>(width), static_cast<float>(height)));
-    defaultView_ = view_;
 
     return true;
 }
@@ -1371,6 +1146,11 @@ void RenderTexture::clear(const Color& color) {
     SDL2Renderer::getInstance().bindFBO(fboId_);
     SDL2Renderer::getInstance().pushRenderState(size_.x, size_.y);
     RenderTarget::clear(color);
+}
+
+void RenderTexture::bindForDrawing() {
+    SDL2Renderer::getInstance().bindFBO(fboId_);
+    SDL2Renderer::getInstance().pushRenderState(size_.x, size_.y);
 }
 
 void RenderTexture::display() {
@@ -1388,41 +1168,6 @@ Texture::~Texture() {
     }
 }
 
-Texture::Texture(const Texture& other)
-    : size_(other.size_), smooth_(other.smooth_), repeated_(other.repeated_),
-      flippedY_(false) {
-    if (other.textureId_ && size_.x > 0 && size_.y > 0) {
-        // Read back pixel data from source texture via FBO, then upload to new texture.
-        // copyToImage() normalizes orientation (flips FBO textures to top-to-bottom),
-        // so the copy is always in standard orientation: flippedY_ = false.
-        Image img = other.copyToImage();
-        textureId_ = SDL2Renderer::getInstance().createTexture(size_.x, size_.y, img.getPixelsPtr());
-        if (smooth_) SDL2Renderer::getInstance().setTextureSmooth(textureId_, true);
-        if (repeated_) SDL2Renderer::getInstance().setTextureRepeated(textureId_, true);
-    }
-}
-
-Texture& Texture::operator=(const Texture& other) {
-    if (this != &other) {
-        if (textureId_) {
-            SDL2Renderer::getInstance().deleteTexture(textureId_);
-            textureId_ = 0;
-        }
-        size_ = other.size_;
-        smooth_ = other.smooth_;
-        repeated_ = other.repeated_;
-        // copyToImage() normalizes orientation, so the result is always standard.
-        flippedY_ = false;
-        if (other.textureId_ && size_.x > 0 && size_.y > 0) {
-            Image img = other.copyToImage();
-            textureId_ = SDL2Renderer::getInstance().createTexture(size_.x, size_.y, img.getPixelsPtr());
-            if (smooth_) SDL2Renderer::getInstance().setTextureSmooth(textureId_, true);
-            if (repeated_) SDL2Renderer::getInstance().setTextureRepeated(textureId_, true);
-        }
-    }
-    return *this;
-}
-
 bool Texture::create(unsigned int width, unsigned int height) {
     if (textureId_) {
         SDL2Renderer::getInstance().deleteTexture(textureId_);
@@ -1432,80 +1177,21 @@ bool Texture::create(unsigned int width, unsigned int height) {
     return textureId_ != 0;
 }
 
-bool Texture::loadFromFile(const std::string& filename) {
-    int width, height, channels;
-    unsigned char* data = stbi_load(filename.c_str(), &width, &height, &channels, 4);
-
-    if (!data) {
-        std::cerr << "Texture: Failed to load " << filename << ": " << stbi_failure_reason() << std::endl;
-        return false;
-    }
-
-    if (textureId_) {
-        SDL2Renderer::getInstance().deleteTexture(textureId_);
-    }
-
-    size_ = Vector2u(width, height);
-    textureId_ = SDL2Renderer::getInstance().createTexture(width, height, data);
-
-    stbi_image_free(data);
-    return textureId_ != 0;
-}
-
-bool Texture::loadFromMemory(const void* data, size_t size) {
-    int width, height, channels;
-    unsigned char* pixels = stbi_load_from_memory(
-        static_cast<const unsigned char*>(data), size, &width, &height, &channels, 4);
-
-    if (!pixels) {
-        return false;
-    }
-
-    if (textureId_) {
-        SDL2Renderer::getInstance().deleteTexture(textureId_);
-    }
-
-    size_ = Vector2u(width, height);
-    textureId_ = SDL2Renderer::getInstance().createTexture(width, height, pixels);
-
-    stbi_image_free(pixels);
-    return textureId_ != 0;
-}
-
 unsigned int Texture::getMaximumSize() {
     GLint size = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
     return size > 0 ? (unsigned int)size : 0;
 }
 
-bool Texture::loadFromImage(const Image& image) {
-    if (textureId_) {
-        SDL2Renderer::getInstance().deleteTexture(textureId_);
-    }
-    auto imgSize = image.getSize();
-    size_ = imgSize;
-    textureId_ = SDL2Renderer::getInstance().createTexture(
-        imgSize.x, imgSize.y, image.getPixelsPtr());
-    return textureId_ != 0;
-}
-
 void Texture::setSmooth(bool smooth) {
-    smooth_ = smooth;
     if (textureId_) {
         SDL2Renderer::getInstance().setTextureSmooth(textureId_, smooth);
     }
 }
 
-void Texture::setRepeated(bool repeated) {
-    repeated_ = repeated;
-    if (textureId_) {
-        SDL2Renderer::getInstance().setTextureRepeated(textureId_, repeated);
-    }
-}
-
 Image Texture::copyToImage() const {
     Image img;
-    img.create(size_.x, size_.y);
+    img.create(size_.x, size_.y, Color(0, 0, 0));
 
     if (!textureId_ || size_.x == 0 || size_.y == 0) {
         return img;
@@ -1523,7 +1209,7 @@ Image Texture::copyToImage() const {
         std::vector<Uint8> pixels(size_.x * size_.y * 4);
         glReadPixels(0, 0, size_.x, size_.y, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 
-        // For normal textures (loaded via stbi/loadFromImage), glReadPixels
+        // For normal textures (created and updated top row first), glReadPixels
         // returns rows in the same order they were uploaded — no flip needed.
         // For FBO/RenderTexture textures (flippedY_), GL renders bottom-to-top,
         // so readback is scene-bottom first — flip to get conventional top-to-bottom.
@@ -1549,16 +1235,6 @@ Image Texture::copyToImage() const {
     return img;
 }
 
-void Texture::update(const RenderWindow& window) {
-    // TODO: Copy window contents to texture
-}
-
-void Texture::update(const Uint8* pixels) {
-    if (textureId_ && pixels) {
-        SDL2Renderer::getInstance().updateTexture(textureId_, 0, 0, size_.x, size_.y, pixels);
-    }
-}
-
 void Texture::update(const Uint8* pixels, unsigned int width, unsigned int height, unsigned int x, unsigned int y) {
     if (textureId_ && pixels) {
         SDL2Renderer::getInstance().updateTexture(textureId_, x, y, width, height, pixels);
@@ -1566,289 +1242,8 @@ void Texture::update(const Uint8* pixels, unsigned int width, unsigned int heigh
 }
 
 // =============================================================================
-// Image Implementation
+// RenderTarget::draw
 // =============================================================================
-
-bool Image::loadFromFile(const std::string& filename) {
-    int width, height, channels;
-    unsigned char* data = stbi_load(filename.c_str(), &width, &height, &channels, 4);
-
-    if (!data) {
-        return false;
-    }
-
-    size_ = Vector2u(width, height);
-    pixels_.resize(width * height * 4);
-    memcpy(pixels_.data(), data, pixels_.size());
-
-    stbi_image_free(data);
-    return true;
-}
-
-bool Image::saveToFile(const std::string& filename) const {
-    // TODO: Use stb_image_write
-    return false;
-}
-
-// =============================================================================
-// Font Implementation (FreeType-based)
-// =============================================================================
-
-Font::~Font() {
-    if (ftStroker_) {
-        FT_Stroker_Done(static_cast<FT_Stroker>(ftStroker_));
-        ftStroker_ = nullptr;
-    }
-    if (ftFace_) {
-        FT_Done_Face(static_cast<FT_Face>(ftFace_));
-        ftFace_ = nullptr;
-    }
-    if (ftLibrary_) {
-        FT_Done_FreeType(static_cast<FT_Library>(ftLibrary_));
-        ftLibrary_ = nullptr;
-    }
-}
-
-bool Font::loadFromFile(const std::string& filename) {
-    // Read file into memory first (FreeType needs persistent data)
-    FILE* file = fopen(filename.c_str(), "rb");
-    if (!file) {
-        std::cerr << "Font: Failed to open file: " << filename << std::endl;
-        return false;
-    }
-
-    fseek(file, 0, SEEK_END);
-    size_t size = ftell(file);
-    fseek(file, 0, SEEK_SET);
-
-    fontData_.resize(size);
-    fread(fontData_.data(), 1, size, file);
-    fclose(file);
-
-    // Initialize FreeType library
-    FT_Library library;
-    if (FT_Init_FreeType(&library) != 0) {
-        std::cerr << "Font: Failed to initialize FreeType library" << std::endl;
-        return false;
-    }
-    ftLibrary_ = library;
-
-    // Create face from memory (font data must persist!)
-    FT_Face face;
-    if (FT_New_Memory_Face(library, fontData_.data(), fontData_.size(), 0, &face) != 0) {
-        std::cerr << "Font: Failed to create FreeType face from: " << filename << std::endl;
-        FT_Done_FreeType(library);
-        ftLibrary_ = nullptr;
-        return false;
-    }
-    ftFace_ = face;
-
-    // Select Unicode charmap
-    FT_Select_Charmap(face, FT_ENCODING_UNICODE);
-
-    // Create stroker for outline rendering
-    FT_Stroker stroker;
-    if (FT_Stroker_New(library, &stroker) != 0) {
-        std::cerr << "Font: Failed to create FreeType stroker" << std::endl;
-        FT_Done_Face(face);
-        FT_Done_FreeType(library);
-        ftFace_ = nullptr;
-        ftLibrary_ = nullptr;
-        return false;
-    }
-    ftStroker_ = stroker;
-
-    loaded_ = true;
-    return true;
-}
-
-bool Font::loadFromMemory(const void* data, size_t sizeInBytes) {
-    fontData_.resize(sizeInBytes);
-    memcpy(fontData_.data(), data, sizeInBytes);
-
-    // Initialize FreeType library
-    FT_Library library;
-    if (FT_Init_FreeType(&library) != 0) {
-        std::cerr << "Font: Failed to initialize FreeType library" << std::endl;
-        return false;
-    }
-    ftLibrary_ = library;
-
-    // Create face from memory
-    FT_Face face;
-    if (FT_New_Memory_Face(library, fontData_.data(), fontData_.size(), 0, &face) != 0) {
-        std::cerr << "Font: Failed to create FreeType face from memory" << std::endl;
-        FT_Done_FreeType(library);
-        ftLibrary_ = nullptr;
-        return false;
-    }
-    ftFace_ = face;
-
-    // Select Unicode charmap
-    FT_Select_Charmap(face, FT_ENCODING_UNICODE);
-
-    // Create stroker for outline rendering
-    FT_Stroker stroker;
-    if (FT_Stroker_New(library, &stroker) != 0) {
-        std::cerr << "Font: Failed to create FreeType stroker" << std::endl;
-        FT_Done_Face(face);
-        FT_Done_FreeType(library);
-        ftFace_ = nullptr;
-        ftLibrary_ = nullptr;
-        return false;
-    }
-    ftStroker_ = stroker;
-
-    loaded_ = true;
-    return true;
-}
-
-float Font::getLineSpacing(unsigned int characterSize) const {
-    // Same as SFML 2.6 Font::getLineSpacing/setCurrentSize: size the shared face to
-    // `characterSize` pixels (FT_Set_Pixel_Sizes(face, 0, size)), then read the
-    // FreeType line height. Every other user of this face (FontAtlas, PyFont::metrics)
-    // sets its own size before reading, so changing it here is safe.
-    FT_Face face = static_cast<FT_Face>(ftFace_);
-    if (!face) return 0.f;
-    if (face->size->metrics.x_ppem != characterSize) {
-        FT_Error result = FT_Set_Pixel_Sizes(face, 0, characterSize);
-        if (result != FT_Err_Ok) {
-            std::cerr << "Font: Failed to set font size to " << characterSize << std::endl;
-            return 0.f;
-        }
-    }
-    return static_cast<float>(face->size->metrics.height) / static_cast<float>(1 << 6);
-}
-
-// =============================================================================
-// Shape Drawing (Stubs - implement with vertex generation)
-// =============================================================================
-
-void Shape::draw(RenderTarget& target, RenderStates states) const {
-    size_t pointCount = getPointCount();
-    if (pointCount < 3) return;
-
-    // A custom mcrfpy.Shader set on this drawable overrides the built-in program.
-    unsigned int userProgram = (states.shader && states.shader->isLoaded())
-        ? states.shader->getNativeHandle() : 0;
-
-    // Get the combined transform
-    Transform combinedTransform = states.transform * getTransform();
-
-    // Build vertex data for fill (triangle fan from center)
-    std::vector<float> vertices;
-    std::vector<float> colors;
-
-    // Calculate center point
-    Vector2f center(0, 0);
-    for (size_t i = 0; i < pointCount; ++i) {
-        center.x += getPoint(i).x;
-        center.y += getPoint(i).y;
-    }
-    center.x /= pointCount;
-    center.y /= pointCount;
-
-    // Transform center
-    Vector2f transformedCenter = combinedTransform.transformPoint(center);
-
-    // Build triangles (fan from center)
-    Color fill = getFillColor();
-    float fr = fill.r / 255.0f;
-    float fg = fill.g / 255.0f;
-    float fb = fill.b / 255.0f;
-    float fa = fill.a / 255.0f;
-
-    for (size_t i = 0; i < pointCount; ++i) {
-        size_t next = (i + 1) % pointCount;
-
-        Vector2f p1 = combinedTransform.transformPoint(getPoint(i));
-        Vector2f p2 = combinedTransform.transformPoint(getPoint(next));
-
-        // Triangle: center, p1, p2
-        vertices.push_back(transformedCenter.x);
-        vertices.push_back(transformedCenter.y);
-        vertices.push_back(p1.x);
-        vertices.push_back(p1.y);
-        vertices.push_back(p2.x);
-        vertices.push_back(p2.y);
-
-        // Colors for each vertex
-        for (int v = 0; v < 3; ++v) {
-            colors.push_back(fr);
-            colors.push_back(fg);
-            colors.push_back(fb);
-            colors.push_back(fa);
-        }
-    }
-
-    // Draw fill
-    if (fill.a > 0 && !vertices.empty()) {
-        SDL2Renderer::getInstance().drawTriangles(
-            vertices.data(), vertices.size() / 2,
-            colors.data(), nullptr, 0, SDL2Renderer::ShaderType::Shape, userProgram, states.blendMode
-        );
-    }
-
-    // Draw outline if thickness > 0
-    float outlineThickness = getOutlineThickness();
-    if (outlineThickness > 0) {
-        Color outline = getOutlineColor();
-        if (outline.a > 0) {
-            float or_ = outline.r / 255.0f;
-            float og = outline.g / 255.0f;
-            float ob = outline.b / 255.0f;
-            float oa = outline.a / 255.0f;
-
-            // Build outline as quads (two triangles per edge)
-            vertices.clear();
-            colors.clear();
-
-            for (size_t i = 0; i < pointCount; ++i) {
-                size_t next = (i + 1) % pointCount;
-
-                Vector2f p1 = combinedTransform.transformPoint(getPoint(i));
-                Vector2f p2 = combinedTransform.transformPoint(getPoint(next));
-
-                // Calculate normal direction
-                Vector2f dir(p2.x - p1.x, p2.y - p1.y);
-                float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-                if (len > 0) {
-                    dir.x /= len;
-                    dir.y /= len;
-                }
-                Vector2f normal(-dir.y * outlineThickness, dir.x * outlineThickness);
-
-                // Outer points
-                Vector2f p1o(p1.x + normal.x, p1.y + normal.y);
-                Vector2f p2o(p2.x + normal.x, p2.y + normal.y);
-
-                // Two triangles for quad
-                // Triangle 1: p1, p2, p1o
-                vertices.push_back(p1.x); vertices.push_back(p1.y);
-                vertices.push_back(p2.x); vertices.push_back(p2.y);
-                vertices.push_back(p1o.x); vertices.push_back(p1o.y);
-                // Triangle 2: p2, p2o, p1o
-                vertices.push_back(p2.x); vertices.push_back(p2.y);
-                vertices.push_back(p2o.x); vertices.push_back(p2o.y);
-                vertices.push_back(p1o.x); vertices.push_back(p1o.y);
-
-                for (int v = 0; v < 6; ++v) {
-                    colors.push_back(or_);
-                    colors.push_back(og);
-                    colors.push_back(ob);
-                    colors.push_back(oa);
-                }
-            }
-
-            if (!vertices.empty()) {
-                SDL2Renderer::getInstance().drawTriangles(
-                    vertices.data(), vertices.size() / 2,
-                    colors.data(), nullptr, 0, SDL2Renderer::ShaderType::Shape, userProgram, states.blendMode
-                );
-            }
-        }
-    }
-}
 
 void RenderTarget::draw(const Vertex* vertices, size_t vertexCount, PrimitiveType type, const RenderStates& states) {
     if (!vertices || vertexCount == 0) return;
@@ -1857,7 +1252,7 @@ void RenderTarget::draw(const Vertex* vertices, size_t vertexCount, PrimitiveTyp
     unsigned int userProgram = (states.shader && states.shader->isLoaded())
         ? states.shader->getNativeHandle() : 0;
 
-    // Convert vertex array to flat arrays based on primitive type
+    // Flat position / colour / texcoord arrays of the triangles (a strip is unrolled)
     std::vector<float> positions;
     std::vector<float> colors;
     std::vector<float> texcoords;
@@ -1882,17 +1277,6 @@ void RenderTarget::draw(const Vertex* vertices, size_t vertexCount, PrimitiveTyp
             }
             break;
 
-        case TriangleFan:
-            // Convert fan to triangles: v0, v1, v2, then v0, v2, v3, etc.
-            if (vertexCount >= 3) {
-                for (size_t i = 1; i < vertexCount - 1; ++i) {
-                    addVertex(vertices[0]);
-                    addVertex(vertices[i]);
-                    addVertex(vertices[i + 1]);
-                }
-            }
-            break;
-
         case TriangleStrip:
             // Convert strip to triangles
             if (vertexCount >= 3) {
@@ -1908,116 +1292,6 @@ void RenderTarget::draw(const Vertex* vertices, size_t vertexCount, PrimitiveTyp
                         addVertex(vertices[i + 2]);
                     }
                 }
-            }
-            break;
-
-        case Quads:
-            // Convert quads to triangles (4 vertices -> 2 triangles)
-            for (size_t i = 0; i + 3 < vertexCount; i += 4) {
-                // Triangle 1: v0, v1, v2
-                addVertex(vertices[i]);
-                addVertex(vertices[i + 1]);
-                addVertex(vertices[i + 2]);
-                // Triangle 2: v0, v2, v3
-                addVertex(vertices[i]);
-                addVertex(vertices[i + 2]);
-                addVertex(vertices[i + 3]);
-            }
-            break;
-
-        case Lines:
-            // Draw lines as thin quads (2 triangles per line)
-            for (size_t i = 0; i + 1 < vertexCount; i += 2) {
-                Vector2f p1 = states.transform.transformPoint(vertices[i].position);
-                Vector2f p2 = states.transform.transformPoint(vertices[i + 1].position);
-
-                // Calculate perpendicular for line thickness (1 pixel)
-                Vector2f dir(p2.x - p1.x, p2.y - p1.y);
-                float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-                if (len > 0) {
-                    dir.x /= len;
-                    dir.y /= len;
-                }
-                Vector2f perp(-dir.y * 0.5f, dir.x * 0.5f);
-
-                // Build thin quad
-                Vector2f v0(p1.x - perp.x, p1.y - perp.y);
-                Vector2f v1(p1.x + perp.x, p1.y + perp.y);
-                Vector2f v2(p2.x + perp.x, p2.y + perp.y);
-                Vector2f v3(p2.x - perp.x, p2.y - perp.y);
-
-                const Vertex& vert1 = vertices[i];
-                const Vertex& vert2 = vertices[i + 1];
-
-                // Triangle 1
-                positions.insert(positions.end(), {v0.x, v0.y, v1.x, v1.y, v2.x, v2.y});
-                for (int j = 0; j < 2; ++j) {
-                    colors.insert(colors.end(), {vert1.color.r/255.f, vert1.color.g/255.f, vert1.color.b/255.f, vert1.color.a/255.f});
-                }
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                texcoords.insert(texcoords.end(), {0, 0, 0, 0, 0, 0});
-
-                // Triangle 2
-                positions.insert(positions.end(), {v0.x, v0.y, v2.x, v2.y, v3.x, v3.y});
-                colors.insert(colors.end(), {vert1.color.r/255.f, vert1.color.g/255.f, vert1.color.b/255.f, vert1.color.a/255.f});
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                texcoords.insert(texcoords.end(), {0, 0, 0, 0, 0, 0});
-            }
-            break;
-
-        case LineStrip:
-            // Similar to Lines but connected
-            for (size_t i = 0; i + 1 < vertexCount; ++i) {
-                Vector2f p1 = states.transform.transformPoint(vertices[i].position);
-                Vector2f p2 = states.transform.transformPoint(vertices[i + 1].position);
-
-                Vector2f dir(p2.x - p1.x, p2.y - p1.y);
-                float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-                if (len > 0) {
-                    dir.x /= len;
-                    dir.y /= len;
-                }
-                Vector2f perp(-dir.y * 0.5f, dir.x * 0.5f);
-
-                Vector2f v0(p1.x - perp.x, p1.y - perp.y);
-                Vector2f v1(p1.x + perp.x, p1.y + perp.y);
-                Vector2f v2(p2.x + perp.x, p2.y + perp.y);
-                Vector2f v3(p2.x - perp.x, p2.y - perp.y);
-
-                const Vertex& vert1 = vertices[i];
-                const Vertex& vert2 = vertices[i + 1];
-
-                positions.insert(positions.end(), {v0.x, v0.y, v1.x, v1.y, v2.x, v2.y});
-                for (int j = 0; j < 2; ++j) {
-                    colors.insert(colors.end(), {vert1.color.r/255.f, vert1.color.g/255.f, vert1.color.b/255.f, vert1.color.a/255.f});
-                }
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                texcoords.insert(texcoords.end(), {0, 0, 0, 0, 0, 0});
-
-                positions.insert(positions.end(), {v0.x, v0.y, v2.x, v2.y, v3.x, v3.y});
-                colors.insert(colors.end(), {vert1.color.r/255.f, vert1.color.g/255.f, vert1.color.b/255.f, vert1.color.a/255.f});
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                colors.insert(colors.end(), {vert2.color.r/255.f, vert2.color.g/255.f, vert2.color.b/255.f, vert2.color.a/255.f});
-                texcoords.insert(texcoords.end(), {0, 0, 0, 0, 0, 0});
-            }
-            break;
-
-        case Points:
-            // Draw points as small quads
-            for (size_t i = 0; i < vertexCount; ++i) {
-                Vector2f p = states.transform.transformPoint(vertices[i].position);
-                const Vertex& v = vertices[i];
-
-                // 2x2 pixel quad centered on point
-                positions.insert(positions.end(), {
-                    p.x - 1, p.y - 1,  p.x + 1, p.y - 1,  p.x + 1, p.y + 1,
-                    p.x - 1, p.y - 1,  p.x + 1, p.y + 1,  p.x - 1, p.y + 1
-                });
-                for (int j = 0; j < 6; ++j) {
-                    colors.insert(colors.end(), {v.color.r/255.f, v.color.g/255.f, v.color.b/255.f, v.color.a/255.f});
-                }
-                texcoords.insert(texcoords.end(), {0,0, 0,0, 0,0, 0,0, 0,0, 0,0});
             }
             break;
     }
@@ -2051,308 +1325,6 @@ void RenderTarget::draw(const Vertex* vertices, size_t vertexCount, PrimitiveTyp
     );
 }
 
-void VertexArray::draw(RenderTarget& target, RenderStates states) const {
-    if (vertices_.empty()) return;
-    target.draw(vertices_.data(), vertices_.size(), primitiveType_, states);
-}
-
-
-void Sprite::draw(RenderTarget& target, RenderStates states) const {
-    if (!texture_) return;
-
-    Transform combined = states.transform * getTransform();
-
-    // Get texture rectangle (use full texture if not set)
-    IntRect rect = textureRect_;
-    if (rect.width == 0 || rect.height == 0) {
-        rect = IntRect(0, 0, texture_->getSize().x, texture_->getSize().y);
-    }
-
-    // Four corners of sprite in local space
-    Vector2f p0 = combined.transformPoint(0, 0);
-    Vector2f p1 = combined.transformPoint(static_cast<float>(rect.width), 0);
-    Vector2f p2 = combined.transformPoint(static_cast<float>(rect.width), static_cast<float>(rect.height));
-    Vector2f p3 = combined.transformPoint(0, static_cast<float>(rect.height));
-
-    // Texture coordinates (normalized)
-    Vector2u texSize = texture_->getSize();
-    if (texSize.x == 0 || texSize.y == 0) return;
-
-    float u0 = rect.left / static_cast<float>(texSize.x);
-    float v0 = rect.top / static_cast<float>(texSize.y);
-    float u1 = (rect.left + rect.width) / static_cast<float>(texSize.x);
-    float v1 = (rect.top + rect.height) / static_cast<float>(texSize.y);
-
-    // For RenderTexture (FBO) textures, flip V coordinates
-    // OpenGL FBOs store content with Y=0 at bottom, but we sample assuming Y=0 at top
-    if (texture_->isFlippedY()) {
-        v0 = 1.0f - v0;
-        v1 = 1.0f - v1;
-    }
-
-    // Two triangles forming a quad (6 vertices)
-    float vertices[] = {
-        p0.x, p0.y,  p1.x, p1.y,  p2.x, p2.y,  // Triangle 1
-        p0.x, p0.y,  p2.x, p2.y,  p3.x, p3.y   // Triangle 2
-    };
-
-    float texcoords[] = {
-        u0, v0,  u1, v0,  u1, v1,  // Triangle 1
-        u0, v0,  u1, v1,  u0, v1   // Triangle 2
-    };
-
-    // Color tint for all 6 vertices
-    float colors[24];
-    float r = color_.r / 255.0f;
-    float g = color_.g / 255.0f;
-    float b = color_.b / 255.0f;
-    float a = color_.a / 255.0f;
-    for (int i = 0; i < 6; ++i) {
-        colors[i * 4 + 0] = r;
-        colors[i * 4 + 1] = g;
-        colors[i * 4 + 2] = b;
-        colors[i * 4 + 3] = a;
-    }
-
-    // Use sprite shader (or the user's custom shader from states.shader) and draw
-    unsigned int userProgram = (states.shader && states.shader->isLoaded())
-        ? states.shader->getNativeHandle() : 0;
-    SDL2Renderer::getInstance().drawTriangles(vertices, 6, colors, texcoords,
-        texture_->getNativeHandle(), SDL2Renderer::ShaderType::Sprite, userProgram,
-        states.blendMode);
-}
-
-// Static cache for font atlases - keyed by (font pointer, character size)
-static std::map<std::pair<const Font*, unsigned int>, FontAtlas> s_fontAtlasCache;
-
-void Text::draw(RenderTarget& target, RenderStates states) const {
-    if (!font_ || string_.empty() || !font_->isLoaded()) return;
-
-    // Get or create font atlas for this font + size combination
-    auto key = std::make_pair(font_, characterSize_);
-    auto it = s_fontAtlasCache.find(key);
-    if (it == s_fontAtlasCache.end()) {
-        FontAtlas atlas;
-        // Use the new Font-based loader if FreeType is available, fall back to legacy
-        if (font_->getFTFace()) {
-            if (!atlas.load(font_, static_cast<float>(characterSize_))) {
-                return;  // Failed to create atlas
-            }
-        } else {
-            if (!atlas.load(font_->getData(), font_->getDataSize(), static_cast<float>(characterSize_))) {
-                return;  // Failed to create atlas
-            }
-        }
-        it = s_fontAtlasCache.emplace(key, std::move(atlas)).first;
-    }
-    FontAtlas& atlas = it->second;  // Non-const for on-demand glyph loading
-
-    Transform combined = states.transform * getTransform();
-
-    // Helper lambda to build glyph geometry with a given color and outline thickness
-    auto buildGlyphs = [&](const Color& color, float outlineThickness,
-                           std::vector<float>& verts, std::vector<float>& uvs, std::vector<float>& cols) {
-        float x = 0;
-        float y = atlas.getAscent();
-
-        float r = color.r / 255.0f;
-        float g = color.g / 255.0f;
-        float b = color.b / 255.0f;
-        float a = color.a / 255.0f;
-
-        for (size_t i = 0; i < string_.size();) {
-            const uint32_t c = mcrf::utf8::next_codepoint(string_, i);  // #477
-
-            if (c == '\n') {
-                x = 0;
-                y += atlas.getLineHeight();
-                continue;
-            }
-
-            // Loads on demand (fill is outline 0). A character the font lacks draws
-            // as its .notdef glyph, as in SFML; only a FreeType failure skips it.
-            FontAtlas::GlyphInfo glyph;
-            if (!atlas.getGlyph(c, outlineThickness > 0 ? outlineThickness : 0.0f, glyph))
-                continue;
-
-            if (glyph.width == 0 || glyph.height == 0) {
-                // Invisible character (space), just advance
-                x += glyph.xadvance;
-                continue;
-            }
-
-            // Calculate quad corners
-            // For stroked glyphs, the bitmap is larger and offset differently
-            float x0 = x + glyph.xoff;
-            float y0 = y + glyph.yoff;
-            float x1 = x0 + glyph.width;
-            float y1 = y0 + glyph.height;
-
-            // Transform to world space
-            Vector2f p0 = combined.transformPoint(x0, y0);
-            Vector2f p1 = combined.transformPoint(x1, y0);
-            Vector2f p2 = combined.transformPoint(x1, y1);
-            Vector2f p3 = combined.transformPoint(x0, y1);
-
-            verts.insert(verts.end(), {
-                p0.x, p0.y,  p1.x, p1.y,  p2.x, p2.y,
-                p0.x, p0.y,  p2.x, p2.y,  p3.x, p3.y
-            });
-
-            uvs.insert(uvs.end(), {
-                glyph.u0, glyph.v0,  glyph.u1, glyph.v0,  glyph.u1, glyph.v1,
-                glyph.u0, glyph.v0,  glyph.u1, glyph.v1,  glyph.u0, glyph.v1
-            });
-
-            for (int v = 0; v < 6; ++v) {
-                cols.insert(cols.end(), {r, g, b, a});
-            }
-
-            x += glyph.xadvance;
-        }
-    };
-
-    // Draw outline first using stroked glyphs (if any)
-    if (outlineThickness_ > 0 && outlineColor_.a > 0) {
-        std::vector<float> outlineVerts, outlineUVs, outlineCols;
-
-        // Use FreeType stroker for proper vector-based outlines
-        buildGlyphs(outlineColor_, outlineThickness_, outlineVerts, outlineUVs, outlineCols);
-
-        if (!outlineVerts.empty()) {
-            SDL2Renderer::getInstance().drawTriangles(
-                outlineVerts.data(), outlineVerts.size() / 2,
-                outlineCols.data(), outlineUVs.data(),
-                atlas.getTextureId(),
-                SDL2Renderer::ShaderType::Text, 0, states.blendMode
-            );
-        }
-    }
-
-    // Draw fill text on top using regular (non-stroked) glyphs
-    std::vector<float> vertices, texcoords, colors;
-    buildGlyphs(fillColor_, 0.0f, vertices, texcoords, colors);
-
-    if (!vertices.empty()) {
-        SDL2Renderer::getInstance().drawTriangles(
-            vertices.data(), vertices.size() / 2,
-            colors.data(), texcoords.data(),
-            atlas.getTextureId(),
-            SDL2Renderer::ShaderType::Text, 0, states.blendMode
-        );
-    }
-}
-
-FloatRect Text::getLocalBounds() const {
-    if (!font_ || string_.empty() || !font_->isLoaded()) {
-        return FloatRect(0, 0, 0, 0);
-    }
-
-    // Get or create font atlas for this font + size combination
-    auto key = std::make_pair(font_, characterSize_);
-    auto it = s_fontAtlasCache.find(key);
-    if (it == s_fontAtlasCache.end()) {
-        FontAtlas atlas;
-        // Use the new Font-based loader if FreeType is available
-        if (font_->getFTFace()) {
-            if (!atlas.load(font_, static_cast<float>(characterSize_))) {
-                return FloatRect(0, 0, 0, 0);
-            }
-        } else {
-            if (!atlas.load(font_->getData(), font_->getDataSize(), static_cast<float>(characterSize_))) {
-                return FloatRect(0, 0, 0, 0);
-            }
-        }
-        it = s_fontAtlasCache.emplace(key, std::move(atlas)).first;
-    }
-    FontAtlas& atlas = it->second;  // non-const: measuring loads glyphs on demand
-
-    float x = 0;
-    float maxX = 0;
-    float minY = 0;
-    float maxY = atlas.getLineHeight();
-    int lineCount = 1;
-
-    for (size_t i = 0; i < string_.size();) {
-        const uint32_t c = mcrf::utf8::next_codepoint(string_, i);  // #477
-
-        if (c == '\n') {
-            maxX = std::max(maxX, x);
-            x = 0;
-            lineCount++;
-            continue;
-        }
-
-        FontAtlas::GlyphInfo glyph;
-        if (atlas.getGlyph(c, 0.0f, glyph)) {
-            x += glyph.xadvance;
-        }
-    }
-
-    maxX = std::max(maxX, x);
-    maxY = atlas.getLineHeight() * lineCount;
-
-    return FloatRect(0, 0, maxX, maxY);
-}
-
-float Text::getAdvance() const {  // #479
-    if (!font_ || string_.empty() || !font_->isLoaded()) {
-        return 0.0f;
-    }
-
-    // Get or create font atlas for this font + size combination
-    auto key = std::make_pair(font_, characterSize_);
-    auto it = s_fontAtlasCache.find(key);
-    if (it == s_fontAtlasCache.end()) {
-        FontAtlas atlas;
-        // Use the new Font-based loader if FreeType is available
-        if (font_->getFTFace()) {
-            if (!atlas.load(font_, static_cast<float>(characterSize_))) {
-                return 0.0f;
-            }
-        } else {
-            if (!atlas.load(font_->getData(), font_->getDataSize(), static_cast<float>(characterSize_))) {
-                return 0.0f;
-            }
-        }
-        it = s_fontAtlasCache.emplace(key, std::move(atlas)).first;
-    }
-    FontAtlas& atlas = it->second;  // non-const: measuring loads glyphs on demand
-
-    float x = 0;
-    float maxX = 0;
-    float minY = 0;
-    float maxY = atlas.getLineHeight();
-    int lineCount = 1;
-
-    for (size_t i = 0; i < string_.size();) {
-        const uint32_t c = mcrf::utf8::next_codepoint(string_, i);  // #477
-
-        if (c == '\n') {
-            maxX = std::max(maxX, x);
-            x = 0;
-            lineCount++;
-            continue;
-        }
-
-        FontAtlas::GlyphInfo glyph;
-        if (atlas.getGlyph(c, 0.0f, glyph)) {
-            x += glyph.xadvance;
-        }
-    }
-
-    maxX = std::max(maxX, x);
-    maxY = atlas.getLineHeight() * lineCount;
-
-    return maxX;
-}
-
-FloatRect Text::getGlobalBounds() const {
-    FloatRect local = getLocalBounds();
-    Transform t = getTransform();
-    return t.transformRect(local);
-}
-
 // =============================================================================
 // Shader Implementation
 // =============================================================================
@@ -2361,20 +1333,6 @@ Shader::~Shader() {
     if (programId_) {
         SDL2Renderer::getInstance().deleteShaderProgram(programId_);
     }
-}
-
-bool Shader::loadFromFile(const std::string& filename, Type type) {
-    // Fail-Early: the SDL2/WebGL backend has no filesystem shader loader. Say so
-    // loudly (err() is captured by the Python binding) instead of a silent false.
-    err() << "Shader::loadFromFile is not supported on the SDL2/WebGL backend; "
-             "pass fragment source to loadFromMemory(src, Shader::Fragment) instead.";
-    return false;
-}
-
-bool Shader::loadFromFile(const std::string& vertexFile, const std::string& fragmentFile) {
-    err() << "Shader::loadFromFile (vertex+fragment) is not supported on the "
-             "SDL2/WebGL backend; only fragment shaders via loadFromMemory are supported.";
-    return false;
 }
 
 bool Shader::loadFromMemory(const std::string& shader, Type type) {
@@ -2413,6 +1371,7 @@ bool Shader::loadFromMemory(const std::string& shader, Type type) {
             v_texcoord = a_texcoord;
         }
     )";
+    locations_.clear();
     programId_ = SDL2Renderer::getInstance().compileShader(defaultVertex, fragSrc);
     loaded_ = programId_ != 0;
     if (!loaded_) {
@@ -2423,38 +1382,34 @@ bool Shader::loadFromMemory(const std::string& shader, Type type) {
     return loaded_;
 }
 
+int Shader::location(const std::string& name) {
+    auto it = locations_.find(name);
+    if (it != locations_.end()) return it->second;
+    const int loc = glGetUniformLocation(programId_, name.c_str());
+    locations_.emplace(name, loc);
+    return loc;
+}
+
 void Shader::setUniform(const std::string& name, float x) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform1f(loc, x);
     }
 }
 
-void Shader::setUniform(const std::string& name, const Vector2f& v) {
+void Shader::setUniform(const std::string& name, const Glsl::Vec2& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform2f(loc, v.x, v.y);
     }
-}
-
-void Shader::setUniform(const std::string& name, const Color& color) {
-    if (programId_) {
-        glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
-        if (loc >= 0) glUniform4f(loc, color.r/255.f, color.g/255.f, color.b/255.f, color.a/255.f);
-    }
-}
-
-void Shader::setUniform(const std::string& name, const Texture& texture) {
-    // Texture binding is handled during draw
 }
 
 void Shader::setUniform(const std::string& name, const Glsl::Vec3& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform3f(loc, v.x, v.y, v.z);
     }
 }
@@ -2462,7 +1417,7 @@ void Shader::setUniform(const std::string& name, const Glsl::Vec3& v) {
 void Shader::setUniform(const std::string& name, const Glsl::Vec4& v) {
     if (programId_) {
         glUseProgram(programId_);
-        int loc = glGetUniformLocation(programId_, name.c_str());
+        int loc = location(name);
         if (loc >= 0) glUniform4f(loc, v.x, v.y, v.z, v.w);
     }
 }
@@ -2473,414 +1428,6 @@ void Shader::setUniform(const std::string& name, CurrentTextureType) {
 
 bool Shader::isAvailable() {
     return SDL2Renderer::getInstance().isInitialized();
-}
-
-// =============================================================================
-// FontAtlas Implementation (FreeType-based)
-// =============================================================================
-
-FontAtlas::FontAtlas() = default;
-
-FontAtlas::FontAtlas(FontAtlas&& other) noexcept
-    : textureId_(other.textureId_)
-    , fontSize_(other.fontSize_)
-    , ascent_(other.ascent_)
-    , descent_(other.descent_)
-    , lineHeight_(other.lineHeight_)
-    , font_(other.font_)
-    , atlasPixels_(std::move(other.atlasPixels_))
-    , atlasX_(other.atlasX_)
-    , atlasY_(other.atlasY_)
-    , atlasRowHeight_(other.atlasRowHeight_)
-    , glyphCache_(std::move(other.glyphCache_))
-    , simpleGlyphCache_(std::move(other.simpleGlyphCache_))
-{
-    // Clear source to prevent double-deletion
-    other.textureId_ = 0;
-    other.font_ = nullptr;
-}
-
-FontAtlas& FontAtlas::operator=(FontAtlas&& other) noexcept {
-    if (this != &other) {
-        // Clean up existing resources
-        if (textureId_) {
-            SDL2Renderer::getInstance().deleteTexture(textureId_);
-        }
-
-        // Transfer ownership
-        textureId_ = other.textureId_;
-        fontSize_ = other.fontSize_;
-        ascent_ = other.ascent_;
-        descent_ = other.descent_;
-        lineHeight_ = other.lineHeight_;
-        font_ = other.font_;
-        atlasPixels_ = std::move(other.atlasPixels_);
-        atlasX_ = other.atlasX_;
-        atlasY_ = other.atlasY_;
-        atlasRowHeight_ = other.atlasRowHeight_;
-        glyphCache_ = std::move(other.glyphCache_);
-        simpleGlyphCache_ = std::move(other.simpleGlyphCache_);
-
-        // Clear source to prevent double-deletion
-        other.textureId_ = 0;
-        other.font_ = nullptr;
-    }
-    return *this;
-}
-
-FontAtlas::~FontAtlas() {
-    if (textureId_) {
-        SDL2Renderer::getInstance().deleteTexture(textureId_);
-    }
-}
-
-uint64_t FontAtlas::makeKey(uint32_t codepoint, float outlineThickness) {
-    // Quantize outline thickness to 0.5px increments for cache key
-    uint32_t outlineKey = static_cast<uint32_t>(outlineThickness * 2.0f);
-    return (static_cast<uint64_t>(outlineKey) << 32) | codepoint;
-}
-
-bool FontAtlas::load(const Font* font, float fontSize) {
-    if (!font || !font->isLoaded() || !font->getFTFace()) {
-        std::cerr << "FontAtlas: Invalid font or font not loaded" << std::endl;
-        return false;
-    }
-
-    font_ = font;
-    fontSize_ = fontSize;
-
-    FT_Face face = static_cast<FT_Face>(font->getFTFace());
-
-    // Set pixel size
-    if (FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(fontSize)) != 0) {
-        std::cerr << "FontAtlas: Failed to set pixel size" << std::endl;
-        return false;
-    }
-
-    // Get font metrics (in 26.6 fixed-point format)
-    ascent_ = face->size->metrics.ascender / 64.0f;
-    descent_ = face->size->metrics.descender / 64.0f;
-    lineHeight_ = face->size->metrics.height / 64.0f;
-
-    // Initialize atlas
-    atlasPixels_.resize(ATLAS_SIZE * ATLAS_SIZE, 0);
-    atlasX_ = 1;
-    atlasY_ = 1;
-    atlasRowHeight_ = 0;
-
-    // Pre-load ASCII glyphs without outline (directly, not via loadGlyph to avoid texture updates)
-    for (uint32_t c = 32; c < 128; ++c) {
-        FT_UInt glyphIndex = FT_Get_Char_Index(face, c);
-        if (glyphIndex == 0) continue;
-
-        if (FT_Load_Glyph(face, glyphIndex, FT_LOAD_RENDER) != 0) continue;
-
-        FT_Bitmap& bitmap = face->glyph->bitmap;
-        int w = bitmap.width;
-        int h = bitmap.rows;
-
-        GlyphInfo info;
-        if (w == 0 || h == 0) {
-            info.u0 = info.v0 = info.u1 = info.v1 = 0;
-            info.xoff = 0;
-            info.yoff = 0;
-            info.xadvance = face->glyph->advance.x / 64.0f;
-            info.width = 0;
-            info.height = 0;
-        } else {
-            if (atlasX_ + w + 1 >= ATLAS_SIZE) {
-                atlasX_ = 1;
-                atlasY_ += atlasRowHeight_ + 1;
-                atlasRowHeight_ = 0;
-            }
-            if (atlasY_ + h + 1 >= ATLAS_SIZE) break;
-
-            for (int y = 0; y < h; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    atlasPixels_[(atlasY_ + y) * ATLAS_SIZE + atlasX_ + x] = bitmap.buffer[y * bitmap.pitch + x];
-                }
-            }
-
-            info.u0 = atlasX_ / (float)ATLAS_SIZE;
-            info.v0 = atlasY_ / (float)ATLAS_SIZE;
-            info.u1 = (atlasX_ + w) / (float)ATLAS_SIZE;
-            info.v1 = (atlasY_ + h) / (float)ATLAS_SIZE;
-            info.xoff = face->glyph->bitmap_left;
-            info.yoff = -face->glyph->bitmap_top;
-            info.xadvance = face->glyph->advance.x / 64.0f;
-            info.width = w;
-            info.height = h;
-
-            atlasX_ += w + 1;
-            atlasRowHeight_ = std::max(atlasRowHeight_, h);
-        }
-
-        simpleGlyphCache_[c] = info;
-        glyphCache_[makeKey(c, 0.0f)] = info;
-    }
-
-    // Convert single-channel to RGBA and create texture ONCE
-    std::vector<unsigned char> rgbaPixels(ATLAS_SIZE * ATLAS_SIZE * 4);
-    for (int i = 0; i < ATLAS_SIZE * ATLAS_SIZE; ++i) {
-        rgbaPixels[i * 4 + 0] = 255;
-        rgbaPixels[i * 4 + 1] = 255;
-        rgbaPixels[i * 4 + 2] = 255;
-        rgbaPixels[i * 4 + 3] = atlasPixels_[i];
-    }
-
-    textureId_ = SDL2Renderer::getInstance().createTexture(ATLAS_SIZE, ATLAS_SIZE, rgbaPixels.data());
-    return true;
-}
-
-// Legacy interface using raw font data - creates temporary FreeType objects
-// Note: This path doesn't support on-demand stroked glyph loading since FreeType
-// objects are freed after initialization. Use Font-based load() for full features.
-bool FontAtlas::load(const unsigned char* fontData, size_t dataSize, float fontSize) {
-    fontSize_ = fontSize;
-
-    // Initialize FreeType for this atlas
-    FT_Library library;
-    if (FT_Init_FreeType(&library) != 0) {
-        std::cerr << "FontAtlas: Failed to initialize FreeType" << std::endl;
-        return false;
-    }
-
-    FT_Face face;
-    if (FT_New_Memory_Face(library, fontData, dataSize, 0, &face) != 0) {
-        std::cerr << "FontAtlas: Failed to create FreeType face" << std::endl;
-        FT_Done_FreeType(library);
-        return false;
-    }
-
-    // Set pixel size
-    FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(fontSize));
-
-    // Get font metrics
-    ascent_ = face->size->metrics.ascender / 64.0f;
-    descent_ = face->size->metrics.descender / 64.0f;
-    lineHeight_ = face->size->metrics.height / 64.0f;
-
-    // Create glyph atlas - pre-load all ASCII glyphs
-    atlasPixels_.resize(ATLAS_SIZE * ATLAS_SIZE, 0);
-    atlasX_ = 1;
-    atlasY_ = 1;
-    atlasRowHeight_ = 0;
-
-    for (uint32_t c = 32; c < 128; ++c) {
-        FT_UInt glyphIndex = FT_Get_Char_Index(face, c);
-        if (glyphIndex == 0) continue;
-
-        if (FT_Load_Glyph(face, glyphIndex, FT_LOAD_RENDER) != 0) continue;
-
-        FT_Bitmap& bitmap = face->glyph->bitmap;
-        int w = bitmap.width;
-        int h = bitmap.rows;
-
-        GlyphInfo glyph;
-        if (w == 0 || h == 0) {
-            glyph.u0 = glyph.v0 = glyph.u1 = glyph.v1 = 0;
-            glyph.xoff = 0;
-            glyph.yoff = 0;
-            glyph.xadvance = face->glyph->advance.x / 64.0f;
-            glyph.width = 0;
-            glyph.height = 0;
-        } else {
-            if (atlasX_ + w + 1 >= ATLAS_SIZE) {
-                atlasX_ = 1;
-                atlasY_ += atlasRowHeight_ + 1;
-                atlasRowHeight_ = 0;
-            }
-            if (atlasY_ + h + 1 >= ATLAS_SIZE) break;
-
-            for (int y = 0; y < h; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    atlasPixels_[(atlasY_ + y) * ATLAS_SIZE + atlasX_ + x] = bitmap.buffer[y * bitmap.pitch + x];
-                }
-            }
-
-            glyph.u0 = atlasX_ / (float)ATLAS_SIZE;
-            glyph.v0 = atlasY_ / (float)ATLAS_SIZE;
-            glyph.u1 = (atlasX_ + w) / (float)ATLAS_SIZE;
-            glyph.v1 = (atlasY_ + h) / (float)ATLAS_SIZE;
-            glyph.xoff = face->glyph->bitmap_left;
-            glyph.yoff = -face->glyph->bitmap_top;
-            glyph.xadvance = face->glyph->advance.x / 64.0f;
-            glyph.width = w;
-            glyph.height = h;
-
-            atlasX_ += w + 1;
-            atlasRowHeight_ = std::max(atlasRowHeight_, h);
-        }
-
-        simpleGlyphCache_[c] = glyph;
-        glyphCache_[makeKey(c, 0.0f)] = glyph;
-    }
-
-    // Clean up temporary FreeType objects
-    FT_Done_Face(face);
-    FT_Done_FreeType(library);
-
-    // Convert to RGBA and create texture ONCE
-    std::vector<unsigned char> rgbaPixels(ATLAS_SIZE * ATLAS_SIZE * 4);
-    for (int i = 0; i < ATLAS_SIZE * ATLAS_SIZE; ++i) {
-        rgbaPixels[i * 4 + 0] = 255;
-        rgbaPixels[i * 4 + 1] = 255;
-        rgbaPixels[i * 4 + 2] = 255;
-        rgbaPixels[i * 4 + 3] = atlasPixels_[i];
-    }
-
-    textureId_ = SDL2Renderer::getInstance().createTexture(ATLAS_SIZE, ATLAS_SIZE, rgbaPixels.data());
-    return true;
-}
-
-bool FontAtlas::loadGlyph(uint32_t codepoint, float outlineThickness) {
-    if (!font_ || !font_->getFTFace()) return false;
-
-    FT_Face face = static_cast<FT_Face>(font_->getFTFace());
-
-    // Make sure pixel size is set
-    FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(fontSize_));
-
-    // Index 0 is the font's .notdef glyph: a missing character draws as that box,
-    // as SFML does, rather than vanishing (#477).
-    FT_UInt glyphIndex = FT_Get_Char_Index(face, codepoint);
-
-    // Load glyph without rendering (we may need to stroke it first)
-    if (FT_Load_Glyph(face, glyphIndex, FT_LOAD_DEFAULT) != 0) return false;
-
-    FT_Glyph glyph;
-    if (FT_Get_Glyph(face->glyph, &glyph) != 0) return false;
-
-    // Apply stroking if outline thickness > 0
-    if (outlineThickness > 0.0f && glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
-        FT_Stroker stroker = static_cast<FT_Stroker>(font_->getFTStroker());
-        if (stroker) {
-            // Set stroker parameters (thickness is in 26.6 fixed-point)
-            FT_Stroker_Set(stroker,
-                           static_cast<FT_Fixed>(outlineThickness * 64.0f),
-                           FT_STROKER_LINECAP_ROUND,
-                           FT_STROKER_LINEJOIN_ROUND,
-                           0);
-
-            // Stroke the glyph outline (replaces outline with stroked version)
-            FT_Glyph_Stroke(&glyph, stroker, 1);
-        }
-    }
-
-    // Convert to bitmap
-    if (FT_Glyph_To_Bitmap(&glyph, FT_RENDER_MODE_NORMAL, nullptr, 1) != 0) {
-        FT_Done_Glyph(glyph);
-        return false;
-    }
-
-    FT_BitmapGlyph bitmapGlyph = reinterpret_cast<FT_BitmapGlyph>(glyph);
-    FT_Bitmap& bitmap = bitmapGlyph->bitmap;
-
-    int w = bitmap.width;
-    int h = bitmap.rows;
-
-    GlyphInfo info;
-
-    if (w == 0 || h == 0) {
-        // Space or invisible character
-        info.u0 = info.v0 = info.u1 = info.v1 = 0;
-        info.xoff = 0;
-        info.yoff = 0;
-        info.xadvance = face->glyph->advance.x / 64.0f;
-        info.width = 0;
-        info.height = 0;
-    } else {
-        // Check if we need to move to next row
-        if (atlasX_ + w + 1 >= ATLAS_SIZE) {
-            atlasX_ = 1;
-            atlasY_ += atlasRowHeight_ + 1;
-            atlasRowHeight_ = 0;
-        }
-
-        if (atlasY_ + h + 1 >= ATLAS_SIZE) {
-            std::cerr << "FontAtlas: Atlas full" << std::endl;
-            FT_Done_Glyph(glyph);
-            return false;
-        }
-
-        // Copy bitmap to atlas pixel buffer
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                atlasPixels_[(atlasY_ + y) * ATLAS_SIZE + atlasX_ + x] = bitmap.buffer[y * bitmap.pitch + x];
-            }
-        }
-
-        info.u0 = atlasX_ / (float)ATLAS_SIZE;
-        info.v0 = atlasY_ / (float)ATLAS_SIZE;
-        info.u1 = (atlasX_ + w) / (float)ATLAS_SIZE;
-        info.v1 = (atlasY_ + h) / (float)ATLAS_SIZE;
-        info.xoff = bitmapGlyph->left;
-        info.yoff = -bitmapGlyph->top;  // FreeType uses bottom-up
-        info.xadvance = face->glyph->advance.x / 64.0f;
-        info.width = w;
-        info.height = h;
-
-        // Update ONLY the region of the texture that changed (not the whole atlas!)
-        if (textureId_) {
-            // Convert just this glyph region to RGBA
-            std::vector<unsigned char> glyphRGBA(w * h * 4);
-            for (int y = 0; y < h; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    int srcIdx = (atlasY_ + y) * ATLAS_SIZE + atlasX_ + x;
-                    int dstIdx = (y * w + x) * 4;
-                    glyphRGBA[dstIdx + 0] = 255;
-                    glyphRGBA[dstIdx + 1] = 255;
-                    glyphRGBA[dstIdx + 2] = 255;
-                    glyphRGBA[dstIdx + 3] = atlasPixels_[srcIdx];
-                }
-            }
-            // Use glTexSubImage2D to update just the glyph region
-            SDL2Renderer::getInstance().updateTexture(textureId_, atlasX_, atlasY_, w, h, glyphRGBA.data());
-        }
-
-        atlasX_ += w + 1;
-        atlasRowHeight_ = std::max(atlasRowHeight_, h);
-    }
-
-    // Store in appropriate cache
-    if (outlineThickness == 0.0f) {
-        simpleGlyphCache_[codepoint] = info;
-    }
-    uint64_t key = makeKey(codepoint, outlineThickness);
-    glyphCache_[key] = info;
-
-    FT_Done_Glyph(glyph);
-    return true;
-}
-
-bool FontAtlas::getGlyph(uint32_t codepoint, float outlineThickness, GlyphInfo& info) {
-    uint64_t key = makeKey(codepoint, outlineThickness);
-
-    auto it = glyphCache_.find(key);
-    if (it != glyphCache_.end()) {
-        info = it->second;
-        return true;
-    }
-
-    // Try to load the glyph on-demand
-    if (loadGlyph(codepoint, outlineThickness)) {
-        it = glyphCache_.find(key);
-        if (it != glyphCache_.end()) {
-            info = it->second;
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool FontAtlas::getGlyph(uint32_t codepoint, GlyphInfo& info) const {
-    auto it = simpleGlyphCache_.find(codepoint);
-    if (it != simpleGlyphCache_.end()) {
-        info = it->second;
-        return true;
-    }
-    return false;
 }
 
 } // namespace sf

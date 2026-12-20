@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include "render/RenderContext.h"   // #755: what render() draws through
 #include "Python.h"
 #include "structmember.h"
 #include "PyWrap.h"     // #651: mcrf::PyIdentityPin
@@ -42,7 +43,7 @@ public:
 
     // Per-chunk dirty flags and RenderTextures
     std::vector<bool> chunk_dirty;                              // One flag per chunk
-    std::vector<std::unique_ptr<sf::RenderTexture>> chunk_textures;  // One texture per chunk
+    std::vector<mcrf::render::Target> chunk_textures;           // One render target per chunk (#755 S5)
     std::vector<bool> chunk_texture_initialized;                // Track which textures are created
     // #470: size (w, h) whose create() failed for each chunk, (0, 0) = none. A failed
     // size is not retried (and not re-reported) until the required size changes.
@@ -50,7 +51,7 @@ public:
     int cached_cell_width, cached_cell_height;                  // Cell size used for cached textures
     // #454: the cell size the cached chunks were last drawn at. Views of one GridData can draw
     // at different cell sizes, so a different one redraws them (see syncDrawnCellSize).
-    sf::Vector2i drawn_cell_size{0, 0};
+    mcrf::Vector2i drawn_cell_size{0, 0};
     void syncDrawnCellSize(int cell_width, int cell_height);
 
     // #430: PythonObjectCache key for this layer's ColorLayer/TileLayer wrapper
@@ -97,19 +98,25 @@ public:
 
     // Ensure a specific chunk's texture is properly sized
     void ensureChunkTexture(int chunk_idx, int cell_width, int cell_height);
+    // #755 S5: repaint chunk `chunk_idx` (its target exists): cleared, then `verts` (chunk
+    // coordinates) painted with `texture` (null: vertex colour) and Blend::CachePaint.
+    void paintChunk(mcrf::render::RenderContext& ctx, int chunk_idx,
+                    const std::vector<mcrf::render::Vertex>& verts, mcrf::render::TextureHandle texture);
+    // Composite chunk `chunk_idx` at (dest_x, dest_y) of the current target, scaled by `zoom`,
+    // with Blend::Premultiplied (the chunk is premultiplied, #562).
+    void drawChunk(mcrf::render::RenderContext& ctx, int chunk_idx, float dest_x, float dest_y, float zoom);
 
     // Initialize chunk tracking arrays
     void initChunks();
 
-    // Render a specific chunk to its cached texture (called when chunk is dirty)
-    virtual void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) = 0;
-
-    // Render the layer content to the cached texture (legacy - marks all dirty)
-    virtual void renderToTexture(int cell_width, int cell_height) = 0;
+    // Render a specific chunk to its cached texture (called when chunk is dirty). #755: through
+    // `ctx`, in a target scope of its own on the chunk's texture.
+    virtual void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                      int cell_width, int cell_height) = 0;
 
     // Render the layer to a RenderTarget with the given transformation parameters
     // Uses cached chunk textures, only re-renders visible dirty chunks
-    virtual void render(sf::RenderTarget& target,
+    virtual void render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) = 0;
@@ -126,40 +133,40 @@ public:
 // Color layer - stores RGBA color per cell
 class ColorLayer : public GridLayer {
 public:
-    std::vector<sf::Color> colors;
+    std::vector<mcrf::Color> colors;
 
     // Perspective binding (#113) - binds layer to entity for automatic FOV updates
     std::weak_ptr<UIEntity> perspective_entity;
-    sf::Color perspective_visible;
-    sf::Color perspective_discovered;
-    sf::Color perspective_unknown;
+    mcrf::Color perspective_visible;
+    mcrf::Color perspective_discovered;
+    mcrf::Color perspective_unknown;
     bool has_perspective;
 
     ColorLayer(int z_index, int grid_x, int grid_y, GridData* parent);
 
     // Access color at position
-    sf::Color& at(int x, int y);
-    const sf::Color& at(int x, int y) const;
+    mcrf::Color& at(int x, int y);
+    const mcrf::Color& at(int x, int y) const;
 
     // Fill entire layer with a color
-    void fill(const sf::Color& color);
+    void fill(const mcrf::Color& color);
 
     // Fill a rectangular region with a color (#113)
-    void fillRect(int x, int y, int width, int height, const sf::Color& color);
+    void fillRect(int x, int y, int width, int height, const mcrf::Color& color);
 
     // Draw FOV-based visibility (#113)
     // Paints cells based on current FOV state from parent grid
     void drawFOV(int source_x, int source_y, int radius,
                  TCOD_fov_algorithm_t algorithm,
-                 const sf::Color& visible,
-                 const sf::Color& discovered,
-                 const sf::Color& unknown);
+                 const mcrf::Color& visible,
+                 const mcrf::Color& discovered,
+                 const mcrf::Color& unknown);
 
     // Perspective binding (#113) - bind layer to entity for automatic updates
     void applyPerspective(std::shared_ptr<UIEntity> entity,
-                          const sf::Color& visible,
-                          const sf::Color& discovered,
-                          const sf::Color& unknown);
+                          const mcrf::Color& visible,
+                          const mcrf::Color& discovered,
+                          const mcrf::Color& unknown);
 
     // Update perspective - redraws based on bound entity's current position
     void updatePerspective();
@@ -168,12 +175,10 @@ public:
     void clearPerspective();
 
     // Render a specific chunk to its texture (called when chunk is dirty AND visible)
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
 
-    // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
-    void renderToTexture(int cell_width, int cell_height) override;
-
-    void render(sf::RenderTarget& target,
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;
@@ -207,12 +212,10 @@ public:
     void fillRect(int x, int y, int width, int height, int tile_index);
 
     // Render a specific chunk to its texture (called when chunk is dirty AND visible)
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
 
-    // #148 - Render all content to cached texture (legacy - calls renderChunkToTexture for all)
-    void renderToTexture(int cell_width, int cell_height) override;
-
-    void render(sf::RenderTarget& target,
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;

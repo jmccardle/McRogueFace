@@ -95,7 +95,7 @@ bool Scene::setProperty(const std::string& name, float value)
     return false;
 }
 
-bool Scene::setProperty(const std::string& name, const sf::Vector2f& value)
+bool Scene::setProperty(const std::string& name, const mcrf::Vector2f& value)
 {
     if (name == "pos" || name == "position") {
         position = value;

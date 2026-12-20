@@ -18,7 +18,7 @@
         #include <GL/glext.h>
     #endif
     #define MCRF_HAS_GL 1
-#elif !defined(MCRF_HEADLESS)
+#elif !defined(MCRF_BACKEND_NULL)
     #include <glad/glad.h>
     #define MCRF_HAS_GL 1
 #endif
@@ -477,7 +477,7 @@ struct SurfaceState {
         hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
         unlitLoc = glGetUniformLocation(shader, "u_unlit");
         if (tex) {
-            texHandle = tex->getSFMLTexture()->getNativeHandle();
+            texHandle = tex->nativeTexture();   // #755: the device's GL name
             // UVs span the whole texture (0..1, an atlas): identity mapping, whole-texture
             // clamp. Set explicitly rather than trusted from whatever drew before.
             int off = glGetUniformLocation(shader, "u_uv_offset");
@@ -1715,7 +1715,7 @@ static bool primitive_color(PyObject* color_obj, vec4& out)
 {
     out = vec4(1, 1, 1, 1);
     if (!color_obj || color_obj == Py_None) return true;
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(color_obj, c)) return false;
     out = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
     return true;
@@ -1881,7 +1881,7 @@ bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& w
 
 bool parse_color(PyObject* obj, vec4& out, const std::string& what)
 {
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(obj, c)) { prefix_error(what); return false; }
     out = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
     return true;

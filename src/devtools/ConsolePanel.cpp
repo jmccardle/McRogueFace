@@ -13,6 +13,7 @@
 #include "Theme.h"
 #include "UIFrame.h"
 #include "Utf8.h"
+#include "render/text/Font.h"
 #include "widgets/Icons.h"
 #include "widgets/UIButton.h"
 #include "widgets/UITextArea.h"
@@ -57,7 +58,7 @@ ConsolePanel::ConsolePanel(DevTools& tools) : tools_(tools), channel_(std::make_
 
 ConsolePanel::~ConsolePanel() = default;
 
-std::shared_ptr<ConsolePanel> ConsolePanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<ConsolePanel> ConsolePanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<ConsolePanel>(tools);
     p->title = "Console";
@@ -171,7 +172,7 @@ void ConsolePanel::layoutContent()
     const Theme& t = theme();
     laid_theme_gen_ = t.generation;
     input_->restyle();
-    const sf::Vector2i cell = input_->cellSize();
+    const mcrf::Vector2i cell = input_->cellSize();
     const float pad = t.padding;
     const float cw = c->localBounds().width, ch = c->localBounds().height;
     const float input_h = static_cast<float>(cell.y) + 2.f * pad;
@@ -202,16 +203,16 @@ void ConsolePanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);   // the title bar, the buttons and the rows follow
 }
 
-void ConsolePanel::render(sf::Vector2f offset, sf::RenderTarget& target)
+void ConsolePanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
     if (!visible) return;
     const Theme& t = theme();
     if (t.generation != laid_theme_gen_) layoutContent();   // the theme's font or padding moved
-    UIPanel::render(offset, target);
+    UIPanel::render(offset, ctx);
     if (minimized() || !input_) return;
     auto c = content();
     auto font = W::effectiveFont(input_->font_choice, t);
@@ -219,14 +220,13 @@ void ConsolePanel::render(sf::Vector2f offset, sf::RenderTarget& target)
     // The prompt, on the input line's row, in the echo colour.
     prompt_text_.setFont(font->font);
     prompt_text_.setCharacterSize(W::effectiveFontSize(input_->font_choice, t));
-    prompt_text_.setString(mcrf::from_utf8(prompt_));   // #477
+    prompt_text_.setString(prompt_);   // #477: UTF-8
     prompt_text_.setFillColor(W::faded(t.ansi[3], opacity));
-    const sf::Vector2f at = offset + position + c->position + input_->position;
-    const float line = font->font.getLineSpacing(prompt_text_.getCharacterSize());
+    const mcrf::Vector2f at = offset + position + c->position + input_->position;
+    const float line = font->font->lineSpacing(prompt_text_.characterSize());
     const float row_h = input_->localBounds().height;
-    prompt_text_.setPosition(std::round(offset.x + position.x + c->position.x + t.padding),
-                             std::round(at.y + (row_h - line) / 2.f));
-    target.draw(prompt_text_);
+    prompt_text_.draw(ctx, mcrf::render::geom::placement(
+        {std::round(offset.x + position.x + c->position.x + t.padding), std::round(at.y + (row_h - line) / 2.f)}));
 }
 
 // ---- running Python ------------------------------------------------------------------------
@@ -364,7 +364,7 @@ InputResult ConsolePanel::onInput(const mcrf::InputEvent& ev)
     if (ev.kind == InputKind::Key) {
         if (ev.state == mcrf::KeyState::Released) return InputResult::Consumed;
         const bool from_input = input_ && ev.target == input_.get();
-        using K = sf::Keyboard;
+        using K = mcrf::Key;
         if (ev.key == K::Escape && ev.state == mcrf::KeyState::Pressed) {
             tools_.releaseFocus();   // D4: the console stays open, the keys go back to the game
         } else if ((ev.key == K::PageUp || ev.key == K::PageDown) && log_) {

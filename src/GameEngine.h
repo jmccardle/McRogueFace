@@ -2,20 +2,27 @@
 
 #include <bitset>
 #include "Common.h"
+#include "render/Geometry.h"   // #755 S3: the profiler's background
+#include "render/RenderContext.h"   // #755: what render() draws through
+#include "render/RenderDevice.h"
+#include "render/text/TextLayout.h"   // #755 S7: the profiler's text
 #include <climits>
 #include "Scene.h"
 #include "McRFPy_API.h"
-#include "IndexTexture.h"
 #include "Timer.h"
 #include "PyCallable.h"
 #include "McRogueFaceConfig.h"
-#include "HeadlessRenderer.h"
+#include "render/Texture.h"   // #755 S5: render::Target
 #include "SceneTransition.h"
 #include "Profiler.h"
 #include "InputEvent.h"
+#include "EngineClock.h"
+#include "platform/Platform.h"
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
 #include <optional>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <mutex>
@@ -180,6 +187,8 @@ struct ProfilingMetrics {
  * returns, so I/O or a blocking wait under the lock stalls the whole engine.
  */
 class FrameLock {
+public:
+    struct DeviceTask;   // #755 S5, below
 private:
     std::mutex mtx;
     std::condition_variable cv;
@@ -193,6 +202,9 @@ private:
     std::atomic<uint64_t> admissions_total{0};
     // #556: set once, never cleared. After it, acquire() admits no new holder.
     std::atomic<bool> closed{false};
+    // #755 S5: the window's opener runs posted DeviceTasks (under mtx).
+    bool serving = false;
+    std::deque<DeviceTask*> tasks;
 
 public:
     /// Threads currently blocked in acquire() (0 when none).
@@ -233,9 +245,11 @@ public:
     /**
      * @brief Open the safe window, allowing waiting threads to proceed
      *
-     * Called once per frame by doFrame() (windowed) and runSimFrame() (headless)
+     * Called once per frame by doFrame() (windowed) and runSimFrame() (headless), through
+     * GameEngine::parkForLockHolders(). `serve_tasks`: the opener is the render device's
+     * thread and runs the DeviceTasks holders post while it waits (#755 S5).
      */
-    void openWindow();
+    void openWindow(bool serve_tasks = false);
 
     /**
      * @brief Close the safe window, waiting for all active threads to finish
@@ -244,6 +258,27 @@ public:
      * before the main thread resumes
      */
     void closeWindow();
+
+    /**
+     * #755 S5: work a lock holder needs done on the render device's thread (a screenshot,
+     * Sprite(snapshot=)): device calls are made on that thread only (render/Texture.h). The
+     * device thread opened the window and is parked in it, so it runs the task, with the
+     * GIL, while the holder waits; nothing else touches the world meanwhile, exactly as if
+     * the holder had rendered itself.
+     */
+    struct DeviceTask {
+        std::function<void()> run;   // on the device thread, with the GIL
+        bool done = false;           // under mtx
+    };
+    // Called by a holder: hand `task` to the thread parked in this window. False (nothing
+    // posted) when that thread does not serve tasks (it is not the device thread).
+    bool post(DeviceTask* task);
+    // Called by the poster, GIL released: wait until `task` has run.
+    void waitFor(DeviceTask* task);
+    // closeWindow() for an opener that serves tasks: returns the next posted task to run
+    // (then finished(task) once it has), or nullptr once the window has closed.
+    DeviceTask* closeWindowOrTask();
+    void finished(DeviceTask* task);
 
     /**
      * @brief Check if any threads are waiting for the lock
@@ -287,11 +322,27 @@ public:
     };
 
 private:
-    std::unique_ptr<sf::RenderWindow> window;
-    std::unique_ptr<HeadlessRenderer> headless_renderer;
-    sf::RenderTarget* render_target;
+    // #755: the window (events, title, size, focus) is the platform backend's. Null headless.
+    std::unique_ptr<mcrf::platform::Window> platform_window;
+    // --headless: the size of the device's offscreen backbuffer, which the device creates on
+    // the first draw into it (#451: renderSize() never needs a display).
+    mcrf::Vector2u headless_size{1024, 768};
+    // #755: this window's render device and context (plan-755 §2.2-2.3). The device is made
+    // by render::createDevice() (render/DeviceFactory.h) and owns the backbuffer (the window, or the headless buffer);
+    // the context is what every render() draws through.
+    std::unique_ptr<mcrf::render::RenderDevice> render_device;
+    std::unique_ptr<mcrf::render::RenderContext> render_context;
+    // #755 S5: the current scene drawn in one pass on `target` (null: the backbuffer), cleared
+    // black, in `view`.
+    void drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view);
+    // #451: a draw into the headless backbuffer needs a display. Throws mcrf::NoDisplayError.
+    void requireBackbuffer() const;
+    // #568: captureFrame()'s work, on the device thread.
+    bool captureOnDeviceThread(mcrf::Image& out, bool with_overlay);
+    // #219: open the frame lock's window for waiting threads and park until they are done;
+    // the device thread runs their DeviceTasks meanwhile (#755 S5).
+    void parkForLockHolders();
 
-    sf::Font font;
     std::map<std::string, std::shared_ptr<Scene>> scenes;
     bool running = true;
     bool paused = false;
@@ -308,9 +359,8 @@ private:
     };
     // #568: windowed captures draw here, never into the window (whose back buffer is
     // undefined after a swap, #554). Sized to the window; recreated when that changes.
-    std::unique_ptr<sf::RenderTexture> capture_target;
-    sf::View visible;
-    sf::Clock clock;
+    mcrf::render::Target capture_target;
+    mcrf::Clock clock;
     float frameTime;
     std::string window_title;
     
@@ -330,13 +380,11 @@ private:
     SceneTransition transition;
     
     // Viewport system
-    sf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
-    sf::View gameView;                        // View for the game content
+    mcrf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
     ViewportMode viewportMode = ViewportMode::Fit;
-
-    // Shader intermediate texture (#106) - shared texture for shader rendering
-    static std::unique_ptr<sf::RenderTexture> shaderIntermediate;
-    static bool shaderIntermediateInitialized;
+    // Where the game view sits in a target of `target` size, as fractions (the viewport
+    // mode's letterboxing; gameViewFor() rounds it to pixels).
+    mcrf::FloatRect viewportFraction(mcrf::Vector2u target) const;
 
     // Profiling overlay
     bool showProfilerOverlay = false;         // F3 key toggles this
@@ -361,7 +409,7 @@ private:
     float runSimFrame(int ms, float actual_dt);
 
 public:
-    sf::Clock runtime;
+    mcrf::Clock runtime;
     std::map<std::string, std::shared_ptr<Timer>> timers;
     std::string scene;
     
@@ -374,8 +422,12 @@ public:
     Scene* currentScene();
     Scene* getScene(const std::string& name);  // #118: Get scene by name
     std::shared_ptr<Scene> getSceneShared(const std::string& name);  // #464: for weak links
-    std::vector<std::string> getSceneNames() const;  // #136: Get all scene names for explorer
-    size_t sceneCount() const { return scenes.size(); }  // #730: the explorer checks it every frame (no allocation)
+    std::vector<std::string> getSceneNames() const;  // #136: Python's scene names, for the explorer
+    // The engine's scene before Python activates one (GameEngine.cpp); not one of Python's.
+    static constexpr const char* kBootstrapSceneName = "__bootstrap__";
+    // #730: the explorer checks it every frame (no allocation). Python's scenes, as
+    // getSceneNames(): the bootstrap scene, always registered, is not counted.
+    size_t sceneCount() const { return scenes.size() - scenes.count(kBootstrapSceneName); }
     void changeScene(std::string);
     void changeScene(std::string sceneName, TransitionType transitionType, float duration);
     void createScene(std::string);
@@ -386,16 +438,14 @@ public:
     void releasePythonReferences();
     void quit();
     void setPause(bool);
-    sf::Font & getFont();
-    sf::RenderWindow & getWindow();
-    // The target frames draw to. Headless creates it here on first use (#451), which needs a
-    // display: throws mcrf::NoDisplayError without one.
-    sf::RenderTarget & getRenderTarget();
-    // The target if it exists yet; nullptr before a headless engine's first frame. Never
-    // creates it, so size queries and window checks don't need a display.
-    sf::RenderTarget* getRenderTargetPtr() { return render_target; }
+    // #755: the platform window, or nullptr headless. Window state (title, size, focus,
+    // cursor) goes through this, never through getWindow().
+    mcrf::platform::Window* platformWindow() { return platform_window.get(); }
+    // #755: the context render() draws through. A render outside a frame (a snapshot, a test
+    // hook) opens its own pass on it, on its own target.
+    mcrf::render::RenderContext& renderContext() { return *render_context; }
     // The size of the render target, whether or not it has been created.
-    sf::Vector2u renderSize() const;
+    mcrf::Vector2u renderSize() const;
     void run();
     // #557: leave the process the way a top-level sys.exit() does, for the SystemExit a
     // callback raised in the frame that just unwound. Does not return, except in inspect mode.
@@ -408,7 +458,6 @@ public:
     bool executeStartupScripts(); // Execute --exec scripts (called once after final engine setup)
     int getFrame() { return currentFrame; }
     float getFrameTime() { return frameTime; }
-    sf::View getView() { return visible; }
     // Note: manageTimer() removed in #173 - use Timer objects directly
     std::shared_ptr<Timer> getTimer(const std::string& name);
     void setWindowScale(float);
@@ -426,7 +475,7 @@ public:
     // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
     // unless a dev tool took the event. injected: an automation event (#601), whose mouse
     // position is already in game coordinates; a real window event's is in window pixels.
-    void routeEvent(const sf::Event& event, bool injected, mcrf::WindowId window = 0);
+    void routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window = 0);
 
     // #730: the input state of a window. One window today (id 0); any other id is a bug.
     mcrf::WindowInput& windowInput(mcrf::WindowId window = 0);
@@ -443,7 +492,7 @@ public:
 
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
-    sf::Vector2f pointerPosition() const { return main_input.pointer; }
+    mcrf::Vector2f pointerPosition() const { return main_input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
@@ -518,31 +567,31 @@ public:
     // #496: the keys that toggle the developer overlays (console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
-    sf::Keyboard::Key getConsoleKey() const { return console_key; }
-    sf::Keyboard::Key getExplorerKey() const { return explorer_key; }
-    void setConsoleKey(sf::Keyboard::Key k) { console_key = k; }
-    void setExplorerKey(sf::Keyboard::Key k) { explorer_key = k; }
+    mcrf::Key getConsoleKey() const { return console_key; }
+    mcrf::Key getExplorerKey() const { return explorer_key; }
+    void setConsoleKey(mcrf::Key k) { console_key = k; }
+    void setExplorerKey(mcrf::Key k) { explorer_key = k; }
     // #503: the profiler overlay's hotkey (default F3), same rules.
-    sf::Keyboard::Key getProfilerKey() const { return profiler_key; }
-    void setProfilerKey(sf::Keyboard::Key k) { profiler_key = k; }
+    mcrf::Key getProfilerKey() const { return profiler_key; }
+    void setProfilerKey(mcrf::Key k) { profiler_key = k; }
 
 private:
     // The steps of routeEvent(), each run exactly once per event, in this order.
     // #497/#549: held keys, repeat and modifiers; before any filtering, so a key a dev tool
     // swallows still updates them.
-    void noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event);
+    void noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event);
     // The one place developer-tool input is intercepted. True when `event` belongs to a dev
     // tool's hotkey and must not reach the game; injected events are treated like real ones
     // (#496). Keys for a focused tool are not taken here: they reach it through the engine
     // overlay (routeOverlayKey). The console and explorer hotkeys are inert while the tools are
     // disabled (devToolsEnabled(): headless by default, or mcrfpy.set_dev_console(False)); the
     // profiler's wherever there is no window.
-    bool filterDevInput(mcrf::WindowInput& in, const sf::Event& event);
+    bool filterDevInput(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event);
     // #613: a key event's effect on the game's held keys; `reached_game` is false when
     // filterDevInput() took it.
-    void noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool reached_game);
+    void noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game);
     // Translate into an InputEvent and dispatch it.
-    void processEvent(mcrf::WindowInput& in, const sf::Event& event, bool injected);
+    void processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected);
 
     // #730 (plan 3): pointer routing over the window's ordered roots, [overlay, current scene].
     // The roots, topmost first: the engine overlay's, then the current scene's (if it is a
@@ -571,7 +620,7 @@ private:
     void refreshOverlayHover();
     // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
     // diff, against nothing; exits report `pos` / `pixel`.
-    void clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel);
+    void clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel);
     // The current scene stops being current: its drawables leave the hover state (with their
     // exits); the overlay's keep theirs. At the last pointer position.
     void clearSceneHover(mcrf::WindowInput& in);
@@ -604,9 +653,9 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(bool gained);
-    sf::Keyboard::Key console_key = sf::Keyboard::Grave;
-    sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
-    sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
+    mcrf::Key console_key = mcrf::Key::Grave;
+    mcrf::Key explorer_key = mcrf::Key::F4;
+    mcrf::Key profiler_key = mcrf::Key::F3;
 public:
     
     // Window property accessors
@@ -619,20 +668,28 @@ public:
     
     // Viewport system
     void setGameResolution(unsigned int width, unsigned int height);
-    sf::Vector2u getGameResolution() const { return gameResolution; }
+    mcrf::Vector2u getGameResolution() const { return gameResolution; }
     void setViewportMode(ViewportMode mode);
     ViewportMode getViewportMode() const { return viewportMode; }
     std::string getViewportModeString() const;
-    sf::Vector2f windowToGameCoords(const sf::Vector2f& windowPos) const;
+    mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
     // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
     // injects in game coordinates (#601). Both are written out once (src/ViewMapping.h), from
     // the game view and the render size, so they are exact inverses on every backend.
-    sf::Vector2f gameToWindowCoords(const sf::Vector2f& gamePos) const;
+    mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
 
-    // Shader system (#106) - shared intermediate texture for shader rendering
-    static sf::RenderTexture& getShaderIntermediate();
-    static void initShaderIntermediate(unsigned int width, unsigned int height);
-    static bool isShaderIntermediateReady() { return shaderIntermediateInitialized; }
+    // #755 S5: the game view (game resolution, letterboxed by the viewport mode) for a target
+    // of `target` size; gameView() is the one for the render size. Every frame pass, capture
+    // and coordinate mapping (ViewMapping.h) uses it.
+    mcrf::render::View gameViewFor(mcrf::Vector2u target) const;
+    mcrf::render::View gameView() const { return gameViewFor(renderSize()); }
+    // #755 S5: run `work` on the render device's thread, with the GIL, and return its result.
+    // On the device thread it runs at once. On another thread that holds mcrfpy.lock() while
+    // the device thread waits in the lock's window, the device thread runs it and the caller
+    // waits; a Python exception `work` set (it returns false) is raised in the caller, and a
+    // C++ exception it threw is rethrown there. Any other thread: RuntimeError (naming
+    // `what`), false. Device calls are made on the device thread only (render/Texture.h).
+    bool runOnDeviceThread(const char* what, const std::function<bool()>& work);
 
     // #153 - Headless simulation control
     float step(float dt = -1.0f);  // Advance simulation ONE frame; dt<0 means advance to next event
@@ -641,18 +698,24 @@ public:
     // an interval. Returns the milliseconds actually advanced (0 in windowed mode).
     int advance(int ms);
     int getSimulationTime() const { return simulation_time; }
-    // Render the current scene into the current render target; zero simulation time.
-    void renderScene();
+    // Render the current state (the scene, or a transition) into `target` (null: the
+    // backbuffer) in `view`; zero simulation time. Device thread only.
+    void renderScene(const mcrf::render::Target* target, const mcrf::render::View& view);
     // #568: THE capture every screenshot goes through. Draw, then capture: renders the
-    // current state on demand into an offscreen target (headless: its RenderTexture;
-    // windowed: capture_target, never the window) and copies it into `out`, synchronously,
+    // current state on demand into an offscreen target (headless: the device's offscreen
+    // backbuffer; windowed: capture_target, never the window) and reads it back into `out`
+    // (#755: RenderDevice::read), synchronously, on the device thread (runOnDeviceThread: a
+    // lock holder's capture is drawn by the main thread while the holder waits),
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture
     // inside a callback therefore includes that callback's changes so far. No simulation time
     // passes and the window is not touched. Overlays (profiler, the engine
-    // overlay of #730 and the developer tools on it) are not drawn.
+    // overlay of #730 and the developer tools on it) are not drawn; `with_overlay` (the
+    // window_image test hook) draws the engine overlay over it as a second pass, as doFrame.
     // Returns false with a Python RuntimeError set if called while a render pass is running
-    // (a warnings hook during a draw). Throws mcrf::NoDisplayError without a display.
-    bool captureFrame(sf::Image& out);
+    // (a warnings hook during a draw), when the device cannot read, or from a thread that is
+    // neither the main thread nor a mcrfpy.lock() holder it is waiting for. Throws
+    // mcrf::NoDisplayError without a display.
+    bool captureFrame(mcrf::Image& out, bool with_overlay = false);
     // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
     // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
     // configured path (default screenshot.png). Returns the process exit status: 0 if the
@@ -682,9 +745,6 @@ public:
     bool claimClock();
     bool ownsClock() const;
 
-    // global textures for scripts to access
-    std::vector<IndexTexture> textures;
-
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> scene_ui(std::string scene);
 
 };
@@ -694,23 +754,23 @@ public:
  */
 class GameEngine::ProfilerOverlay {
 private:
-    sf::Font& font;
-    sf::Text text;
-    sf::RectangleShape background;
+    std::shared_ptr<mcrf::render::text::Font> font;
+    mcrf::render::text::TextLayout text;   // #755 S7
+    mcrf::render::RectShape background;   // #755 S3
     bool visible;
     int updateInterval;
     int frameCounter;
 
-    sf::Color getPerformanceColor(float frameTimeMs);
+    mcrf::Color getPerformanceColor(float frameTimeMs);
     std::string formatFloat(float value, int precision = 1);
     std::string formatPercentage(float part, float total);
 
 public:
-    ProfilerOverlay(sf::Font& fontRef);
+    explicit ProfilerOverlay(std::shared_ptr<mcrf::render::text::Font> font);
     void toggle();
     void setVisible(bool vis);
     bool isVisible() const;
     // toggleKey: name of the hotkey that hides the overlay, or nullptr when none is bound.
     void update(const ProfilingMetrics& metrics, const char* toggleKey);
-    void render(sf::RenderTarget& target);
+    void render(mcrf::render::RenderContext& ctx);
 };

@@ -14,6 +14,8 @@
 // The button times it on the WidgetClock (presentation timing; no input is interpreted by time).
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
+#include "render/text/TextLayout.h"   // #755 S7
 #include "PyDrawable.h"
 #include "WidgetClock.h"
 #include "widgets/WidgetCommon.h"
@@ -34,20 +36,20 @@ public:
     std::string text;                          // UTF-8
     std::shared_ptr<Theme> own_theme;          // null: the global theme
     widgets::FontChoice font_choice;
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override { size_ = {w, h}; }
     unsigned inputInterest() const override { return 0; }
     // Size the box for `text` with the current theme (box = text + 2 * padding).
-    sf::Vector2f measure();
+    mcrf::Vector2f measure();
 
 private:
-    sf::Vector2f size_;
-    sf::Text label_;
-    sf::RectangleShape box_;
+    mcrf::Vector2f size_;
+    mcrf::render::text::TextLayout label_;   // #755 S7
+    mcrf::render::RectShape box_;
 };
 
 }  // namespace mcrf
@@ -66,10 +68,10 @@ public:
     ~UIButton() override;
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIBUTTON; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;
     unsigned sharedProperties() const override {
@@ -118,11 +120,11 @@ private:
     bool attachedAndVisible() const;
     const std::string& shownIcon() const { return toggled && toggled_icon ? *toggled_icon : icon; }
 
-    sf::Vector2f size_{0.f, 0.f};
-    sf::Text label_;
-    sf::RectangleShape box_;
+    mcrf::Vector2f size_{0.f, 0.f};
+    mcrf::render::text::TextLayout label_;   // #755 S7
+    mcrf::render::RectShape box_;
     bool hovered_ = false, pressed_ = false, pressed_over_ = false;
-    sf::Vector2f pointer_;                     // the last hover position, in the root's space
+    mcrf::Vector2f pointer_;                     // the last hover position, in the root's space
     int hover_since_ = 0;
     std::shared_ptr<mcrf::Tooltip> tip_;
     bool tip_shown_ = false;

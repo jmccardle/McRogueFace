@@ -125,7 +125,7 @@ namespace mcrfpydef {
     };
 }
 
-PyVector::PyVector(sf::Vector2f target)
+PyVector::PyVector(mcrf::Vector2f target)
 :data(target) {}
 
 PyObject* PyVector::pyObject()
@@ -140,13 +140,13 @@ PyObject* PyVector::pyObject()
     return (PyObject*)obj;
 }
 
-sf::Vector2f PyVector::fromPy(PyObject* obj)
+mcrf::Vector2f PyVector::fromPy(PyObject* obj)
 {
     PyVectorObject* self = (PyVectorObject*)obj;
     return self->data;
 }
 
-sf::Vector2f PyVector::fromPy(PyVectorObject* self)
+mcrf::Vector2f PyVector::fromPy(PyVectorObject* self)
 {
     return self->data;
 }
@@ -165,7 +165,7 @@ PyObject* PyVector::repr(PyObject* obj)
 {
     PyVectorObject* self = (PyVectorObject*)obj;
     std::ostringstream ss;
-    sf::Vector2f v = self->data;
+    mcrf::Vector2f v = self->data;
     ss << "<Vector (" << v.x << ", " << v.y << ")>";
 
     std::string repr_str = ss.str();
@@ -210,7 +210,7 @@ int PyVector::init(PyVectorObject* self, PyObject* args, PyObject* kwds)
             PyErr_SetString(PyExc_TypeError, "mcrfpy.Vector: y was given without x");
             return -1;
         }
-        self->data = sf::Vector2f();
+        self->data = mcrf::Vector2f();
         return 0;
     }
     if (leader == Py_None)
@@ -233,7 +233,7 @@ int PyVector::init(PyVectorObject* self, PyObject* args, PyObject* kwds)
         if (!vector_component(PyTuple_GET_ITEM(leader, 0), &x) ||
             !vector_component(PyTuple_GET_ITEM(leader, 1), &y)) return -1;
 
-        self->data = sf::Vector2f(x, y);
+        self->data = mcrf::Vector2f(x, y);
         return 0;
     }
     // else - two numbers
@@ -248,7 +248,7 @@ int PyVector::init(PyVectorObject* self, PyObject* args, PyObject* kwds)
         return -1;
     }
     if (!vector_component(leader, &x) || !vector_component(y_obj, &y)) return -1;
-    self->data = sf::Vector2f(x, y);
+    self->data = mcrf::Vector2f(x, y);
     return 0;
 }
 
@@ -305,7 +305,7 @@ PyObject* PyVector::add(PyObject* left, PyObject* right)
     
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
     if (result) {
-        result->data = sf::Vector2f(vec1->data.x + vec2->data.x, vec1->data.y + vec2->data.y);
+        result->data = mcrf::Vector2f(vec1->data.x + vec2->data.x, vec1->data.y + vec2->data.y);
     }
     return (PyObject*)result;
 }
@@ -327,7 +327,7 @@ PyObject* PyVector::subtract(PyObject* left, PyObject* right)
     
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
     if (result) {
-        result->data = sf::Vector2f(vec1->data.x - vec2->data.x, vec1->data.y - vec2->data.y);
+        result->data = mcrf::Vector2f(vec1->data.x - vec2->data.x, vec1->data.y - vec2->data.y);
     }
     return (PyObject*)result;
 }
@@ -356,7 +356,7 @@ PyObject* PyVector::multiply(PyObject* left, PyObject* right)
     
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
     if (result) {
-        result->data = sf::Vector2f(vec->data.x * scalar, vec->data.y * scalar);
+        result->data = mcrf::Vector2f(vec->data.x * scalar, vec->data.y * scalar);
     }
     return (PyObject*)result;
 }
@@ -381,7 +381,7 @@ PyObject* PyVector::divide(PyObject* left, PyObject* right)
     
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
     if (result) {
-        result->data = sf::Vector2f(vec->data.x / scalar, vec->data.y / scalar);
+        result->data = mcrf::Vector2f(vec->data.x / scalar, vec->data.y / scalar);
     }
     return (PyObject*)result;
 }
@@ -393,7 +393,7 @@ PyObject* PyVector::negative(PyObject* self)
     
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
     if (result) {
-        result->data = sf::Vector2f(-vec->data.x, -vec->data.y);
+        result->data = mcrf::Vector2f(-vec->data.x, -vec->data.y);
     }
     return (PyObject*)result;
 }
@@ -500,10 +500,10 @@ PyObject* PyVector::normalize(PyVectorObject* self, PyObject* Py_UNUSED(ignored)
 
     if (result) {
         if (mag > 0.0f) {
-            result->data = sf::Vector2f(self->data.x / mag, self->data.y / mag);
+            result->data = mcrf::Vector2f(self->data.x / mag, self->data.y / mag);
         } else {
             // Zero vector remains zero
-            result->data = sf::Vector2f(0.0f, 0.0f);
+            result->data = mcrf::Vector2f(0.0f, 0.0f);
         }
     }
     
@@ -562,7 +562,7 @@ PyObject* PyVector::floor(PyVectorObject* self, PyObject* Py_UNUSED(ignored))
     auto result = (PyVectorObject*)type->tp_alloc(type, 0);
 
     if (result) {
-        result->data = sf::Vector2f(std::floor(self->data.x), std::floor(self->data.y));
+        result->data = mcrf::Vector2f(std::floor(self->data.x), std::floor(self->data.y));
     }
 
     return (PyObject*)result;

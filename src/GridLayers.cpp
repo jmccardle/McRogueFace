@@ -1,3 +1,4 @@
+#include "render/Geometry.h"   // #755 S3
 #include <climits>
 #include "GridLayers.h"
 #include "TerminalLayer.h"
@@ -21,8 +22,8 @@ static bool is_terminal(PyTileLayerObject* self) {
     return PyObject_TypeCheck(reinterpret_cast<PyObject*>(self), &mcrfpydef::PyTerminalLayerType);
 }
 
-// #562: a chunk is painted into a transparent RenderTexture with kCachePaintBlend, then
-// composited onto the target with kPremultipliedBlend (see Common.h).
+// #562: a chunk is painted into a transparent RenderTexture with Blend::CachePaint, then
+// composited onto the target with Blend::Premultiplied (see Common.h).
 
 // =============================================================================
 // HeightMap helper functions for layer operations
@@ -96,7 +97,7 @@ static bool IsHeightMapObject(PyObject* obj, PyHeightMapObject** out_hmap) {
 
 // Helper to parse a required color argument. #450: one converter (PyColor::to_color,
 // exactly Color(value)); this only adds the argument's name to a None rejection.
-static bool ParseColorArg(PyObject* obj, sf::Color& out_color, const char* arg_name) {
+static bool ParseColorArg(PyObject* obj, mcrf::Color& out_color, const char* arg_name) {
     if (!obj || obj == Py_None) {
         PyErr_Format(PyExc_TypeError, "%s cannot be None", arg_name);
         return false;
@@ -105,19 +106,19 @@ static bool ParseColorArg(PyObject* obj, sf::Color& out_color, const char* arg_n
 }
 
 // An optional color argument: omitted or None keeps `out` (the caller's default).
-static bool ParseOptionalColorArg(PyObject* obj, sf::Color& out) {
+static bool ParseOptionalColorArg(PyObject* obj, mcrf::Color& out) {
     if (!obj || obj == Py_None) return true;
     return PyColor::to_color(obj, out);  // #450 (was a silent uint8 wrap)
 }
 
 // Interpolate between two colors
-static sf::Color LerpColor(const sf::Color& a, const sf::Color& b, float t) {
+static mcrf::Color LerpColor(const mcrf::Color& a, const mcrf::Color& b, float t) {
     t = std::max(0.0f, std::min(1.0f, t));  // Clamp t to [0, 1]
-    return sf::Color(
-        static_cast<sf::Uint8>(a.r + (b.r - a.r) * t),
-        static_cast<sf::Uint8>(a.g + (b.g - a.g) * t),
-        static_cast<sf::Uint8>(a.b + (b.b - a.b) * t),
-        static_cast<sf::Uint8>(a.a + (b.a - a.a) * t)
+    return mcrf::Color(
+        static_cast<std::uint8_t>(a.r + (b.r - a.r) * t),
+        static_cast<std::uint8_t>(a.g + (b.g - a.g) * t),
+        static_cast<std::uint8_t>(a.b + (b.b - a.b) * t),
+        static_cast<std::uint8_t>(a.a + (b.a - a.a) * t)
     );
 }
 
@@ -222,13 +223,13 @@ void GridLayer::getChunkBounds(int chunk_x, int chunk_y, int& start_x, int& star
 // thread is safe only while holding mcrfpy.lock() (the main thread is then parked between
 // frames); without it, it races this buffer exactly as it already raced the GL context and
 // the chunk state. Its capacity tops out at one full chunk (CHUNK_SIZE^2 cells x 6 vertices).
-static std::vector<sf::Vertex>& chunkVertexScratch() {
-    static std::vector<sf::Vertex> verts;
+static std::vector<mcrf::render::Vertex>& chunkVertexScratch() {
+    static std::vector<mcrf::render::Vertex> verts;
     return verts;
 }
 
 void GridLayer::syncDrawnCellSize(int cell_width, int cell_height) {
-    const sf::Vector2i now(cell_width, cell_height);
+    const mcrf::Vector2i now(cell_width, cell_height);
     if (drawn_cell_size != now) {
         std::fill(chunk_dirty.begin(), chunk_dirty.end(), true);
         drawn_cell_size = now;
@@ -237,7 +238,6 @@ void GridLayer::syncDrawnCellSize(int cell_width, int cell_height) {
 
 void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_height) {
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
-    if (!chunk_textures[chunk_idx]) chunk_textures[chunk_idx] = std::make_unique<sf::RenderTexture>();
 
     // Calculate chunk dimensions in cells
     int cx = chunk_idx % chunks_x;
@@ -253,8 +253,8 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
 
     // Check if texture needs (re)creation
     if (chunk_texture_initialized[chunk_idx] &&
-        chunk_textures[chunk_idx]->getSize().x == required_width &&
-        chunk_textures[chunk_idx]->getSize().y == required_height &&
+        chunk_textures[chunk_idx].size().x == required_width &&
+        chunk_textures[chunk_idx].size().y == required_height &&
         cached_cell_width == cell_width &&
         cached_cell_height == cell_height) {
         return;  // Already properly sized
@@ -269,7 +269,12 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
     }
 
     // Create the texture for this chunk
-    if (!chunk_textures[chunk_idx]->create(required_width, required_height)) {
+    try {
+        chunk_textures[chunk_idx] = mcrf::render::Target::create(mcrf::Vector2u(required_width, required_height));
+    } catch (const mcrf::render::DeviceError&) {
+        chunk_textures[chunk_idx].reset();
+    }
+    if (!chunk_textures[chunk_idx]) {
         chunk_texture_initialized[chunk_idx] = false;
         chunk_texture_failed_size[chunk_idx] = {required_width, required_height};
         // Report once per chunk and size, not once per frame.
@@ -293,33 +298,54 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
     cached_cell_height = cell_height;
 }
 
+void GridLayer::paintChunk(mcrf::render::RenderContext& ctx, int chunk_idx,
+                           const std::vector<mcrf::render::Vertex>& verts, mcrf::render::TextureHandle texture) {
+    const mcrf::render::Target& target = chunk_textures[chunk_idx];
+    auto pass = ctx.beginPass(target, mcrf::Color::Transparent, mcrf::render::View::pixels(target.size()));
+    if (verts.empty()) return;
+    mcrf::render::Pipeline paint;
+    paint.blend = mcrf::render::Blend::CachePaint;
+    ctx.draw(verts, texture, paint);
+}
+
+void GridLayer::drawChunk(mcrf::render::RenderContext& ctx, int chunk_idx, float dest_x, float dest_y, float zoom) {
+    const mcrf::render::Target& target = chunk_textures[chunk_idx];
+    mcrf::render::Sprite chunk_sprite;   // the whole chunk texture
+    chunk_sprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(target.size().x), static_cast<int>(target.size().y)));
+    chunk_sprite.setPosition(mcrf::Vector2f(dest_x, dest_y));
+    chunk_sprite.setScale(mcrf::Vector2f(zoom, zoom));
+    mcrf::render::Pipeline p;
+    p.blend = mcrf::render::Blend::Premultiplied;
+    chunk_sprite.draw(ctx, target.handle(), p);
+}
+
 // =============================================================================
 // ColorLayer implementation
 // =============================================================================
 
 ColorLayer::ColorLayer(int z_index, int grid_x, int grid_y, GridData* parent)
     : GridLayer(GridLayerType::Color, z_index, grid_x, grid_y, parent),
-      colors(grid_x * grid_y, sf::Color::Transparent),
+      colors(grid_x * grid_y, mcrf::Color::Transparent),
       perspective_visible(255, 255, 200, 64),
       perspective_discovered(100, 100, 100, 128),
       perspective_unknown(0, 0, 0, 255),
       has_perspective(false)
 {}
 
-sf::Color& ColorLayer::at(int x, int y) {
+mcrf::Color& ColorLayer::at(int x, int y) {
     return colors[y * grid_x + x];
 }
 
-const sf::Color& ColorLayer::at(int x, int y) const {
+const mcrf::Color& ColorLayer::at(int x, int y) const {
     return colors[y * grid_x + x];
 }
 
-void ColorLayer::fill(const sf::Color& color) {
+void ColorLayer::fill(const mcrf::Color& color) {
     std::fill(colors.begin(), colors.end(), color);
     markDirty();  // Mark ALL chunks for re-render
 }
 
-void ColorLayer::fillRect(int x, int y, int width, int height, const sf::Color& color) {
+void ColorLayer::fillRect(int x, int y, int width, int height, const mcrf::Color& color) {
     // Clamp to valid bounds
     int x1 = std::max(0, x);
     int y1 = std::max(0, y);
@@ -341,9 +367,9 @@ void ColorLayer::fillRect(int x, int y, int width, int height, const sf::Color& 
 
 void ColorLayer::drawFOV(int source_x, int source_y, int radius,
                          TCOD_fov_algorithm_t algorithm,
-                         const sf::Color& visible_color,
-                         const sf::Color& discovered_color,
-                         const sf::Color& unknown_color) {
+                         const mcrf::Color& visible_color,
+                         const mcrf::Color& discovered_color,
+                         const mcrf::Color& unknown_color) {
     // Need parent grid for TCOD map access
     if (!parent_grid) {
         return;  // Cannot compute FOV without parent grid
@@ -379,9 +405,9 @@ void ColorLayer::drawFOV(int source_x, int source_y, int radius,
 }
 
 void ColorLayer::applyPerspective(std::shared_ptr<UIEntity> entity,
-                                   const sf::Color& visible,
-                                   const sf::Color& discovered,
-                                   const sf::Color& unknown) {
+                                   const mcrf::Color& visible,
+                                   const mcrf::Color& discovered,
+                                   const mcrf::Color& unknown) {
     perspective_entity = entity;
     perspective_visible = visible;
     perspective_discovered = discovered;
@@ -421,7 +447,7 @@ void ColorLayer::clearPerspective() {
 }
 
 void ColorLayer::resize(int new_grid_x, int new_grid_y) {
-    std::vector<sf::Color> new_colors(new_grid_x * new_grid_y, sf::Color::Transparent);
+    std::vector<mcrf::Color> new_colors(new_grid_x * new_grid_y, mcrf::Color::Transparent);
 
     // Copy existing data
     int copy_x = std::min(grid_x, new_grid_x);
@@ -441,7 +467,8 @@ void ColorLayer::resize(int new_grid_x, int new_grid_y) {
 }
 
 // Render a single chunk to its cached texture
-void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void ColorLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                      int cell_width, int cell_height) {
     int chunk_idx = chunk_y * chunks_x + chunk_x;
     if (chunk_idx < 0 || chunk_idx >= static_cast<int>(chunk_textures.size())) return;
 
@@ -452,47 +479,31 @@ void ColorLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, 
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    chunk_textures[chunk_idx]->clear(sf::Color::Transparent);
-
     // #539: one vertex array for the whole chunk (two triangles per non-transparent cell,
     // positions relative to the chunk origin), drawn once.
-    std::vector<sf::Vertex>& verts = chunkVertexScratch();
+    std::vector<mcrf::render::Vertex>& verts = chunkVertexScratch();
     verts.clear();
     const float cw = static_cast<float>(cell_width), ch = static_cast<float>(cell_height);
     for (int x = start_x; x < end_x; ++x) {
         const float px = (x - start_x) * cw;
         for (int y = start_y; y < end_y; ++y) {
-            const sf::Color& color = at(x, y);
+            const mcrf::Color& color = at(x, y);
             if (color.a == 0) continue;  // Skip fully transparent
             const float py = (y - start_y) * ch;
-            verts.emplace_back(sf::Vector2f(px, py), color);
-            verts.emplace_back(sf::Vector2f(px, py + ch), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py), color);
-            verts.emplace_back(sf::Vector2f(px, py + ch), color);
-            verts.emplace_back(sf::Vector2f(px + cw, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px, py), color);
+            verts.emplace_back(mcrf::Vector2f(px, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py), color);
+            verts.emplace_back(mcrf::Vector2f(px, py + ch), color);
+            verts.emplace_back(mcrf::Vector2f(px + cw, py + ch), color);
         }
     }
-    if (!verts.empty()) {
-        chunk_textures[chunk_idx]->draw(verts.data(), verts.size(), sf::Triangles,
-                                        sf::RenderStates(kCachePaintBlend));
-    }
-
-    chunk_textures[chunk_idx]->display();
+    paintChunk(ctx, chunk_idx, verts, {});
     chunk_dirty[chunk_idx] = false;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-// Legacy: render all chunks (used by fill, resize, etc.)
-void ColorLayer::renderToTexture(int cell_width, int cell_height) {
-    for (int cy = 0; cy < chunks_y; ++cy) {
-        for (int cx = 0; cx < chunks_x; ++cx) {
-            renderChunkToTexture(cx, cy, cell_width, cell_height);
-        }
-    }
-}
-
-void ColorLayer::render(sf::RenderTarget& target,
+void ColorLayer::render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
                        int left_edge, int top_edge, int x_limit, int y_limit,
                        float zoom, int cell_width, int cell_height) {
@@ -515,7 +526,7 @@ void ColorLayer::render(sf::RenderTarget& target,
 
             // Re-render chunk only if dirty AND visible
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx]) {
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             }
 
             if (!chunk_texture_initialized[chunk_idx]) {
@@ -523,22 +534,20 @@ void ColorLayer::render(sf::RenderTarget& target,
                 int start_x, start_y, end_x, end_y;
                 getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
 
-                sf::RectangleShape rect;
-                rect.setSize(sf::Vector2f(cell_width * zoom, cell_height * zoom));
-                rect.setOutlineThickness(0);
+                mcrf::render::RectShape rect(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));   // #755 S3
 
                 for (int x = start_x; x < end_x; ++x) {
                     for (int y = start_y; y < end_y; ++y) {
-                        const sf::Color& color = at(x, y);
+                        const mcrf::Color& color = at(x, y);
                         if (color.a == 0) continue;
 
-                        auto pixel_pos = sf::Vector2f(
+                        auto pixel_pos = mcrf::Vector2f(
                             (x * cell_width - left_spritepixels) * zoom,
                             (y * cell_height - top_spritepixels) * zoom
                         );
                         rect.setPosition(pixel_pos);
                         rect.setFillColor(color);
-                        target.draw(rect);
+                        rect.draw(ctx);
                     }
                 }
                 continue;
@@ -556,11 +565,7 @@ void ColorLayer::render(sf::RenderTarget& target,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
-
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
 }
@@ -637,7 +642,8 @@ std::shared_ptr<PyTexture> TileLayer::drawTexture() const {
 }
 
 // Render a single chunk to its cached texture
-void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) {
+void TileLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                                     int cell_width, int cell_height) {
     auto texture = drawTexture();
     if (!texture) return;
 
@@ -651,20 +657,18 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    chunk_textures[chunk_idx]->clear(sf::Color::Transparent);
-
     // #539: one vertex array for the whole chunk, drawn once with the layer's texture.
     // Each quad is what PyTexture::sprite() built: the sprite's display rectangle
     // (#235), scaled by cellFit (#480: a tile fills exactly its cell, whatever the
     // texture's sprite size), with its top-left at the cell's top-left.
-    const sf::Vector2f fit = texture->cellFit(cell_width, cell_height);
+    const mcrf::Vector2f fit = texture->cellFit(cell_width, cell_height);
     const int sprite_count = texture->getSpriteCount();
     const int sheet_w = texture->getSheetWidth();
     const float dw = static_cast<float>(texture->getDisplayWidth());
     const float dh = static_cast<float>(texture->getDisplayHeight());
     const float qw = dw * fit.x, qh = dh * fit.y;
 
-    std::vector<sf::Vertex>& verts = chunkVertexScratch();
+    std::vector<mcrf::render::Vertex>& verts = chunkVertexScratch();
     verts.clear();
     // Same cell order as the per-sprite loop this replaces, so that sprites whose display
     // rectangle is larger than the cell overlap their neighbours the same way.
@@ -681,36 +685,21 @@ void TileLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, i
                                                + texture->display_offset_x);
             const float v = static_cast<float>((tile_index / sheet_w) * texture->sprite_height
                                                + texture->display_offset_y);
-            const sf::Color white = sf::Color::White;
-            verts.emplace_back(sf::Vector2f(px, py), white, sf::Vector2f(u, v));
-            verts.emplace_back(sf::Vector2f(px, py + qh), white, sf::Vector2f(u, v + dh));
-            verts.emplace_back(sf::Vector2f(px + qw, py), white, sf::Vector2f(u + dw, v));
-            verts.emplace_back(sf::Vector2f(px + qw, py), white, sf::Vector2f(u + dw, v));
-            verts.emplace_back(sf::Vector2f(px, py + qh), white, sf::Vector2f(u, v + dh));
-            verts.emplace_back(sf::Vector2f(px + qw, py + qh), white, sf::Vector2f(u + dw, v + dh));
+            const mcrf::Color white = mcrf::Color::White;
+            verts.emplace_back(mcrf::Vector2f(px, py), white, mcrf::Vector2f(u, v));
+            verts.emplace_back(mcrf::Vector2f(px, py + qh), white, mcrf::Vector2f(u, v + dh));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py), white, mcrf::Vector2f(u + dw, v));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py), white, mcrf::Vector2f(u + dw, v));
+            verts.emplace_back(mcrf::Vector2f(px, py + qh), white, mcrf::Vector2f(u, v + dh));
+            verts.emplace_back(mcrf::Vector2f(px + qw, py + qh), white, mcrf::Vector2f(u + dw, v + dh));
         }
     }
-    if (!verts.empty()) {
-        sf::RenderStates states(&texture->sfTexture());
-        states.blendMode = kCachePaintBlend;
-        chunk_textures[chunk_idx]->draw(verts.data(), verts.size(), sf::Triangles, states);
-    }
-
-    chunk_textures[chunk_idx]->display();
+    paintChunk(ctx, chunk_idx, verts, verts.empty() ? mcrf::render::TextureHandle{} : texture->handle());
     chunk_dirty[chunk_idx] = false;
     if (Resources::game) ++Resources::game->metrics.gridChunksRepainted;
 }
 
-// Legacy: render all chunks (used by fill, resize, etc.)
-void TileLayer::renderToTexture(int cell_width, int cell_height) {
-    for (int cy = 0; cy < chunks_y; ++cy) {
-        for (int cx = 0; cx < chunks_x; ++cx) {
-            renderChunkToTexture(cx, cy, cell_width, cell_height);
-        }
-    }
-}
-
-void TileLayer::render(sf::RenderTarget& target,
+void TileLayer::render(mcrf::render::RenderContext& ctx,
                       float left_spritepixels, float top_spritepixels,
                       int left_edge, int top_edge, int x_limit, int y_limit,
                       float zoom, int cell_width, int cell_height) {
@@ -740,12 +729,12 @@ void TileLayer::render(sf::RenderTarget& target,
 
             // Re-render chunk only if dirty AND visible
             if (chunk_dirty[chunk_idx] || !chunk_texture_initialized[chunk_idx]) {
-                renderChunkToTexture(cx, cy, cell_width, cell_height);
+                renderChunkToTexture(ctx, cx, cy, cell_width, cell_height);
             }
 
             if (!chunk_texture_initialized[chunk_idx]) {
                 // Fallback: direct rendering for this chunk (#480: same cell fit as the chunk)
-                const sf::Vector2f fit = texture->cellFit(cell_width, cell_height);
+                const mcrf::Vector2f fit = texture->cellFit(cell_width, cell_height);
                 const int sprite_count = texture->getSpriteCount();
                 int start_x, start_y, end_x, end_y;
                 getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
@@ -755,12 +744,11 @@ void TileLayer::render(sf::RenderTarget& target,
                         int tile_index = at(x, y);
                         if (tile_index < 0 || tile_index >= sprite_count) continue;  // #524
 
-                        auto pixel_pos = sf::Vector2f(
+                        auto pixel_pos = mcrf::Vector2f(
                             (x * cell_width - left_spritepixels) * zoom,
                             (y * cell_height - top_spritepixels) * zoom
                         );
-                        sf::Sprite sprite = texture->sprite(tile_index, pixel_pos, fit * zoom);
-                        target.draw(sprite);
+                        texture->sprite(tile_index, pixel_pos, fit * zoom).draw(ctx, texture->handle());
                     }
                 }
                 continue;
@@ -778,11 +766,7 @@ void TileLayer::render(sf::RenderTarget& target,
             float dest_x = (chunk_world_x - left_spritepixels) * zoom;
             float dest_y = (chunk_world_y - top_spritepixels) * zoom;
 
-            sf::Sprite chunk_sprite(chunk_textures[chunk_idx]->getTexture());
-            chunk_sprite.setPosition(sf::Vector2f(dest_x, dest_y));
-            chunk_sprite.setScale(sf::Vector2f(zoom, zoom));
-
-            target.draw(chunk_sprite, kPremultipliedBlend);
+            drawChunk(ctx, chunk_idx, dest_x, dest_y, zoom);
         }
     }
 }
@@ -820,7 +804,7 @@ int PyGridLayerAPI::LayerEdit_getbuffer(PyObject* exporter, Py_buffer* view, int
     const Py_ssize_t h = L->grid_y;
     if (L->type == GridLayerType::Color) {
         ColorLayer* cl = static_cast<ColorLayer*>(L);
-        view->buf = cl->colors.data();                 // sf::Color == 4 contiguous uint8 (r,g,b,a)
+        view->buf = cl->colors.data();                 // mcrf::Color == 4 contiguous uint8 (r,g,b,a)
         view->len = w * h * 4;
         view->itemsize = 1;
         view->format = (flags & PyBUF_FORMAT) ? const_cast<char*>("B") : nullptr;
@@ -1183,7 +1167,7 @@ PyObject* PyGridLayerAPI::ColorLayer_set(PyColorLayerObject* self, PyObject* arg
     if (!PyPosition_FromObjectInt(pos_obj, &x, &y)) {
         return NULL;
     }
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(color_obj, color)) return NULL;  // #450
 
     if (!self->data) {
@@ -1244,7 +1228,7 @@ int PyGridLayerAPI::ColorLayer_subscript_assign(PyColorLayerObject* self, PyObje
     // any user code (a conversion that re-initialises the layer to 1x1 made the check stale).
     int x, y;
     if (!parse_subscript_key(key, &x, &y)) return -1;
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450: was clamp / 1.5->255 / None->White
 
     if (!self->data) {
@@ -1280,7 +1264,7 @@ PyObject* PyGridLayerAPI::ColorLayer_fill(PyColorLayerObject* self, PyObject* ar
         return NULL;
     }
 
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(color_obj, color)) return NULL;  // #450
 
     self->data->fill(color);
@@ -1318,7 +1302,7 @@ PyObject* PyGridLayerAPI::ColorLayer_fill_rect(PyColorLayerObject* self, PyObjec
     int width, height;
     if (!ParseRectArg(size_obj, "size", &width, &height)) return NULL;
 
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(color_obj, color)) return NULL;  // #450
 
     self->data->fillRect(x, y, width, height, color);
@@ -1353,9 +1337,9 @@ PyObject* PyGridLayerAPI::ColorLayer_draw_fov(PyColorLayerObject* self, PyObject
     }
 
     // Default colors for FOV visualization
-    sf::Color visible_color(255, 255, 200, 64);   // Light yellow tint
-    sf::Color discovered_color(128, 128, 128, 128); // Gray
-    sf::Color unknown_color(0, 0, 0, 255);          // Black
+    mcrf::Color visible_color(255, 255, 200, 64);   // Light yellow tint
+    mcrf::Color discovered_color(128, 128, 128, 128); // Gray
+    mcrf::Color unknown_color(0, 0, 0, 255);          // Black
 
     if (!ParseOptionalColorArg(visible_obj, visible_color)) return NULL;
     if (!ParseOptionalColorArg(discovered_obj, discovered_color)) return NULL;
@@ -1420,9 +1404,9 @@ PyObject* PyGridLayerAPI::ColorLayer_apply_perspective(PyColorLayerObject* self,
     }
 
     // Parse colors with defaults
-    sf::Color visible_color(255, 255, 200, 64);
-    sf::Color discovered_color(100, 100, 100, 128);
-    sf::Color unknown_color(0, 0, 0, 255);
+    mcrf::Color visible_color(255, 255, 200, 64);
+    mcrf::Color discovered_color(100, 100, 100, 128);
+    mcrf::Color unknown_color(0, 0, 0, 255);
 
     if (!ParseOptionalColorArg(visible_obj, visible_color)) return NULL;
     if (!ParseOptionalColorArg(discovered_obj, discovered_color)) return NULL;
@@ -1497,7 +1481,7 @@ PyObject* PyGridLayerAPI::ColorLayer_apply_hmap_threshold(PyColorLayerObject* se
     }
 
     // Parse color
-    sf::Color color;
+    mcrf::Color color;
     if (!ParseColorArg(color_obj, color, "color")) {
         return NULL;
     }
@@ -1578,7 +1562,7 @@ PyObject* PyGridLayerAPI::ColorLayer_apply_gradient(PyColorLayerObject* self, Py
     }
 
     // Parse colors
-    sf::Color color_low, color_high;
+    mcrf::Color color_low, color_high;
     if (!ParseColorArg(color_low_obj, color_low, "color_low")) {
         return NULL;
     }
@@ -1666,8 +1650,8 @@ PyObject* PyGridLayerAPI::ColorLayer_apply_ranges(PyColorLayerObject* self, PyOb
     //   ((min, max), ((r1, g1, b1[, a1]), (r2, g2, b2[, a2]))) - gradient
     struct ColorRange {
         float min_val, max_val;
-        sf::Color color_low;
-        sf::Color color_high;
+        mcrf::Color color_low;
+        mcrf::Color color_high;
         bool is_gradient;
     };
     std::vector<ColorRange> ranges;

@@ -8,6 +8,7 @@
 #include "PyColor.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include "render/Geometry.h"   // #755 S3
 
 // Forward declaration
 class UILine;
@@ -22,20 +23,21 @@ typedef struct {
 class UILine : public UIDrawable
 {
 private:
-    sf::Vector2f start_pos;      // Starting point
-    sf::Vector2f end_pos;        // Ending point
-    sf::Color color;             // Line color
+    mcrf::Vector2f start_pos;      // Starting point
+    mcrf::Vector2f end_pos;        // Ending point
+    mcrf::Color color;             // Line color
     float thickness;             // Line thickness in pixels
 
-    // Cached vertex array for rendering
-    mutable sf::VertexArray vertices;
+    // The drawn quad (#755 S3: was a ConvexShape made every frame), rebuilt when dirty: corners
+    // start+perp, end+perp, end-perp, start-perp, in unrotated parent coordinates.
+    mutable mcrf::render::ConvexShape quad{4};
     mutable bool vertices_dirty;
 
     void updateVertices() const;
 
 public:
     UILine();
-    UILine(sf::Vector2f start, sf::Vector2f end, float thickness = 1.0f, sf::Color color = sf::Color::White);
+    UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness = 1.0f, mcrf::Color color = mcrf::Color::White);
 
     // Copy constructor and assignment
     UILine(const UILine& other);
@@ -46,43 +48,43 @@ public:
     UILine& operator=(UILine&& other) noexcept;
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
-    sf::Vector2f getStart() const { return start_pos; }
+    mcrf::Vector2f getStart() const { return start_pos; }
     // A line's pos is its midpoint (#426): moving an endpoint moves pos, and assigning
     // pos translates both endpoints.
-    void setStart(sf::Vector2f pos) { start_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
+    void setStart(mcrf::Vector2f pos) { start_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
 
-    sf::Vector2f getEnd() const { return end_pos; }
-    void setEnd(sf::Vector2f pos) { end_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
+    mcrf::Vector2f getEnd() const { return end_pos; }
+    void setEnd(mcrf::Vector2f pos) { end_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
 
-    sf::Color getColor() const { return color; }
-    void setColor(sf::Color c) { color = c; vertices_dirty = true; }
+    mcrf::Color getColor() const { return color; }
+    void setColor(mcrf::Color c) { color = c; vertices_dirty = true; }
 
     float getThickness() const { return thickness; }
     void setThickness(float t) { thickness = t; vertices_dirty = true; }
 
     // Geometry (#692): local (0, 0) is the midpoint (pos); the shape is the drawn quad,
     // the segment widened by thickness / 2 on each side
-    sf::FloatRect localBounds() const override;
-    bool containsLocal(sf::Vector2f local) const override;
-    sf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
-    sf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
+    mcrf::FloatRect localBounds() const override;
+    bool containsLocal(mcrf::Vector2f local) const override;
+    mcrf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
+    mcrf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
     // The quad's corners (start+perp, end+perp, end-perp, start-perp), in local space
-    void localQuad(sf::Vector2f out[4]) const;
+    void localQuad(mcrf::Vector2f out[4]) const;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
 
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
 

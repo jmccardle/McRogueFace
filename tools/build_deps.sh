@@ -19,7 +19,7 @@
 #   __lib/Python/{Lib,lib.linux-<machine>-3.X}/, __lib/include/pyconfig.h
 #   __lib_static/ghostty-vt/{include,lib}  (libghostty-vt static archive: a link input, so it
 #                                           stays out of __lib/, which is shipped whole)
-#   deps/{cpython,Python,libtcod,SFML} -> modules/...
+#   deps/{cpython,Python,libtcod,SFML,stb} -> modules/...
 #
 # Zig 0.17.1 (for libghostty-vt) is downloaded automatically on x86_64 and aarch64 Linux;
 # on any other host install it and set ZIG=/path/to/zig (see build_libghostty.sh).
@@ -213,6 +213,11 @@ ln -sfn ../modules/cpython deps/cpython
 ln -sfn ../modules/cpython/Include deps/Python
 ln -sfn ../modules/libtcod-headless/src/libtcod deps/libtcod
 ln -sfn ../modules/SFML/include/SFML deps/SFML
+# stb_image / stb_image_write: the copies SFML vendors. mcrf::Image (src/render/Image.cpp)
+# decodes and encodes with them, so its pixels and PNG files are SFML's (#755). An older
+# checkout may have a real deps/stb directory of copied headers: ln -sfn would link inside it.
+if [ -d deps/stb ] && [ ! -L deps/stb ]; then rm -rf deps/stb; fi
+ln -sfn ../modules/SFML/extlibs/headers/stb_image deps/stb
 
 echo
 echo "Dependencies staged in $LIB_DIR. Next: make"

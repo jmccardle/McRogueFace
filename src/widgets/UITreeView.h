@@ -21,6 +21,7 @@
 // Python callback is set (which only a Python view can have), so the overlay can own instances.
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "PyDrawable.h"
 #include "widgets/Surface.h"
 #include "widgets/TreeModel.h"
@@ -55,18 +56,18 @@ public:
     ~UITreeView() override;
 
     // C++ construction, parts built. Throws as UITextArea::create does (the font atlas).
-    static std::shared_ptr<UITreeView> create(sf::Vector2f size, std::shared_ptr<mcrf::TreeModel> model);
+    static std::shared_ptr<UITreeView> create(mcrf::Vector2f size, std::shared_ptr<mcrf::TreeModel> model);
     void build(const std::shared_ptr<UITreeView>& self);
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UITREEVIEW; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, size_.x, size_.y}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, size_.x, size_.y}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;
     // A size the terminal cannot have (more than 65535 columns or rows) raises ValueError.
-    bool checkSize(sf::Vector2f s) const override;
+    bool checkSize(mcrf::Vector2f s) const override;
     bool checkFloatTarget(const std::string& name, float final_value) const override;
     unsigned sharedProperties() const override {
         return SHARED_POSITION | SHARED_SIZE | SHARED_OPACITY | SHARED_Z_INDEX;
@@ -116,9 +117,9 @@ public:
     void setTopRow(int row);
     int visibleRowCount();                     // every flattened row (rebuilt if needed)
     int pageRows() const;                      // rows on screen
-    sf::Vector2i cellSize() const { return surface_.cellSize(); }
+    mcrf::Vector2i cellSize() const { return surface_.cellSize(); }
     const mcrf::widgets::Surface& surface() const { return surface_; }   // the cells (tests read them)
-    mcrf::TreeKey keyAt(sf::Vector2f local);   // the row under a local point (0: none)
+    mcrf::TreeKey keyAt(mcrf::Vector2f local);   // the row under a local point (0: none)
     // Refresh the flattened rows now if the model or the expansion changed (render and input do).
     void sync();
 
@@ -155,7 +156,7 @@ private:
     int rowIndex(mcrf::TreeKey key) const;     // -1 if not visible
     int navigationRow() const;                 // where the keys move from (-1: nothing selected)
     void keepInView(int row);
-    sf::Vector2f contentOrigin() const;
+    mcrf::Vector2f contentOrigin() const;
 
     void userSelect(mcrf::TreeKey key);        // select + on_select if it changed
     bool activate(mcrf::TreeKey key);          // true: handled
@@ -188,14 +189,14 @@ private:
     bool focused_ = false;
     double wheel_rem_ = 0.0;
 
-    sf::Vector2f size_{240.f, 320.f};
+    mcrf::Vector2f size_{240.f, 320.f};
     std::weak_ptr<UITreeView> self_;
     mcrf::widgets::Surface surface_;
     std::shared_ptr<PyTexture> atlas_;
     std::shared_ptr<PyFont> styled_font_;
     unsigned styled_size_ = 0;
     uint64_t styled_gen_ = 0;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
 };
 
 namespace mcrfpydef {

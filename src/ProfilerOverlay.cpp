@@ -1,18 +1,16 @@
 #include "GameEngine.h"
-#include "Utf8.h"
 #include <sstream>
 #include <iomanip>
 
-GameEngine::ProfilerOverlay::ProfilerOverlay(sf::Font& fontRef)
-    : font(fontRef), visible(false), updateInterval(10), frameCounter(0)
+GameEngine::ProfilerOverlay::ProfilerOverlay(std::shared_ptr<mcrf::render::text::Font> f)
+    : font(std::move(f)), visible(false), updateInterval(10), frameCounter(0)
 {
     text.setFont(font);
     text.setCharacterSize(14);
-    text.setFillColor(sf::Color::White);
-    text.setPosition(10.0f, 10.0f);
+    text.setFillColor(mcrf::Color::White);
 
     // Semi-transparent dark background
-    background.setFillColor(sf::Color(0, 0, 0, 180));
+    background.setFillColor(mcrf::Color(0, 0, 0, 180));
     background.setPosition(5.0f, 5.0f);
 }
 
@@ -28,13 +26,13 @@ bool GameEngine::ProfilerOverlay::isVisible() const {
     return visible;
 }
 
-sf::Color GameEngine::ProfilerOverlay::getPerformanceColor(float frameTimeMs) {
+mcrf::Color GameEngine::ProfilerOverlay::getPerformanceColor(float frameTimeMs) {
     if (frameTimeMs < 16.6f) {
-        return sf::Color::Green;  // 60+ FPS
+        return mcrf::Color::Green;  // 60+ FPS
     } else if (frameTimeMs < 33.3f) {
-        return sf::Color::Yellow; // 30-60 FPS
+        return mcrf::Color::Yellow; // 30-60 FPS
     } else {
-        return sf::Color::Red;    // <30 FPS
+        return mcrf::Color::Red;    // <30 FPS
     }
 }
 
@@ -123,16 +121,16 @@ void GameEngine::ProfilerOverlay::update(const ProfilingMetrics& metrics, const 
         ss << "Press " << toggleKey << " to hide this overlay";
     }
 
-    text.setString(mcrf::from_utf8(ss.str()));
+    text.setString(ss.str());   // #477: UTF-8
 
     // Update background size to fit text
-    sf::FloatRect textBounds = text.getLocalBounds();
-    background.setSize(sf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
+    mcrf::FloatRect textBounds = text.localBounds();
+    background.setSize(mcrf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
 }
 
-void GameEngine::ProfilerOverlay::render(sf::RenderTarget& target) {
+void GameEngine::ProfilerOverlay::render(mcrf::render::RenderContext& ctx) {
     if (!visible) return;
 
-    target.draw(background);
-    target.draw(text);
+    background.draw(ctx);
+    text.draw(ctx, mcrf::render::geom::placement({10.0f, 10.0f}));
 }

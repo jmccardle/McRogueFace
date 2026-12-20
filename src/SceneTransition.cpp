@@ -1,21 +1,31 @@
 #include "SceneTransition.h"
+#include <stdexcept>
+#include <string>
+
+// A render target the transition draws a scene into, made (or remade, when the game resolution
+// changed) on the device. Throws if it cannot be created (#755: an unchecked create() used to
+// run the transition on a target that did not exist).
+static void ensureTarget(mcrf::render::Target& rt, unsigned int w, unsigned int h, const char* which) {
+    if (rt && rt.size() == mcrf::Vector2u(w, h)) return;
+    try {
+        rt = mcrf::render::Target::create(mcrf::Vector2u(w, h));
+    } catch (const mcrf::render::DeviceError& e) {
+        throw std::runtime_error("scene transition: could not create the " + std::string(which) +
+                                 " scene's " + std::to_string(w) + "x" + std::to_string(h) +
+                                 " render target: " + e.what());
+    }
+}
 
 void SceneTransition::start(TransitionType t, const std::string& from, const std::string& to, float dur) {
+    // The targets first: a failure leaves no transition started.
+    ensureTarget(oldScene, width, height, "outgoing");
+    ensureTarget(newScene, width, height, "incoming");
+
     type = t;
     fromScene = from;
     toScene = to;
     duration = dur;
     elapsed = 0.0f;
-
-    // Initialize render textures if needed
-    if (!oldSceneTexture) {
-        oldSceneTexture = std::make_unique<sf::RenderTexture>();
-        oldSceneTexture->create(width, height);
-    }
-    if (!newSceneTexture) {
-        newSceneTexture = std::make_unique<sf::RenderTexture>();
-        newSceneTexture->create(width, height);
-    }
 }
 
 void SceneTransition::update(float dt) {
@@ -23,7 +33,7 @@ void SceneTransition::update(float dt) {
     elapsed += dt;
 }
 
-void SceneTransition::render(sf::RenderTarget& target) {
+void SceneTransition::render(mcrf::render::RenderContext& ctx) {
     if (type == TransitionType::None) return;
 
     float progress = getProgress();
@@ -32,49 +42,54 @@ void SceneTransition::render(sf::RenderTarget& target) {
     float w = static_cast<float>(width);
     float h = static_cast<float>(height);
 
-    // Update sprites with current textures
-    oldSprite.setTexture(oldSceneTexture->getTexture());
-    newSprite.setTexture(newSceneTexture->getTexture());
+    // The whole snapshot (what sf::Sprite::setTexture set on first use). #755: the draws below
+    // name the device targets.
+    oldSprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(width), static_cast<int>(height)));
+    newSprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(width), static_cast<int>(height)));
+    const mcrf::render::TextureHandle oldTex = oldScene.handle(), newTex = newScene.handle();
 
     switch (type) {
         case TransitionType::Fade:
             // Fade out old scene, fade in new scene
-            oldSprite.setColor(sf::Color(255, 255, 255, 255 * (1.0f - easedProgress)));
-            newSprite.setColor(sf::Color(255, 255, 255, 255 * easedProgress));
-            target.draw(oldSprite);
-            target.draw(newSprite);
+            oldSprite.setColor(mcrf::Color(255, 255, 255, 255 * (1.0f - easedProgress)));
+            newSprite.setColor(mcrf::Color(255, 255, 255, 255 * easedProgress));
+            // In place: a slide earlier on the same transition object moved them.
+            oldSprite.setPosition(0, 0);
+            newSprite.setPosition(0, 0);
+            oldSprite.draw(ctx, oldTex);
+            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideLeft:
             // Old scene slides out to left, new scene slides in from right
             oldSprite.setPosition(-w * easedProgress, 0);
             newSprite.setPosition(w * (1.0f - easedProgress), 0);
-            target.draw(oldSprite);
-            target.draw(newSprite);
+            oldSprite.draw(ctx, oldTex);
+            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideRight:
             // Old scene slides out to right, new scene slides in from left
             oldSprite.setPosition(w * easedProgress, 0);
             newSprite.setPosition(-w * (1.0f - easedProgress), 0);
-            target.draw(oldSprite);
-            target.draw(newSprite);
+            oldSprite.draw(ctx, oldTex);
+            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideUp:
             // Old scene slides up, new scene slides in from bottom
             oldSprite.setPosition(0, -h * easedProgress);
             newSprite.setPosition(0, h * (1.0f - easedProgress));
-            target.draw(oldSprite);
-            target.draw(newSprite);
+            oldSprite.draw(ctx, oldTex);
+            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideDown:
             // Old scene slides down, new scene slides in from top
             oldSprite.setPosition(0, h * easedProgress);
             newSprite.setPosition(0, -h * (1.0f - easedProgress));
-            target.draw(oldSprite);
-            target.draw(newSprite);
+            oldSprite.draw(ctx, oldTex);
+            newSprite.draw(ctx, newTex);
             break;
 
         default:

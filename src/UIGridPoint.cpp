@@ -11,8 +11,8 @@
 // longer holds per-cell data. The Python GridPoint wrapper reaches walkable/
 // transparent through the grid's plane accessors keyed by (x, y).
 
-// Utility function to convert sf::Color to PyObject*
-PyObject* sfColor_to_PyObject(sf::Color color) {
+// Utility function to convert mcrf::Color to PyObject*
+PyObject* sfColor_to_PyObject(mcrf::Color color) {
     // For now, keep returning tuples to avoid breaking existing code
     return Py_BuildValue("(iiii)", color.r, color.g, color.b, color.a);
 }
@@ -198,7 +198,7 @@ int UIGridPoint::setattro(PyUIGridPointObject* self, PyObject* name, PyObject* v
     // Set value based on layer type
     if (layer->type == GridLayerType::Color) {
         auto color_layer = std::static_pointer_cast<ColorLayer>(layer);
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(value, color)) return -1;  // #450: was a silent uint8 wrap
         color_layer->at(x, y) = color;
         color_layer->markDirty(x, y);  // Mark only the affected chunk

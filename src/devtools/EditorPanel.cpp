@@ -34,7 +34,7 @@ EditorPanel::EditorPanel(DevTools& tools) : tools_(tools) {}
 
 EditorPanel::~EditorPanel() = default;
 
-std::shared_ptr<EditorPanel> EditorPanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<EditorPanel> EditorPanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<EditorPanel>(tools);
     p->title = "Editor";
@@ -94,7 +94,7 @@ void EditorPanel::resize(float w, float h)
     UIPanel::resize(w, h);
     auto c = content();
     if (!editor_ || !c) return;
-    const sf::FloatRect r = c->localBounds();
+    const mcrf::FloatRect r = c->localBounds();
     editor_->assignPosition({0.f, 0.f});
     editor_->resize(std::max(1.f, r.width), std::max(1.f, r.height));
 }
@@ -111,7 +111,7 @@ void EditorPanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);
 }
 
@@ -155,7 +155,7 @@ InputResult EditorPanel::onInput(const mcrf::InputEvent& ev)
     const InputResult r = UIPanel::onInput(ev);
     if (r != InputResult::Pass || McRFPy_API::exitPending()) return r;
     if (ev.kind == InputKind::Key) {
-        if (ev.key == sf::Keyboard::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
+        if (ev.key == mcrf::Key::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
         return InputResult::Consumed;   // D3
     }
     if (ev.kind == InputKind::Text) return InputResult::Consumed;

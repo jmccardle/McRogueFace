@@ -34,6 +34,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `xz` | XZ Utils' liblzma (compiled into python.org's `_lzma.pyd`) | 5.8.1 | 0BSD | Windows |
 | `zstd` | Zstandard (compiled into python.org's `_zstd.pyd`) | 1.6.0 | BSD-3-Clause; see `PYTHON-LICENSE.txt` | Windows |
 | `sfml` | SFML, fork `jmccardle/SFML` branch `mcrogueface/2.6.x` | 2.6.2 plus fork commits | zlib/libpng | Linux, Windows |
+| `sfml-port` | Engine code ported from SFML 2.6 (`src/render/Geometry`, `src/render/text/`), compiled into the engine | from SFML 2.6.2 | zlib/libpng | all |
 | `dr-mp3` | dr_mp3 (compiled into SFML's audio module) | 0.7.3 | public domain or MIT-0 | Linux, Windows |
 | `flac` | libFLAC | Linux: the build host's (1.5.0 on Debian 13); Windows: 1.3.1 | BSD-3-Clause | Linux, Windows |
 | `ogg-vorbis` | libogg and libvorbis | Windows: 1.3.2 / 1.3.4; web: 1.3.5 / 1.3.7 | BSD-3-Clause | Windows, web |
@@ -42,7 +43,7 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `libtcod` | libtcod, fork `jmccardle/libtcod-headless` | 2.2.2 plus fork commits | BSD-3-Clause | all |
 | `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
 | `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
-| `stb` | stb_image, stb_image_write, stb_truetype (in SFML, libtcod and the web renderer) | stb_image 2.28, stb_truetype 1.20 | MIT or public domain | all |
+| `stb` | stb_image, stb_image_write, stb_truetype (in the engine, SFML, libtcod and the web renderer) | stb_image 2.28, stb_image_write 1.16, stb_truetype 1.20 | MIT or public domain | all |
 | `zlib` | zlib (`libz.dll` on Windows) and zlib-ng (in python.org's `python315.dll`) | Windows: zlib 1.3.1.2 (libtcod's pinned copy) and zlib-ng 2.2.5; web: 1.3.1 | zlib | Windows, web |
 | `nlohmann-json` | JSON for Modern C++ | 3.12.0 | MIT | all |
 | `rapidxml` | RapidXML, `Fe-Bell/RapidXML` | 1.17 | Boost-1.0 or MIT | all |
@@ -111,7 +112,7 @@ assets are the game's business.
 
 ## Where each component is
 
-* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has JSON for Modern C++, RapidXML, cgltf, glad and libghostty-vt compiled in. `lib/`
+* **Linux** (`McRogueFace-<version>-Linux.tar.gz`): the `mcrogueface` binary has JSON for Modern C++, RapidXML, cgltf, glad, libghostty-vt, stb_image and stb_image_write compiled in. `lib/`
   holds CPython, SFML (with stb_image and dr_mp3 compiled in), libtcod (with LodePNG, utf8proc
   and stb_truetype compiled in) and libFLAC, which `libsfml-audio` was linked against and which
   is copied from the build host (#525).
@@ -124,8 +125,8 @@ assets are the game's business.
   contains LodePNG, utf8proc and stb_truetype. `openal32.dll` is SFML's prebuilt OpenAL Soft.
 * **Web** (`McRogueFace-<version>-WASM.zip`): `mcrogueface.wasm` and `mcrogueface.js` hold the
   engine, CPython built for Emscripten, libtcod (LodePNG, utf8proc and stb_truetype at the commits
-  its build fetches), stb_image, JSON for Modern C++, RapidXML, cgltf, libghostty-vt, and the Emscripten
-  ports SDL2, SDL2_mixer, libogg, libvorbis, FreeType, zlib, bzip2 and SQLite, with
+  its build fetches), stb_image and stb_image_write, JSON for Modern C++, RapidXML, cgltf,
+  libghostty-vt, and the Emscripten ports SDL2, SDL2_mixer, libogg, libvorbis, FreeType, zlib, bzip2 and SQLite, with
   Emscripten's runtime. `mcrogueface.data` holds the Python standard library, the scripts and
   the assets, the engine font and its license among them.
 
@@ -1613,6 +1614,28 @@ for the `compression.zstd` module. It is under the BSD license whose text is in
       * _libvorbis_ is under the BSD license
       * _libflac_ is under the BSD license
       * _dr\_mp3_ is public domain
+
+<a id="sfml-port"></a>
+### Engine code ported from SFML
+
+* McRogueFace's engine (every platform, the web build included) contains code ported from SFML
+  2.6.2 (https://www.sfml-dev.org): the shape tessellation and transforms in
+  `src/render/Geometry.h`/`.cpp` (from `sf::Shape`, `sf::RectangleShape`, `sf::CircleShape`,
+  `sf::ConvexShape`, `sf::Transformable`), and the text engine in `src/render/text/` (from
+  `sf::Font` and `sf::Text`: glyph rasterisation, glyph page packing, text layout and bounds).
+  This entry stands on its own: it applies whether or not a package also ships SFML itself.
+* These are altered versions of SFML's source, marked as such in each file's header comment
+  ("ported from SFML 2.6"); they are not the original software. SFML's notice:
+
+    SFML - Copyright (C) 2007-2023 Laurent Gomila - laurent@sfml-dev.org
+
+    This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+      1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software.  If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
+      2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+      3. This notice may not be removed or altered from any source distribution.
 
 <a id="dr-mp3"></a>
 ### dr_mp3

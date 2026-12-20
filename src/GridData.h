@@ -94,12 +94,12 @@ public:
     // with a size), and texture changes leave it alone. setCellSize(nullopt) goes back
     // to following. Change it only with setCellSize(), which moves the views' cameras
     // so they keep looking at the same cells.
-    std::optional<sf::Vector2i> cell_size;
+    std::optional<mcrf::Vector2i> cell_size;
     bool cell_size_explicit = false;
-    sf::Vector2i cellSize() const;
+    mcrf::Vector2i cellSize() const;
     int cell_width() const { return cellSize().x; }
     int cell_height() const { return cellSize().y; }
-    void setCellSize(std::optional<sf::Vector2i> size);
+    void setCellSize(std::optional<mcrf::Vector2i> size);
 
     // #332 - Logic cell storage as two dense row-major uint8 planes (SoA).
     // Replaces the 24-byte-per-cell array-of-UIGridPoint (walkable/transparent
@@ -210,7 +210,7 @@ public:
         struct Entry {
             std::shared_ptr<DijkstraMap> map;
             uint32_t generation;                 // transparency_generation when built
-            std::vector<sf::Vector2i> blocked;   // labelled-entity cells, sorted
+            std::vector<mcrf::Vector2i> blocked;   // labelled-entity cells, sorted
             uint64_t last_used;
         };
         std::map<Key, Entry> entries;
@@ -221,9 +221,9 @@ public:
         // The cached map for key if still current, else nullptr (and the stale entry
         // is dropped). Defined in UIGridPathfinding.cpp, which knows DijkstraMap.
         std::shared_ptr<DijkstraMap> find(const Key& key, uint32_t generation,
-                                          const std::vector<sf::Vector2i>& blocked);
+                                          const std::vector<mcrf::Vector2i>& blocked);
         void insert(const Key& key, std::shared_ptr<DijkstraMap> map,
-                    uint32_t generation, std::vector<sf::Vector2i> blocked);
+                    uint32_t generation, std::vector<mcrf::Vector2i> blocked);
         void erase(std::map<Key, Entry>::iterator it);
         void trim();   // evict LRU entries until within budget (keeps the newest)
         void clear();
@@ -321,7 +321,7 @@ public:
 protected:
     // #453: after the effective cell size moved from `old`: rescale every view's
     // camera, redraw every layer at the new size, and repaint.
-    void cellSizeChanged(sf::Vector2i old);
+    void cellSizeChanged(mcrf::Vector2i old);
 
     // Initialize grid storage (flat or chunked) and TCOD map
     void initStorage(int gx, int gy, GridData* parent_ref);

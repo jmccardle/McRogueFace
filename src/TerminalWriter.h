@@ -19,9 +19,9 @@ struct TermColor {
     enum class Kind : uint8_t { Default, Palette, Rgb };
     Kind kind = Kind::Default;
     uint8_t index = 0;
-    sf::Color rgb;
+    mcrf::Color rgb;
     static TermColor palette(uint8_t i) { TermColor c; c.kind = Kind::Palette; c.index = i; return c; }
-    static TermColor fromRgb(const sf::Color& col) { TermColor c; c.kind = Kind::Rgb; c.rgb = col; return c; }
+    static TermColor fromRgb(const mcrf::Color& col) { TermColor c; c.kind = Kind::Rgb; c.rgb = col; return c; }
 };
 
 // An SGR rendition. style() always starts from a reset (SGR 0), so a style is complete.

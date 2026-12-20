@@ -27,13 +27,10 @@
 
 UIGridView::UIGridView()
 {
-    renderTexture.create(1, 1);
-    renderTextureSize = {1, 1};
-    output.setTextureRect(sf::IntRect(0, 0, 0, 0));
+    output.setTextureRect(mcrf::IntRect(0, 0, 0, 0));
     output.setPosition(0, 0);
-    output.setTexture(renderTexture.getTexture());
-    box.setSize(sf::Vector2f(256, 256));
-    box.setFillColor(sf::Color(0, 0, 0, 0));
+    box.setSize(mcrf::Vector2f(256, 256));
+    box.setFillColor(mcrf::Color(0, 0, 0, 0));
     children = std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>();  // #364
 }
 
@@ -68,7 +65,7 @@ PyObjectsEnum UIGridView::derived_type()
 
 void UIGridView::ensureRenderTextureSize()
 {
-    sf::Vector2u resolution{1920, 1080};
+    mcrf::Vector2u resolution{1920, 1080};
     if (Resources::game) {
         resolution = Resources::game->getGameResolution();
     }
@@ -76,26 +73,27 @@ void UIGridView::ensureRenderTextureSize()
     unsigned int required_h = std::min(resolution.y, 4096u);
 
     if (renderTextureSize.x != required_w || renderTextureSize.y != required_h) {
-        renderTexture.create(required_w, required_h);
+        // #755 S5: recorded here (this runs on any thread, and needs no display); the next draw
+        // makes the target at this size.
         renderTextureSize = {required_w, required_h};
-        output.setTexture(renderTexture.getTexture());
+        renderTexture.reset();
     }
 }
 
-sf::FloatRect UIGridView::layoutBounds() const
+mcrf::FloatRect UIGridView::layoutBounds() const
 {
-    return sf::FloatRect(box.getPosition(), box.getSize());
+    return mcrf::FloatRect(box.getPosition(), box.getSize());
 }
 
-sf::FloatRect UIGridView::localBounds() const
+mcrf::FloatRect UIGridView::localBounds() const
 {
-    return sf::FloatRect(sf::Vector2f(0.f, 0.f), box.getSize());
+    return mcrf::FloatRect(mcrf::Vector2f(0.f, 0.f), box.getSize());
 }
 
 void UIGridView::move(float dx, float dy)
 {
     box.move(dx, dy);
-    position += sf::Vector2f(dx, dy);
+    position += mcrf::Vector2f(dx, dy);
 }
 
 void UIGridView::resize(float w, float h)
@@ -106,7 +104,7 @@ void UIGridView::resize(float w, float h)
 
 void UIGridView::applySize(float w, float h)
 {
-    box.setSize(sf::Vector2f(w, h));
+    box.setSize(mcrf::Vector2f(w, h));
     // #532 (#530 residual): the default camera keeps cell (0,0) at the top-left for the new size.
     if (camera_is_default) applyDefaultCamera();
 
@@ -141,27 +139,27 @@ static inline int satInt(double v)
     return static_cast<int>(v > lim ? lim : (v < -lim ? -lim : v));
 }
 
-sf::Vector2f UIGridView::getEffectiveCellSize() const
+mcrf::Vector2f UIGridView::getEffectiveCellSize() const
 {
-    const sf::Vector2i cell_px = cellSize();
-    return sf::Vector2f(cell_px.x * zoom, cell_px.y * zoom);
+    const mcrf::Vector2i cell_px = cellSize();
+    return mcrf::Vector2f(cell_px.x * zoom, cell_px.y * zoom);
 }
 
-sf::Vector2i UIGridView::cellSize() const
+mcrf::Vector2i UIGridView::cellSize() const
 {
-    return renderCellSizeFor(grid_data ? grid_data->cellSize() : sf::Vector2i(1, 1));
+    return renderCellSizeFor(grid_data ? grid_data->cellSize() : mcrf::Vector2i(1, 1));
 }
 
 // #454: the render cell size rule, in one place.
-static sf::Vector2i renderCellRule(const std::optional<sf::Vector2i>& own_cell,
-                                   const std::shared_ptr<PyTexture>& own_tex, sf::Vector2i data_cell)
+static mcrf::Vector2i renderCellRule(const std::optional<mcrf::Vector2i>& own_cell,
+                                   const std::shared_ptr<PyTexture>& own_tex, mcrf::Vector2i data_cell)
 {
     if (own_cell) return *own_cell;
-    if (own_tex) return sf::Vector2i(own_tex->sprite_width, own_tex->sprite_height);
+    if (own_tex) return mcrf::Vector2i(own_tex->sprite_width, own_tex->sprite_height);
     return data_cell;
 }
 
-sf::Vector2i UIGridView::renderCellSizeFor(sf::Vector2i data_cell) const
+mcrf::Vector2i UIGridView::renderCellSizeFor(mcrf::Vector2i data_cell) const
 {
     return renderCellRule(view_cell_size, view_texture, data_cell);
 }
@@ -219,7 +217,7 @@ void UIGridView::bind(const std::shared_ptr<UIGridView>& view, std::shared_ptr<G
 
 void UIGridView::sizeToMap()
 {
-    const sf::Vector2i cell = cellSize();
+    const mcrf::Vector2i cell = cellSize();
     const float w = grid_data ? grid_data->grid_w * static_cast<float>(cell.x) : 0.f;
     const float h = grid_data ? grid_data->grid_h * static_cast<float>(cell.y) : 0.f;
     size_follows_map = true;
@@ -240,12 +238,12 @@ void UIGridView::applyDefaultCamera()
     center_y = box.getSize().y / (2.0f * zoom);
 }
 
-static bool parse_view_cell_size(PyObject* value, std::optional<sf::Vector2i>& out);  // #454
+static bool parse_view_cell_size(PyObject* value, std::optional<mcrf::Vector2i>& out);  // #454
 
 enum class CameraFree { Zoom, Width, Height, Size, Centre };
 static void capCamera(CameraFree free, float& zoom, float& w, float& h, float& cx, float& cy);
 
-void UIGridView::onCellSizeChanged(sf::Vector2i old, sf::Vector2i now)
+void UIGridView::onCellSizeChanged(mcrf::Vector2i old, mcrf::Vector2i now)
 {
     // A view sized to show the whole map (the default) keeps showing it.
     if (size_follows_map && grid_data) {
@@ -268,7 +266,7 @@ void UIGridView::onCellSizeChanged(sf::Vector2i old, sf::Vector2i now)
     markDirty();
 }
 
-sf::Vector2f UIGridView::localToGridWorld(sf::Vector2f local) const
+mcrf::Vector2f UIGridView::localToGridWorld(mcrf::Vector2f local) const
 {
     // Exact inverse of render()'s rasterize-then-composite transform (including
     // the int truncation of left/top_spritepixels), so hit testing matches what
@@ -299,11 +297,11 @@ sf::Vector2f UIGridView::localToGridWorld(sf::Vector2f local) const
 
     int left_spritepixels = satInt(center_x - (aabb_w / 2.0 / zoom));
     int top_spritepixels  = satInt(center_y - (aabb_h / 2.0 / zoom));
-    return sf::Vector2f(tx / zoom + left_spritepixels,
+    return mcrf::Vector2f(tx / zoom + left_spritepixels,
                         ty / zoom + top_spritepixels);
 }
 
-sf::Vector2f UIGridView::gridWorldToLocal(sf::Vector2f gw) const
+mcrf::Vector2f UIGridView::gridWorldToLocal(mcrf::Vector2f gw) const
 {
     // localToGridWorld() run backwards (same AABB and truncated sprite-pixel origin).
     const float grid_w_px = box.getSize().x;
@@ -318,32 +316,32 @@ sf::Vector2f UIGridView::gridWorldToLocal(sf::Vector2f gw) const
     const float tx = (gw.x - left_spritepixels) * zoom - aabb_w / 2.0f;
     const float ty = (gw.y - top_spritepixels) * zoom - aabb_h / 2.0f;
     // R(camera_rotation), the inverse of the R(-camera_rotation) there.
-    return sf::Vector2f(tx * cos_r - ty * sin_r + grid_w_px / 2.0f,
+    return mcrf::Vector2f(tx * cos_r - ty * sin_r + grid_w_px / 2.0f,
                         tx * sin_r + ty * cos_r + grid_h_px / 2.0f);
 }
 
-std::optional<sf::Vector2i> UIGridView::cellAtLocal(sf::Vector2f local) const
+std::optional<mcrf::Vector2i> UIGridView::cellAtLocal(mcrf::Vector2f local) const
 {
     if (!grid_data) return std::nullopt;
     if (local.x < 0 || local.y < 0 ||
         local.x >= box.getSize().x || local.y >= box.getSize().y) {
         return std::nullopt;
     }
-    const sf::Vector2i cell_px = cellSize();
+    const mcrf::Vector2i cell_px = cellSize();
     int cw = cell_px.x;
     int ch = cell_px.y;
-    sf::Vector2f gw = localToGridWorld(local);
+    mcrf::Vector2f gw = localToGridWorld(local);
     int cx = satInt(std::floor(gw.x / cw));
     int cy = satInt(std::floor(gw.y / ch));
     if (cx < 0 || cx >= grid_data->grid_w || cy < 0 || cy >= grid_data->grid_h)
         return std::nullopt;
-    return sf::Vector2i(cx, cy);
+    return mcrf::Vector2i(cx, cy);
 }
 
 void UIGridView::center_camera()
 {
     if (!grid_data) return;
-    const sf::Vector2i cell_px = cellSize();
+    const mcrf::Vector2i cell_px = cellSize();
     int cw = cell_px.x;
     int ch = cell_px.y;
     center_x = (grid_data->grid_w / 2.0f) * cw;
@@ -353,7 +351,7 @@ void UIGridView::center_camera()
 
 void UIGridView::center_camera(float tile_x, float tile_y)
 {
-    const sf::Vector2i cell_px = cellSize();
+    const mcrf::Vector2i cell_px = cellSize();
     int cw = cell_px.x;
     int ch = cell_px.y;
     center_x = tile_x * cw;
@@ -364,7 +362,7 @@ void UIGridView::center_camera(float tile_x, float tile_y)
 // =========================================================================
 // Render -- adapted from PyGridData::render()
 // =========================================================================
-void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
     if (!visible || !grid_data) return;
 
@@ -410,11 +408,11 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
         && fill_color == last_fill_color
         && renderTextureSize == last_render_tex_size;
     if (can_skip) {
-        drawOutput(target, offset);
+        drawOutput(ctx, offset);
         return;
     }
 
-    const sf::Vector2i cell_px = cellSize();
+    const mcrf::Vector2i cell_px = cellSize();
     int cell_width = cell_px.x;
     int cell_height = cell_px.y;
 
@@ -442,32 +440,49 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     float aabb_w = grid_w_px * abs_cos + grid_h_px * abs_sin;
     float aabb_h = grid_w_px * abs_sin + grid_h_px * abs_cos;
 
-    sf::RenderTexture* activeTexture = &renderTexture;
+    // #755 S5: the raster (and the rotation target) are device targets, made here, on the
+    // device thread, at the size ensureRenderTextureSize() recorded. One that cannot be made
+    // fails the draw through the callback-error policy (#569), never draws into nothing.
+    auto targetFailed = [](const char* which, const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "GridView: could not create its %s render target: %s", which, e.what());
+        mcrf::print_callback_exception();
+    };
+    if (!renderTexture || renderTexture.size() != renderTextureSize) {
+        try {
+            renderTexture = mcrf::render::Target::create(renderTextureSize);
+        } catch (const mcrf::render::DeviceError& e) {
+            targetFailed("raster", e);
+            return;
+        }
+    }
+    mcrf::render::Target* activeTexture = &renderTexture;
 
     // #562/#563: the whole chain is premultiplied, with or without a shader -- the textures are
     // cleared with the premultiplied fill, layers/entities/overlays draw into them with plain alpha
     // blending (which keeps a premultiplied destination premultiplied), and the result is composited
-    // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
+    // with Blend::Premultiplied (drawOutput). A shader samples it premultiplied and returns
     // premultiplied colour.
-    const sf::Color clear_fill = sf::Color(
-        static_cast<sf::Uint8>(fill_color.r * fill_color.a / 255.0f + 0.5f),
-        static_cast<sf::Uint8>(fill_color.g * fill_color.a / 255.0f + 0.5f),
-        static_cast<sf::Uint8>(fill_color.b * fill_color.a / 255.0f + 0.5f),
+    const mcrf::Color clear_fill = mcrf::Color(
+        static_cast<std::uint8_t>(fill_color.r * fill_color.a / 255.0f + 0.5f),
+        static_cast<std::uint8_t>(fill_color.g * fill_color.a / 255.0f + 0.5f),
+        static_cast<std::uint8_t>(fill_color.b * fill_color.a / 255.0f + 0.5f),
         fill_color.a);
 
     if (has_camera_rotation) {
         unsigned int needed_size = static_cast<unsigned int>(std::max(aabb_w, aabb_h) + 1);
-        if (!rotationTexture) rotationTexture = std::make_unique<sf::RenderTexture>();  // #338
-        if (rotationTextureSize < needed_size) {
-            rotationTexture->create(needed_size, needed_size);
+        if (!rotationTexture || rotationTextureSize < needed_size) {   // #338
+            try {
+                rotationTexture = mcrf::render::Target::create(mcrf::Vector2u(needed_size, needed_size));
+            } catch (const mcrf::render::DeviceError& e) {
+                targetFailed("rotation", e);
+                return;
+            }
             rotationTextureSize = needed_size;
         }
-        activeTexture = rotationTexture.get();
-        activeTexture->clear(clear_fill);
+        activeTexture = &rotationTexture;
     } else {
         output.setPosition(box.getPosition());
-        output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
-        renderTexture.clear(clear_fill);
+        output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
 
     float render_w = has_camera_rotation ? aabb_w : grid_w_px;
@@ -499,142 +514,147 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     const int y_start = std::max(0, satInt(top_edge));
     const int visible_cells = std::max(0, x_limit - x_start) * std::max(0, y_limit - y_start);
 
-    // Render layers below entities (z_index <= 0)
-    grid_data->sortLayers();
-    int layers_drawn = 0;
-    for (auto& layer : grid_data->layers) {
-        if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
-        layer->render(*activeTexture, left_spritepixels, top_spritepixels,
-                     satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
-        ++layers_drawn;
-    }
+    {   // #755: layers, entities, children and the overlay draw into the raster, cleared with the fill
+        auto pass = ctx.beginPass(*activeTexture, clear_fill,
+                                  mcrf::render::View::pixels(activeTexture->size()));
+        // Render layers below entities (z_index <= 0)
+        grid_data->sortLayers();
+        int layers_drawn = 0;
+        for (auto& layer : grid_data->layers) {
+            if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
+            layer->render(ctx, left_spritepixels, top_spritepixels,
+                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            ++layers_drawn;
+        }
 
-    // Render entities
-    if (grid_data->entities) {
-        ScopedAccumTimer entityTimer(metrics.entityRenderTime);
-        // #480: entities stretch by the grid texture's fit, even one with its own texture,
-        // so sprites keep their size relative to the grid's (a 16x24 hero on 16x16 cells
-        // stays 1.5 cells tall). No grid texture: nothing to stretch against, factor 1.
-        // #454: the grid texture here is the view's inherited one (view_texture, else the data's).
-        const sf::Vector2f stretch = inherited ? inherited->cellFit(cell_width, cell_height)
-                                               : sf::Vector2f(1.0f, 1.0f);
-        metrics.totalEntities += static_cast<int>(grid_data->entities->size());
-        for (auto& e : *grid_data->entities) {
-            if (e->position.x < left_edge - 2 || e->position.x >= left_edge + width_sq + 2 ||
-                e->position.y < top_edge - 2 || e->position.y >= top_edge + height_sq + 2) {
-                continue;
+        // Render entities
+        if (grid_data->entities) {
+            ScopedAccumTimer entityTimer(metrics.entityRenderTime);
+            // #480: entities stretch by the grid texture's fit, even one with its own texture,
+            // so sprites keep their size relative to the grid's (a 16x24 hero on 16x16 cells
+            // stays 1.5 cells tall). No grid texture: nothing to stretch against, factor 1.
+            // #454: the grid texture here is the view's inherited one (view_texture, else the data's).
+            const mcrf::Vector2f stretch = inherited ? inherited->cellFit(cell_width, cell_height)
+                                                   : mcrf::Vector2f(1.0f, 1.0f);
+            metrics.totalEntities += static_cast<int>(grid_data->entities->size());
+            for (auto& e : *grid_data->entities) {
+                if (e->position.x < left_edge - 2 || e->position.x >= left_edge + width_sq + 2 ||
+                    e->position.y < top_edge - 2 || e->position.y >= top_edge + height_sq + 2) {
+                    continue;
+                }
+                auto& drawent = e->sprite;
+                drawent.setScale(stretch * zoom);
+                // sprite_offset is in texture pixels, so it stretches with the sprite.
+                auto pixel_pos = mcrf::Vector2f(
+                    (e->position.x*cell_width - left_spritepixels + e->sprite_offset.x * stretch.x) * zoom,
+                    (e->position.y*cell_height - top_spritepixels + e->sprite_offset.y * stretch.y) * zoom);
+                // #454: an entity with no texture of its own draws with the view's inherited one.
+                drawent.render(pixel_pos, ctx, inherited);
+                ++metrics.entitiesRendered;
             }
-            auto& drawent = e->sprite;
-            drawent.setScale(stretch * zoom);
-            // sprite_offset is in texture pixels, so it stretches with the sprite.
-            auto pixel_pos = sf::Vector2f(
-                (e->position.x*cell_width - left_spritepixels + e->sprite_offset.x * stretch.x) * zoom,
-                (e->position.y*cell_height - top_spritepixels + e->sprite_offset.y * stretch.y) * zoom);
-            // #454: an entity with no texture of its own draws with the view's inherited one.
-            drawent.render(pixel_pos, *activeTexture, inherited);
-            ++metrics.entitiesRendered;
         }
-    }
 
-    // Render layers above entities (z_index > 0)
-    for (auto& layer : grid_data->layers) {
-        if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
-        layer->render(*activeTexture, left_spritepixels, top_spritepixels,
-                     satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
-        ++layers_drawn;
-    }
-
-    // One "cell rendered" per cell per layer drawn -- i.e. cell draw operations.
-    metrics.gridCellsRendered += visible_cells * layers_drawn;
-
-    // Children (grid-world pixel coordinates; owned by this view -- #364)
-    if (children && !children->empty()) {
-        if (children_need_sort) {
-            std::stable_sort(children->begin(), children->end(),
-                [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
-            children_need_sort = false;
+        // Render layers above entities (z_index > 0)
+        for (auto& layer : grid_data->layers) {
+            if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
+            layer->render(ctx, left_spritepixels, top_spritepixels,
+                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            ++layers_drawn;
         }
-        for (auto& child : *children) {
-            if (!child->visible) continue;
-            float child_grid_x = child->position.x / cell_width;
-            float child_grid_y = child->position.y / cell_height;
-            if (child_grid_x < left_edge - 2 || child_grid_x >= left_edge + width_sq + 2 ||
-                child_grid_y < top_edge - 2 || child_grid_y >= top_edge + height_sq + 2)
-                continue;
-            // #476: render() takes the PARENT's origin and adds the child's own
-            // position, so hand it the offset that lands `position` on its pixel.
-            auto pixel_pos = sf::Vector2f(
-                (child->position.x - left_spritepixels) * zoom,
-                (child->position.y - top_spritepixels) * zoom);
-            child->render(pixel_pos - child->position, *activeTexture);
+
+        // One "cell rendered" per cell per layer drawn -- i.e. cell draw operations.
+        metrics.gridCellsRendered += visible_cells * layers_drawn;
+
+        // Children (grid-world pixel coordinates; owned by this view -- #364)
+        if (children && !children->empty()) {
+            if (children_need_sort) {
+                std::stable_sort(children->begin(), children->end(),
+                    [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
+                children_need_sort = false;
+            }
+            for (auto& child : *children) {
+                if (!child->visible) continue;
+                float child_grid_x = child->position.x / cell_width;
+                float child_grid_y = child->position.y / cell_height;
+                if (child_grid_x < left_edge - 2 || child_grid_x >= left_edge + width_sq + 2 ||
+                    child_grid_y < top_edge - 2 || child_grid_y >= top_edge + height_sq + 2)
+                    continue;
+                // #476: render() takes the PARENT's origin and adds the child's own
+                // position, so hand it the offset that lands `position` on its pixel.
+                auto pixel_pos = mcrf::Vector2f(
+                    (child->position.x - left_spritepixels) * zoom,
+                    (child->position.y - top_spritepixels) * zoom);
+                child->render(pixel_pos - child->position, ctx);
+            }
         }
-    }
 
-    // Perspective overlay (#355: state owned by the view -- see get/set_perspective)
-    if (perspective_enabled) {
-        // #341: accumulate -- with two perspective views on screen, assignment made
-        // the second view's time silently replace the first's.
-        ScopedAccumTimer fovTimer(Resources::game->metrics.fovOverlayTime);
-        auto entity = perspective_entity.lock();
-        sf::RectangleShape overlay;
-        overlay.setSize(sf::Vector2f(cell_width * zoom, cell_height * zoom));
+        // Perspective overlay (#355: state owned by the view -- see get/set_perspective)
+        if (perspective_enabled) {
+            // #341: accumulate -- with two perspective views on screen, assignment made
+            // the second view's time silently replace the first's.
+            ScopedAccumTimer fovTimer(Resources::game->metrics.fovOverlayTime);
+            auto entity = perspective_entity.lock();
+            mcrf::render::RectShape overlay(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));   // #755 S3
 
-        if (entity && entity->perspective_map) {
-            // #294: perspective_map values: 0=unknown, 1=discovered, 2=visible.
-            const uint8_t* pm = entity->perspective_map->data();
-            const int pm_w = entity->perspective_map->width();
-            const int pm_h = entity->perspective_map->height();
-            for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
-                for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
-                    if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
-                    if (x >= pm_w || y >= pm_h) continue;
-                    auto pixel_pos = sf::Vector2f(
-                        (x*cell_width - left_spritepixels) * zoom,
-                        (y*cell_height - top_spritepixels) * zoom);
-                    uint8_t state = pm[y * pm_w + x];
-                    overlay.setPosition(pixel_pos);
-                    if (state == 0) {
-                        overlay.setFillColor(sf::Color(0, 0, 0, 255));
-                        activeTexture->draw(overlay);
-                    } else if (state == 1) {
-                        overlay.setFillColor(sf::Color(32, 32, 40, 192));
-                        activeTexture->draw(overlay);
+            if (entity && entity->perspective_map) {
+                // #294: perspective_map values: 0=unknown, 1=discovered, 2=visible.
+                const uint8_t* pm = entity->perspective_map->data();
+                const int pm_w = entity->perspective_map->width();
+                const int pm_h = entity->perspective_map->height();
+                for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
+                    for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
+                        if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
+                        if (x >= pm_w || y >= pm_h) continue;
+                        auto pixel_pos = mcrf::Vector2f(
+                            (x*cell_width - left_spritepixels) * zoom,
+                            (y*cell_height - top_spritepixels) * zoom);
+                        uint8_t state = pm[y * pm_w + x];
+                        overlay.setPosition(pixel_pos);
+                        if (state == 0) {
+                            overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
+                            overlay.draw(ctx);
+                        } else if (state == 1) {
+                            overlay.setFillColor(mcrf::Color(32, 32, 40, 192));
+                            overlay.draw(ctx);
+                        }
+                        // state == 2: visible -- no overlay
                     }
-                    // state == 2: visible -- no overlay
                 }
-            }
-        } else {
-            for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
-                for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
-                    if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
-                    auto pixel_pos = sf::Vector2f(
-                        (x*cell_width - left_spritepixels) * zoom,
-                        (y*cell_height - top_spritepixels) * zoom);
-                    overlay.setPosition(pixel_pos);
-                    overlay.setFillColor(sf::Color(0, 0, 0, 255));
-                    activeTexture->draw(overlay);
+            } else {
+                for (int x = std::max(0, satInt(static_cast<double>(left_edge) - 1)); x < x_limit; x++) {
+                    for (int y = std::max(0, satInt(static_cast<double>(top_edge) - 1)); y < y_limit; y++) {
+                        if (x < 0 || x >= grid_data->grid_w || y < 0 || y >= grid_data->grid_h) continue;
+                        auto pixel_pos = mcrf::Vector2f(
+                            (x*cell_width - left_spritepixels) * zoom,
+                            (y*cell_height - top_spritepixels) * zoom);
+                        overlay.setPosition(pixel_pos);
+                        overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
+                        overlay.draw(ctx);
+                    }
                 }
             }
         }
     }
-
-    activeTexture->display();
 
     // Camera rotation compositing
     if (has_camera_rotation) {
         // #562: the fill is already in the rotated texture; do not lay it down a second time.
-        renderTexture.clear(sf::Color::Transparent);
-        sf::Sprite rotatedSprite(rotationTexture->getTexture());
+        mcrf::render::Sprite rotatedSprite;
         float tex_center_x = aabb_w / 2.0f;
         float tex_center_y = aabb_h / 2.0f;
         rotatedSprite.setOrigin(tex_center_x, tex_center_y);
         rotatedSprite.setRotation(camera_rotation);
         rotatedSprite.setPosition(grid_w_px / 2.0f, grid_h_px / 2.0f);
-        rotatedSprite.setTextureRect(sf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
-        renderTexture.draw(rotatedSprite, kPremultipliedBlend);
-        renderTexture.display();
+        rotatedSprite.setTextureRect(mcrf::IntRect(0, 0, satInt(aabb_w), satInt(aabb_h)));
+        {
+            auto pass = ctx.beginPass(renderTexture, mcrf::Color::Transparent,
+                                      mcrf::render::View::pixels(renderTexture.size()));
+            mcrf::render::Pipeline p;
+            p.blend = mcrf::render::Blend::Premultiplied;
+            rotatedSprite.draw(ctx, rotationTexture.handle(), p);
+        }
         output.setPosition(box.getPosition());
-        output.setTextureRect(sf::IntRect(0, 0, grid_w_px, grid_h_px));
+        output.setTextureRect(mcrf::IntRect(0, 0, grid_w_px, grid_h_px));
     }
 
 
@@ -655,30 +675,32 @@ void UIGridView::render(sf::Vector2f offset, sf::RenderTarget& target)
     last_render_tex_size = renderTextureSize;
     last_perspective_enabled = perspective_enabled;
 
-    drawOutput(target, offset);
+    drawOutput(ctx, offset);
 }
 
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
 // which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
 // applied: the output sprite was always drawn at full opacity.)
-// #692: `output` holds the layout placement (the box's top-left); drawTransform() turns it
+// #692: `output` holds the layout placement (the box's top-left); drawAffine() turns it
 // about pos + origin.
-void UIGridView::drawOutput(sf::RenderTarget& target, sf::Vector2f offset)
+void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset)
 {
-    const auto o = static_cast<sf::Uint8>(255 * opacity);
-    output.setColor(sf::Color(o, o, o, o));
+    const auto o = static_cast<std::uint8_t>(255 * opacity);
+    output.setColor(mcrf::Color(o, o, o, o));
     output.setPosition(box.getPosition());
     output.setOrigin(0, 0);
     output.setRotation(0);
-    sf::RenderStates states(drawTransform(offset));
-    states.blendMode = kPremultipliedBlend;
-    if (shader && shader->shader) {
-        sf::Vector2f resolution(box.getSize().x, box.getSize().y);
-        PyShader::applyEngineUniforms(*shader->shader, resolution);
-        if (uniforms) uniforms->applyTo(*shader->shader);
-        states.shader = shader->shader.get();
+    const bool shaded = shader && shader->program;
+    mcrf::render::UniformSpan values;
+    if (shaded) {   // #755 S6: this draw's uniforms (the shader's, the engine's, then this view's)
+        mcrf::Vector2f resolution(box.getSize().x, box.getSize().y);
+        values = PyShader::drawUniforms(ctx, *shader, resolution, uniforms.get());
     }
-    target.draw(output, states);
+    if (!renderTexture) return;   // never rasterised (its target could not be made)
+    mcrf::render::Pipeline p;
+    if (shaded) p.shader = shader->program.handle();
+    p.blend = mcrf::render::Blend::Premultiplied;
+    output.draw(ctx, renderTexture.handle(), drawAffine(offset), p, values);
 }
 
 // #730: the hit-test descends into the overlay children (grid-world pixels, #360) in the
@@ -839,7 +861,7 @@ static void effectiveCenter(const UIGridView& v, double zoom, double w, double h
     }
 }
 
-bool UIGridView::checkCellSize(sf::Vector2i old, sf::Vector2i now) const
+bool UIGridView::checkCellSize(mcrf::Vector2i old, mcrf::Vector2i now) const
 {
     // What onCellSizeChanged() would do: a view sized to the map follows it, a default camera
     // re-centres on the new size, any other camera scales its centre by now / old.
@@ -858,7 +880,7 @@ bool UIGridView::checkCellSize(sf::Vector2i old, sf::Vector2i now) const
     return cameraOk(zoom, w, h, cx, cy);
 }
 
-bool UIGridView::checkSize(sf::Vector2f s) const
+bool UIGridView::checkSize(mcrf::Vector2f s) const
 {
     double cx, cy;
     effectiveCenter(*this, zoom, s.x, s.y, cx, cy);
@@ -889,7 +911,7 @@ bool UIGridView::checkFloatTarget(const std::string& name, float final_value) co
     return true;
 }
 
-bool UIGridView::checkVec2Target(const std::string& name, const sf::Vector2f& final_value) const
+bool UIGridView::checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const
 {
     if (name == "size") return checkSize(final_value);
     if (name == "center") return cameraOk(zoom, box.getSize().x, box.getSize().y, final_value.x, final_value.y);
@@ -927,7 +949,7 @@ bool UIGridView::setProperty(const std::string& name, float value)
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIGridView::setProperty(const std::string& name, const sf::Vector2f& value)
+bool UIGridView::setProperty(const std::string& name, const mcrf::Vector2f& value)
 {
     if (name == "center") {
         float w = box.getSize().x, h = box.getSize().y;
@@ -942,12 +964,12 @@ bool UIGridView::setProperty(const std::string& name, const sf::Vector2f& value)
     if (name == "size") {
         float w = value.x, h = value.y, cx = center_x, cy = center_y;
         capCamera(CameraFree::Size, zoom, w, h, cx, cy);
-        return UIDrawable::setProperty(name, sf::Vector2f(w, h));
+        return UIDrawable::setProperty(name, mcrf::Vector2f(w, h));
     }
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIGridView::setProperty(const std::string& name, const sf::Color& value)
+bool UIGridView::setProperty(const std::string& name, const mcrf::Color& value)
 {
     if (name == "fill_color") { fill_color = value; markDirty(); return true; }
     return UIDrawable::setProperty(name, value);
@@ -963,16 +985,16 @@ bool UIGridView::getProperty(const std::string& name, float& value) const
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIGridView::getProperty(const std::string& name, sf::Vector2f& value) const
+bool UIGridView::getProperty(const std::string& name, mcrf::Vector2f& value) const
 {
     if (name == "center") {
-        value = sf::Vector2f(center_x, center_y);
+        value = mcrf::Vector2f(center_x, center_y);
         return true;
     }
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIGridView::getProperty(const std::string& name, sf::Color& value) const
+bool UIGridView::getProperty(const std::string& name, mcrf::Color& value) const
 {
     if (name == "fill_color") { value = fill_color; return true; }
     return UIDrawable::getProperty(name, value);
@@ -1071,7 +1093,7 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
         }
         view_texture = ((PyTextureObject*)view_texture_obj)->data;
     }
-    std::optional<sf::Vector2i> view_cell_size;
+    std::optional<mcrf::Vector2i> view_cell_size;
     if (view_cell_size_obj && !parse_view_cell_size(view_cell_size_obj, view_cell_size)) return -1;
 
     const bool attaching = (grid_obj && grid_obj != Py_None);
@@ -1125,7 +1147,7 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     // --------------------------------------------------------------------
     // pos / size: the checked converter (nan/inf and out-of-range are errors, #540 item 12).
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f p;
+        mcrf::Vector2f p;
         if (!mcrf::to_vector2f(pos_obj, p, "pos")) return -1;
         x = p.x;
         y = p.y;
@@ -1133,13 +1155,13 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
 
     bool size_follows_map = false;
     if (size_obj && size_obj != Py_None) {
-        sf::Vector2f s;
+        mcrf::Vector2f s;
         if (!mcrf::to_vector2f(size_obj, s, "size")) return -1;
         w = s.x;
         h = s.y;
     } else if (w == 0.0f && h == 0.0f) {
         // Default: show the whole map at 1:1, following the (render, #454) cell size (#453).
-        const sf::Vector2i cell = renderCellRule(view_cell_size, view_texture, grid_data->cellSize());
+        const mcrf::Vector2i cell = renderCellRule(view_cell_size, view_texture, grid_data->cellSize());
         w = grid_data->grid_w * static_cast<float>(cell.x);
         h = grid_data->grid_h * static_cast<float>(cell.y);
         size_follows_map = true;
@@ -1171,9 +1193,9 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     self->data->view_cell_size = view_cell_size;
     self->data->size_follows_map = size_follows_map;
     self->data->zoom = static_cast<float>(zoom);
-    self->data->position = sf::Vector2f(x, y);
+    self->data->position = mcrf::Vector2f(x, y);
     self->data->box.setPosition(self->data->position);
-    self->data->box.setSize(sf::Vector2f(w, h));
+    self->data->box.setSize(mcrf::Vector2f(w, h));
     self->data->visible = visible;
     self->data->assignOpacity(opacity);  // the setter's clamp, not a raw store (#540)
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
@@ -1383,12 +1405,12 @@ int UIGridView::set_grid(PyUIGridViewObject* self, PyObject* value, void* closur
 
 PyObject* UIGridView::get_center(PyUIGridViewObject* self, void* closure)
 {
-    return sfVector2f_to_PyObject(sf::Vector2f(self->data->center_x, self->data->center_y));
+    return sfVector2f_to_PyObject(mcrf::Vector2f(self->data->center_x, self->data->center_y));
 }
 
 int UIGridView::set_center(PyUIGridViewObject* self, PyObject* value, void* closure)
 {
-    sf::Vector2f vec = PyObject_to_sfVector2f(value, "center");
+    mcrf::Vector2f vec = PyObject_to_sfVector2f(value, "center");
     if (PyErr_Occurred()) return -1;
     if (!self->data->checkVec2Target("center", vec)) return -1;  // the camera invariant (#558)
     self->data->center_x = vec.x;
@@ -1429,7 +1451,7 @@ PyObject* UIGridView::get_size(PyUIGridViewObject* self, void* closure)
 
 int UIGridView::set_size(PyUIGridViewObject* self, PyObject* value, void* closure)
 {
-    sf::Vector2f size;
+    mcrf::Vector2f size;
     if (!mcrf::to_vector2f(value, size, "size")) return -1;
     if (!self->data->checkSize(size)) return -1;  // the camera invariant (#558)
     self->data->assignSize(size);  // #426: shared with animation
@@ -1451,8 +1473,8 @@ PyObject* UIGridView::py_center_camera(PyUIGridViewObject* self, PyObject* args)
     if (!PyPositionHelper::FromObject(pos_arg, &tile_x, &tile_y, "center_camera() position")) return nullptr;
     {
         // the centre it would set is tile * render cell size (view pixels): the camera invariant (#558)
-        const sf::Vector2i cell_px = self->data->cellSize();
-        const sf::Vector2f target(static_cast<float>(tile_x * (double)cell_px.x),
+        const mcrf::Vector2i cell_px = self->data->cellSize();
+        const mcrf::Vector2f target(static_cast<float>(tile_x * (double)cell_px.x),
                                   static_cast<float>(tile_y * (double)cell_px.y));
         if (!self->data->checkVec2Target("center", target)) return nullptr;
     }
@@ -1470,7 +1492,7 @@ PyObject* UIGridView::get_fill_color(PyUIGridViewObject* self, void* closure)
 
 int UIGridView::set_fill_color(PyUIGridViewObject* self, PyObject* value, void* closure)
 {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450: was clamp / 1.5->255 / None->White
     self->data->fill_color = color;
     self->data->markDirty();
@@ -1575,12 +1597,12 @@ int UIGridView::set_cell_size(PyUIGridViewObject* self, PyObject* value, void* c
 // =========================================================================
 // #454 (R3): the view-level texture and cell size
 // =========================================================================
-int UIGridView::applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<sf::Vector2i> cell)
+int UIGridView::applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<mcrf::Vector2i> cell)
 {
-    const sf::Vector2i old = cellSize();
+    const mcrf::Vector2i old = cellSize();
     std::swap(view_texture, tex);
     std::swap(view_cell_size, cell);
-    const sf::Vector2i now = cellSize();
+    const mcrf::Vector2i now = cellSize();
     if (old != now && !checkCellSize(old, now)) {   // the camera invariant (#558): nothing changes
         std::swap(view_texture, tex);
         std::swap(view_cell_size, cell);
@@ -1617,8 +1639,8 @@ int UIGridView::set_view_texture(PyUIGridViewObject* self, PyObject* value, void
 PyObject* UIGridView::get_view_cell_size(PyUIGridViewObject* self, void* closure)
 {
     if (!self->data->view_cell_size) Py_RETURN_NONE;
-    const sf::Vector2i c = *self->data->view_cell_size;
-    return PyVector(sf::Vector2f((float)c.x, (float)c.y)).pyObject();
+    const mcrf::Vector2i c = *self->data->view_cell_size;
+    return PyVector(mcrf::Vector2f((float)c.x, (float)c.y)).pyObject();
 }
 
 // A positive whole number of pixels, as GridData.cell_size takes.
@@ -1635,14 +1657,14 @@ static bool view_cell_extent(double v, const char* what, int& out)
     return true;
 }
 
-static bool parse_view_cell_size(PyObject* value, std::optional<sf::Vector2i>& out)
+static bool parse_view_cell_size(PyObject* value, std::optional<mcrf::Vector2i>& out)
 {
     if (value == Py_None) { out = std::nullopt; return true; }
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "view_cell_size")) return false;
     int w = 0, h = 0;
     if (!view_cell_extent(v.x, "view_cell_size.x", w) || !view_cell_extent(v.y, "view_cell_size.y", h)) return false;
-    out = sf::Vector2i(w, h);
+    out = mcrf::Vector2i(w, h);
     return true;
 }
 
@@ -1652,15 +1674,15 @@ int UIGridView::set_view_cell_size(PyUIGridViewObject* self, PyObject* value, vo
         PyErr_SetString(PyExc_TypeError, "cannot delete view_cell_size; assign None to inherit");
         return -1;
     }
-    std::optional<sf::Vector2i> cell;
+    std::optional<mcrf::Vector2i> cell;
     if (!parse_view_cell_size(value, cell)) return -1;
     return self->data->applyViewOverrides(self->data->view_texture, cell);
 }
 
 PyObject* UIGridView::get_render_cell_size(PyUIGridViewObject* self, void* closure)
 {
-    const sf::Vector2i c = self->data->cellSize();
-    return PyVector(sf::Vector2f((float)c.x, (float)c.y)).pyObject();
+    const mcrf::Vector2i c = self->data->cellSize();
+    return PyVector(mcrf::Vector2f((float)c.x, (float)c.y)).pyObject();
 }
 
 // Float member getters/setters for GridView-specific float members (center_x, center_y, zoom, camera_rotation)
@@ -1707,7 +1729,7 @@ int UIGridView::set_float_member_gv(PyUIGridViewObject* self, PyObject* value, v
 // =========================================================================
 
 // #230 - Helper to create cell hover callback arguments: (Vector) only
-static PyObject* createCellHoverArgs(sf::Vector2i cell) {
+static PyObject* createCellHoverArgs(mcrf::Vector2i cell) {
     PyObject* cell_pos = PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ii", cell.x, cell.y);
     if (!cell_pos) {
         PyErr_Print();
@@ -1732,10 +1754,10 @@ unsigned UIGridView::inputInterest() const {
 
 // Fire the cell click handler: (cell_pos, button, action), property first, else the subclass
 // method. Its return value is the consume signal (#730).
-mcrf::InputResult UIGridView::fireCellClick(sf::Vector2i cell, const mcrf::InputEvent& ev) {
+mcrf::InputResult UIGridView::fireCellClick(mcrf::Vector2i cell, const mcrf::InputEvent& ev) {
     const bool method = !on_cell_click_callable && (pythonHandlers() & H_ON_CELL_CLICK);
     if (!on_cell_click_callable && !method) return mcrf::InputResult::Pass;
-    mcrf::PyRef args{mcrf::click_args(ev, sf::Vector2f((float)cell.x, (float)cell.y))};
+    mcrf::PyRef args{mcrf::click_args(ev, mcrf::Vector2f((float)cell.x, (float)cell.y))};
     if (!args) return mcrf::InputResult::Pass;   // reported: an engine error, not the handler's
     if (!method)
         return mcrf::input_result(PyObject_Call(on_cell_click_callable->borrow(), args.get(), nullptr),
@@ -1744,7 +1766,7 @@ mcrf::InputResult UIGridView::fireCellClick(sf::Vector2i cell, const mcrf::Input
 }
 
 // #230 - Fire cell enter callback with position-only signature (cell_pos)
-bool UIGridView::fireCellEnter(sf::Vector2i cell) {
+bool UIGridView::fireCellEnter(mcrf::Vector2i cell) {
     if (on_cell_enter_callable && !on_cell_enter_callable->isNone()) {
         on_cell_enter_callable->call(cell);
         return true;
@@ -1760,7 +1782,7 @@ bool UIGridView::fireCellEnter(sf::Vector2i cell) {
 }
 
 // #230 - Fire cell exit callback with position-only signature (cell_pos)
-bool UIGridView::fireCellExit(sf::Vector2i cell) {
+bool UIGridView::fireCellExit(mcrf::Vector2i cell) {
     if (on_cell_exit_callable && !on_cell_exit_callable->isNone()) {
         on_cell_exit_callable->call(cell);
         return true;
@@ -1775,10 +1797,10 @@ bool UIGridView::fireCellExit(sf::Vector2i cell) {
     return false;
 }
 
-void UIGridView::setHoveredCell(std::optional<sf::Vector2i> cell)
+void UIGridView::setHoveredCell(std::optional<mcrf::Vector2i> cell)
 {
     if (cell == hovered_cell) return;
-    const std::optional<sf::Vector2i> old = hovered_cell;
+    const std::optional<mcrf::Vector2i> old = hovered_cell;
     hovered_cell = cell;
     if (old) fireCellExit(*old);
     // An exit handler that moved the hover on (a nested event) has had its say.

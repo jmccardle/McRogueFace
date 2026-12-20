@@ -193,6 +193,7 @@ make linux              # Same as above
 make run                # Build and run
 make clean              # Remove Linux build artifacts
 make hooks              # Release build with the test hooks (build-hooks/, never packaged)
+make null               # The null backend (build-null/: no SFML/GL/X11, --headless only)
 
 # Windows cross-compilation (requires MinGW-w64)
 make windows            # Release build for Windows
@@ -460,32 +461,92 @@ make serve                    # Serve at http://localhost:8080
 
 ### Rendering Backend Selection
 
-The build system supports three backends via CMake defines:
+A backend (`src/backend/<name>/`) implements the render device (`render/DeviceFactory.h`'s
+`createDevice()`), the platform (`platform/Platform.h`) and audio (`audio::platform_backend()`);
+CMake compiles only the selected one's directory (#755):
 
 ```bash
-cmake ..                      # SFML (default desktop)
-cmake -DMCRF_SDL2=ON ..       # SDL2 + OpenGL ES 2 (Emscripten)
-cmake -DMCRF_HEADLESS=ON ..   # No graphics (CI/testing)
+cmake ..                        # sfml backend: SFML 2.6 (desktop)
+emcmake cmake -DMCRF_SDL2=ON .. # sfml backend over the SDL2 + OpenGL ES 2 shim (web; required for Emscripten)
+cmake -DMCRF_BACKEND=null ..    # null backend: no window, rasterizer or audio device (`make null`)
 ```
 
-Emscripten builds automatically select SDL2 mode. Backend selection happens in `Common.h`:
+Engine code never sees the choice: `Common.h` includes no backend header (#755 S11), only
+`EngineTypes.h`. The SFML backend selects its `sf::` headers in one place,
+`src/backend/sfml/Convert.h`:
 
 ```cpp
-#ifdef MCRF_HEADLESS
-    #include "platform/HeadlessTypes.h"
-#elif defined(MCRF_SDL2)
-    #include "platform/SDL2Types.h"
+#if defined(MCRF_SDL2)
+#include "platform/SDL2Types.h"
 #else
-    #include <SFML/Graphics.hpp>
+#include <SFML/Graphics.hpp>
 #endif
 ```
 
+Only files in `src/backend/sfml/` include `Convert.h`, and only they (and `src/platform/`) parse
+SFML or the shim; no other translation unit does. The shim (`SDL2Types.h`, `SDL2Renderer.*`)
+holds exactly the `sf::` subset the SFML backend uses (pruned in #755 S12); something the backend
+starts to use must be added there, as SFML 2.6 defines it. #731 replaces it with an SDL3 backend.
+
+**The null backend (#755 S12).** `src/backend/null/`, built with `-DMCRF_BACKEND=null` (`make null`,
+`build-null/`; native Linux only, never with `MCRF_TEST_HOOKS`), links no SFML, GL, X11 or OpenAL
+(FreeType stays: engine text measures with it). `NullDevice`'s `Caps` say nothing but textures:
+plain textures are handles with a size and no storage (the CPU image is the content), and a
+render target, a shader, `read()`, `acquireBackbuffer()` and the composite slot throw
+`DeviceError`, so a screenshot, `Sprite(snapshot=)`, a scene transition or `Shader()` raises
+RuntimeError naming the missing rasterizer; `submit()` drops the frame. `NullPlatform` cannot open
+a window (the run exits 1: "run it with --headless"); a frame loop that draws
+(`--headless --run-forever`) and `--screenshot` exit 1 the same way. `NullAudioBackend` plays
+sounds made from samples silently and fails audio files (they raise; `warnOnce` says why). 3D
+compiles without GL under `MCRF_BACKEND_NULL`. Gate: `tests/integration/null_backend_test.py`
+(`make null-test`; an external input of the default suite), run with no `DISPLAY`. It is not a
+display-free `--headless` for the default build: that is a separate issue.
+
+**Capability absent versus operation failed (#755, `src/Capability.h`).** A capability a build
+lacks degrades where the work can still be done (or is a no-op by nature, such as sound with no
+audio device), warns once (`mcrf::warnOnce(capability, what)`) and is queryable (the device's
+`Caps`); an explicit request it cannot meet, or an operation that failed, raises. C++ only: no
+`mcrfpy.capabilities` until a backend that lacks something designs its Python shape.
+
+**Engine value types (#754, #755 S11).** The value, math and input-enum types are engine
+structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
+`FloatRect` / `IntRect` (`mcrf::Rect<T>`), `Color` (with SFML's named colours), `mcrf::Key`
+(`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`), `mcrf::MouseWheel`; fixed-width
+integers are `std::uint8_t` and friends. They have the API the engine uses and no more; what they
+compute (`Rect::contains`) and how they are laid out is SFML 2.6's, and the input enums keep
+SFML's values (they are `mcrfpy.Key`'s and `mcrfpy.MouseButton`'s, and api/manifest.json's). The
+backend converts at its edge with `toSf()` / `fromSf()` from `src/backend/sfml/Convert.h`, which
+also asserts the layouts (a `render::Vertex` array goes to SFML as an `sf::Vertex` array) and
+every enum value (the key list is the `MCRF_KEY_LIST` X-macro). A new engine use of an API the
+struct lacks is added to the struct, computing what SFML computes. Images are engine-owned too:
+`mcrf::Image` (below), never `sf::Image`; so are shapes: `mcrf::render::RectShape` / `CircleShape`
+/ `ConvexShape` (below), never `sf::RectangleShape`, `sf::CircleShape`, `sf::ConvexShape` or
+`sf::VertexArray`; and so is text: `mcrf::render::text::Font` / `TextLayout` (below), never
+`sf::Font` or `sf::Text`.
+
+**Platform (#755).** The window, its events, the clipboard and the real-time input queries are
+`src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
+`clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`), implemented by
+`src/backend/sfml/SfmlPlatform.cpp` (which the web build compiles against the `sf::` shim) and
+`src/backend/null/NullPlatform.cpp`. The render device the same way: `render/DeviceFactory.h`
+declares `createDevice()`, and the backend defines it (`SfmlDevice.cpp`, `NullDevice.cpp`); no
+engine file includes a `backend/` header. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
+or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automation.*` injector
+builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
+delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
+Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
+(`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
+also the backbuffer, so `createDevice()` is given the `platform::Window` and the backend reaches
+its own window type from it (`backend/sfml/SfmlWindow.h`, #755 S12); `Platform.h` names no
+backend type. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
+`sf::Clock`.
+
 ### SDL2 Backend Architecture
 
-Game code remains unchanged because `SDL2Types.h` provides SFML-compatible type stubs:
-- `sf::Vector2f`, `sf::Color`, `sf::RectangleShape`, etc. all work identically
-- Rendering uses OpenGL ES 2 shaders internally
-- Text rendering uses FreeType 2 (with outline support)
+The web build is the SFML backend compiled over `SDL2Types.h`, which implements the subset of
+SFML 2.6's `sf::` interface that backend uses (window and events, textures and render textures,
+one vertex-array draw, fragment shaders, SDL_mixer sounds) over SDL2 and OpenGL ES 2. Text,
+shapes, sprites and images are the engine's own (`src/render/`), on every backend.
 
 ### Web Build Constraints
 
@@ -503,7 +564,7 @@ When developing features that must work in WebGL:
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
 | Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
-| Text kerning | ✅ Full | ❌ Diverges | planned: #388 (see #347 §3d) |
+| Text kerning | ✅ Full | ✅ Engine atlas (#755 S7), pixel-unverified | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
 | TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
 | Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
@@ -566,9 +627,10 @@ The playground build (`-DMCRF_PLAYGROUND=ON`) provides:
 
 ### Key Files
 
-- `src/platform/SDL2Types.h` - SFML-compatible type stubs
-- `src/platform/SDL2Renderer.cpp` - OpenGL ES 2 rendering implementation
-- `src/platform/HeadlessTypes.h` - No-op types for headless mode
+- `src/render/text/` - the engine's text (Font, GlyphCache, TextLayout; #755 S7), every backend
+- `src/platform/SDL2Types.h` - the web shim: the `sf::` subset the SFML backend uses
+- `src/platform/SDL2Renderer.cpp` - its OpenGL ES 2 implementation
+- `src/backend/null/` - the null backend (no window, rasterizer or audio device)
 - `src/EmscriptenStubs.cpp` - JavaScript interop functions
 - `emscripten_pre.js` - Browser quirk fixes
 - `shell.html` - HTML template with REPL widget
@@ -845,18 +907,20 @@ Foo::pyobject_for(shared_ptr)          // every other identity type has one, bui
 if (mcrf::register_wrapper(self->data->serial_number, (PyObject*)self) < 0) return -1;
 mcrf::live_wrapper(serial) / mcrf::unregister_wrapper(serial)   // never PythonObjectCache::
 // Vector arguments: never PyVector::from_arg() (new reference) in a setter.
-sf::Vector2f v; if (!mcrf::to_vector2f(value, v, "pos")) return -1;
+mcrf::Vector2f v; if (!mcrf::to_vector2f(value, v, "pos")) return -1;
 // Color values (#450): every write to a Color -- setter, ctor kwarg, item, method arg,
 // animate target -- goes through PyColor::to_color, which is exactly Color(value): a Color
 // or an (r, g, b[, a]) int tuple in 0-255, or a colour string (#458: "red", "Dark Green",
 // "#f00"; table generated by tools/generate_color_table.py into src/ColorNameTable.h),
 // else the same exception. Never clamp, wrap or
 // default inside it; an optional arg checks for None itself. (fromPy/from_arg are gone.)
-sf::Color c; if (!PyColor::to_color(value, c)) return -1;
+mcrf::Color c; if (!PyColor::to_color(value, c)) return -1;
 // Text (#477): every std::string of text is UTF-8, regardless of locale (as in Python
-// 3.15). Text crosses into SFML only through src/Utf8.h -- never a bare std::string,
-// which SFML widens byte-per-code-point -- and the SDL2 glyph loops walk code points.
-text.setString(mcrf::from_utf8(s));  std::string s = mcrf::to_utf8(text.getString());
+// 3.15). Drawn text is a render::text::TextLayout, which takes and gives back the UTF-8
+// bytes and decodes them in one place (mcrf::utf8::next_codepoint, src/Utf8.h); the
+// terminal and atlas glyph loops walk code points the same way. Window titles and the
+// clipboard take UTF-8; the SFML backend converts at its edge (backend/sfml/SfmlUtf8.h).
+label.setString(s);  std::string s = label.string();   // UTF-8 both ways (#755 S7)
 // New references handed to non-stealing calls:
 mcrf::dict_steal(d, "fps", PyLong_FromLong(fps));      // steals; fails cleanly on nullptr
 _click(self, mcrf::PyRef(PyTuple_New(0)).get(), kw);  // PyRef owns it for the expression
@@ -911,13 +975,164 @@ through a pin. Drawables use `UIDrawable::traverseWrapper/clearWrapper` and exte
 Pinning plain wrappers too (#443) is what makes this complete: otherwise a contained object
 with a live wrapper has two owners, and neither may report its callbacks.
 
+**Textures and images (#755).** `mcrf::Image` (`src/render/Image.h`) is THE CPU image: RGBA8,
+top-left origin, decoded and encoded with the stb_image / stb_image_write copies SFML vendors
+(`deps/stb`), called as SFML called them, so pixels and saved files (screenshots included) are
+byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the digests). A
+`PyTexture` owns its pixels (`pixelImage()`, the #515 mirror: every texture has one) and a
+`render::Texture` (`src/render/Texture.h`), an RAII device handle. **Device calls are made on the
+device thread** (the one that created the engine; debug builds abort otherwise,
+`assertDeviceThread`): a texture made there uploads at once; one made under `mcrfpy.lock()` on
+another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
+realise), and one released on another thread, or on the device thread while a recorded draw
+still names it (S8, below), is queued and destroyed later (`collectReleased`, which takes
+shaders too, at the start of a frame and after every submit). So code that may run on another thread (constructors, setters) never
+calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
+holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
+Readbacks inside a render are `ctx.read(handle, rect)` (submits first; null handle: the
+backbuffer), else `RenderDevice::read(handle, rect)` and `readBackbuffer()`; 3D samples a texture by
+`PyTexture::nativeTexture()`. Gates: `tests/regression/issue_755_texture_background_thread_test.py`,
+`issue_755_texture_release_thread_test.py`.
+
+**Shapes and geometry (#755).** `src/render/Geometry.h` is the engine's tessellation, ported from
+SFML 2.6 `sf::Shape` operation for operation (fan centre, mitred outline normals, point order,
+texture coordinates, `getLocalBounds`/`getGlobalBounds`, `sf::Transformable::getTransform`):
+the vertices and bounds are bit-identical to SFML's and the pixels byte-identical. `geom::`
+has the free functions (`tessellate`, `placement`, `transformRect`, `bounds`, `rectPoint`,
+`circlePoint`, `fanToList`, `stripToList`, which keep OpenGL's vertex order); `RectShape`,
+`CircleShape` and `ConvexShape` are retained shapes with SFML's setters and defaults, rebuilt
+lazily, drawn with `shape.draw(ctx)` or `shape.draw(ctx, states)` (the transform pushed on the
+context, combined as `sf::Transform` combines). Geometry kept in parent coordinates is drawn
+under `UIDrawable::drawAffine(offset)`; `localToParent()` is a `render::Affine2D` too (both
+combined step for step as the `sf::Transform`s they replaced). Hit-testing never asks a shape: it
+is `containsLocal()` / `localBounds()` per drawable (#692).
+
+**Textured batches (#755 S4).** Sprites, entities, particles, tile/colour layer chunks, the
+TerminalLayer (chunks, fallback, cursor), the scene transition and the Viewport3D blit draw
+through `RenderContext` with device texture handles (`PyTexture::handle()`): vertex lists with
+`ctx.draw(verts, handle, pipeline)` (`render::Vertex` is `sf::Vertex`'s layout; scratch buffers
+are `std::vector<render::Vertex>`), quads with `render::Sprite` (`sf::Sprite`'s vertices, drawn by
+`ctx.drawSmallStrip`, which transforms a draw of 4 vertices or fewer on the CPU as SFML's vertex
+cache did, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`CachePaint` and
+`Premultiplied` are defined in the backend only). A texture written by native GL (the 3D FBO's
+colour attachment) is created with `Origin::BottomLeft`, and the device turns its texture
+coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
+saves, restores and resets SFML's state, #583). Text is glyph quads on a page (S7, below). A user
+`Shader` is a device shader in the draw's `Pipeline` (S6, below). **Transform stack:** every
+context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity;
+transforms are pushed around leaf geometry only, never around a `render()`.
+
+**Render targets and passes (#755 S5).** Everything drawn offscreen is a `render::Target`
+(`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
+by `Target::create(size)`, which throws `DeviceError`): the Frame cache (`cache_subtree`,
+`clip_children`, a shader), the GridView raster and its rotation target, layer and terminal
+chunks, the screenshot target, `Sprite(snapshot=)` and the scene transition's two snapshots
+(made again when the game resolution changed). Drawing into one is a pass:
+`ctx.beginPass(target, clear, view)` (`clear` is an optional colour: nullopt loads what is
+there) or `ctx.beginBackbufferPass(clear, view)`; passes nest (LIFO), each has its own
+transform stack, and closing a nested pass on another target restores the outer one's view.
+`ctx.pushView(view)` changes the view of the current pass for a scope (the opacity group
+composites under `View::pixels(size)`). Views are `render::View` (world rectangle + pixel
+viewport, `src/render/RenderTypes.h`; never `sf::View`): `GameEngine::gameViewFor(size)` is the
+letterboxed game view, `EngineOverlay::view()` the window-pixel one, and `src/ViewMapping.h`
+maps pixels and coordinates through either. A composite draws the target's texture
+(`render::Sprite` + `target.handle()`, `Blend::Premultiplied`): target textures read and sample
+top-left first on every backend. Per-draw scratch targets come from `ctx.transient(size)`, lent
+for the rest of the outermost pass (two shader draws in one frame get two), pooled by exact size
+and destroyed after 240 idle frames: the opacity group and the Sprite/Caption shader
+intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks build) and the
+snippet shots, which S5 left byte-identical.
+
+**Deferred frames (#755 S8).** `RenderContext` records; the device draws later. Every draw
+copies its vertices into the context's `render::Frame` (uniform spans are offsets into its
+arena, resolved by the device), and `RenderDevice::submit(frame)` runs it when the OUTERMOST pass
+closes (each of a frame's backbuffer passes, a capture, a snapshot) or at `ctx.flush()`. So
+until then a draw has not happened, and everything it names must hold still: (1) a Frame's
+passes never nest: a scope with another opened inside it is split into segments (the outer one
+ends when the inner opens and resumes, no clear, its own view, when it closes), so passes run
+in the order immediate mode drew them: post-order, and a target drawn, sampled and drawn again
+in one frame or a `pushView` behave as before; transients stay lent until after the submit. (2)
+A texture, target or shader released on the device thread while a recorded command names it is
+queued (`render::noteRecordedUse`/`recordedUse` in `src/render/Texture.h`) and destroyed after
+the submit. (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
+`assertNotRecorded`): the glyph cache gives such a page a new texture and lets the old one live
+until the submit (`GlyphCache::texture`), which is also what keeps a page that grows mid-frame
+correct for the draws recorded against its old size. (4) Read inside a render with
+`ctx.read()`, which submits first (debug builds abort a device read of a target whose pass is
+not submitted). (5) `ctx.runNative()` (3D) submits first and runs at once, so its output
+precedes the composite recorded after it. (6) Record on the device thread only (debug builds
+abort). Errors a caller can cause are thrown at the draw or pass (uniform spans, the headless
+backbuffer via `acquireBackbuffer()`); a failure inside `submit()`, which runs in a pass scope's
+destructor, is an internal error. The device draws each command as immediate mode did (its
+transform, the 6-vertex quad as a strip): snippet shots are byte-identical to S7. Merging draws
+(CPU pre-transform, one draw per run of one texture and pipeline) was measured and left out:
+on Mesa llvmpipe (what the suite and Xvfb run on) it made text 49% slower (Ir +57%), fog-of-war
+9.5% faster (Ir -4.5%) and entities and shaders no faster (`tests/benchmarks/render_batch_bench.py`;
+recording itself costs 0-2% Ir against immediate mode). Revisit on a real GPU or SDL_GPU, where
+draw calls cost more. Gate: `tests/unit/render_deferred_probe_test.py`
+(hooks build).
+
+**Rendering is on the device thread (#755 S5).** Screenshots, `Window.screenshot()`,
+`Sprite(snapshot=)` and a scene transition's snapshots render, so they run on the main thread.
+From a thread that holds `mcrfpy.lock()`, `GameEngine::runOnDeviceThread()` posts the work to
+the main thread, which runs it in the lock's window (`parkForLockHolders`, both frame paths)
+while the holder waits, and hands back its result or exception; a thread without the lock (and
+a background clock owner, #411) gets a `RuntimeError` naming `mcrfpy.lock()`. The holder already
+has the lock, so the main thread is parked and cannot be waiting on it: no deadlock. Gate:
+`tests/regression/issue_755_offthread_capture_test.py`.
+
+**Shaders and uniforms (#755 S6).** A `Shader` (`PyShaderObject::program`) is a
+`render::Shader` (`src/render/Texture.h`): an RAII device handle made by
+`RenderDevice::createShader(source)`, which throws `ShaderError` with the info log (that text is
+`Shader()`'s `ValueError`). It is compiled on the device thread: `Shader()` goes through
+`runOnDeviceThread`, so a `mcrfpy.lock()` holder's compile (and its error) works and a thread
+without the lock gets the `RuntimeError`; it is released like a texture (queued off the device
+thread). A device without `caps().shaders` makes `Shader()` raise. A draw names the program in
+its `Pipeline{shader, blend}` and passes a `UniformSpan`, a snapshot copied into the frame's arena
+by `ctx.uniforms(...)` (valid until the outermost pass closes); the device applies it at that
+draw, in order, a later value of a name winning. Nothing writes uniforms into a program between
+draws: `PyShader::drawUniforms(ctx, shader, resolution, collection)` builds every draw's snapshot
+-- the shader's `set_uniform` values (kept on the `PyShaderObject`), then the engine's (`time`,
+`delta_time`, `resolution`, `mouse`), then the drawable's `UniformCollection::snapshot()` (bindings
+evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipeline, span)`). A
+`render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
+uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
+dialect's sampler. `caps().shader_dialect` names the convention the device compiles
+(`glsl120-sfml`: `gl_TexCoord[0]`, `gl_Color`, `uniform sampler2D texture`; the web shim's
+`glsl-es100-mcrf`: `v_texcoord`, `v_color`, `u_texture`); it is a name only (#731 makes one engine
+dialect), and Python cannot read it. Uniform locations are cached per program (SFML's own cache,
+the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
+Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
+`tests/unit/render_shaders_probe_test.py` (hooks build).
+
+**Text (#755 S7).** The engine draws its own text on every backend: `src/render/text/`, ported
+from SFML 2.6 (`sfml-port` in THIRD_PARTY_LICENSES.md). A `Font` (`render/text/Font.h`) is one
+FreeType face, its stroker and a `GlyphCache`; `PyFont` owns the one Font of a `mcrfpy.Font`, and
+its metrics (#478) and `Texture.from_font` read that face. A glyph is rasterised as `sf::Font`
+did it and packed into its character size's page exactly as SFML packed it (the page bytes, and
+so the pixels, are SFML's; a page's contents depend on the order glyphs are first asked for, so
+layout runs at the moments `sf::Text` ran it: lazily, on a bounds query or a draw). Pages are
+`mcrf::Image`s filled on the CPU; `GlyphCache::texture()` makes or updates the page's
+`render::Texture` only when it is drawn, on the device thread. A `TextLayout` is `sf::Text`
+without `sf::Transformable`: string (UTF-8), size, outline, letter and line spacing, colours; its
+glyph and outline quads, `localBounds()`, `globalBounds(placement)`, `findCharacterPos()` and
+`advance()` are computed on the CPU, so a Caption is made and measured with no display (#451) and
+no device. `draw(ctx, placement)` pushes the placement and draws the outline quads, then the fill
+quads, with `ctx.drawList` (a quad list never takes the small-strip CPU path, which would change
+a one-glyph text's pixels). The owner keeps the placement (Caption: `textPlacement()`, its
+position and baseline shift; a widget label: its rounded position). There is no italic, bold or
+underline. Gates: `tests/regression/issue_755_text_no_display_test.py`, the snippet shots.
+
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
-makes `Sound(...).play()` work without a held reference. Device resources (`sf::Sound`,
-`sf::Music`, `sf::SoundBuffer`, each of which opens the OpenAL device when constructed)
-exist only while `mcrf::audio::enabled()`. They live behind a `unique_ptr` in an
-`mcrf::audio::Source`, so that `shutdown()` (part of the exit teardown below) can close
-the device before `exit()`. Never add an `sf::` audio member anywhere else: an unused one
+makes `Sound(...).play()` work without a held reference. Device resources are backend
+objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
+`mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
+null device (`src/audio/NullAudio.cpp`), whose silent objects behave the same with no device (so
+code never asks whether audio is on). Only `src/backend/sfml/SfmlAudio.cpp` names `sf::` audio types (its objects open
+the OpenAL device). They live in an `mcrf::audio::Source`, so that `shutdown()` (part of the exit
+teardown below) can swap them for silent ones and close the device before `exit()`. A Buffer
+must outlive its Voices. Never hold a device object anywhere else: an unused `sf::` audio member
 on `GameEngine` kept a device open in every run, and it is what caused #400.
 
 **Exit teardown (#468).** Every Python reference the engine holds is released by ONE
@@ -1035,9 +1250,10 @@ stepping but stays alive while a non-daemon thread waits in `lock()` still hangs
 root, one per window, owned by `GameEngine` beside the window's `WindowInput`
 (`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
 content (the developer tools are its first occupant). Content joins and leaves only through
-`add()`/`remove()`. **Draw slot:** `doFrame()` only, in window pixels (a pixel view, not
-`gameView`), after `endRender()` and the profiler, and not at all while empty;
-never `renderScene()`, so no screenshot and no `get_metrics()` count shows it. **Routing:**
+`add()`/`remove()`. **Draw slot:** `doFrame()` only, a second pass on the backbuffer after the
+scene and the profiler, in window pixels (`EngineOverlay::view()`, not the game view), and not at
+all while empty; never `renderScene()`, so no screenshot and no `get_metrics()` count shows it
+(the `window_image` test hook draws it as a second pass over a capture). **Routing:**
 pointer input runs over the window's ordered roots `[overlay, current scene]`
 (`GameEngine::routeButton`/`routeScroll`/`routeHover`, `inputStack()`): the capture's holder
 first, whichever root it is under (`mcrf::rootOf`); else the overlay if its hit path is
@@ -1085,12 +1301,21 @@ identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
 non-stealing call, an unreleased `from_arg()`, the pin touched outside its owner, a
 `tp_traverse`/`tp_clear` reaching into the C++ object without `owns_exclusively`, a parent
 link without `canAdopt` (`adopt-unchecked`), an entity-list insert without
-`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text
+`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text in `src/backend/`
 (`setString`/`getString`/`setTitle`/window `create`) not passed through `mcrf::from_utf8`/`to_utf8`
-(`text-unencoded`, #477). Every
+from `backend/sfml/SfmlUtf8.h` (`text-unencoded`, #477; engine code has no backend text API since
+#755 S7: `TextLayout::setString` takes UTF-8 by type), and a value or input-enum type spelled `sf::` outside the backends
+(`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
+SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
+a `backend/` header included outside `src/backend/` or another backend's inside one, or an
+include of the web shim's `SDL2Types.h` / `SDL2Renderer.h`; only `src/backend/sfml/` and
+`src/platform/` may use SFML, and `src/backend/null/` none at all). Every
 constructed type must be classified identity/value in its `TYPE_CLASS` table. The baseline
-(`tools/lint_bindings_baseline.txt`) is empty and may only shrink; the pre-commit hook and
-CI fail on any finding. `tools/refactor_check.py FILE --site KEY` is the fast per-file
+(`tools/lint_bindings_baseline.txt`) is empty and may only shrink; `backend-leak` has its own,
+`tools/lint_backend_baseline.txt`, empty since #755 S11 and also shrink-only. A backend finding
+in `src/Common.h` or `src/EngineTypes.h` (`HARD_FILES`) can never be baselined: it always fails,
+and `--update-baseline` refuses it even with `--allow-growth`. The pre-commit
+hook and CI fail on any finding either baseline does not cover. `tools/refactor_check.py FILE --site KEY` is the fast per-file
 check (syntax-only compile + lint) used for migrations.
 
 #### Collection Patterns
@@ -1174,7 +1399,8 @@ timer = mcrfpy.Timer("test", run_test, 100)
 ### Key Testing Principles
 - **Screenshots draw, then capture (#568)**: `automation.screenshot()` / `Window.screenshot()`
   render the current state into an offscreen target and save it, synchronously, wherever they
-  are called: inside a Timer callback or outside, headless or windowed. A shot inside a callback
+  are called: inside a Timer callback or outside, headless or windowed, on the main thread or
+  in a thread holding `mcrfpy.lock()` (the main thread draws it, #755). A shot inside a callback
   includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
   shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
   and the developer tools (the engine overlay) are not part of it. A shot from a warnings hook during a draw raises.

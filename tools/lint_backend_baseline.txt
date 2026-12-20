@@ -1,0 +1,4 @@
+# lint_bindings.py backend-leak allowlist (#755). Each line: <count> rule|file|function|detail.
+# Engine code that uses SFML outside src/backend/sfml/ and src/platform/. Empty since #755 S11,
+# and it only shrinks: new code must not add entries. Common.h and EngineTypes.h can never be
+# listed (HARD_FILES).

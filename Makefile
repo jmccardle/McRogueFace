@@ -23,6 +23,10 @@
 #   make python-wasm  - Cross-build modules/cpython for Emscripten (for wasm; needs emsdk_env.sh)
 #   make free-threaded - Build McRogueFace against __lib_ft/ in build-ft/
 #
+# Null backend (#755): no window, no rasterizer, no audio device; links no SFML/GL/X11:
+#   make null         - Build build-null/mcrogueface (-DMCRF_BACKEND=null; --headless only)
+#   make null-test    - Build it, then run its test (tests/integration/null_backend_test.py)
+#
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
 #   make callgrind SCRIPT=tests/benchmarks/foo.py - Callgrind a headless benchmark
@@ -54,6 +58,7 @@
 .PHONY: package-windows package-linux package-all package-web
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
+.PHONY: null null-test
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -215,6 +220,8 @@ check-snippets: linux
 # Render a deterministic preview PNG for every snippet into snippet-shots/ (gitignored;
 # the images belong in the doc-site repo, which pulls them from here -- see #381). The
 # images are a visual-regression oracle: a changed PNG means behaviour changed.
+# To compare two builds pixel by pixel (#755): generate_snippet_shots.py --out DIR on each,
+# then tools/shot_diff.py BASE_DIR TIP_DIR (the workflow is in that tool's docstring).
 snippet-shots: linux
 	@python3 tools/generate_snippet_shots.py
 
@@ -277,6 +284,16 @@ hooks:
 
 hooks-test: hooks
 	cd tests && MCRF_BUILD_DIR=../build-hooks python3 run_tests.py -j $(TEST_JOBS) --exclude=packaging
+
+# The null backend (#755 S12): a Release build with no SFML, GL or X11 (src/backend/null/).
+# Its test runs from the default suite too (it needs build-null/, an external input there).
+null:
+	@mkdir -p build-null
+	@cd build-null && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=null && make -j$(JOBS)
+	@echo "Null-backend build complete! Output: build-null/mcrogueface"
+
+null-test: null
+	python3 tests/integration/null_backend_test.py
 
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to

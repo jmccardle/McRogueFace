@@ -2,16 +2,18 @@
 #include "Common.h"
 #include "Python.h"
 #include "UIDrawable.h"
-#include "Display.h"
 #include "PyDrawable.h"
 #include "PyTextBaseline.h"
+#include "render/text/TextLayout.h"
 
 class PyFont;
 
 class UICaption: public UIDrawable
 {
 public:
-    sf::Text text;
+    // #755 S7: the text, laid out on the CPU from font_data's engine font (render/text/).
+    // Its string is the UTF-8 the caption was given (#477). Placed by textPlacement().
+    mcrf::render::text::TextLayout text;
     UICaption(); // Default constructor with safe initialization
 
     // #478: the font the text is drawn with, and where its metrics come from. Set
@@ -26,32 +28,36 @@ public:
     // first baseline to where `baseline` wants it. False when that needs the font's
     // ascent and the font has none at this size.
     bool baselineShift(float& dy) const;
-    // Applies the baseline shift to `text` (its origin; #692: never the drawable's origin or
-    // rotation, which drawTransform() applies at draw time), so `text` holds the unrotated
-    // layout placement. False, leaving `text` unchanged, when baselineShift() fails.
+    // Records the baseline shift (text_dy) that textPlacement() applies (#692: never the
+    // drawable's origin or rotation, which drawAffine() applies at draw time). False, leaving
+    // it unchanged, when baselineShift() fails.
     bool syncTextLayout();
+    // Where the text's own space goes in the caption's parent: the first baseline of the text
+    // space (y = font size) moved by the baseline shift, at pos. sf::Transformable's placement
+    // of the old sf::Text (position pos, origin (0, -text_dy)), so bounds and pixels are its.
+    mcrf::render::Affine2D textPlacement() const;
+    float text_dy = 0.0f;
     // syncTextLayout() for the Python-facing paths: ValueError when it fails.
     bool syncTextLayoutOrRaise();
-    void render(sf::Vector2f, sf::RenderTarget&) override final;
+    void render(mcrf::Vector2f, mcrf::render::RenderContext&) override final;
     PyObjectsEnum derived_type() override final;
     
     // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
-    void onPositionChanged() override;
     
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool setProperty(const std::string& name, const std::string& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
     bool getProperty(const std::string& name, std::string& value) const override;
 
     bool hasProperty(const std::string& name) const override;
@@ -65,8 +71,6 @@ public:
 
     static PyObject* get_float_member(PyUICaptionObject* self, void* closure);
     static int set_float_member(PyUICaptionObject* self, PyObject* value, void* closure);
-    static PyObject* get_vec_member(PyUICaptionObject* self, void* closure);
-    static int set_vec_member(PyUICaptionObject* self, PyObject* value, void* closure);
     static PyObject* get_color_member(PyUICaptionObject* self, void* closure);
     static int set_color_member(PyUICaptionObject* self, PyObject* value, void* closure);
     static PyObject* get_advance(PyUICaptionObject* self, void* closure);
@@ -190,8 +194,7 @@ namespace mcrfpydef {
         // TODO - move tp_new to .cpp file as a static function (UICaption::new)
         .tp_new = [](PyTypeObject* type, PyObject* args, PyObject* kwds) -> PyObject*
         {
-            // #451: text is laid out from the font's glyph atlas, a GL texture
-            if (!mcrf::require_display_py("Caption()")) return NULL;
+            // #755 S7: text is laid out on the CPU; no display is needed until it is drawn (#451)
             PyUICaptionObject* self = (PyUICaptionObject*)type->tp_alloc(type, 0);
             if (self) {
                 self->data = std::make_shared<UICaption>();

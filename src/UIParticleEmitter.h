@@ -58,12 +58,12 @@ public:
     void setMaxParticles(int n);
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPARTICLEEMITTER; }
     // Geometry (#692): particles live in parent coordinates; the emitter is never hit
-    sf::FloatRect localBounds() const override;
-    bool containsLocal(sf::Vector2f) const override { return false; }
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    bool containsLocal(mcrf::Vector2f) const override { return false; }
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position.x += dx; position.y += dy; }
     void resize(float w, float h) override {}
 
@@ -74,10 +74,10 @@ public:
     // Configuration (validated by the Python setters; see UIParticleEmitter.cpp)
     double rate = 10.0;                 // particles per second
     float life_min = 1.0f, life_max = 1.0f;
-    sf::Vector2f vel_min{0, 0}, vel_max{0, 0};
-    sf::Vector2f accel{0, 0};
-    sf::Color color_start = sf::Color::White;
-    sf::Color color_end = sf::Color(255, 255, 255, 0);
+    mcrf::Vector2f vel_min{0, 0}, vel_max{0, 0};
+    mcrf::Vector2f accel{0, 0};
+    mcrf::Color color_start = mcrf::Color::White;
+    mcrf::Color color_end = mcrf::Color(255, 255, 255, 0);
     float size_start = 4.0f, size_end = 4.0f;
     int max_particles = 1000;
     uint32_t seed = 0;
@@ -123,7 +123,7 @@ private:
     std::vector<float> px, py, vx, vy, age, life;
     double emit_accum = 0.0;            // fractional particles owed by `rate`
     uint64_t rng_state = 0;             // PCG32
-    std::vector<sf::Vertex> verts;      // render scratch, reused between frames
+    std::vector<mcrf::render::Vertex> verts;   // render scratch, reused between frames
 
     uint32_t nextU32();
     float nextUnit();                   // [0, 1)

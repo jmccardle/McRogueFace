@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include "platform/Platform.h"  // #755: RawEvent
 #include "Python.h"
 #include <string>
 #include <chrono>
@@ -47,20 +48,20 @@ public:
     static PyObject* _keyUp(PyObject* self, PyObject* args);
     
     // Helper functions
-    static void injectMouseEvent(sf::Event::EventType type, int x, int y, sf::Mouse::Button button = sf::Mouse::Left, float scrollDelta = 0.0f, bool horizontal = false);
+    static void injectMouseEvent(mcrf::platform::RawEvent::Type type, int x, int y, mcrf::MouseButton button = mcrf::MouseButton::Left, float scrollDelta = 0.0f, bool horizontal = false);
     // #367 - Window-level events (LostFocus, GainedFocus) carry no payload at all, so
     // they do not belong in injectMouseEvent's coordinate-bearing signature.
-    static void injectWindowEvent(sf::Event::EventType type);
-    static void injectKeyEvent(sf::Event::EventType type, sf::Keyboard::Key key);
+    static void injectWindowEvent(mcrf::platform::RawEvent::Type type);
+    static void injectKeyEvent(mcrf::platform::RawEvent::Type type, mcrf::Key key);
     static void injectTextEvent(uint32_t codepoint);  // #495
     static bool isTypeable(Py_UCS4 ch);  // #495: printable, i.e. text rather than a key
     // #433 - The key typing a character (US layout); false if no key types it.
-    static bool charToKeyStroke(Py_UCS4 ch, sf::Keyboard::Key* key, bool* shift);
-    static sf::Keyboard::Key stringToKey(const std::string& keyName);
+    static bool charToKeyStroke(Py_UCS4 ch, mcrf::Key* key, bool* shift);
+    static mcrf::Key stringToKey(const std::string& keyName);
     static void sleep_ms(int milliseconds);
     
     // #601 - The engine's pointer position, game coordinates (rounded); (0, 0) without an engine.
-    static sf::Vector2i pointerPosition();
+    static mcrf::Vector2i pointerPosition();
 
 private:
     static GameEngine* getGameEngine();

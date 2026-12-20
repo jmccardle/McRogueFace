@@ -1,0 +1,65 @@
+#pragma once
+// #755: the backend interface (plan-755 §2.2). A backend (src/backend/<name>/) implements it;
+// engine code reaches it through RenderContext and never includes a backend header (the
+// backend defines render::createDevice(), render/DeviceFactory.h). Device calls are made on the device
+// thread only (render/Texture.h states the rule and its exemptions).
+
+#include "render/RenderTypes.h"
+
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+
+namespace mcrf::render {
+
+struct DeviceError : std::runtime_error { using std::runtime_error::runtime_error; };
+struct ShaderError : DeviceError { using DeviceError::DeviceError; };   // what() is the info log
+
+class RenderDevice {
+public:
+    virtual ~RenderDevice() = default;
+    // Evaluated on first call: probing the GPU needs a context, which needs a display (#451).
+    // Callable from any thread (immutable once known): a Texture made off the device thread
+    // checks its size against max_texture_size without touching the device.
+    virtual const Caps& caps() const = 0;
+
+    // Textures. createTexture throws DeviceError when the texture cannot be made.
+    virtual TextureHandle createTexture(const TextureDesc&) = 0;
+    virtual void destroyTexture(TextureHandle) = 0;
+    virtual mcrf::Vector2u textureSize(TextureHandle) const = 0;
+    // RGBA8, rows top to bottom, `region` in texels with a top-left origin; row_bytes is the
+    // source stride. Contents change between submissions only.
+    virtual void upload(TextureHandle, mcrf::IntRect region, const std::uint8_t* rgba,
+                        std::size_t row_bytes) = 0;
+    // Synchronous. Throw DeviceError when !caps().readback or the read fails.
+    virtual Image read(TextureHandle, mcrf::IntRect region) = 0;
+    virtual Image readBackbuffer() = 0;
+
+    // Shaders: fragment source in caps().shader_dialect. Throws ShaderError with the info log.
+    virtual ShaderHandle createShader(std::string_view fragment_source) = 0;
+    virtual void destroyShader(ShaderHandle) = 0;
+
+    // Frames: runs the passes in order (post-order, see Frame), each from its start: clear the
+    // whole target if the pass says so (else keep its contents), set its view, then its draws
+    // in order. Never nested. A texture, shader or target a command names stays alive until
+    // submit returns (render/Texture.h: recorded uses). Errors here are internal ones: the
+    // context validates what a caller can get wrong when it records.
+    virtual void submit(const Frame&) = 0;
+    virtual mcrf::Vector2u backbufferSize() const = 0;
+    // Make the backbuffer ready to be drawn into (the headless one is created here, #451).
+    // Throws DeviceError when it cannot be. The context calls it when a backbuffer pass opens,
+    // so the failure is reported where the pass is asked for, not at submit.
+    virtual void acquireBackbuffer() = 0;
+    virtual void present() = 0;
+
+    // The composite slot (3D, §2.6). Only when caps().native_gl.
+    virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
+    // Run raw GL at once, between submissions (RenderContext::runNative submits what it has
+    // recorded first), on the GL context of `target` (a render target, or null for the
+    // backbuffer), with the backend's state saved, restored and its cache reset afterwards
+    // (#583).
+    virtual void runNative(TextureHandle target, const std::function<void()>& gl_work) = 0;
+};
+
+} // namespace mcrf::render

@@ -10,6 +10,22 @@ review -- see Gitea #381.
 
     python3 tools/generate_snippet_shots.py            # capture all
     python3 tools/generate_snippet_shots.py 086 224    # capture a subset (by number)
+    python3 tools/generate_snippet_shots.py --out DIR -j 8   # elsewhere, 8 at a time
+
+--out writes the images to DIR instead of snippet-shots/; tools/shot_diff.py compares two
+such directories pixel by pixel (the desktop pixel gate of #755, workflow in its docstring).
+
+ENVIRONMENT. The pixels depend on the Mesa rasterizer: shots must come from llvmpipe, Mesa's
+default software GL. Under GALLIUM_DRIVER=softpipe (the slow reference rasterizer) about 168
+of 358 shots differ from an llvmpipe capture, 2D ones by one level in a channel and 3D ones
+(Viewport3D) by up to ~190 levels on edge pixels. Xvfb depth (16/24/30), -noreset, screen
+size, LIBGL_ALWAYS_SOFTWARE, LP_NUM_THREADS and LP_NATIVE_VECTOR_WIDTH made no difference.
+So this tool starts its own Xvfb (1280x1024x24 -noreset, a free display number, stopped at
+exit), runs the engine with DISPLAY pointing at it and GALLIUM_DRIVER=llvmpipe, and ignores
+any DISPLAY or GALLIUM_DRIVER it inherits; wrapping it in xvfb-run is harmless but
+unnecessary:
+
+    python3 tools/generate_snippet_shots.py -j 8 --out <empty dir>
 
 For each snippet it runs a THREE-stage --exec chain in headless mode:
 
@@ -37,9 +53,11 @@ above applies for now.
 """
 
 import argparse
+import concurrent.futures
 import os
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import snippet_run  # noqa: E402
@@ -50,10 +68,17 @@ BUILD_DIR = os.path.abspath(os.environ.get("MCRF_BUILD_DIR", os.path.join(ROOT, 
 MCROGUEFACE = os.path.join(BUILD_DIR, "mcrogueface")
 SEED = os.path.join(SNIPPET_DIR, "_seed.py")
 SCREENSHOT = os.path.join(SNIPPET_DIR, "_screenshot.py")
-SHOT_DIR = os.path.join(ROOT, "snippet-shots")
+SHOT_DIR = os.path.join(ROOT, "snippet-shots")  # replaced by --out
 
-# Per-run scratch working directory (the engine writes into its cwd; see stamp_snippets.py).
-SCRATCH = None  # set by main(): a per-run working directory (tools/snippet_run.py)
+# A private working directory per worker thread (the engine writes into its cwd; see
+# tools/snippet_run.py), so parallel runs never share one.
+_worker = threading.local()
+
+
+def worker_scratch():
+    if not hasattr(_worker, "scratch"):
+        _worker.scratch = snippet_run.scratch_cwd(BUILD_DIR, "mcrf-shots-")
+    return _worker.scratch
 
 DEFAULT_SETUP_STEPS = 3
 TIMEOUT = 30
@@ -129,7 +154,7 @@ def capture(path, env_base):
         proc = subprocess.run(
             [MCROGUEFACE, "--headless",
              "--exec", SEED, "--exec", path, "--exec", SCREENSHOT],
-            capture_output=True, text=True, timeout=TIMEOUT, cwd=SCRATCH, env=env,
+            capture_output=True, text=True, timeout=TIMEOUT, cwd=worker_scratch(), env=env,
         )
     except subprocess.TimeoutExpired:
         return "fail", "timeout"
@@ -148,11 +173,41 @@ def capture(path, env_base):
     return "fail", f"no SHOT_OK (exit {proc.returncode})"
 
 
+def start_xvfb():
+    """Start a private Xvfb with fixed settings; return (process, display name).
+
+    The fixed server, not whatever DISPLAY the caller has, is what keeps captures
+    comparable. Xvfb picks a free display number itself and reports it on -displayfd.
+    """
+    rfd, wfd = os.pipe()
+    try:
+        proc = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1280x1024x24", "-noreset"],
+            pass_fds=(wfd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        sys.exit("generate_snippet_shots: Xvfb not found (install xvfb)")
+    finally:
+        os.close(wfd)
+    with os.fdopen(rfd) as f:
+        number = f.readline().strip()
+    if not number.isdigit():
+        proc.kill()
+        sys.exit("generate_snippet_shots: Xvfb did not start")
+    return proc, ":" + number
+
+
 def main():
+    global SHOT_DIR
     ap = argparse.ArgumentParser(description="Generate snippet preview screenshots.")
     ap.add_argument("only", nargs="*",
                     help="capture only these snippet numbers (e.g. 086 224)")
+    ap.add_argument("--out", metavar="DIR", default=SHOT_DIR,
+                    help="directory to write the PNGs to (default: snippet-shots/)")
+    ap.add_argument("-j", "--jobs", type=int, default=1,
+                    help="snippets to capture at once (default 1)")
     args = ap.parse_args()
+    if args.jobs < 1:
+        sys.exit(f"-j must be at least 1, not {args.jobs}")
 
     # Validate the request before anything else: a typo'd number must not look like
     # "0 captured, 0 failed".
@@ -169,11 +224,21 @@ def main():
 
     if not os.path.exists(MCROGUEFACE):
         sys.exit(f"engine not built: {MCROGUEFACE} (run `make` first, or set MCRF_BUILD_DIR)")
-    global SCRATCH
-    SCRATCH = snippet_run.scratch_cwd(BUILD_DIR, "mcrf-shots-")
-
+    SHOT_DIR = os.path.abspath(args.out)
     os.makedirs(SHOT_DIR, exist_ok=True)
+    xvfb, display = start_xvfb()
+    try:
+        run(args, wanted, display)
+    finally:
+        xvfb.terminate()
+        xvfb.wait()
+
+
+def run(args, wanted, display):
     env_base = os.environ.copy()
+    env_base["DISPLAY"] = display
+    env_base["GALLIUM_DRIVER"] = "llvmpipe"
+    env_base.pop("LIBGL_ALWAYS_SOFTWARE", None)
     lib = os.path.join(BUILD_DIR, "lib")
     env_base["LD_LIBRARY_PATH"] = os.pathsep.join(
         p for p in (lib, env_base.get("LD_LIBRARY_PATH", "")) if p
@@ -183,8 +248,9 @@ def main():
              if wanted is None or number_of(p) in wanted]
 
     captured, skipped, failed = 0, 0, []
-    for path in paths:
-        status, detail = capture(path, env_base)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(lambda p: capture(p, env_base), paths))
+    for path, (status, detail) in zip(paths, results):
         name = os.path.basename(path)
         if status == "ok":
             captured += 1

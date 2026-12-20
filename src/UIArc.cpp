@@ -19,13 +19,13 @@
 
 UIArc::UIArc()
     : center(0.0f, 0.0f), radius(0.0f), start_angle(0.0f), end_angle(90.0f),
-      color(sf::Color::White), thickness(1.0f), vertices_dirty(true)
+      color(mcrf::Color::White), thickness(1.0f), vertices_dirty(true)
 {
     position = center;
 }
 
-UIArc::UIArc(sf::Vector2f center, float radius, float startAngle, float endAngle,
-             sf::Color color, float thickness)
+UIArc::UIArc(mcrf::Vector2f center, float radius, float startAngle, float endAngle,
+             mcrf::Color color, float thickness)
     : center(center), radius(radius), start_angle(startAngle), end_angle(endAngle),
       color(color), thickness(thickness), vertices_dirty(true)
 {
@@ -88,7 +88,7 @@ UIArc& UIArc::operator=(UIArc&& other) noexcept {
 
 void UIArc::rebuildVertices() {
     vertices.clear();
-    vertices.setPrimitiveType(sf::TriangleStrip);
+    std::vector<mcrf::render::Vertex> strip;   // inner, outer, inner, outer, ...
 
     // Calculate the arc parameters
     float inner_radius = radius - thickness / 2.0f;
@@ -108,8 +108,8 @@ void UIArc::rebuildVertices() {
     float angle_step = angle_span / num_segments;
 
     // Apply opacity to color
-    sf::Color render_color = color;
-    render_color.a = static_cast<sf::Uint8>(render_color.a * opacity);
+    mcrf::Color render_color = color;
+    render_color.a = static_cast<std::uint8_t>(render_color.a * opacity);
 
     // Build the triangle strip
     for (int i = 0; i <= num_segments; ++i) {
@@ -118,24 +118,25 @@ void UIArc::rebuildVertices() {
         float sin_a = std::sin(angle);
 
         // Inner vertex
-        sf::Vector2f inner_pos(
+        mcrf::Vector2f inner_pos(
             center.x + inner_radius * cos_a,
             center.y + inner_radius * sin_a
         );
-        vertices.append(sf::Vertex(inner_pos, render_color));
+        strip.push_back({inner_pos, render_color, {0.f, 0.f}});
 
         // Outer vertex
-        sf::Vector2f outer_pos(
+        mcrf::Vector2f outer_pos(
             center.x + outer_radius * cos_a,
             center.y + outer_radius * sin_a
         );
-        vertices.append(sf::Vertex(outer_pos, render_color));
+        strip.push_back({outer_pos, render_color, {0.f, 0.f}});
     }
+    mcrf::render::geom::stripToList(strip.data(), strip.size(), vertices);
 
     vertices_dirty = false;
 }
 
-void UIArc::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void UIArc::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     if (!visible) return;
 
     if (vertices_dirty) {
@@ -143,11 +144,12 @@ void UIArc::render(sf::Vector2f offset, sf::RenderTarget& target) {
     }
 
     // #692: the vertices stay in unrotated parent coordinates (around `center`, which is
-    // `position`); drawTransform() turns them about pos + origin.
-    target.draw(vertices, drawTransform(offset));
+    // `position`); drawAffine() turns them about pos + origin.
+    auto placed = ctx.push(drawAffine(offset));
+    ctx.draw(vertices);
 }
 
-bool UIArc::containsLocal(sf::Vector2f local) const {
+bool UIArc::containsLocal(mcrf::Vector2f local) const {
     const float dist = std::sqrt(local.x * local.x + local.y * local.y);
     float inner_radius = radius - thickness / 2.0f;
     const float outer_radius = radius + thickness / 2.0f;
@@ -163,20 +165,20 @@ bool UIArc::containsLocal(sf::Vector2f local) const {
     return t <= std::abs(span);
 }
 
-sf::FloatRect UIArc::sectorBounds(sf::Vector2f c, float turn) const {
+mcrf::FloatRect UIArc::sectorBounds(mcrf::Vector2f c, float turn) const {
     float inner_radius = radius - thickness / 2.0f;
     const float outer_radius = radius + thickness / 2.0f;
     if (inner_radius < 0) inner_radius = 0;
     const float span = end_angle - start_angle;
     if (std::abs(span) >= 360.0f)
-        return sf::FloatRect(c.x - outer_radius, c.y - outer_radius, 2 * outer_radius, 2 * outer_radius);
+        return mcrf::FloatRect(c.x - outer_radius, c.y - outer_radius, 2 * outer_radius, 2 * outer_radius);
     const float a0 = std::min(start_angle, end_angle) + turn;
     const float a1 = std::max(start_angle, end_angle) + turn;
     const float d2r = static_cast<float>(M_PI) / 180.0f;
-    sf::Vector2f lo(c), hi(c);
+    mcrf::Vector2f lo(c), hi(c);
     bool first = true;
     auto add = [&](float deg, float r) {
-        const sf::Vector2f p(c.x + r * std::cos(deg * d2r), c.y + r * std::sin(deg * d2r));
+        const mcrf::Vector2f p(c.x + r * std::cos(deg * d2r), c.y + r * std::sin(deg * d2r));
         if (first) { lo = hi = p; first = false; return; }
         lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
         hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
@@ -185,16 +187,16 @@ sf::FloatRect UIArc::sectorBounds(sf::Vector2f c, float turn) const {
     add(a1, inner_radius); add(a1, outer_radius);
     // the outer arc's extremes on the axes it sweeps across
     for (float k = std::ceil(a0 / 90.0f) * 90.0f; k <= a1; k += 90.0f) add(k, outer_radius);
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
-sf::FloatRect UIArc::localBounds() const {
+mcrf::FloatRect UIArc::localBounds() const {
     return sectorBounds({0.f, 0.f}, 0.f);
 }
 
 // A sector turned about any pivot is the same sector about its moved centre, its angles
 // turned by the rotation.
-sf::FloatRect UIArc::drawnBounds() const {
+mcrf::FloatRect UIArc::drawnBounds() const {
     return sectorBounds(localToParentPoint({0.f, 0.f}), rotation);
 }
 
@@ -202,9 +204,9 @@ PyObjectsEnum UIArc::derived_type() {
     return PyObjectsEnum::UIARC;
 }
 
-sf::FloatRect UIArc::layoutBounds() const {
+mcrf::FloatRect UIArc::layoutBounds() const {
     float outer_radius = radius + thickness / 2.0f;
-    return sf::FloatRect(
+    return mcrf::FloatRect(
         center.x - outer_radius,
         center.y - outer_radius,
         outer_radius * 2,
@@ -258,7 +260,7 @@ bool UIArc::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIArc::setProperty(const std::string& name, const sf::Color& value) {
+bool UIArc::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "color") {
         setColor(value);
         markDirty();  // #144 - Content change
@@ -267,7 +269,7 @@ bool UIArc::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIArc::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UIArc::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     if (name == "center") {
         setCenter(value);
         markCompositeDirty();  // #144 - Position change, texture still valid
@@ -296,7 +298,7 @@ bool UIArc::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIArc::getProperty(const std::string& name, sf::Color& value) const {
+bool UIArc::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "color") {
         value = color;
         return true;
@@ -304,7 +306,7 @@ bool UIArc::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIArc::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UIArc::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     if (name == "center") {
         value = center;
         return true;
@@ -329,7 +331,7 @@ PyObject* UIArc::get_center(PyUIArcObject* self, void* closure) {
 }
 
 int UIArc::set_center(PyUIArcObject* self, PyObject* value, void* closure) {
-    sf::Vector2f center;
+    mcrf::Vector2f center;
     if (!mcrf::to_vector2f(value, center, "center")) return -1;
     self->data->setCenter(center);
     self->data->markCompositeDirty(); // #291: position change
@@ -382,7 +384,7 @@ PyObject* UIArc::get_color(PyUIArcObject* self, void* closure) {
 }
 
 int UIArc::set_color(PyUIArcObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setColor(color);
     self->data->markDirty(); // #291: color change
@@ -509,13 +511,13 @@ int UIArc::init(PyUIArcObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Parse center position
-    sf::Vector2f center(0.0f, 0.0f);
+    mcrf::Vector2f center(0.0f, 0.0f);
     if (center_obj) {
         if (!mcrf::to_vector2f(center_obj, center, "center")) return -1;
     }
 
     // Parse color
-    sf::Color color = sf::Color::White;
+    mcrf::Color color = mcrf::Color::White;
     if (color_obj && color_obj != Py_None) {
         if (!PyColor::to_color(color_obj, color)) return -1;  // #450
     }

@@ -10,80 +10,99 @@
 PySound::PySound(const std::string& filename)
     : source(filename)
 {
-    if (!mcrf::audio::enabled()) {
-        loaded = mcrf::audio::probe_file(filename, duration);
+    device.backend = &mcrf::audio::backend();
+    device.buffer = device.backend->load(filename);
+    if (!device.buffer) {
+        useSilence();
         return;
     }
-    device = std::make_unique<Device>();
-    if (device->buffer.loadFromFile(filename)) {
-        device->sound.setBuffer(device->buffer);
-        duration = device->buffer.getDuration().asSeconds();
-        loaded = true;
-    }
+    duration = device.buffer->duration();
+    loaded = true;
+    device.voice = device.backend->voice(*device.buffer);
+    applySettings(*device.voice);
 }
 
 PySound::PySound(std::shared_ptr<SoundBufferData> bufData)
     : source("<SoundBuffer>"), bufferData(bufData)
 {
-    if (!bufData || bufData->samples.empty()) return;
-    loaded = true;
+    if (!bufData || bufData->samples.empty()) {
+        useSilence();
+        return;
+    }
     duration = bufData->duration();
-    if (!mcrf::audio::enabled()) return;
-    device = std::make_unique<Device>();
-    // Rebuild the sf::SoundBuffer from sample data directly
-    // (avoids copy-assign which is deleted on SDL2 backend)
-    device->buffer.loadFromSamples(bufData->samples.data(), bufData->samples.size(),
-                                   bufData->channels, bufData->sampleRate);
-    device->sound.setBuffer(device->buffer);
+    device.backend = &mcrf::audio::backend();
+    device.buffer = device.backend->buffer(bufData->samples.data(), bufData->samples.size(),
+                                           bufData->channels, bufData->sampleRate);
+    if (!device.buffer) {
+        useSilence();
+        return;
+    }
+    loaded = true;
+    device.voice = device.backend->voice(*device.buffer);
+    applySettings(*device.voice);
+}
+
+void PySound::useSilence()
+{
+    device.varied.clear();
+    device.voice = mcrf::audio::silent_voice();
+    device.buffer = mcrf::audio::silent_buffer(duration);
+    device.backend = &mcrf::audio::null_backend();
+}
+
+void PySound::applySettings(mcrf::audio::Voice& v) const
+{
+    v.setVolume(volume);
+    v.setPitch(pitch);
+    v.setLoop(loop);
 }
 
 bool PySound::active() const
 {
-    if (!device) return false;
-    if (device->sound.getStatus() == sf::Sound::Playing) return true;
-    for (const auto& v : device->varied)
-        if (v->getStatus() == sf::Sound::Playing) return true;
+    if (device.voice->playing()) return true;
+    for (const auto& v : device.varied)
+        if (v->playing()) return true;
     return false;
 }
 
 void PySound::releaseDevice()
 {
-    device.reset();
+    useSilence();
 }
 
 void PySound::play()
 {
-    if (!loaded || !device) return;
-    device->sound.play();
-    mcrf::audio::retain(shared_from_this());
+    if (!loaded) return;
+    device.voice->play();
+    if (active()) mcrf::audio::retain(shared_from_this());
 }
 
 void PySound::pause()
 {
-    if (device) device->sound.pause();
+    device.voice->pause();
 }
 
 void PySound::stop()
 {
-    if (!device) return;
-    device->sound.stop();
-    device->varied.clear();
+    device.voice->stop();
+    device.varied.clear();
 }
 
 bool PySound::playVoice(float voicePitch, float voiceVolume)
 {
-    if (!loaded || !device) return false;
-    auto& voices = device->varied;
+    if (!loaded) return false;
+    auto& voices = device.varied;
     voices.erase(std::remove_if(voices.begin(), voices.end(),
-                                [](const std::unique_ptr<sf::Sound>& v) {
-                                    return v->getStatus() == sf::Sound::Stopped;
+                                [](const std::unique_ptr<mcrf::audio::Voice>& v) {
+                                    return v->state() == mcrf::audio::State::Stopped;
                                 }),
                  voices.end());
-    auto voice = std::make_unique<sf::Sound>(device->buffer);
+    auto voice = device.backend->voice(*device.buffer);
     voice->setPitch(voicePitch);
     voice->setVolume(voiceVolume);
     voice->setLoop(loop);
     voice->play();
+    if (!voice->playing()) return false;
     voices.push_back(std::move(voice));
     mcrf::audio::retain(shared_from_this());
     return true;
@@ -97,7 +116,7 @@ float PySound::getVolume() const
 void PySound::setVolume(float vol)
 {
     volume = std::max(0.0f, std::min(100.0f, vol));
-    if (device) device->sound.setVolume(volume);
+    device.voice->setVolume(volume);
 }
 
 bool PySound::getLoop() const
@@ -108,12 +127,12 @@ bool PySound::getLoop() const
 void PySound::setLoop(bool l)
 {
     loop = l;
-    if (device) device->sound.setLoop(loop);
+    device.voice->setLoop(loop);
 }
 
 bool PySound::isPlaying() const
 {
-    return device && device->sound.getStatus() == sf::Sound::Playing;
+    return device.voice->playing();
 }
 
 float PySound::getDuration() const
@@ -129,7 +148,7 @@ float PySound::getPitch() const
 void PySound::setPitch(float p)
 {
     pitch = std::max(0.01f, p);
-    if (device) device->sound.setPitch(pitch);
+    device.voice->setPitch(pitch);
 }
 
 PyObject* PySound::repr(PyObject* obj)

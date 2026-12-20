@@ -60,8 +60,9 @@ public:
 
     // ---- GridLayer / TileLayer --------------------------------------------------------
     void resize(int new_grid_x, int new_grid_y) override;
-    void renderChunkToTexture(int chunk_x, int chunk_y, int cell_width, int cell_height) override;
-    void render(sf::RenderTarget& target,
+    void renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk_x, int chunk_y,
+                              int cell_width, int cell_height) override;
+    void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
                int left_edge, int top_edge, int x_limit, int y_limit,
                float zoom, int cell_width, int cell_height) override;
@@ -131,8 +132,8 @@ public:
     // `keystroke`: the engine's Keystroke serial (InputEvent::keystroke) of the key or text
     // event being handled, so a keystroke is not sent twice (#564); 0 when the input is not the
     // live event (no pairing, no hold-back).
-    static bool hasKey(sf::Keyboard::Key key);   // in the key table (#598: every Key is)
-    bool keyInput(sf::Keyboard::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
+    static bool hasKey(mcrf::Key key);   // in the key table (#598: every Key is)
+    bool keyInput(mcrf::Key key, mcrf::KeyState state, const mcrf::Modifiers& mods, uint64_t keystroke);
     // Printable text only (no C0/C1 controls, no surrogates; checked before anything is sent).
     bool textInput(const std::u32string& text, uint64_t keystroke);
     // A mouse event at a cell position (fractional; outside the layer reports the nearest edge
@@ -140,7 +141,7 @@ public:
     // turned mouse reporting on, else drives the selection; a completed selection is delivered
     // (on_select / select_sink) after the output.
     enum class MouseAction : uint8_t { Press, Release, Motion };
-    bool mouseInput(float cell_x, float cell_y, std::optional<sf::Mouse::Button> button, MouseAction action,
+    bool mouseInput(float cell_x, float cell_y, std::optional<mcrf::MouseButton> button, MouseAction action,
                     const mcrf::Modifiers& mods);
     // Returns the GhosttyResult (GHOSTTY_REJECTED for an unsafe paste refused).
     int paste(const std::string& utf8, bool allow_unsafe);
@@ -185,23 +186,23 @@ public:
 
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
-    std::vector<sf::Color> palette() const;
-    void setPalette(const std::vector<sf::Color>& colours);
+    std::vector<mcrf::Color> palette() const;
+    void setPalette(const std::vector<mcrf::Color>& colours);
 
     // #730: the default foreground (also the cursor's default colour); the native widgets set
     // it from theme.text. Cells with no colour of their own follow it.
-    void setForeground(const sf::Color& colour);
+    void setForeground(const mcrf::Color& colour);
     // #730: selected cells drawn on this background with their own foreground, instead of
     // inverted (nullptr, the default: inverted, as SGR 7). The widgets use theme.selection_bg.
-    void setSelectionBackground(const sf::Color* colour);
+    void setSelectionBackground(const mcrf::Color* colour);
     // #730: the default cursor colour (nullptr: the default foreground, as before). A program's
     // OSC 12 still overrides it.
-    void setCursorColour(const sf::Color* colour);
+    void setCursorColour(const mcrf::Color* colour);
 
     // Default background: unset (nullptr) leaves default-background cells undrawn.
     bool hasBackground() const { return has_background_; }
-    sf::Color background() const { return background_; }
-    void setBackground(const sf::Color* colour);
+    mcrf::Color background() const { return background_; }
+    void setBackground(const mcrf::Color* colour);
 
     // Blink: seconds per phase, 0 = steady.
     double blinkInterval() const { return blink_interval_ms_ / 1000.0; }
@@ -222,9 +223,9 @@ public:
     bool scroll_on_input = true;                              // input that sends bytes snaps the viewport to live (#573)
 
     // Cell attributes (stored beside `tiles`), for tests and the painter.
-    const std::vector<sf::Color>& fgColours() const { return fg_; }
-    const std::vector<sf::Color>& bgColours() const { return bg_; }
-    const std::vector<sf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
+    const std::vector<mcrf::Color>& fgColours() const { return fg_; }
+    const std::vector<mcrf::Color>& bgColours() const { return bg_; }
+    const std::vector<mcrf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
     const std::vector<uint16_t>& cellFlags() const { return flags_; }
 
     // A texture swap: every cell is mapped to the new atlas at the next sync.
@@ -286,7 +287,7 @@ private:
     void endHold();
     void fillChunkVertices(int chunk_x, int chunk_y, float cell_w, float cell_h,
                            float origin_x, float origin_y, float scale,
-                           std::vector<sf::Vertex>& verts) const;
+                           std::vector<mcrf::render::Vertex>& verts) const;
     // A mouse event the selection gesture takes (it is then neither reported nor swallowed).
     bool selectionMouse(float px, float py, uint32_t cw, uint32_t ch, int button, int action, unsigned mods,
                         bool reporting);
@@ -295,7 +296,8 @@ private:
     // True when a selection exists and its last cell has been pruned from the scrollback; the
     // emulator then moves its ends to the oldest retained cell, which is not what was selected.
     bool selectionPruned() const;
-    void drawCursor(sf::RenderTarget& target, float left_spritepixels, float top_spritepixels,
+    std::vector<mcrf::render::Vertex> cursor_verts_;   // drawCursor's scratch, reused (#755)
+    void drawCursor(mcrf::render::RenderContext& ctx, float left_spritepixels, float top_spritepixels,
                     float zoom, int cell_width, int cell_height);
 
     struct Callbacks;
@@ -311,7 +313,7 @@ private:
     int term_cols_ = 0, term_rows_ = 0;
     size_t scrollback_;
 
-    std::vector<sf::Color> fg_, bg_, ul_;
+    std::vector<mcrf::Color> fg_, bg_, ul_;
     std::vector<uint16_t> flags_;
     std::vector<int> chunk_blink_;   // blinking cells per chunk
     int blink_cells_ = 0;
@@ -327,15 +329,15 @@ private:
 
     bool has_background_ = false;
     bool has_selection_bg_ = false;
-    sf::Color selection_bg_ = sf::Color::Transparent;
+    mcrf::Color selection_bg_ = mcrf::Color::Transparent;
     bool extending_ = false;          // #730: a Shift+press is extending the selection (drag continues it)
     bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours
     bool has_cursor_colour_ = false;                          // #730: else the cursor is the fg
     Rgb cursor_nominal_{255, 255, 255};
-    sf::Color background_ = sf::Color::Transparent;
-    sf::Color default_fg_ = sf::Color::White, default_bg_ = sf::Color::Black, cursor_colour_ = sf::Color::White;
+    mcrf::Color background_ = mcrf::Color::Transparent;
+    mcrf::Color default_fg_ = mcrf::Color::White, default_bg_ = mcrf::Color::Black, cursor_colour_ = mcrf::Color::White;
 
     int blink_interval_ms_ = 500;
     bool blink_on_ = true;

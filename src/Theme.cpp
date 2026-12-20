@@ -18,14 +18,14 @@ uint64_t Theme::nextGeneration()
     return ++counter;
 }
 
-std::array<sf::Color, 16> Theme::defaultAnsi()
+std::array<mcrf::Color, 16> Theme::defaultAnsi()
 {
     // libghostty-vt's built-in palette 0-15, which a TerminalLayer starts with: a theme left at
     // its defaults changes nothing in the widgets' terminals.
-    return {sf::Color(29, 31, 33),    sf::Color(204, 102, 102), sf::Color(181, 189, 104), sf::Color(240, 198, 116),
-            sf::Color(129, 162, 190), sf::Color(178, 148, 187), sf::Color(138, 190, 183), sf::Color(197, 200, 198),
-            sf::Color(102, 102, 102), sf::Color(213, 78, 83),   sf::Color(185, 202, 74),  sf::Color(231, 197, 71),
-            sf::Color(122, 166, 218), sf::Color(195, 151, 216), sf::Color(112, 192, 177), sf::Color(234, 234, 234)};
+    return {mcrf::Color(29, 31, 33),    mcrf::Color(204, 102, 102), mcrf::Color(181, 189, 104), mcrf::Color(240, 198, 116),
+            mcrf::Color(129, 162, 190), mcrf::Color(178, 148, 187), mcrf::Color(138, 190, 183), mcrf::Color(197, 200, 198),
+            mcrf::Color(102, 102, 102), mcrf::Color(213, 78, 83),   mcrf::Color(185, 202, 74),  mcrf::Color(231, 197, 71),
+            mcrf::Color(122, 166, 218), mcrf::Color(195, 151, 216), mcrf::Color(112, 192, 177), mcrf::Color(234, 234, 234)};
 }
 
 Theme::~Theme()
@@ -35,7 +35,7 @@ Theme::~Theme()
 
 void Theme::reset()
 {
-#define MCRF_THEME_RESET_COLOUR(name, r, g, b, a, doc) name = sf::Color(r, g, b, a);
+#define MCRF_THEME_RESET_COLOUR(name, r, g, b, a, doc) name = mcrf::Color(r, g, b, a);
     MCRF_THEME_COLOURS(MCRF_THEME_RESET_COLOUR)
 #undef MCRF_THEME_RESET_COLOUR
 #define MCRF_THEME_RESET_FLOAT(name, dflt, doc) name = dflt;
@@ -100,7 +100,7 @@ enum FloatField : intptr_t {
     FF_COUNT
 };
 
-sf::Color& colour_field(mcrf::Theme& t, intptr_t i)
+mcrf::Color& colour_field(mcrf::Theme& t, intptr_t i)
 {
     switch (i) {
 #define MCRF_THEME_CASE_COLOUR(name, r, g, b, a, doc) case CF_##name: return t.name;
@@ -159,7 +159,7 @@ int set_colour(PyObject* self, PyObject* value, void* closure)
     auto* t = theme_of(self);
     if (!t) return -1;
     if (refuse_delete(value, "colour")) return -1;
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return -1;   // #450
     colour_field(*t, reinterpret_cast<intptr_t>(closure)) = c;
     t->touch();
@@ -272,7 +272,7 @@ int set_ansi(PyObject* self, PyObject* value, void*)
         PyErr_Format(PyExc_ValueError, "Theme.ansi must have 16 colours, got %zd", PySequence_Fast_GET_SIZE(seq.get()));
         return -1;
     }
-    std::array<sf::Color, 16> colours;
+    std::array<mcrf::Color, 16> colours;
     for (Py_ssize_t i = 0; i < 16; ++i) {
         if (!PyColor::to_color(PySequence_Fast_GET_ITEM(seq.get(), i), colours[static_cast<size_t>(i)])) return -1;
     }

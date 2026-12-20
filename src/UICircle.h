@@ -8,6 +8,7 @@
 #include "PyColor.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include "render/Geometry.h"   // #755 S3
 
 // Forward declaration
 class UICircle;
@@ -22,17 +23,17 @@ typedef struct {
 class UICircle : public UIDrawable
 {
 private:
-    sf::CircleShape shape;
+    mcrf::render::CircleShape shape;   // #755 S3: engine tessellation, 30 points as sf::CircleShape
     float radius;
-    sf::Color fill_color;
-    sf::Color outline_color;
+    mcrf::Color fill_color;
+    mcrf::Color outline_color;
     float outline_thickness;
 
 public:
     UICircle();
-    UICircle(float radius, sf::Vector2f center = sf::Vector2f(0, 0),
-             sf::Color fillColor = sf::Color::White,
-             sf::Color outlineColor = sf::Color::Transparent,
+    UICircle(float radius, mcrf::Vector2f center = mcrf::Vector2f(0, 0),
+             mcrf::Color fillColor = mcrf::Color::White,
+             mcrf::Color outlineColor = mcrf::Color::Transparent,
              float outlineThickness = 0.0f);
 
     // Copy constructor and assignment
@@ -44,41 +45,41 @@ public:
     UICircle& operator=(UICircle&& other) noexcept;
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override;
 
     // Getters and setters
     float getRadius() const { return radius; }
     void setRadius(float r);
 
-    sf::Vector2f getCenter() const { return position; }
-    void setCenter(sf::Vector2f c) { position = c; }
+    mcrf::Vector2f getCenter() const { return position; }
+    void setCenter(mcrf::Vector2f c) { position = c; }
 
-    sf::Color getFillColor() const { return fill_color; }
-    void setFillColor(sf::Color c);
+    mcrf::Color getFillColor() const { return fill_color; }
+    void setFillColor(mcrf::Color c);
 
-    sf::Color getOutlineColor() const { return outline_color; }
-    void setOutlineColor(sf::Color c);
+    mcrf::Color getOutlineColor() const { return outline_color; }
+    void setOutlineColor(mcrf::Color c);
 
     float getOutline() const { return outline_thickness; }
     void setOutline(float t);
 
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the disc of
     // radius + outline
-    sf::FloatRect localBounds() const override;
-    bool containsLocal(sf::Vector2f local) const override;
-    sf::FloatRect layoutBounds() const override;   // the square around pos
-    sf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
+    mcrf::FloatRect localBounds() const override;
+    bool containsLocal(mcrf::Vector2f local) const override;
+    mcrf::FloatRect layoutBounds() const override;   // the square around pos
+    mcrf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
 
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
 

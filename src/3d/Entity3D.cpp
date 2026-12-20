@@ -31,7 +31,7 @@
         #include <GL/glext.h>
     #endif
     #define MCRF_HAS_GL 1
-#elif !defined(MCRF_HEADLESS)
+#elif !defined(MCRF_BACKEND_NULL)
     // SFML backend - use GLAD
     #include <glad/glad.h>
     #define MCRF_HAS_GL 1
@@ -1111,7 +1111,7 @@ PyObject* Entity3D::get_color(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_color(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->color_ = color;
     return 0;

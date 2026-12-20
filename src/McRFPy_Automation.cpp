@@ -13,13 +13,16 @@
 #include <sstream>
 #include <unordered_map>
 
+// #755: the raw event every injector builds, the same struct a window delivers.
+using RawType = mcrf::platform::RawEvent::Type;
+
 // #601: the pointer is the engine's (GameEngine::pointerPosition, game coordinates), moved
 // by injected and real mouse events alike. (0, 0) before there is an engine.
-sf::Vector2i McRFPy_Automation::pointerPosition() {
+mcrf::Vector2i McRFPy_Automation::pointerPosition() {
     auto engine = McRFPy_API::game;
-    if (!engine) return sf::Vector2i(0, 0);
-    const sf::Vector2f p = engine->pointerPosition();
-    return sf::Vector2i(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
+    if (!engine) return mcrf::Vector2i(0, 0);
+    const mcrf::Vector2f p = engine->pointerPosition();
+    return mcrf::Vector2i(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y)));
 }
 
 // Helper function to get game engine
@@ -33,81 +36,81 @@ void McRFPy_Automation::sleep_ms(int milliseconds) {
 }
 
 // Convert string to SFML key code
-sf::Keyboard::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
-    static const std::unordered_map<std::string, sf::Keyboard::Key> keyMap = {
+mcrf::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
+    static const std::unordered_map<std::string, mcrf::Key> keyMap = {
         // Letters
-        {"a", sf::Keyboard::A}, {"b", sf::Keyboard::B}, {"c", sf::Keyboard::C},
-        {"d", sf::Keyboard::D}, {"e", sf::Keyboard::E}, {"f", sf::Keyboard::F},
-        {"g", sf::Keyboard::G}, {"h", sf::Keyboard::H}, {"i", sf::Keyboard::I},
-        {"j", sf::Keyboard::J}, {"k", sf::Keyboard::K}, {"l", sf::Keyboard::L},
-        {"m", sf::Keyboard::M}, {"n", sf::Keyboard::N}, {"o", sf::Keyboard::O},
-        {"p", sf::Keyboard::P}, {"q", sf::Keyboard::Q}, {"r", sf::Keyboard::R},
-        {"s", sf::Keyboard::S}, {"t", sf::Keyboard::T}, {"u", sf::Keyboard::U},
-        {"v", sf::Keyboard::V}, {"w", sf::Keyboard::W}, {"x", sf::Keyboard::X},
-        {"y", sf::Keyboard::Y}, {"z", sf::Keyboard::Z},
+        {"a", mcrf::Key::A}, {"b", mcrf::Key::B}, {"c", mcrf::Key::C},
+        {"d", mcrf::Key::D}, {"e", mcrf::Key::E}, {"f", mcrf::Key::F},
+        {"g", mcrf::Key::G}, {"h", mcrf::Key::H}, {"i", mcrf::Key::I},
+        {"j", mcrf::Key::J}, {"k", mcrf::Key::K}, {"l", mcrf::Key::L},
+        {"m", mcrf::Key::M}, {"n", mcrf::Key::N}, {"o", mcrf::Key::O},
+        {"p", mcrf::Key::P}, {"q", mcrf::Key::Q}, {"r", mcrf::Key::R},
+        {"s", mcrf::Key::S}, {"t", mcrf::Key::T}, {"u", mcrf::Key::U},
+        {"v", mcrf::Key::V}, {"w", mcrf::Key::W}, {"x", mcrf::Key::X},
+        {"y", mcrf::Key::Y}, {"z", mcrf::Key::Z},
 
         // Numbers
-        {"0", sf::Keyboard::Num0}, {"1", sf::Keyboard::Num1}, {"2", sf::Keyboard::Num2},
-        {"3", sf::Keyboard::Num3}, {"4", sf::Keyboard::Num4}, {"5", sf::Keyboard::Num5},
-        {"6", sf::Keyboard::Num6}, {"7", sf::Keyboard::Num7}, {"8", sf::Keyboard::Num8},
-        {"9", sf::Keyboard::Num9},
+        {"0", mcrf::Key::Num0}, {"1", mcrf::Key::Num1}, {"2", mcrf::Key::Num2},
+        {"3", mcrf::Key::Num3}, {"4", mcrf::Key::Num4}, {"5", mcrf::Key::Num5},
+        {"6", mcrf::Key::Num6}, {"7", mcrf::Key::Num7}, {"8", mcrf::Key::Num8},
+        {"9", mcrf::Key::Num9},
 
         // Function keys
-        {"f1", sf::Keyboard::F1}, {"f2", sf::Keyboard::F2}, {"f3", sf::Keyboard::F3},
-        {"f4", sf::Keyboard::F4}, {"f5", sf::Keyboard::F5}, {"f6", sf::Keyboard::F6},
-        {"f7", sf::Keyboard::F7}, {"f8", sf::Keyboard::F8}, {"f9", sf::Keyboard::F9},
-        {"f10", sf::Keyboard::F10}, {"f11", sf::Keyboard::F11}, {"f12", sf::Keyboard::F12},
-        {"f13", sf::Keyboard::F13}, {"f14", sf::Keyboard::F14}, {"f15", sf::Keyboard::F15},
+        {"f1", mcrf::Key::F1}, {"f2", mcrf::Key::F2}, {"f3", mcrf::Key::F3},
+        {"f4", mcrf::Key::F4}, {"f5", mcrf::Key::F5}, {"f6", mcrf::Key::F6},
+        {"f7", mcrf::Key::F7}, {"f8", mcrf::Key::F8}, {"f9", mcrf::Key::F9},
+        {"f10", mcrf::Key::F10}, {"f11", mcrf::Key::F11}, {"f12", mcrf::Key::F12},
+        {"f13", mcrf::Key::F13}, {"f14", mcrf::Key::F14}, {"f15", mcrf::Key::F15},
 
         // Special keys
-        {"escape", sf::Keyboard::Escape}, {"esc", sf::Keyboard::Escape},
-        {"enter", sf::Keyboard::Enter}, {"return", sf::Keyboard::Enter},
-        {"space", sf::Keyboard::Space}, {" ", sf::Keyboard::Space},
-        {"tab", sf::Keyboard::Tab}, {"\t", sf::Keyboard::Tab},
-        {"backspace", sf::Keyboard::BackSpace},
-        {"delete", sf::Keyboard::Delete}, {"del", sf::Keyboard::Delete},
-        {"insert", sf::Keyboard::Insert},
-        {"home", sf::Keyboard::Home},
-        {"end", sf::Keyboard::End},
-        {"pageup", sf::Keyboard::PageUp}, {"pgup", sf::Keyboard::PageUp},
-        {"pagedown", sf::Keyboard::PageDown}, {"pgdn", sf::Keyboard::PageDown},
+        {"escape", mcrf::Key::Escape}, {"esc", mcrf::Key::Escape},
+        {"enter", mcrf::Key::Enter}, {"return", mcrf::Key::Enter},
+        {"space", mcrf::Key::Space}, {" ", mcrf::Key::Space},
+        {"tab", mcrf::Key::Tab}, {"\t", mcrf::Key::Tab},
+        {"backspace", mcrf::Key::Backspace},
+        {"delete", mcrf::Key::Delete}, {"del", mcrf::Key::Delete},
+        {"insert", mcrf::Key::Insert},
+        {"home", mcrf::Key::Home},
+        {"end", mcrf::Key::End},
+        {"pageup", mcrf::Key::PageUp}, {"pgup", mcrf::Key::PageUp},
+        {"pagedown", mcrf::Key::PageDown}, {"pgdn", mcrf::Key::PageDown},
 
         // Arrow keys
-        {"left", sf::Keyboard::Left},
-        {"right", sf::Keyboard::Right},
-        {"up", sf::Keyboard::Up},
-        {"down", sf::Keyboard::Down},
+        {"left", mcrf::Key::Left},
+        {"right", mcrf::Key::Right},
+        {"up", mcrf::Key::Up},
+        {"down", mcrf::Key::Down},
 
         // Modifiers
-        {"ctrl", sf::Keyboard::LControl}, {"ctrlleft", sf::Keyboard::LControl},
-        {"ctrlright", sf::Keyboard::RControl},
-        {"alt", sf::Keyboard::LAlt}, {"altleft", sf::Keyboard::LAlt},
-        {"altright", sf::Keyboard::RAlt},
-        {"shift", sf::Keyboard::LShift}, {"shiftleft", sf::Keyboard::LShift},
-        {"shiftright", sf::Keyboard::RShift},
-        {"win", sf::Keyboard::LSystem}, {"winleft", sf::Keyboard::LSystem},
-        {"winright", sf::Keyboard::RSystem}, {"command", sf::Keyboard::LSystem},
+        {"ctrl", mcrf::Key::LControl}, {"ctrlleft", mcrf::Key::LControl},
+        {"ctrlright", mcrf::Key::RControl},
+        {"alt", mcrf::Key::LAlt}, {"altleft", mcrf::Key::LAlt},
+        {"altright", mcrf::Key::RAlt},
+        {"shift", mcrf::Key::LShift}, {"shiftleft", mcrf::Key::LShift},
+        {"shiftright", mcrf::Key::RShift},
+        {"win", mcrf::Key::LSystem}, {"winleft", mcrf::Key::LSystem},
+        {"winright", mcrf::Key::RSystem}, {"command", mcrf::Key::LSystem},
 
         // Punctuation
-        {",", sf::Keyboard::Comma}, {".", sf::Keyboard::Period},
-        {"/", sf::Keyboard::Slash}, {"\\", sf::Keyboard::BackSlash},
-        {";", sf::Keyboard::SemiColon}, {"'", sf::Keyboard::Quote},
-        {"[", sf::Keyboard::LBracket}, {"]", sf::Keyboard::RBracket},
-        {"-", sf::Keyboard::Dash}, {"=", sf::Keyboard::Equal},
-        {"`", sf::Keyboard::Grave}, {"grave", sf::Keyboard::Grave},
+        {",", mcrf::Key::Comma}, {".", mcrf::Key::Period},
+        {"/", mcrf::Key::Slash}, {"\\", mcrf::Key::Backslash},
+        {";", mcrf::Key::Semicolon}, {"'", mcrf::Key::Apostrophe},
+        {"[", mcrf::Key::LBracket}, {"]", mcrf::Key::RBracket},
+        {"-", mcrf::Key::Hyphen}, {"=", mcrf::Key::Equal},
+        {"`", mcrf::Key::Grave}, {"grave", mcrf::Key::Grave},
 
         // Numpad
-        {"num0", sf::Keyboard::Numpad0}, {"num1", sf::Keyboard::Numpad1},
-        {"num2", sf::Keyboard::Numpad2}, {"num3", sf::Keyboard::Numpad3},
-        {"num4", sf::Keyboard::Numpad4}, {"num5", sf::Keyboard::Numpad5},
-        {"num6", sf::Keyboard::Numpad6}, {"num7", sf::Keyboard::Numpad7},
-        {"num8", sf::Keyboard::Numpad8}, {"num9", sf::Keyboard::Numpad9},
-        {"add", sf::Keyboard::Add}, {"subtract", sf::Keyboard::Subtract},
-        {"multiply", sf::Keyboard::Multiply}, {"divide", sf::Keyboard::Divide},
+        {"num0", mcrf::Key::Numpad0}, {"num1", mcrf::Key::Numpad1},
+        {"num2", mcrf::Key::Numpad2}, {"num3", mcrf::Key::Numpad3},
+        {"num4", mcrf::Key::Numpad4}, {"num5", mcrf::Key::Numpad5},
+        {"num6", mcrf::Key::Numpad6}, {"num7", mcrf::Key::Numpad7},
+        {"num8", mcrf::Key::Numpad8}, {"num9", mcrf::Key::Numpad9},
+        {"add", mcrf::Key::Add}, {"subtract", mcrf::Key::Subtract},
+        {"multiply", mcrf::Key::Multiply}, {"divide", mcrf::Key::Divide},
 
         // Other
-        {"pause", sf::Keyboard::Pause},
-        // No capslock/numlock/scrolllock: sf::Keyboard has no such keys (#504). An unknown
+        {"pause", mcrf::Key::Pause},
+        // No capslock/numlock/scrolllock: mcrf::Key has no such keys (#504). An unknown
         // name returns Unknown and the callers raise ValueError, instead of faking a Ctrl.
     };
 
@@ -115,7 +118,7 @@ sf::Keyboard::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
     if (it != keyMap.end()) {
         return it->second;
     }
-    return sf::Keyboard::Unknown;
+    return mcrf::Key::Unknown;
 }
 
 // #557: these bindings dispatch input events to Python callbacks synchronously. A callback
@@ -129,84 +132,71 @@ static PyObject* exitOrNone() {
 
 // #367 - Inject a window-level event. These carry no coordinates and no button, which
 // is why they get their own entry point rather than riding injectMouseEvent.
-void McRFPy_Automation::injectWindowEvent(sf::Event::EventType type) {
+void McRFPy_Automation::injectWindowEvent(mcrf::platform::RawEvent::Type type) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
+    mcrf::platform::RawEvent event;
     event.type = type;
     engine->routeEvent(event, /*injected=*/true);  // #730: the window's own front door
 }
 
 // Inject mouse event into the game engine
-void McRFPy_Automation::injectMouseEvent(sf::Event::EventType type, int x, int y, sf::Mouse::Button button, float scrollDelta, bool horizontal) {
+void McRFPy_Automation::injectMouseEvent(mcrf::platform::RawEvent::Type type, int x, int y, mcrf::MouseButton button, float scrollDelta, bool horizontal) {
     auto engine = getGameEngine();
     if (!engine) return;
 
     // x, y are game coordinates (#601): routeEvent(injected) uses them as they are, and
-    // they become the engine's pointer position.
-    sf::Event event;
+    // they become the engine's pointer position (#317: on both axes, the wheel's too).
+    mcrf::platform::RawEvent event;
     event.type = type;
-
-    switch (type) {
-        case sf::Event::MouseMoved:
-            event.mouseMove.x = x;
-            event.mouseMove.y = y;
-            break;
-        case sf::Event::MouseButtonPressed:
-        case sf::Event::MouseButtonReleased:
-            event.mouseButton.button = button;
-            event.mouseButton.x = x;
-            event.mouseButton.y = y;
-            break;
-        case sf::Event::MouseWheelScrolled:
-            event.mouseWheelScroll.wheel = horizontal ? sf::Mouse::HorizontalWheel : sf::Mouse::VerticalWheel;  // #548
-            event.mouseWheelScroll.delta = scrollDelta; // #317: scroll amount is its own arg
-            event.mouseWheelScroll.x = x;               // position now honored on both axes
-            event.mouseWheelScroll.y = y;
-            break;
-        default:
-            break;
+    event.pos = mcrf::Vector2i(x, y);
+    if (type == mcrf::platform::RawEvent::Type::MouseButtonPressed ||
+        type == mcrf::platform::RawEvent::Type::MouseButtonReleased)
+        event.button = button;
+    if (type == mcrf::platform::RawEvent::Type::MouseWheelScrolled) {
+        event.delta = scrollDelta;      // #317: scroll amount is its own arg
+        event.horizontal = horizontal;  // #548
     }
 
     engine->routeEvent(event, /*injected=*/true);  // #730
 }
 
 // Inject keyboard event into the game engine
-void McRFPy_Automation::injectKeyEvent(sf::Event::EventType type, sf::Keyboard::Key key) {
+void McRFPy_Automation::injectKeyEvent(mcrf::platform::RawEvent::Type type, mcrf::Key key) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
+    mcrf::platform::RawEvent event;
     event.type = type;
 
-    if (type == sf::Event::KeyPressed || type == sf::Event::KeyReleased) {
+    if (type == RawType::KeyPressed || type == RawType::KeyReleased) {
         // #497: a synthesized event never touches the hardware, so its modifiers are the
         // modifier keys the window's key stream holds (#730: the engine's held set, which a
         // focus loss forgets). As with a real keyboard, the modifier's own press already
         // counts and its release does not.
         const auto& keys_held = engine->windowInput().keys_held;
-        auto held = [&](sf::Keyboard::Key k) {
-            return k == key ? type == sf::Event::KeyPressed : static_cast<bool>(keys_held[k]);
+        auto held = [&](mcrf::Key k) {
+            return k == key ? type == RawType::KeyPressed : static_cast<bool>(keys_held[k]);
         };
-        event.key.code = key;
-        event.key.shift = held(sf::Keyboard::LShift) || held(sf::Keyboard::RShift);
-        event.key.control = held(sf::Keyboard::LControl) || held(sf::Keyboard::RControl);
-        event.key.alt = held(sf::Keyboard::LAlt) || held(sf::Keyboard::RAlt);
-        event.key.system = held(sf::Keyboard::LSystem) || held(sf::Keyboard::RSystem);
+        event.key = key;
+        event.mods.shift = held(mcrf::Key::LShift) || held(mcrf::Key::RShift);
+        event.mods.ctrl = held(mcrf::Key::LControl) || held(mcrf::Key::RControl);
+        event.mods.alt = held(mcrf::Key::LAlt) || held(mcrf::Key::RAlt);
+        event.mods.system = held(mcrf::Key::LSystem) || held(mcrf::Key::RSystem);
     }
 
     engine->routeEvent(event, /*injected=*/true);  // #730; dev hotkeys filtered as for a window (#496)
 }
 
-// #495 - Inject a typed code point (sf::Event::TextEntered -> scene.on_text).
+// #495 - Inject a typed code point (RawEvent TextEntered -> scene.on_text).
 void McRFPy_Automation::injectTextEvent(uint32_t codepoint) {
     auto engine = getGameEngine();
     if (!engine) return;
 
-    sf::Event event;
-    event.type = sf::Event::TextEntered;
-    event.text.unicode = codepoint;
+    mcrf::platform::RawEvent event;
+    event.type = RawType::TextEntered;
+    event.codepoint = codepoint;
     engine->routeEvent(event, /*injected=*/true);  // #730; the console owns the keyboard while open (#496)
 }
 
@@ -221,32 +211,32 @@ bool McRFPy_Automation::isTypeable(Py_UCS4 ch) {
 // #433 - typewrite() simulates key presses, so each character maps to the key that
 // types it on a US layout, with Shift for uppercase and shifted symbols. As a keyboard
 // does, a character that types text also delivers it (#495) between press and release.
-bool McRFPy_Automation::charToKeyStroke(Py_UCS4 ch, sf::Keyboard::Key* key, bool* shift) {
+bool McRFPy_Automation::charToKeyStroke(Py_UCS4 ch, mcrf::Key* key, bool* shift) {
     *shift = false;
-    if (ch >= 'a' && ch <= 'z') { *key = static_cast<sf::Keyboard::Key>(sf::Keyboard::A + (ch - 'a')); return true; }
-    if (ch >= 'A' && ch <= 'Z') { *key = static_cast<sf::Keyboard::Key>(sf::Keyboard::A + (ch - 'A')); *shift = true; return true; }
-    if (ch >= '0' && ch <= '9') { *key = static_cast<sf::Keyboard::Key>(sf::Keyboard::Num0 + (ch - '0')); return true; }
+    if (ch >= 'a' && ch <= 'z') { *key = static_cast<mcrf::Key>(mcrf::Key::A + (ch - 'a')); return true; }
+    if (ch >= 'A' && ch <= 'Z') { *key = static_cast<mcrf::Key>(mcrf::Key::A + (ch - 'A')); *shift = true; return true; }
+    if (ch >= '0' && ch <= '9') { *key = static_cast<mcrf::Key>(mcrf::Key::Num0 + (ch - '0')); return true; }
 
-    struct Stroke { Py_UCS4 ch; sf::Keyboard::Key key; bool shift; };
+    struct Stroke { Py_UCS4 ch; mcrf::Key key; bool shift; };
     static const Stroke strokes[] = {
-        {' ', sf::Keyboard::Space, false}, {'\n', sf::Keyboard::Enter, false},
-        {'\t', sf::Keyboard::Tab, false},
-        {',', sf::Keyboard::Comma, false}, {'<', sf::Keyboard::Comma, true},
-        {'.', sf::Keyboard::Period, false}, {'>', sf::Keyboard::Period, true},
-        {'/', sf::Keyboard::Slash, false}, {'?', sf::Keyboard::Slash, true},
-        {';', sf::Keyboard::Semicolon, false}, {':', sf::Keyboard::Semicolon, true},
-        {'\'', sf::Keyboard::Apostrophe, false}, {'"', sf::Keyboard::Apostrophe, true},
-        {'[', sf::Keyboard::LBracket, false}, {'{', sf::Keyboard::LBracket, true},
-        {']', sf::Keyboard::RBracket, false}, {'}', sf::Keyboard::RBracket, true},
-        {'\\', sf::Keyboard::Backslash, false}, {'|', sf::Keyboard::Backslash, true},
-        {'-', sf::Keyboard::Hyphen, false}, {'_', sf::Keyboard::Hyphen, true},
-        {'=', sf::Keyboard::Equal, false}, {'+', sf::Keyboard::Equal, true},
-        {'`', sf::Keyboard::Grave, false}, {'~', sf::Keyboard::Grave, true},
-        {')', sf::Keyboard::Num0, true}, {'!', sf::Keyboard::Num1, true},
-        {'@', sf::Keyboard::Num2, true}, {'#', sf::Keyboard::Num3, true},
-        {'$', sf::Keyboard::Num4, true}, {'%', sf::Keyboard::Num5, true},
-        {'^', sf::Keyboard::Num6, true}, {'&', sf::Keyboard::Num7, true},
-        {'*', sf::Keyboard::Num8, true}, {'(', sf::Keyboard::Num9, true},
+        {' ', mcrf::Key::Space, false}, {'\n', mcrf::Key::Enter, false},
+        {'\t', mcrf::Key::Tab, false},
+        {',', mcrf::Key::Comma, false}, {'<', mcrf::Key::Comma, true},
+        {'.', mcrf::Key::Period, false}, {'>', mcrf::Key::Period, true},
+        {'/', mcrf::Key::Slash, false}, {'?', mcrf::Key::Slash, true},
+        {';', mcrf::Key::Semicolon, false}, {':', mcrf::Key::Semicolon, true},
+        {'\'', mcrf::Key::Apostrophe, false}, {'"', mcrf::Key::Apostrophe, true},
+        {'[', mcrf::Key::LBracket, false}, {'{', mcrf::Key::LBracket, true},
+        {']', mcrf::Key::RBracket, false}, {'}', mcrf::Key::RBracket, true},
+        {'\\', mcrf::Key::Backslash, false}, {'|', mcrf::Key::Backslash, true},
+        {'-', mcrf::Key::Hyphen, false}, {'_', mcrf::Key::Hyphen, true},
+        {'=', mcrf::Key::Equal, false}, {'+', mcrf::Key::Equal, true},
+        {'`', mcrf::Key::Grave, false}, {'~', mcrf::Key::Grave, true},
+        {')', mcrf::Key::Num0, true}, {'!', mcrf::Key::Num1, true},
+        {'@', mcrf::Key::Num2, true}, {'#', mcrf::Key::Num3, true},
+        {'$', mcrf::Key::Num4, true}, {'%', mcrf::Key::Num5, true},
+        {'^', mcrf::Key::Num6, true}, {'&', mcrf::Key::Num7, true},
+        {'*', mcrf::Key::Num8, true}, {'(', mcrf::Key::Num9, true},
     };
     for (const auto& s : strokes) {
         if (s.ch == ch) { *key = s.key; *shift = s.shift; return true; }
@@ -270,11 +260,15 @@ PyObject* McRFPy_Automation::_screenshot(PyObject* self, PyObject* args) {
 
     // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("automation.screenshot()")) return NULL;
-    sf::Image image;
+    mcrf::Image image;
     if (!engine->captureFrame(image)) return NULL;
-    if (image.saveToFile(filename)) {
+    std::string why;
+    if (image.saveToFile(filename, &why)) {
         Py_RETURN_TRUE;
     }
+    // A save that fails returns False (pinned by validate_screenshot_test.py); the reason goes
+    // to stderr, as SFML's encoder reported it before #755.
+    std::cerr << "Failed to save image \"" << filename << "\": " << why << std::endl;
     Py_RETURN_FALSE;
 }
 
@@ -283,7 +277,7 @@ PyObject* McRFPy_Automation::_position(PyObject* self, PyObject* args) {
     // #601: game coordinates in every mode -- where the last mouse event (injected or real)
     // put the pointer. Windowed, this used to be the hardware cursor in window pixels, so
     // click()/scroll() without a position, moveRel() and dragTo() started from there.
-    const sf::Vector2i p = pointerPosition();
+    const mcrf::Vector2i p = pointerPosition();
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)p.x, (float)p.y);
 }
 
@@ -294,7 +288,7 @@ PyObject* McRFPy_Automation::_size(PyObject* self, PyObject* args) {
         return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", 1024.0f, 768.0f);  // Default size
     }
 
-    sf::Vector2u size = engine->renderSize();
+    mcrf::Vector2u size = engine->renderSize();
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)size.x, (float)size.y);
 }
 
@@ -310,7 +304,7 @@ PyObject* McRFPy_Automation::_onScreen(PyObject* self, PyObject* args, PyObject*
         Py_RETURN_FALSE;
     }
 
-    sf::Vector2u size = engine->renderSize();
+    mcrf::Vector2u size = engine->renderSize();
     if (x >= 0 && x < (int)size.x && y >= 0 && y < (int)size.y) {
         Py_RETURN_TRUE;
     } else {
@@ -336,7 +330,7 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
     }
 
     // TODO: Implement smooth movement with duration
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     if (duration > 0) {
         sleep_ms(static_cast<int>(duration * 1000));
@@ -345,14 +339,14 @@ PyObject* McRFPy_Automation::_moveTo(PyObject* self, PyObject* args, PyObject* k
     return exitOrNone();
 }
 
-// #363 - Simulate the cursor leaving the window. sf::Event::MouseLeft carries no
+// #363 - Simulate the cursor leaving the window. RawEvent MouseLeft carries no
 // coordinates, so this takes none; the engine reports the last known position to the
 // exit callbacks it fires. The simulated position is deliberately NOT moved -- the
 // cursor is outside the window, not at some new point inside it.
 PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    const sf::Vector2i p = pointerPosition();
-    injectMouseEvent(sf::Event::MouseLeft, p.x, p.y);
+    const mcrf::Vector2i p = pointerPosition();
+    injectMouseEvent(RawType::MouseLeft, p.x, p.y);
     return exitOrNone();
 }
 
@@ -362,7 +356,7 @@ PyObject* McRFPy_Automation::_mouseLeave(PyObject* self, PyObject* args) {
 // alone -- focus and pointer location are independent, and the pointer has not moved.
 PyObject* McRFPy_Automation::_loseFocus(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    injectWindowEvent(sf::Event::LostFocus);
+    injectWindowEvent(RawType::FocusLost);
     return exitOrNone();
 }
 
@@ -370,7 +364,7 @@ PyObject* McRFPy_Automation::_loseFocus(PyObject* self, PyObject* args) {
 // mouse movement, as it does for a real window.
 PyObject* McRFPy_Automation::_gainFocus(PyObject* self, PyObject* args) {
     if (McRFPy_API::propagatePendingExit()) return NULL;  // #557: nothing after an exit request
-    injectWindowEvent(sf::Event::GainedFocus);
+    injectWindowEvent(RawType::FocusGained);
     return exitOrNone();
 }
 
@@ -404,7 +398,7 @@ PyObject* McRFPy_Automation::_moveRel(PyObject* self, PyObject* args, PyObject* 
     Py_DECREF(pos);
 
     // Move to new position
-    injectMouseEvent(sf::Event::MouseMoved, currentX + xOffset, currentY + yOffset);
+    injectMouseEvent(RawType::MouseMoved, currentX + xOffset, currentY + yOffset);
 
     if (duration > 0) {
         sleep_ms(static_cast<int>(duration * 1000));
@@ -446,11 +440,11 @@ PyObject* McRFPy_Automation::_click(PyObject* self, PyObject* args, PyObject* kw
     }
 
     // #428: shared table; an unknown name raises instead of clicking LEFT
-    sf::Mouse::Button sfButton;
+    mcrf::MouseButton sfButton;
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
     // Move to position first
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     // Perform clicks
     for (int i = 0; i < clicks; i++) {
@@ -458,9 +452,9 @@ PyObject* McRFPy_Automation::_click(PyObject* self, PyObject* args, PyObject* kw
             sleep_ms(static_cast<int>(interval * 1000));
         }
 
-        injectMouseEvent(sf::Event::MouseButtonPressed, x, y, sfButton);
+        injectMouseEvent(RawType::MouseButtonPressed, x, y, sfButton);
         sleep_ms(10);  // Small delay between press and release
-        injectMouseEvent(sf::Event::MouseButtonReleased, x, y, sfButton);
+        injectMouseEvent(RawType::MouseButtonReleased, x, y, sfButton);
     }
 
     return exitOrNone();
@@ -524,7 +518,7 @@ PyObject* McRFPy_Automation::_typewrite(PyObject* self, PyObject* args, PyObject
 
     // #433: resolve every character before sending anything, so a string with an
     // untypeable character fails whole instead of half-typed.
-    struct KeyStroke { sf::Keyboard::Key key; bool shift; Py_UCS4 ch; };
+    struct KeyStroke { mcrf::Key key; bool shift; Py_UCS4 ch; };
     std::vector<KeyStroke> strokes;
     Py_ssize_t len = PyUnicode_GET_LENGTH(message);
     strokes.reserve(len);
@@ -550,11 +544,11 @@ PyObject* McRFPy_Automation::_typewrite(PyObject* self, PyObject* args, PyObject
             sleep_ms(static_cast<int>(interval * 1000));
         }
         const KeyStroke& s = strokes[i];
-        if (s.shift) injectKeyEvent(sf::Event::KeyPressed, sf::Keyboard::LShift);
-        injectKeyEvent(sf::Event::KeyPressed, s.key);
+        if (s.shift) injectKeyEvent(RawType::KeyPressed, mcrf::Key::LShift);
+        injectKeyEvent(RawType::KeyPressed, s.key);
         if (isTypeable(s.ch)) injectTextEvent(s.ch);
-        injectKeyEvent(sf::Event::KeyReleased, s.key);
-        if (s.shift) injectKeyEvent(sf::Event::KeyReleased, sf::Keyboard::LShift);
+        injectKeyEvent(RawType::KeyReleased, s.key);
+        if (s.shift) injectKeyEvent(RawType::KeyReleased, mcrf::Key::LShift);
     }
 
     return exitOrNone();
@@ -594,13 +588,13 @@ PyObject* McRFPy_Automation::_keyDown(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-    sf::Keyboard::Key key = stringToKey(keyName);
-    if (key == sf::Keyboard::Unknown) {
+    mcrf::Key key = stringToKey(keyName);
+    if (key == mcrf::Key::Unknown) {
         PyErr_Format(PyExc_ValueError, "Unknown key: %s", keyName);
         return NULL;
     }
 
-    injectKeyEvent(sf::Event::KeyPressed, key);
+    injectKeyEvent(RawType::KeyPressed, key);
     return exitOrNone();
 }
 
@@ -612,13 +606,13 @@ PyObject* McRFPy_Automation::_keyUp(PyObject* self, PyObject* args) {
         return NULL;
     }
 
-    sf::Keyboard::Key key = stringToKey(keyName);
-    if (key == sf::Keyboard::Unknown) {
+    mcrf::Key key = stringToKey(keyName);
+    if (key == mcrf::Key::Unknown) {
         PyErr_Format(PyExc_ValueError, "Unknown key: %s", keyName);
         return NULL;
     }
 
-    injectKeyEvent(sf::Event::KeyReleased, key);
+    injectKeyEvent(RawType::KeyReleased, key);
     return exitOrNone();
 }
 
@@ -633,7 +627,7 @@ PyObject* McRFPy_Automation::_hotkey(PyObject* self, PyObject* args) {
     }
 
     // #506: resolve every key before pressing any, so a bad name raises with nothing held.
-    std::vector<sf::Keyboard::Key> keys;
+    std::vector<mcrf::Key> keys;
     keys.reserve(numKeys);
     for (Py_ssize_t i = 0; i < numKeys; i++) {
         PyObject* keyObj = PyTuple_GetItem(args, i);
@@ -642,8 +636,8 @@ PyObject* McRFPy_Automation::_hotkey(PyObject* self, PyObject* args) {
             return NULL;
         }
 
-        sf::Keyboard::Key key = stringToKey(keyName);
-        if (key == sf::Keyboard::Unknown) {
+        mcrf::Key key = stringToKey(keyName);
+        if (key == mcrf::Key::Unknown) {
             PyErr_Format(PyExc_ValueError, "Unknown key: %s", keyName);
             return NULL;
         }
@@ -651,14 +645,14 @@ PyObject* McRFPy_Automation::_hotkey(PyObject* self, PyObject* args) {
     }
 
     // Press all keys
-    for (sf::Keyboard::Key key : keys) {
-        injectKeyEvent(sf::Event::KeyPressed, key);
+    for (mcrf::Key key : keys) {
+        injectKeyEvent(RawType::KeyPressed, key);
         sleep_ms(10);  // Small delay between key presses
     }
 
     // Release all keys in reverse order
     for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
-        injectKeyEvent(sf::Event::KeyReleased, *it);
+        injectKeyEvent(RawType::KeyReleased, *it);
         sleep_ms(10);
     }
 
@@ -698,14 +692,13 @@ PyObject* McRFPy_Automation::_scroll(PyObject* self, PyObject* args, PyObject* k
 
     // #432: dispatch hit-tests at the simulated mouse position, so move there first,
     // exactly as click(pos) does. Without this the scroll landed under the cursor.
-    injectMouseEvent(sf::Event::MouseMoved, x, y);
+    injectMouseEvent(RawType::MouseMoved, x, y);
 
     // Inject scroll event (#317: forward the resolved x/y position; clicks is
     // the scroll delta, passed via its own argument). #730: on_scroll's delta is (0, clicks), or
-    // (clicks, 0) horizontally: positive is right. The raw event carries the backends' horizontal
-    // convention (positive = left, as SFML's), which GameEngine::processEvent negates.
-    const float raw = static_cast<float>(horizontal ? -clicks : clicks);
-    injectMouseEvent(sf::Event::MouseWheelScrolled, x, y, sf::Mouse::Left, raw, horizontal != 0);
+    // (clicks, 0) horizontally: positive is right, as RawEvent's is.
+    injectMouseEvent(RawType::MouseWheelScrolled, x, y, mcrf::MouseButton::Left,
+                     static_cast<float>(clicks), horizontal != 0);
 
     return exitOrNone();
 }
@@ -784,10 +777,10 @@ PyObject* McRFPy_Automation::_mouseDown(PyObject* self, PyObject* args, PyObject
     }
 
     // #428: shared table; an unknown name raises instead of clicking LEFT
-    sf::Mouse::Button sfButton;
+    mcrf::MouseButton sfButton;
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
-    injectMouseEvent(sf::Event::MouseButtonPressed, x, y, sfButton);
+    injectMouseEvent(RawType::MouseButtonPressed, x, y, sfButton);
     return exitOrNone();
 }
 
@@ -822,10 +815,10 @@ PyObject* McRFPy_Automation::_mouseUp(PyObject* self, PyObject* args, PyObject* 
     }
 
     // #428: shared table; an unknown name raises instead of clicking LEFT
-    sf::Mouse::Button sfButton;
+    mcrf::MouseButton sfButton;
     if (!PyMouseButton::button_from_action_name(button, &sfButton)) return NULL;
 
-    injectMouseEvent(sf::Event::MouseButtonReleased, x, y, sfButton);
+    injectMouseEvent(RawType::MouseButtonReleased, x, y, sfButton);
     return exitOrNone();
 }
 
@@ -876,11 +869,11 @@ PyObject* McRFPy_Automation::_dragTo(PyObject* self, PyObject* args, PyObject* k
         for (int i = 1; i <= steps; i++) {
             int currentX = startX + (x - startX) * i / steps;
             int currentY = startY + (y - startY) * i / steps;
-            injectMouseEvent(sf::Event::MouseMoved, currentX, currentY);
+            injectMouseEvent(RawType::MouseMoved, currentX, currentY);
             sleep_ms(1000 / 60);  // 60 FPS
         }
     } else {
-        injectMouseEvent(sf::Event::MouseMoved, x, y);
+        injectMouseEvent(RawType::MouseMoved, x, y);
     }
 
     // Mouse up at target position

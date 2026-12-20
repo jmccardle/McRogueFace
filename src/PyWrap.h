@@ -165,7 +165,7 @@ int visit_callable(const std::unique_ptr<Callable>& c, visitproc visit, void* ar
 // TypeError naming `what`. Returns false with a Python error set on failure.
 // A nan or infinite component is a ValueError (#540 item 12): this is the choke point for every
 // Vector-valued position / size / center / origin property and constructor argument.
-bool to_vector2f(PyObject* arg, sf::Vector2f& out, const char* what);
+bool to_vector2f(PyObject* arg, mcrf::Vector2f& out, const char* what);
 
 // ValueError "<what> must be finite (got nan|inf|-inf)" for nan / inf, OverflowError when a finite
 // value does not fit a float (#540 items 6, 12). For constructor arguments parsed as doubles
@@ -242,7 +242,7 @@ bool to_int(PyObject* value, int& out, const char* what);
 // outside int's range OverflowError, anything else TypeError. to_cell_pos reads a Vector or a
 // 2-sequence the same way (the integer position helper).
 bool to_cell(PyObject* value, int& out, const char* what);
-bool to_cell_pos(PyObject* value, sf::Vector2i& out, const char* what);
+bool to_cell_pos(PyObject* value, mcrf::Vector2i& out, const char* what);
 
 // A float that stands for a cell (an entity's tile position), floored and range-checked:
 // ValueError for nan/inf, OverflowError when the floored value does not fit an int.

@@ -87,7 +87,8 @@ def explorer_scenario(timer, runtime):
           f"the console's explorer button opens the explorer, the focus stays: {x['focused']}")
     labels = [r[1] for r in x["rows"]]
     nscenes = len([r for r in x["rows"] if r[0] == 0])
-    check(x["title"] == f"Explorer: {nscenes} scenes", f"the scene count is in the title: {x['title']}")
+    want = f"Explorer: {nscenes} scene" + ("" if nscenes == 1 else "s")   # one scene since #755's bootstrap left the tree
+    check(x["title"] == want, f"the scene count is in the title: {x['title']}")
     check(not any(l in ("Console", "Editor") or "Explorer" in l for l in labels) and all("Console" not in l for l in labels),
           "no tool panel is in the tree")
     check('Frame "grumpy"' in labels and any(l.startswith("Panel") for l in labels), f"the scene's drawables are rows: {labels}")

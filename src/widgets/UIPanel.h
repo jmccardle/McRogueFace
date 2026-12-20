@@ -32,6 +32,8 @@
 // Nothing here creates a Python object: the engine overlay may own panels (create()).
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
+#include "render/text/TextLayout.h"   // #755 S7
 #include "PyDrawable.h"
 #include "widgets/WidgetCommon.h"
 #include <functional>
@@ -50,10 +52,10 @@ namespace mcrf {
 class PanelGrip : public UIDrawable {
 public:
     explicit PanelGrip(std::weak_ptr<UIPanel> panel) : panel_(std::move(panel)) {}
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UINATIVE; }
-    sf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
-    sf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
+    mcrf::FloatRect localBounds() const override { return {0.f, 0.f, side, side}; }
+    mcrf::FloatRect layoutBounds() const override { return {position.x, position.y, side, side}; }
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float) override { side = w; }
     unsigned inputInterest() const override;
@@ -64,8 +66,8 @@ public:
 private:
     std::weak_ptr<UIPanel> panel_;
     bool resizing_ = false;
-    sf::Vector2f grab_;                 // panel size minus the grabbed point (panel-local)
-    sf::Text glyph_;
+    mcrf::Vector2f grab_;                 // panel size minus the grabbed point (panel-local)
+    mcrf::render::text::TextLayout glyph_;   // #755 S7
 };
 }  // namespace mcrf
 
@@ -82,16 +84,16 @@ public:
     ~UIPanel() override;
 
     // C++ construction: a panel with its parts built.
-    static std::shared_ptr<UIPanel> create(sf::Vector2f size, const std::string& title = "");
+    static std::shared_ptr<UIPanel> create(mcrf::Vector2f size, const std::string& title = "");
     // Build the parts (content frame, minimize and close buttons). `self` is this panel's own
     // shared_ptr (the parts' parent link). Once.
     void build(const std::shared_ptr<UIPanel>& self);
 
     // ---- UIDrawable --------------------------------------------------------------------
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override;
     PyObjectsEnum derived_type() override { return PyObjectsEnum::UIPANEL; }
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position += {dx, dy}; }
     void resize(float w, float h) override;    // the expanded size (what restoring shows)
     unsigned sharedProperties() const override {
@@ -121,13 +123,13 @@ public:
     void setResizable(bool on);
     // A user resize (the grip): `size` clamped to the minimum and, under the engine overlay, to
     // the window, then resize() (virtual: a subclass lays itself out).
-    void userResize(sf::Vector2f size);
-    sf::Vector2f minimumSize();
+    void userResize(mcrf::Vector2f size);
+    mcrf::Vector2f minimumSize();
     // Minimize or restore. `notify`: on_minimize / minimize_hook run after (they report a state
     // change, whoever made it: the panel's own input, the property, C++). Only the constructor's
     // minimized= passes false.
     void setMinimized(bool on, bool notify = true);
-    sf::Vector2f expandedSize() const { return expanded_; }
+    mcrf::Vector2f expandedSize() const { return expanded_; }
     float titleHeight();                        // from the theme's font and padding
     std::shared_ptr<UIFrame> content() const { return content_.lock(); }
 
@@ -166,12 +168,12 @@ public:
 private:
     void layout();                              // parts' geometry from the size and the theme
     void rebuildParts();
-    bool inTitleBar(sf::Vector2f local);
+    bool inTitleBar(mcrf::Vector2f local);
     void clampToOverlay(mcrf::WindowId window);
     void minimizeChanged();                     // on_minimize / minimize_hook
 
     std::weak_ptr<UIPanel> self_;
-    sf::Vector2f expanded_{400.f, 300.f};
+    mcrf::Vector2f expanded_{400.f, 300.f};
     bool closable_ = true, minimizable_ = true, minimized_ = false, resizable_ = false;
     std::shared_ptr<mcrf::PanelGrip> grip_;   // built on first setResizable(true); in parts_ while resizable
     bool content_was_visible_ = true;
@@ -190,8 +192,8 @@ private:
     uint64_t laid_gen_ = 0;
     float title_h_ = 0.f;
     bool right_pressed_ = false;                // a right press on the title bar is held
-    sf::Text title_text_;
-    sf::RectangleShape box_;
+    mcrf::render::text::TextLayout title_text_;   // #755 S7
+    mcrf::render::RectShape box_;
 };
 
 namespace mcrfpydef {

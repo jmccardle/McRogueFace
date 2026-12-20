@@ -3,7 +3,7 @@
 # Build the Emscripten inputs CMakeLists.txt links a web build against, in the
 # places it looks for them. Needs an active emsdk (source emsdk_env.sh).
 #
-#   deps/stb/stb_image.h                           (SDL2Renderer's image loader)
+#   deps/stb/stb_image{,_write}.h                  (mcrf::Image's decoder and encoder, src/render/Image.cpp)
 #   modules/libtcod-headless/build-emscripten/     libtcod.a plus its fetched
 #                                                  lodepng-c and utf8proc builds
 #   __lib_wasm/ghostty-vt/                         libghostty-vt static archive (Zig, via build_libghostty.sh)
@@ -69,10 +69,18 @@ ln -sfn ../modules/cpython deps/cpython
 ln -sfn ../modules/cpython/Include deps/Python
 ln -sfn ../modules/libtcod-headless/src/libtcod deps/libtcod
 
-# --- stb_image.h ------------------------------------------------------------
-# The copy SFML vendors, which the desktop build already decodes images with.
+# --- stb_image.h, stb_image_write.h ------------------------------------------
+# The copies SFML vendors, which the desktop build already decodes and encodes images with.
+# An older checkout may have a real deps/stb directory (copied headers): ln -sfn would put
+# the link inside it, so replace it; it only ever held generated copies.
+if [ -d deps/stb ] && [ ! -L deps/stb ]; then
+    echo "deps/stb is an old copied-header directory; replacing it with the link to SFML's stb"
+    rm -rf deps/stb
+fi
 ln -sfn ../modules/SFML/extlibs/headers/stb_image deps/stb
-[ -f deps/stb/stb_image.h ] || { echo "ERROR: deps/stb/stb_image.h missing" >&2; exit 1; }
+for h in stb_image.h stb_image_write.h; do
+    [ -f "deps/stb/$h" ] || { echo "ERROR: deps/stb/$h missing" >&2; exit 1; }
+done
 
 # --- libtcod ----------------------------------------------------------------
 # CMakeLists.txt links build-emscripten/libtcod.a and the FetchContent builds

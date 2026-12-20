@@ -20,7 +20,7 @@
         #include <GL/glext.h>
     #endif
     #define MCRF_HAS_GL 1
-#elif !defined(MCRF_HEADLESS)
+#elif !defined(MCRF_BACKEND_NULL)
     #include <glad/glad.h>
     #define MCRF_HAS_GL 1
 #endif
@@ -28,7 +28,7 @@
 namespace mcrf {
 
 // Static air material for out-of-bounds or ID=0 queries
-static VoxelMaterial airMaterial{"air", sf::Color::Transparent, -1, true, 0.0f};
+static VoxelMaterial airMaterial{"air", mcrf::Color::Transparent, -1, true, 0.0f};
 
 std::atomic<uint64_t> VoxelUploadStats::uploads{0};
 std::atomic<uint64_t> VoxelUploadStats::bytes{0};
@@ -103,7 +103,7 @@ uint8_t VoxelGrid::addMaterial(const VoxelMaterial& mat) {
     return static_cast<uint8_t>(materials_.size());  // 1-indexed
 }
 
-uint8_t VoxelGrid::addMaterial(const std::string& name, sf::Color color,
+uint8_t VoxelGrid::addMaterial(const std::string& name, mcrf::Color color,
                                int spriteIndex, bool transparent, float pathCost) {
     return addMaterial(VoxelMaterial(name, color, spriteIndex, transparent, pathCost));
 }
@@ -914,7 +914,7 @@ void VoxelGrid::loadFromBuffer(const uint8_t* data, size_t size) {
         uint8_t r, g, b, a;
         if (!reader.readU8(r) || !reader.readU8(g) || !reader.readU8(b) || !reader.readU8(a))
             bad(truncated);
-        mat.color = sf::Color(r, g, b, a);
+        mat.color = mcrf::Color(r, g, b, a);
 
         int32_t sprite;
         if (!reader.readI32(sprite)) bad(truncated);

@@ -25,12 +25,12 @@ float UIScrollView::barThickness() const
     return std::max(6.f, 2.f * mcrf::theme()->padding);
 }
 
-sf::Vector2f UIScrollView::contentSize() const
+mcrf::Vector2f UIScrollView::contentSize() const
 {
-    sf::Vector2f ext{0.f, 0.f};
+    mcrf::Vector2f ext{0.f, 0.f};
     for (const auto& c : *children) {
         if (!c || !c->visible) continue;
-        const sf::FloatRect b = c->layoutBounds();
+        const mcrf::FloatRect b = c->layoutBounds();
         ext.x = std::max(ext.x, b.left + b.width);
         ext.y = std::max(ext.y, b.top + b.height);
     }
@@ -41,7 +41,7 @@ UIScrollView::Layout UIScrollView::layoutNow() const
 {
     Layout l;
     l.content = contentSize();
-    const sf::Vector2f box_size = box.getSize();
+    const mcrf::Vector2f box_size = box.getSize();
     const float t = barThickness();
     if (bars == Bars::Always) {
         l.v = l.h = true;
@@ -55,18 +55,18 @@ UIScrollView::Layout UIScrollView::layoutNow() const
     return l;
 }
 
-sf::Vector2f UIScrollView::maxScroll() const { return layoutNow().max; }
-sf::Vector2f UIScrollView::viewportSize() const { return layoutNow().viewport; }
+mcrf::Vector2f UIScrollView::maxScroll() const { return layoutNow().max; }
+mcrf::Vector2f UIScrollView::viewportSize() const { return layoutNow().viewport; }
 
-sf::Vector2f UIScrollView::scroll() const
+mcrf::Vector2f UIScrollView::scroll() const
 {
-    const sf::Vector2f m = maxScroll();
+    const mcrf::Vector2f m = maxScroll();
     return {std::clamp(scroll_.x, 0.f, m.x), std::clamp(scroll_.y, 0.f, m.y)};
 }
 
-void UIScrollView::setScroll(sf::Vector2f s)
+void UIScrollView::setScroll(mcrf::Vector2f s)
 {
-    const sf::Vector2f m = maxScroll();
+    const mcrf::Vector2f m = maxScroll();
     s = {std::clamp(std::round(s.x), 0.f, m.x), std::clamp(std::round(s.y), 0.f, m.y)};
     if (s == scroll_) return;
     scroll_ = s;
@@ -77,15 +77,15 @@ bool UIScrollView::scrollTo(const UIDrawable& d)
 {
     if (&d == this || !W::isWithin(d, *this)) return false;
     // d's box in this view's children space (unrotated: the widgets do not rotate).
-    sf::FloatRect r = d.layoutBounds();
+    mcrf::FloatRect r = d.layoutBounds();
     for (auto p = d.getParent(); p && p.get() != this; p = p->getParent()) {
-        sf::Vector2f off = p->position;
+        mcrf::Vector2f off = p->position;
         if (isFrameKind(p->derived_type())) off += static_cast<UIFrame*>(p.get())->childrenOffset();
         r.left += off.x;
         r.top += off.y;
     }
     const Layout l = layoutNow();
-    sf::Vector2f s = scroll();
+    mcrf::Vector2f s = scroll();
     auto axis = [](float lo, float size, float view, float cur) {
         if (size >= view || lo < cur) return lo;            // too big: its start; above: up to it
         if (lo + size > cur + view) return lo + size - view;
@@ -97,9 +97,9 @@ bool UIScrollView::scrollTo(const UIDrawable& d)
     return true;
 }
 
-bool UIScrollView::barRects(const Layout& l, int axis, sf::FloatRect& track, sf::FloatRect& thumb) const
+bool UIScrollView::barRects(const Layout& l, int axis, mcrf::FloatRect& track, mcrf::FloatRect& thumb) const
 {
-    const sf::Vector2f box_size = box.getSize();
+    const mcrf::Vector2f box_size = box.getSize();
     const float t = barThickness();
     if (axis == 1) {
         if (!l.v) return false;
@@ -116,23 +116,23 @@ bool UIScrollView::barRects(const Layout& l, int axis, sf::FloatRect& track, sf:
     float thumb_len = content > view && content > 0.f ? std::max(2.f * t, len * view / content) : len;
     thumb_len = std::min(thumb_len, len);
     const float at = max > 0.f ? (len - thumb_len) * cur / max : 0.f;
-    thumb = axis == 1 ? sf::FloatRect{track.left, track.top + at, t, thumb_len}
-                      : sf::FloatRect{track.left + at, track.top, thumb_len, t};
+    thumb = axis == 1 ? mcrf::FloatRect{track.left, track.top + at, t, thumb_len}
+                      : mcrf::FloatRect{track.left + at, track.top, thumb_len, t};
     return true;
 }
 
-bool UIScrollView::childrenHitAt(sf::Vector2f local) const
+bool UIScrollView::childrenHitAt(mcrf::Vector2f local) const
 {
     const Layout l = layoutNow();
-    sf::FloatRect track, thumb;
+    mcrf::FloatRect track, thumb;
     for (int axis = 0; axis < 2; ++axis)
         if (barRects(l, axis, track, thumb) && track.contains(local)) return false;
     return true;
 }
 
-void UIScrollView::dragThumbTo(const Layout& l, sf::Vector2f local)
+void UIScrollView::dragThumbTo(const Layout& l, mcrf::Vector2f local)
 {
-    sf::FloatRect track, thumb;
+    mcrf::FloatRect track, thumb;
     if (drag_axis_ < 0 || !barRects(l, drag_axis_, track, thumb)) return;
     const bool v = drag_axis_ == 1;
     const float len = v ? track.height : track.width;
@@ -140,7 +140,7 @@ void UIScrollView::dragThumbTo(const Layout& l, sf::Vector2f local)
     const float start = (v ? local.y - track.top : local.x - track.left) - drag_grab_;
     const float room = len - thumb_len;
     const float frac = room > 0.f ? std::clamp(start / room, 0.f, 1.f) : 0.f;
-    sf::Vector2f s = scroll();
+    mcrf::Vector2f s = scroll();
     (v ? s.y : s.x) = frac * (v ? l.max.y : l.max.x);
     setScroll(s);
 }
@@ -151,7 +151,7 @@ void UIScrollView::resize(float w, float h)
     setScroll(scroll_);   // the viewport changed: clamp (marks dirty if it moved)
 }
 
-void UIScrollView::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UIScrollView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
     if (!visible) return;
     const Layout l = layoutNow();
@@ -159,25 +159,25 @@ void UIScrollView::render(sf::Vector2f offset, sf::RenderTarget& target)
     // content can also shrink under it (a child resized, moved or removed): that change already
     // marked this view and its ancestors dirty on its way up, so here the clip texture only has to
     // redraw at the clamped offset: this view's own flag, no walk up the tree during a draw.
-    const sf::Vector2f clamped{std::clamp(scroll_.x, 0.f, l.max.x), std::clamp(scroll_.y, 0.f, l.max.y)};
+    const mcrf::Vector2f clamped{std::clamp(scroll_.x, 0.f, l.max.x), std::clamp(scroll_.y, 0.f, l.max.y)};
     if (clamped != scroll_) {
         scroll_ = clamped;
         render_dirty = true;
     }
-    UIFrame::render(offset, target);
+    UIFrame::render(offset, ctx);
     const mcrf::Theme& t = *mcrf::theme();
-    const sf::Transform xf = drawTransform(offset);
-    sf::FloatRect track, thumb;
+    const mcrf::render::Affine2D xf = drawAffine(offset);
+    mcrf::FloatRect track, thumb;
     for (int axis = 0; axis < 2; ++axis) {
         if (!barRects(l, axis, track, thumb)) continue;
-        bar_.setPosition(position + sf::Vector2f(track.left, track.top));
+        bar_.setPosition(position + mcrf::Vector2f(track.left, track.top));
         bar_.setSize({track.width, track.height});
         bar_.setFillColor(W::faded(t.scrollbar, opacity));
-        target.draw(bar_, xf);
-        bar_.setPosition(position + sf::Vector2f(thumb.left, thumb.top));
+        bar_.draw(ctx, xf);
+        bar_.setPosition(position + mcrf::Vector2f(thumb.left, thumb.top));
         bar_.setSize({thumb.width, thumb.height});
         bar_.setFillColor(W::faded(t.scrollbar_thumb, opacity));
-        target.draw(bar_, xf);
+        bar_.draw(ctx, xf);
     }
 }
 
@@ -200,19 +200,19 @@ InputResult UIScrollView::onInput(const mcrf::InputEvent& ev)
     switch (ev.kind) {
         case InputKind::Scroll: {
             const float step = static_cast<float>(mcrf::theme()->font_size) * 3.f;
-            const sf::Vector2f before = scroll();
-            setScroll(before + sf::Vector2f(ev.scroll.x * step, -ev.scroll.y * step));
+            const mcrf::Vector2f before = scroll();
+            setScroll(before + mcrf::Vector2f(ev.scroll.x * step, -ev.scroll.y * step));
             return scroll() != before ? InputResult::Consumed : InputResult::Pass;   // at an end: passes
         }
         case InputKind::MouseButton: {
-            if (ev.button != sf::Mouse::Left) return InputResult::Pass;
+            if (ev.button != mcrf::MouseButton::Left) return InputResult::Pass;
             if (ev.state != mcrf::KeyState::Pressed) {
                 if (drag_axis_ < 0) return InputResult::Pass;
                 drag_axis_ = -1;
                 return InputResult::Consumed;
             }
             const Layout l = layoutNow();
-            sf::FloatRect track, thumb;
+            mcrf::FloatRect track, thumb;
             for (int axis = 0; axis < 2; ++axis) {
                 if (!barRects(l, axis, track, thumb) || !track.contains(ev.local)) continue;
                 const bool v = axis == 1;
@@ -251,7 +251,7 @@ UIScrollView* view_of(PyObject* self)
     return static_cast<UIScrollView*>(o->data.get());
 }
 
-PyObject* vec(sf::Vector2f v)
+PyObject* vec(mcrf::Vector2f v)
 {
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", v.x, v.y);
 }
@@ -266,7 +266,7 @@ int sv_set_scroll(PyObject* self, PyObject* value, void*)
 {
     auto* v = view_of(self);
     if (!v || W::refuseDelete(value, "scroll")) return -1;
-    sf::Vector2f s;
+    mcrf::Vector2f s;
     if (!mcrf::to_vector2f(value, s, "scroll")) return -1;
     v->setScroll(s);
     return 0;
@@ -391,7 +391,7 @@ PyObject* UIScrollView::repr(PyUIFrameObject* self)
     auto* v = self->data ? static_cast<UIScrollView*>(self->data.get()) : nullptr;
     if (!v) ss << "<ScrollView (invalid internal object)>";
     else {
-        const sf::Vector2f s = v->scroll(), c = v->contentSize();
+        const mcrf::Vector2f s = v->scroll(), c = v->contentSize();
         ss << "<ScrollView pos=(" << v->position.x << ", " << v->position.y << ") size=(" << v->box.getSize().x
            << ", " << v->box.getSize().y << ") scroll=(" << s.x << ", " << s.y << ") content=(" << c.x << ", "
            << c.y << ") " << v->children->size() << " child objects>";
@@ -411,7 +411,7 @@ int UIScrollView::init(PyUIFrameObject* self, PyObject* args, PyObject* kwds)
     if (bars_obj && PyDict_DelItemString(kw.get(), "scrollbars") < 0) return -1;
     UIScrollView::Bars bars = UIScrollView::Bars::Auto;
     if (bars_obj && !bars_from(bars_obj.get(), bars)) return -1;
-    sf::Vector2f scroll{0.f, 0.f};
+    mcrf::Vector2f scroll{0.f, 0.f};
     if (scroll_obj && !mcrf::to_vector2f(scroll_obj.get(), scroll, "scroll")) return -1;
     if (UIFrame::init(self, args, kw.get()) < 0) return -1;
     auto* v = static_cast<UIScrollView*>(self->data.get());

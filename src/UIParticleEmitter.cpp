@@ -150,17 +150,16 @@ void UIParticleEmitter::setMaxParticles(int n) {
 // Rendering: one vertex array, one draw call
 // =============================================================================
 
-void UIParticleEmitter::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void UIParticleEmitter::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     if (!visible || px.empty()) return;
 
-    sf::FloatRect tr(0, 0, 0, 0);
-    const sf::Texture* tex = nullptr;
+    mcrf::FloatRect tr(0, 0, 0, 0);
+    mcrf::render::TextureHandle tex;   // null: untextured (vertex colour only)
     if (ptex) {
-        sf::Sprite s = ptex->sprite(sprite_index);
-        sf::IntRect ir = s.getTextureRect();
-        tr = sf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
+        mcrf::IntRect ir = ptex->spriteRect(sprite_index);
+        tr = mcrf::FloatRect(static_cast<float>(ir.left), static_cast<float>(ir.top),
                            static_cast<float>(ir.width), static_cast<float>(ir.height));
-        tex = &ptex->sfTexture();
+        tex = ptex->handle();
     }
 
     const size_t n = px.size();
@@ -170,40 +169,39 @@ void UIParticleEmitter::render(sf::Vector2f offset, sf::RenderTarget& target) {
     for (size_t i = 0; i < n; ++i) {
         const float t = age[i] / life[i];  // [0, 1): expired particles are already gone
         const float half = (size_start + (size_end - size_start) * t) * 0.5f;
-        const sf::Color c(
-            static_cast<sf::Uint8>(cs[0] + (ce[0] - cs[0]) * t),
-            static_cast<sf::Uint8>(cs[1] + (ce[1] - cs[1]) * t),
-            static_cast<sf::Uint8>(cs[2] + (ce[2] - cs[2]) * t),
-            static_cast<sf::Uint8>((cs[3] + (ce[3] - cs[3]) * t) * opacity));
+        const mcrf::Color c(
+            static_cast<std::uint8_t>(cs[0] + (ce[0] - cs[0]) * t),
+            static_cast<std::uint8_t>(cs[1] + (ce[1] - cs[1]) * t),
+            static_cast<std::uint8_t>(cs[2] + (ce[2] - cs[2]) * t),
+            static_cast<std::uint8_t>((cs[3] + (ce[3] - cs[3]) * t) * opacity));
         const float x = px[i] + offset.x, y = py[i] + offset.y;
-        const sf::Vector2f p0(x - half, y - half), p1(x + half, y - half);
-        const sf::Vector2f p2(x + half, y + half), p3(x - half, y + half);
-        const sf::Vector2f t0(tr.left, tr.top), t1(tr.left + tr.width, tr.top);
-        const sf::Vector2f t2(tr.left + tr.width, tr.top + tr.height), t3(tr.left, tr.top + tr.height);
-        sf::Vertex* v = &verts[i * 6];
-        v[0] = sf::Vertex(p0, c, t0); v[1] = sf::Vertex(p1, c, t1); v[2] = sf::Vertex(p2, c, t2);
-        v[3] = sf::Vertex(p0, c, t0); v[4] = sf::Vertex(p2, c, t2); v[5] = sf::Vertex(p3, c, t3);
+        const mcrf::Vector2f p0(x - half, y - half), p1(x + half, y - half);
+        const mcrf::Vector2f p2(x + half, y + half), p3(x - half, y + half);
+        const mcrf::Vector2f t0(tr.left, tr.top), t1(tr.left + tr.width, tr.top);
+        const mcrf::Vector2f t2(tr.left + tr.width, tr.top + tr.height), t3(tr.left, tr.top + tr.height);
+        mcrf::render::Vertex* v = &verts[i * 6];
+        v[0] = {p0, c, t0}; v[1] = {p1, c, t1}; v[2] = {p2, c, t2};
+        v[3] = {p0, c, t0}; v[4] = {p2, c, t2}; v[5] = {p3, c, t3};
     }
 
-    // RenderStates(const Texture*) is the one textured form all three backends share (#539).
-    sf::RenderStates states = tex ? sf::RenderStates(tex) : sf::RenderStates();
-    states.blendMode = (blend == Blend::ADD) ? sf::BlendAdd : sf::BlendAlpha;
-    target.draw(verts.data(), verts.size(), sf::Triangles, states);
+    mcrf::render::Pipeline pipeline;
+    pipeline.blend = (blend == Blend::ADD) ? mcrf::render::Blend::Add : mcrf::render::Blend::Alpha;
+    ctx.draw(verts, tex, pipeline);
 }
 
-sf::FloatRect UIParticleEmitter::layoutBounds() const {
-    if (px.empty()) return sf::FloatRect(position.x, position.y, 0, 0);
+mcrf::FloatRect UIParticleEmitter::layoutBounds() const {
+    if (px.empty()) return mcrf::FloatRect(position.x, position.y, 0, 0);
     const float half = std::max(size_start, size_end) * 0.5f;
     float x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
     for (size_t i = 1; i < px.size(); ++i) {
         x0 = std::min(x0, px[i]); x1 = std::max(x1, px[i]);
         y0 = std::min(y0, py[i]); y1 = std::max(y1, py[i]);
     }
-    return sf::FloatRect(x0 - half, y0 - half, (x1 - x0) + 2 * half, (y1 - y0) + 2 * half);
+    return mcrf::FloatRect(x0 - half, y0 - half, (x1 - x0) + 2 * half, (y1 - y0) + 2 * half);
 }
 
-sf::FloatRect UIParticleEmitter::localBounds() const {
-    sf::FloatRect b = layoutBounds();
+mcrf::FloatRect UIParticleEmitter::localBounds() const {
+    mcrf::FloatRect b = layoutBounds();
     b.left -= position.x;
     b.top -= position.y;
     return b;
@@ -374,14 +372,14 @@ int UIParticleEmitter::set_float(PyUIParticleEmitterObject* self, PyObject* valu
 }
 
 PyObject* UIParticleEmitter::get_vec(PyUIParticleEmitterObject* self, void* closure) {
-    sf::Vector2f v = (intptr_t)closure == V_VEL_MIN ? self->data->vel_min
+    mcrf::Vector2f v = (intptr_t)closure == V_VEL_MIN ? self->data->vel_min
                    : (intptr_t)closure == V_VEL_MAX ? self->data->vel_max : self->data->accel;
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", v.x, v.y);
 }
 
 int UIParticleEmitter::set_vec(PyUIParticleEmitterObject* self, PyObject* value, void* closure) {
     if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete attribute"); return -1; }
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, VEC_NAMES[(intptr_t)closure])) return -1;
     switch ((intptr_t)closure) {
         case V_VEL_MIN: self->data->vel_min = v; break;
@@ -392,13 +390,13 @@ int UIParticleEmitter::set_vec(PyUIParticleEmitterObject* self, PyObject* value,
 }
 
 PyObject* UIParticleEmitter::get_color(PyUIParticleEmitterObject* self, void* closure) {
-    sf::Color c = (intptr_t)closure == C_START ? self->data->color_start : self->data->color_end;
+    mcrf::Color c = (intptr_t)closure == C_START ? self->data->color_start : self->data->color_end;
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyColorType, "iiii", c.r, c.g, c.b, c.a);
 }
 
 int UIParticleEmitter::set_color(PyUIParticleEmitterObject* self, PyObject* value, void* closure) {
     if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete attribute"); return -1; }
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return -1;
     ((intptr_t)closure == C_START ? self->data->color_start : self->data->color_end) = c;
     self->data->markDirty();

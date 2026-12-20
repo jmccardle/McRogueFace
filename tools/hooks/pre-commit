@@ -16,7 +16,8 @@
 #      runs it (audit_pymethoddef.py + check_frozen_docstrings.sh). A regressed
 #      frozen docstring aborts the commit. The binding lint (#430,
 #      tools/lint_bindings.py) runs in the same step; a finding not in
-#      tools/lint_bindings_baseline.txt aborts the commit.
+#      tools/lint_bindings_baseline.txt (backend-leak, #755:
+#      tools/lint_backend_baseline.txt) aborts the commit.
 #   3. Regenerate the rendered docs via tools/generate_all_docs.sh.
 #   4. Regenerate api/manifest.json from the freshly-built binary.
 #   5. `git add api/manifest.json` (the ONLY index mutation this hook performs).

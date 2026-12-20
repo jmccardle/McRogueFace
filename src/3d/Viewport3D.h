@@ -7,6 +7,7 @@
 #include "Python.h"
 #include "structmember.h"
 #include "UIDrawable.h"
+#include "render/Texture.h"   // #755
 #include "UIBase.h"
 #include "PyDrawable.h"
 #include "Math3D.h"
@@ -62,11 +63,11 @@ public:
     ~Viewport3D();
 
     // UIDrawable interface
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
+    void render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) override final;
     PyObjectsEnum derived_type() override final;
     // Geometry (#692): no rotation or origin is exposed, so localToParent() is translate(pos)
-    sf::FloatRect localBounds() const override { return sf::FloatRect(0.f, 0.f, size_.x, size_.y); }
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override { return mcrf::FloatRect(0.f, 0.f, size_.x, size_.y); }
+    mcrf::FloatRect layoutBounds() const override;
     int traverseOwned(visitproc visit, void* arg) override;  // #441
     void clearOwned() override;
     void move(float dx, float dy) override;
@@ -317,8 +318,8 @@ public:
     void clearVoxelNavRegion(std::shared_ptr<VoxelGrid> grid);
 
     // Background color
-    void setBackgroundColor(const sf::Color& color) { bgColor_ = color; }
-    sf::Color getBackgroundColor() const { return bgColor_; }
+    void setBackgroundColor(const mcrf::Color& color) { bgColor_ = color; }
+    mcrf::Color getBackgroundColor() const { return bgColor_; }
 
     // PS1 effect settings
     void setVertexSnapEnabled(bool enable) { vertexSnapEnabled_ = enable; }
@@ -332,8 +333,8 @@ public:
 
     void setFogEnabled(bool enable) { fogEnabled_ = enable; }
     bool isFogEnabled() const { return fogEnabled_; }
-    void setFogColor(const sf::Color& color);
-    sf::Color getFogColor() const;
+    void setFogColor(const mcrf::Color& color);
+    mcrf::Color getFogColor() const;
     void setFogRange(float nearDist, float farDist);
     float getFogNear() const { return fogNear_; }
     float getFogFar() const { return fogFar_; }
@@ -343,19 +344,19 @@ public:
     /// for a zero or non-finite vector.
     bool setLightDirection(const vec3& dir);
     vec3 getLightDirection() const { return lightDir_; }
-    void setLightColor(const sf::Color& color);
-    sf::Color getLightColor() const;
-    void setAmbientColor(const sf::Color& color);
-    sf::Color getAmbientColor() const;
+    void setLightColor(const mcrf::Color& color);
+    mcrf::Color getLightColor() const;
+    void setAmbientColor(const mcrf::Color& color);
+    mcrf::Color getAmbientColor() const;
 
     // Animation property system
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
     // Where an animation ends must be a value assigning would accept (#607, #609): fov in
@@ -373,7 +374,7 @@ public:
 
 private:
     // Display size (screen coordinates)
-    sf::Vector2f size_;
+    mcrf::Vector2f size_;
 
     // Internal render target dimensions (PS1 was 320x240)
     int internalWidth_ = 320;
@@ -387,7 +388,7 @@ private:
     Camera3D camera_;
 
     // Background color
-    sf::Color bgColor_ = sf::Color(25, 25, 50);
+    mcrf::Color bgColor_ = mcrf::Color(25, 25, 50);
 
     // PS1 effect flags
     bool vertexSnapEnabled_ = true;
@@ -444,8 +445,10 @@ private:
     std::unique_ptr<Shader3D> shader_;
     std::unique_ptr<Shader3D> skinnedShader_;  // For skeletal animation
 
-    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612)
-    std::unique_ptr<sf::Texture> blitTexture_;
+    // The FBO's colour attachment, drawn as a sprite: the 3D frame never leaves the GPU (#612).
+    // #755: a device texture with a BottomLeft origin (GL rows run bottom-up), so the device
+    // turns its texture coordinates; the engine samples it top-left like any other.
+    mcrf::render::Texture blitTexture_;
 
     // Initialize/cleanup FBO
     void initFBO();
@@ -467,7 +470,7 @@ private:
     void beginPass(Shader3D& shader, const mat4& view, const mat4& proj);
 
     // Blit FBO to screen
-    void blitToScreen(sf::Vector2f offset, sf::RenderTarget& target);
+    void blitToScreen(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx);
 };
 
 /// #659: a nav cell (x, z) from a Python object, as 2D reads a grid cell: an Entity3D in

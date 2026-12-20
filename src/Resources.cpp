@@ -3,5 +3,7 @@
 //#include "UI.h"
 // Resources class members memory allocation
 
-sf::Font Resources::font;
+#include "render/text/Font.h"
+
+std::shared_ptr<mcrf::render::text::Font> Resources::font;
 GameEngine* Resources::game;

@@ -3,9 +3,10 @@
 // mcrfpy.clipboard (PyClipboard.cpp) is the Python binding over these two functions.
 //
 // Where the text goes depends on how the engine runs:
-//   - windowed desktop (SFML): the system clipboard, through sf::Clipboard;
-//   - web (SDL2/Emscripten): SDL_GetClipboardText/SDL_SetClipboardText. SDL 2's Emscripten
-//     driver has no clipboard, so SDL keeps the text inside the page (docs/web-parity-matrix.md);
+//   - windowed: the system clipboard, mcrf::platform::clipboard() (platform/Platform.h, #755).
+//     The SFML backend uses sf::Clipboard on the desktop, and SDL_GetClipboardText /
+//     SDL_SetClipboardText on the web, where SDL 2's Emscripten driver has no clipboard, so
+//     SDL keeps the text inside the page (docs/web-parity-matrix.md);
 //   - headless (--headless, or a headless build): a store inside this process, so tests never
 //     touch a desktop clipboard. It starts empty.
 // Text is UTF-8 everywhere (#477).

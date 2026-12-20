@@ -2,10 +2,9 @@
 // lookup, a reserved box tile and solid white tile, and the font's line metrics.
 // EXPERIMENTAL: this surface is not part of the 1.0 freeze.
 //
-// Rasterisation is FreeType directly, on every backend: the SFML build opens a second FT_Face
-// on the font file (PyFont::metrics_face) and the SDL2/web build already holds one in sf::Font
-// (getFTFace()). Both are reached through PyFont::ftFace(). An MCRF_HEADLESS build has no
-// rasteriser and raises.
+// Rasterisation is FreeType directly, on every backend, from the face of the Font's engine font
+// (render/text/Font, reached through PyFont::ftFace(); #755 S7: the one face a Font has, also
+// the one Captions are laid out from).
 #include "PyTexture.h"
 #include "PyTextureFont.h"
 #include "FontAtlas.h"
@@ -22,12 +21,10 @@
 #include <stdexcept>
 #include <string>
 
-#if !defined(MCRF_HEADLESS)
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
-#endif
 
 namespace {
 
@@ -161,7 +158,6 @@ bool parse_codepoints(PyObject* spec, std::set<uint32_t>& out)
     return ok;
 }
 
-#if !defined(MCRF_HEADLESS)
 
 // A font face being rasterised at one pixel size.
 struct Rasteriser {
@@ -298,7 +294,6 @@ void render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& 
     }
 }
 
-#endif  // !MCRF_HEADLESS
 
 const char* face_name(FontAtlasData::Face f)
 {
@@ -343,9 +338,6 @@ std::set<uint32_t> widgetCodepoints()
 std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
 {
     mcrf::require_display("Texture.from_font()");  // #451: the atlas is a GL texture
-#if defined(MCRF_HEADLESS)
-    throw std::runtime_error("Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
-#else
     const unsigned size = req.size;
     if (size < 1 || size > 2048)
         throw std::invalid_argument(strf("size must be between 1 and 2048 pixels, got %u", size));
@@ -472,7 +464,11 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     data->has_italic = have[FontAtlasData::ITALIC];
 
     size_t n = data->tiles.size();
-    unsigned max_tex = sf::Texture::getMaximumSize();
+    // #755: the device's limit (caps() is callable from any thread: from_font may run under
+    // mcrfpy.lock() on another one).
+    auto* device = mcrf::render::currentDevice();
+    if (!device) throw std::invalid_argument("Texture.from_font: there is no render device");
+    unsigned max_tex = device->caps().max_texture_size;
     int cols = (int)std::ceil(std::sqrt((double)n * ch / cw));
     cols = std::max(1, std::min(cols, (int)n));
     cols = std::min(cols, std::max(1, (int)(max_tex / cw)));
@@ -484,10 +480,9 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     }
     data->tiles.resize((size_t)cols * rows);  // padding tiles stay UNUSED
 
-    sf::Image img;
-    img.create((unsigned)cols * cw, (unsigned)rows * ch, sf::Color::Transparent);
+    mcrf::Image img(mcrf::Vector2u((unsigned)cols * cw, (unsigned)rows * ch), mcrf::Color::Transparent);
     auto put = [&](int tile, int x, int y, uint8_t a) {
-        img.setPixel((unsigned)((tile % cols) * cw + x), (unsigned)((tile / cols) * ch + y), sf::Color(255, 255, 255, a));
+        img.setPixel((unsigned)((tile % cols) * cw + x), (unsigned)((tile / cols) * ch + y), mcrf::Color(255, 255, 255, a));
     };
     // box: a 1 px outline, inset one pixel when the cell is big enough
     {
@@ -517,10 +512,9 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     }
 
     std::string name = "<font:" + reg.font->sourcePath() + "@" + std::to_string(size) + ">";
-    auto ptex = PyTexture::fromImageOrThrow(img, data->cell_w, data->cell_h, name);
+    auto ptex = PyTexture::fromImageOrThrow(std::move(img), data->cell_w, data->cell_h, name);
     ptex->font_atlas = std::move(data);
     return ptex;
-#endif
 }
 
 
@@ -574,10 +568,6 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "Oi|OOOO", const_cast<char**>(keywords),
             &font_obj, &size, &cp_spec, &cell_obj, &bold_obj, &italic_obj))
         return NULL;
-#if defined(MCRF_HEADLESS)
-    PyErr_SetString(PyExc_RuntimeError, "Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
-    return NULL;
-#else
     if (size < 1 || size > 2048) {
         PyErr_Format(PyExc_ValueError, "size must be between 1 and 2048 pixels, got %d", size);
         return NULL;
@@ -644,7 +634,6 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         return NULL;
     }
     return PyTexture::pyobject_for(ptex);
-#endif
 }
 
 // ---------------------------------------------------------------------------

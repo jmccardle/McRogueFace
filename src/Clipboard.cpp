@@ -2,20 +2,8 @@
 #include "Clipboard.h"
 #include "McRFPy_API.h"
 #include "GameEngine.h"
-#include "Utf8.h"  // #477
+#include "platform/Platform.h"  // #755: the system clipboard is the backend's
 #include <cstring>
-
-#if defined(MCRF_HEADLESS)
-// No window system: the in-process store is the only clipboard.
-#elif defined(MCRF_SDL2)
-#ifdef __EMSCRIPTEN__
-#include <SDL.h>
-#else
-#include <SDL2/SDL.h>
-#endif
-#else
-#include <SFML/Window/Clipboard.hpp>
-#endif
 
 namespace mcrf {
 namespace clipboard {
@@ -34,11 +22,7 @@ int use_system_clipboard()
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) return -1;
-#if defined(MCRF_HEADLESS)
-    return 0;
-#else
     return game->isHeadless() ? 0 : 1;
-#endif
 }
 
 }  // namespace
@@ -51,27 +35,7 @@ Status get(std::string& out, std::string* error)
         out = headless_store();
         return Status::Ok;
     }
-#if defined(MCRF_HEADLESS)
-    return Status::NoEngine;   // unreachable: a headless build always uses the store
-#elif defined(MCRF_SDL2)
-    SDL_ClearError();
-    char* text = SDL_GetClipboardText();   // never NULL: "" on failure, with the error set
-    if (!text) {
-        if (error) *error = "out of memory";
-        return Status::BackendError;
-    }
-    if (!*text && *SDL_GetError()) {
-        if (error) *error = SDL_GetError();
-        SDL_free(text);
-        return Status::BackendError;
-    }
-    out.assign(text);
-    SDL_free(text);
-    return Status::Ok;
-#else
-    out = mcrf::to_utf8(sf::Clipboard::getString());
-    return Status::Ok;
-#endif
+    return platform::clipboard().get(out, error) ? Status::Ok : Status::BackendError;
 }
 
 Status set(const std::string& text, std::string* error)
@@ -85,18 +49,7 @@ Status set(const std::string& text, std::string* error)
         headless_store() = text;
         return Status::Ok;
     }
-#if defined(MCRF_HEADLESS)
-    return Status::NoEngine;   // unreachable
-#elif defined(MCRF_SDL2)
-    if (SDL_SetClipboardText(text.c_str()) < 0) {
-        if (error) *error = SDL_GetError();
-        return Status::BackendError;
-    }
-    return Status::Ok;
-#else
-    sf::Clipboard::setString(mcrf::from_utf8(text));
-    return Status::Ok;
-#endif
+    return platform::clipboard().set(text, error) ? Status::Ok : Status::BackendError;
 }
 
 }  // namespace clipboard

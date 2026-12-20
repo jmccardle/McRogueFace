@@ -1,9 +1,8 @@
-// GLContext_Headless.cpp - Headless backend for OpenGL context abstraction
-// Returns failure for all operations since there's no GPU
+// NullGLContext.cpp -- platform/GLContext.h for the null backend (#755 S12): there is no GL.
+// initGL() and isGLReady() say so, and 3D (compiled without GL here, MCRF_BACKEND_NULL) never
+// gets past them: a Viewport3D raises at its first draw, which the null device refuses first.
 
-#ifdef MCRF_HEADLESS
-
-#include "GLContext.h"
+#include "platform/GLContext.h"
 
 namespace mcrf {
 namespace gl {
@@ -53,7 +52,7 @@ void setCulling(bool enable) {}
 void setCullFace(unsigned int face) {}
 
 const char* getErrorString() {
-    return "Headless mode - no GL context";
+    return "the null backend has no GL context";
 }
 
 bool checkError(const char* operation) {
@@ -63,4 +62,3 @@ bool checkError(const char* operation) {
 } // namespace gl
 } // namespace mcrf
 
-#endif // MCRF_HEADLESS
