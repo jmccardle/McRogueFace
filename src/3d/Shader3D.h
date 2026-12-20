@@ -52,6 +52,10 @@ public:
     static constexpr int ATTRIB_TEXCOORD = 1;
     static constexpr int ATTRIB_NORMAL = 2;
     static constexpr int ATTRIB_COLOR = 3;
+    // Skinned shader only (a_bone_ids, a_bone_weights): bound like the others (#731), not
+    // left to the linker, which the skinned vertex arrays used to assume put them at 4 and 5.
+    static constexpr int ATTRIB_BONE_IDS = 4;
+    static constexpr int ATTRIB_BONE_WEIGHTS = 5;
 
 private:
     unsigned int program_ = 0;

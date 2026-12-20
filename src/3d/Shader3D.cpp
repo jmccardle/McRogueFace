@@ -336,6 +336,9 @@ bool Shader3D::load(const char* vertexSource, const char* fragmentSource) {
     glBindAttribLocation(program_, ATTRIB_TEXCOORD, "a_texcoord");
     glBindAttribLocation(program_, ATTRIB_NORMAL, "a_normal");
     glBindAttribLocation(program_, ATTRIB_COLOR, "a_color");
+    // Names a program does not declare are ignored: only the skinned shader has these.
+    glBindAttribLocation(program_, ATTRIB_BONE_IDS, "a_bone_ids");
+    glBindAttribLocation(program_, ATTRIB_BONE_WEIGHTS, "a_bone_weights");
 
     // Re-link after binding attributes
     glLinkProgram(program_);

@@ -373,7 +373,7 @@ ModelMesh Model3D::createMesh(const std::vector<MeshVertex>& vertices,
 
 #ifdef MCRF_HAS_GL
 // The vertex array of a mesh's buffers (#731): MeshVertex's attributes for a plain mesh, plus
-// the bone ids and weights (locations 4 and 5) for a skinned one.
+// the bone ids and weights for a skinned one.
 static unsigned int makeVertexArray(const ModelMesh& mesh)
 {
     return createMeshVertexArray(mesh.vbo, mesh.ebo);
@@ -399,13 +399,12 @@ static unsigned int makeVertexArray(const SkinnedMesh& mesh)
     glEnableVertexAttribArray(Shader3D::ATTRIB_COLOR);
     glVertexAttribPointer(Shader3D::ATTRIB_COLOR, 4, GL_FLOAT, GL_FALSE,
                           stride, (void*)offsetof(SkinnedVertex, color));
-    // Bone IDs (location 4), as vec4 float for GLES2 compatibility
-    glEnableVertexAttribArray(4);
-    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE,
+    // Bone IDs, as a float vec4
+    glEnableVertexAttribArray(Shader3D::ATTRIB_BONE_IDS);
+    glVertexAttribPointer(Shader3D::ATTRIB_BONE_IDS, 4, GL_FLOAT, GL_FALSE,
                           stride, (void*)offsetof(SkinnedVertex, bone_ids));
-    // Bone weights (location 5)
-    glEnableVertexAttribArray(5);
-    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE,
+    glEnableVertexAttribArray(Shader3D::ATTRIB_BONE_WEIGHTS);
+    glVertexAttribPointer(Shader3D::ATTRIB_BONE_WEIGHTS, 4, GL_FLOAT, GL_FALSE,
                           stride, (void*)offsetof(SkinnedVertex, bone_weights));
     if (mesh.ebo != 0) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
     glBindVertexArray(0);
