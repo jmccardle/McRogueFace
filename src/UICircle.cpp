@@ -17,8 +17,8 @@
 
 UICircle::UICircle()
     : radius(10.0f),
-      fill_color(sf::Color::White),
-      outline_color(sf::Color::Transparent),
+      fill_color(mcrf::Color::White),
+      outline_color(mcrf::Color::Transparent),
       outline_thickness(0.0f)
 {
     position = mcrf::Vector2f(0.0f, 0.0f);
@@ -29,8 +29,8 @@ UICircle::UICircle()
     shape.setOrigin(radius, radius);  // Center the origin
 }
 
-UICircle::UICircle(float radius, mcrf::Vector2f center, sf::Color fillColor,
-                   sf::Color outlineColor, float outlineThickness)
+UICircle::UICircle(float radius, mcrf::Vector2f center, mcrf::Color fillColor,
+                   mcrf::Color outlineColor, float outlineThickness)
     : radius(radius),
       fill_color(fillColor),
       outline_color(outlineColor),
@@ -102,12 +102,12 @@ void UICircle::setRadius(float r) {
     shape.setOrigin(r, r);  // Keep origin at center
 }
 
-void UICircle::setFillColor(sf::Color c) {
+void UICircle::setFillColor(mcrf::Color c) {
     fill_color = c;
     shape.setFillColor(c);
 }
 
-void UICircle::setOutlineColor(sf::Color c) {
+void UICircle::setOutlineColor(mcrf::Color c) {
     outline_color = c;
     shape.setOutlineColor(c);
 }
@@ -127,11 +127,11 @@ void UICircle::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     shape.setRotation(0);
 
     // Apply opacity to colors
-    sf::Color render_fill = fill_color;
+    mcrf::Color render_fill = fill_color;
     render_fill.a = static_cast<sf::Uint8>(fill_color.a * opacity);
     shape.setFillColor(render_fill);
 
-    sf::Color render_outline = outline_color;
+    mcrf::Color render_outline = outline_color;
     render_outline.a = static_cast<sf::Uint8>(outline_color.a * opacity);
     shape.setOutlineColor(render_outline);
 
@@ -191,7 +191,7 @@ bool UICircle::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICircle::setProperty(const std::string& name, const sf::Color& value) {
+bool UICircle::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "fill_color") {
         setFillColor(value);
         markDirty();  // #144 - Content change
@@ -223,7 +223,7 @@ bool UICircle::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICircle::getProperty(const std::string& name, sf::Color& value) const {
+bool UICircle::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "fill_color") {
         value = fill_color;
         return true;
@@ -279,14 +279,14 @@ int UICircle::set_center(PyUICircleObject* self, PyObject* value, void* closure)
 }
 
 PyObject* UICircle::get_fill_color(PyUICircleObject* self, void* closure) {
-    sf::Color c = self->data->getFillColor();
+    mcrf::Color c = self->data->getFillColor();
     auto type = &mcrfpydef::PyColorType;
     PyObject* result = PyObject_CallFunction((PyObject*)type, "iiii", c.r, c.g, c.b, c.a);
     return result;
 }
 
 int UICircle::set_fill_color(PyUICircleObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450: was a silent uint8 wrap
     self->data->setFillColor(color);
     self->data->markDirty(); // #291: color change
@@ -294,14 +294,14 @@ int UICircle::set_fill_color(PyUICircleObject* self, PyObject* value, void* clos
 }
 
 PyObject* UICircle::get_outline_color(PyUICircleObject* self, void* closure) {
-    sf::Color c = self->data->getOutlineColor();
+    mcrf::Color c = self->data->getOutlineColor();
     auto type = &mcrfpydef::PyColorType;
     PyObject* result = PyObject_CallFunction((PyObject*)type, "iiii", c.r, c.g, c.b, c.a);
     return result;
 }
 
 int UICircle::set_outline_color(PyUICircleObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450: was a silent uint8 wrap
     self->data->setOutlineColor(color);
     self->data->markDirty(); // #291: color change
@@ -368,7 +368,7 @@ PyObject* UICircle::repr(PyUICircleObject* self) {
     std::ostringstream oss;
     auto& circle = self->data;
     mcrf::Vector2f center = circle->getCenter();
-    sf::Color fc = circle->getFillColor();
+    mcrf::Color fc = circle->getFillColor();
     oss << "<Circle center=(" << center.x << ", " << center.y << ") "
         << "radius=" << circle->getRadius() << " "
         << "fill_color=(" << (int)fc.r << ", " << (int)fc.g << ", "
@@ -431,14 +431,14 @@ int UICircle::init(PyUICircleObject* self, PyObject* args, PyObject* kwds) {
 
     // Set fill color if provided
     if (fill_color_obj && fill_color_obj != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(fill_color_obj, color)) return -1;  // #450
         self->data->setFillColor(color);
     }
 
     // Set outline color if provided
     if (outline_color_obj && outline_color_obj != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(outline_color_obj, color)) return -1;  // #450
         self->data->setOutlineColor(color);
     }

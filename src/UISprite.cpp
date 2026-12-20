@@ -99,7 +99,7 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
         // Get or create intermediate texture
         auto& intermediate = GameEngine::getShaderIntermediate();
-        intermediate.clear(sf::Color::Transparent);
+        intermediate.clear(mcrf::Color::Transparent);
 
         // Render sprite at origin in intermediate texture
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
@@ -107,7 +107,7 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         // #692 (Review S8): the intermediate holds the sprite in its local space (top-left at
         // (0, 0)) and is placed with the same transform as the plain path.
         sf::Sprite temp_sprite = sprite;
-        temp_sprite.setColor(sf::Color(color.r, color.g, color.b, original_alpha));
+        temp_sprite.setColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_sprite.setPosition(0, 0);  // Render at origin of intermediate texture
         intermediate.draw(temp_sprite);
         intermediate.display();
@@ -115,7 +115,7 @@ void UISprite::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
         const auto o = static_cast<sf::Uint8>(255 * opacity);
-        result_sprite.setColor(sf::Color(o, o, o, o));
+        result_sprite.setColor(mcrf::Color(o, o, o, o));
 
         // Apply engine uniforms
         mcrf::Vector2f resolution(bounds.width, bounds.height);
@@ -547,7 +547,7 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
             }
 
             // Render the frame to the texture
-            render_tex.clear(sf::Color::Transparent);
+            render_tex.clear(mcrf::Color::Transparent);
             pyframe->data->render(mcrf::Vector2f(0, 0), render_tex);
             render_tex.display();
 

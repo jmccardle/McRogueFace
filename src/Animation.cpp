@@ -364,12 +364,12 @@ AnimationValue Animation::interpolate(float t) const {
             index = std::min(index, target.size() - 1);
             return static_cast<int>(target[index]);
         }
-        else if constexpr (std::is_same_v<T, sf::Color>) {
+        else if constexpr (std::is_same_v<T, mcrf::Color>) {
             // Interpolate color
-            const sf::Color* start = std::get_if<sf::Color>(&startValue);
+            const mcrf::Color* start = std::get_if<mcrf::Color>(&startValue);
             if (!start) return target;
             
-            sf::Color result;
+            mcrf::Color result;
             if (delta) {
                 result.r = std::clamp(start->r + target.r * t, 0.0f, 255.0f);
                 result.g = std::clamp(start->g + target.g * t, 0.0f, 255.0f);
@@ -482,7 +482,7 @@ static PyObject* animationValueToPython(const AnimationValue& value) {
             }
             return PyLong_FromLong(0);
         }
-        else if constexpr (std::is_same_v<T, sf::Color>) {
+        else if constexpr (std::is_same_v<T, mcrf::Color>) {
             return Py_BuildValue("(iiii)", val.r, val.g, val.b, val.a);
         }
         else if constexpr (std::is_same_v<T, mcrf::Vector2f>) {

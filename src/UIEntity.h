@@ -179,12 +179,12 @@ public:
     bool setProperty(const std::string& name, float value);
     bool setProperty(const std::string& name, int value);
     bool setProperty(const std::string& name, const mcrf::Vector2f& value);
-    bool setProperty(const std::string& name, const sf::Color& value) { return false; }
+    bool setProperty(const std::string& name, const mcrf::Color& value) { return false; }
     bool setProperty(const std::string& name, const std::string& value) { return false; }
     bool getProperty(const std::string& name, float& value) const;
     bool getProperty(const std::string& name, int& value) const;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const;
-    bool getProperty(const std::string& name, sf::Color& value) const { return false; }
+    bool getProperty(const std::string& name, mcrf::Color& value) const { return false; }
     bool getProperty(const std::string& name, std::string& value) const { return false; }
     bool hasProperty(const std::string& name) const;
     bool checkFloatTarget(const std::string& name, float final_value) const { return true; }

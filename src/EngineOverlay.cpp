@@ -11,7 +11,7 @@ EngineOverlay::EngineOverlay(WindowId window)
     : id_(window), root_(std::make_shared<UIFrame>()),
       members_(std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>(1, root_))
 {
-    root_->box.setFillColor(sf::Color::Transparent);
+    root_->box.setFillColor(mcrf::Color::Transparent);
     root_->box.setOutlineThickness(0.f);
 }
 

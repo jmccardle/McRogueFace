@@ -47,7 +47,7 @@ void ck(GhosttyResult r, const char* call) {
                                  std::to_string(static_cast<int>(r)));
 }
 
-sf::Color rgb(const GhosttyColorRgb& c) { return sf::Color(c.r, c.g, c.b, 255); }
+mcrf::Color rgb(const GhosttyColorRgb& c) { return mcrf::Color(c.r, c.g, c.b, 255); }
 
 // The engine clock the timers run on (headless: the simulation clock step() advances).
 int engineNowMs() {
@@ -160,9 +160,9 @@ struct TerminalLayer::Callbacks {
 TerminalLayer::TerminalLayer(int z_index, int cols, int rows, std::shared_ptr<PyTexture> tex, size_t scrollback)
     : TileLayer(z_index, cols, rows, nullptr, std::move(tex)), scrollback_(scrollback)
 {
-    fg_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
-    ul_.assign(static_cast<size_t>(cols) * rows, sf::Color::White);
-    bg_.assign(static_cast<size_t>(cols) * rows, sf::Color::Black);
+    fg_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::White);
+    ul_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::White);
+    bg_.assign(static_cast<size_t>(cols) * rows, mcrf::Color::Black);
     flags_.assign(static_cast<size_t>(cols) * rows, CF_DEFAULT_BG);
     chunk_blink_.assign(chunk_dirty.size(), 0);
     if (cols > 0 && rows > 0) createTerminal(cols, rows);
@@ -515,7 +515,7 @@ void TerminalLayer::sync(bool notify) {
     ck(ghostty_render_state_get(rs_, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty), "ghostty_render_state_get(DIRTY)");
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ck(ghostty_render_state_get(rs_, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors), "ghostty_render_state_get(COLORS)");
-    const sf::Color dfg = rgb(colors.foreground), dbg = rgb(colors.background);
+    const mcrf::Color dfg = rgb(colors.foreground), dbg = rgb(colors.background);
     if (dfg != default_fg_ || dbg != default_bg_) { default_fg_ = dfg; default_bg_ = dbg; force_full_ = true; }
     cursor_colour_ = colors.cursor_has_value ? rgb(colors.cursor) : default_fg_;
 
@@ -614,9 +614,9 @@ void TerminalLayer::sync(bool notify) {
                 prev_wide = this_wide;
 
                 // Colours: the style's, else a background stored in the cell, else the defaults.
-                sf::Color fg = default_fg_, bg = default_bg_;
+                mcrf::Color fg = default_fg_, bg = default_bg_;
                 bool default_bg = false;
-                auto style_colour = [&](const GhosttyStyleColor& c, sf::Color& out) -> bool {
+                auto style_colour = [&](const GhosttyStyleColor& c, mcrf::Color& out) -> bool {
                     switch (c.tag) {
                         case GHOSTTY_STYLE_COLOR_NONE: return false;
                         case GHOSTTY_STYLE_COLOR_PALETTE: out = rgb(colors.palette[c.value.palette]); return true;
@@ -670,7 +670,7 @@ void TerminalLayer::sync(bool notify) {
                     fg.b = static_cast<sf::Uint8>(fg.b / 2);
                 }
                 // #565: SGR 58 colours the underline; without it the line is the text's colour.
-                sf::Color ulc = fg;
+                mcrf::Color ulc = fg;
                 if (!ignore_colors_) style_colour(style.underline_color, ulc);
 
                 const size_t i = static_cast<size_t>(y) * grid_x + x;
@@ -811,7 +811,7 @@ void TerminalLayer::applyDefaultColours() {
     ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cur), "ghostty_terminal_set(COLOR_CURSOR)");
 }
 
-void TerminalLayer::setCursorColour(const sf::Color* colour) {
+void TerminalLayer::setCursorColour(const mcrf::Color* colour) {
     has_cursor_colour_ = colour != nullptr;
     if (colour) cursor_nominal_ = Rgb{colour->r, colour->g, colour->b};
     if (term_) applyDefaultColours();
@@ -819,7 +819,7 @@ void TerminalLayer::setCursorColour(const sf::Color* colour) {
     markDirty();
 }
 
-void TerminalLayer::setForeground(const sf::Color& colour) {
+void TerminalLayer::setForeground(const mcrf::Color& colour) {
     nominal_fg_ = Rgb{colour.r, colour.g, colour.b};
     if (term_) applyDefaultColours();
     force_full_ = true;
@@ -827,33 +827,33 @@ void TerminalLayer::setForeground(const sf::Color& colour) {
     markDirty();
 }
 
-void TerminalLayer::setSelectionBackground(const sf::Color* colour) {
+void TerminalLayer::setSelectionBackground(const mcrf::Color* colour) {
     has_selection_bg_ = colour != nullptr;
-    selection_bg_ = colour ? *colour : sf::Color::Transparent;
+    selection_bg_ = colour ? *colour : mcrf::Color::Transparent;
     force_full_ = true;
     needs_sync_ = true;
     markDirty();
 }
 
-void TerminalLayer::setBackground(const sf::Color* colour) {
+void TerminalLayer::setBackground(const mcrf::Color* colour) {
     has_background_ = colour != nullptr;
-    background_ = colour ? *colour : sf::Color::Transparent;
+    background_ = colour ? *colour : mcrf::Color::Transparent;
     if (term_) applyDefaultColours();
     force_full_ = true;
     needs_sync_ = true;
     markDirty();
 }
 
-std::vector<sf::Color> TerminalLayer::palette() const {
+std::vector<mcrf::Color> TerminalLayer::palette() const {
     GhosttyColorRgb pal[256];
     ck(ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, pal), "ghostty_terminal_get(COLOR_PALETTE)");
-    std::vector<sf::Color> out;
+    std::vector<mcrf::Color> out;
     out.reserve(256);
     for (const auto& c : pal) out.push_back(rgb(c));
     return out;
 }
 
-void TerminalLayer::setPalette(const std::vector<sf::Color>& colours) {
+void TerminalLayer::setPalette(const std::vector<mcrf::Color>& colours) {
     if (colours.empty()) {
         ck(ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, nullptr),
            "ghostty_terminal_set(COLOR_PALETTE)");
@@ -1773,14 +1773,14 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
     int start_x, start_y, end_x, end_y;
     getChunkBounds(chunk_x, chunk_y, start_x, start_y, end_x, end_y);
 
-    auto solid = [&](float x0, float y0, float x1, float y1, sf::Color c) {
+    auto solid = [&](float x0, float y0, float x1, float y1, mcrf::Color c) {
         const mcrf::Vector2f uv(wu, wv);
         const mcrf::Vector2f a(ox + x0 * s, oy + y0 * s), b(ox + x1 * s, oy + y0 * s);
         const mcrf::Vector2f d(ox + x0 * s, oy + y1 * s), e(ox + x1 * s, oy + y1 * s);
         verts.emplace_back(a, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(b, c, uv);
         verts.emplace_back(b, c, uv); verts.emplace_back(d, c, uv); verts.emplace_back(e, c, uv);
     };
-    auto glyph = [&](int tile, float x0, float y0, float shear_top, float shear_bottom, sf::Color c) {
+    auto glyph = [&](int tile, float x0, float y0, float shear_top, float shear_bottom, mcrf::Color c) {
         const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
         const float v = static_cast<float>((tile / sheet_w) * tex.sprite_height);
         const mcrf::Vector2f a(ox + (x0 + shear_top) * s, oy + y0 * s), b(ox + (x0 + cw + shear_top) * s, oy + y0 * s);
@@ -1839,9 +1839,9 @@ void TerminalLayer::fillChunkVertices(int chunk_x, int chunk_y, float cw, float 
             if (fl & CF_INVISIBLE) continue;
             if ((fl & CF_BLINK) && hide_blink) continue;
             const float px = (x - start_x) * cw;
-            const sf::Color c = fg_[i];
+            const mcrf::Color c = fg_[i];
             if (fl & CF_UNDERLINE) {
-                const sf::Color u = ul_[i];
+                const mcrf::Color u = ul_[i];
                 if (fl & CF_UL_CURLY) {
                     // One wave per cell, a stripe deep: the cell's columns step down to the
                     // middle and back up, so adjacent cells join.
@@ -1888,7 +1888,7 @@ void TerminalLayer::renderChunkToTexture(int chunk_x, int chunk_y, int cell_widt
     if (!chunk_texture_initialized[chunk_idx]) return;
 
     auto& rt = *chunk_textures[chunk_idx];
-    rt.clear(sf::Color::Transparent);
+    rt.clear(mcrf::Color::Transparent);
     auto& verts = terminalVertexScratch();
     verts.clear();
     fillChunkVertices(chunk_x, chunk_y, static_cast<float>(cell_width), static_cast<float>(cell_height),
@@ -1931,7 +1931,7 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
     const float w = cw * span;
 
     std::vector<sf::Vertex> v;
-    auto solid = [&](float a, float b, float c, float d, sf::Color col) {
+    auto solid = [&](float a, float b, float c, float d, mcrf::Color col) {
         const mcrf::Vector2f uv(wu, wv);
         const mcrf::Vector2f p0(ox + a * zoom, oy + b * zoom), p1(ox + c * zoom, oy + b * zoom);
         const mcrf::Vector2f p2(ox + a * zoom, oy + d * zoom), p3(ox + c * zoom, oy + d * zoom);
@@ -1959,7 +1959,7 @@ void TerminalLayer::drawCursor(sf::RenderTarget& target, float left_spritepixels
                 const size_t i = i0 + k;
                 const int tile = tiles[i];
                 if (tile < 0 || tile >= tex.getSpriteCount() || (flags_[i] & CF_INVISIBLE)) continue;
-                const sf::Color under = (flags_[i] & CF_DEFAULT_BG) ? default_bg_ : bg_[i];
+                const mcrf::Color under = (flags_[i] & CF_DEFAULT_BG) ? default_bg_ : bg_[i];
                 const float u = static_cast<float>((tile % sheet_w) * tex.sprite_width);
                 const float tv = static_cast<float>((tile / sheet_w) * tex.sprite_height);
                 const float gx = ox + k * cw * zoom;
@@ -2385,7 +2385,7 @@ bool parse_term_colour(PyObject* value, mcrf::TermColor& out) {
         out = mcrf::TermColor::palette(static_cast<uint8_t>(n));
         return true;
     }
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return false;
     if (c.a != 255) {
         PyErr_Format(PyExc_ValueError, "terminal colours are opaque (got alpha %d)", c.a);
@@ -3158,7 +3158,7 @@ static int TL_set_scroll_on_input(PyObject* self, PyObject* value, void*) {
 static PyObject* TL_get_palette(PyObject* self, void*) {
     auto L = layer_of(self);
     if (!L || !require_size(L)) return nullptr;
-    std::vector<sf::Color> pal;
+    std::vector<mcrf::Color> pal;
     try { pal = L->palette(); } catch (const std::exception& e) { raise_from(e); return nullptr; }
     PyObject* list = PyList_New(static_cast<Py_ssize_t>(pal.size()));
     if (!list) return nullptr;
@@ -3171,7 +3171,7 @@ static PyObject* TL_get_palette(PyObject* self, void*) {
 }
 
 static int TL_set_palette(PyObject* self, PyObject* value, void*) {
-    std::vector<sf::Color> pal;
+    std::vector<mcrf::Color> pal;
     if (value && value != Py_None) {
         PyObject* seq = PySequence_Fast(value, "palette must be a sequence of 256 colours or None");
         if (!seq) return -1;
@@ -3204,7 +3204,7 @@ static PyObject* TL_get_background(PyObject* self, void*) {
 }
 
 static int TL_set_background(PyObject* self, PyObject* value, void*) {
-    sf::Color c;
+    mcrf::Color c;
     const bool set = value && value != Py_None;
     if (set && !PyColor::to_color(value, c)) return -1;
     auto L = layer_of(self);

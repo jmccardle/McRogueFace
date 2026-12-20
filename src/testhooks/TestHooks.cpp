@@ -557,7 +557,7 @@ PyObject* windowImage(PyObject*, PyObject* arg)
         PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
         return nullptr;
     }
-    rt.clear(sf::Color::Transparent);
+    rt.clear(mcrf::Color::Transparent);
     rt.draw(sf::Sprite(tex));
     McRFPy_API::game->overlay().draw(rt);
     rt.display();

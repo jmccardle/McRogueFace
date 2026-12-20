@@ -39,8 +39,8 @@ void SceneTransition::render(sf::RenderTarget& target) {
     switch (type) {
         case TransitionType::Fade:
             // Fade out old scene, fade in new scene
-            oldSprite.setColor(sf::Color(255, 255, 255, 255 * (1.0f - easedProgress)));
-            newSprite.setColor(sf::Color(255, 255, 255, 255 * easedProgress));
+            oldSprite.setColor(mcrf::Color(255, 255, 255, 255 * (1.0f - easedProgress)));
+            newSprite.setColor(mcrf::Color(255, 255, 255, 255 * easedProgress));
             target.draw(oldSprite);
             target.draw(newSprite);
             break;

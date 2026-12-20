@@ -467,16 +467,16 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
 
     // Alpha-composite all layers bottom-to-top
     sf::Image result;
-    result.create(tex_w, tex_h, sf::Color::Transparent);
+    result.create(tex_w, tex_h, mcrf::Color::Transparent);
 
     for (unsigned int y = 0; y < tex_h; y++) {
         for (unsigned int x = 0; x < tex_w; x++) {
             // Start with first layer
-            sf::Color dst = images[0]->getPixel(x, y);
+            mcrf::Color dst = images[0]->getPixel(x, y);
 
             // Composite each subsequent layer on top
             for (size_t i = 1; i < images.size(); i++) {
-                sf::Color src = images[i]->getPixel(x, y);
+                mcrf::Color src = images[i]->getPixel(x, y);
                 if (src.a == 0) continue;
                 if (src.a == 255 || dst.a == 0) {
                     dst = src;
@@ -546,11 +546,11 @@ static float hue_to_rgb(float p, float q, float t)
     return p;
 }
 
-sf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
+mcrf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
 {
     if (s <= 0.0f) {
         sf::Uint8 v = (sf::Uint8)(l * 255.0f);
-        return sf::Color(v, v, v, a);
+        return mcrf::Color(v, v, v, a);
     }
 
     float hn = h / 360.0f;
@@ -561,7 +561,7 @@ sf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
     float g = hue_to_rgb(p, q, hn);
     float b = hue_to_rgb(p, q, hn - 1.0f/3.0f);
 
-    return sf::Color(
+    return mcrf::Color(
         (sf::Uint8)(r * 255.0f),
         (sf::Uint8)(g * 255.0f),
         (sf::Uint8)(b * 255.0f),
@@ -600,7 +600,7 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
 
     for (unsigned int y = 0; y < size.y; y++) {
         for (unsigned int x = 0; x < size.x; x++) {
-            sf::Color px = img.getPixel(x, y);
+            mcrf::Color px = img.getPixel(x, y);
             if (px.a == 0) continue; // skip transparent
 
             HSL hsl = rgb_to_hsl(px.r, px.g, px.b);
@@ -683,7 +683,7 @@ PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* 
     PyObject* color_obj;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(keywords), &color_obj))
         return NULL;
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(color_obj, c)) return NULL;
     if (!texture_valid_or_raise(self)) return NULL;
     if (!mcrf::require_display_py("Texture.tinted()")) return NULL;  // #451: a GL texture

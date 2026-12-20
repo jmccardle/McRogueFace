@@ -27,7 +27,7 @@ namespace {
 
 // Lay an sf::Text out for `utf8` in the theme's (or the override's) font. False with no font.
 bool styleText(sf::Text& t, const std::string& utf8, const mcrf::widgets::FontChoice& fc, const mcrf::Theme& theme,
-               sf::Color colour)
+               mcrf::Color colour)
 {
     auto font = mcrf::widgets::effectiveFont(fc, theme);
     if (!font) return false;
@@ -126,11 +126,11 @@ void UIButton::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     if (!visible) return;
     fitSize();   // the theme's font or padding may have changed
     const mcrf::Theme& t = theme();
-    sf::Color bg = t.button_bg;
+    mcrf::Color bg = t.button_bg;
     if (pressed_ && pressed_over_) bg = t.button_bg_pressed;
     else if (toggle && toggled) bg = t.button_bg_toggled;
     else if (hovered_) bg = t.button_bg_hover;
-    const sf::Color fg = toggle && toggled ? t.button_icon_toggled : t.button_icon;
+    const mcrf::Color fg = toggle && toggled ? t.button_icon_toggled : t.button_icon;
     box_.setPosition(offset + position);
     box_.setSize(size_);
     box_.setFillColor(mcrf::widgets::faded(bg, opacity));

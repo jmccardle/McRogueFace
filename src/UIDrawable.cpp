@@ -476,7 +476,7 @@ void UIDrawable::updateRenderTexture() {
     }
     
     // Clear the RenderTexture
-    render_texture->clear(sf::Color::Transparent);
+    render_texture->clear(mcrf::Color::Transparent);
     
     // Render content to RenderTexture
     // This will be overridden by derived classes

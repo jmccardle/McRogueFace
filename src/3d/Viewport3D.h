@@ -317,8 +317,8 @@ public:
     void clearVoxelNavRegion(std::shared_ptr<VoxelGrid> grid);
 
     // Background color
-    void setBackgroundColor(const sf::Color& color) { bgColor_ = color; }
-    sf::Color getBackgroundColor() const { return bgColor_; }
+    void setBackgroundColor(const mcrf::Color& color) { bgColor_ = color; }
+    mcrf::Color getBackgroundColor() const { return bgColor_; }
 
     // PS1 effect settings
     void setVertexSnapEnabled(bool enable) { vertexSnapEnabled_ = enable; }
@@ -332,8 +332,8 @@ public:
 
     void setFogEnabled(bool enable) { fogEnabled_ = enable; }
     bool isFogEnabled() const { return fogEnabled_; }
-    void setFogColor(const sf::Color& color);
-    sf::Color getFogColor() const;
+    void setFogColor(const mcrf::Color& color);
+    mcrf::Color getFogColor() const;
     void setFogRange(float nearDist, float farDist);
     float getFogNear() const { return fogNear_; }
     float getFogFar() const { return fogFar_; }
@@ -343,18 +343,18 @@ public:
     /// for a zero or non-finite vector.
     bool setLightDirection(const vec3& dir);
     vec3 getLightDirection() const { return lightDir_; }
-    void setLightColor(const sf::Color& color);
-    sf::Color getLightColor() const;
-    void setAmbientColor(const sf::Color& color);
-    sf::Color getAmbientColor() const;
+    void setLightColor(const mcrf::Color& color);
+    mcrf::Color getLightColor() const;
+    void setAmbientColor(const mcrf::Color& color);
+    mcrf::Color getAmbientColor() const;
 
     // Animation property system
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
@@ -387,7 +387,7 @@ private:
     Camera3D camera_;
 
     // Background color
-    sf::Color bgColor_ = sf::Color(25, 25, 50);
+    mcrf::Color bgColor_ = mcrf::Color(25, 25, 50);
 
     // PS1 effect flags
     bool vertexSnapEnabled_ = true;

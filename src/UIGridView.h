@@ -95,7 +95,7 @@ public:
     sf::RectangleShape box;
     float center_x = 0, center_y = 0, zoom = 1.0f;
     float camera_rotation = 0.0f;
-    sf::Color fill_color{8, 8, 8, 255};
+    mcrf::Color fill_color{8, 8, 8, 255};
 
     // Perspective (per-view)
     std::weak_ptr<UIEntity> perspective_entity;
@@ -143,7 +143,7 @@ public:
     uint64_t last_content_gen = 0;
     float last_center_x = 0.f, last_center_y = 0.f, last_zoom = 0.f, last_camera_rotation = 0.f;
     mcrf::Vector2f last_box_size{-1.f, -1.f};
-    sf::Color last_fill_color{0, 0, 0, 0};
+    mcrf::Color last_fill_color{0, 0, 0, 0};
     mcrf::Vector2u last_render_tex_size{0, 0};
     bool last_perspective_enabled = false;  // #355: fog baked into the cached raster
 
@@ -164,10 +164,10 @@ public:
     bool checkCellSize(mcrf::Vector2i old, mcrf::Vector2i now) const;
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool getProperty(const std::string& name, float& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool hasProperty(const std::string& name) const override;
     unsigned sharedProperties() const override { return UIDrawable::sharedProperties() | SHARED_SIZE; }
     using UIDrawable::setProperty;

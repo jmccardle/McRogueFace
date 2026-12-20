@@ -19,13 +19,13 @@
 
 UIArc::UIArc()
     : center(0.0f, 0.0f), radius(0.0f), start_angle(0.0f), end_angle(90.0f),
-      color(sf::Color::White), thickness(1.0f), vertices_dirty(true)
+      color(mcrf::Color::White), thickness(1.0f), vertices_dirty(true)
 {
     position = center;
 }
 
 UIArc::UIArc(mcrf::Vector2f center, float radius, float startAngle, float endAngle,
-             sf::Color color, float thickness)
+             mcrf::Color color, float thickness)
     : center(center), radius(radius), start_angle(startAngle), end_angle(endAngle),
       color(color), thickness(thickness), vertices_dirty(true)
 {
@@ -108,7 +108,7 @@ void UIArc::rebuildVertices() {
     float angle_step = angle_span / num_segments;
 
     // Apply opacity to color
-    sf::Color render_color = color;
+    mcrf::Color render_color = color;
     render_color.a = static_cast<sf::Uint8>(render_color.a * opacity);
 
     // Build the triangle strip
@@ -258,7 +258,7 @@ bool UIArc::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIArc::setProperty(const std::string& name, const sf::Color& value) {
+bool UIArc::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "color") {
         setColor(value);
         markDirty();  // #144 - Content change
@@ -296,7 +296,7 @@ bool UIArc::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIArc::getProperty(const std::string& name, sf::Color& value) const {
+bool UIArc::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "color") {
         value = color;
         return true;
@@ -382,7 +382,7 @@ PyObject* UIArc::get_color(PyUIArcObject* self, void* closure) {
 }
 
 int UIArc::set_color(PyUIArcObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setColor(color);
     self->data->markDirty(); // #291: color change
@@ -515,7 +515,7 @@ int UIArc::init(PyUIArcObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Parse color
-    sf::Color color = sf::Color::White;
+    mcrf::Color color = mcrf::Color::White;
     if (color_obj && color_obj != Py_None) {
         if (!PyColor::to_color(color_obj, color)) return -1;  // #450
     }

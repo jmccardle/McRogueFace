@@ -170,7 +170,7 @@ void UIParticleEmitter::render(mcrf::Vector2f offset, sf::RenderTarget& target) 
     for (size_t i = 0; i < n; ++i) {
         const float t = age[i] / life[i];  // [0, 1): expired particles are already gone
         const float half = (size_start + (size_end - size_start) * t) * 0.5f;
-        const sf::Color c(
+        const mcrf::Color c(
             static_cast<sf::Uint8>(cs[0] + (ce[0] - cs[0]) * t),
             static_cast<sf::Uint8>(cs[1] + (ce[1] - cs[1]) * t),
             static_cast<sf::Uint8>(cs[2] + (ce[2] - cs[2]) * t),
@@ -392,13 +392,13 @@ int UIParticleEmitter::set_vec(PyUIParticleEmitterObject* self, PyObject* value,
 }
 
 PyObject* UIParticleEmitter::get_color(PyUIParticleEmitterObject* self, void* closure) {
-    sf::Color c = (intptr_t)closure == C_START ? self->data->color_start : self->data->color_end;
+    mcrf::Color c = (intptr_t)closure == C_START ? self->data->color_start : self->data->color_end;
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyColorType, "iiii", c.r, c.g, c.b, c.a);
 }
 
 int UIParticleEmitter::set_color(PyUIParticleEmitterObject* self, PyObject* value, void* closure) {
     if (!value) { PyErr_SetString(PyExc_TypeError, "cannot delete attribute"); return -1; }
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return -1;
     ((intptr_t)closure == C_START ? self->data->color_start : self->data->color_end) = c;
     self->data->markDirty();

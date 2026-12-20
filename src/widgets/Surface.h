@@ -57,7 +57,7 @@ public:
     // The theme's colours: default foreground theme.text, no default background (the widget's
     // own background shows through), selection theme.selection_bg, palette 0-15 theme.ansi, then
     // `slots` (palette index, colour) over the rest.
-    void applyColours(const Theme& t, const std::vector<std::pair<int, sf::Color>>& slots);
+    void applyColours(const Theme& t, const std::vector<std::pair<int, mcrf::Color>>& slots);
     // A painted surface: autowrap off, the cursor a bar in theme.caret blinking at
     // theme.caret_blink (steady at 0). Forgets what was painted.
     void setPaintedModes(const Theme& t);

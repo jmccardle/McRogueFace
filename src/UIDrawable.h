@@ -525,7 +525,7 @@ public:
         }
         return false;
     }
-    static sf::Uint8& colorChannel(sf::Color& c, int channel) {
+    static sf::Uint8& colorChannel(mcrf::Color& c, int channel) {
         return channel == 0 ? c.r : channel == 1 ? c.g : channel == 2 ? c.b : c.a;
     }
 
@@ -534,13 +534,13 @@ public:
     // passes the rest to these base versions, which handle the shared ones.
     virtual bool setProperty(const std::string& name, float value);
     virtual bool setProperty(const std::string& name, int value);
-    virtual bool setProperty(const std::string& name, const sf::Color& value) { return false; }
+    virtual bool setProperty(const std::string& name, const mcrf::Color& value) { return false; }
     virtual bool setProperty(const std::string& name, const mcrf::Vector2f& value);
     virtual bool setProperty(const std::string& name, const std::string& value) { return false; }
 
     virtual bool getProperty(const std::string& name, float& value) const;
     virtual bool getProperty(const std::string& name, int& value) const;
-    virtual bool getProperty(const std::string& name, sf::Color& value) const { return false; }
+    virtual bool getProperty(const std::string& name, mcrf::Color& value) const { return false; }
     virtual bool getProperty(const std::string& name, mcrf::Vector2f& value) const;
     virtual bool getProperty(const std::string& name, std::string& value) const { return false; }
 

@@ -45,12 +45,12 @@ public:
     
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool setProperty(const std::string& name, const std::string& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
     bool getProperty(const std::string& name, std::string& value) const override;
 

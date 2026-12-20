@@ -33,7 +33,7 @@ UIGridView::UIGridView()
     output.setPosition(0, 0);
     output.setTexture(renderTexture.getTexture());
     box.setSize(mcrf::Vector2f(256, 256));
-    box.setFillColor(sf::Color(0, 0, 0, 0));
+    box.setFillColor(mcrf::Color(0, 0, 0, 0));
     children = std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>();  // #364
 }
 
@@ -449,7 +449,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     // blending (which keeps a premultiplied destination premultiplied), and the result is composited
     // with kPremultipliedBlend (drawOutput). A shader samples it premultiplied and returns
     // premultiplied colour.
-    const sf::Color clear_fill = sf::Color(
+    const mcrf::Color clear_fill = mcrf::Color(
         static_cast<sf::Uint8>(fill_color.r * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.g * fill_color.a / 255.0f + 0.5f),
         static_cast<sf::Uint8>(fill_color.b * fill_color.a / 255.0f + 0.5f),
@@ -594,10 +594,10 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
                     uint8_t state = pm[y * pm_w + x];
                     overlay.setPosition(pixel_pos);
                     if (state == 0) {
-                        overlay.setFillColor(sf::Color(0, 0, 0, 255));
+                        overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
                         activeTexture->draw(overlay);
                     } else if (state == 1) {
-                        overlay.setFillColor(sf::Color(32, 32, 40, 192));
+                        overlay.setFillColor(mcrf::Color(32, 32, 40, 192));
                         activeTexture->draw(overlay);
                     }
                     // state == 2: visible -- no overlay
@@ -611,7 +611,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
                         (x*cell_width - left_spritepixels) * zoom,
                         (y*cell_height - top_spritepixels) * zoom);
                     overlay.setPosition(pixel_pos);
-                    overlay.setFillColor(sf::Color(0, 0, 0, 255));
+                    overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
                     activeTexture->draw(overlay);
                 }
             }
@@ -623,7 +623,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
     // Camera rotation compositing
     if (has_camera_rotation) {
         // #562: the fill is already in the rotated texture; do not lay it down a second time.
-        renderTexture.clear(sf::Color::Transparent);
+        renderTexture.clear(mcrf::Color::Transparent);
         sf::Sprite rotatedSprite(rotationTexture->getTexture());
         float tex_center_x = aabb_w / 2.0f;
         float tex_center_y = aabb_h / 2.0f;
@@ -666,7 +666,7 @@ void UIGridView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 void UIGridView::drawOutput(sf::RenderTarget& target, mcrf::Vector2f offset)
 {
     const auto o = static_cast<sf::Uint8>(255 * opacity);
-    output.setColor(sf::Color(o, o, o, o));
+    output.setColor(mcrf::Color(o, o, o, o));
     output.setPosition(box.getPosition());
     output.setOrigin(0, 0);
     output.setRotation(0);
@@ -947,7 +947,7 @@ bool UIGridView::setProperty(const std::string& name, const mcrf::Vector2f& valu
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIGridView::setProperty(const std::string& name, const sf::Color& value)
+bool UIGridView::setProperty(const std::string& name, const mcrf::Color& value)
 {
     if (name == "fill_color") { fill_color = value; markDirty(); return true; }
     return UIDrawable::setProperty(name, value);
@@ -972,7 +972,7 @@ bool UIGridView::getProperty(const std::string& name, mcrf::Vector2f& value) con
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIGridView::getProperty(const std::string& name, sf::Color& value) const
+bool UIGridView::getProperty(const std::string& name, mcrf::Color& value) const
 {
     if (name == "fill_color") { value = fill_color; return true; }
     return UIDrawable::getProperty(name, value);
@@ -1470,7 +1470,7 @@ PyObject* UIGridView::get_fill_color(PyUIGridViewObject* self, void* closure)
 
 int UIGridView::set_fill_color(PyUIGridViewObject* self, PyObject* value, void* closure)
 {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450: was clamp / 1.5->255 / None->White
     self->data->fill_color = color;
     self->data->markDirty();

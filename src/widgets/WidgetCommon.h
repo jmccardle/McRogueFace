@@ -71,8 +71,8 @@ bool fontFromPython(PyObject* value, FontChoice& own);
 PyObject* fontSizeToPython(const FontChoice& own);
 bool fontSizeFromPython(PyObject* value, FontChoice& own);
 
-// sf::Color with its alpha scaled by an opacity.
-inline sf::Color faded(sf::Color c, float opacity)
+// mcrf::Color with its alpha scaled by an opacity.
+inline mcrf::Color faded(mcrf::Color c, float opacity)
 {
     c.a = static_cast<sf::Uint8>(c.a * opacity);
     return c;

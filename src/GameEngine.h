@@ -701,7 +701,7 @@ private:
     int updateInterval;
     int frameCounter;
 
-    sf::Color getPerformanceColor(float frameTimeMs);
+    mcrf::Color getPerformanceColor(float frameTimeMs);
     std::string formatFloat(float value, int precision = 1);
     std::string formatPercentage(float part, float total);
 

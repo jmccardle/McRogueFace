@@ -14,7 +14,7 @@ void Surface::build(const std::shared_ptr<UIDrawable>& owner)
 {
     if (view_) throw std::logic_error("Surface: already built");
     view_ = std::make_shared<UIGridView>();
-    view_->fill_color = sf::Color::Transparent;   // the widget's own background shows through
+    view_->fill_color = mcrf::Color::Transparent;   // the widget's own background shows through
     // A fresh view cannot be an ancestor of the widget; checked as every parent link is (#442).
     if (!UIDrawable::canAdopt(owner, view_.get())) {
         PyErr_Clear();
@@ -82,13 +82,13 @@ bool Surface::layout(const std::shared_ptr<PyTexture>& atlas, int cols, int rws,
     return true;
 }
 
-void Surface::applyColours(const Theme& t, const std::vector<std::pair<int, sf::Color>>& slots)
+void Surface::applyColours(const Theme& t, const std::vector<std::pair<int, mcrf::Color>>& slots)
 {
     term_->setForeground(t.text);
     term_->setBackground(nullptr);   // default-background cells are not drawn
     term_->setSelectionBackground(&t.selection_bg);
     term_->setPalette({});           // the built-in palette, then the theme's colours over it
-    std::vector<sf::Color> pal = term_->palette();
+    std::vector<mcrf::Color> pal = term_->palette();
     for (size_t i = 0; i < 16; ++i) pal[i] = t.ansi[i];
     for (const auto& [slot, colour] : slots) pal.at(static_cast<size_t>(slot)) = colour;
     term_->setPalette(pal);

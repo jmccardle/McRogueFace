@@ -24,7 +24,7 @@ class UILine : public UIDrawable
 private:
     mcrf::Vector2f start_pos;      // Starting point
     mcrf::Vector2f end_pos;        // Ending point
-    sf::Color color;             // Line color
+    mcrf::Color color;             // Line color
     float thickness;             // Line thickness in pixels
 
     // Cached vertex array for rendering
@@ -35,7 +35,7 @@ private:
 
 public:
     UILine();
-    UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness = 1.0f, sf::Color color = sf::Color::White);
+    UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness = 1.0f, mcrf::Color color = mcrf::Color::White);
 
     // Copy constructor and assignment
     UILine(const UILine& other);
@@ -58,8 +58,8 @@ public:
     mcrf::Vector2f getEnd() const { return end_pos; }
     void setEnd(mcrf::Vector2f pos) { end_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
 
-    sf::Color getColor() const { return color; }
-    void setColor(sf::Color c) { color = c; vertices_dirty = true; }
+    mcrf::Color getColor() const { return color; }
+    void setColor(mcrf::Color c) { color = c; vertices_dirty = true; }
 
     float getThickness() const { return thickness; }
     void setThickness(float t) { thickness = t; vertices_dirty = true; }
@@ -78,10 +78,10 @@ public:
 
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;

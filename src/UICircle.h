@@ -24,15 +24,15 @@ class UICircle : public UIDrawable
 private:
     sf::CircleShape shape;
     float radius;
-    sf::Color fill_color;
-    sf::Color outline_color;
+    mcrf::Color fill_color;
+    mcrf::Color outline_color;
     float outline_thickness;
 
 public:
     UICircle();
     UICircle(float radius, mcrf::Vector2f center = mcrf::Vector2f(0, 0),
-             sf::Color fillColor = sf::Color::White,
-             sf::Color outlineColor = sf::Color::Transparent,
+             mcrf::Color fillColor = mcrf::Color::White,
+             mcrf::Color outlineColor = mcrf::Color::Transparent,
              float outlineThickness = 0.0f);
 
     // Copy constructor and assignment
@@ -54,11 +54,11 @@ public:
     mcrf::Vector2f getCenter() const { return position; }
     void setCenter(mcrf::Vector2f c) { position = c; }
 
-    sf::Color getFillColor() const { return fill_color; }
-    void setFillColor(sf::Color c);
+    mcrf::Color getFillColor() const { return fill_color; }
+    void setFillColor(mcrf::Color c);
 
-    sf::Color getOutlineColor() const { return outline_color; }
-    void setOutlineColor(sf::Color c);
+    mcrf::Color getOutlineColor() const { return outline_color; }
+    void setOutlineColor(mcrf::Color c);
 
     float getOutline() const { return outline_thickness; }
     void setOutline(float t);
@@ -74,10 +74,10 @@ public:
 
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;

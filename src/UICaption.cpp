@@ -27,8 +27,8 @@ UICaption::UICaption()
     position = mcrf::Vector2f(0.0f, 0.0f);  // Set base class position
     text.setPosition(position);           // Sync text position
     text.setCharacterSize(12);
-    text.setFillColor(sf::Color::White);
-    text.setOutlineColor(sf::Color::Black);
+    text.setFillColor(mcrf::Color::White);
+    text.setOutlineColor(mcrf::Color::Black);
     text.setOutlineThickness(0.0f);
 }
 
@@ -119,7 +119,7 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 
         // Get or create intermediate texture
         auto& intermediate = GameEngine::getShaderIntermediate();
-        intermediate.clear(sf::Color::Transparent);
+        intermediate.clear(mcrf::Color::Transparent);
 
         // #692 (Review S8): the intermediate holds the text in its local space, moved by a
         // whole-pixel `shift` so that ink above or left of pos (a BASELINE caption's glyphs)
@@ -130,7 +130,7 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         const mcrf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
                                  std::max(0.0f, -std::floor(ink.top)));
         sf::Text temp_text = text;
-        temp_text.setFillColor(sf::Color(color.r, color.g, color.b, original_alpha));
+        temp_text.setFillColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_text.setPosition(shift);
         intermediate.draw(temp_text);
         intermediate.display();
@@ -139,7 +139,7 @@ void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         sf::Sprite result_sprite(intermediate.getTexture());
         result_sprite.setPosition(-shift);
         const auto o = static_cast<sf::Uint8>(255 * opacity);
-        result_sprite.setColor(sf::Color(o, o, o, o));
+        result_sprite.setColor(mcrf::Color(o, o, o, o));
 
         // Apply engine uniforms
         mcrf::Vector2f resolution(bounds.width, bounds.height);
@@ -303,7 +303,7 @@ PyObject* UICaption::get_color_member(PyUICaptionObject* self, void* closure)
 
     // TODO: manually calling tp_alloc to create a PyColorObject seems like an antipattern
     // fetch correct member data
-    sf::Color color;
+    mcrf::Color color;
 
     if (member_ptr == 0)
     {
@@ -320,7 +320,7 @@ PyObject* UICaption::get_color_member(PyUICaptionObject* self, void* closure)
 int UICaption::set_color_member(PyUICaptionObject* self, PyObject* value, void* closure)
 {
     auto member_ptr = reinterpret_cast<intptr_t>(closure);
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
 
     if (member_ptr == 0)
@@ -722,20 +722,20 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // Handle fill_color
     if (fill_color && fill_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(fill_color, color)) return -1;  // #450
         self->data->text.setFillColor(color);
     } else {
-        self->data->text.setFillColor(sf::Color(255, 255, 255, 255));  // Default: white
+        self->data->text.setFillColor(mcrf::Color(255, 255, 255, 255));  // Default: white
     }
     
     // Handle outline_color
     if (outline_color && outline_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(outline_color, color)) return -1;  // #450
         self->data->text.setOutlineColor(color);
     } else {
-        self->data->text.setOutlineColor(sf::Color(0, 0, 0, 255));  // Default: black
+        self->data->text.setOutlineColor(mcrf::Color(0, 0, 0, 255));  // Default: black
     }
     
     // Set other properties
@@ -826,7 +826,7 @@ bool UICaption::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICaption::setProperty(const std::string& name, const sf::Color& value) {
+bool UICaption::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "fill_color") {
         text.setFillColor(value);
         markDirty();  // #144 - Content change
@@ -884,7 +884,7 @@ bool UICaption::getProperty(const std::string& name, mcrf::Vector2f& value) cons
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICaption::getProperty(const std::string& name, sf::Color& value) const {
+bool UICaption::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "fill_color") {
         value = text.getFillColor();
         return true;

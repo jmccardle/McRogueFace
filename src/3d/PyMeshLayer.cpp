@@ -125,7 +125,7 @@ bool parse_mesh_args(PyObject* modelObj, PyObject* posObj, float rotation, PyObj
     if (scaleObj && scaleObj != Py_None && !mcrf::Entity3D::parseScale(scaleObj, out.scale)) return false;
     // Color: multiplied into the instance's vertex colour; None = no tint
     if (colorObj && colorObj != Py_None) {
-        sf::Color c;
+        mcrf::Color c;
         if (!PyColor::to_color(colorObj, c)) return false;
         out.tint = vec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f);
         out.tinted = true;
@@ -1159,7 +1159,7 @@ static PyObject* MeshInstance_get_color(PyMeshInstanceObject* self, void*) {
     if (!inst) return NULL;
     if (!inst->tinted) Py_RETURN_NONE;
     auto ch = [](float f) { return (sf::Uint8)std::lround(std::clamp(f, 0.0f, 1.0f) * 255.0f); };
-    return PyColor(sf::Color(ch(inst->tint.x), ch(inst->tint.y), ch(inst->tint.z), ch(inst->tint.w))).pyObject();
+    return PyColor(mcrf::Color(ch(inst->tint.x), ch(inst->tint.y), ch(inst->tint.z), ch(inst->tint.w))).pyObject();
 }
 
 static int MeshInstance_set_color(PyMeshInstanceObject* self, PyObject* value, void*) {
@@ -1168,7 +1168,7 @@ static int MeshInstance_set_color(PyMeshInstanceObject* self, PyObject* value, v
         return -1;
     }
     bool tinted = value != Py_None;
-    sf::Color c;
+    mcrf::Color c;
     if (tinted && !PyColor::to_color(value, c)) return -1;
     MeshInstance* inst = instance_of(self);
     if (!inst) return -1;

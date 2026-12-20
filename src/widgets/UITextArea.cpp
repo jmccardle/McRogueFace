@@ -126,10 +126,10 @@ void UITextArea::applyTheme(const mcrf::Theme& t)
         surface_.applyColours(t, {});
         term()->setIgnoreColors(!color_);
     } else {
-        const sf::Color syn[mcrf::text::kTagCount] = {
+        const mcrf::Color syn[mcrf::text::kTagCount] = {
             t.syntax_keyword, t.syntax_keyword_constant, t.syntax_soft_keyword, t.syntax_builtin,
             t.syntax_definition, t.syntax_string, t.syntax_number, t.syntax_comment, t.syntax_op, t.syntax_prompt};
-        std::vector<std::pair<int, sf::Color>> slots;
+        std::vector<std::pair<int, mcrf::Color>> slots;
         for (int i = 0; i < mcrf::text::kTagCount; ++i) slots.emplace_back(kSyntaxSlot + i, syn[i]);
         slots.emplace_back(kSelectionSlot, t.selection_bg);
         slots.emplace_back(kMutedSlot, t.text_muted);

@@ -18,7 +18,7 @@
 UILine::UILine()
     : start_pos(0.0f, 0.0f),
       end_pos(0.0f, 0.0f),
-      color(sf::Color::White),
+      color(mcrf::Color::White),
       thickness(1.0f),
       vertices(sf::TriangleStrip, 4),
       vertices_dirty(true)
@@ -26,7 +26,7 @@ UILine::UILine()
     position = mcrf::Vector2f(0.0f, 0.0f);
 }
 
-UILine::UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness, sf::Color color)
+UILine::UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness, mcrf::Color color)
     : start_pos(start),
       end_pos(end),
       color(color),
@@ -128,7 +128,7 @@ void UILine::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     updateVertices();
 
     // Apply opacity to color
-    sf::Color render_color = color;
+    mcrf::Color render_color = color;
     render_color.a = static_cast<sf::Uint8>(color.a * opacity);
 
     // Use ConvexShape to draw the line as a quad
@@ -243,7 +243,7 @@ bool UILine::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UILine::setProperty(const std::string& name, const sf::Color& value) {
+bool UILine::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "color") {
         setColor(value);
         markDirty();  // #144 - Content change
@@ -274,7 +274,7 @@ bool UILine::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UILine::getProperty(const std::string& name, sf::Color& value) const {
+bool UILine::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "color") {
         value = color;
         return true;
@@ -348,7 +348,7 @@ PyObject* UILine::get_color(PyUILineObject* self, void* closure) {
 }
 
 int UILine::set_color(PyUILineObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setColor(color);
     self->data->markDirty(); // #291: color change
@@ -489,7 +489,7 @@ int UILine::init(PyUILineObject* self, PyObject* args, PyObject* kwds) {
     if (end_obj && !mcrf::to_vector2f(end_obj, end, "end")) return -1;
 
     // Parse color
-    sf::Color color = sf::Color::White;
+    mcrf::Color color = mcrf::Color::White;
     if (color_obj && color_obj != Py_None) {
         if (!PyColor::to_color(color_obj, color)) return -1;  // #450
     }

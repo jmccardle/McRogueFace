@@ -75,7 +75,7 @@ class PyFont;
 namespace mcrf {
 
 struct Theme {
-#define MCRF_THEME_DECL_COLOUR(name, r, g, b, a, doc) sf::Color name = sf::Color(r, g, b, a);
+#define MCRF_THEME_DECL_COLOUR(name, r, g, b, a, doc) mcrf::Color name = mcrf::Color(r, g, b, a);
     MCRF_THEME_COLOURS(MCRF_THEME_DECL_COLOUR)
 #undef MCRF_THEME_DECL_COLOUR
 #define MCRF_THEME_DECL_FLOAT(name, dflt, doc) float name = dflt;
@@ -83,7 +83,7 @@ struct Theme {
 #undef MCRF_THEME_DECL_FLOAT
     std::shared_ptr<PyFont> font;      // null: mcrfpy.default_font
     unsigned font_size = 16;           // 1..2048 px
-    std::array<sf::Color, 16> ansi = defaultAnsi();   // the widgets' terminals' palette 0-15
+    std::array<mcrf::Color, 16> ansi = defaultAnsi();   // the widgets' terminals' palette 0-15
 
     // Bumped (from one engine-wide counter) by every change; never 0.
     uint64_t generation = nextGeneration();
@@ -104,7 +104,7 @@ struct Theme {
     std::shared_ptr<PyFont> effectiveFont() const;
 
     // The default ANSI palette: the widgets' terminals' built-in colours 0-15.
-    static std::array<sf::Color, 16> defaultAnsi();
+    static std::array<mcrf::Color, 16> defaultAnsi();
     static uint64_t nextGeneration();
 };
 

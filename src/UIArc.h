@@ -26,7 +26,7 @@ private:
     float radius;
     float start_angle;  // in degrees
     float end_angle;    // in degrees
-    sf::Color color;
+    mcrf::Color color;
     float thickness;
 
     // Cached vertex array for rendering
@@ -38,7 +38,7 @@ private:
 public:
     UIArc();
     UIArc(mcrf::Vector2f center, float radius, float startAngle, float endAngle,
-          sf::Color color = sf::Color::White, float thickness = 1.0f);
+          mcrf::Color color = mcrf::Color::White, float thickness = 1.0f);
 
     // Copy constructor and assignment
     UIArc(const UIArc& other);
@@ -65,8 +65,8 @@ public:
     float getEndAngle() const { return end_angle; }
     void setEndAngle(float a) { end_angle = a; vertices_dirty = true; }
 
-    sf::Color getColor() const { return color; }
-    void setColor(sf::Color c) { color = c; vertices_dirty = true; }
+    mcrf::Color getColor() const { return color; }
+    void setColor(mcrf::Color c) { color = c; vertices_dirty = true; }
 
     float getThickness() const { return thickness; }
     void setThickness(float t) { thickness = t; vertices_dirty = true; }
@@ -84,10 +84,10 @@ public:
 
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;

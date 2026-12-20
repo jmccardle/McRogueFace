@@ -36,7 +36,7 @@ typedef std::variant<
     float,                    // Single float value
     int,                      // Single integer value
     std::vector<int>,         // List of integers (for sprite animation)
-    sf::Color,                // Color animation
+    mcrf::Color,                // Color animation
     mcrf::Vector2f,             // Vector animation
     std::string               // String animation (for text)
 > AnimationValue;

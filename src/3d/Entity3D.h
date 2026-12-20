@@ -119,8 +119,8 @@ public:
     void setName(const std::string& n) { name_ = n; }
 
     // Color multiplying the model's vertex colours
-    sf::Color getColor() const { return color_; }
-    void setColor(const sf::Color& c) { color_ = c; }
+    mcrf::Color getColor() const { return color_; }
+    void setColor(const mcrf::Color& c) { color_ = c; }
 
     // Sprite index (for future texture atlas support)
     int getSpriteIndex() const { return sprite_index_; }
@@ -234,7 +234,7 @@ public:
     bool getProperty(const std::string& name, float& value) const;
     bool getProperty(const std::string& name, int& value) const;
     bool getProperty(const std::string&, mcrf::Vector2f&) const { return false; }
-    bool getProperty(const std::string&, sf::Color&) const { return false; }
+    bool getProperty(const std::string&, mcrf::Color&) const { return false; }
     bool getProperty(const std::string&, std::string&) const { return false; }
     // Where an animation ends must be a value assigning would accept: scales > 0 (#609).
     bool checkFloatTarget(const std::string& name, float final_value) const;
@@ -428,7 +428,7 @@ private:
     bool visible_ = true;
     bool unlit_ = false;  // #654
     float depth_bias_ = 0.0f;  // #737: glPolygonOffset(b, b) while this entity's model draws
-    sf::Color color_ = sf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
+    mcrf::Color color_ = mcrf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = 0;
     std::shared_ptr<Model3D> model_;  // 3D model (null = draws nothing, #655)
 

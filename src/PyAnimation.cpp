@@ -97,7 +97,7 @@ int PyAnimation::init(PyAnimationObject* self, PyObject* args, PyObject* kwds) {
             int g = PyLong_AsLong(PyTuple_GetItem(target_value, 1));
             int b = PyLong_AsLong(PyTuple_GetItem(target_value, 2));
             int a = size == 4 ? PyLong_AsLong(PyTuple_GetItem(target_value, 3)) : 255;
-            animValue = sf::Color(r, g, b, a);
+            animValue = mcrf::Color(r, g, b, a);
         }
         else {
             PyErr_SetString(PyExc_ValueError, "Tuple must have 2 elements (vector) or 3-4 elements (color)");
@@ -333,7 +333,7 @@ PyObject* PyAnimation::get_current_value(PyAnimationObject* self, PyObject* args
             // This shouldn't happen as we interpolate to int
             return PyLong_FromLong(0);
         }
-        else if constexpr (std::is_same_v<T, sf::Color>) {
+        else if constexpr (std::is_same_v<T, mcrf::Color>) {
             return Py_BuildValue("(iiii)", val.r, val.g, val.b, val.a);
         }
         else if constexpr (std::is_same_v<T, mcrf::Vector2f>) {

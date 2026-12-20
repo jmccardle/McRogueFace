@@ -185,23 +185,23 @@ public:
 
     // Palette: the current 256 colours (OSC 4 overrides included); setting replaces the
     // default palette (an empty vector restores the built-in one).
-    std::vector<sf::Color> palette() const;
-    void setPalette(const std::vector<sf::Color>& colours);
+    std::vector<mcrf::Color> palette() const;
+    void setPalette(const std::vector<mcrf::Color>& colours);
 
     // #730: the default foreground (also the cursor's default colour); the native widgets set
     // it from theme.text. Cells with no colour of their own follow it.
-    void setForeground(const sf::Color& colour);
+    void setForeground(const mcrf::Color& colour);
     // #730: selected cells drawn on this background with their own foreground, instead of
     // inverted (nullptr, the default: inverted, as SGR 7). The widgets use theme.selection_bg.
-    void setSelectionBackground(const sf::Color* colour);
+    void setSelectionBackground(const mcrf::Color* colour);
     // #730: the default cursor colour (nullptr: the default foreground, as before). A program's
     // OSC 12 still overrides it.
-    void setCursorColour(const sf::Color* colour);
+    void setCursorColour(const mcrf::Color* colour);
 
     // Default background: unset (nullptr) leaves default-background cells undrawn.
     bool hasBackground() const { return has_background_; }
-    sf::Color background() const { return background_; }
-    void setBackground(const sf::Color* colour);
+    mcrf::Color background() const { return background_; }
+    void setBackground(const mcrf::Color* colour);
 
     // Blink: seconds per phase, 0 = steady.
     double blinkInterval() const { return blink_interval_ms_ / 1000.0; }
@@ -222,9 +222,9 @@ public:
     bool scroll_on_input = true;                              // input that sends bytes snaps the viewport to live (#573)
 
     // Cell attributes (stored beside `tiles`), for tests and the painter.
-    const std::vector<sf::Color>& fgColours() const { return fg_; }
-    const std::vector<sf::Color>& bgColours() const { return bg_; }
-    const std::vector<sf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
+    const std::vector<mcrf::Color>& fgColours() const { return fg_; }
+    const std::vector<mcrf::Color>& bgColours() const { return bg_; }
+    const std::vector<mcrf::Color>& underlineColours() const { return ul_; }   // #565: SGR 58, else fg
     const std::vector<uint16_t>& cellFlags() const { return flags_; }
 
     // A texture swap: every cell is mapped to the new atlas at the next sync.
@@ -311,7 +311,7 @@ private:
     int term_cols_ = 0, term_rows_ = 0;
     size_t scrollback_;
 
-    std::vector<sf::Color> fg_, bg_, ul_;
+    std::vector<mcrf::Color> fg_, bg_, ul_;
     std::vector<uint16_t> flags_;
     std::vector<int> chunk_blink_;   // blinking cells per chunk
     int blink_cells_ = 0;
@@ -327,15 +327,15 @@ private:
 
     bool has_background_ = false;
     bool has_selection_bg_ = false;
-    sf::Color selection_bg_ = sf::Color::Transparent;
+    mcrf::Color selection_bg_ = mcrf::Color::Transparent;
     bool extending_ = false;          // #730: a Shift+press is extending the selection (drag continues it)
     bool ignore_colors_ = false;
     struct Rgb { uint8_t r, g, b; };
     Rgb nominal_fg_{255, 255, 255}, nominal_bg_{0, 0, 0};   // the library's default colours
     bool has_cursor_colour_ = false;                          // #730: else the cursor is the fg
     Rgb cursor_nominal_{255, 255, 255};
-    sf::Color background_ = sf::Color::Transparent;
-    sf::Color default_fg_ = sf::Color::White, default_bg_ = sf::Color::Black, cursor_colour_ = sf::Color::White;
+    mcrf::Color background_ = mcrf::Color::Transparent;
+    mcrf::Color default_fg_ = mcrf::Color::White, default_bg_ = mcrf::Color::Black, cursor_colour_ = mcrf::Color::White;
 
     int blink_interval_ms_ = 500;
     bool blink_on_ = true;

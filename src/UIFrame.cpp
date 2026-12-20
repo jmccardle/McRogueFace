@@ -194,7 +194,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
             render_dirty = false;
 
             // Clear the RenderTexture
-            render_texture->clear(sf::Color::Transparent);
+            render_texture->clear(mcrf::Color::Transparent);
 
             // Draw the frame box to RenderTexture (without rotation - that's applied to the final sprite)
             box.setPosition(0, 0);  // Render at origin in texture
@@ -242,7 +242,7 @@ void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
             // #562: the texture is premultiplied, so opacity scales colour and alpha alike. On the
             // shader path this is the shader's gl_Color (#563).
             const auto o = static_cast<sf::Uint8>(255 * opacity);
-            render_sprite.setColor(sf::Color(o, o, o, o));
+            render_sprite.setColor(mcrf::Color(o, o, o, o));
 
             // #106: Apply shader if set
             if (shader_path) {
@@ -332,12 +332,12 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target
     }
     sf::RenderTexture& group = *opacity_group;
     // clear() first: on SDL2 it binds the FBO and resets its view; setView() then applies to it.
-    group.clear(sf::Color::Transparent);
+    group.clear(mcrf::Color::Transparent);
     group.setView(target.getView());
 
     // The box at its own colours (render() faded them; it restores them afterwards): opacity is
     // applied once, below.
-    sf::Color fill_color = box.getFillColor(), outline_color = box.getOutlineColor();
+    mcrf::Color fill_color = box.getFillColor(), outline_color = box.getOutlineColor();
     fill_color.a = fill_alpha;
     outline_color.a = outline_alpha;
     box.setFillColor(fill_color);
@@ -361,7 +361,7 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target
 
     sf::Sprite composite(group.getTexture());
     const auto o = static_cast<sf::Uint8>(255 * opacity);
-    composite.setColor(sf::Color(o, o, o, o));
+    composite.setColor(mcrf::Color(o, o, o, o));
     const sf::View saved = target.getView();
     target.setView(target.getDefaultView());
     target.draw(composite, kPremultipliedBlend);
@@ -447,7 +447,7 @@ PyObject* UIFrame::get_color_member(PyUIFrameObject* self, void* closure)
     auto colorType = &mcrfpydef::PyColorType;
 
     // fetch correct member data
-    sf::Color color;
+    mcrf::Color color;
     if (member_ptr == 0)
     {
         color = self->data->box.getFillColor();
@@ -465,7 +465,7 @@ PyObject* UIFrame::get_color_member(PyUIFrameObject* self, void* closure)
 int UIFrame::set_color_member(PyUIFrameObject* self, PyObject* value, void* closure)
 {
     auto member_ptr = reinterpret_cast<intptr_t>(closure);
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
 
     if (member_ptr == 0)
@@ -748,20 +748,20 @@ int UIFrame::init(PyUIFrameObject* self, PyObject* args, PyObject* kwds)
     
     // Handle fill_color
     if (fill_color && fill_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(fill_color, color)) return -1;  // #450
         self->data->box.setFillColor(color);
     } else {
-        self->data->box.setFillColor(sf::Color(0, 0, 0, 128));  // Default: semi-transparent black
+        self->data->box.setFillColor(mcrf::Color(0, 0, 0, 128));  // Default: semi-transparent black
     }
     
     // Handle outline_color
     if (outline_color && outline_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(outline_color, color)) return -1;  // #450
         self->data->box.setOutlineColor(color);
     } else {
-        self->data->box.setOutlineColor(sf::Color(255, 255, 255, 255));  // Default: white
+        self->data->box.setOutlineColor(mcrf::Color(255, 255, 255, 255));  // Default: white
     }
     
     // Set other properties
@@ -875,7 +875,7 @@ bool UIFrame::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIFrame::setProperty(const std::string& name, const sf::Color& value) {
+bool UIFrame::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "fill_color") {
         box.setFillColor(value);
         markDirty();
@@ -915,7 +915,7 @@ bool UIFrame::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIFrame::getProperty(const std::string& name, sf::Color& value) const {
+bool UIFrame::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "fill_color") {
         value = box.getFillColor();
         return true;

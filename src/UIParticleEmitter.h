@@ -76,8 +76,8 @@ public:
     float life_min = 1.0f, life_max = 1.0f;
     mcrf::Vector2f vel_min{0, 0}, vel_max{0, 0};
     mcrf::Vector2f accel{0, 0};
-    sf::Color color_start = sf::Color::White;
-    sf::Color color_end = sf::Color(255, 255, 255, 0);
+    mcrf::Color color_start = mcrf::Color::White;
+    mcrf::Color color_end = mcrf::Color(255, 255, 255, 0);
     float size_start = 4.0f, size_end = 4.0f;
     int max_particles = 1000;
     uint32_t seed = 0;

@@ -420,7 +420,7 @@ PyObject* PyVoxelGrid::add_material(PyVoxelGridObject* self, PyObject* args, PyO
     if (!UIGridPathfinding::ValidateNavCost(path_cost, "path_cost")) return nullptr;
 
     // Default color is white
-    sf::Color color = sf::Color::White;
+    mcrf::Color color = mcrf::Color::White;
 
     // Parse color if provided
     if (color_obj && color_obj != Py_None) {

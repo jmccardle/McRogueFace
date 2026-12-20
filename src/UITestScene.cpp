@@ -40,29 +40,29 @@ void UITestScene::buildElements()
     auto e1 = std::make_shared<UIFrame>(100,150,400,400);
     e1->box.setPosition(100, 150);
     e1->box.setSize(mcrf::Vector2f(400,400));
-    e1->box.setFillColor(sf::Color(255, 0, 0));
-    //e1.fillColor(sf::Color(255,0,0));
+    e1->box.setFillColor(mcrf::Color(255, 0, 0));
+    //e1.fillColor(mcrf::Color(255,0,0));
     //if (ui) ui->push_back(e1);
     ui_elements->push_back(e1);
 
     auto e1a = std::make_shared<UIFrame>(50,50,200,200);
     e1a->box.setPosition(50, 50);
     e1a->box.setSize(mcrf::Vector2f(200,200));
-    e1a->box.setFillColor(sf::Color(0, 255, 0));
-    //e1a.fillColor(sf::Color(0, 255, 0));
+    e1a->box.setFillColor(mcrf::Color(0, 255, 0));
+    //e1a.fillColor(mcrf::Color(0, 255, 0));
     e1->children->push_back(e1a);
     
     auto e1aa = std::make_shared<UIFrame>(5,5,100,100);
     e1aa->box.setPosition(5, 5);
     e1aa->box.setSize(mcrf::Vector2f(100,100));
-    e1aa->box.setFillColor(sf::Color(0, 0, 255));
-    //e1aa.fillColor(sf::Color(0, 0, 255));  
+    e1aa->box.setFillColor(mcrf::Color(0, 0, 255));
+    //e1aa.fillColor(mcrf::Color(0, 0, 255));  
     e1a->children->push_back(e1aa);
     
     auto e2 = std::make_shared<UICaption>();
     e2->setFont(McRFPy_API::defaultFont());  // #478: font and metrics together
     e2->text.setString("Hello World.");
-    //e2.text.setColor(sf::Color(255, 255, 255));
+    //e2.text.setColor(mcrf::Color(255, 255, 255));
     e2->text.setPosition(50, 250);
     
     //if (ui) ui->push_back(e2);

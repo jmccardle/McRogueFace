@@ -8,11 +8,11 @@ GameEngine::ProfilerOverlay::ProfilerOverlay(sf::Font& fontRef)
 {
     text.setFont(font);
     text.setCharacterSize(14);
-    text.setFillColor(sf::Color::White);
+    text.setFillColor(mcrf::Color::White);
     text.setPosition(10.0f, 10.0f);
 
     // Semi-transparent dark background
-    background.setFillColor(sf::Color(0, 0, 0, 180));
+    background.setFillColor(mcrf::Color(0, 0, 0, 180));
     background.setPosition(5.0f, 5.0f);
 }
 
@@ -28,13 +28,13 @@ bool GameEngine::ProfilerOverlay::isVisible() const {
     return visible;
 }
 
-sf::Color GameEngine::ProfilerOverlay::getPerformanceColor(float frameTimeMs) {
+mcrf::Color GameEngine::ProfilerOverlay::getPerformanceColor(float frameTimeMs) {
     if (frameTimeMs < 16.6f) {
-        return sf::Color::Green;  // 60+ FPS
+        return mcrf::Color::Green;  // 60+ FPS
     } else if (frameTimeMs < 33.3f) {
-        return sf::Color::Yellow; // 30-60 FPS
+        return mcrf::Color::Yellow; // 30-60 FPS
     } else {
-        return sf::Color::Red;    // <30 FPS
+        return mcrf::Color::Red;    // <30 FPS
     }
 }
 

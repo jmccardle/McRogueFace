@@ -48,7 +48,7 @@ void UIPanel::build(const std::shared_ptr<UIPanel>& self)
     if (self.get() != this) throw std::logic_error("Panel::build: `self` is another panel");
     self_ = self;
     auto content = std::make_shared<UIFrame>();
-    content->box.setFillColor(sf::Color::Transparent);   // the panel's own background shows
+    content->box.setFillColor(mcrf::Color::Transparent);   // the panel's own background shows
     content->box.setOutlineThickness(0.f);
     content->clip_children = true;
     auto min_btn = std::make_shared<UIButton>();
@@ -256,7 +256,7 @@ void UIPanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
         if (part && part->visible) part->render(at, target);
     // The outline, inside the box (bounds stay the size).
     box_.setSize({drawn.width, drawn.height});
-    box_.setFillColor(sf::Color::Transparent);
+    box_.setFillColor(mcrf::Color::Transparent);
     box_.setOutlineColor(W::faded(focused ? t.panel_outline_focused : t.panel_outline, opacity));
     box_.setOutlineThickness(-t.outline_thickness);
     target.draw(box_);

@@ -25,7 +25,7 @@ AnimKind animation_kind(const Target& t, const std::string& name)
     if (!t.hasProperty(name)) return AnimKind::None;
     // Shader uniforms are floats that exist once first set.
     if (name.compare(0, 7, "shader.") == 0) return AnimKind::Float;
-    float f; int i; mcrf::Vector2f v; sf::Color c; std::string s;
+    float f; int i; mcrf::Vector2f v; mcrf::Color c; std::string s;
     if (t.getProperty(name, f)) return AnimKind::Float;
     if (t.getProperty(name, i)) return AnimKind::Int;
     if (t.getProperty(name, v)) return AnimKind::Vector;
