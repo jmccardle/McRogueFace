@@ -27,6 +27,11 @@
 #   make null         - Build build-null/mcrogueface (-DMCRF_BACKEND=null; --headless only)
 #   make null-test    - Build it, then run its test (tests/integration/null_backend_test.py)
 #
+# SDL3 backend (#731, being built; draws nothing until step B4), beside SFML until it replaces it:
+#   make sdl3         - Build build-sdl3/mcrogueface (-DMCRF_BACKEND=sdl3)
+#   make windows-sdl3 - The same for Windows (MinGW) in build-windows-sdl3/
+#   make wasm-sdl3    - The same for the web (full game + REPL shell) in build-emscripten-sdl3/
+#
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
 #   make callgrind SCRIPT=tests/benchmarks/foo.py - Callgrind a headless benchmark
@@ -59,6 +64,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
+.PHONY: sdl3 windows-sdl3 wasm-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -294,6 +300,31 @@ null:
 
 null-test: null
 	python3 tests/integration/null_backend_test.py
+
+# The SDL3 backend (#731, plan-731 section 3), one build directory per platform, beside the
+# SFML builds until it becomes the default. Needs SDL3 + SDL3_mixer from `make deps`
+# (deps-windows, tools/build_deps_wasm.sh for the others).
+sdl3:
+	@mkdir -p build-sdl3
+	@cd build-sdl3 && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 && make -j$(JOBS)
+	@echo "SDL3-backend build complete! Output: build-sdl3/mcrogueface"
+
+windows-sdl3:
+	@mkdir -p build-windows-sdl3
+	@cd build-windows-sdl3 && cmake .. \
+		-DCMAKE_TOOLCHAIN_FILE=../cmake/toolchains/mingw-w64-x86_64.cmake \
+		-DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 && make -j$(JOBS)
+	@echo "Windows SDL3-backend build complete! Output: build-windows-sdl3/mcrogueface.exe"
+
+wasm-sdl3:
+	@if ! command -v emcmake >/dev/null 2>&1; then \
+		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
+		exit 1; \
+	fi
+	@mkdir -p build-emscripten-sdl3
+	@cd build-emscripten-sdl3 && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3
+	@emmake make -C build-emscripten-sdl3 -j$(JOBS)
+	@echo "WebAssembly SDL3-backend build complete! Files in build-emscripten-sdl3/"
 
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to
