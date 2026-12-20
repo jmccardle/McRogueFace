@@ -1034,7 +1034,7 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
         auto value = [col](float r, float g, float b) {
             R::Uniform u; u.name = col; u.count = 4; u.v[0] = r; u.v[1] = g; u.v[2] = b; u.v[3] = 1.f; return u;
         };
-        const char* src = "uniform vec4 col;\nvoid main() { gl_FragColor = col; }\n";
+        const char* src = "uniform vec4 col;\nvoid main() { mcrf_out = col; }\n";
         {
             R::Shader sh = R::Shader::create(src);
             R::Pipeline p;
