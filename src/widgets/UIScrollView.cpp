@@ -153,7 +153,6 @@ void UIScrollView::resize(float w, float h)
 
 void UIScrollView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Layout l = layoutNow();
     // The scroll is clamped where it or the viewport changes (setScroll, resize, scrollbars). The
@@ -167,18 +166,18 @@ void UIScrollView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ct
     }
     UIFrame::render(offset, ctx);
     const mcrf::Theme& t = *mcrf::theme();
-    const sf::Transform xf = drawTransform(offset);
+    const mcrf::render::Affine2D xf = drawAffine(offset);
     mcrf::FloatRect track, thumb;
     for (int axis = 0; axis < 2; ++axis) {
         if (!barRects(l, axis, track, thumb)) continue;
         bar_.setPosition(position + mcrf::Vector2f(track.left, track.top));
         bar_.setSize({track.width, track.height});
         bar_.setFillColor(W::faded(t.scrollbar, opacity));
-        target.draw(bar_, xf);
+        bar_.draw(ctx, xf);
         bar_.setPosition(position + mcrf::Vector2f(thumb.left, thumb.top));
         bar_.setSize({thumb.width, thumb.height});
         bar_.setFillColor(W::faded(t.scrollbar_thumb, opacity));
-        target.draw(bar_, xf);
+        bar_.draw(ctx, xf);
     }
 }
 

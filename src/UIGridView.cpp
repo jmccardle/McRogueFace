@@ -578,8 +578,7 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             // the second view's time silently replace the first's.
             ScopedAccumTimer fovTimer(Resources::game->metrics.fovOverlayTime);
             auto entity = perspective_entity.lock();
-            sf::RectangleShape overlay;
-            overlay.setSize(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));
+            mcrf::render::RectShape overlay(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));   // #755 S3
 
             if (entity && entity->perspective_map) {
                 // #294: perspective_map values: 0=unknown, 1=discovered, 2=visible.
@@ -597,10 +596,10 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                         overlay.setPosition(pixel_pos);
                         if (state == 0) {
                             overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
-                            activeTexture->draw(overlay);
+                            overlay.draw(ctx);
                         } else if (state == 1) {
                             overlay.setFillColor(mcrf::Color(32, 32, 40, 192));
-                            activeTexture->draw(overlay);
+                            overlay.draw(ctx);
                         }
                         // state == 2: visible -- no overlay
                     }
@@ -614,7 +613,7 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                             (y*cell_height - top_spritepixels) * zoom);
                         overlay.setPosition(pixel_pos);
                         overlay.setFillColor(mcrf::Color(0, 0, 0, 255));
-                        activeTexture->draw(overlay);
+                        overlay.draw(ctx);
                     }
                 }
             }

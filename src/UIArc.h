@@ -8,6 +8,7 @@
 #include "PyColor.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include "render/Geometry.h"   // #755 S3
 
 // Forward declaration
 class UIArc;
@@ -29,8 +30,8 @@ private:
     mcrf::Color color;
     float thickness;
 
-    // Cached vertex array for rendering
-    sf::VertexArray vertices;
+    // Cached geometry: the arc's triangle strip, as a triangle list (#755 S3)
+    std::vector<mcrf::render::Vertex> vertices;
     bool vertices_dirty;
 
     void rebuildVertices();

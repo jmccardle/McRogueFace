@@ -8,6 +8,7 @@
 #include "PyColor.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include "render/Geometry.h"   // #755 S3
 
 // Forward declaration
 class UILine;
@@ -27,8 +28,9 @@ private:
     mcrf::Color color;             // Line color
     float thickness;             // Line thickness in pixels
 
-    // Cached vertex array for rendering
-    mutable sf::VertexArray vertices;
+    // The drawn quad (#755 S3: was a ConvexShape made every frame), rebuilt when dirty: corners
+    // start+perp, end+perp, end-perp, start-perp, in unrotated parent coordinates.
+    mutable mcrf::render::ConvexShape quad{4};
     mutable bool vertices_dirty;
 
     void updateVertices() const;

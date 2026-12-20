@@ -1,3 +1,4 @@
+#include "render/Geometry.h"   // #755 S3
 #include <climits>
 #include "GridLayers.h"
 #include "TerminalLayer.h"
@@ -524,9 +525,7 @@ void ColorLayer::render(mcrf::render::RenderContext& ctx,
                 int start_x, start_y, end_x, end_y;
                 getChunkBounds(cx, cy, start_x, start_y, end_x, end_y);
 
-                sf::RectangleShape rect;
-                rect.setSize(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));
-                rect.setOutlineThickness(0);
+                mcrf::render::RectShape rect(mcrf::Vector2f(cell_width * zoom, cell_height * zoom));   // #755 S3
 
                 for (int x = start_x; x < end_x; ++x) {
                     for (int y = start_y; y < end_y; ++y) {
@@ -539,7 +538,7 @@ void ColorLayer::render(mcrf::render::RenderContext& ctx,
                         );
                         rect.setPosition(pixel_pos);
                         rect.setFillColor(color);
-                        target.draw(rect);
+                        rect.draw(ctx);
                     }
                 }
                 continue;

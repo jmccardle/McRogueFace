@@ -80,7 +80,7 @@ void Tooltip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setPosition(offset + position);
     box_.setSize(size_);
     box_.setFillColor(widgets::faded(t.tooltip_bg, opacity));
-    target.draw(box_);
+    box_.draw(ctx);
     drawCentred(label_, offset + position, size_, target);
 }
 
@@ -136,7 +136,7 @@ void UIButton::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setPosition(offset + position);
     box_.setSize(size_);
     box_.setFillColor(mcrf::widgets::faded(bg, opacity));
-    target.draw(box_);
+    box_.draw(ctx);
     if (!shownIcon().empty() && styleText(label_, shownIcon(), font_choice, t, mcrf::widgets::faded(fg, opacity)))
         drawCentred(label_, offset + position, size_, target);
 }

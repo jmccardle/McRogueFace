@@ -134,6 +134,6 @@ void GameEngine::ProfilerOverlay::render(mcrf::render::RenderContext& ctx) {
     sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
-    target.draw(background);
+    background.draw(ctx);
     target.draw(text);
 }

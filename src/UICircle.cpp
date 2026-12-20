@@ -118,7 +118,6 @@ void UICircle::setOutline(float t) {
 }
 
 void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     // #692: the shape holds the layout placement (centred on position); drawTransform()
@@ -136,7 +135,7 @@ void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     render_outline.a = static_cast<std::uint8_t>(outline_color.a * opacity);
     shape.setOutlineColor(render_outline);
 
-    target.draw(shape, drawTransform(offset));
+    shape.draw(ctx, drawAffine(offset));
 }
 
 PyObjectsEnum UICircle::derived_type() {

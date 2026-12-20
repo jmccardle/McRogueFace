@@ -32,6 +32,7 @@
 // Nothing here creates a Python object: the engine overlay may own panels (create()).
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "PyDrawable.h"
 #include "widgets/WidgetCommon.h"
 #include <functional>
@@ -191,7 +192,7 @@ private:
     float title_h_ = 0.f;
     bool right_pressed_ = false;                // a right press on the title bar is held
     sf::Text title_text_;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
 };
 
 namespace mcrfpydef {

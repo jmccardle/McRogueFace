@@ -12,6 +12,7 @@
 #include "PyVector.h"
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 
 //class UIFrame;
 //
@@ -26,7 +27,7 @@ public:
     UIFrame(float, float, float, float);
     UIFrame();
     ~UIFrame();
-    sf::RectangleShape box;
+    mcrf::render::RectShape box;   // #755 S3: engine tessellation (render/Geometry.h)
     float outline;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> children;
     ChildZ children_z;   // #552: highest z_index in children

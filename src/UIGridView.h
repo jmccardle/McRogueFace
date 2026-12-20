@@ -12,6 +12,7 @@
 #include "UIDrawable.h"
 #include "Display.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "GridData.h"
 #include "PyTexture.h"
 #include "PyColor.h"
@@ -92,7 +93,7 @@ public:
     std::optional<mcrf::Vector2i> view_cell_size;
     // #454: the (view_texture, data texture) pair last warned about, so a conflict warns once.
     std::weak_ptr<PyTexture> warned_view_tex, warned_data_tex;
-    sf::RectangleShape box;
+    mcrf::render::RectShape box;   // #755 S3: placement and size (never drawn)
     float center_x = 0, center_y = 0, zoom = 1.0f;
     float camera_rotation = 0.0f;
     mcrf::Color fill_color{8, 8, 8, 255};

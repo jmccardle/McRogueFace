@@ -14,6 +14,7 @@
 // The button times it on the WidgetClock (presentation timing; no input is interpreted by time).
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "PyDrawable.h"
 #include "WidgetClock.h"
 #include "widgets/WidgetCommon.h"
@@ -47,7 +48,7 @@ public:
 private:
     mcrf::Vector2f size_;
     sf::Text label_;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
 };
 
 }  // namespace mcrf
@@ -120,7 +121,7 @@ private:
 
     mcrf::Vector2f size_{0.f, 0.f};
     sf::Text label_;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
     bool hovered_ = false, pressed_ = false, pressed_over_ = false;
     mcrf::Vector2f pointer_;                     // the last hover position, in the root's space
     int hover_since_ = 0;

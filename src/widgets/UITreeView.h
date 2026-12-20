@@ -21,6 +21,7 @@
 // Python callback is set (which only a Python view can have), so the overlay can own instances.
 #include "UIDrawable.h"
 #include "UIBase.h"
+#include "render/Geometry.h"   // #755 S3
 #include "PyDrawable.h"
 #include "widgets/Surface.h"
 #include "widgets/TreeModel.h"
@@ -195,7 +196,7 @@ private:
     std::shared_ptr<PyFont> styled_font_;
     unsigned styled_size_ = 0;
     uint64_t styled_gen_ = 0;
-    sf::RectangleShape box_;
+    mcrf::render::RectShape box_;
 };
 
 namespace mcrfpydef {

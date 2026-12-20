@@ -8,6 +8,7 @@
 #include "PyColor.h"
 #include "PyVector.h"
 #include "McRFPy_Doc.h"
+#include "render/Geometry.h"   // #755 S3
 
 // Forward declaration
 class UICircle;
@@ -22,7 +23,7 @@ typedef struct {
 class UICircle : public UIDrawable
 {
 private:
-    sf::CircleShape shape;
+    mcrf::render::CircleShape shape;   // #755 S3: engine tessellation, 30 points as sf::CircleShape
     float radius;
     mcrf::Color fill_color;
     mcrf::Color outline_color;
