@@ -7,7 +7,6 @@
 #include <sys/stat.h>
 #include "McRFPy_API.h"
 #include "PyScene.h"
-#include "UITestScene.h"
 #include "Resources.h"
 #include "Animation.h"
 #include "UIParticleEmitter.h"
@@ -36,6 +35,17 @@ namespace {
 // the engine is gone finds nothing.
 std::mutex deferred_close_mtx;
 FrameLock* deferred_close = nullptr;
+
+// The scene the engine is on before Python activates one: it draws nothing (a cleared
+// frame), has no actions and no Python wrapper (mcrfpy.current_scene is None for it).
+// It replaced UITestScene, an old demo that drew test frames, a grid and a hint (#755).
+class BootstrapScene : public Scene {
+public:
+    explicit BootstrapScene(GameEngine* g) : Scene(g) {}
+    void update() override {}
+    void doAction(std::string, std::string) override {}
+    void render() override { game->getRenderTarget().clear(); }
+};
 }
 
 // Static member definitions for shader intermediate texture (#106)
@@ -216,8 +226,8 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     // Use integer center coordinates for pixel-perfect rendering
     gameView.setCenter(std::floor(gameResolution.x / 2.0f), std::floor(gameResolution.y / 2.0f));
     updateViewport();
-    scene = "uitest";
-    scenes["uitest"] = std::make_shared<UITestScene>(this);
+    scene = kBootstrapSceneName;
+    scenes[kBootstrapSceneName] = std::make_shared<BootstrapScene>(this);
 
     McRFPy_API::game = this;
     mcrf::audio::configure(config.audio_enabled);  // #406: before any Python runs
@@ -346,7 +356,7 @@ std::vector<std::string> GameEngine::getSceneNames() const {
     std::vector<std::string> names;
     names.reserve(scenes.size());
     for (const auto& [name, scene] : scenes) {
-        names.push_back(name);
+        if (name != kBootstrapSceneName) names.push_back(name);
     }
     return names;
 }
@@ -365,7 +375,7 @@ void GameEngine::changeScene(std::string sceneName, TransitionType transitionTyp
     }
     
     // #379: a transition needs something to transition FROM. Until the first Python
-    // scene is activated the engine sits on the internal "uitest" bootstrap scene, which
+    // scene is activated the engine sits on the internal bootstrap scene, which
     // is not a PyScene and has no Python wrapper -- so mcrfpy.current_scene reports None
     // for it. Because current_scene reports the OUTGOING scene until a transition
     // completes, fading from the bootstrap left current_scene as None for the whole
