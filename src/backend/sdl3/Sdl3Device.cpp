@@ -34,6 +34,7 @@
 #include "backend/sdl3/Sdl3GL.h"
 #include "backend/sdl3/Sdl3Window.h"
 #include "platform/Platform.h"
+#include "platform/GLContext.h"   // gl::initGL in runNative (#731 B2)
 #include "Display.h"
 
 #include <cmath>
@@ -557,6 +558,9 @@ public:
         // Nothing is saved: the next pass sets everything it relies on (establish), and so does
         // this, so native code that leaves state behind cannot reach a later draw (#583).
         try {
+            // The 3D code's GL (platform/GLContext.cpp) on this device's context: a no-op after
+            // the first success; the work asks gl::isGLReady() and reports a failure itself.
+            gl::initGL();
             gl_work();
         } catch (...) {
             establish();
