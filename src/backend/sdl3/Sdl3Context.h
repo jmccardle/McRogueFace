@@ -1,0 +1,61 @@
+#pragma once
+// #731: the SDL3 backend's GL context (plan section 4.1). One per process, owned by the render
+// device (Sdl3Device.cpp), made on the device thread.
+//
+// Which GL (decision Q2): OpenGL 3.3 core (forward-compatible), else OpenGL ES 3.0 with one
+// warnOnce line, else DeviceError naming both failures. MCRF_GL=core or MCRF_GL=es forces one
+// (no second attempt); any other value is an error. The device code is the GLES 3.0 subset of
+// GL 3.3 (Sdl3GL.h), so both run the same code and must draw the same pixels (Q13: the shots
+// on an ES context are byte-identical to the core run).
+//
+// Where it lives: on the platform window when there is one (windowed), else on a hidden 1x1
+// window of its own (--headless), made when the context is. Either way the context can be made
+// current on another window of the same pixel format (makeCurrent): the device does that for
+// the platform window at every acquireBackbuffer(), so a window re-created in place (#757)
+// is followed without a new context. Attributes as SFML's defaults (plan 1.2 item 6): RGBA8,
+// double buffer, no depth, no stencil, no multisampling, no sRGB.
+
+#include <string>
+
+struct SDL_Window;
+struct SDL_GLContextState;
+
+namespace mcrf::platform::sdl3 {
+
+// Sets SDL's GL attributes for a window the context may be made current on. A window's pixel
+// format is chosen when it is created (GLX visuals), so the platform calls this before every
+// SDL_CreateWindow with SDL_WINDOW_OPENGL (join of B3/B4), and the context calls it before it
+// makes its own hidden window. es: the ES 3.0 request instead of 3.3 core.
+void applyGLAttributes(bool es);
+
+class GLContext {
+public:
+    // Makes the context on `window` (the platform window), or on a hidden window of its own
+    // when `window` is null, and loads the GL functions. Throws mcrf::NoDisplayError when SDL's
+    // video cannot start, render::DeviceError when no context can be made or loaded.
+    explicit GLContext(SDL_Window* window);
+    ~GLContext();
+    GLContext(const GLContext&) = delete;
+    GLContext& operator=(const GLContext&) = delete;
+
+    bool es() const { return es_; }
+    // "OpenGL 3.3 core" or "OpenGL ES 3.0", then GL_VERSION and GL_RENDERER.
+    const std::string& description() const { return description_; }
+
+    // Make the context current on `window` (null: the window it was made on). Throws
+    // render::DeviceError with SDL's message when it cannot be.
+    void makeCurrent(SDL_Window* window);
+    // Present `window`'s back buffer.
+    void swap(SDL_Window* window);
+
+private:
+    SDL_Window* own_window_ = nullptr;     // the hidden carrier (headless), or null
+    SDL_Window* made_on_ = nullptr;        // own_window_ or the platform window
+    SDL_Window* current_ = nullptr;
+    SDL_GLContextState* context_ = nullptr;
+    bool es_ = false;
+    bool video_ = false;                   // holds a reference on SDL's video subsystem
+    std::string description_;
+};
+
+} // namespace mcrf::platform::sdl3
