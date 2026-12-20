@@ -10,18 +10,18 @@ typedef struct {
     std::shared_ptr<PyMusic> data;
 } PyMusicObject;
 
-// #440/#406: see PySound. `music` exists only while audio is enabled; the settings
+// #440/#406: see PySound. `music` comes from mcrf::audio::backend() (the null device
+// while audio is off, which remembers the position a game seeks to); the settings
 // below are the object's own.
 class PyMusic : public mcrf::audio::Source, public std::enable_shared_from_this<PyMusic>
 {
 private:
-    std::unique_ptr<sf::Music> music;
+    std::unique_ptr<mcrf::audio::Stream> music;  // never empty
     std::string source;
     bool loaded = false;
     float duration = 0.0f;
     float volume = 100.0f;
     bool loop = false;
-    float position = 0.0f;  // the playing offset while there is no device
 
 public:
     PyMusic(const std::string& filename);

@@ -1,5 +1,4 @@
 #include "Audio.h"
-#include "Common.h"
 #include "Python.h"
 #include <algorithm>
 #include <unordered_set>
@@ -67,6 +66,11 @@ void sweep()
     v.erase(keep, v.end());
 }
 
+Backend& backend()
+{
+    return enabled() ? platform_backend() : null_backend();
+}
+
 std::size_t live_count() { return reg().live.size(); }
 std::size_t retained_count() { return reg().retained.size(); }
 
@@ -79,24 +83,6 @@ void shutdown()
     // Moved out first: destroying a Source erases it from `live` (see sweep()).
     std::vector<std::shared_ptr<Source>> done;
     done.swap(r.retained);
-}
-
-bool probe_file(const std::string& path, float& seconds)
-{
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // sf::InputSoundFile only decodes; unlike SoundBuffer/Sound/Music it is not an
-    // AlResource, so it never opens the device.
-    sf::InputSoundFile file;
-    if (!file.openFromFile(path)) return false;
-    seconds = file.getDuration().asSeconds();
-    return true;
-#else
-    // These backends have no AlResource: their SoundBuffer opens no device.
-    sf::SoundBuffer buffer;
-    if (!buffer.loadFromFile(path)) return false;
-    seconds = buffer.getDuration().asSeconds();
-    return true;
-#endif
 }
 
 } // namespace mcrf::audio

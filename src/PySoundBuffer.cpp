@@ -2,6 +2,7 @@
 #include "audio/SfxrSynth.h"
 #include "audio/AudioEffects.h"
 #include "PyWrap.h"
+#include "Audio.h"
 #include <sstream>
 #include <cmath>
 #include <random>
@@ -66,32 +67,15 @@ int PySoundBuffer::init(PySoundBufferObject* self, PyObject* args, PyObject* kwd
     }
 
     auto data = std::make_shared<SoundBufferData>();
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-    // #406: decode with sf::InputSoundFile, which (unlike sf::SoundBuffer) is not an
-    // AlResource, so loading a buffer never opens the audio device.
-    sf::InputSoundFile file;
-    if (!file.openFromFile(filename)) {
+    // #406: decoding never opens the audio device, in any backend.
+    mcrf::audio::Samples pcm;
+    if (!mcrf::audio::backend().decode(filename, pcm)) {
         PyErr_Format(PyExc_RuntimeError, "Failed to load sound file: %s", filename);
         return -1;
     }
-    data->sampleRate = file.getSampleRate();
-    data->channels = file.getChannelCount();
-    data->samples.resize(static_cast<size_t>(file.getSampleCount()));
-    data->samples.resize(static_cast<size_t>(file.read(data->samples.data(), data->samples.size())));
-#else
-    sf::SoundBuffer tmpBuf;
-    if (!tmpBuf.loadFromFile(filename)) {
-        PyErr_Format(PyExc_RuntimeError, "Failed to load sound file: %s", filename);
-        return -1;
-    }
-    data->sampleRate = tmpBuf.getSampleRate();
-    data->channels = tmpBuf.getChannelCount();
-    // Headless/SDL2: samples not directly accessible from sf::SoundBuffer
-    // Create silence of the appropriate duration
-    float dur = tmpBuf.getDuration().asSeconds();
-    size_t numSamples = static_cast<size_t>(dur * data->sampleRate * data->channels);
-    data->samples.resize(numSamples, 0);
-#endif
+    data->sampleRate = pcm.rate;
+    data->channels = pcm.channels;
+    data->samples = std::move(pcm.data);
 
 
     // #430: re-running __init__ swaps the buffer this object wraps; the old buffer

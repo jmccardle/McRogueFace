@@ -11,7 +11,7 @@
 //
 // Included by Common.h after the backend selection; include Common.h, not this file.
 //
-// Still sf:: on purpose (the platform edge, #755): rendering, window and audio objects
+// Still sf:: on purpose (the platform edge, #755): rendering and window objects
 // (RenderTarget, Texture, Sprite, Text, Font, Shader, View, Event, ...) and the input
 // queries sf::Keyboard::isKeyPressed, sf::Mouse::isButtonPressed / getPosition.
 // Fixed-width integers are std:: (<cstdint>), not sf::Uint8 and friends.
