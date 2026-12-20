@@ -5,6 +5,7 @@
 #include "render/Geometry.h"   // #755 S3: the profiler's background
 #include "render/RenderContext.h"   // #755: what render() draws through
 #include "render/RenderDevice.h"
+#include "render/text/TextLayout.h"   // #755 S7: the profiler's text
 #include <climits>
 #include "Scene.h"
 #include "McRFPy_API.h"
@@ -342,7 +343,6 @@ private:
     // the device thread runs their DeviceTasks meanwhile (#755 S5).
     void parkForLockHolders();
 
-    sf::Font font;
     std::map<std::string, std::shared_ptr<Scene>> scenes;
     bool running = true;
     bool paused = false;
@@ -438,7 +438,6 @@ public:
     void releasePythonReferences();
     void quit();
     void setPause(bool);
-    sf::Font & getFont();
     // #755: the platform window, or nullptr headless. Window state (title, size, focus,
     // cursor) goes through this, never through getWindow().
     mcrf::platform::Window* platformWindow() { return platform_window.get(); }
@@ -755,8 +754,8 @@ public:
  */
 class GameEngine::ProfilerOverlay {
 private:
-    sf::Font& font;
-    sf::Text text;
+    std::shared_ptr<mcrf::render::text::Font> font;
+    mcrf::render::text::TextLayout text;   // #755 S7
     mcrf::render::RectShape background;   // #755 S3
     bool visible;
     int updateInterval;
@@ -767,7 +766,7 @@ private:
     std::string formatPercentage(float part, float total);
 
 public:
-    ProfilerOverlay(sf::Font& fontRef);
+    explicit ProfilerOverlay(std::shared_ptr<mcrf::render::text::Font> font);
     void toggle();
     void setVisible(bool vis);
     bool isVisible() const;

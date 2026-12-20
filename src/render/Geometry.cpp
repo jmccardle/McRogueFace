@@ -1,3 +1,5 @@
+// #755 S3: engine tessellation, ported from SFML 2.6 (see Geometry.h). SFML is (c) Laurent
+// Gomila, zlib licence: see THIRD_PARTY_LICENSES.md (`sfml-port`).
 #include "render/Geometry.h"
 #include "render/RenderContext.h"
 

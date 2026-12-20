@@ -91,7 +91,7 @@ private:
     std::string last_run_;
     bool colour_ = true;
     uint64_t laid_theme_gen_ = 0;
-    sf::Text prompt_text_;
+    mcrf::render::text::TextLayout prompt_text_;   // #755 S7
 };
 
 }  // namespace mcrf

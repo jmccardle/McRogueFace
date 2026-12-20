@@ -3,21 +3,13 @@
 //
 // Every std::string that holds text -- a caption, a window title, anything that
 // came from or goes back to a Python str -- is UTF-8, as it is in Python 3.15.
-// It is decoded only where glyphs are drawn:
-//   - SFML: sf::String(std::string) widens through std::locale(), one code point
-//     per byte, so text must cross into SFML through from_utf8() and back out
-//     through to_utf8(). Never hand SFML a bare std::string of text. Window titles
-//     and the clipboard take UTF-8 (platform/Platform.h, #755): the platform backend
-//     converts; drawn text (sf::Text) still converts here until text leaves SFML.
-//   - SDL2: the glyph loops walk code points with next_codepoint().
-//   - Headless: stores the bytes; nothing to decode.
+// It is decoded to code points only where glyphs are laid out: the engine's text layout
+// (render/text/TextLayout, #755 S7) and the terminal / atlas glyph loops walk code points with
+// next_codepoint(). The SFML backend's remaining text APIs (window title, clipboard) convert at
+// the backend edge (backend/sfml/SfmlUtf8.h). Never hand a backend a bare std::string of text.
 
 #include <cstdint>
 #include <string>
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-#include <SFML/System/String.hpp>
-#endif
 
 namespace mcrf {
 namespace utf8 {
@@ -60,22 +52,5 @@ inline uint32_t next_codepoint(const std::string& s, size_t& i, bool* malformed 
 }
 
 } // namespace utf8
-
-#if !defined(MCRF_HEADLESS) && !defined(MCRF_SDL2)
-inline sf::String from_utf8(const std::string& s)
-{
-    return sf::String::fromUtf8(s.begin(), s.end());
-}
-
-inline std::string to_utf8(const sf::String& s)
-{
-    const auto bytes = s.toUtf8();
-    return std::string(bytes.begin(), bytes.end());
-}
-#else
-// The SDL2 and headless backends store text as UTF-8 bytes already.
-inline const std::string& from_utf8(const std::string& s) { return s; }
-inline const std::string& to_utf8(const std::string& s) { return s; }
-#endif
 
 } // namespace mcrf

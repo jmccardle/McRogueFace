@@ -1,5 +1,6 @@
 #include "WidgetClock.h"  // #730
 #include "GameEngine.h"
+#include "render/text/Font.h"
 #include "render/DeviceFactory.h"
 #include "render/Texture.h"  // #755: the device registry
 #include "TerminalLayer.h"  // #550: blink clock
@@ -204,7 +205,7 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
     // start; headless leaves it unclaimed until the first step()/advance().
     if (!headless) claimClock();
 
-    // The engine font is loaded by getFont(), on first use (#451).
+    // The engine font is loaded by loadEngineFont(), on first use (#451).
     Resources::game = this;
     window_title = "McRogueFace Engine";
 
@@ -482,16 +483,14 @@ void GameEngine::setPause(bool p) { paused = p; }
 // directory (#648), on first use (#451). A failure is not cached: a later call tries again.
 static bool loadEngineFont()
 {
-    static bool loaded = false;
-    if (!loaded) loaded = Resources::font.loadFromFile(McRFPy_API::engineFontPath().string());
-    return loaded;
-}
-
-sf::Font & GameEngine::getFont() {
-    // An engine font that can't be loaded leaves this font empty (text draws nothing); the
-    // profiler overlay, which needs it, reports the path (#648).
-    loadEngineFont();
-    return Resources::font;
+    if (!Resources::font) {
+        try {
+            Resources::font = std::make_shared<mcrf::render::text::Font>(McRFPy_API::engineFontPath().string());
+        } catch (const std::runtime_error&) {
+            return false;   // the caller reports the path (#648)
+        }
+    }
+    return true;
 }
 void GameEngine::drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view) {
     mcrf::render::collectReleased();   // #755: textures and shaders released on other threads

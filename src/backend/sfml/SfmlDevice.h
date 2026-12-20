@@ -53,10 +53,6 @@ public:
                        const Uniform* uniforms) override;
     void runNativeImmediate(TextureHandle target, const std::function<void()>& gl_work) override;
 
-    sf::RenderTarget& legacyTarget(TextureHandle target) override;
-    void drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
-                            const Affine2D& transform, Blend blend) override;
-
 private:
     struct TextureSlot {
         std::unique_ptr<sf::Texture> texture;      // a plain texture, or

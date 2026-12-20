@@ -1,15 +1,13 @@
 #include "GameEngine.h"
-#include "Utf8.h"
 #include <sstream>
 #include <iomanip>
 
-GameEngine::ProfilerOverlay::ProfilerOverlay(sf::Font& fontRef)
-    : font(fontRef), visible(false), updateInterval(10), frameCounter(0)
+GameEngine::ProfilerOverlay::ProfilerOverlay(std::shared_ptr<mcrf::render::text::Font> f)
+    : font(std::move(f)), visible(false), updateInterval(10), frameCounter(0)
 {
     text.setFont(font);
     text.setCharacterSize(14);
     text.setFillColor(mcrf::Color::White);
-    text.setPosition(10.0f, 10.0f);
 
     // Semi-transparent dark background
     background.setFillColor(mcrf::Color(0, 0, 0, 180));
@@ -123,17 +121,16 @@ void GameEngine::ProfilerOverlay::update(const ProfilingMetrics& metrics, const 
         ss << "Press " << toggleKey << " to hide this overlay";
     }
 
-    text.setString(mcrf::from_utf8(ss.str()));
+    text.setString(ss.str());   // #477: UTF-8
 
     // Update background size to fit text
-    mcrf::FloatRect textBounds = text.getLocalBounds();
+    mcrf::FloatRect textBounds = text.localBounds();
     background.setSize(mcrf::Vector2f(textBounds.width + 20.0f, textBounds.height + 20.0f));
 }
 
 void GameEngine::ProfilerOverlay::render(mcrf::render::RenderContext& ctx) {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
 
     background.draw(ctx);
-    target.draw(text);
+    text.draw(ctx, mcrf::render::geom::placement({10.0f, 10.0f}));
 }

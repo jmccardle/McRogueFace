@@ -33,6 +33,7 @@
 #include "UIDrawable.h"
 #include "UIBase.h"
 #include "render/Geometry.h"   // #755 S3
+#include "render/text/TextLayout.h"   // #755 S7
 #include "PyDrawable.h"
 #include "widgets/WidgetCommon.h"
 #include <functional>
@@ -66,7 +67,7 @@ private:
     std::weak_ptr<UIPanel> panel_;
     bool resizing_ = false;
     mcrf::Vector2f grab_;                 // panel size minus the grabbed point (panel-local)
-    sf::Text glyph_;
+    mcrf::render::text::TextLayout glyph_;   // #755 S7
 };
 }  // namespace mcrf
 
@@ -191,7 +192,7 @@ private:
     uint64_t laid_gen_ = 0;
     float title_h_ = 0.f;
     bool right_pressed_ = false;                // a right press on the title bar is held
-    sf::Text title_text_;
+    mcrf::render::text::TextLayout title_text_;   // #755 S7
     mcrf::render::RectShape box_;
 };
 

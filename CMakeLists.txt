@@ -302,7 +302,8 @@ elseif(MCRF_CROSS_WINDOWS)
         python${MCRF_PYTHON_NODOT}
         ${OPENGL_LIBRARIES})
 
-    # #478: Caption metrics and Texture.from_font read the font with FreeType. Link the
+    # #755 S7: the engine's text (src/render/text/: glyphs, outlines through FT_Stroker),
+    # Caption metrics (#478) and Texture.from_font read the font with FreeType. Link the
     # static FreeType tools/build_deps_windows.sh builds from modules/freetype, the one
     # sfml-graphics-2.dll is linked with too (#566: not SFML's extlibs/ 2.5.5). By full
     # path, so that no other libfreetype.a on a link directory can be picked up.
@@ -342,7 +343,7 @@ elseif(WIN32)
         sfml-audio
         tcod
         python${MCRF_PYTHON_NODOT}
-        freetype   # #478: Caption metrics (see the MinGW branch)
+        freetype   # #478, #755 S7: the engine's text (see the MinGW branch)
         ${OPENGL_LIBRARIES})
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/windows)
     include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/modules/SFML/extlibs/headers/freetype2)
@@ -360,8 +361,8 @@ else()
         m dl util pthread
         X11   # mcrf::display_available() probes the display SFML would open (#451)
         ${OPENGL_LIBRARIES})
-    # #478: Caption metrics read the font with FreeType, the library sfml-graphics
-    # already loads (SFML 2.6 has no ascent getter). No new runtime dependency.
+    # #755 S7: the engine's text (src/render/text/) and Caption metrics (#478) read the font
+    # with FreeType, the library sfml-graphics already loads. No new runtime dependency.
     find_package(Freetype REQUIRED)
     list(APPEND LINK_LIBS Freetype::Freetype)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)

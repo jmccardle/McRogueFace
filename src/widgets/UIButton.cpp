@@ -12,7 +12,8 @@
 #include "Scene.h"
 #include "Theme.h"
 #include "UIFrame.h"
-#include "Utf8.h"
+#include "render/Geometry.h"
+#include "render/text/Font.h"
 #include <algorithm>
 #include <cmath>
 #include <sstream>
@@ -25,37 +26,38 @@ using mcrf::PyRef;
 
 namespace {
 
-// Lay an sf::Text out for `utf8` in the theme's (or the override's) font. False with no font.
-bool styleText(sf::Text& t, const std::string& utf8, const mcrf::widgets::FontChoice& fc, const mcrf::Theme& theme,
+using mcrf::render::text::TextLayout;
+
+// Lay a text out for `utf8` in the theme's (or the override's) font. False with no font.
+bool styleText(TextLayout& t, const std::string& utf8, const mcrf::widgets::FontChoice& fc, const mcrf::Theme& theme,
                mcrf::Color colour)
 {
     auto font = mcrf::widgets::effectiveFont(fc, theme);
     if (!font) return false;
     t.setFont(font->font);
     t.setCharacterSize(mcrf::widgets::effectiveFontSize(fc, theme));
-    t.setString(mcrf::from_utf8(utf8));   // #477
+    t.setString(utf8);   // #477: UTF-8
     t.setFillColor(colour);
     return true;
 }
 
-// The box the text needs: its ink width (getLocalBounds, on every backend), and the font's line
-// height (so one-glyph labels of different shapes get the same height and baseline).
-mcrf::Vector2f textExtent(const sf::Text& t)
+// The box the text needs: its ink width (its local bounds), and the font's line height (so
+// one-glyph labels of different shapes get the same height and baseline).
+mcrf::Vector2f textExtent(const TextLayout& t)
 {
-    const sf::Font* f = t.getFont();
-    const float line = f ? f->getLineSpacing(t.getCharacterSize()) : static_cast<float>(t.getCharacterSize());
-    return {std::max(t.getLocalBounds().width, 0.f), line};
+    const auto& f = t.font();
+    const float line = f ? f->lineSpacing(t.characterSize()) : static_cast<float>(t.characterSize());
+    return {std::max(t.localBounds().width, 0.f), line};
 }
 
 // Draw `t` centred in a box at `topleft` of `size`: horizontally by its ink, vertically by the
 // line (the same baseline for every label of a size).
-void drawCentred(sf::Text& t, mcrf::Vector2f topleft, mcrf::Vector2f size, sf::RenderTarget& target)
+void drawCentred(const TextLayout& t, mcrf::Vector2f topleft, mcrf::Vector2f size, mcrf::render::RenderContext& ctx)
 {
-    const mcrf::FloatRect ink = t.getLocalBounds();
+    const mcrf::FloatRect ink = t.localBounds();
     const mcrf::Vector2f ext = textExtent(t);
-    t.setPosition(std::round(topleft.x + (size.x - ink.width) / 2.f - ink.left),
-                  std::round(topleft.y + (size.y - ext.y) / 2.f));
-    target.draw(t);
+    t.draw(ctx, mcrf::render::geom::placement({std::round(topleft.x + (size.x - ink.width) / 2.f - ink.left),
+                                               std::round(topleft.y + (size.y - ext.y) / 2.f)}));
 }
 
 }  // namespace
@@ -73,7 +75,6 @@ mcrf::Vector2f Tooltip::measure()
 
 void Tooltip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const Theme& t = themeOf(own_theme);
     if (!styleText(label_, text, font_choice, t, widgets::faded(t.tooltip_text, opacity))) return;
@@ -81,7 +82,7 @@ void Tooltip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setSize(size_);
     box_.setFillColor(widgets::faded(t.tooltip_bg, opacity));
     box_.draw(ctx);
-    drawCentred(label_, offset + position, size_, target);
+    drawCentred(label_, offset + position, size_, ctx);
 }
 
 }  // namespace mcrf
@@ -124,7 +125,6 @@ void UIButton::resize(float w, float h)
 
 void UIButton::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     fitSize();   // the theme's font or padding may have changed
     const mcrf::Theme& t = theme();
@@ -138,7 +138,7 @@ void UIButton::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box_.setFillColor(mcrf::widgets::faded(bg, opacity));
     box_.draw(ctx);
     if (!shownIcon().empty() && styleText(label_, shownIcon(), font_choice, t, mcrf::widgets::faded(fg, opacity)))
-        drawCentred(label_, offset + position, size_, target);
+        drawCentred(label_, offset + position, size_, ctx);
 }
 
 // ---- input -----------------------------------------------------------------------------------

@@ -329,7 +329,7 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     // SFML as that strip. SFML draws 4 vertices or fewer through its vertex cache (transformed
     // on the CPU, no client-array setup), which is how sf::Sprite drew and much cheaper per
     // draw than 6 vertices; the triangles, and so the pixels, are the same.
-    if (cmd.vertex_count == 6 && std::memcmp(&v[3], &v[2], sizeof(sf::Vertex)) == 0 &&
+    if (!cmd.as_list && cmd.vertex_count == 6 && std::memcmp(&v[3], &v[2], sizeof(sf::Vertex)) == 0 &&
         std::memcmp(&v[4], &v[1], sizeof(sf::Vertex)) == 0) {
         const sf::Vertex strip[4] = {v[0], v[1], v[2], v[5]};
         target.draw(strip, 4, sf::TriangleStrip, states);
@@ -373,20 +373,6 @@ void SfmlDevice::drawImmediate(TextureHandle target, const DrawCmd& cmd, const V
                                const Uniform* uniforms) {
     assertDeviceThread("drawImmediate");
     drawOn(targetOf(target, "drawImmediate"), cmd, vertices, uniforms);
-}
-
-sf::RenderTarget& SfmlDevice::legacyTarget(TextureHandle target) {
-    assertDeviceThread("legacyTarget");
-    return targetOf(target, "legacyTarget");
-}
-
-void SfmlDevice::drawLegacyDrawable(TextureHandle target, const sf::Drawable& drawable,
-                                    const Affine2D& transform, Blend blend) {
-    assertDeviceThread("drawLegacyDrawable");
-    sf::RenderStates states;
-    states.transform = toSf(transform);
-    states.blendMode = blendMode(blend);
-    targetOf(target, "drawLegacyDrawable").draw(drawable, states);
 }
 
 void SfmlDevice::submit(const Frame& frame) {

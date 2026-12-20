@@ -45,10 +45,15 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    Entity3D::moveToParent(). (Entity3D::removeFromViewport() leaves
                    whichever list holds it: a viewport's or a parent's.)
   text-unencoded   Text handed to or read from a backend text API (setString,
-                   getString, setTitle, a window's create) without going through
-                   mcrf::from_utf8 / mcrf::to_utf8 (src/Utf8.h). SFML widens a bare
-                   std::string one byte per code point, so "╔" drew as "â•”" (#477).
-                   String literals are exempt; src/platform/ implements the backends.
+                   getString, setTitle, a window's create) in src/backend/ without going
+                   through mcrf::from_utf8 / mcrf::to_utf8 (backend/sfml/SfmlUtf8.h).
+                   SFML widens a bare std::string one byte per code point, so "╔" drew as
+                   "â•”" (#477). String literals are exempt; src/platform/ implements the
+                   shim. Engine code has no backend text API left (#755 S7): drawn text is
+                   render::text::TextLayout, whose setString() takes the engine's UTF-8
+                   std::string and decodes it in one place (mcrf::utf8::next_codepoint), and
+                   window titles and the clipboard take UTF-8 (platform/Platform.h); a
+                   backend string type there is a backend-leak finding.
   type-by-name     A type identified by its NAME (tp_name compared with strcmp / ==, directly or through
                    a local) or by a MODULE ATTRIBUTE looked up at call time (PyObject_GetAttrString on the
                    module, then used as the type of PyObject_TypeCheck / IsInstance) instead of by the
@@ -600,8 +605,11 @@ TEXT_LITERALS = ("string_literal", "raw_string_literal", "concatenated_string")
 
 
 def check_text_encoding(src: bytes, tree, rel: str) -> list:
-    """#477: text crosses into and out of the backend only as UTF-8."""
-    if rel.startswith("src/platform/") or rel == "src/Utf8.h":
+    """#477: text crosses into and out of the backend only as UTF-8. Since #755 S7 the only
+    backend text APIs are the backend's own (src/backend/): engine code's text API is UTF-8 by
+    type (TextLayout::setString(const std::string&)), and any backend string type in engine
+    code is already a backend-leak finding."""
+    if not rel.startswith("src/backend/") or rel == "src/backend/sfml/SfmlUtf8.h":
         return []
     out = []
     for n in walk(tree.root_node):

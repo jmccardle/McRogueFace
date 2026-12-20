@@ -12,7 +12,7 @@
 #include "UICollection.h"
 #include "UIFrame.h"
 #include "UIGridView.h"
-#include "Utf8.h"
+#include "render/text/Font.h"
 #include "widgets/Icons.h"
 #include "widgets/UIButton.h"
 #include <algorithm>
@@ -96,7 +96,7 @@ float UIPanel::titleHeight()
     const mcrf::Theme& t = theme();
     auto font = W::effectiveFont(font_choice, t);
     const unsigned size = W::effectiveFontSize(font_choice, t);
-    const float line = font ? font->font.getLineSpacing(size) : static_cast<float>(size);
+    const float line = font ? font->font->lineSpacing(size) : static_cast<float>(size);
     return std::ceil(line + 2.f * t.padding);
 }
 
@@ -202,25 +202,24 @@ bool UIPanel::focusWithin() const
 namespace {
 
 // The title, shortened with an ellipsis to fit `width` pixels.
-void fitTitle(sf::Text& t, const std::string& utf8, float width)
+void fitTitle(mcrf::render::text::TextLayout& t, const std::string& utf8, float width)
 {
     std::u32string s = W::decode(utf8);
-    t.setString(mcrf::from_utf8(utf8));   // #477
-    if (t.getLocalBounds().width <= width || s.empty()) return;
+    t.setString(utf8);   // #477: UTF-8
+    if (t.localBounds().width <= width || s.empty()) return;
     while (!s.empty()) {
         s.pop_back();
         std::u32string shown = s + U"\u2026";
-        t.setString(mcrf::from_utf8(W::encode(shown)));
-        if (t.getLocalBounds().width <= width) return;
+        t.setString(W::encode(shown));
+        if (t.localBounds().width <= width) return;
     }
-    t.setString(mcrf::from_utf8(""));
+    t.setString("");
 }
 
 }  // namespace
 
 void UIPanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     if (!visible) return;
     const mcrf::Theme& t = theme();
     if (t.generation != laid_gen_) layout();
@@ -247,9 +246,9 @@ void UIPanel::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             for (const auto& part : *parts_)
                 if (part != content && part->visible) right = std::min(right, part->position.x);
             fitTitle(title_text_, title, std::max(0.f, right - 2.f * t.padding));
-            const float line = font->font.getLineSpacing(title_text_.getCharacterSize());
-            title_text_.setPosition(std::round(at.x + t.padding), std::round(at.y + (title_h_ - line) / 2.f));
-            target.draw(title_text_);
+            const float line = font->font->lineSpacing(title_text_.characterSize());
+            title_text_.draw(ctx, mcrf::render::geom::placement(
+                {std::round(at.x + t.padding), std::round(at.y + (title_h_ - line) / 2.f)}));
         }
     }
     const auto parts = *parts_;   // a part's render may not change the list; nothing depends on it
@@ -633,7 +632,6 @@ InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
 
 void PanelGrip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 {
-    sf::RenderTarget& target = ctx.legacyTarget();   // #755: migration hatch
     auto panel = panel_.lock();
     if (!visible || !panel) return;
     const Theme& t = panel->theme();
@@ -641,12 +639,12 @@ void PanelGrip::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     if (!font) return;
     glyph_.setFont(font->font);
     glyph_.setCharacterSize(static_cast<unsigned>(std::max(8.f, side)));
-    glyph_.setString(mcrf::from_utf8(W::encode(std::u32string(1, icons::resize_grip))));   // #477
+    glyph_.setString(W::encode(std::u32string(1, icons::resize_grip)));   // #477: UTF-8
     glyph_.setFillColor(W::faded(resizing_ ? t.title_text_focused : t.text_muted, panel->opacity));
-    const mcrf::FloatRect b = glyph_.getLocalBounds();
+    const mcrf::FloatRect b = glyph_.localBounds();
     const mcrf::Vector2f at = offset + position;
-    glyph_.setPosition(std::round(at.x + side - b.left - b.width), std::round(at.y + side - b.top - b.height));
-    target.draw(glyph_);
+    glyph_.draw(ctx, mcrf::render::geom::placement(
+        {std::round(at.x + side - b.left - b.width), std::round(at.y + side - b.top - b.height)}));
 }
 
 }  // namespace mcrf

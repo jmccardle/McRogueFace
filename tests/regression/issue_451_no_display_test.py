@@ -66,8 +66,10 @@ scene.children.append(f)
 scene.activate()
 mcrfpy.step(0.1)
 print("PURE OK", mcrfpy.automation.size())
+# #755 S7: text is laid out on the CPU, so a Caption is made and measured with no display
+cap = mcrfpy.Caption(text="no display", font_size=20)
+print("CAPTION OK", cap.w > 0 and cap.h > 0 and cap.advance > 0)
 cases = {
-    "Caption": lambda: mcrfpy.Caption(text="no display"),
     "Shader": lambda: mcrfpy.Shader("void main() { gl_FragColor = vec4(1.0); }"),
     "Texture": lambda: mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16),
     "default_texture": lambda: mcrfpy.default_texture,
@@ -89,7 +91,8 @@ check(out is not None and out.returncode == 0, "the probe exits cleanly (rc=%s)"
 check("PURE OK <Vector (1024, 768)>" in text,
       "Frames (clipping, cached, resized), a ColorLayer, a scene, step() and "
       "automation.size() need no display")
-for name in ("Caption", "Shader", "Texture", "default_texture", "Sprite", "Grid", "screenshot",
+check("CAPTION OK True" in text, "a Caption is made and measured with no display (#755 S7)")
+for name in ("Shader", "Texture", "default_texture", "Sprite", "Grid", "screenshot",
              "transition"):
     check("RAISED %s True" % name in text, "%s raises RuntimeError saying it needs a display" % name)
 check("Aborted" not in text and "core dumped" not in text, "nothing aborts")

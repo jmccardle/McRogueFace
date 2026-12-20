@@ -340,6 +340,16 @@ std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b)
     ("#755: EngineTypes.h aliases are backend-leak's until S11, not backend-type's", "src/EngineTypes.h", """
 namespace mcrf { using Vector2f = sf::Vector2f; using Key = sf::Keyboard::Key; }""",
      [("backend-leak", "sf::Vector2f"), ("backend-leak", "sf::Keyboard")]),
+    ("#477: a backend text API takes text only through from_utf8 / to_utf8", "src/backend/sfml/SfmlPlatform.cpp", """
+void Win::title(const std::string& t) { window_.setTitle(t); }
+std::string Win::clip() { return text_.getString(); }""",
+     [("text-unencoded", "setTitle(t) without mcrf::from_utf8"),
+      ("text-unencoded", "text_.getString() without mcrf::to_utf8")]),
+    ("#477: converted at the backend edge: ok", "src/backend/sfml/SfmlPlatform.cpp", """
+void Win::title(const std::string& t) { window_.setTitle(mcrf::from_utf8(t)); window_.setTitle("x"); }
+std::string Win::clip() { return mcrf::to_utf8(text_.getString()); }""", []),
+    ("#755 S7: the engine's text API takes the engine's UTF-8 std::string: ok", "src/UICaption.cpp", """
+void UICaption::f(const std::string& utf8) { text.setString(utf8); label_.setString(W::encode(s)); }""", []),
 ]
 
 
@@ -364,7 +374,8 @@ def main() -> int:
         b = src.encode()
         tree = lb._PARSER.parse(b)
         got = sorted((f.rule, f.detail) for f in
-                     lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel))
+                     lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel) +
+                     lb.check_text_encoding(b, tree, rel))
         failures += not check(name, got, expected)
     total = len(CASES) + len(PLACED_CASES)
     print(f"lint_bindings self-test: {total - failures}/{total} passed")

@@ -133,6 +133,10 @@ struct DrawCmd {
     UniformSpan uniforms;                                // empty unless pipeline.shader
     Affine2D transform;
     std::optional<mcrf::IntRect> scissor;                // target pixels; reserved, unused in #755
+    // Draw the list as given (RenderContext::drawList). Without it a device may draw one quad
+    // (6 vertices: the two triangles of a 4-vertex strip) as that strip, as SFML drew a
+    // sprite; text glyph quads are drawn as lists, as sf::Text drew them (S7).
+    bool as_list = false;
 };
 
 // Orthographic: `world` maps onto `viewport_px` of the target (as sf::View's centre/size and
