@@ -562,7 +562,7 @@ When developing features that must work in WebGL:
 | Dynamic assets | ✅ Filesystem | ⚠️ Preloaded | unverified (build-time invariant) |
 | Developer tools (console, editor, explorer) | ✅ Native | ✅ Native | ✅ `devtools_*_test.py`, `run_wasm_tests.py::dev_console` (#730) |
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
-| Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
+| Shaders (custom) | ✅ Full | ✅ One dialect (#731); compile errors escape (no `-fexceptions`) | desktop: `shader_dialect_test.py`, `shaders_guide_recipes_test.py`; web: `run_wasm_tests.py::shader_dialect` (two shaders' pixels) |
 | Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
 | Text kerning | ✅ Full | ✅ Engine atlas (#755 S7), pixel-unverified | planned: #388 (see #347 §3d) |
 | RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
