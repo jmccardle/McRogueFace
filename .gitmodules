@@ -22,3 +22,9 @@
 [submodule "modules/freetype"]
 	path = modules/freetype
 	url = https://github.com/freetype/freetype.git
+[submodule "modules/SDL"]
+	path = modules/SDL
+	url = https://github.com/libsdl-org/SDL.git
+[submodule "modules/SDL_mixer"]
+	path = modules/SDL_mixer
+	url = https://github.com/libsdl-org/SDL_mixer.git

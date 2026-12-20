@@ -12,10 +12,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED True)
 # (src/backend/<name>/, the only code that names a backend library).
 #   sfml  SFML 2.6 on the desktop; on the web (MCRF_SDL2) the same backend compiled over the
 #         SDL2 + OpenGL ES 2 shim (src/platform/SDL2Types.h).
+#   sdl3  SDL3 + OpenGL 3.3 core / GLES 3.0 + SDL_mixer 3 (src/backend/sdl3/, #731), desktop
+#         and web, built from the modules/SDL and modules/SDL_mixer submodules
+#         (tools/build_deps*.sh). Being built: until step B4 it draws nothing (its device
+#         refuses as the null device does).
 #   null  No window system, no rasterizer, no audio device (src/backend/null/): links no SFML,
 #         GL or X11. Runs --headless only; anything that draws or reads pixels raises.
-set(MCRF_BACKEND "sfml" CACHE STRING "Render/platform/audio backend: sfml or null")
-set_property(CACHE MCRF_BACKEND PROPERTY STRINGS sfml null)
+set(MCRF_BACKEND "sfml" CACHE STRING "Render/platform/audio backend: sfml, sdl3 or null")
+set_property(CACHE MCRF_BACKEND PROPERTY STRINGS sfml sdl3 null)
 
 # SDL2 backend option (SDL2 + OpenGL ES 2 - for Emscripten/WebGL, Android, cross-platform)
 option(MCRF_SDL2 "Build with SDL2+OpenGL ES 2 backend instead of SFML" OFF)
@@ -44,8 +48,19 @@ option(MCRF_PROFILE "Profiling build for perf/Callgrind (use with RelWithDebInfo
 option(MCRF_TEST_HOOKS "Build the _mcrf_testhooks module for tests (never for release)" OFF)
 option(MCRF_FRAME_POINTERS "Keep the frame-pointer chain so perf/eBPF/gdb can unwind engine <-> Python stacks (PEP 831)" ON)
 
-if(NOT MCRF_BACKEND MATCHES "^(sfml|null)$")
-    message(FATAL_ERROR "MCRF_BACKEND must be sfml or null, not '${MCRF_BACKEND}'")
+if(NOT MCRF_BACKEND MATCHES "^(sfml|sdl3|null)$")
+    message(FATAL_ERROR "MCRF_BACKEND must be sfml, sdl3 or null, not '${MCRF_BACKEND}'")
+endif()
+if(MCRF_BACKEND STREQUAL "sdl3")
+    if(MCRF_SDL2)
+        message(FATAL_ERROR "MCRF_SDL2 is the sfml backend over the SDL2 shim; it does not go "
+            "with MCRF_BACKEND=sdl3")
+    endif()
+    if(MCRF_TEST_HOOKS)
+        # The hooks compare the device with the backend's own reference drawing
+        # (testhooks/BackendReference.h); the sdl3 backend's arrives with its device (#731 B4).
+        message(FATAL_ERROR "MCRF_TEST_HOOKS is not available with MCRF_BACKEND=sdl3 yet (#731 B4)")
+    endif()
 endif()
 if(MCRF_BACKEND STREQUAL "null")
     if(MCRF_SDL2 OR EMSCRIPTEN OR WIN32)
@@ -140,12 +155,15 @@ if(MCRF_SYSROOT AND NOT EMSCRIPTEN AND NOT WIN32)
 endif()
 
 
-# Emscripten builds: the sfml backend over the SDL2 shim
+# Emscripten builds: the sfml backend over the SDL2 shim, or the sdl3 backend
 if(EMSCRIPTEN)
-    if(NOT MCRF_SDL2)
-        message(FATAL_ERROR "A web build needs -DMCRF_SDL2=ON (the sfml backend over the SDL2 shim)")
+    if(NOT MCRF_SDL2 AND NOT MCRF_BACKEND STREQUAL "sdl3")
+        message(FATAL_ERROR "A web build needs -DMCRF_SDL2=ON (the sfml backend over the SDL2 "
+            "shim) or -DMCRF_BACKEND=sdl3")
     endif()
-    message(STATUS "Emscripten detected - using SDL2 backend")
+    if(MCRF_SDL2)
+        message(STATUS "Emscripten detected - using the SDL2 shim")
+    endif()
 endif()
 
 if(MCRF_SDL2)
@@ -158,6 +176,9 @@ endif()
 
 if(MCRF_BACKEND STREQUAL "null")
     message(STATUS "Building the null backend - no window, no rasterizer, no audio device (--headless only)")
+endif()
+if(MCRF_BACKEND STREQUAL "sdl3")
+    message(STATUS "Building the sdl3 backend (SDL3 + SDL_mixer 3, #731)")
 endif()
 
 # Detect cross-compilation for Windows (MinGW)
@@ -199,8 +220,10 @@ elseif(MCRF_CROSS_WINDOWS)
     add_compile_options(-include ${CMAKE_SOURCE_DIR}/deps/cpython/PC/pyconfig.h)
     include_directories(${CMAKE_SOURCE_DIR}/deps/cpython/Include)
     include_directories(${CMAKE_SOURCE_DIR}/deps/cpython/PC)  # For other Windows-specific headers
-    # Also include SFML and libtcod Windows headers
-    include_directories(${CMAKE_SOURCE_DIR}/__lib_windows/sfml/include)
+    # Also include SFML (the sfml backend) and libtcod Windows headers
+    if(MCRF_BACKEND STREQUAL "sfml")
+        include_directories(${CMAKE_SOURCE_DIR}/__lib_windows/sfml/include)
+    endif()
     include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/__lib_windows/libtcod/include)
 else()
     # Native builds (Linux/Windows): use existing Python setup.
@@ -222,14 +245,25 @@ if(NOT MCRF_TEST_HOOKS)
 endif()
 # Only the selected backend's directory (#755): each defines render::createDevice(), the
 # platform functions and audio::platform_backend().
-foreach(_mcrf_backend sfml null)
+foreach(_mcrf_backend sfml sdl3 null)
     if(NOT _mcrf_backend STREQUAL MCRF_BACKEND)
         list(FILTER SOURCES EXCLUDE REGEX "/src/backend/${_mcrf_backend}/")
     endif()
 endforeach()
+if(MCRF_BACKEND STREQUAL "sdl3")
+    # The web shim and the old GL glue are the sfml backend's (#731 section 3); the sdl3
+    # backend brings its own GL context code.
+    list(FILTER SOURCES EXCLUDE REGEX "/src/platform/(SDL2[^/]*|GLContext_SFML|GLContext_SDL2)\\.cpp$")
+endif()
 
 if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     # Add GLAD for OpenGL function loading (needed for 3D rendering on SFML)
+    list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
+endif()
+if(MCRF_BACKEND STREQUAL "sdl3")
+    # The GL 3.3 core + GLES 3.0 loader. The web build still compiles it until step B7 moves 3D
+    # to Emscripten's <GLES3/gl3.h> (src/3d includes <glad/glad.h> on every non-shim build);
+    # nothing calls through it before the device has a context (B4).
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 
@@ -272,6 +306,71 @@ if(EMSCRIPTEN)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)  # Use Linux platform stubs for now
     message(STATUS "Linking Emscripten Python: ${PYTHON_WASM_BUILD}/libpython${MCRF_PYTHON_VERSION}.a")
     message(STATUS "Linking Emscripten libtcod: ${LIBTCOD_WASM_BUILD}/libtcod.a")
+    if(MCRF_BACKEND STREQUAL "sdl3")
+        # Static SDL3 + SDL3_mixer from tools/build_deps_wasm.sh. Through their CMake package
+        # files, which carry the link options SDL's Emscripten port needs.
+        set(MCRF_WASM_SDL3_PREFIX "${CMAKE_SOURCE_DIR}/__lib_wasm/sdl3")
+        if(NOT EXISTS "${MCRF_WASM_SDL3_PREFIX}/lib/libSDL3.a" OR
+           NOT EXISTS "${MCRF_WASM_SDL3_PREFIX}/lib/libSDL3_mixer.a")
+            message(FATAL_ERROR "SDL3 for the web is not built (${MCRF_WASM_SDL3_PREFIX}). "
+                "Run tools/build_deps_wasm.sh, then configure again.")
+        endif()
+        # By directory: Emscripten's toolchain re-roots package searches into its sysroot.
+        set(SDL3_DIR "${MCRF_WASM_SDL3_PREFIX}/lib/cmake/SDL3")
+        set(SDL3_mixer_DIR "${MCRF_WASM_SDL3_PREFIX}/lib/cmake/SDL3_mixer")
+        find_package(SDL3 CONFIG REQUIRED)
+        find_package(SDL3_mixer CONFIG REQUIRED)
+        list(APPEND LINK_LIBS SDL3_mixer::SDL3_mixer-static SDL3::SDL3-static)
+    endif()
+elseif(MCRF_BACKEND STREQUAL "sdl3" AND MCRF_CROSS_WINDOWS)
+    # SDL3.dll + SDL3_mixer.dll from tools/build_deps_windows.sh (#731); no SFML, no OpenAL.
+    set(MCRF_WIN_SDL3_DIR "${CMAKE_SOURCE_DIR}/__lib_windows/sdl3")
+    if(NOT EXISTS "${MCRF_WIN_SDL3_DIR}/bin/SDL3.dll" OR NOT EXISTS "${MCRF_WIN_SDL3_DIR}/bin/SDL3_mixer.dll")
+        message(FATAL_ERROR "SDL3 for Windows is not built (${MCRF_WIN_SDL3_DIR}). "
+            "Run tools/build_deps_windows.sh (`make deps-windows`), then configure again.")
+    endif()
+    set(MCRF_WIN_FREETYPE_DIR "${CMAKE_SOURCE_DIR}/__lib_windows/freetype")
+    if(NOT EXISTS "${MCRF_WIN_FREETYPE_DIR}/lib/libfreetype.a")
+        message(FATAL_ERROR "FreeType for Windows is not built (${MCRF_WIN_FREETYPE_DIR}). "
+            "Run tools/build_deps_windows.sh (`make deps-windows`), then configure again.")
+    endif()
+    set(LINK_LIBS
+        "${MCRF_WIN_SDL3_DIR}/lib/libSDL3_mixer.dll.a"
+        "${MCRF_WIN_SDL3_DIR}/lib/libSDL3.dll.a"
+        libtcod
+        python${MCRF_PYTHON_NODOT}
+        "${MCRF_WIN_FREETYPE_DIR}/lib/libfreetype.a"
+        ws2_32 ole32 oleaut32 uuid imm32 version winmm gdi32)
+    include_directories(SYSTEM "${MCRF_WIN_FREETYPE_DIR}/include/freetype2")
+    include_directories(${CMAKE_SOURCE_DIR}/deps/platform/windows)
+    link_directories(${CMAKE_SOURCE_DIR}/__lib_windows/libtcod/lib)
+    link_directories(${CMAKE_SOURCE_DIR}/__lib_windows)
+elseif(MCRF_BACKEND STREQUAL "sdl3")
+    # Linux. libSDL3 and libSDL3_mixer are in __lib/ (tools/build_deps.sh); their headers are
+    # the submodules' (deps/SDL3, deps/SDL3_mixer). SDL opens X11/Wayland, GL and the audio
+    # servers itself with dlopen, so they are not linked. X11 is, for now: mcrf::display_available()
+    # still probes the display as the SFML build does (src/Display.cpp); the device step (B4)
+    # decides what the sdl3 build probes instead.
+    foreach(_mcrf_sdl_lib libSDL3.so.0 libSDL3_mixer.so.0)
+        if(NOT EXISTS "${CMAKE_SOURCE_DIR}/__lib/${_mcrf_sdl_lib}")
+            message(FATAL_ERROR "__lib/${_mcrf_sdl_lib} not found. Run tools/build_deps.sh "
+                "(`make deps`), then configure again.")
+        endif()
+    endforeach()
+    set(LINK_LIBS
+        SDL3_mixer
+        SDL3
+        tcod
+        ${PYTHON_LIB}
+        m dl util pthread
+        X11)
+    find_package(Freetype REQUIRED)
+    list(APPEND LINK_LIBS Freetype::Freetype)
+    include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
+    if(MCRF_DEBUG_PYTHON OR MCRF_FREE_THREADED_PYTHON)
+        link_directories(${MCRF_PYTHON_LIB_DIR})
+    endif()
+    link_directories(${CMAKE_SOURCE_DIR}/__lib)
 elseif(MCRF_SDL2)
     # SDL2 build (non-Emscripten): link against SDL2 and system libraries
     # Note: For desktop SDL2 builds in the future
@@ -500,6 +599,9 @@ if(MCRF_FUZZER)
     if(MCRF_BACKEND STREQUAL "null")
         target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_BACKEND_NULL)
     endif()
+    if(MCRF_BACKEND STREQUAL "sdl3")
+        target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_BACKEND_SDL3)
+    endif()
     if(MCRF_SDL2)
         target_compile_definitions(mcrfpy_fuzz PRIVATE MCRF_SDL2)
     endif()
@@ -548,6 +650,10 @@ endif()
 # without it, and the X11 display probe is left out
 if(MCRF_BACKEND STREQUAL "null")
     target_compile_definitions(mcrogueface PRIVATE MCRF_BACKEND_NULL)
+endif()
+# MCRF_BACKEND_SDL3 (#731): read only inside src/backend/sdl3/ and the one GL header 3D includes
+if(MCRF_BACKEND STREQUAL "sdl3")
+    target_compile_definitions(mcrogueface PRIVATE MCRF_BACKEND_SDL3)
 endif()
 
 # Define MCRF_SDL2 for SDL2 builds (uses SDL2+OpenGL ES 2 instead of SFML)
@@ -640,6 +746,16 @@ if(EMSCRIPTEN)
             -sUSE_FREETYPE=1
         )
         message(STATUS "Emscripten SDL2 options enabled: -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sFULL_ES2=1 -sUSE_FREETYPE=1")
+    endif()
+    # The sdl3 backend: SDL3 and SDL3_mixer are ours (linked above, not Emscripten's ports),
+    # WebGL2 only; FreeType is still Emscripten's port (#731 section 2.4).
+    if(MCRF_BACKEND STREQUAL "sdl3")
+        list(APPEND EMSCRIPTEN_LINK_OPTIONS
+            -sMIN_WEBGL_VERSION=2
+            -sMAX_WEBGL_VERSION=2
+            -sUSE_FREETYPE=1
+        )
+        target_compile_options(mcrogueface PRIVATE -sUSE_FREETYPE=1)
     endif()
 
     # WASM debug builds: DWARF symbols, source maps, symbol map for stack traces
@@ -779,9 +895,14 @@ add_dependencies(mcrf_notices mcrogueface)
 # On Windows, copy DLLs to executable directory
 if(MCRF_CROSS_WINDOWS)
     # Cross-compilation: copy DLLs from __lib_windows
+    if(MCRF_BACKEND STREQUAL "sdl3")
+        set(_mcrf_win_backend_bin ${CMAKE_SOURCE_DIR}/__lib_windows/sdl3/bin)
+    else()
+        set(_mcrf_win_backend_bin ${CMAKE_SOURCE_DIR}/__lib_windows/sfml/bin)
+    endif()
     add_custom_command(TARGET mcrogueface POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/__lib_windows/sfml/bin $<TARGET_FILE_DIR:mcrogueface>
+        ${_mcrf_win_backend_bin} $<TARGET_FILE_DIR:mcrogueface>
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/__lib_windows/libtcod/bin $<TARGET_FILE_DIR:mcrogueface>
         COMMAND ${CMAKE_COMMAND} -E copy

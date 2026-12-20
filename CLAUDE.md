@@ -444,7 +444,7 @@ McRogueFace supports WebGL deployment via Emscripten with an SDL2+OpenGL ES 2 ba
 
 ```bash
 source ~/emsdk/emsdk_env.sh  # Activate Emscripten SDK
-tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, deps/stb
+tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, SDL3
 make wasm                     # Full game web build
 make playground               # REPL-focused web build
 make serve                    # Serve at http://localhost:8080
@@ -469,7 +469,21 @@ CMake compiles only the selected one's directory (#755):
 cmake ..                        # sfml backend: SFML 2.6 (desktop)
 emcmake cmake -DMCRF_SDL2=ON .. # sfml backend over the SDL2 + OpenGL ES 2 shim (web; required for Emscripten)
 cmake -DMCRF_BACKEND=null ..    # null backend: no window, rasterizer or audio device (`make null`)
+cmake -DMCRF_BACKEND=sdl3 ..    # sdl3 backend (#731, being built): `make sdl3`, `windows-sdl3`, `wasm-sdl3`
 ```
+
+**The sdl3 backend (#731, in progress).** `src/backend/sdl3/` over SDL 3.4 and SDL_mixer 3.2, built
+from the `modules/SDL` and `modules/SDL_mixer` submodules (pinned release tags, `tools/sdl3_common.sh`)
+by `tools/build_deps*.sh` on all three platforms: shared into `__lib/` (Linux; SDL_mixer with
+`RUNPATH=$ORIGIN`), `__lib_windows/sdl3/` (MinGW), static into `__lib_wasm/sdl3/` (web, not
+Emscripten's ports). Headers through `deps/SDL3` and `deps/SDL3_mixer`. SDL opens its window-system
+and audio libraries with dlopen, so a missing -dev header silently drops a driver: the scripts check
+SDL's generated `SDL_build_config.h` for the drivers we need (Linux: X11 with XInput2/Xcursor/Xrandr/
+Xfixes, Wayland, GL/GLX/EGL/ES2, ALSA, PulseAudio, PipeWire, dummy) and fail naming the -dev package;
+SDL_mixer is built with its own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
+`tools/fetch_dev_headers.sh` fetches those headers for a machine without root. Until step B4 its device
+draws nothing (it refuses as the null device does), its audio is the null backend's and its platform
+opens a window and reports only Closed.
 
 Engine code never sees the choice: `Common.h` includes no backend header (#755 S11), only
 `EngineTypes.h`. The SFML backend selects its `sf::` headers in one place,
@@ -977,7 +991,7 @@ with a live wrapper has two owners, and neither may report its callbacks.
 
 **Textures and images (#755).** `mcrf::Image` (`src/render/Image.h`) is THE CPU image: RGBA8,
 top-left origin, decoded and encoded with the stb_image / stb_image_write copies SFML vendors
-(`deps/stb`), called as SFML called them, so pixels and saved files (screenshots included) are
+(copied into `src/render/stb/`, #731), called as SFML called them, so pixels and saved files (screenshots included) are
 byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the digests). A
 `PyTexture` owns its pixels (`pixelImage()`, the #515 mirror: every texture has one) and a
 `render::Texture` (`src/render/Texture.h`), an RAII device handle. **Device calls are made on the

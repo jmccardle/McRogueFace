@@ -2,9 +2,9 @@
 // #755: the engine's CPU image (plan-755 §2.1, §2.7). RGBA8, rows top to bottom, origin at
 // the top-left. Engine code; no backend header.
 //
-// Decoding and encoding use stb_image / stb_image_write, the copies SFML 2.6 vendors
-// (deps/stb -> modules/SFML/extlibs/headers/stb_image), called exactly as SFML's ImageLoader
-// calls them. So a file decodes to the pixels sf::Image gave, and a saved file has the bytes
+// Decoding and encoding use stb_image / stb_image_write, the copies SFML 2.6 vendors (in the
+// tree since #731: src/render/stb/, copied from SFML's extlibs/headers/stb_image), called
+// exactly as SFML's ImageLoader calls them. So a file decodes to the pixels sf::Image gave, and a saved file has the bytes
 // sf::Image::saveToFile wrote (PNG: stbi_write_png, stride 0, the default compression).
 //
 // An Image is a plain value: no device, no GPU, usable on any thread.
