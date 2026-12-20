@@ -64,7 +64,7 @@ ExplorerPanel::ExplorerPanel(DevTools& tools) : tools_(tools), model_(std::make_
 
 ExplorerPanel::~ExplorerPanel() = default;
 
-std::shared_ptr<ExplorerPanel> ExplorerPanel::create(DevTools& tools, sf::Vector2f size)
+std::shared_ptr<ExplorerPanel> ExplorerPanel::create(DevTools& tools, mcrf::Vector2f size)
 {
     auto p = std::make_shared<ExplorerPanel>(tools);
     p->title = "Explorer";
@@ -129,7 +129,7 @@ void ExplorerPanel::resize(float w, float h)
     UIPanel::resize(w, h);
     auto c = content();
     if (!tree_ || !detail_ || !c) return;
-    const sf::FloatRect r = c->localBounds();
+    const mcrf::FloatRect r = c->localBounds();
     const float tree_h = std::round(r.height * 0.65f);
     tree_->assignPosition({0.f, 0.f});
     tree_->resize(std::max(1.f, r.width), std::max(1.f, tree_h));
@@ -153,7 +153,7 @@ void ExplorerPanel::applyFont(unsigned px)
         b->font_choice.size = px;
         b->fitSize();
     }
-    const sf::Vector2f s = expandedSize();
+    const mcrf::Vector2f s = expandedSize();
     resize(s.x, s.y);
 }
 
@@ -248,7 +248,7 @@ InputResult ExplorerPanel::onInput(const mcrf::InputEvent& ev)
     const InputResult r = UIPanel::onInput(ev);
     if (r != InputResult::Pass || McRFPy_API::exitPending()) return r;
     if (ev.kind == InputKind::Key) {
-        if (ev.key == sf::Keyboard::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
+        if (ev.key == mcrf::Key::Escape && ev.state == mcrf::KeyState::Pressed) tools_.releaseFocus();
         return InputResult::Consumed;   // D3: WASD in the explorer does not move the player
     }
     if (ev.kind == InputKind::Text) return InputResult::Consumed;

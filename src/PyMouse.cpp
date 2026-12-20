@@ -17,17 +17,17 @@ int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 
 // #601: the engine's pointer, in game coordinates, in every mode (it was window pixels of
 // the hardware cursor when windowed, and the automation cursor headless).
-static sf::Vector2i getMousePosition()
+static mcrf::Vector2i getMousePosition()
 {
     return McRFPy_Automation::pointerPosition();
 }
 
 PyObject* PyMouse::repr(PyObject* obj)
 {
-    sf::Vector2i pos = getMousePosition();
-    bool left = sf::Mouse::isButtonPressed(sf::Mouse::Left);
-    bool right = sf::Mouse::isButtonPressed(sf::Mouse::Right);
-    bool middle = sf::Mouse::isButtonPressed(sf::Mouse::Middle);
+    mcrf::Vector2i pos = getMousePosition();
+    bool left = sf::Mouse::isButtonPressed(mcrf::MouseButton::Left);
+    bool right = sf::Mouse::isButtonPressed(mcrf::MouseButton::Right);
+    bool middle = sf::Mouse::isButtonPressed(mcrf::MouseButton::Middle);
 
     PyMouseObject* self = (PyMouseObject*)obj;
 
@@ -45,19 +45,19 @@ PyObject* PyMouse::repr(PyObject* obj)
 
 PyObject* PyMouse::get_x(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
     return PyLong_FromLong(pos.x);
 }
 
 PyObject* PyMouse::get_y(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
     return PyLong_FromLong(pos.y);
 }
 
 PyObject* PyMouse::get_pos(PyObject* self, void* closure)
 {
-    sf::Vector2i pos = getMousePosition();
+    mcrf::Vector2i pos = getMousePosition();
 
     // Return a Vector object
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", (float)pos.x, (float)pos.y);
@@ -65,19 +65,19 @@ PyObject* PyMouse::get_pos(PyObject* self, void* closure)
 
 PyObject* PyMouse::get_left(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(sf::Mouse::Left);
+    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Left);
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_right(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(sf::Mouse::Right);
+    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Right);
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_middle(PyObject* self, void* closure)
 {
-    bool pressed = sf::Mouse::isButtonPressed(sf::Mouse::Middle);
+    bool pressed = sf::Mouse::isButtonPressed(mcrf::MouseButton::Middle);
     return PyBool_FromLong(pressed);
 }
 

@@ -50,7 +50,7 @@ public:
     int cached_cell_width, cached_cell_height;                  // Cell size used for cached textures
     // #454: the cell size the cached chunks were last drawn at. Views of one GridData can draw
     // at different cell sizes, so a different one redraws them (see syncDrawnCellSize).
-    sf::Vector2i drawn_cell_size{0, 0};
+    mcrf::Vector2i drawn_cell_size{0, 0};
     void syncDrawnCellSize(int cell_width, int cell_height);
 
     // #430: PythonObjectCache key for this layer's ColorLayer/TileLayer wrapper
@@ -126,40 +126,40 @@ public:
 // Color layer - stores RGBA color per cell
 class ColorLayer : public GridLayer {
 public:
-    std::vector<sf::Color> colors;
+    std::vector<mcrf::Color> colors;
 
     // Perspective binding (#113) - binds layer to entity for automatic FOV updates
     std::weak_ptr<UIEntity> perspective_entity;
-    sf::Color perspective_visible;
-    sf::Color perspective_discovered;
-    sf::Color perspective_unknown;
+    mcrf::Color perspective_visible;
+    mcrf::Color perspective_discovered;
+    mcrf::Color perspective_unknown;
     bool has_perspective;
 
     ColorLayer(int z_index, int grid_x, int grid_y, GridData* parent);
 
     // Access color at position
-    sf::Color& at(int x, int y);
-    const sf::Color& at(int x, int y) const;
+    mcrf::Color& at(int x, int y);
+    const mcrf::Color& at(int x, int y) const;
 
     // Fill entire layer with a color
-    void fill(const sf::Color& color);
+    void fill(const mcrf::Color& color);
 
     // Fill a rectangular region with a color (#113)
-    void fillRect(int x, int y, int width, int height, const sf::Color& color);
+    void fillRect(int x, int y, int width, int height, const mcrf::Color& color);
 
     // Draw FOV-based visibility (#113)
     // Paints cells based on current FOV state from parent grid
     void drawFOV(int source_x, int source_y, int radius,
                  TCOD_fov_algorithm_t algorithm,
-                 const sf::Color& visible,
-                 const sf::Color& discovered,
-                 const sf::Color& unknown);
+                 const mcrf::Color& visible,
+                 const mcrf::Color& discovered,
+                 const mcrf::Color& unknown);
 
     // Perspective binding (#113) - bind layer to entity for automatic updates
     void applyPerspective(std::shared_ptr<UIEntity> entity,
-                          const sf::Color& visible,
-                          const sf::Color& discovered,
-                          const sf::Color& unknown);
+                          const mcrf::Color& visible,
+                          const mcrf::Color& discovered,
+                          const mcrf::Color& unknown);
 
     // Update perspective - redraws based on bound entity's current position
     void updatePerspective();

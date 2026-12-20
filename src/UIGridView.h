@@ -36,16 +36,16 @@ public:
     UIGridView();
     ~UIGridView();
 
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override final;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override final;
     PyObjectsEnum derived_type() override final;
     std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> inputChildren() override;  // #730
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;                   // #730
 
     // Geometry (#692): local (0, 0) is the box's top-left; children live in grid-world pixels
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
-    sf::Vector2f localToChildren(sf::Vector2f local) const override { return localToGridWorld(local); }
-    sf::Vector2f childrenToLocal(sf::Vector2f gw) const override { return gridWorldToLocal(gw); }
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
+    mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override { return localToGridWorld(local); }
+    mcrf::Vector2f childrenToLocal(mcrf::Vector2f gw) const override { return gridWorldToLocal(gw); }
     bool clipsChildren() const override { return true; }
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
@@ -89,13 +89,13 @@ public:
     //     view_texture's sprite size, else the data's cell size. The camera, the default
     //     size and hit testing are in these pixels; the data keeps calculating in its own.
     std::shared_ptr<PyTexture> view_texture;
-    std::optional<sf::Vector2i> view_cell_size;
+    std::optional<mcrf::Vector2i> view_cell_size;
     // #454: the (view_texture, data texture) pair last warned about, so a conflict warns once.
     std::weak_ptr<PyTexture> warned_view_tex, warned_data_tex;
     sf::RectangleShape box;
     float center_x = 0, center_y = 0, zoom = 1.0f;
     float camera_rotation = 0.0f;
-    sf::Color fill_color{8, 8, 8, 255};
+    mcrf::Color fill_color{8, 8, 8, 255};
 
     // Perspective (per-view)
     std::weak_ptr<UIEntity> perspective_entity;
@@ -111,11 +111,11 @@ public:
     std::unique_ptr<PyCellHoverCallable> on_cell_enter_callable;
     std::unique_ptr<PyCellHoverCallable> on_cell_exit_callable;
     std::unique_ptr<PyClickCallable>     on_cell_click_callable;
-    std::optional<sf::Vector2i> hovered_cell;       // Python-visible (read-only)
+    std::optional<mcrf::Vector2i> hovered_cell;       // Python-visible (read-only)
 
-    mcrf::InputResult fireCellClick(sf::Vector2i cell, const mcrf::InputEvent& ev);
-    bool fireCellEnter(sf::Vector2i cell);
-    bool fireCellExit(sf::Vector2i cell);
+    mcrf::InputResult fireCellClick(mcrf::Vector2i cell, const mcrf::InputEvent& ev);
+    bool fireCellEnter(mcrf::Vector2i cell);
+    bool fireCellExit(mcrf::Vector2i cell);
 
     // #730: clicks when on_click or a cell-click handler exists; hover when a view or cell hover
     // handler does (property or subclass method, UIDrawable::pythonHandlers). Hover is tracked
@@ -125,13 +125,13 @@ public:
 
     // #730 (plan 3.4): the one place hovered_cell changes. It is assigned first, then the old
     // cell's on_cell_exit and the new cell's on_cell_enter fire (row 18).
-    void setHoveredCell(std::optional<sf::Vector2i> cell);
+    void setHoveredCell(std::optional<mcrf::Vector2i> cell);
     GridData* asGridData() override { return grid_data.get(); }
 
     // Cell math. local_point is relative to the widget's top-left.
-    sf::Vector2f localToGridWorld(sf::Vector2f local_point) const;
-    sf::Vector2f gridWorldToLocal(sf::Vector2f world) const;   // #730: its exact inverse
-    std::optional<sf::Vector2i> cellAtLocal(sf::Vector2f local_point) const;
+    mcrf::Vector2f localToGridWorld(mcrf::Vector2f local_point) const;
+    mcrf::Vector2f gridWorldToLocal(mcrf::Vector2f world) const;   // #730: its exact inverse
+    std::optional<mcrf::Vector2i> cellAtLocal(mcrf::Vector2f local_point) const;
 
     // #351 - clean-state render early-out cache. These record the inputs the
     // current RenderTexture was rasterized from; render() re-blits the cached
@@ -142,32 +142,32 @@ public:
     bool has_rendered_once = false;
     uint64_t last_content_gen = 0;
     float last_center_x = 0.f, last_center_y = 0.f, last_zoom = 0.f, last_camera_rotation = 0.f;
-    sf::Vector2f last_box_size{-1.f, -1.f};
-    sf::Color last_fill_color{0, 0, 0, 0};
-    sf::Vector2u last_render_tex_size{0, 0};
+    mcrf::Vector2f last_box_size{-1.f, -1.f};
+    mcrf::Color last_fill_color{0, 0, 0, 0};
+    mcrf::Vector2u last_render_tex_size{0, 0};
     bool last_perspective_enabled = false;  // #355: fog baked into the cached raster
 
     // Render textures
     sf::Sprite sprite_proto, output;
     sf::RenderTexture renderTexture;
-    sf::Vector2u renderTextureSize{0, 0};
+    mcrf::Vector2u renderTextureSize{0, 0};
     void ensureRenderTextureSize();
-    void drawOutput(sf::RenderTarget& target, sf::Vector2f offset);  // #563: the one composite, at opacity
+    void drawOutput(sf::RenderTarget& target, mcrf::Vector2f offset);  // #563: the one composite, at opacity
     std::unique_ptr<sf::RenderTexture> rotationTexture;  // #338 - lazy: only rotating grids allocate it
     unsigned int rotationTextureSize = 0;
 
     // Property system for animations
     bool checkFloatTarget(const std::string& name, float final_value) const override;  // the camera invariant (#558)
-    bool checkVec2Target(const std::string& name, const sf::Vector2f& final_value) const override;
-    bool checkSize(sf::Vector2f s) const override;  // the camera invariant (#558)
+    bool checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const override;
+    bool checkSize(mcrf::Vector2f s) const override;  // the camera invariant (#558)
     // false with a Python error set if changing the cell size from `old` to `now` would violate it
-    bool checkCellSize(sf::Vector2i old, sf::Vector2i now) const;
+    bool checkCellSize(mcrf::Vector2i old, mcrf::Vector2i now) const;
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
     bool hasProperty(const std::string& name) const override;
     unsigned sharedProperties() const override { return UIDrawable::sharedProperties() | SHARED_SIZE; }
     using UIDrawable::setProperty;
@@ -180,17 +180,17 @@ public:
     // #355: no screenToCell() -- hover/click both arrive in parent-local space and
     // go through cellAtLocal(). A global-coords helper would be a second, wrong
     // coordinate path for grids nested inside frames/grids.
-    sf::Vector2f getEffectiveCellSize() const;
+    mcrf::Vector2f getEffectiveCellSize() const;
     // The RENDER cell size (#454): view_cell_size, else view_texture's sprite size, else the
     // data's cell size (1x1 with no data).
-    sf::Vector2i cellSize() const;
+    mcrf::Vector2i cellSize() const;
     // The render cell size this view would have if its data's cell size were `data_cell`.
-    sf::Vector2i renderCellSizeFor(sf::Vector2i data_cell) const;
+    mcrf::Vector2i renderCellSizeFor(mcrf::Vector2i data_cell) const;
     // The texture inheriting layers and entities draw with here: view_texture, else the data's.
     std::shared_ptr<PyTexture> inheritedTexture() const;
     // #453/#454: the render cell size moved from `old` to `now`. The camera keeps looking
     // at the same cells, and a view still the size of the whole map stays that size.
-    void onCellSizeChanged(sf::Vector2i old, sf::Vector2i now);
+    void onCellSizeChanged(mcrf::Vector2i old, mcrf::Vector2i now);
     // #454: the conflict warning (view_texture vs the data's texture), once per pair. False
     // with a Python error set if the warning was raised as an exception.
     bool warnTextureConflict();
@@ -247,7 +247,7 @@ public:
     static int set_view_cell_size(PyUIGridViewObject* self, PyObject* value, void* closure);
     static PyObject* get_render_cell_size(PyUIGridViewObject* self, void* closure);
     // Apply a new view_texture / view_cell_size, checking the camera invariant first (#558).
-    int applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<sf::Vector2i> cell);
+    int applyViewOverrides(std::shared_ptr<PyTexture> tex, std::optional<mcrf::Vector2i> cell);
     static int set_grid(PyUIGridViewObject* self, PyObject* value, void* closure);
     static PyObject* get_center(PyUIGridViewObject* self, void* closure);
     static int set_center(PyUIGridViewObject* self, PyObject* value, void* closure);

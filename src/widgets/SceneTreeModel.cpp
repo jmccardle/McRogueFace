@@ -331,7 +331,7 @@ std::string SceneTreeModel::describe(TreeKey key)
                 PyRef w(live_wrapper(d->serial_number));
                 if (w) return reprText(w.get());
             }
-            const sf::FloatRect b = d->layoutBounds();
+            const mcrf::FloatRect b = d->layoutBounds();
             std::string s = typeName(*d);
             if (!d->name.empty()) s += " \"" + d->name + "\"";
             s += " " + address(d.get()) + " pos=(" + num(b.left) + ", " + num(b.top) + ") size=(" + num(b.width) +

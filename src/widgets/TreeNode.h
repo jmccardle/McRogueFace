@@ -38,7 +38,7 @@ public:
     // ---- what the row shows (call touch() after changing one) -------------------------------
     std::string text, detail, icon;
     std::optional<bool> checked;
-    std::optional<sf::Color> color;
+    std::optional<mcrf::Color> color;
     bool bold = false;
     bool lazy = false;
 

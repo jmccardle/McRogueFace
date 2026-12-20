@@ -1941,7 +1941,7 @@ PyStatus McRFPy_API::init_python_with_config(const McRogueFaceConfig& config)
 void McRFPy_API::setSpriteTexture(int ti)
 {
     int tx = ti % texture_width, ty = ti / texture_width;
-    sprite.setTextureRect(sf::IntRect(
+    sprite.setTextureRect(mcrf::IntRect(
                 tx * texture_size,
                 ty * texture_size,
                 texture_size, texture_size));
@@ -1972,7 +1972,7 @@ void McRFPy_API::api_init_game(const McRogueFaceConfig& config) {
     McRFPy_API::mcrf_module = PyImport_ImportModule("mcrfpy");
 
     //sprite.setTexture(texture);
-    //sprite.setScale(sf::Vector2f(4.0f, 4.0f));
+    //sprite.setScale(mcrf::Vector2f(4.0f, 4.0f));
     //setSpriteTexture(0);
 }
 

@@ -63,6 +63,13 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    Convert every argument first, then validate and use. Deliberately narrow: only
                    relational checks (not null checks, not call-result checks), only the listed
                    converter calls, only state read through `self->`.
+  backend-type     A backend value, math or input-enum type spelled sf:: (sf::Vector2f,
+                   sf::Color, sf::FloatRect, sf::Uint8, sf::Keyboard::Key, sf::Mouse::Left, ...)
+                   outside the backends (src/platform/, src/render/backend/) and
+                   src/EngineTypes.h. Engine code uses the engine names (mcrf::Vector2f,
+                   mcrf::Color, mcrf::Key, std::uint8_t, ...) so that #755 can make them
+                   engine-owned types (#754). BACKEND_TYPES is the one list. Input queries
+                   (sf::Keyboard::isKeyPressed, sf::Mouse::getPosition) are not types and pass.
 
 Findings are matched against tools/lint_bindings_baseline.txt, keyed by
 (rule, file, function, call text) with counts and no line numbers, so unrelated
@@ -433,6 +440,7 @@ def lint_file(path: Path) -> list[Finding]:
     out.extend(check_adopt(src, tree, rel))
     out.extend(check_entity_link(src, tree, rel))
     out.extend(check_text_encoding(src, tree, rel))
+    out.extend(check_backend_types(src, tree, rel))
     out.extend(check_type_by_name(src, tree, rel))
     out.extend(check_then_convert(src, tree, rel))
     return out
@@ -619,6 +627,61 @@ def check_text_encoding(src: bytes, tree, rel: str) -> list:
             continue
         out.append(Finding("text-unencoded", rel, n.start_point[0] + 1, scope_label(src, n),
                            f"{method}({text(src, a)}) without mcrf::from_utf8"))
+    return out
+
+
+# #754: backend types that engine code names by their engine spelling (src/EngineTypes.h).
+# THE list: backend name (after "sf::") -> what to write instead. Keyboard / Mouse members
+# that start with a capital are enumerators (mcrf::Key::A, mcrf::MouseButton::Left); the ones
+# that start lower-case are input queries, the platform edge, and stay sf:: until #755.
+BACKEND_TYPES = {
+    "Vector2f": "mcrf::Vector2f", "Vector2i": "mcrf::Vector2i", "Vector2u": "mcrf::Vector2u",
+    "Vector2": "mcrf::Vector2f / mcrf::Vector2i / mcrf::Vector2u",
+    "FloatRect": "mcrf::FloatRect", "IntRect": "mcrf::IntRect",
+    "Rect": "mcrf::FloatRect / mcrf::IntRect",
+    "Color": "mcrf::Color",
+    "Uint8": "std::uint8_t", "Uint16": "std::uint16_t", "Uint32": "std::uint32_t",
+    "Uint64": "std::uint64_t", "Int8": "std::int8_t", "Int16": "std::int16_t",
+    "Int32": "std::int32_t", "Int64": "std::int64_t",
+    "Keyboard": "mcrf::Key", "Keyboard::Key": "mcrf::Key",
+    "Mouse": "mcrf::MouseButton / mcrf::MouseWheel",
+    "Mouse::Button": "mcrf::MouseButton", "Mouse::Wheel": "mcrf::MouseWheel",
+    "Mouse::VerticalWheel": "mcrf::MouseWheel::VerticalWheel",
+    "Mouse::HorizontalWheel": "mcrf::MouseWheel::HorizontalWheel",
+    "Keyboard::Scan": "an engine name added to src/EngineTypes.h",
+    "Keyboard::Scancode": "an engine name added to src/EngineTypes.h",
+}
+BACKEND_TYPE_DIRS = ("src/platform/", "src/render/backend/")
+BACKEND_TYPE_FILES = ("src/EngineTypes.h",)
+
+
+def backend_type_replacement(name: str):
+    """What to write instead of sf::<name> (name is "X" or "X::Y"), or None if it is allowed."""
+    if name in BACKEND_TYPES:
+        return BACKEND_TYPES[name]
+    head, _, member = name.partition("::")
+    if head == "Keyboard":
+        return f"mcrf::Key::{member}" if member[:1].isupper() else None
+    if head == "Mouse":
+        return f"mcrf::MouseButton::{member}" if member[:1].isupper() else None
+    return BACKEND_TYPES.get(head)   # sf::Color::White -> mcrf::Color
+
+
+def check_backend_types(src: bytes, tree, rel: str) -> list:
+    """#754: value, math and input-enum types are spelled mcrf:: / std:: outside the backends."""
+    if rel.startswith(BACKEND_TYPE_DIRS) or rel in BACKEND_TYPE_FILES:
+        return []
+    out = []
+    for n in walk(tree.root_node):
+        if n.type != "qualified_identifier":
+            continue
+        m = re.match(r"sf::(\w+(?:::\w+)?)", "".join(text(src, n).split()))
+        if m is None:
+            continue
+        rep = backend_type_replacement(m.group(1))
+        if rep is not None:
+            out.append(Finding("backend-type", rel, n.start_point[0] + 1, scope_label(src, n),
+                               f"sf::{m.group(1)}: use {rep} (src/EngineTypes.h, #754)"))
     return out
 
 
@@ -964,7 +1027,7 @@ def main() -> int:
     rc = 0
     if new:
         rc = 1
-        print("BINDING LINT: new findings (use the cache-aware helpers; see tools/lint_bindings.py):")
+        print("BINDING LINT: new findings (each rule and its fix: tools/lint_bindings.py):")
         for f in findings:
             if new[f.key] > 0:
                 new[f.key] -= 1

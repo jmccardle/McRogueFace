@@ -76,12 +76,12 @@ public:
     void removePopup(const UIDrawable* d);
 
     // #118: Scene-level UIDrawable-like properties for animations/transitions
-    sf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
+    mcrf::Vector2f position{0.0f, 0.0f};  // Offset applied to all ui_elements
     bool visible = true;                 // Controls rendering of scene
     float opacity = 1.0f;                // Applied to all ui_elements (0.0-1.0)
 
     // Animation support for scene properties
     bool setProperty(const std::string& name, float value);
-    bool setProperty(const std::string& name, const sf::Vector2f& value);
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value);
     float getProperty(const std::string& name) const;
 };

@@ -32,11 +32,11 @@ public:
     ~ConsolePanel() override;
     // Built with its parts. Throws std::runtime_error (mcrf::NoDisplayError included) when the
     // widgets cannot be built.
-    static std::shared_ptr<ConsolePanel> create(DevTools& tools, sf::Vector2f size);
+    static std::shared_ptr<ConsolePanel> create(DevTools& tools, mcrf::Vector2f size);
 
     // ---- UIPanel / UIDrawable ----------------------------------------------------------------
     void resize(float w, float h) override;
-    void render(sf::Vector2f offset, sf::RenderTarget& target) override;
+    void render(mcrf::Vector2f offset, sf::RenderTarget& target) override;
     unsigned inputInterest() const override;
     mcrf::InputResult onInput(const mcrf::InputEvent& ev) override;
 

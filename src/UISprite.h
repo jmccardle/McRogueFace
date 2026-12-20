@@ -24,7 +24,7 @@ protected:
     std::shared_ptr<PyTexture> ptex;
 public:
     UISprite();
-    UISprite(std::shared_ptr<PyTexture>, int, sf::Vector2f, float);
+    UISprite(std::shared_ptr<PyTexture>, int, mcrf::Vector2f, float);
     
     // Copy constructor and assignment operator
     UISprite(const UISprite& other);
@@ -34,17 +34,17 @@ public:
     UISprite(UISprite&& other) noexcept;
     UISprite& operator=(UISprite&& other) noexcept;
     void update();
-    void render(sf::Vector2f, sf::RenderTarget&) override final;
+    void render(mcrf::Vector2f, sf::RenderTarget&) override final;
     // #454: draw with `inherited` when this sprite has no texture of its own (an
     // entity inheriting its grid's). The sprite keeps no reference to it.
-    void render(sf::Vector2f, sf::RenderTarget&, const std::shared_ptr<PyTexture>& inherited);
+    void render(mcrf::Vector2f, sf::RenderTarget&, const std::shared_ptr<PyTexture>& inherited);
     
-    //void render(sf::Vector2f, sf::RenderTexture&);
+    //void render(mcrf::Vector2f, sf::RenderTexture&);
 
-    void setPosition(sf::Vector2f);
-    sf::Vector2f getPosition();
-    void setScale(sf::Vector2f);
-    sf::Vector2f getScale() const;
+    void setPosition(mcrf::Vector2f);
+    mcrf::Vector2f getPosition();
+    void setScale(mcrf::Vector2f);
+    mcrf::Vector2f getScale() const;
     void setSpriteIndex(int);
     int getSpriteIndex() const;
 
@@ -54,8 +54,8 @@ public:
     PyObjectsEnum derived_type() override final;
     
     // Geometry (#692): local (0, 0) is the top-left; local units are drawn (scaled) pixels
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
@@ -63,10 +63,10 @@ public:
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
     bool setProperty(const std::string& name, int value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool getProperty(const std::string& name, float& value) const override;
     bool getProperty(const std::string& name, int& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
 
     bool hasProperty(const std::string& name) const override;
 

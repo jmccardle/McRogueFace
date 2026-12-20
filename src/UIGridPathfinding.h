@@ -18,10 +18,10 @@ class GridData;
 
 struct PyAStarPathObject {
     PyObject_HEAD
-    std::vector<sf::Vector2i> path;  // Pre-computed path positions
+    std::vector<mcrf::Vector2i> path;  // Pre-computed path positions
     size_t current_index;            // Next step to return
-    sf::Vector2i origin;             // Fixed at creation
-    sf::Vector2i destination;        // Fixed at creation
+    mcrf::Vector2i origin;             // Fixed at creation
+    mcrf::Vector2i destination;        // Fixed at creation
 };
 
 //=============================================================================
@@ -42,9 +42,9 @@ public:
     // reference for greedy steps beyond the field. roots must be non-empty (#315: more
     // than one is a multi-root field). #659: `grid` is any NavSource (a 2D GridData or
     // a Viewport3D's nav grid); a source without uniform costs is flooded with them.
-    DijkstraMap(const std::shared_ptr<const NavSource>& grid, const std::vector<sf::Vector2i>& roots,
+    DijkstraMap(const std::shared_ptr<const NavSource>& grid, const std::vector<mcrf::Vector2i>& roots,
                 float diagonal_cost, int radius, int heuristic,
-                const std::vector<sf::Vector2i>& blocked);
+                const std::vector<mcrf::Vector2i>& blocked);
 
     // A copy of src's distance field (for inverted()). tcod_dijkstra is null if the
     // copy could not be allocated.
@@ -72,12 +72,12 @@ public:
 
     // All in grid coordinates.
     // Exact path to the root ([next, ..., root]); empty at a root or beyond the field.
-    std::vector<sf::Vector2i> getPathFrom(int x, int y) const;
+    std::vector<mcrf::Vector2i> getPathFrom(int x, int y) const;
     // One step: along the exact field, or beyond it a greedy step to the walkable
     // neighbour with the lowest estimate (needs the grid alive).
-    sf::Vector2i stepFrom(int x, int y, bool* valid = nullptr) const;
+    mcrf::Vector2i stepFrom(int x, int y, bool* valid = nullptr) const;
     // Lowest-valued neighbour lower than (x, y); same rules as stepFrom.
-    sf::Vector2i descentStep(int x, int y, bool* valid = nullptr) const;
+    mcrf::Vector2i descentStep(int x, int y, bool* valid = nullptr) const;
 
     // Phase B: FLEE primitives (#315)
     // invertInPlace() mutates this map's distance field. Prefer inverted() in new code —
@@ -89,14 +89,14 @@ public:
     std::shared_ptr<DijkstraMap> inverted() const;
 
     // Accessors
-    sf::Vector2i getRoot() const { return root; }  // First root for multi-root
-    const std::vector<sf::Vector2i>& getRoots() const { return roots; }
+    mcrf::Vector2i getRoot() const { return root; }  // First root for multi-root
+    const std::vector<mcrf::Vector2i>& getRoots() const { return roots; }
     bool isMultiRoot() const { return roots.size() > 1; }
     float getDiagonalCost() const { return diagonal_cost; }
     int getRadius() const { return radius; }
     int getHeuristic() const { return heuristic; }
     bool isComplete() const { return complete; }
-    sf::Vector2i getOrigin() const { return {win_x, win_y}; }  // window's top-left
+    mcrf::Vector2i getOrigin() const { return {win_x, win_y}; }  // window's top-left
     int getWidth() const { return win_w; }    // window size
     int getHeight() const { return win_h; }
     float fieldAtWindow(int wx, int wy) const;  // window coords; -1 if not in the field
@@ -118,8 +118,8 @@ private:
     float estimateAt(int x, int y) const;  // un-inverted heuristic lower bound
 
     TCOD_Dijkstra* tcod_dijkstra;  // Owned; a finished field (no map, no work queue)
-    sf::Vector2i root;
-    std::vector<sf::Vector2i> roots;  // grid coordinates
+    mcrf::Vector2i root;
+    std::vector<mcrf::Vector2i> roots;  // grid coordinates
     float diagonal_cost;
     int radius = 0;
     int heuristic = NO_HEURISTIC;
@@ -178,7 +178,7 @@ namespace UIGridPathfinding {
 
     // get_dijkstra_map()'s root/roots/diagonal_cost/radius/heuristic, validated.
     struct DijkstraRequest {
-        std::vector<sf::Vector2i> roots;
+        std::vector<mcrf::Vector2i> roots;
         bool from_mask = false;  // roots came from a DiscreteMap mask
         double diagonal_cost = 1.41;
         int radius = 0;

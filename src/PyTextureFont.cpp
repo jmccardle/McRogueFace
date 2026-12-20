@@ -485,9 +485,9 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     data->tiles.resize((size_t)cols * rows);  // padding tiles stay UNUSED
 
     sf::Image img;
-    img.create((unsigned)cols * cw, (unsigned)rows * ch, sf::Color::Transparent);
+    img.create((unsigned)cols * cw, (unsigned)rows * ch, mcrf::Color::Transparent);
     auto put = [&](int tile, int x, int y, uint8_t a) {
-        img.setPixel((unsigned)((tile % cols) * cw + x), (unsigned)((tile / cols) * ch + y), sf::Color(255, 255, 255, a));
+        img.setPixel((unsigned)((tile % cols) * cw + x), (unsigned)((tile / cols) * ch + y), mcrf::Color(255, 255, 255, a));
     };
     // box: a 1 px outline, inset one pixel when the cell is big enough
     {

@@ -330,7 +330,7 @@ private:
     SceneTransition transition;
     
     // Viewport system
-    sf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
+    mcrf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
     sf::View gameView;                        // View for the game content
     ViewportMode viewportMode = ViewportMode::Fit;
 
@@ -395,7 +395,7 @@ public:
     // creates it, so size queries and window checks don't need a display.
     sf::RenderTarget* getRenderTargetPtr() { return render_target; }
     // The size of the render target, whether or not it has been created.
-    sf::Vector2u renderSize() const;
+    mcrf::Vector2u renderSize() const;
     void run();
     // #557: leave the process the way a top-level sys.exit() does, for the SystemExit a
     // callback raised in the frame that just unwound. Does not return, except in inspect mode.
@@ -443,7 +443,7 @@ public:
 
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
-    sf::Vector2f pointerPosition() const { return main_input.pointer; }
+    mcrf::Vector2f pointerPosition() const { return main_input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
@@ -518,13 +518,13 @@ public:
     // #496: the keys that toggle the developer overlays (console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
     // (a terminal, a text editor) sets them to Unknown, or moves them.
-    sf::Keyboard::Key getConsoleKey() const { return console_key; }
-    sf::Keyboard::Key getExplorerKey() const { return explorer_key; }
-    void setConsoleKey(sf::Keyboard::Key k) { console_key = k; }
-    void setExplorerKey(sf::Keyboard::Key k) { explorer_key = k; }
+    mcrf::Key getConsoleKey() const { return console_key; }
+    mcrf::Key getExplorerKey() const { return explorer_key; }
+    void setConsoleKey(mcrf::Key k) { console_key = k; }
+    void setExplorerKey(mcrf::Key k) { explorer_key = k; }
     // #503: the profiler overlay's hotkey (default F3), same rules.
-    sf::Keyboard::Key getProfilerKey() const { return profiler_key; }
-    void setProfilerKey(sf::Keyboard::Key k) { profiler_key = k; }
+    mcrf::Key getProfilerKey() const { return profiler_key; }
+    void setProfilerKey(mcrf::Key k) { profiler_key = k; }
 
 private:
     // The steps of routeEvent(), each run exactly once per event, in this order.
@@ -571,7 +571,7 @@ private:
     void refreshOverlayHover();
     // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
     // diff, against nothing; exits report `pos` / `pixel`.
-    void clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel);
+    void clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel);
     // The current scene stops being current: its drawables leave the hover state (with their
     // exits); the overlay's keep theirs. At the last pointer position.
     void clearSceneHover(mcrf::WindowInput& in);
@@ -604,9 +604,9 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(bool gained);
-    sf::Keyboard::Key console_key = sf::Keyboard::Grave;
-    sf::Keyboard::Key explorer_key = sf::Keyboard::F4;
-    sf::Keyboard::Key profiler_key = sf::Keyboard::F3;
+    mcrf::Key console_key = mcrf::Key::Grave;
+    mcrf::Key explorer_key = mcrf::Key::F4;
+    mcrf::Key profiler_key = mcrf::Key::F3;
 public:
     
     // Window property accessors
@@ -619,15 +619,15 @@ public:
     
     // Viewport system
     void setGameResolution(unsigned int width, unsigned int height);
-    sf::Vector2u getGameResolution() const { return gameResolution; }
+    mcrf::Vector2u getGameResolution() const { return gameResolution; }
     void setViewportMode(ViewportMode mode);
     ViewportMode getViewportMode() const { return viewportMode; }
     std::string getViewportModeString() const;
-    sf::Vector2f windowToGameCoords(const sf::Vector2f& windowPos) const;
+    mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
     // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
     // injects in game coordinates (#601). Both are written out once (src/ViewMapping.h), from
     // the game view and the render size, so they are exact inverses on every backend.
-    sf::Vector2f gameToWindowCoords(const sf::Vector2f& gamePos) const;
+    mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
 
     // Shader system (#106) - shared intermediate texture for shader rendering
     static sf::RenderTexture& getShaderIntermediate();
@@ -701,7 +701,7 @@ private:
     int updateInterval;
     int frameCounter;
 
-    sf::Color getPerformanceColor(float frameTimeMs);
+    mcrf::Color getPerformanceColor(float frameTimeMs);
     std::string formatFloat(float value, int precision = 1);
     std::string formatPercentage(float part, float total);
 

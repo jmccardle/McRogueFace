@@ -46,17 +46,17 @@ UIFrame::UIFrame()
 : outline(0)
 {
     children = std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>();
-    position = sf::Vector2f(0, 0);  // Set base class position
+    position = mcrf::Vector2f(0, 0);  // Set base class position
     box.setPosition(position);      // Sync box position
-    box.setSize(sf::Vector2f(0, 0));
+    box.setSize(mcrf::Vector2f(0, 0));
 }
 
 UIFrame::UIFrame(float _x, float _y, float _w, float _h)
 : outline(0)
 {
-    position = sf::Vector2f(_x, _y);  // Set base class position
+    position = mcrf::Vector2f(_x, _y);  // Set base class position
     box.setPosition(position);        // Sync box position
-    box.setSize(sf::Vector2f(_w, _h));
+    box.setSize(mcrf::Vector2f(_w, _h));
     children = std::make_shared<std::vector<std::shared_ptr<UIDrawable>>>();
 }
 
@@ -71,21 +71,21 @@ PyObjectsEnum UIFrame::derived_type()
     return PyObjectsEnum::UIFRAME;
 }
 
-sf::FloatRect UIFrame::layoutBounds() const
+mcrf::FloatRect UIFrame::layoutBounds() const
 {
     auto size = box.getSize();
-    return sf::FloatRect(position.x, position.y, size.x, size.y);
+    return mcrf::FloatRect(position.x, position.y, size.x, size.y);
 }
 
-sf::FloatRect UIFrame::localBounds() const
+mcrf::FloatRect UIFrame::localBounds() const
 {
     // The box. Its outline, drawn outside it, is not counted: `bounds` of a Frame has always
     // been its box, and layouts read it (#692 keeps that; a box-sized texture drops it anyway).
     const auto size = box.getSize();
-    return sf::FloatRect(0.f, 0.f, size.x, size.y);
+    return mcrf::FloatRect(0.f, 0.f, size.x, size.y);
 }
 
-bool UIFrame::containsLocal(sf::Vector2f local) const
+bool UIFrame::containsLocal(mcrf::Vector2f local) const
 {
     const auto size = box.getSize();
     return local.x >= 0 && local.y >= 0 && local.x < size.x && local.y < size.y;
@@ -99,14 +99,14 @@ bool UIFrame::rendersToTexture() const
     return (clip_children && !children->empty()) || cache_subtree || (shader && shader->shader);
 }
 
-sf::Vector2f UIFrame::localToChildren(sf::Vector2f local) const
+mcrf::Vector2f UIFrame::localToChildren(mcrf::Vector2f local) const
 {
     if (rendersToTexture()) return local - childrenOffset();
     // Plain path: children are drawn at offset + position, unrotated (open question 4).
     return localToParentPoint(local) - position - childrenOffset();
 }
 
-sf::Vector2f UIFrame::childrenToLocal(sf::Vector2f c) const
+mcrf::Vector2f UIFrame::childrenToLocal(mcrf::Vector2f c) const
 {
     if (rendersToTexture()) return c + childrenOffset();
     return parentToLocal(c + childrenOffset() + position);
@@ -121,7 +121,7 @@ void UIFrame::move(float dx, float dy)
 
 void UIFrame::resize(float w, float h)
 {
-    box.setSize(sf::Vector2f(w, h));
+    box.setSize(mcrf::Vector2f(w, h));
     // The cached/clipping texture must match the new size (this ran only for animated
     // w/h before #426, so assigning frame.w left a clipping frame at its old size).
     if (use_render_texture && w > 0 && h > 0) {
@@ -144,7 +144,7 @@ void UIFrame::onPositionChanged()
     box.setPosition(position);
 }
 
-void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UIFrame::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     // Check visibility
     if (!visible) return;
@@ -152,10 +152,10 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
     // Apply opacity (multiply with fill/outline color alpha)
     auto fill_color = box.getFillColor();
     auto outline_color = box.getOutlineColor();
-    sf::Uint8 original_fill_alpha = fill_color.a;
-    sf::Uint8 original_outline_alpha = outline_color.a;
-    fill_color.a = static_cast<sf::Uint8>(original_fill_alpha * opacity);
-    outline_color.a = static_cast<sf::Uint8>(original_outline_alpha * opacity);
+    std::uint8_t original_fill_alpha = fill_color.a;
+    std::uint8_t original_outline_alpha = outline_color.a;
+    fill_color.a = static_cast<std::uint8_t>(original_fill_alpha * opacity);
+    outline_color.a = static_cast<std::uint8_t>(original_outline_alpha * opacity);
     box.setFillColor(fill_color);
     box.setOutlineColor(outline_color);
 
@@ -194,7 +194,7 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
             render_dirty = false;
 
             // Clear the RenderTexture
-            render_texture->clear(sf::Color::Transparent);
+            render_texture->clear(mcrf::Color::Transparent);
 
             // Draw the frame box to RenderTexture (without rotation - that's applied to the final sprite)
             box.setPosition(0, 0);  // Render at origin in texture
@@ -241,13 +241,13 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
 
             // #562: the texture is premultiplied, so opacity scales colour and alpha alike. On the
             // shader path this is the shader's gl_Color (#563).
-            const auto o = static_cast<sf::Uint8>(255 * opacity);
-            render_sprite.setColor(sf::Color(o, o, o, o));
+            const auto o = static_cast<std::uint8_t>(255 * opacity);
+            render_sprite.setColor(mcrf::Color(o, o, o, o));
 
             // #106: Apply shader if set
             if (shader_path) {
                 // Apply engine uniforms (time, resolution, mouse, texture)
-                sf::Vector2f resolution(render_sprite.getLocalBounds().width,
+                mcrf::Vector2f resolution(render_sprite.getLocalBounds().width,
                                         render_sprite.getLocalBounds().height);
                 PyShader::applyEngineUniforms(*shader->shader, resolution);
 
@@ -308,10 +308,10 @@ void UIFrame::render(sf::Vector2f offset, sf::RenderTarget& target)
 // (same target size and view: nothing is clipped, and children do not rotate with the frame),
 // into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
 // then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
-bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
-                                 sf::Uint8 fill_alpha, sf::Uint8 outline_alpha)
+bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, sf::RenderTarget& target,
+                                 std::uint8_t fill_alpha, std::uint8_t outline_alpha)
 {
-    const sf::Vector2u size = target.getSize();
+    const mcrf::Vector2u size = target.getSize();
     if (size.x == 0 || size.y == 0) return false;
     if (!opacity_group || opacity_group_size != size) {
         auto texture = std::make_unique<sf::RenderTexture>();
@@ -332,12 +332,12 @@ bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
     }
     sf::RenderTexture& group = *opacity_group;
     // clear() first: on SDL2 it binds the FBO and resets its view; setView() then applies to it.
-    group.clear(sf::Color::Transparent);
+    group.clear(mcrf::Color::Transparent);
     group.setView(target.getView());
 
     // The box at its own colours (render() faded them; it restores them afterwards): opacity is
     // applied once, below.
-    sf::Color fill_color = box.getFillColor(), outline_color = box.getOutlineColor();
+    mcrf::Color fill_color = box.getFillColor(), outline_color = box.getOutlineColor();
     fill_color.a = fill_alpha;
     outline_color.a = outline_alpha;
     box.setFillColor(fill_color);
@@ -360,8 +360,8 @@ bool UIFrame::renderOpacityGroup(sf::Vector2f offset, sf::RenderTarget& target,
     group.display();
 
     sf::Sprite composite(group.getTexture());
-    const auto o = static_cast<sf::Uint8>(255 * opacity);
-    composite.setColor(sf::Color(o, o, o, o));
+    const auto o = static_cast<std::uint8_t>(255 * opacity);
+    composite.setColor(mcrf::Color(o, o, o, o));
     const sf::View saved = target.getView();
     target.setView(target.getDefaultView());
     target.draw(composite, kPremultipliedBlend);
@@ -411,7 +411,7 @@ int UIFrame::set_float_member(PyUIFrameObject* self, PyObject* value, void* clos
         self->data->markDirty();
     }
     else if (member_ptr == 2) { //w
-        self->data->box.setSize(sf::Vector2f(val, self->data->box.getSize().y));
+        self->data->box.setSize(mcrf::Vector2f(val, self->data->box.getSize().y));
         if (self->data->use_render_texture) {
             // Need to recreate RenderTexture with new size
             self->data->enableRenderTexture(static_cast<unsigned int>(self->data->box.getSize().x), 
@@ -420,7 +420,7 @@ int UIFrame::set_float_member(PyUIFrameObject* self, PyObject* value, void* clos
         self->data->markDirty();
     }
     else if (member_ptr == 3) { //h
-        self->data->box.setSize(sf::Vector2f(self->data->box.getSize().x, val));
+        self->data->box.setSize(mcrf::Vector2f(self->data->box.getSize().x, val));
         if (self->data->use_render_texture) {
             // Need to recreate RenderTexture with new size
             self->data->enableRenderTexture(static_cast<unsigned int>(self->data->box.getSize().x), 
@@ -447,7 +447,7 @@ PyObject* UIFrame::get_color_member(PyUIFrameObject* self, void* closure)
     auto colorType = &mcrfpydef::PyColorType;
 
     // fetch correct member data
-    sf::Color color;
+    mcrf::Color color;
     if (member_ptr == 0)
     {
         color = self->data->box.getFillColor();
@@ -465,7 +465,7 @@ PyObject* UIFrame::get_color_member(PyUIFrameObject* self, void* closure)
 int UIFrame::set_color_member(PyUIFrameObject* self, PyObject* value, void* closure)
 {
     auto member_ptr = reinterpret_cast<intptr_t>(closure);
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
 
     if (member_ptr == 0)
@@ -493,7 +493,7 @@ PyObject* UIFrame::get_pos(PyUIFrameObject* self, void* closure)
     auto obj = (PyVectorObject*)type->tp_alloc(type, 0);
     if (obj) {
         auto pos = self->data->box.getPosition();
-        obj->data = sf::Vector2f(pos.x, pos.y);
+        obj->data = mcrf::Vector2f(pos.x, pos.y);
     }
     return (PyObject*)obj;
 }
@@ -720,13 +720,13 @@ int UIFrame::init(PyUIFrameObject* self, PyObject* args, PyObject* kwds)
     // pos / size: the checked converter (Vector, (x, y) pair, ...; nan/inf and out-of-range
     // are errors, #540 item 12). Without pos / size, the x / y / w / h keywords are used.
     if (pos_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(pos_obj, v, "pos")) return -1;
         x = v.x;
         y = v.y;
     }
     if (size_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(size_obj, v, "size")) return -1;
         w = v.x;
         h = v.y;
@@ -741,27 +741,27 @@ int UIFrame::init(PyUIFrameObject* self, PyObject* args, PyObject* kwds)
     // If no size_obj but w/h keywords were provided, they're already in w, h variables
 
     // Set the position and size
-    self->data->position = sf::Vector2f(x, y);
+    self->data->position = mcrf::Vector2f(x, y);
     self->data->box.setPosition(self->data->position);
-    self->data->box.setSize(sf::Vector2f(w, h));
+    self->data->box.setSize(mcrf::Vector2f(w, h));
     self->data->box.setOutlineThickness(outline);
     
     // Handle fill_color
     if (fill_color && fill_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(fill_color, color)) return -1;  // #450
         self->data->box.setFillColor(color);
     } else {
-        self->data->box.setFillColor(sf::Color(0, 0, 0, 128));  // Default: semi-transparent black
+        self->data->box.setFillColor(mcrf::Color(0, 0, 0, 128));  // Default: semi-transparent black
     }
     
     // Handle outline_color
     if (outline_color && outline_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(outline_color, color)) return -1;  // #450
         self->data->box.setOutlineColor(color);
     } else {
-        self->data->box.setOutlineColor(sf::Color(255, 255, 255, 255));  // Default: white
+        self->data->box.setOutlineColor(mcrf::Color(255, 255, 255, 255));  // Default: white
     }
     
     // Set other properties
@@ -856,14 +856,14 @@ bool UIFrame::setProperty(const std::string& name, float value) {
     int channel;
     if (colorChannelName(name, "fill_color", channel)) {
         auto color = box.getFillColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         box.setFillColor(color);
         markDirty();
         return true;
     }
     if (colorChannelName(name, "outline_color", channel)) {
         auto color = box.getOutlineColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         box.setOutlineColor(color);
         markDirty();
         return true;
@@ -875,7 +875,7 @@ bool UIFrame::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIFrame::setProperty(const std::string& name, const sf::Color& value) {
+bool UIFrame::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "fill_color") {
         box.setFillColor(value);
         markDirty();
@@ -888,7 +888,7 @@ bool UIFrame::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UIFrame::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UIFrame::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
@@ -915,7 +915,7 @@ bool UIFrame::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIFrame::getProperty(const std::string& name, sf::Color& value) const {
+bool UIFrame::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "fill_color") {
         value = box.getFillColor();
         return true;
@@ -926,7 +926,7 @@ bool UIFrame::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UIFrame::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UIFrame::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 

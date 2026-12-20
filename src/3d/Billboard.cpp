@@ -244,7 +244,7 @@ void Billboard::render(unsigned int shader, const mat4& view, const mat4& projec
         // Use PyTexture's sprite sheet configuration
         int sheetW = texture_->sprite_width > 0 ? texture_->sprite_width : 1;
         int sheetH = texture_->sprite_height > 0 ? texture_->sprite_height : 1;
-        sf::Vector2u texSize = sfTexture->getSize();
+        mcrf::Vector2u texSize = sfTexture->getSize();
         int tilesPerRow = texSize.x / sheetW;
         int tilesPerCol = texSize.y / sheetH;
         if (tilesPerRow < 1) tilesPerRow = 1;

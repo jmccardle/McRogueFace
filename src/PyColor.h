@@ -7,17 +7,17 @@ class UIDrawable; // forward declare for pointer
 
 typedef struct {
     PyObject_HEAD
-    sf::Color data;
+    mcrf::Color data;
 } PyColorObject;
 
 class PyColor
 {
 private:
 public:
-    sf::Color data;
-    PyColor(sf::Color);
-    void set(sf::Color);
-    sf::Color get();
+    mcrf::Color data;
+    PyColor(mcrf::Color);
+    void set(mcrf::Color);
+    mcrf::Color get();
     PyObject* pyObject();
     // #450: THE conversion for every Python value written to a Color: attribute setters,
     // constructor kwargs, item assignment, method arguments and animate() targets.
@@ -26,7 +26,7 @@ public:
     // and raises exactly what Color(value) raises otherwise.
     // Never clamps, wraps, or substitutes a default. Optional arguments decide what None
     // means before calling this; to_color itself rejects None as Color(None) does.
-    static bool to_color(PyObject* value, sf::Color& out);
+    static bool to_color(PyObject* value, mcrf::Color& out);
     static PyObject* repr(PyObject*);
     static Py_hash_t hash(PyObject*);
     static PyObject* richcompare(PyObject*, PyObject*, int);

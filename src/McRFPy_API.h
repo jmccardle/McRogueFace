@@ -81,7 +81,7 @@ public:
     static PyObject* _setScale(PyObject*, PyObject*);
 
     // accept keyboard input from scene
-    static sf::Vector2i cursor_position;
+    static mcrf::Vector2i cursor_position;
     
 
     // The script's directory is sys.path[0] while it runs (setScriptDir). main_script: this
@@ -142,7 +142,7 @@ public:
     // Scene lifecycle management for Python Scene objects
     static void triggerSceneChange(const std::string& from_scene, const std::string& to_scene);
     static void updatePythonScenes(float dt);
-    static void triggerResize(sf::Vector2u new_size);
+    static void triggerResize(mcrf::Vector2u new_size);
     // #730: the active scene's subclass on_key / on_text method; its result (truthy consumes)
     static mcrf::InputResult triggerKeyEvent(const mcrf::InputEvent& ev);
     static mcrf::InputResult triggerTextEvent(const std::string& utf8);  // #495

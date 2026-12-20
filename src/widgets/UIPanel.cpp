@@ -33,7 +33,7 @@ UIPanel::~UIPanel()
     UIDrawable::releaseChildPins(parts_);   // #373: the parts' wrappers (panel.content) are pinned
 }
 
-std::shared_ptr<UIPanel> UIPanel::create(sf::Vector2f size, const std::string& title)
+std::shared_ptr<UIPanel> UIPanel::create(mcrf::Vector2f size, const std::string& title)
 {
     auto p = std::make_shared<UIPanel>();
     p->expanded_ = size;
@@ -48,7 +48,7 @@ void UIPanel::build(const std::shared_ptr<UIPanel>& self)
     if (self.get() != this) throw std::logic_error("Panel::build: `self` is another panel");
     self_ = self;
     auto content = std::make_shared<UIFrame>();
-    content->box.setFillColor(sf::Color::Transparent);   // the panel's own background shows
+    content->box.setFillColor(mcrf::Color::Transparent);   // the panel's own background shows
     content->box.setOutlineThickness(0.f);
     content->clip_children = true;
     auto min_btn = std::make_shared<UIButton>();
@@ -100,14 +100,14 @@ float UIPanel::titleHeight()
     return std::ceil(line + 2.f * t.padding);
 }
 
-sf::FloatRect UIPanel::localBounds() const
+mcrf::FloatRect UIPanel::localBounds() const
 {
     return {0.f, 0.f, expanded_.x, minimized_ ? std::min(title_h_, expanded_.y) : expanded_.y};
 }
 
-sf::FloatRect UIPanel::layoutBounds() const
+mcrf::FloatRect UIPanel::layoutBounds() const
 {
-    const sf::FloatRect l = localBounds();
+    const mcrf::FloatRect l = localBounds();
     return {position.x, position.y, l.width, l.height};
 }
 
@@ -159,7 +159,7 @@ void UIPanel::layout()
         b.own_theme = own_theme;
         b.font_choice = font_choice;
         b.fitSize();
-        const sf::FloatRect r = b.layoutBounds();
+        const mcrf::FloatRect r = b.layoutBounds();
         x -= r.width;
         b.assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     };
@@ -167,7 +167,7 @@ void UIPanel::layout()
     if (auto b = min_btn_.lock(); b && minimizable_) place(*b);
     const auto buttons = this->buttons();
     for (auto it = buttons.rbegin(); it != buttons.rend(); ++it) {
-        const sf::FloatRect r = (*it)->layoutBounds();
+        const mcrf::FloatRect r = (*it)->layoutBounds();
         x -= r.width;
         (*it)->assignPosition({x, std::round((title_h_ - r.height) / 2.f)});
     }
@@ -187,7 +187,7 @@ void UIPanel::layout()
     }
 }
 
-bool UIPanel::inTitleBar(sf::Vector2f local)
+bool UIPanel::inTitleBar(mcrf::Vector2f local)
 {
     return local.x >= 0.f && local.x < expanded_.x && local.y >= 0.f && local.y < title_h_;
 }
@@ -218,14 +218,14 @@ void fitTitle(sf::Text& t, const std::string& utf8, float width)
 
 }  // namespace
 
-void UIPanel::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UIPanel::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible) return;
     const mcrf::Theme& t = theme();
     if (t.generation != laid_gen_) layout();
     const bool focused = focusWithin();
-    const sf::FloatRect drawn = localBounds();
-    const sf::Vector2f at = offset + position;
+    const mcrf::FloatRect drawn = localBounds();
+    const mcrf::Vector2f at = offset + position;
     // Body, then the title bar over it.
     box_.setOutlineThickness(0.f);
     box_.setPosition(at);
@@ -256,7 +256,7 @@ void UIPanel::render(sf::Vector2f offset, sf::RenderTarget& target)
         if (part && part->visible) part->render(at, target);
     // The outline, inside the box (bounds stay the size).
     box_.setSize({drawn.width, drawn.height});
-    box_.setFillColor(sf::Color::Transparent);
+    box_.setFillColor(mcrf::Color::Transparent);
     box_.setOutlineColor(W::faded(focused ? t.panel_outline_focused : t.panel_outline, opacity));
     box_.setOutlineThickness(-t.outline_thickness);
     target.draw(box_);
@@ -299,7 +299,7 @@ void UIPanel::setResizable(bool on)
     layout();
 }
 
-sf::Vector2f UIPanel::minimumSize()
+mcrf::Vector2f UIPanel::minimumSize()
 {
     const float th = titleHeight();
     float buttons_w = 0.f;   // the title-bar buttons stay on the bar
@@ -309,13 +309,13 @@ sf::Vector2f UIPanel::minimumSize()
     return {std::max(3.f * th, buttons_w + th), 2.f * th};   // the title bar and one row
 }
 
-void UIPanel::userResize(sf::Vector2f size)
+void UIPanel::userResize(mcrf::Vector2f size)
 {
-    const sf::Vector2f lo = minimumSize();
+    const mcrf::Vector2f lo = minimumSize();
     if (auto* game = McRFPy_API::game) {
         auto& overlay = game->overlay();
         if (getParent() == overlay.root()) {   // not past the window's edge
-            const sf::FloatRect r = overlay.root()->localBounds();
+            const mcrf::FloatRect r = overlay.root()->localBounds();
             size.x = std::min(size.x, r.width - position.x);
             size.y = std::min(size.y, r.height - position.y);
         }
@@ -510,9 +510,9 @@ void UIPanel::clampToOverlay(mcrf::WindowId window)
     if (!game) return;
     auto& overlay = game->overlay(window);
     if (getParent() != overlay.root()) return;
-    const sf::FloatRect r = overlay.root()->localBounds();
+    const mcrf::FloatRect r = overlay.root()->localBounds();
     const float keep = std::min(64.f, expanded_.x);   // this much of the bar stays on screen
-    sf::Vector2f p = position;
+    mcrf::Vector2f p = position;
     p.x = std::clamp(p.x, keep - expanded_.x, std::max(keep - expanded_.x, r.width - keep));
     p.y = std::clamp(p.y, 0.f, std::max(0.f, r.height - title_h_));
     if (p != position) assignPosition(p);
@@ -524,7 +524,7 @@ void UIPanel::pressWithin(const mcrf::InputEvent& ev)
 {
     // Any left press inside the panel raises it, including one a child consumes (a TextArea in
     // the content, a title-bar button): the child still gets the press.
-    if (ev.button == sf::Mouse::Left && raise_on_press) raise();
+    if (ev.button == mcrf::MouseButton::Left && raise_on_press) raise();
 }
 
 unsigned UIPanel::inputInterest() const
@@ -550,7 +550,7 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
         case InputKind::MouseButton: {
             const InputResult py = pythonInput(ev);
             const bool press = ev.state == mcrf::KeyState::Pressed;
-            if (ev.button == sf::Mouse::Left) {
+            if (ev.button == mcrf::MouseButton::Left) {
                 if (press) {
                     // (pressWithin() has raised the panel already, whoever takes the press.)
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it
@@ -567,7 +567,7 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
                 }
                 return py;
             }
-            if (ev.button == sf::Mouse::Right) {
+            if (ev.button == mcrf::MouseButton::Right) {
                 if (press) {
                     if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;
                     if (!inTitleBar(ev.local)) return InputResult::Pass;   // right clicks on the body pass
@@ -610,7 +610,7 @@ InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
 {
     auto panel = panel_.lock();
     if (!panel) return InputResult::Pass;
-    if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left) {
+    if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left) {
         if (ev.state == mcrf::KeyState::Pressed) {
             if (!ev.located || panel->minimized()) return InputResult::Pass;
             resizing_ = true;
@@ -630,7 +630,7 @@ InputResult PanelGrip::onInput(const mcrf::InputEvent& ev)
     return InputResult::Pass;
 }
 
-void PanelGrip::render(sf::Vector2f offset, sf::RenderTarget& target)
+void PanelGrip::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     auto panel = panel_.lock();
     if (!visible || !panel) return;
@@ -641,8 +641,8 @@ void PanelGrip::render(sf::Vector2f offset, sf::RenderTarget& target)
     glyph_.setCharacterSize(static_cast<unsigned>(std::max(8.f, side)));
     glyph_.setString(mcrf::from_utf8(W::encode(std::u32string(1, icons::resize_grip))));   // #477
     glyph_.setFillColor(W::faded(resizing_ ? t.title_text_focused : t.text_muted, panel->opacity));
-    const sf::FloatRect b = glyph_.getLocalBounds();
-    const sf::Vector2f at = offset + position;
+    const mcrf::FloatRect b = glyph_.getLocalBounds();
+    const mcrf::Vector2f at = offset + position;
     glyph_.setPosition(std::round(at.x + side - b.left - b.width), std::round(at.y + side - b.top - b.height));
     target.draw(glyph_);
 }
@@ -727,7 +727,7 @@ PyObject* get_expanded_size(PyObject* self, void*)
 {
     auto* p = panel_of(self);
     if (!p) return nullptr;
-    const sf::Vector2f s = p->expandedSize();
+    const mcrf::Vector2f s = p->expandedSize();
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", s.x, s.y);
 }
 
@@ -735,7 +735,7 @@ int set_expanded_size(PyObject* self, PyObject* value, void*)
 {
     auto* p = panel_of(self);
     if (!p || W::refuseDelete(value, "expanded_size")) return -1;
-    sf::Vector2f s;
+    mcrf::Vector2f s;
     if (!mcrf::to_vector2f(value, s, "expanded_size")) return -1;
     if (s.x < 0 || s.y < 0) {
         PyErr_SetString(PyExc_ValueError, "expanded_size must not be negative");
@@ -1050,11 +1050,11 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     auto& d = self->data;
     PyObject* me = reinterpret_cast<PyObject*>(self);
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f p;
+        mcrf::Vector2f p;
         if (!mcrf::to_vector2f(pos_obj, p, "pos")) return -1;
         d->position = p;
     }
-    sf::Vector2f size = d->expandedSize();
+    mcrf::Vector2f size = d->expandedSize();
     if (size_obj && size_obj != Py_None) {
         if (!mcrf::to_vector2f(size_obj, size, "size")) return -1;
         if (size.x < 0 || size.y < 0) {

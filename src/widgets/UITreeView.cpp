@@ -30,7 +30,7 @@ namespace W = mcrf::widgets;
 UITreeView::UITreeView() = default;
 UITreeView::~UITreeView() = default;
 
-std::shared_ptr<UITreeView> UITreeView::create(sf::Vector2f size, std::shared_ptr<mcrf::TreeModel> model)
+std::shared_ptr<UITreeView> UITreeView::create(mcrf::Vector2f size, std::shared_ptr<mcrf::TreeModel> model)
 {
     auto v = std::make_shared<UITreeView>();
     v->size_ = size;
@@ -51,7 +51,7 @@ void UITreeView::build(const std::shared_ptr<UITreeView>& self)
 
 const mcrf::Theme& UITreeView::theme() const { return mcrf::themeOf(own_theme); }
 
-sf::Vector2f UITreeView::contentOrigin() const
+mcrf::Vector2f UITreeView::contentOrigin() const
 {
     const float pad = theme().padding;
     return {pad, pad};
@@ -72,7 +72,7 @@ void UITreeView::restyle()
         styled_font_ = font;
         styled_size_ = size;
     }
-    const sf::Vector2i cell(atlas_->sprite_width, atlas_->sprite_height);
+    const mcrf::Vector2i cell(atlas_->sprite_width, atlas_->sprite_height);
     const float pad = t.padding;
     int cols = 1, rws = 1;
     if (!mcrf::widgets::Surface::fitCells(size_, cell, pad, cols, rws))
@@ -95,7 +95,7 @@ void UITreeView::fontChanged()
     if (surface_.term()) restyle();
 }
 
-bool UITreeView::checkSize(sf::Vector2f s) const
+bool UITreeView::checkSize(mcrf::Vector2f s) const
 {
     return mcrf::widgets::Surface::checkFits(s, cellSize(), theme().padding, "TreeView");
 }
@@ -309,11 +309,11 @@ void UITreeView::collapse(TreeKey key, bool all)
     callCollapse(key);
 }
 
-TreeKey UITreeView::keyAt(sf::Vector2f local)
+TreeKey UITreeView::keyAt(mcrf::Vector2f local)
 {
     sync();
-    const sf::Vector2f o = contentOrigin();
-    const sf::Vector2i c = surface_.cellSize();
+    const mcrf::Vector2f o = contentOrigin();
+    const mcrf::Vector2i c = surface_.cellSize();
     const float cy = (local.y - o.y) / static_cast<float>(c.y);
     if (cy < 0.f || local.x < o.x || local.x >= o.x + static_cast<float>(surface_.columns() * c.x)) return 0;
     const int r = static_cast<int>(cy);
@@ -450,7 +450,7 @@ void UITreeView::paint()
     surface_.endPaint("\x1b[?25l");
 }
 
-void UITreeView::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UITreeView::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible || !surface_.built()) return;
     try {
@@ -631,18 +631,18 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
         return InputResult::Consumed;
     };
     switch (ev.key) {
-        case sf::Keyboard::Down: return go(from < 0 ? 0 : from + 1);
-        case sf::Keyboard::Up: return go(from < 0 ? 0 : from - 1);
-        case sf::Keyboard::Home: return go(0);
-        case sf::Keyboard::End: return go(n - 1);
-        case sf::Keyboard::PageDown: return go(from < 0 ? 0 : from + std::max(1, pageRows() - 1));
-        case sf::Keyboard::PageUp: return go(from < 0 ? 0 : from - std::max(1, pageRows() - 1));
+        case mcrf::Key::Down: return go(from < 0 ? 0 : from + 1);
+        case mcrf::Key::Up: return go(from < 0 ? 0 : from - 1);
+        case mcrf::Key::Home: return go(0);
+        case mcrf::Key::End: return go(n - 1);
+        case mcrf::Key::PageDown: return go(from < 0 ? 0 : from + std::max(1, pageRows() - 1));
+        case mcrf::Key::PageUp: return go(from < 0 ? 0 : from - std::max(1, pageRows() - 1));
         default: break;
     }
     if (idx < 0) return InputResult::Pass;
     const VisRow vr = rows_[static_cast<size_t>(idx)];
     switch (ev.key) {
-        case sf::Keyboard::Right:
+        case mcrf::Key::Right:
             if (vr.expandable && !expanded_.count(vr.key)) {
                 expand(vr.key);
             } else if (expanded_.count(vr.key)) {
@@ -652,7 +652,7 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
                     userSelect(rows_[static_cast<size_t>(i + 1)].key);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Left:
+        case mcrf::Key::Left:
             if (expanded_.count(vr.key)) {
                 collapse(vr.key);
             } else if (TreeKey p = model_->parent(vr.key)) {
@@ -660,16 +660,16 @@ InputResult UITreeView::keyInput(const mcrf::InputEvent& ev)
                 if (rowIndex(p) >= 0) userSelect(p);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Multiply:
+        case mcrf::Key::Multiply:
             expand(vr.key, true);
             return InputResult::Consumed;
-        case sf::Keyboard::Enter:
+        case mcrf::Key::Enter:
             if (!activate(vr.key) && !McRFPy_API::exitPending() && vr.expandable) {
                 if (expanded_.count(vr.key)) collapse(vr.key);
                 else expand(vr.key);
             }
             return InputResult::Consumed;
-        case sf::Keyboard::Space: {
+        case mcrf::Key::Space: {
             if (!model_->row(vr.key).checked) return InputResult::Pass;
             toggleCheck(vr.key);
             return InputResult::Consumed;
@@ -703,7 +703,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
     }
     const InputResult py = pythonInput(ev);
     if (py != InputResult::Pass || McRFPy_API::exitPending() || !model_) {
-        if (ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Right &&
+        if (ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Right &&
             ev.state == mcrf::KeyState::Released)
             right_pressed_ = 0;
         return py;
@@ -712,7 +712,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
         switch (ev.kind) {
             case InputKind::MouseButton: {
                 const bool press = ev.state == mcrf::KeyState::Pressed;
-                if (ev.button == sf::Mouse::Left) {
+                if (ev.button == mcrf::MouseButton::Left) {
                     if (!press) return InputResult::Consumed;   // the press was ours (captured)
                     if (!ev.located) return InputResult::Consumed;
                     const TreeKey k = keyAt(ev.local);
@@ -723,7 +723,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
                     const VisRow vr = rows_[static_cast<size_t>(rowIndex(k))];
                     const mcrf::TreeRow row = model_->row(k);
                     const RowCols c = columnsOf(vr, row);
-                    const sf::Vector2i cell = surface_.cellSize();
+                    const mcrf::Vector2i cell = surface_.cellSize();
                     const int cx = static_cast<int>(std::floor((ev.local.x - contentOrigin().x) / cell.x)) + hscroll_;
                     if (vr.expandable && cx == c.expander) {
                         if (expanded_.count(k)) collapse(k);
@@ -735,7 +735,7 @@ InputResult UITreeView::onInput(const mcrf::InputEvent& ev)
                     }
                     return InputResult::Consumed;
                 }
-                if (ev.button == sf::Mouse::Right) {
+                if (ev.button == mcrf::MouseButton::Right) {
                     // The press passes (it takes no capture), so the release can pass too when the
                     // activation is not handled: an ancestor then sees the whole right click.
                     if (press) {
@@ -964,8 +964,8 @@ PyObject* get_cell_size(PyObject* self, void*)
 {
     auto* v = view_of(self);
     if (!v) return nullptr;
-    const sf::Vector2i c = v->cellSize();
-    return PyVector(sf::Vector2f(static_cast<float>(c.x), static_cast<float>(c.y))).pyObject();
+    const mcrf::Vector2i c = v->cellSize();
+    return PyVector(mcrf::Vector2f(static_cast<float>(c.x), static_cast<float>(c.y))).pyObject();
 }
 
 PyObject* get_visible_rows(PyObject* self, void*)
@@ -1140,7 +1140,7 @@ PyObject* py_node_at(PyObject* self, PyObject* args)
     if (!v) return nullptr;
     PyObject* pos_obj;
     if (!PyArg_ParseTuple(args, "O", &pos_obj)) return nullptr;
-    sf::Vector2f p;
+    mcrf::Vector2f p;
     if (!mcrf::to_vector2f(pos_obj, p, "pos")) return nullptr;
     auto* nm = nodes_of(v);
     // Game coordinates, as on_click's pos: the one chain the click test uses (#730).
@@ -1274,7 +1274,7 @@ int UITreeView::init(PyUITreeViewObject* self, PyObject* args, PyObject* kwds)
         return -1;
     auto& d = self->data;
     PyObject* me = reinterpret_cast<PyObject*>(self);
-    sf::Vector2f pos{0.f, 0.f}, size = d->size_;
+    mcrf::Vector2f pos{0.f, 0.f}, size = d->size_;
     if (pos_obj && pos_obj != Py_None && !mcrf::to_vector2f(pos_obj, pos, "pos")) return -1;
     if (size_obj && size_obj != Py_None) {
         if (!mcrf::to_vector2f(size_obj, size, "size")) return -1;

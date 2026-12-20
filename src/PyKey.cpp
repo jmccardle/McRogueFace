@@ -39,137 +39,137 @@ PyObject* PyKey::get_enum_member(int value) {
 // Key entries - maps enum name to SFML value and legacy string
 struct KeyEntry {
     const char* name;       // Python enum name (UPPER_SNAKE_CASE)
-    int value;              // Integer value (matches sf::Keyboard::Key)
+    int value;              // Integer value (matches mcrf::Key)
     const char* legacy;     // Legacy string name for backwards compatibility
 };
 
-// Complete key table matching SFML's sf::Keyboard::Key enum
+// Complete key table matching the backend's key enum (mcrf::Key)
 static const KeyEntry key_table[] = {
-    // Letters (sf::Keyboard::A = 0 through sf::Keyboard::Z = 25)
-    {"A", sf::Keyboard::A, "A"},
-    {"B", sf::Keyboard::B, "B"},
-    {"C", sf::Keyboard::C, "C"},
-    {"D", sf::Keyboard::D, "D"},
-    {"E", sf::Keyboard::E, "E"},
-    {"F", sf::Keyboard::F, "F"},
-    {"G", sf::Keyboard::G, "G"},
-    {"H", sf::Keyboard::H, "H"},
-    {"I", sf::Keyboard::I, "I"},
-    {"J", sf::Keyboard::J, "J"},
-    {"K", sf::Keyboard::K, "K"},
-    {"L", sf::Keyboard::L, "L"},
-    {"M", sf::Keyboard::M, "M"},
-    {"N", sf::Keyboard::N, "N"},
-    {"O", sf::Keyboard::O, "O"},
-    {"P", sf::Keyboard::P, "P"},
-    {"Q", sf::Keyboard::Q, "Q"},
-    {"R", sf::Keyboard::R, "R"},
-    {"S", sf::Keyboard::S, "S"},
-    {"T", sf::Keyboard::T, "T"},
-    {"U", sf::Keyboard::U, "U"},
-    {"V", sf::Keyboard::V, "V"},
-    {"W", sf::Keyboard::W, "W"},
-    {"X", sf::Keyboard::X, "X"},
-    {"Y", sf::Keyboard::Y, "Y"},
-    {"Z", sf::Keyboard::Z, "Z"},
+    // Letters (mcrf::Key::A = 0 through mcrf::Key::Z = 25)
+    {"A", mcrf::Key::A, "A"},
+    {"B", mcrf::Key::B, "B"},
+    {"C", mcrf::Key::C, "C"},
+    {"D", mcrf::Key::D, "D"},
+    {"E", mcrf::Key::E, "E"},
+    {"F", mcrf::Key::F, "F"},
+    {"G", mcrf::Key::G, "G"},
+    {"H", mcrf::Key::H, "H"},
+    {"I", mcrf::Key::I, "I"},
+    {"J", mcrf::Key::J, "J"},
+    {"K", mcrf::Key::K, "K"},
+    {"L", mcrf::Key::L, "L"},
+    {"M", mcrf::Key::M, "M"},
+    {"N", mcrf::Key::N, "N"},
+    {"O", mcrf::Key::O, "O"},
+    {"P", mcrf::Key::P, "P"},
+    {"Q", mcrf::Key::Q, "Q"},
+    {"R", mcrf::Key::R, "R"},
+    {"S", mcrf::Key::S, "S"},
+    {"T", mcrf::Key::T, "T"},
+    {"U", mcrf::Key::U, "U"},
+    {"V", mcrf::Key::V, "V"},
+    {"W", mcrf::Key::W, "W"},
+    {"X", mcrf::Key::X, "X"},
+    {"Y", mcrf::Key::Y, "Y"},
+    {"Z", mcrf::Key::Z, "Z"},
 
-    // Number row (sf::Keyboard::Num0 = 26 through Num9 = 35)
-    {"NUM_0", sf::Keyboard::Num0, "Num0"},
-    {"NUM_1", sf::Keyboard::Num1, "Num1"},
-    {"NUM_2", sf::Keyboard::Num2, "Num2"},
-    {"NUM_3", sf::Keyboard::Num3, "Num3"},
-    {"NUM_4", sf::Keyboard::Num4, "Num4"},
-    {"NUM_5", sf::Keyboard::Num5, "Num5"},
-    {"NUM_6", sf::Keyboard::Num6, "Num6"},
-    {"NUM_7", sf::Keyboard::Num7, "Num7"},
-    {"NUM_8", sf::Keyboard::Num8, "Num8"},
-    {"NUM_9", sf::Keyboard::Num9, "Num9"},
+    // Number row (mcrf::Key::Num0 = 26 through Num9 = 35)
+    {"NUM_0", mcrf::Key::Num0, "Num0"},
+    {"NUM_1", mcrf::Key::Num1, "Num1"},
+    {"NUM_2", mcrf::Key::Num2, "Num2"},
+    {"NUM_3", mcrf::Key::Num3, "Num3"},
+    {"NUM_4", mcrf::Key::Num4, "Num4"},
+    {"NUM_5", mcrf::Key::Num5, "Num5"},
+    {"NUM_6", mcrf::Key::Num6, "Num6"},
+    {"NUM_7", mcrf::Key::Num7, "Num7"},
+    {"NUM_8", mcrf::Key::Num8, "Num8"},
+    {"NUM_9", mcrf::Key::Num9, "Num9"},
 
     // Control keys
-    {"ESCAPE", sf::Keyboard::Escape, "Escape"},
-    {"LEFT_CONTROL", sf::Keyboard::LControl, "LControl"},
-    {"LEFT_SHIFT", sf::Keyboard::LShift, "LShift"},
-    {"LEFT_ALT", sf::Keyboard::LAlt, "LAlt"},
-    {"LEFT_SYSTEM", sf::Keyboard::LSystem, "LSystem"},
-    {"RIGHT_CONTROL", sf::Keyboard::RControl, "RControl"},
-    {"RIGHT_SHIFT", sf::Keyboard::RShift, "RShift"},
-    {"RIGHT_ALT", sf::Keyboard::RAlt, "RAlt"},
-    {"RIGHT_SYSTEM", sf::Keyboard::RSystem, "RSystem"},
-    {"MENU", sf::Keyboard::Menu, "Menu"},
+    {"ESCAPE", mcrf::Key::Escape, "Escape"},
+    {"LEFT_CONTROL", mcrf::Key::LControl, "LControl"},
+    {"LEFT_SHIFT", mcrf::Key::LShift, "LShift"},
+    {"LEFT_ALT", mcrf::Key::LAlt, "LAlt"},
+    {"LEFT_SYSTEM", mcrf::Key::LSystem, "LSystem"},
+    {"RIGHT_CONTROL", mcrf::Key::RControl, "RControl"},
+    {"RIGHT_SHIFT", mcrf::Key::RShift, "RShift"},
+    {"RIGHT_ALT", mcrf::Key::RAlt, "RAlt"},
+    {"RIGHT_SYSTEM", mcrf::Key::RSystem, "RSystem"},
+    {"MENU", mcrf::Key::Menu, "Menu"},
 
     // Punctuation and symbols
-    {"LEFT_BRACKET", sf::Keyboard::LBracket, "LBracket"},
-    {"RIGHT_BRACKET", sf::Keyboard::RBracket, "RBracket"},
-    {"SEMICOLON", sf::Keyboard::Semicolon, "Semicolon"},
-    {"COMMA", sf::Keyboard::Comma, "Comma"},
-    {"PERIOD", sf::Keyboard::Period, "Period"},
-    {"APOSTROPHE", sf::Keyboard::Apostrophe, "Apostrophe"},
-    {"SLASH", sf::Keyboard::Slash, "Slash"},
-    {"BACKSLASH", sf::Keyboard::Backslash, "Backslash"},
-    {"GRAVE", sf::Keyboard::Grave, "Grave"},
-    {"EQUAL", sf::Keyboard::Equal, "Equal"},
-    {"HYPHEN", sf::Keyboard::Hyphen, "Hyphen"},
+    {"LEFT_BRACKET", mcrf::Key::LBracket, "LBracket"},
+    {"RIGHT_BRACKET", mcrf::Key::RBracket, "RBracket"},
+    {"SEMICOLON", mcrf::Key::Semicolon, "Semicolon"},
+    {"COMMA", mcrf::Key::Comma, "Comma"},
+    {"PERIOD", mcrf::Key::Period, "Period"},
+    {"APOSTROPHE", mcrf::Key::Apostrophe, "Apostrophe"},
+    {"SLASH", mcrf::Key::Slash, "Slash"},
+    {"BACKSLASH", mcrf::Key::Backslash, "Backslash"},
+    {"GRAVE", mcrf::Key::Grave, "Grave"},
+    {"EQUAL", mcrf::Key::Equal, "Equal"},
+    {"HYPHEN", mcrf::Key::Hyphen, "Hyphen"},
 
     // Whitespace and editing
-    {"SPACE", sf::Keyboard::Space, "Space"},
-    {"ENTER", sf::Keyboard::Enter, "Enter"},
-    {"BACKSPACE", sf::Keyboard::Backspace, "Backspace"},
-    {"TAB", sf::Keyboard::Tab, "Tab"},
+    {"SPACE", mcrf::Key::Space, "Space"},
+    {"ENTER", mcrf::Key::Enter, "Enter"},
+    {"BACKSPACE", mcrf::Key::Backspace, "Backspace"},
+    {"TAB", mcrf::Key::Tab, "Tab"},
 
     // Navigation
-    {"PAGE_UP", sf::Keyboard::PageUp, "PageUp"},
-    {"PAGE_DOWN", sf::Keyboard::PageDown, "PageDown"},
-    {"END", sf::Keyboard::End, "End"},
-    {"HOME", sf::Keyboard::Home, "Home"},
-    {"INSERT", sf::Keyboard::Insert, "Insert"},
-    {"DELETE", sf::Keyboard::Delete, "Delete"},
+    {"PAGE_UP", mcrf::Key::PageUp, "PageUp"},
+    {"PAGE_DOWN", mcrf::Key::PageDown, "PageDown"},
+    {"END", mcrf::Key::End, "End"},
+    {"HOME", mcrf::Key::Home, "Home"},
+    {"INSERT", mcrf::Key::Insert, "Insert"},
+    {"DELETE", mcrf::Key::Delete, "Delete"},
 
     // Numpad operators
-    {"ADD", sf::Keyboard::Add, "Add"},
-    {"SUBTRACT", sf::Keyboard::Subtract, "Subtract"},
-    {"MULTIPLY", sf::Keyboard::Multiply, "Multiply"},
-    {"DIVIDE", sf::Keyboard::Divide, "Divide"},
+    {"ADD", mcrf::Key::Add, "Add"},
+    {"SUBTRACT", mcrf::Key::Subtract, "Subtract"},
+    {"MULTIPLY", mcrf::Key::Multiply, "Multiply"},
+    {"DIVIDE", mcrf::Key::Divide, "Divide"},
 
     // Arrow keys
-    {"LEFT", sf::Keyboard::Left, "Left"},
-    {"RIGHT", sf::Keyboard::Right, "Right"},
-    {"UP", sf::Keyboard::Up, "Up"},
-    {"DOWN", sf::Keyboard::Down, "Down"},
+    {"LEFT", mcrf::Key::Left, "Left"},
+    {"RIGHT", mcrf::Key::Right, "Right"},
+    {"UP", mcrf::Key::Up, "Up"},
+    {"DOWN", mcrf::Key::Down, "Down"},
 
-    // Numpad numbers (sf::Keyboard::Numpad0 = 75 through Numpad9 = 84)
-    {"NUMPAD_0", sf::Keyboard::Numpad0, "Numpad0"},
-    {"NUMPAD_1", sf::Keyboard::Numpad1, "Numpad1"},
-    {"NUMPAD_2", sf::Keyboard::Numpad2, "Numpad2"},
-    {"NUMPAD_3", sf::Keyboard::Numpad3, "Numpad3"},
-    {"NUMPAD_4", sf::Keyboard::Numpad4, "Numpad4"},
-    {"NUMPAD_5", sf::Keyboard::Numpad5, "Numpad5"},
-    {"NUMPAD_6", sf::Keyboard::Numpad6, "Numpad6"},
-    {"NUMPAD_7", sf::Keyboard::Numpad7, "Numpad7"},
-    {"NUMPAD_8", sf::Keyboard::Numpad8, "Numpad8"},
-    {"NUMPAD_9", sf::Keyboard::Numpad9, "Numpad9"},
+    // Numpad numbers (mcrf::Key::Numpad0 = 75 through Numpad9 = 84)
+    {"NUMPAD_0", mcrf::Key::Numpad0, "Numpad0"},
+    {"NUMPAD_1", mcrf::Key::Numpad1, "Numpad1"},
+    {"NUMPAD_2", mcrf::Key::Numpad2, "Numpad2"},
+    {"NUMPAD_3", mcrf::Key::Numpad3, "Numpad3"},
+    {"NUMPAD_4", mcrf::Key::Numpad4, "Numpad4"},
+    {"NUMPAD_5", mcrf::Key::Numpad5, "Numpad5"},
+    {"NUMPAD_6", mcrf::Key::Numpad6, "Numpad6"},
+    {"NUMPAD_7", mcrf::Key::Numpad7, "Numpad7"},
+    {"NUMPAD_8", mcrf::Key::Numpad8, "Numpad8"},
+    {"NUMPAD_9", mcrf::Key::Numpad9, "Numpad9"},
 
-    // Function keys (sf::Keyboard::F1 = 85 through F15 = 99)
-    {"F1", sf::Keyboard::F1, "F1"},
-    {"F2", sf::Keyboard::F2, "F2"},
-    {"F3", sf::Keyboard::F3, "F3"},
-    {"F4", sf::Keyboard::F4, "F4"},
-    {"F5", sf::Keyboard::F5, "F5"},
-    {"F6", sf::Keyboard::F6, "F6"},
-    {"F7", sf::Keyboard::F7, "F7"},
-    {"F8", sf::Keyboard::F8, "F8"},
-    {"F9", sf::Keyboard::F9, "F9"},
-    {"F10", sf::Keyboard::F10, "F10"},
-    {"F11", sf::Keyboard::F11, "F11"},
-    {"F12", sf::Keyboard::F12, "F12"},
-    {"F13", sf::Keyboard::F13, "F13"},
-    {"F14", sf::Keyboard::F14, "F14"},
-    {"F15", sf::Keyboard::F15, "F15"},
+    // Function keys (mcrf::Key::F1 = 85 through F15 = 99)
+    {"F1", mcrf::Key::F1, "F1"},
+    {"F2", mcrf::Key::F2, "F2"},
+    {"F3", mcrf::Key::F3, "F3"},
+    {"F4", mcrf::Key::F4, "F4"},
+    {"F5", mcrf::Key::F5, "F5"},
+    {"F6", mcrf::Key::F6, "F6"},
+    {"F7", mcrf::Key::F7, "F7"},
+    {"F8", mcrf::Key::F8, "F8"},
+    {"F9", mcrf::Key::F9, "F9"},
+    {"F10", mcrf::Key::F10, "F10"},
+    {"F11", mcrf::Key::F11, "F11"},
+    {"F12", mcrf::Key::F12, "F12"},
+    {"F13", mcrf::Key::F13, "F13"},
+    {"F14", mcrf::Key::F14, "F14"},
+    {"F15", mcrf::Key::F15, "F15"},
 
     // Misc
-    {"PAUSE", sf::Keyboard::Pause, "Pause"},
+    {"PAUSE", mcrf::Key::Pause, "Pause"},
 
     // Unknown key (for completeness)
-    {"UNKNOWN", sf::Keyboard::Unknown, "Unknown"},
+    {"UNKNOWN", mcrf::Key::Unknown, "Unknown"},
 };
 
 static const int NUM_KEY_ENTRIES = sizeof(key_table) / sizeof(key_table[0]);
@@ -181,14 +181,14 @@ const char* PyKey::name_of(int value) {
     throw std::out_of_range("PyKey::name_of: no key with value " + std::to_string(value));
 }
 
-sf::Keyboard::Key PyKey::from_legacy_string(const char* name) {
+mcrf::Key PyKey::from_legacy_string(const char* name) {
     for (int i = 0; i < NUM_KEY_ENTRIES; i++) {
         if (strcmp(key_table[i].legacy, name) == 0 ||
             strcmp(key_table[i].name, name) == 0) {
-            return static_cast<sf::Keyboard::Key>(key_table[i].value);
+            return static_cast<mcrf::Key>(key_table[i].value);
         }
     }
-    return sf::Keyboard::Unknown;
+    return mcrf::Key::Unknown;
 }
 
 PyObject* PyKey::create_enum_class(PyObject* module) {
@@ -276,7 +276,7 @@ PyObject* PyKey::create_enum_class(PyObject* module) {
     return key_class;
 }
 
-int PyKey::from_arg(PyObject* arg, sf::Keyboard::Key* out_key) {
+int PyKey::from_arg(PyObject* arg, mcrf::Key* out_key) {
     // Accept Key enum member
     if (key_enum_class && PyObject_TypeCheck(arg, (PyTypeObject*)key_enum_class)) {
         PyObject* value = PyObject_GetAttrString(arg, "value");
@@ -288,7 +288,7 @@ int PyKey::from_arg(PyObject* arg, sf::Keyboard::Key* out_key) {
         if (val == -1 && PyErr_Occurred()) {
             return 0;
         }
-        *out_key = static_cast<sf::Keyboard::Key>(val);
+        *out_key = static_cast<mcrf::Key>(val);
         return 1;
     }
 
@@ -298,12 +298,12 @@ int PyKey::from_arg(PyObject* arg, sf::Keyboard::Key* out_key) {
         if (val == -1 && PyErr_Occurred()) {
             return 0;
         }
-        if (val >= -1 && val < sf::Keyboard::KeyCount) {
-            *out_key = static_cast<sf::Keyboard::Key>(val);
+        if (val >= -1 && val < mcrf::Key::KeyCount) {
+            *out_key = static_cast<mcrf::Key>(val);
             return 1;
         }
         PyErr_Format(PyExc_ValueError,
-            "Invalid Key value: %ld. Must be -1 (Unknown) to %d.", val, sf::Keyboard::KeyCount - 1);
+            "Invalid Key value: %ld. Must be -1 (Unknown) to %d.", val, mcrf::Key::KeyCount - 1);
         return 0;
     }
 
@@ -316,7 +316,7 @@ int PyKey::from_arg(PyObject* arg, sf::Keyboard::Key* out_key) {
 
         for (int i = 0; i < NUM_KEY_ENTRIES; i++) {
             if (strcmp(name, key_table[i].name) == 0) {
-                *out_key = static_cast<sf::Keyboard::Key>(key_table[i].value);
+                *out_key = static_cast<mcrf::Key>(key_table[i].value);
                 return 1;
             }
         }

@@ -306,7 +306,7 @@ PyObject* treeState(PyObject*, PyObject*)
                                      : Py_NewRef(Py_None));
     {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
         sf::RenderTexture rt;
-        const sf::FloatRect b = view->layoutBounds();
+        const mcrf::FloatRect b = view->layoutBounds();
         if (!rt.create(static_cast<unsigned>(b.left + b.width) + 1, static_cast<unsigned>(b.top + b.height) + 1)) {
             PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.tree_state: no render target");
             return nullptr;
@@ -429,7 +429,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         mcrf::PyRef history(block ? strList(c->input()->history) : nullptr);
         if (!history) return nullptr;
         const std::string log = c->log()->logText(), input = c->input()->text(), last = c->lastRunBytes();
-        const sf::Vector2f es = c->expandedSize();
+        const mcrf::Vector2f es = c->expandedSize();
         console = mcrf::PyRef(Py_BuildValue(
             "{s:O,s:O,s:s,s:s#,s:s#,s:s#,s:O,s:s,s:O,s:O,s:s,s:(ff),s:(ff),s:(ff)}", "visible",
             tools.consoleVisible() ? Py_True : Py_False, "focused", tools.focusWithin(c) ? Py_True : Py_False,
@@ -451,7 +451,7 @@ PyObject* consoleState(PyObject*, PyObject*)
             for (const auto& part : *parts) {
                 if (!part || part->derived_type() != PyObjectsEnum::UIBUTTON || !part->visible) continue;
                 auto* b = static_cast<UIButton*>(part.get());
-                const sf::FloatRect r = b->layoutBounds();
+                const mcrf::FloatRect r = b->layoutBounds();
                 mcrf::PyRef rect(Py_BuildValue("(ffff)", panel->position.x + r.left, panel->position.y + r.top,
                                                r.width, r.height));
                 const std::string key = std::string(tool) + ":" + b->icon;
@@ -461,7 +461,7 @@ PyObject* consoleState(PyObject*, PyObject*)
     if (auto* c = tools.console(); c && console.get() != Py_None) {
         if (PyDict_SetItemString(console.get(), "log_scroll", mcrf::PyRef(PyLong_FromLongLong(c->log()->scrollOffset())).get()) < 0)
             return nullptr;
-        const sf::FloatRect lr = c->log()->layoutBounds();
+        const mcrf::FloatRect lr = c->log()->layoutBounds();
         auto content = c->content();
         mcrf::PyRef rect(Py_BuildValue("(ffff)", c->position.x + content->position.x + lr.left,
                                        c->position.y + content->position.y + lr.top, lr.width, lr.height));
@@ -470,7 +470,7 @@ PyObject* consoleState(PyObject*, PyObject*)
     mcrf::PyRef editor(Py_NewRef(Py_None));
     if (auto* e = tools.editor()) {
         const std::string text = e->editor()->text();
-        const sf::Vector2f es = e->expandedSize();
+        const mcrf::Vector2f es = e->expandedSize();
         editor = mcrf::PyRef(Py_BuildValue("{s:O,s:O,s:O,s:s#,s:s,s:s,s:(ff),s:(ff)}", "visible",
                                            tools.editorVisible() ? Py_True : Py_False, "open",
                                            tools.editorOpen() ? Py_True : Py_False, "focused",
@@ -502,7 +502,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         };
         if (!walk(0, 0)) return nullptr;
         const std::string detail = x->detail()->text();
-        const sf::FloatRect tr = tree.layoutBounds();
+        const mcrf::FloatRect tr = tree.layoutBounds();
         {   // the overlay is not in automation.screenshot(): draw the tree offscreen so its cells are current
             sf::RenderTexture rt;
             if (!rt.create(static_cast<unsigned>(tr.left + tr.width) + 1, static_cast<unsigned>(tr.top + tr.height) + 1)) {
@@ -514,7 +514,7 @@ PyObject* consoleState(PyObject*, PyObject*)
         TerminalLayer* term = tree.surface().term();
         const std::string screen = term ? term->screenText() : std::string();
         auto content = x->content();
-        const sf::Vector2f es = x->expandedSize();
+        const mcrf::Vector2f es = x->expandedSize();
         explorer = mcrf::PyRef(Py_BuildValue(
             "{s:s#,s:i,s:(ii),s:O,s:O,s:s,s:s#,s:O,s:O,s:(ffff),s:(ff),s:(ff),s:i}", "screen", screen.data(),
             (Py_ssize_t)screen.size(), "view_rows", view_rows, "cell", tree.cellSize().x, tree.cellSize().y, "visible",
@@ -557,7 +557,7 @@ PyObject* windowImage(PyObject*, PyObject* arg)
         PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_image: no render target");
         return nullptr;
     }
-    rt.clear(sf::Color::Transparent);
+    rt.clear(mcrf::Color::Transparent);
     rt.draw(sf::Sprite(tex));
     McRFPy_API::game->overlay().draw(rt);
     rt.display();

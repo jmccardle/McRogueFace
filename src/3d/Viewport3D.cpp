@@ -66,7 +66,7 @@ Viewport3D::Viewport3D()
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
     liveViewports().push_back(this);
-    position = sf::Vector2f(0, 0);
+    position = mcrf::Vector2f(0, 0);
     camera_.setAspect(size_.x / size_.y);
 }
 
@@ -76,7 +76,7 @@ Viewport3D::Viewport3D(float x, float y, float width, float height)
     , billboards_(std::make_shared<std::vector<std::shared_ptr<Billboard>>>())
 {
     liveViewports().push_back(this);
-    position = sf::Vector2f(x, y);
+    position = mcrf::Vector2f(x, y);
     camera_.setAspect(size_.x / size_.y);
 }
 
@@ -108,7 +108,7 @@ Viewport3D::~Viewport3D() {
 // UIDrawable Interface
 // =============================================================================
 
-void Viewport3D::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
 #ifdef MCRF_HAS_GL
@@ -175,8 +175,8 @@ PyObjectsEnum Viewport3D::derived_type() {
     return PyObjectsEnum::UIVIEWPORT3D;
 }
 
-sf::FloatRect Viewport3D::layoutBounds() const {
-    return sf::FloatRect(position.x, position.y, size_.x, size_.y);
+mcrf::FloatRect Viewport3D::layoutBounds() const {
+    return mcrf::FloatRect(position.x, position.y, size_.x, size_.y);
 }
 
 void Viewport3D::move(float dx, float dy) {
@@ -212,15 +212,15 @@ void Viewport3D::setInternalResolution(int width, int height) {
 // Fog Settings
 // =============================================================================
 
-void Viewport3D::setFogColor(const sf::Color& color) {
+void Viewport3D::setFogColor(const mcrf::Color& color) {
     fogColor_ = vec3(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
 }
 
-sf::Color Viewport3D::getFogColor() const {
-    return sf::Color(
-        static_cast<sf::Uint8>(fogColor_.x * 255),
-        static_cast<sf::Uint8>(fogColor_.y * 255),
-        static_cast<sf::Uint8>(fogColor_.z * 255)
+mcrf::Color Viewport3D::getFogColor() const {
+    return mcrf::Color(
+        static_cast<std::uint8_t>(fogColor_.x * 255),
+        static_cast<std::uint8_t>(fogColor_.y * 255),
+        static_cast<std::uint8_t>(fogColor_.z * 255)
     );
 }
 
@@ -245,21 +245,21 @@ bool Viewport3D::setLightDirection(const vec3& dir) {
     return true;
 }
 
-static vec3 colorToLinear(const sf::Color& c) {
+static vec3 colorToLinear(const mcrf::Color& c) {
     return vec3(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f);
 }
 
-static sf::Color linearToColor(const vec3& v) {
+static mcrf::Color linearToColor(const vec3& v) {
     auto ch = [](float f) {
-        return static_cast<sf::Uint8>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
+        return static_cast<std::uint8_t>(std::lround(std::min(std::max(f, 0.0f), 1.0f) * 255.0f));
     };
-    return sf::Color(ch(v.x), ch(v.y), ch(v.z));
+    return mcrf::Color(ch(v.x), ch(v.y), ch(v.z));
 }
 
-void Viewport3D::setLightColor(const sf::Color& color) { lightColor_ = colorToLinear(color); }
-sf::Color Viewport3D::getLightColor() const { return linearToColor(lightColor_); }
-void Viewport3D::setAmbientColor(const sf::Color& color) { ambientColor_ = colorToLinear(color); }
-sf::Color Viewport3D::getAmbientColor() const { return linearToColor(ambientColor_); }
+void Viewport3D::setLightColor(const mcrf::Color& color) { lightColor_ = colorToLinear(color); }
+mcrf::Color Viewport3D::getLightColor() const { return linearToColor(lightColor_); }
+void Viewport3D::setAmbientColor(const mcrf::Color& color) { ambientColor_ = colorToLinear(color); }
+mcrf::Color Viewport3D::getAmbientColor() const { return linearToColor(ambientColor_); }
 
 void Viewport3D::setFogRange(float nearDist, float farDist) {
     fogNear_ = nearDist;
@@ -1222,7 +1222,7 @@ void Viewport3D::render3DContent() {
 #endif
 }
 
-void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
+void Viewport3D::blitToScreen(mcrf::Vector2f offset, sf::RenderTarget& target) {
     // #612: blitTexture_ IS the FBO's colour attachment (see initFBO): draw it, scaled from
     // render_resolution to the viewport's size, nearest-neighbour. An ordinary SFML sprite
     // draw, so it goes to whatever the target is (the window, a screenshot's offscreen
@@ -1238,13 +1238,13 @@ void Viewport3D::blitToScreen(sf::Vector2f offset, sf::RenderTarget& target) {
     sf::Sprite sprite(*blitTexture_);
 #if !defined(MCRF_SDL2)
     // GL rows run bottom-up: flip V with a negative-height texture rect.
-    sprite.setTextureRect(sf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
+    sprite.setTextureRect(mcrf::IntRect(0, internalHeight_, internalWidth_, -internalHeight_));
 #endif
     sprite.setPosition(position + offset);
     sprite.setScale(size_.x / internalWidth_, size_.y / internalHeight_);
     // UIDrawable opacity, premultiplied (see above)
-    const auto o = static_cast<sf::Uint8>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
-    sprite.setColor(sf::Color(o, o, o, o));
+    const auto o = static_cast<std::uint8_t>(255.0f * std::clamp(opacity, 0.0f, 1.0f));
+    sprite.setColor(mcrf::Color(o, o, o, o));
     target.draw(sprite, kPremultipliedBlend);
 }
 
@@ -1277,7 +1277,7 @@ bool Viewport3D::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool Viewport3D::setProperty(const std::string& name, const sf::Color& value) {
+bool Viewport3D::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "bg_color") { bgColor_ = value; return true; }
     if (name == "fog_color") { setFogColor(value); return true; }
     if (name == "light_color") { setLightColor(value); return true; }
@@ -1285,7 +1285,7 @@ bool Viewport3D::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool Viewport3D::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool Viewport3D::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
@@ -1298,7 +1298,7 @@ bool Viewport3D::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool Viewport3D::getProperty(const std::string& name, sf::Color& value) const {
+bool Viewport3D::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "bg_color") { value = bgColor_; return true; }
     if (name == "fog_color") { value = getFogColor(); return true; }
     if (name == "light_color") { value = getLightColor(); return true; }
@@ -1306,7 +1306,7 @@ bool Viewport3D::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool Viewport3D::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool Viewport3D::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
@@ -1369,7 +1369,7 @@ static PyObject* Viewport3D_get_pos(PyViewport3DObject* self, void* closure) {
 }
 
 static int Viewport3D_set_pos(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Vector2f pos;
+    mcrf::Vector2f pos;
     if (!mcrf::to_vector2f(value, pos, "pos")) return -1;
     self->data->assignPosition(pos);  // #426: shared with animation
     return 0;
@@ -1421,11 +1421,11 @@ static int Viewport3D_set_h(PyViewport3DObject* self, PyObject* value, void* clo
 }
 
 static PyObject* Viewport3D_get_size(PyViewport3DObject* self, void* closure) {
-    return PyVector(sf::Vector2f(self->data->getWidth(), self->data->getHeight())).pyObject();
+    return PyVector(mcrf::Vector2f(self->data->getWidth(), self->data->getHeight())).pyObject();
 }
 
 static int Viewport3D_set_size(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Vector2f size;
+    mcrf::Vector2f size;
     if (!mcrf::to_vector2f(value, size, "size")) return -1;
     self->data->assignSize(size);
     return 0;
@@ -1609,7 +1609,7 @@ static PyObject* Viewport3D_get_bg_color(PyViewport3DObject* self, void* closure
 }
 
 static int Viewport3D_set_bg_color(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setBackgroundColor(color);
     return 0;
@@ -1673,7 +1673,7 @@ static PyObject* Viewport3D_get_fog_color(PyViewport3DObject* self, void* closur
 }
 
 static int Viewport3D_set_fog_color(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setFogColor(color);
     return 0;
@@ -1707,7 +1707,7 @@ static PyObject* Viewport3D_get_light_color(PyViewport3DObject* self, void* clos
 }
 
 static int Viewport3D_set_light_color(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;
     self->data->setLightColor(color);
     return 0;
@@ -1718,7 +1718,7 @@ static PyObject* Viewport3D_get_ambient_color(PyViewport3DObject* self, void* cl
 }
 
 static int Viewport3D_set_ambient_color(PyViewport3DObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;
     self->data->setAmbientColor(color);
     return 0;
@@ -1960,14 +1960,14 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 
     // Position
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f pos;
+        mcrf::Vector2f pos;
         if (!mcrf::to_vector2f(pos_obj, pos, "pos")) return -1;
         self->data->position = pos;
     }
 
     // Size
     if (size_obj && size_obj != Py_None) {
-        sf::Vector2f sz;
+        mcrf::Vector2f sz;
         if (!mcrf::to_vector2f(size_obj, sz, "size")) return -1;  // checked converter (#540)
         self->data->setSize(sz.x, sz.y);
     }
@@ -2007,7 +2007,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 
     // Background color
     if (bg_color_obj && bg_color_obj != Py_None) {
-        sf::Color bg;
+        mcrf::Color bg;
         if (!PyColor::to_color(bg_color_obj, bg)) return -1;  // #450
         self->data->setBackgroundColor(bg);
     }
@@ -2020,7 +2020,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
 
     // Fog color
     if (fog_color_obj && fog_color_obj != Py_None) {
-        sf::Color fc;
+        mcrf::Color fc;
         if (!PyColor::to_color(fog_color_obj, fc)) return -1;  // #450
         self->data->setFogColor(fc);
     }
@@ -2034,12 +2034,12 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
         if (!Viewport3D_apply_light_dir(*self->data, light_dir_obj)) return -1;
     }
     if (light_color_obj && light_color_obj != Py_None) {
-        sf::Color c;
+        mcrf::Color c;
         if (!PyColor::to_color(light_color_obj, c)) return -1;
         self->data->setLightColor(c);
     }
     if (ambient_color_obj && ambient_color_obj != Py_None) {
-        sf::Color c;
+        mcrf::Color c;
         if (!PyColor::to_color(ambient_color_obj, c)) return -1;
         self->data->setAmbientColor(c);
     }
@@ -2330,7 +2330,7 @@ static PyObject* Viewport3D_get_dijkstra_map(PyViewport3DObject* self, PyObject*
 
     auto dijkstra = std::make_shared<DijkstraMap>(std::static_pointer_cast<const NavSource>(vp),
                                                   req.roots, diagonal_cost, req.radius,
-                                                  req.heuristic, std::vector<sf::Vector2i>());
+                                                  req.heuristic, std::vector<mcrf::Vector2i>());
     return DijkstraMap::pyobject_for(dijkstra);
 }
 

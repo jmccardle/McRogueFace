@@ -59,9 +59,9 @@ class GridData;
 //} PyUIEntityObject;
 
 // helper methods with no namespace requirement
-PyObject* sfVector2f_to_PyObject(sf::Vector2f vector);
+PyObject* sfVector2f_to_PyObject(mcrf::Vector2f vector);
 // Callers detect failure with PyErr_Occurred(); `what` names the argument in errors.
-sf::Vector2f PyObject_to_sfVector2f(PyObject* obj, const char* what = "value");
+mcrf::Vector2f PyObject_to_sfVector2f(PyObject* obj, const char* what = "value");
 
 class UIEntity : public std::enable_shared_from_this<UIEntity>
 {
@@ -114,9 +114,9 @@ public:
     // Set by set_perspective_map(); cleared after the one-shot full demote.
     bool perspective_full_demote_pending = false;
     UISprite sprite;
-    sf::Vector2f position; //(x,y) in grid coordinates; float for animation
-    sf::Vector2i cell_position{0, 0}; // #295: integer logical position (decoupled from float position)
-    sf::Vector2f sprite_offset; // pixel offset for oversized sprites (applied pre-zoom)
+    mcrf::Vector2f position; //(x,y) in grid coordinates; float for animation
+    mcrf::Vector2i cell_position{0, 0}; // #295: integer logical position (decoupled from float position)
+    mcrf::Vector2f sprite_offset; // pixel offset for oversized sprites (applied pre-zoom)
     int tile_width = 1;  // #236: entity size in tiles (for multi-tile entities)
     int tile_height = 1;
     std::vector<int> sprite_grid; // #237: per-tile sprite indices (row-major, -1 = empty)
@@ -137,13 +137,13 @@ public:
     // Caches the visibility bitmap from the last FOV computation so that
     // entities that haven't moved skip recomputation entirely.
     struct TargetFOVCache {
-        sf::Vector2i origin{-1, -1};
+        mcrf::Vector2i origin{-1, -1};
         int radius = -1;
         uint32_t transparency_gen = 0;
         std::vector<bool> visibility; // (2*radius+1)^2 bitmap
         int vis_side = 0; // 2*radius+1
 
-        bool isValid(sf::Vector2i pos, int r, uint32_t gen) const {
+        bool isValid(mcrf::Vector2i pos, int r, uint32_t gen) const {
             return vis_side > 0 && pos == origin && r == radius && gen == transparency_gen;
         }
         bool isVisible(int x, int y) const {
@@ -153,7 +153,7 @@ public:
             return visibility[dy * vis_side + dx];
         }
     } target_fov_cache;
-    //void render(sf::Vector2f); //override final;
+    //void render(mcrf::Vector2f); //override final;
 
     UIEntity();
     ~UIEntity();
@@ -165,38 +165,38 @@ public:
     // #423: position, opacity and sprite offset setters. Attribute assignment and
     // animation both write through these. draw_pos is in tiles; x/y/pos are pixels,
     // draw_pos * the grid's cell size, so they exist only while the entity is on a grid.
-    void assignDrawPos(sf::Vector2f tiles);
+    void assignDrawPos(mcrf::Vector2f tiles);
     // #431: the one writer of cell_position after construction. Setting the cell is a
     // teleport: draw_pos snaps to it (smooth movement = animating draw_pos). The
     // grid's spatial hash is keyed on cell_position, so it is re-bucketed here.
-    void assignCell(sf::Vector2i cell);
-    bool cellPixelSize(sf::Vector2f& out) const;  // false when not on a grid
+    void assignCell(mcrf::Vector2i cell);
+    bool cellPixelSize(mcrf::Vector2f& out) const;  // false when not on a grid
     void assignOpacity(float o);
-    void assignSpriteOffset(sf::Vector2f px);
+    void assignSpriteOffset(mcrf::Vector2f px);
 
     // Property system for animations. Every name is a readable attribute, in that
     // attribute's units (#423, #426).
     bool setProperty(const std::string& name, float value);
     bool setProperty(const std::string& name, int value);
-    bool setProperty(const std::string& name, const sf::Vector2f& value);
-    bool setProperty(const std::string& name, const sf::Color& value) { return false; }
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value);
+    bool setProperty(const std::string& name, const mcrf::Color& value) { return false; }
     bool setProperty(const std::string& name, const std::string& value) { return false; }
     bool getProperty(const std::string& name, float& value) const;
     bool getProperty(const std::string& name, int& value) const;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const;
-    bool getProperty(const std::string& name, sf::Color& value) const { return false; }
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const;
+    bool getProperty(const std::string& name, mcrf::Color& value) const { return false; }
     bool getProperty(const std::string& name, std::string& value) const { return false; }
     bool hasProperty(const std::string& name) const;
     bool checkFloatTarget(const std::string& name, float final_value) const { return true; }
-    bool checkVec2Target(const std::string& name, const sf::Vector2f& final_value) const { return true; }
-    bool checkSize(sf::Vector2f) const { return true; }
+    bool checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const { return true; }
+    bool checkSize(mcrf::Vector2f) const { return true; }
 
     // Animation shorthand helper - creates and starts an animation on this entity
     // Returns a PyAnimation object. Used by the .animate() method.
     static PyObject* animate(PyUIEntityObject* self, PyObject* args, PyObject* kwds);
 
     // Methods that delegate to sprite
-    sf::FloatRect layoutBounds() const { return sprite.layoutBounds(); }
+    mcrf::FloatRect layoutBounds() const { return sprite.layoutBounds(); }
     void move(float dx, float dy) { sprite.move(dx, dy); position.x += dx; position.y += dy; }
     void resize(float w, float h) { /* Entities don't support direct resizing */ }
     

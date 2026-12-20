@@ -20,12 +20,12 @@ namespace {
 
 // Descend `kids` (draw order: the last is on top) at `p`, a point in the kids' parent space.
 // On a hit, `rev` holds the path from the target up to the first of these kids (reversed).
-bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, HitPath* passive)
+bool descend(const Children& kids, mcrf::Vector2f p, unsigned mask, HitPath& rev, HitPath* passive)
 {
     for (auto it = kids.rbegin(); it != kids.rend(); ++it) {
         const auto& child = *it;
         if (!child || !child->visible) continue;
-        const sf::Vector2f local = child->parentToLocal(p);
+        const mcrf::Vector2f local = child->parentToLocal(p);
         const bool inside = child->containsLocal(local);
         // A child drawn outside an unclipped parent is still where it is drawn (plan row 9).
         if ((inside || !child->clipsChildren()) && child->childrenHitAt(local)) {
@@ -49,7 +49,7 @@ bool descend(const Children& kids, sf::Vector2f p, unsigned mask, HitPath& rev, 
 
 }  // namespace
 
-HitPath hitTest(const InputRoot& root, sf::Vector2f pos, HitClass cls, HitPath* passive)
+HitPath hitTest(const InputRoot& root, mcrf::Vector2f pos, HitClass cls, HitPath* passive)
 {
     HitPath rev;
     if (!root.children || !root.visible) return rev;
@@ -84,7 +84,7 @@ const InputRoot* rootOf(const std::vector<InputRoot>& stack, const UIDrawable& n
     return nullptr;
 }
 
-bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out)
+bool globalToLocal(const InputRoot& root, const UIDrawable& node, mcrf::Vector2f pos, mcrf::Vector2f& out)
 {
     std::shared_ptr<UIDrawable> top;
     for (auto p = node.getParent(); p; p = p->getParent()) top = p;
@@ -148,7 +148,7 @@ void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind
     deliver(d, ev, ev.pos, &d, true);
 }
 
-InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
+InputResult deliver(UIDrawable& node, const InputEvent& ev, mcrf::Vector2f local,
                     UIDrawable* target, bool over)
 {
     InputEvent e = ev;

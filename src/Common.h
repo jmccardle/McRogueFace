@@ -24,6 +24,9 @@
     #define MCRF_GRAPHICS_BACKEND "sfml"
 #endif
 
+// #754: mcrf::Vector2f, mcrf::Color, mcrf::Key, ... (engine names for the backend's types)
+#include "EngineTypes.h"
+
 // Maximum dimension for grids, layers, and heightmaps (8192x8192 = 256MB of float data)
 // Prevents integer overflow in size calculations and limits memory allocation
 constexpr int GRID_MAX = 8192;

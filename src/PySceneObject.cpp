@@ -395,11 +395,11 @@ static int PySceneClass_set_pos(PySceneObject* self, PyObject* value, void* clos
     }
 
     // The checked converter: a Vector or a 2-sequence of numbers; nan/inf is ValueError (#540)
-    sf::Vector2f v;
+    mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "pos")) return -1;
     float x = v.x, y = v.y;
 
-    self->scene->position = sf::Vector2f(x, y);
+    self->scene->position = mcrf::Vector2f(x, y);
     return 0;
 }
 
@@ -555,7 +555,7 @@ void PySceneClass::call_update(PySceneObject* self, float dt)
     }
 }
 
-void PySceneClass::call_on_resize(PySceneObject* self, sf::Vector2u new_size)
+void PySceneClass::call_on_resize(PySceneObject* self, mcrf::Vector2u new_size)
 {
     PyObject* method = PyObject_GetAttrString((PyObject*)self, "on_resize");
     if (method && PyCallable_Check(method)) {
@@ -788,7 +788,7 @@ void McRFPy_API::updatePythonScenes(float dt)
 }
 
 // Helper function to trigger resize events on Python scenes
-void McRFPy_API::triggerResize(sf::Vector2u new_size)
+void McRFPy_API::triggerResize(mcrf::Vector2u new_size)
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) return;

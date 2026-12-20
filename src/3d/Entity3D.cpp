@@ -1111,7 +1111,7 @@ PyObject* Entity3D::get_color(PyEntity3DObject* self, void* closure)
 
 int Entity3D::set_color(PyEntity3DObject* self, PyObject* value, void* closure)
 {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->color_ = color;
     return 0;

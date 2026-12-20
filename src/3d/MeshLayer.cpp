@@ -235,7 +235,7 @@ void MeshLayer::applyTextureRanges(const std::vector<TextureRange>& ranges) {
     if (!texture_) {
         throw std::invalid_argument("the layer has no texture: set texture before apply_texture_ranges");
     }
-    const sf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
+    const mcrf::Vector2u texSize = texture_->getSFMLTexture()->getSize();
     if (texSize.x == 0 || texSize.y == 0) {
         throw std::invalid_argument("the layer's texture has no pixels");
     }

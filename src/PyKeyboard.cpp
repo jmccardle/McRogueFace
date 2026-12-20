@@ -67,9 +67,9 @@ PyObject* PyKeyboard::subscript(PyObject* self, PyObject* key)
 {
     GameEngine* game = running_game();
     if (!game) return NULL;
-    sf::Keyboard::Key k;
+    mcrf::Key k;
     if (!PyKey::from_arg(key, &k)) return NULL;
-    if (k == sf::Keyboard::Unknown) {
+    if (k == mcrf::Key::Unknown) {
         PyErr_SetString(PyExc_ValueError, "keyboard[]: Key.UNKNOWN is not a key that can be held");
         return NULL;
     }

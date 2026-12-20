@@ -27,7 +27,7 @@ namespace {
 
 // Lay an sf::Text out for `utf8` in the theme's (or the override's) font. False with no font.
 bool styleText(sf::Text& t, const std::string& utf8, const mcrf::widgets::FontChoice& fc, const mcrf::Theme& theme,
-               sf::Color colour)
+               mcrf::Color colour)
 {
     auto font = mcrf::widgets::effectiveFont(fc, theme);
     if (!font) return false;
@@ -40,7 +40,7 @@ bool styleText(sf::Text& t, const std::string& utf8, const mcrf::widgets::FontCh
 
 // The box the text needs: its ink width (getLocalBounds, on every backend), and the font's line
 // height (so one-glyph labels of different shapes get the same height and baseline).
-sf::Vector2f textExtent(const sf::Text& t)
+mcrf::Vector2f textExtent(const sf::Text& t)
 {
     const sf::Font* f = t.getFont();
     const float line = f ? f->getLineSpacing(t.getCharacterSize()) : static_cast<float>(t.getCharacterSize());
@@ -49,10 +49,10 @@ sf::Vector2f textExtent(const sf::Text& t)
 
 // Draw `t` centred in a box at `topleft` of `size`: horizontally by its ink, vertically by the
 // line (the same baseline for every label of a size).
-void drawCentred(sf::Text& t, sf::Vector2f topleft, sf::Vector2f size, sf::RenderTarget& target)
+void drawCentred(sf::Text& t, mcrf::Vector2f topleft, mcrf::Vector2f size, sf::RenderTarget& target)
 {
-    const sf::FloatRect ink = t.getLocalBounds();
-    const sf::Vector2f ext = textExtent(t);
+    const mcrf::FloatRect ink = t.getLocalBounds();
+    const mcrf::Vector2f ext = textExtent(t);
     t.setPosition(std::round(topleft.x + (size.x - ink.width) / 2.f - ink.left),
                   std::round(topleft.y + (size.y - ext.y) / 2.f));
     target.draw(t);
@@ -62,16 +62,16 @@ void drawCentred(sf::Text& t, sf::Vector2f topleft, sf::Vector2f size, sf::Rende
 
 namespace mcrf {
 
-sf::Vector2f Tooltip::measure()
+mcrf::Vector2f Tooltip::measure()
 {
     const Theme& t = themeOf(own_theme);
     if (!styleText(label_, text, font_choice, t, t.tooltip_text)) return size_;
-    const sf::Vector2f ext = textExtent(label_);
+    const mcrf::Vector2f ext = textExtent(label_);
     size_ = {std::ceil(ext.x + 2.f * t.padding), std::ceil(ext.y + 2.f * t.padding)};
     return size_;
 }
 
-void Tooltip::render(sf::Vector2f offset, sf::RenderTarget& target)
+void Tooltip::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible) return;
     const Theme& t = themeOf(own_theme);
@@ -104,7 +104,7 @@ void UIButton::fitSize()
     if (!auto_size) return;
     const mcrf::Theme& t = theme();
     if (!styleText(label_, shownIcon(), font_choice, t, t.button_icon)) return;
-    const sf::Vector2f ext = textExtent(label_);
+    const mcrf::Vector2f ext = textExtent(label_);
     // Square at least: a one-glyph icon is as wide as it is tall.
     const float h = std::ceil(ext.y + 2.f * t.padding);
     const float w = std::max(h, std::ceil(ext.x + 2.f * t.padding));
@@ -121,16 +121,16 @@ void UIButton::resize(float w, float h)
     markDirty();
 }
 
-void UIButton::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UIButton::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     if (!visible) return;
     fitSize();   // the theme's font or padding may have changed
     const mcrf::Theme& t = theme();
-    sf::Color bg = t.button_bg;
+    mcrf::Color bg = t.button_bg;
     if (pressed_ && pressed_over_) bg = t.button_bg_pressed;
     else if (toggle && toggled) bg = t.button_bg_toggled;
     else if (hovered_) bg = t.button_bg_hover;
-    const sf::Color fg = toggle && toggled ? t.button_icon_toggled : t.button_icon;
+    const mcrf::Color fg = toggle && toggled ? t.button_icon_toggled : t.button_icon;
     box_.setPosition(offset + position);
     box_.setSize(size_);
     box_.setFillColor(mcrf::widgets::faded(bg, opacity));
@@ -152,7 +152,7 @@ InputResult UIButton::onInput(const mcrf::InputEvent& ev)
 {
     // #730: a Button acts on every left press, so on a draggable one the drag takes the left
     // button (as on a draggable TextArea): the mouse moves it, it is not pressed by clicking.
-    if (inDrag(ev) || (draggable_ && ev.kind == InputKind::MouseButton && ev.button == sf::Mouse::Left)) {
+    if (inDrag(ev) || (draggable_ && ev.kind == InputKind::MouseButton && ev.button == mcrf::MouseButton::Left)) {
         if (ev.kind == InputKind::MouseButton) hideTooltip();
         return UIDrawable::onInput(ev);
     }
@@ -184,7 +184,7 @@ InputResult UIButton::onInput(const mcrf::InputEvent& ev)
             return pythonInput(ev);
         case InputKind::MouseButton: {
             const InputResult py = pythonInput(ev);
-            if (ev.button != sf::Mouse::Left) return py;
+            if (ev.button != mcrf::MouseButton::Left) return py;
             if (ev.state == mcrf::KeyState::Pressed) {
                 hideTooltip();
                 if (py != InputResult::Pass || McRFPy_API::exitPending()) return py;   // on_click took it
@@ -278,25 +278,25 @@ void UIButton::showTooltip()
     tip_->text = *tooltip;
     tip_->own_theme = own_theme;
     tip_->font_choice = font_choice;
-    const sf::Vector2f sz = tip_->measure();
+    const mcrf::Vector2f sz = tip_->measure();
     // Where it goes: the engine overlay (window pixels) or the scene's popup layer (game
     // coordinates). Below the pointer, flipped and shifted to stay inside the root.
-    sf::Vector2f root_size;
+    mcrf::Vector2f root_size;
     tip_in_overlay_ = Resources::game->overlay().contains(*this);
     std::shared_ptr<Scene> scene;
     if (tip_in_overlay_) {
-        const sf::FloatRect r = Resources::game->overlay().root()->localBounds();
+        const mcrf::FloatRect r = Resources::game->overlay().root()->localBounds();
         root_size = {r.width, r.height};
     } else {
         const UIDrawable* top = this;
         for (auto p = getParent(); p; p = p->getParent()) top = p.get();
         scene = top->parent_scene.lock();
         if (!scene) return;
-        const sf::Vector2u res = Resources::game->getGameResolution();
+        const mcrf::Vector2u res = Resources::game->getGameResolution();
         root_size = {static_cast<float>(res.x), static_cast<float>(res.y)};
     }
     const float below = 20.f;   // clear of a typical pointer
-    sf::Vector2f p{pointer_.x, pointer_.y + below};
+    mcrf::Vector2f p{pointer_.x, pointer_.y + below};
     if (p.y + sz.y > root_size.y) p.y = pointer_.y - sz.y - 4.f;
     if (p.x + sz.x > root_size.x) p.x = root_size.x - sz.x;
     p.x = std::max(0.f, p.x);
@@ -662,12 +662,12 @@ int UIButton::init(PyUIButtonObject* self, PyObject* args, PyObject* kwds)
         return -1;
     auto& d = self->data;
     if (pos_obj && pos_obj != Py_None) {
-        sf::Vector2f p;
+        mcrf::Vector2f p;
         if (!mcrf::to_vector2f(pos_obj, p, "pos")) return -1;
         d->position = p;
     }
     if (size_obj && size_obj != Py_None) {
-        sf::Vector2f s;
+        mcrf::Vector2f s;
         if (!mcrf::to_vector2f(size_obj, s, "size")) return -1;
         if (s.x < 0 || s.y < 0) {
             PyErr_SetString(PyExc_ValueError, "size must not be negative");

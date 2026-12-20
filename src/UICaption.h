@@ -32,26 +32,26 @@ public:
     bool syncTextLayout();
     // syncTextLayout() for the Python-facing paths: ValueError when it fails.
     bool syncTextLayoutOrRaise();
-    void render(sf::Vector2f, sf::RenderTarget&) override final;
+    void render(mcrf::Vector2f, sf::RenderTarget&) override final;
     PyObjectsEnum derived_type() override final;
     
     // Geometry (#692): local (0, 0) is pos; the local shape is the ink box of the text,
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).
-    sf::FloatRect localBounds() const override;
-    sf::FloatRect layoutBounds() const override;
+    mcrf::FloatRect localBounds() const override;
+    mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     void onPositionChanged() override;
     
     // Property system for animations
     bool setProperty(const std::string& name, float value) override;
-    bool setProperty(const std::string& name, const sf::Color& value) override;
-    bool setProperty(const std::string& name, const sf::Vector2f& value) override;
+    bool setProperty(const std::string& name, const mcrf::Color& value) override;
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value) override;
     bool setProperty(const std::string& name, const std::string& value) override;
 
     bool getProperty(const std::string& name, float& value) const override;
-    bool getProperty(const std::string& name, sf::Color& value) const override;
-    bool getProperty(const std::string& name, sf::Vector2f& value) const override;
+    bool getProperty(const std::string& name, mcrf::Color& value) const override;
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const override;
     bool getProperty(const std::string& name, std::string& value) const override;
 
     bool hasProperty(const std::string& name) const override;

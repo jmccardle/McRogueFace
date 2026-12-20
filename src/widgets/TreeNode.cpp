@@ -439,13 +439,13 @@ bool checked_from(PyObject* value, std::optional<bool>& out)
     return true;
 }
 
-bool color_from(PyObject* value, std::optional<sf::Color>& out)
+bool color_from(PyObject* value, std::optional<mcrf::Color>& out)
 {
     if (value == Py_None) {
         out.reset();
         return true;
     }
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(value, c)) return false;
     out = c;
     return true;
@@ -643,7 +643,7 @@ int init(PyTreeNodeObject* self, PyObject* args, PyObject* kwds)
     // Parse everything first; change the node only when all of it is valid.
     std::string t, d, ic;
     std::optional<bool> ch;
-    std::optional<sf::Color> col;
+    std::optional<mcrf::Color> col;
     bool b = false, lz = false;
     std::vector<std::shared_ptr<TreeNode>> list;
     if (text && !W::pyLabel(text, t, "text")) return -1;

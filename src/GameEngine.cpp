@@ -208,8 +208,8 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         }
     }
 
-    const sf::Vector2u size = renderSize();
-    visible = sf::View(sf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
+    const mcrf::Vector2u size = renderSize();
+    visible = sf::View(mcrf::FloatRect(0.f, 0.f, static_cast<float>(size.x), static_cast<float>(size.y)));
     
     // Initialize the game view
     gameView.setSize(static_cast<float>(gameResolution.x), static_cast<float>(gameResolution.y));
@@ -452,7 +452,7 @@ sf::RenderTarget & GameEngine::getRenderTarget() {
     return *render_target;
 }
 
-sf::Vector2u GameEngine::renderSize() const {
+mcrf::Vector2u GameEngine::renderSize() const {
     if (headless) return headless_renderer->getSize();
     return window->getSize();
 }
@@ -508,7 +508,7 @@ void GameEngine::unregisterScene(const std::string& name) {
 void GameEngine::setWindowScale(float multiplier)
 {
     if (!headless && window) {
-        window->setSize(sf::Vector2u(gameResolution.x * multiplier, gameResolution.y * multiplier));
+        window->setSize(mcrf::Vector2u(gameResolution.x * multiplier, gameResolution.y * multiplier));
         updateViewport();
     }
 }
@@ -716,7 +716,7 @@ void GameEngine::doFrame()
 
     // Update and render profiler overlay (if enabled)
     if (profilerOverlay && !headless) {
-        profilerOverlay->update(metrics, profiler_key == sf::Keyboard::Unknown ? nullptr
+        profilerOverlay->update(metrics, profiler_key == mcrf::Key::Unknown ? nullptr
                                                        : PyKey::name_of(profiler_key));
         profilerOverlay->render(*render_target);
     }
@@ -931,7 +931,7 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
     in.key_event_repeat = false;
     if (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) {
         const int code = static_cast<int>(event.key.code);
-        if (code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount)) {
+        if (code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount)) {
             if (event.type == sf::Event::KeyPressed) {
                 in.key_event_repeat = in.keys_held[code];
                 in.keys_held[code] = true;
@@ -948,8 +948,8 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const sf::Event& event)
         // True); automation and SDL2 report the state after it. For a modifier key's own
         // event that one modifier comes from the held keys instead, on every backend: its
         // press counts, its release does not, and the other side (LShift/RShift) still does.
-        using K = sf::Keyboard;
-        auto held = [&in](K::Key a, K::Key b) { return in.keys_held[a] || in.keys_held[b]; };
+        using K = mcrf::Key;
+        auto held = [&in](K a, K b) { return in.keys_held[a] || in.keys_held[b]; };
         switch (event.key.code) {
             case K::LShift:   case K::RShift:   in.mods.shift  = held(K::LShift, K::RShift); break;
             case K::LControl: case K::RControl: in.mods.ctrl   = held(K::LControl, K::RControl); break;
@@ -1013,7 +1013,7 @@ void GameEngine::noteGameKey(mcrf::WindowInput& in, const sf::Event& event, bool
 
     if (event.type != sf::Event::KeyPressed && event.type != sf::Event::KeyReleased) return;
     const int code = static_cast<int>(event.key.code);
-    if (code < 0 || code >= static_cast<int>(sf::Keyboard::KeyCount)) return;
+    if (code < 0 || code >= static_cast<int>(mcrf::Key::KeyCount)) return;
     if (event.type == sf::Event::KeyReleased) in.game_keys_held[code] = false;  // swallowed or not
     else if (reached_game) in.game_keys_held[code] = true;
 }
@@ -1074,7 +1074,7 @@ void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 bool GameEngine::routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     const int code = static_cast<int>(ev.key);
-    const bool tracked = code >= 0 && code < static_cast<int>(sf::Keyboard::KeyCount);
+    const bool tracked = code >= 0 && code < static_cast<int>(mcrf::Key::KeyCount);
     if (devToolsOwnKeyboard()) {
         // #730 (D3): a focused developer tool consumes every key event, the REPEATED of a key
         // the game took the PRESSED of included (#613: nothing is held for the game meanwhile).
@@ -1167,7 +1167,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
     // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
     // the engine overlay owns.
     const bool overlay_key = event.type == sf::Event::KeyPressed && in.key_event_repeat &&
-                             event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount &&
+                             event.key.code >= 0 && event.key.code < mcrf::Key::KeyCount &&
                              in.overlay_keys[event.key.code];
     noteGameKey(in, event, !dev && !overlay_key);
     if (dev) {
@@ -1175,7 +1175,7 @@ void GameEngine::routeEvent(const sf::Event& event, bool injected, mcrf::WindowI
         // (its hotkey) also took it: the overlay is never left with half a key.
         // processEvent hands it to routeOverlayKey, which keeps it from the game.
         if (event.type != sf::Event::KeyReleased) return;
-        const bool tracked = event.key.code >= 0 && event.key.code < sf::Keyboard::KeyCount;
+        const bool tracked = event.key.code >= 0 && event.key.code < mcrf::Key::KeyCount;
         const bool overlay_release = tracked
             ? in.overlay_keys[event.key.code]
             : in.unknown_key_owner == mcrf::WindowInput::KeyOwner::Overlay;
@@ -1222,7 +1222,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         updateViewport();
         
         // Notify Python scenes about the resize
-        McRFPy_API::triggerResize(sf::Vector2u(event.size.width, event.size.height));
+        McRFPy_API::triggerResize(mcrf::Vector2u(event.size.width, event.size.height));
     }
 
     else if (event.type == sf::Event::KeyPressed && in.key_event_repeat) actionType = "repeat";  // #549
@@ -1235,7 +1235,7 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #730: the window-pixel position too (the engine overlay's space): a real event's own,
     // an injected one's mapped back from game coordinates.
     auto notePointer = [&](int x, int y) {
-        const sf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
+        const mcrf::Vector2f p(static_cast<float>(x), static_cast<float>(y));
         in.pointer = injected ? p : windowToGameCoords(p);
         in.pointer_px = injected ? gameToWindowCoords(p) : p;
         in.pointer_in_window = true;
@@ -1243,13 +1243,13 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
     // #590: a press of a button the capture already holds proves its release was lost (made where
     // the window never saw it). The holder gets that release first, where the pointer was last
     // known, so every press it took is paired with a release; then this press goes as any does.
-    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < sf::Mouse::ButtonCount &&
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button < mcrf::MouseButton::ButtonCount &&
         (in.capture.buttons & (1u << event.mouseButton.button))) {
         if (!releaseCapturedButtons(1u << event.mouseButton.button)) return;
     }
     if (event.type == sf::Event::MouseButtonPressed || event.type == sf::Event::MouseButtonReleased) {
         notePointer(event.mouseButton.x, event.mouseButton.y);
-        if (event.mouseButton.button < sf::Mouse::ButtonCount) {
+        if (event.mouseButton.button < mcrf::MouseButton::ButtonCount) {
             const unsigned bit = 1u << event.mouseButton.button;
             if (event.type == sf::Event::MouseButtonPressed) in.buttons_down |= bit;
             else in.buttons_down &= ~bit;
@@ -1278,10 +1278,10 @@ void GameEngine::processEvent(mcrf::WindowInput& in, const sf::Event& event, boo
         case sf::Event::MouseWheelScrolled:
             ev.kind = mcrf::InputKind::Scroll;
             // +y = wheel up, +x = right; the backends' horizontal delta is positive to the left (#548)
-            if (event.mouseWheelScroll.wheel == sf::Mouse::HorizontalWheel)
-                ev.scroll = sf::Vector2f(-event.mouseWheelScroll.delta, 0.f);
+            if (event.mouseWheelScroll.wheel == mcrf::MouseWheel::HorizontalWheel)
+                ev.scroll = mcrf::Vector2f(-event.mouseWheelScroll.delta, 0.f);
             else
-                ev.scroll = sf::Vector2f(0.f, event.mouseWheelScroll.delta);
+                ev.scroll = mcrf::Vector2f(0.f, event.mouseWheelScroll.delta);
             break;
         case sf::Event::KeyPressed:
         case sf::Event::KeyReleased:
@@ -1419,7 +1419,7 @@ void GameEngine::enterSceneInput()
 bool GameEngine::releaseCapturedButtons(unsigned mask)
 {
     auto& in = main_input;
-    for (unsigned b = 0; b < sf::Mouse::ButtonCount; ++b) {
+    for (unsigned b = 0; b < mcrf::MouseButton::ButtonCount; ++b) {
         const unsigned bit = 1u << b;
         auto& capture = in.capture;
         if (!(mask & capture.buttons & bit)) continue;
@@ -1438,7 +1438,7 @@ bool GameEngine::releaseCapturedButtons(unsigned mask)
         ev.pos = ev.local = in.pointer;
         ev.pixel = in.pointer_px;
         ev.buttons_down = in.buttons_down & ~bit;
-        ev.button = static_cast<sf::Mouse::Button>(b);
+        ev.button = static_cast<mcrf::MouseButton>(b);
         ev.state = mcrf::KeyState::Released;
         deliverCaptured(*holder, ev, window_space);
         if (McRFPy_API::exitPending()) return false;
@@ -1461,7 +1461,7 @@ std::vector<mcrf::InputRoot> GameEngine::inputStack()
 void GameEngine::routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
     auto& capture = in.capture;
-    const bool button = ev.button < sf::Mouse::ButtonCount;
+    const bool button = ev.button < mcrf::MouseButton::ButtonCount;
     const bool press = button && ev.state == mcrf::KeyState::Pressed;
     const unsigned bit = button ? 1u << ev.button : 0u;
 
@@ -1543,7 +1543,7 @@ void GameEngine::deliverCaptured(UIDrawable& holder, const mcrf::InputEvent& ev,
     mcrf::InputRoot detached;
     detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
     mcrf::InputEvent e = mcrf::inRootSpace(root ? *root : detached, ev);
-    sf::Vector2f local = e.pos;
+    mcrf::Vector2f local = e.pos;
     bool over = false;
     // #730: located whether or not its root is shown (a drag reads `local`); `over` needs it shown.
     e.located = root && mcrf::globalToLocal(*root, holder, e.pos, local);
@@ -1575,7 +1575,7 @@ void GameEngine::refreshOverlayHover()
     if (!main_overlay.takeHoverDirty()) return;
     auto& in = main_input;
     if (!in.pointer_in_window) return;   // the next motion into the window hit-tests anew
-    const sf::Vector2u size = renderSize();
+    const mcrf::Vector2u size = renderSize();
     if (in.pointer_px.x < 0.f || in.pointer_px.y < 0.f ||
         in.pointer_px.x >= static_cast<float>(size.x) || in.pointer_px.y >= static_cast<float>(size.y)) return;
     mcrf::InputEvent ev;
@@ -1612,7 +1612,7 @@ void GameEngine::hoverAt(mcrf::WindowInput& in, const mcrf::InputEvent& ev, bool
     hoverDiff(in, ev, std::move(now), target, moves);
 }
 
-void GameEngine::clearHover(mcrf::WindowInput& in, sf::Vector2f pos, sf::Vector2f pixel)
+void GameEngine::clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel)
 {
     mcrf::InputEvent ev;
     ev.kind = mcrf::InputKind::MouseExit;
@@ -1690,7 +1690,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
     };
     // `ev` in the space of the root `d` is under (or was, by `window_space`, when detached), and
     // `d`'s local position of it; false when `d` is under none of the roots.
-    auto localize = [&](const UIDrawable& d, bool window_space, mcrf::InputEvent& e, sf::Vector2f& local) {
+    auto localize = [&](const UIDrawable& d, bool window_space, mcrf::InputEvent& e, mcrf::Vector2f& local) {
         const mcrf::InputRoot* root = mcrf::rootOf(stack, d);
         mcrf::InputRoot detached;
         detached.space = window_space ? mcrf::InputRoot::Space::Window : mcrf::InputRoot::Space::Game;
@@ -1699,7 +1699,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         e.located = root && mcrf::globalToLocal(*root, d, e.pos, local);   // #730
         return e.located;
     };
-    auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, sf::Vector2f local, bool on_path) {
+    auto send = [&](UIDrawable& d, InputKind k, const mcrf::InputEvent& base, mcrf::Vector2f local, bool on_path) {
         mcrf::InputEvent e = base;
         e.kind = k;
         mcrf::deliver(d, e, local, target, on_path);
@@ -1716,7 +1716,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         if (McRFPy_API::exitPending()) return;   // #557
         if (!handles(*l.node, InputKind::MouseExit)) continue;
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         localize(*l.node, l.window_space, e, local);
         send(*l.node, InputKind::MouseExit, e, local, false);
     }
@@ -1729,7 +1729,7 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         auto* h = entry(n.node.get());
         if (!h || h->notified) continue;
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         if (!localize(*n.node, n.window_space, e, local)) {
             n.node->hovered = false;
             in.hover.erase(in.hover.begin() + (h - in.hover.data()));
@@ -1751,14 +1751,14 @@ void GameEngine::hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, st
         if (n.node == holder || !handles(*n.node, InputKind::MouseMove)) continue;
         auto* h = entry(n.node.get());
         mcrf::InputEvent e;
-        sf::Vector2f local;
+        mcrf::Vector2f local;
         if (!h || !h->notified || !localize(*n.node, n.window_space, e, local)) continue;
         send(*n.node, InputKind::MouseMove, e, local, true);
     }
     if (!holder || McRFPy_API::exitPending() || in.hover_serial != ev.serial) return;
     // `over`: the holder is hovered, so a grid holder reports the cell under the pointer.
     mcrf::InputEvent e;
-    sf::Vector2f local;
+    mcrf::Vector2f local;
     const bool attached = localize(*holder, in.capture.window_space, e, local);
     const auto* h = entry(holder.get());
     e.kind = InputKind::MouseMove;
@@ -1778,7 +1778,7 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
 
     // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
     // has none, so there F3 always reaches the game.
-    if (!headless && profiler_key != sf::Keyboard::Unknown &&
+    if (!headless && profiler_key != mcrf::Key::Unknown &&
         (event.type == sf::Event::KeyPressed || event.type == sf::Event::KeyReleased) &&
         event.key.code == profiler_key) {
         // The text of every press of the hotkey, an auto-repeat's too, is the hotkey's (#730).
@@ -1806,12 +1806,12 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const sf::Event& event)
         // (#730: a held hotkey types nothing into the tool it opened, nor into the game).
         const bool press = event.type == sf::Event::KeyPressed;
         const bool toggle = press && !in.key_event_repeat;
-        if (console_key != sf::Keyboard::Unknown && event.key.code == console_key) {
+        if (console_key != mcrf::Key::Unknown && event.key.code == console_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleConsole();
             return true;  // the release is part of the same keystroke
         }
-        if (explorer_key != sf::Keyboard::Unknown && event.key.code == explorer_key) {
+        if (explorer_key != mcrf::Key::Unknown && event.key.code == explorer_key) {
             if (press) in.hotkey_text_pending = true;
             if (toggle) main_devtools.toggleExplorer();
             return true;
@@ -1887,7 +1887,7 @@ void GameEngine::setFramerateLimit(unsigned int limit)
 }
 
 void GameEngine::setGameResolution(unsigned int width, unsigned int height) {
-    gameResolution = sf::Vector2u(width, height);
+    gameResolution = mcrf::Vector2u(width, height);
     gameView.setSize(static_cast<float>(width), static_cast<float>(height));
     // Use integer center coordinates for pixel-perfect rendering
     gameView.setCenter(std::floor(width / 2.0f), std::floor(height / 2.0f));
@@ -1921,7 +1921,7 @@ void GameEngine::updateViewport() {
             float offsetX = std::floor((windowSize.x - viewportWidth) / 2.0f);
             float offsetY = std::floor((windowSize.y - viewportHeight) / 2.0f);
             
-            gameView.setViewport(sf::FloatRect(
+            gameView.setViewport(mcrf::FloatRect(
                 offsetX / windowSize.x,
                 offsetY / windowSize.y,
                 viewportWidth / windowSize.x,
@@ -1932,7 +1932,7 @@ void GameEngine::updateViewport() {
         
         case ViewportMode::Stretch: {
             // Fill entire window, ignore aspect ratio
-            gameView.setViewport(sf::FloatRect(0, 0, 1, 1));
+            gameView.setViewport(mcrf::FloatRect(0, 0, 1, 1));
             break;
         }
         
@@ -1964,7 +1964,7 @@ void GameEngine::updateViewport() {
                 offsetY = (1.0f - viewportHeight) / 2.0f;
             }
             
-            gameView.setViewport(sf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
+            gameView.setViewport(mcrf::FloatRect(offsetX, offsetY, viewportWidth, viewportHeight));
             break;
         }
     }
@@ -1978,11 +1978,11 @@ void GameEngine::updateViewport() {
 // mapPixelToCoords for the (unrotated) game view, from the render size, whether or not the
 // target exists yet (#451). SDL2's and the headless build's View transforms and
 // mapPixelToCoords do not agree with SFML's, so neither is used.
-sf::Vector2f GameEngine::windowToGameCoords(const sf::Vector2f& windowPos) const {
+mcrf::Vector2f GameEngine::windowToGameCoords(const mcrf::Vector2f& windowPos) const {
     return mcrf::pixelToCoords(windowPos, gameView, renderSize());
 }
 
-sf::Vector2f GameEngine::gameToWindowCoords(const sf::Vector2f& gamePos) const {
+mcrf::Vector2f GameEngine::gameToWindowCoords(const mcrf::Vector2f& gamePos) const {
     return mcrf::coordsToPixel(gamePos, gameView, renderSize());
 }
 
@@ -2301,7 +2301,7 @@ bool GameEngine::captureFrame(sf::Image& out) {
 
     // Windowed: draw into an offscreen texture the size of the window, through the same
     // view (so letterboxing matches the window), and leave the window alone.
-    const sf::Vector2u size = window->getSize();
+    const mcrf::Vector2u size = window->getSize();
     if (!capture_target || capture_target->getSize() != size) {
         auto fresh = std::make_unique<sf::RenderTexture>();
         if (!fresh->create(size.x, size.y)) {

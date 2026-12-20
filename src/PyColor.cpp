@@ -58,7 +58,7 @@ PyMethodDef PyColor::methods[] = {
     {NULL}
 };
 
-PyColor::PyColor(sf::Color target)
+PyColor::PyColor(mcrf::Color target)
 :data(target) {}
 
 PyObject* PyColor::pyObject()
@@ -71,7 +71,7 @@ PyObject* PyColor::pyObject()
     return (PyObject*)obj;
 }
 
-bool PyColor::to_color(PyObject* value, sf::Color& out)
+bool PyColor::to_color(PyObject* value, mcrf::Color& out)
 {
     if (!value) {
         PyErr_SetString(PyExc_TypeError, "cannot delete a Color attribute");
@@ -89,12 +89,12 @@ bool PyColor::to_color(PyObject* value, sf::Color& out)
     return true;
 }
 
-void PyColor::set(sf::Color color)
+void PyColor::set(mcrf::Color color)
 {
     data = color;
 }
 
-sf::Color PyColor::get()
+mcrf::Color PyColor::get()
 {
     return data;
 }
@@ -115,7 +115,7 @@ PyObject* PyColor::repr(PyObject* obj)
 {
     PyColorObject* self = (PyColorObject*)obj;
     std::ostringstream ss;
-    sf::Color c = self->data;
+    mcrf::Color c = self->data;
     ss << "<Color (" << int(c.r) << ", " << int(c.g) << ", " << int(c.b) << ", " << int(c.a) << ")>";
 
     std::string repr_str = ss.str();
@@ -135,7 +135,7 @@ int hex_digit(char c)
 
 // #458: strict hex digits (no '#'): 3 (rgb), 4 (rgba), 6 (rrggbb) or 8 (rrggbbaa).
 // Every character must be a hex digit. has_alpha reports whether the string set alpha.
-bool parse_hex_digits(std::string_view h, sf::Color& out, bool& has_alpha)
+bool parse_hex_digits(std::string_view h, mcrf::Color& out, bool& has_alpha)
 {
     std::size_t n = h.size();
     if (n != 3 && n != 4 && n != 6 && n != 8) return false;
@@ -146,7 +146,7 @@ bool parse_hex_digits(std::string_view h, sf::Color& out, bool& has_alpha)
     std::size_t comps = (n == 3 || n == 6) ? 3 : 4;
     for (std::size_t i = 0; i < comps; ++i)
         c[i] = (n <= 4) ? (std::uint8_t)(v[i] * 17) : (std::uint8_t)(v[2 * i] * 16 + v[2 * i + 1]);
-    out = sf::Color(c[0], c[1], c[2], c[3]);
+    out = mcrf::Color(c[0], c[1], c[2], c[3]);
     has_alpha = comps == 4;
     return true;
 }
@@ -171,7 +171,7 @@ std::string join(const std::vector<std::string>& items, const char* sep, const c
 // #458: a colour string -- "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", a name ("red",
 // "Dark Green"). Sets ValueError and returns false
 // otherwise. has_alpha is true only for 4/8-digit hex.
-bool color_from_string(PyObject* str, sf::Color& out, bool& has_alpha)
+bool color_from_string(PyObject* str, mcrf::Color& out, bool& has_alpha)
 {
     Py_ssize_t len = 0;
     const char* utf8 = PyUnicode_AsUTF8AndSize(str, &len);
@@ -194,7 +194,7 @@ bool color_from_string(PyObject* str, sf::Color& out, bool& has_alpha)
         return false;
     }
     if (const cn::Entry* e = cn::find(key)) {
-        out = sf::Color(e->r, e->g, e->b, 255);
+        out = mcrf::Color(e->r, e->g, e->b, 255);
         return true;
     }
     std::vector<std::string> close = cn::suggestions(key);
@@ -251,7 +251,7 @@ int PyColor::init(PyColorObject* self, PyObject* args, PyObject* kwds) {
                 "Color(%R) takes no g or b; pass alpha as a=, e.g. Color('red', a=128)", leader);
             return -1;
         }
-        sf::Color c;
+        mcrf::Color c;
         bool has_alpha = false;
         if (!color_from_string(leader, c, has_alpha)) return -1;
         if (a != UNSET) {
@@ -263,7 +263,7 @@ int PyColor::init(PyColorObject* self, PyObject* args, PyObject* kwds) {
                 PyErr_Format(PyExc_ValueError, "Color components must be ints in 0-255, got a=%d", a);
                 return -1;
             }
-            c.a = (sf::Uint8)a;
+            c.a = (std::uint8_t)a;
         }
         self->data = c;
         return 0;
@@ -285,7 +285,7 @@ int PyColor::init(PyColorObject* self, PyObject* args, PyObject* kwds) {
         return -1;
     }
 
-    self->data = sf::Color(r, g, b, a);
+    self->data = mcrf::Color(r, g, b, a);
     return 0;
 }
 
@@ -334,16 +334,16 @@ int PyColor::set_member(PyObject* obj, PyObject* value, void* closure)
     
     switch (member) {
         case 0: // r
-            self->data.r = static_cast<sf::Uint8>(val);
+            self->data.r = static_cast<std::uint8_t>(val);
             break;
         case 1: // g
-            self->data.g = static_cast<sf::Uint8>(val);
+            self->data.g = static_cast<std::uint8_t>(val);
             break;
         case 2: // b
-            self->data.b = static_cast<sf::Uint8>(val);
+            self->data.b = static_cast<std::uint8_t>(val);
             break;
         case 3: // a
-            self->data.a = static_cast<sf::Uint8>(val);
+            self->data.a = static_cast<std::uint8_t>(val);
             break;
         default:
             PyErr_SetString(PyExc_AttributeError, "Invalid color member");
@@ -365,7 +365,7 @@ PyObject* PyColor::from_hex(PyObject* cls, PyObject* args)
     // forms; here the '#' is optional, so only 6 or 8 digits are unambiguous ("FF00").
     std::string_view hex = trim_spaces(hex_str);
     if (!hex.empty() && hex.front() == '#') hex.remove_prefix(1);
-    sf::Color c;
+    mcrf::Color c;
     bool has_alpha = false;
     if ((hex.size() != 6 && hex.size() != 8) || !parse_hex_digits(hex, c, has_alpha)) {
         PyErr_Format(PyExc_ValueError,
@@ -429,17 +429,17 @@ PyObject* PyColor::lerp(PyColorObject* self, PyObject* args)
     if (t > 1.0f) t = 1.0f;
 
     // Perform linear interpolation
-    sf::Uint8 r = static_cast<sf::Uint8>(self->data.r + (other->data.r - self->data.r) * t);
-    sf::Uint8 g = static_cast<sf::Uint8>(self->data.g + (other->data.g - self->data.g) * t);
-    sf::Uint8 b = static_cast<sf::Uint8>(self->data.b + (other->data.b - self->data.b) * t);
-    sf::Uint8 a = static_cast<sf::Uint8>(self->data.a + (other->data.a - self->data.a) * t);
+    std::uint8_t r = static_cast<std::uint8_t>(self->data.r + (other->data.r - self->data.r) * t);
+    std::uint8_t g = static_cast<std::uint8_t>(self->data.g + (other->data.g - self->data.g) * t);
+    std::uint8_t b = static_cast<std::uint8_t>(self->data.b + (other->data.b - self->data.b) * t);
+    std::uint8_t a = static_cast<std::uint8_t>(self->data.a + (other->data.a - self->data.a) * t);
 
     // Create new Color object
     auto type = &mcrfpydef::PyColorType;
     PyColorObject* result = (PyColorObject*)type->tp_alloc(type, 0);
 
     if (result) {
-        result->data = sf::Color(r, g, b, a);
+        result->data = mcrf::Color(r, g, b, a);
     }
 
     return (PyObject*)result;
@@ -453,7 +453,7 @@ PyObject* PyColor::richcompare(PyObject* left, PyObject* right, int op)
     }
 
     // Extract RGBA from left operand
-    sf::Color left_c, right_c;
+    mcrf::Color left_c, right_c;
 
     if (PyObject_TypeCheck(left, &mcrfpydef::PyColorType)) {
         left_c = ((PyColorObject*)left)->data;
@@ -476,13 +476,13 @@ PyObject* PyColor::richcompare(PyObject* left, PyObject* right, int op)
             Py_DECREF(r); Py_DECREF(g); Py_DECREF(b);
             Py_RETURN_NOTIMPLEMENTED;
         }
-        right_c.r = (sf::Uint8)PyLong_AsLong(r);
-        right_c.g = (sf::Uint8)PyLong_AsLong(g);
-        right_c.b = (sf::Uint8)PyLong_AsLong(b);
+        right_c.r = (std::uint8_t)PyLong_AsLong(r);
+        right_c.g = (std::uint8_t)PyLong_AsLong(g);
+        right_c.b = (std::uint8_t)PyLong_AsLong(b);
         Py_DECREF(r); Py_DECREF(g); Py_DECREF(b);
         if (size == 4) {
             PyObject* a = PySequence_GetItem(right, 3);
-            if (PyLong_Check(a)) right_c.a = (sf::Uint8)PyLong_AsLong(a);
+            if (PyLong_Check(a)) right_c.a = (std::uint8_t)PyLong_AsLong(a);
             Py_DECREF(a);
         } else {
             right_c.a = 255;

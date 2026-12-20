@@ -21,7 +21,7 @@ struct BSPAdjacencyCache {
     uint64_t generation;                               // Generation when computed
     // Wall tile cache: key=(self_index, neighbor_index) - perspective matters!
     // leaf0.adjacent_tiles[1] returns tiles on leaf0's edge, not symmetric with leaf1.adjacent_tiles[0]
-    std::map<std::pair<int,int>, std::vector<sf::Vector2i>> wall_tiles_cache;
+    std::map<std::pair<int,int>, std::vector<mcrf::Vector2i>> wall_tiles_cache;
 };
 
 // Maximum recursion depth to prevent memory exhaustion

@@ -26,7 +26,7 @@ struct TreeRow {
     std::string label, detail;              // detail is drawn muted after the label
     std::string icon;                       // one glyph, or empty
     std::optional<bool> checked;            // a check box and its state (display data)
-    std::optional<sf::Color> color;         // the label's colour; nullopt: theme.text
+    std::optional<mcrf::Color> color;         // the label's colour; nullopt: theme.text
     bool emphasized = false;                // bold (the active scene)
     Backing backing = Backing::None;
 };

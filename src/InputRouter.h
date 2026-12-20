@@ -34,13 +34,13 @@ using Children = std::vector<std::shared_ptr<UIDrawable>>;
 struct InputRoot {
     enum class Space { Game, Window };
     std::shared_ptr<Children> children;
-    sf::Vector2f offset{0.f, 0.f};
+    mcrf::Vector2f offset{0.f, 0.f};
     Space space = Space::Game;
     bool visible = true;
 };
 
 // `ev`'s position in `root`'s space.
-inline sf::Vector2f pointIn(const InputRoot& root, const InputEvent& ev)
+inline mcrf::Vector2f pointIn(const InputRoot& root, const InputEvent& ev)
 {
     return root.space == InputRoot::Space::Window ? ev.pixel : ev.pos;
 }
@@ -50,7 +50,7 @@ InputEvent inRootSpace(const InputRoot& root, const InputEvent& ev);
 
 struct HitNode {
     std::shared_ptr<UIDrawable> node;
-    sf::Vector2f local;            // the point in node's local space
+    mcrf::Vector2f local;            // the point in node's local space
 };
 using HitPath = std::vector<HitNode>;   // root first; back() is the target
 
@@ -59,11 +59,11 @@ using HitPath = std::vector<HitNode>;   // root first; back() is the target
 // drawable's children only inside it, invisible drawables and their subtrees not at all.
 // `passive` (hover, step 5) collects the transparent drawables containing the point that were
 // reached before the target.
-HitPath hitTest(const InputRoot& root, sf::Vector2f pos, HitClass cls, HitPath* passive = nullptr);
+HitPath hitTest(const InputRoot& root, mcrf::Vector2f pos, HitClass cls, HitPath* passive = nullptr);
 
 // `node`'s local-space position of `pos`, through every ancestor's transform (the space
 // hit-testing uses). False when `node` is no longer under `root` (detached).
-bool globalToLocal(const InputRoot& root, const UIDrawable& node, sf::Vector2f pos, sf::Vector2f& out);
+bool globalToLocal(const InputRoot& root, const UIDrawable& node, mcrf::Vector2f pos, mcrf::Vector2f& out);
 
 // Whether `child` is still a child of `parent` (null: a member of `root`).
 bool stillLinked(const InputRoot& root, const UIDrawable* parent, const UIDrawable& child);
@@ -98,7 +98,7 @@ void sendFocus(WindowInput& in, InputRoot::Space space, UIDrawable& d, InputKind
 
 // Deliver `ev` to one node with its per-delivery fields set. A native onInput that left a
 // Python error set is reported as a failure of that handler.
-InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
+InputResult deliver(UIDrawable& node, const InputEvent& ev, mcrf::Vector2f local,
                     UIDrawable* target, bool over);
 
 // #730: the one return rule for a handler's return value (a new reference, or null when it
@@ -107,7 +107,7 @@ InputResult deliver(UIDrawable& node, const InputEvent& ev, sf::Vector2f local,
 InputResult input_result(PyObject* result, const char* what);
 
 // (pos: Vector, button: MouseButton, action: InputState) for a button event. New reference, or null with the (engine-side) error printed.
-PyObject* click_args(const InputEvent& ev, sf::Vector2f pos);
+PyObject* click_args(const InputEvent& ev, mcrf::Vector2f pos);
 // (key: Key, action: InputState) for a key event, (text: str) for a text event: what
 // scene.on_key / scene.on_text and every drawable's on_key / on_text receive. New reference,
 // or null with the (engine-side) error printed.

@@ -37,13 +37,13 @@ PyTexture::PyTexture(std::string filename, int sprite_w, int sprite_h)
     }
 }
 
-bool PyTexture::sprite_size_fits(int sprite_w, int sprite_h, sf::Vector2u image_size)
+bool PyTexture::sprite_size_fits(int sprite_w, int sprite_h, mcrf::Vector2u image_size)
 {
     return sprite_w >= 1 && sprite_h >= 1
         && (unsigned)sprite_w <= image_size.x && (unsigned)sprite_h <= image_size.y;
 }
 
-bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, sf::Vector2u image_size)
+bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, mcrf::Vector2u image_size)
 {
     if (sprite_size_fits(sprite_w, sprite_h, image_size)) return true;
     PyErr_Format(PyExc_ValueError,
@@ -128,7 +128,7 @@ std::shared_ptr<PyTexture> PyTexture::from_image(
     }
 }
 
-sf::Sprite PyTexture::sprite(int index, sf::Vector2f pos,  sf::Vector2f s)
+sf::Sprite PyTexture::sprite(int index, mcrf::Vector2f pos,  mcrf::Vector2f s)
 {
     // Protect against division by zero if texture failed to load
     if (sheet_width == 0 || sheet_height == 0) {
@@ -140,7 +140,7 @@ sf::Sprite PyTexture::sprite(int index, sf::Vector2f pos,  sf::Vector2f s)
     // #235: Apply display bounds within the cell
     int dw = getDisplayWidth();
     int dh = getDisplayHeight();
-    auto ir = sf::IntRect(tx * sprite_width + display_offset_x,
+    auto ir = mcrf::IntRect(tx * sprite_width + display_offset_x,
                           ty * sprite_height + display_offset_y,
                           dw, dh);
     auto sprite = sf::Sprite(texture, ir);
@@ -394,7 +394,7 @@ PyObject* PyTexture::from_bytes(PyObject* cls, PyObject* args, PyObject* kwds)
     }
 
     sf::Image img;
-    img.create(width, height, (const sf::Uint8*)buf.buf);
+    img.create(width, height, (const std::uint8_t*)buf.buf);
     PyBuffer_Release(&buf);
 
     auto ptex = PyTexture::from_image(img, sprite_w, sprite_h, name);
@@ -467,16 +467,16 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
 
     // Alpha-composite all layers bottom-to-top
     sf::Image result;
-    result.create(tex_w, tex_h, sf::Color::Transparent);
+    result.create(tex_w, tex_h, mcrf::Color::Transparent);
 
     for (unsigned int y = 0; y < tex_h; y++) {
         for (unsigned int x = 0; x < tex_w; x++) {
             // Start with first layer
-            sf::Color dst = images[0]->getPixel(x, y);
+            mcrf::Color dst = images[0]->getPixel(x, y);
 
             // Composite each subsequent layer on top
             for (size_t i = 1; i < images.size(); i++) {
-                sf::Color src = images[i]->getPixel(x, y);
+                mcrf::Color src = images[i]->getPixel(x, y);
                 if (src.a == 0) continue;
                 if (src.a == 255 || dst.a == 0) {
                     dst = src;
@@ -489,10 +489,10 @@ PyObject* PyTexture::composite(PyObject* cls, PyObject* args, PyObject* kwds)
                 float out_a = sa + da * (1.0f - sa);
 
                 if (out_a > 0.0f) {
-                    dst.r = (sf::Uint8)((src.r * sa + dst.r * da * (1.0f - sa)) / out_a);
-                    dst.g = (sf::Uint8)((src.g * sa + dst.g * da * (1.0f - sa)) / out_a);
-                    dst.b = (sf::Uint8)((src.b * sa + dst.b * da * (1.0f - sa)) / out_a);
-                    dst.a = (sf::Uint8)(out_a * 255.0f);
+                    dst.r = (std::uint8_t)((src.r * sa + dst.r * da * (1.0f - sa)) / out_a);
+                    dst.g = (std::uint8_t)((src.g * sa + dst.g * da * (1.0f - sa)) / out_a);
+                    dst.b = (std::uint8_t)((src.b * sa + dst.b * da * (1.0f - sa)) / out_a);
+                    dst.a = (std::uint8_t)(out_a * 255.0f);
                 }
             }
             result.setPixel(x, y, dst);
@@ -513,7 +513,7 @@ struct HSL {
     float h, s, l;
 };
 
-HSL rgb_to_hsl(sf::Uint8 r, sf::Uint8 g, sf::Uint8 b)
+HSL rgb_to_hsl(std::uint8_t r, std::uint8_t g, std::uint8_t b)
 {
     float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
     float mx = std::max({rf, gf, bf});
@@ -546,11 +546,11 @@ static float hue_to_rgb(float p, float q, float t)
     return p;
 }
 
-sf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
+mcrf::Color hsl_to_rgb(float h, float s, float l, std::uint8_t a)
 {
     if (s <= 0.0f) {
-        sf::Uint8 v = (sf::Uint8)(l * 255.0f);
-        return sf::Color(v, v, v, a);
+        std::uint8_t v = (std::uint8_t)(l * 255.0f);
+        return mcrf::Color(v, v, v, a);
     }
 
     float hn = h / 360.0f;
@@ -561,10 +561,10 @@ sf::Color hsl_to_rgb(float h, float s, float l, sf::Uint8 a)
     float g = hue_to_rgb(p, q, hn);
     float b = hue_to_rgb(p, q, hn - 1.0f/3.0f);
 
-    return sf::Color(
-        (sf::Uint8)(r * 255.0f),
-        (sf::Uint8)(g * 255.0f),
-        (sf::Uint8)(b * 255.0f),
+    return mcrf::Color(
+        (std::uint8_t)(r * 255.0f),
+        (std::uint8_t)(g * 255.0f),
+        (std::uint8_t)(b * 255.0f),
         a);
 }
 
@@ -600,7 +600,7 @@ PyObject* PyTexture::hsl_shift(PyTextureObject* self, PyObject* args, PyObject* 
 
     for (unsigned int y = 0; y < size.y; y++) {
         for (unsigned int x = 0; x < size.x; x++) {
-            sf::Color px = img.getPixel(x, y);
+            mcrf::Color px = img.getPixel(x, y);
             if (px.a == 0) continue; // skip transparent
 
             HSL hsl = rgb_to_hsl(px.r, px.g, px.b);
@@ -683,7 +683,7 @@ PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* 
     PyObject* color_obj;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(keywords), &color_obj))
         return NULL;
-    sf::Color c;
+    mcrf::Color c;
     if (!PyColor::to_color(color_obj, c)) return NULL;
     if (!texture_valid_or_raise(self)) return NULL;
     if (!mcrf::require_display_py("Texture.tinted()")) return NULL;  // #451: a GL texture
@@ -693,11 +693,11 @@ PyObject* PyTexture::py_tinted(PyTextureObject* self, PyObject* args, PyObject* 
     const sf::Image& src = self->data->pixelImage();
     auto size = src.getSize();
     size_t n = (size_t)size.x * size.y * 4;
-    const sf::Uint8* in = src.getPixelsPtr();
+    const std::uint8_t* in = src.getPixelsPtr();
     const unsigned mul[4] = {c.r, c.g, c.b, c.a};
-    std::vector<sf::Uint8> buf(n);
+    std::vector<std::uint8_t> buf(n);
     for (size_t i = 0; i < n; i++)
-        buf[i] = (sf::Uint8)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
+        buf[i] = (std::uint8_t)(((unsigned)in[i] * mul[i & 3] + 127) / 255);
     sf::Image img;
     img.create(size.x, size.y, buf.data());
 

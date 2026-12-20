@@ -5,18 +5,18 @@
 
 typedef struct {
     PyObject_HEAD
-    sf::Vector2f data;
+    mcrf::Vector2f data;
 } PyVectorObject;
 
 class PyVector
 {
 public:
-    sf::Vector2f data;
-    PyVector(sf::Vector2f);
+    mcrf::Vector2f data;
+    PyVector(mcrf::Vector2f);
     PyVector();
     PyObject* pyObject();
-    static sf::Vector2f fromPy(PyObject*);
-    static sf::Vector2f fromPy(PyVectorObject*);
+    static mcrf::Vector2f fromPy(PyObject*);
+    static mcrf::Vector2f fromPy(PyVectorObject*);
     static PyObject* repr(PyObject*);
     static Py_hash_t hash(PyObject*);
     static int init(PyVectorObject*, PyObject*, PyObject*);

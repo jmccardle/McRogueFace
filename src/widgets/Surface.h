@@ -44,20 +44,20 @@ public:
 
     // The cells a widget `size` pixels big gets inside `pad` on each side, at least 1 x 1. False
     // (cols/rows untouched) when a terminal cannot have that many: at most 65535 each.
-    static bool fitCells(sf::Vector2f size, sf::Vector2i cell, float pad, int& cols, int& rows);
+    static bool fitCells(mcrf::Vector2f size, mcrf::Vector2i cell, float pad, int& cols, int& rows);
     // checkSize() for a widget on a surface: fitCells(), else ValueError naming `what`.
-    static bool checkFits(sf::Vector2f size, sf::Vector2i cell, float pad, const char* what);
+    static bool checkFits(mcrf::Vector2f size, mcrf::Vector2i cell, float pad, const char* what);
 
     int columns() const;
     int rows() const;
-    sf::Vector2i cellSize() const;              // (1, 1) before the first layout
+    mcrf::Vector2i cellSize() const;              // (1, 1) before the first layout
     const std::shared_ptr<PyTexture>& atlas() const { return atlas_; }
     TerminalLayer* term() const { return term_.get(); }
 
     // The theme's colours: default foreground theme.text, no default background (the widget's
     // own background shows through), selection theme.selection_bg, palette 0-15 theme.ansi, then
     // `slots` (palette index, colour) over the rest.
-    void applyColours(const Theme& t, const std::vector<std::pair<int, sf::Color>>& slots);
+    void applyColours(const Theme& t, const std::vector<std::pair<int, mcrf::Color>>& slots);
     // A painted surface: autowrap off, the cursor a bar in theme.caret blinking at
     // theme.caret_blink (steady at 0). Forgets what was painted.
     void setPaintedModes(const Theme& t);
@@ -71,7 +71,7 @@ public:
     bool endPaint(const std::string& cursor);
 
     // Draw at `origin` (the cells' top-left, in the owner's local space).
-    void draw(sf::Vector2f origin, float opacity, sf::Vector2f owner_offset, sf::RenderTarget& target);
+    void draw(mcrf::Vector2f origin, float opacity, mcrf::Vector2f owner_offset, sf::RenderTarget& target);
 
 private:
     std::shared_ptr<GridData> grid_;

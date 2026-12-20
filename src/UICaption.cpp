@@ -24,11 +24,11 @@ UICaption::UICaption()
 {
     // Initialize text with safe defaults
     text.setString("");
-    position = sf::Vector2f(0.0f, 0.0f);  // Set base class position
+    position = mcrf::Vector2f(0.0f, 0.0f);  // Set base class position
     text.setPosition(position);           // Sync text position
     text.setCharacterSize(12);
-    text.setFillColor(sf::Color::White);
-    text.setOutlineColor(sf::Color::Black);
+    text.setFillColor(mcrf::Color::White);
+    text.setOutlineColor(mcrf::Color::Black);
     text.setOutlineThickness(0.0f);
 }
 
@@ -88,15 +88,15 @@ bool UICaption::syncTextLayoutOrRaise()
     return false;
 }
 
-void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
+void UICaption::render(mcrf::Vector2f offset, sf::RenderTarget& target)
 {
     // Check visibility
     if (!visible) return;
 
     // Apply opacity (multiply with fill_color alpha)
     auto color = text.getFillColor();
-    sf::Uint8 original_alpha = color.a;
-    color.a = static_cast<sf::Uint8>(original_alpha * opacity);
+    std::uint8_t original_alpha = color.a;
+    color.a = static_cast<std::uint8_t>(original_alpha * opacity);
     text.setFillColor(color);
 
     // The baseline (#478; origin and rotation come from drawTransform). Text that can't be placed is not
@@ -119,18 +119,18 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
 
         // Get or create intermediate texture
         auto& intermediate = GameEngine::getShaderIntermediate();
-        intermediate.clear(sf::Color::Transparent);
+        intermediate.clear(mcrf::Color::Transparent);
 
         // #692 (Review S8): the intermediate holds the text in its local space, moved by a
         // whole-pixel `shift` so that ink above or left of pos (a BASELINE caption's glyphs)
         // is not cut off, and is placed with the same transform as the plain path.
         // #563: the content goes in at its own alpha (premultiplied by the plain blend); opacity is
         // applied once, as the shader's gl_Color = (o, o, o, o).
-        const sf::FloatRect ink = localBounds();
-        const sf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
+        const mcrf::FloatRect ink = localBounds();
+        const mcrf::Vector2f shift(std::max(0.0f, -std::floor(ink.left)),
                                  std::max(0.0f, -std::floor(ink.top)));
         sf::Text temp_text = text;
-        temp_text.setFillColor(sf::Color(color.r, color.g, color.b, original_alpha));
+        temp_text.setFillColor(mcrf::Color(color.r, color.g, color.b, original_alpha));
         temp_text.setPosition(shift);
         intermediate.draw(temp_text);
         intermediate.display();
@@ -138,11 +138,11 @@ void UICaption::render(sf::Vector2f offset, sf::RenderTarget& target)
         // Create result sprite from intermediate texture
         sf::Sprite result_sprite(intermediate.getTexture());
         result_sprite.setPosition(-shift);
-        const auto o = static_cast<sf::Uint8>(255 * opacity);
-        result_sprite.setColor(sf::Color(o, o, o, o));
+        const auto o = static_cast<std::uint8_t>(255 * opacity);
+        result_sprite.setColor(mcrf::Color(o, o, o, o));
 
         // Apply engine uniforms
-        sf::Vector2f resolution(bounds.width, bounds.height);
+        mcrf::Vector2f resolution(bounds.width, bounds.height);
         PyShader::applyEngineUniforms(*shader->shader, resolution);
 
         // Apply user uniforms
@@ -170,18 +170,18 @@ PyObjectsEnum UICaption::derived_type()
     return PyObjectsEnum::UICAPTION;
 }
 
-sf::FloatRect UICaption::localBounds() const
+mcrf::FloatRect UICaption::localBounds() const
 {
     float dy;
-    if (!baselineShift(dy)) return sf::FloatRect(0.f, 0.f, 0.f, 0.f);  // not drawn
-    sf::FloatRect ink = text.getLocalBounds();
+    if (!baselineShift(dy)) return mcrf::FloatRect(0.f, 0.f, 0.f, 0.f);  // not drawn
+    mcrf::FloatRect ink = text.getLocalBounds();
     ink.top += dy;
     return ink;
 }
 
-sf::FloatRect UICaption::layoutBounds() const
+mcrf::FloatRect UICaption::layoutBounds() const
 {
-    sf::FloatRect ink = localBounds();
+    mcrf::FloatRect ink = localBounds();
     ink.left += position.x;
     ink.top += position.y;
     return ink;
@@ -303,7 +303,7 @@ PyObject* UICaption::get_color_member(PyUICaptionObject* self, void* closure)
 
     // TODO: manually calling tp_alloc to create a PyColorObject seems like an antipattern
     // fetch correct member data
-    sf::Color color;
+    mcrf::Color color;
 
     if (member_ptr == 0)
     {
@@ -320,7 +320,7 @@ PyObject* UICaption::get_color_member(PyUICaptionObject* self, void* closure)
 int UICaption::set_color_member(PyUICaptionObject* self, PyObject* value, void* closure)
 {
     auto member_ptr = reinterpret_cast<intptr_t>(closure);
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
 
     if (member_ptr == 0)
@@ -384,7 +384,7 @@ PyObject* UICaption::get_font(PyUICaptionObject* self, void* closure)
 PyObject* UICaption::get_size(PyUICaptionObject* self, void* closure)
 {
     auto bounds = self->data->text.getGlobalBounds();
-    return PyVector(sf::Vector2f(bounds.width, bounds.height)).pyObject();
+    return PyVector(mcrf::Vector2f(bounds.width, bounds.height)).pyObject();
 }
 
 PyObject* UICaption::get_w(PyUICaptionObject* self, void* closure)
@@ -463,7 +463,7 @@ PyObject* UICaption::get_baseline_y(PyUICaptionObject* self, void* closure)
     const float local = static_cast<float>(self->data->text.getCharacterSize());
 #endif
     // #692: text-local -> caption-local (the baseline shift) -> parent (origin, rotation)
-    const sf::Vector2f in_caption = self->data->text.getTransform().transformPoint(0.0f, local)
+    const mcrf::Vector2f in_caption = self->data->text.getTransform().transformPoint(0.0f, local)
                                     - self->data->position;
     return PyFloat_FromDouble(self->data->localToParentPoint(in_caption).y);
 }
@@ -664,7 +664,7 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // pos: the checked converter (#540 item 12); without it the x / y keywords are used.
     if (pos_obj) {
-        sf::Vector2f v;
+        mcrf::Vector2f v;
         if (!mcrf::to_vector2f(pos_obj, v, "pos")) return -1;
         x = v.x;
         y = v.y;
@@ -688,7 +688,7 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // Create the caption
     self->data = std::make_shared<UICaption>();
-    self->data->position = sf::Vector2f(x, y);
+    self->data->position = mcrf::Vector2f(x, y);
     self->data->text.setPosition(self->data->position);
     if (!checkGlyphSize("outline", outline)) return -1;  // #463
     self->data->text.setOutlineThickness(outline);
@@ -722,20 +722,20 @@ int UICaption::init(PyUICaptionObject* self, PyObject* args, PyObject* kwds)
     
     // Handle fill_color
     if (fill_color && fill_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(fill_color, color)) return -1;  // #450
         self->data->text.setFillColor(color);
     } else {
-        self->data->text.setFillColor(sf::Color(255, 255, 255, 255));  // Default: white
+        self->data->text.setFillColor(mcrf::Color(255, 255, 255, 255));  // Default: white
     }
     
     // Handle outline_color
     if (outline_color && outline_color != Py_None) {
-        sf::Color color;
+        mcrf::Color color;
         if (!PyColor::to_color(outline_color, color)) return -1;  // #450
         self->data->text.setOutlineColor(color);
     } else {
-        self->data->text.setOutlineColor(sf::Color(0, 0, 0, 255));  // Default: black
+        self->data->text.setOutlineColor(mcrf::Color(0, 0, 0, 255));  // Default: black
     }
     
     // Set other properties
@@ -807,14 +807,14 @@ bool UICaption::setProperty(const std::string& name, float value) {
     int channel;
     if (colorChannelName(name, "fill_color", channel)) {
         auto color = text.getFillColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         text.setFillColor(color);
         markDirty();  // #144 - Content change
         return true;
     }
     if (colorChannelName(name, "outline_color", channel)) {
         auto color = text.getOutlineColor();
-        colorChannel(color, channel) = static_cast<sf::Uint8>(std::clamp(value, 0.0f, 255.0f));
+        colorChannel(color, channel) = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 255.0f));
         text.setOutlineColor(color);
         markDirty();  // #144 - Content change
         return true;
@@ -826,7 +826,7 @@ bool UICaption::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICaption::setProperty(const std::string& name, const sf::Color& value) {
+bool UICaption::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "fill_color") {
         text.setFillColor(value);
         markDirty();  // #144 - Content change
@@ -876,15 +876,15 @@ bool UICaption::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICaption::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UICaption::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UICaption::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UICaption::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UICaption::getProperty(const std::string& name, sf::Color& value) const {
+bool UICaption::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "fill_color") {
         value = text.getFillColor();
         return true;

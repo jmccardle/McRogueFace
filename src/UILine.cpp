@@ -18,15 +18,15 @@
 UILine::UILine()
     : start_pos(0.0f, 0.0f),
       end_pos(0.0f, 0.0f),
-      color(sf::Color::White),
+      color(mcrf::Color::White),
       thickness(1.0f),
       vertices(sf::TriangleStrip, 4),
       vertices_dirty(true)
 {
-    position = sf::Vector2f(0.0f, 0.0f);
+    position = mcrf::Vector2f(0.0f, 0.0f);
 }
 
-UILine::UILine(sf::Vector2f start, sf::Vector2f end, float thickness, sf::Color color)
+UILine::UILine(mcrf::Vector2f start, mcrf::Vector2f end, float thickness, mcrf::Color color)
     : start_pos(start),
       end_pos(end),
       color(color),
@@ -89,22 +89,22 @@ void UILine::updateVertices() const {
     if (!vertices_dirty) return;
 
     // Calculate direction and perpendicular
-    sf::Vector2f direction = end_pos - start_pos;
+    mcrf::Vector2f direction = end_pos - start_pos;
     float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
 
     if (length < 0.0001f) {
         // Zero-length line - make a small dot
         float half = thickness / 2.0f;
-        vertices[0].position = start_pos + sf::Vector2f(-half, -half);
-        vertices[1].position = start_pos + sf::Vector2f(half, -half);
-        vertices[2].position = start_pos + sf::Vector2f(-half, half);
-        vertices[3].position = start_pos + sf::Vector2f(half, half);
+        vertices[0].position = start_pos + mcrf::Vector2f(-half, -half);
+        vertices[1].position = start_pos + mcrf::Vector2f(half, -half);
+        vertices[2].position = start_pos + mcrf::Vector2f(-half, half);
+        vertices[3].position = start_pos + mcrf::Vector2f(half, half);
     } else {
         // Normalize direction
         direction /= length;
 
         // Perpendicular vector
-        sf::Vector2f perpendicular(-direction.y, direction.x);
+        mcrf::Vector2f perpendicular(-direction.y, direction.x);
         perpendicular *= thickness / 2.0f;
 
         // Create a quad (triangle strip) for the thick line
@@ -122,14 +122,14 @@ void UILine::updateVertices() const {
     vertices_dirty = false;
 }
 
-void UILine::render(sf::Vector2f offset, sf::RenderTarget& target) {
+void UILine::render(mcrf::Vector2f offset, sf::RenderTarget& target) {
     if (!visible) return;
 
     updateVertices();
 
     // Apply opacity to color
-    sf::Color render_color = color;
-    render_color.a = static_cast<sf::Uint8>(color.a * opacity);
+    mcrf::Color render_color = color;
+    render_color.a = static_cast<std::uint8_t>(color.a * opacity);
 
     // Use ConvexShape to draw the line as a quad
     sf::ConvexShape line_shape(4);
@@ -151,19 +151,19 @@ PyObjectsEnum UILine::derived_type() {
     return PyObjectsEnum::UILINE;
 }
 
-void UILine::localQuad(sf::Vector2f out[4]) const {
-    const sf::Vector2f a = start_pos - position, b = end_pos - position;
-    const sf::Vector2f direction = b - a;
+void UILine::localQuad(mcrf::Vector2f out[4]) const {
+    const mcrf::Vector2f a = start_pos - position, b = end_pos - position;
+    const mcrf::Vector2f direction = b - a;
     const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
     const float half = thickness / 2.0f;
     if (length < 0.0001f) {   // zero-length: updateVertices draws a square dot at start
-        out[0] = a + sf::Vector2f(-half, -half);
-        out[1] = a + sf::Vector2f(half, -half);
-        out[2] = a + sf::Vector2f(half, half);
-        out[3] = a + sf::Vector2f(-half, half);
+        out[0] = a + mcrf::Vector2f(-half, -half);
+        out[1] = a + mcrf::Vector2f(half, -half);
+        out[2] = a + mcrf::Vector2f(half, half);
+        out[3] = a + mcrf::Vector2f(-half, half);
         return;
     }
-    const sf::Vector2f perp = sf::Vector2f(-direction.y, direction.x) * (half / length);
+    const mcrf::Vector2f perp = mcrf::Vector2f(-direction.y, direction.x) * (half / length);
     out[0] = a + perp;
     out[1] = b + perp;
     out[2] = b - perp;
@@ -172,39 +172,39 @@ void UILine::localQuad(sf::Vector2f out[4]) const {
 
 // #668: the box the drawn quad covers (the endpoints widened by thickness/2 across the
 // line, the same corners updateVertices() builds), in local space.
-sf::FloatRect UILine::localBounds() const {
-    sf::Vector2f q[4];
+mcrf::FloatRect UILine::localBounds() const {
+    mcrf::Vector2f q[4];
     localQuad(q);
-    sf::Vector2f lo = q[0], hi = q[0];
+    mcrf::Vector2f lo = q[0], hi = q[0];
     for (int i = 1; i < 4; ++i) {
         lo.x = std::min(lo.x, q[i].x); lo.y = std::min(lo.y, q[i].y);
         hi.x = std::max(hi.x, q[i].x); hi.y = std::max(hi.y, q[i].y);
     }
-    return sf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+    return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
 }
 
-bool UILine::containsLocal(sf::Vector2f local) const {
-    const sf::Vector2f a = start_pos - position, b = end_pos - position;
-    const sf::Vector2f direction = b - a;
+bool UILine::containsLocal(mcrf::Vector2f local) const {
+    const mcrf::Vector2f a = start_pos - position, b = end_pos - position;
+    const mcrf::Vector2f direction = b - a;
     const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
     const float half = thickness / 2.0f;
-    const sf::Vector2f d = local - a;
+    const mcrf::Vector2f d = local - a;
     if (length < 0.0001f) return std::abs(d.x) <= half && std::abs(d.y) <= half;
-    const sf::Vector2f u = direction / length;
+    const mcrf::Vector2f u = direction / length;
     const float along = d.x * u.x + d.y * u.y;
     const float across = -d.x * u.y + d.y * u.x;
     return along >= 0.0f && along <= length && std::abs(across) <= half;
 }
 
-sf::FloatRect UILine::layoutBounds() const {
-    sf::FloatRect b = localBounds();
+mcrf::FloatRect UILine::layoutBounds() const {
+    mcrf::FloatRect b = localBounds();
     b.left += position.x;
     b.top += position.y;
     return b;
 }
 
-sf::FloatRect UILine::drawnBounds() const {
-    sf::Vector2f q[4];
+mcrf::FloatRect UILine::drawnBounds() const {
+    mcrf::Vector2f q[4];
     localQuad(q);
     return boundsOfLocalPoints(q, 4);
 }
@@ -221,12 +221,12 @@ void UILine::move(float dx, float dy) {
 
 void UILine::resize(float w, float h) {
     // For a line, resize adjusts the end point relative to start
-    setEnd(start_pos + sf::Vector2f(w, h));
+    setEnd(start_pos + mcrf::Vector2f(w, h));
 }
 
 void UILine::onPositionChanged() {
     // position was assigned: translate both endpoints so the midpoint lands on it
-    const sf::Vector2f delta = position - (start_pos + end_pos) / 2.0f;
+    const mcrf::Vector2f delta = position - (start_pos + end_pos) / 2.0f;
     start_pos += delta;
     end_pos += delta;
     vertices_dirty = true;
@@ -243,7 +243,7 @@ bool UILine::setProperty(const std::string& name, float value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UILine::setProperty(const std::string& name, const sf::Color& value) {
+bool UILine::setProperty(const std::string& name, const mcrf::Color& value) {
     if (name == "color") {
         setColor(value);
         markDirty();  // #144 - Content change
@@ -252,7 +252,7 @@ bool UILine::setProperty(const std::string& name, const sf::Color& value) {
     return UIDrawable::setProperty(name, value);
 }
 
-bool UILine::setProperty(const std::string& name, const sf::Vector2f& value) {
+bool UILine::setProperty(const std::string& name, const mcrf::Vector2f& value) {
     if (name == "start") {
         setStart(value);
         markDirty();  // #144 - Content change
@@ -274,7 +274,7 @@ bool UILine::getProperty(const std::string& name, float& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UILine::getProperty(const std::string& name, sf::Color& value) const {
+bool UILine::getProperty(const std::string& name, mcrf::Color& value) const {
     if (name == "color") {
         value = color;
         return true;
@@ -282,7 +282,7 @@ bool UILine::getProperty(const std::string& name, sf::Color& value) const {
     return UIDrawable::getProperty(name, value);
 }
 
-bool UILine::getProperty(const std::string& name, sf::Vector2f& value) const {
+bool UILine::getProperty(const std::string& name, mcrf::Vector2f& value) const {
     if (name == "start") {
         value = start_pos;
         return true;
@@ -313,7 +313,7 @@ PyObject* UILine::get_start(PyUILineObject* self, void* closure) {
 }
 
 int UILine::set_start(PyUILineObject* self, PyObject* value, void* closure) {
-    sf::Vector2f start;
+    mcrf::Vector2f start;
     if (!mcrf::to_vector2f(value, start, "start")) return -1;
     self->data->setStart(start);
     self->data->markDirty(); // #291: visual change
@@ -331,7 +331,7 @@ PyObject* UILine::get_end(PyUILineObject* self, void* closure) {
 }
 
 int UILine::set_end(PyUILineObject* self, PyObject* value, void* closure) {
-    sf::Vector2f end;
+    mcrf::Vector2f end;
     if (!mcrf::to_vector2f(value, end, "end")) return -1;
     self->data->setEnd(end);
     self->data->markDirty(); // #291: visual change
@@ -348,7 +348,7 @@ PyObject* UILine::get_color(PyUILineObject* self, void* closure) {
 }
 
 int UILine::set_color(PyUILineObject* self, PyObject* value, void* closure) {
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(value, color)) return -1;  // #450
     self->data->setColor(color);
     self->data->markDirty(); // #291: color change
@@ -481,15 +481,15 @@ int UILine::init(PyUILineObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Parse start position
-    sf::Vector2f start(0.0f, 0.0f);
+    mcrf::Vector2f start(0.0f, 0.0f);
     if (start_obj && !mcrf::to_vector2f(start_obj, start, "start")) return -1;
 
     // Parse end position
-    sf::Vector2f end(0.0f, 0.0f);
+    mcrf::Vector2f end(0.0f, 0.0f);
     if (end_obj && !mcrf::to_vector2f(end_obj, end, "end")) return -1;
 
     // Parse color
-    sf::Color color = sf::Color::White;
+    mcrf::Color color = mcrf::Color::White;
     if (color_obj && color_obj != Py_None) {
         if (!PyColor::to_color(color_obj, color)) return -1;  // #450
     }

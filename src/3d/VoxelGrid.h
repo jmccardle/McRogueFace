@@ -20,13 +20,13 @@ namespace mcrf {
 
 struct VoxelMaterial {
     std::string name;
-    sf::Color color;           // Fallback solid color
+    mcrf::Color color;           // Fallback solid color
     int spriteIndex = -1;      // Texture atlas index (-1 = use color)
     bool transparent = false;  // For FOV projection and face culling
     float pathCost = 1.0f;     // Navigation cost multiplier (0 = impassable)
 
-    VoxelMaterial() : name("unnamed"), color(sf::Color::White) {}
-    VoxelMaterial(const std::string& n, sf::Color c, int sprite = -1,
+    VoxelMaterial() : name("unnamed"), color(mcrf::Color::White) {}
+    VoxelMaterial(const std::string& n, mcrf::Color c, int sprite = -1,
                   bool transp = false, float cost = 1.0f)
         : name(n), color(c), spriteIndex(sprite), transparent(transp), pathCost(cost) {}
 };
@@ -151,7 +151,7 @@ public:
     // Material palette
     // Returns 1-indexed material ID (0 = air, always implicit)
     uint8_t addMaterial(const VoxelMaterial& mat);
-    uint8_t addMaterial(const std::string& name, sf::Color color,
+    uint8_t addMaterial(const std::string& name, mcrf::Color color,
                         int spriteIndex = -1, bool transparent = false,
                         float pathCost = 1.0f);
     const VoxelMaterial& getMaterial(uint8_t id) const;
