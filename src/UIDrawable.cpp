@@ -1141,6 +1141,18 @@ sf::Transform UIDrawable::drawTransform(mcrf::Vector2f offset) const {
     return t;
 }
 
+mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {
+    using mcrf::render::Affine2D;
+    Affine2D t = Affine2D{} * Affine2D::translate(offset);
+    if (rotation != 0.0f) {
+        const mcrf::Vector2f pivot = position + origin;
+        t = t * Affine2D::translate(pivot);
+        t = t * Affine2D::rotate(rotation);
+        t = t * Affine2D::translate(-pivot);
+    }
+    return t;
+}
+
 // #730: the coordinate chain (see the header). Each level is the transform the hit test applies
 // on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
 mcrf::Vector2f UIDrawable::rootToLocal(mcrf::Vector2f p) const {

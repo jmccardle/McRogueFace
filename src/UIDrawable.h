@@ -476,6 +476,10 @@ public:
     // sf::Shape / sf::Sprite / sf::Text / vertex positions each type stores, which never carry
     // origin or rotation: translate(offset) * localToParent() * translate(-position).
     sf::Transform drawTransform(mcrf::Vector2f offset) const;
+    // #755: the same transform for RenderContext draws (render/Geometry.h shapes), combined
+    // step for step as drawTransform() is, so both give the same matrix to the last bit.
+    // drawTransform() goes when the last sf::Sprite / sf::Text draw does (S4, S7).
+    mcrf::render::Affine2D drawAffine(mcrf::Vector2f offset) const;
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
