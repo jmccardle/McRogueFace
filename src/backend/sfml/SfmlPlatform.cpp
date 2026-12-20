@@ -7,6 +7,7 @@
 // sf:: names) and the headless build against its stubs (platform/HeadlessTypes.h).
 #include "platform/Platform.h"
 #include "backend/sfml/Convert.h"   // SFML (or the web shim), and toSf()/fromSf()
+#include "backend/sfml/SfmlWindow.h"
 #include "backend/sfml/SfmlUtf8.h"   // #477: text crosses into SFML only as UTF-8
 
 #if defined(MCRF_HEADLESS)
@@ -130,7 +131,7 @@ public:
         return false;
     }
 
-    sf::RenderWindow& renderWindow() override { return window_; }
+    sf::RenderWindow& renderWindow() { return window_; }   // for the device (SfmlWindow.h)
 };
 
 class SfmlClipboard final : public Clipboard {
@@ -183,6 +184,13 @@ public:
 };
 
 } // namespace
+
+sf::RenderWindow& sfml::renderWindowOf(Window& window)
+{
+    auto* own = dynamic_cast<SfmlWindow*>(&window);
+    if (!own) throw std::logic_error("the SFML device was given a window another backend made");
+    return own->renderWindow();
+}
 
 std::unique_ptr<Window> createWindow()
 {

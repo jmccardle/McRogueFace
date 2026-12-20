@@ -19,12 +19,6 @@
 #include <memory>
 #include <string>
 
-// The seam between the window and rendering (#755 S9). A window is also the backbuffer its
-// frames are drawn into: the backend's render::createDevice() (backend/sfml/SfmlDevice.cpp,
-// the only caller) takes it from Window::renderWindow(). Engine code draws through the device (S5).
-// When the platform gives a window its own device (#731) the forward declaration goes.
-namespace sf { class RenderWindow; }
-
 namespace mcrf::platform {
 
 // One window event, in the engine's terms. Field-for-field what GameEngine::routeEvent
@@ -67,12 +61,15 @@ struct WindowDesc {
     WindowStyle style = WindowStyle::Resizable;
 };
 
+// A window is also the backbuffer its frames are drawn into: render::createDevice() is given
+// the window this build's createWindow() made, and the backend reaches its own window type
+// from it (backend/sfml/SfmlWindow.h). Engine code draws through the device, never the window.
 class Window {
 public:
     virtual ~Window() = default;
 
     // Opens the window, or re-opens it with new settings (mcrfpy.Window.resolution and
-    // .fullscreen re-create it). The object, and its renderWindow(), stay the same.
+    // .fullscreen re-create it). The object stays the same.
     virtual void create(const WindowDesc& desc) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
@@ -92,10 +89,6 @@ public:
 
     // The next pending event; false when there is none.
     virtual bool pollEvent(RawEvent& event) = 0;
-
-    // The render seam (see above): what this window's frames are drawn into. For the device
-    // factory only.
-    virtual sf::RenderWindow& renderWindow() = 0;
 };
 
 // The system clipboard. mcrf::clipboard (src/Clipboard.h) decides whether a run uses it
