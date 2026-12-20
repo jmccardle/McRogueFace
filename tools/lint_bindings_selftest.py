@@ -134,9 +134,9 @@ int Foo::set_pos(PyObject* self, PyObject* value, void*) {
     use(vec->data); return 0;
 }""", [("from-arg-owner", "vec = PyVector::from_arg")]),
     ("from_arg field returned is not ownership transfer", """
-sf::Vector2f conv(PyObject* obj) {
+mcrf::Vector2f conv(PyObject* obj) {
     PyVectorObject* vec = PyVector::from_arg(obj);
-    if (!vec) return sf::Vector2f(0, 0);
+    if (!vec) return mcrf::Vector2f(0, 0);
     return vec->data;
 }""", [("from-arg-owner", "vec = PyVector::from_arg")]),
     ("from_arg returned to caller: ok", """
@@ -204,7 +204,7 @@ PyObject* Layer::set(PyColorLayerObject* self, PyObject* pos_obj, PyObject* colo
     int x, y;
     if (!PyPosition_FromObjectInt(pos_obj, &x, &y)) return NULL;
     if (x < 0 || x >= self->data->grid_x || y < 0 || y >= self->data->grid_y) return NULL;
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(color_obj, color)) return NULL;
     self->data->at(x, y) = color;
     Py_RETURN_NONE;
@@ -213,7 +213,7 @@ PyObject* Layer::set(PyColorLayerObject* self, PyObject* pos_obj, PyObject* colo
 PyObject* Layer::set(PyColorLayerObject* self, PyObject* pos_obj, PyObject* color_obj) {
     int x, y;
     if (!PyPosition_FromObjectInt(pos_obj, &x, &y)) return NULL;
-    sf::Color color;
+    mcrf::Color color;
     if (!PyColor::to_color(color_obj, color)) return NULL;
     if (x < 0 || x >= self->data->grid_x || y < 0 || y >= self->data->grid_y) return NULL;
     self->data->at(x, y) = color;
@@ -266,6 +266,30 @@ bool Entity3D::moveToParent(const std::shared_ptr<Entity3D>& parent) {
 void Entity3D::adopt(const std::shared_ptr<Entity3D>& c) {
     children_->push_back(c);
 }""", [("entity-unlinked", "children_->push_back() without")]),
+    ("#754: backend value / input-enum types spelled sf::", """
+// sf::Vector2f in a comment is fine
+void f(sf::Keyboard::Key k, const sf::FloatRect& r) {
+    std::vector<sf::Vector2i> cells;
+    sf::Color c = sf::Color::White;
+    if (k == sf::Keyboard::A && sf::Mouse::isButtonPressed(sf::Mouse::Left)) {}
+    sf::Uint8 a = 0;
+    const char* s = "sf::Color";
+}""", [("backend-type", "sf::Keyboard::Key: use mcrf::Key"),
+       ("backend-type", "sf::FloatRect: use mcrf::FloatRect"),
+       ("backend-type", "sf::Vector2i: use mcrf::Vector2i"),
+       ("backend-type", "sf::Color: use mcrf::Color"),
+       ("backend-type", "sf::Color::White: use mcrf::Color"),
+       ("backend-type", "sf::Keyboard::A: use mcrf::Key::A"),
+       ("backend-type", "sf::Mouse::Left: use mcrf::MouseButton::Left"),
+       ("backend-type", "sf::Uint8: use std::uint8_t")]),
+    ("#754: engine names, input queries and render objects: ok", """
+void f(mcrf::Key k, const mcrf::FloatRect& r, sf::RenderTarget& t) {
+    mcrf::Color c = mcrf::Color::White;
+    if (k == mcrf::Key::A && sf::Mouse::isButtonPressed(mcrf::MouseButton::Left)) {}
+    bool held = sf::Keyboard::isKeyPressed(mcrf::Key::LShift);
+    std::uint8_t a = 0;
+    if (ev.type == sf::Event::KeyPressed) {}
+}""", []),
 ]
 
 
