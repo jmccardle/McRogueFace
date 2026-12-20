@@ -13,7 +13,7 @@ import sys
 
 import mcrfpy
 
-FRAG = "uniform float u; void main(){ gl_FragColor = vec4(u, 0.0, 0.0, 1.0); }"
+FRAG = "uniform float u; void main(){ mcrf_out = vec4(u, 0.0, 0.0, 1.0); }"
 failures = []
 
 

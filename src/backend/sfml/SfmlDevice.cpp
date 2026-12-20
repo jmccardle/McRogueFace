@@ -1,6 +1,7 @@
 #include "backend/sfml/SfmlDevice.h"
 #include "render/Texture.h"   // assertDeviceThread
 #include "render/DeviceFactory.h"
+#include "render/ShaderDialect.h"
 #include "backend/sfml/SfmlWindow.h"   // the sf::RenderWindow behind a platform::Window
 
 #include <cstddef>
@@ -37,6 +38,37 @@ const sf::BlendMode& blendMode(Blend b) {
     }
     throw DeviceError("SfmlDevice: unknown blend state");
 }
+
+// #731: the engine shader dialect (render/ShaderDialect.h) as this device compiles it. The
+// prologue declares mcrf_texture, mcrf_uv, mcrf_color and mcrf_out, then a #line directive
+// that numbers the user's first line 1, so the info log's lines are the user's
+// (tests/unit/shader_dialect_test.py).
+#ifdef MCRF_SDL2
+// The web shim: GLSL ES 1.00, its fixed vertex stage's varyings and sampler (SDL2Renderer).
+// Deleted with the shim.
+const char* const kShaderPrologue =
+    "precision mediump float;\n"
+    "uniform sampler2D u_texture;\n"
+    "varying vec2 v_texcoord;\n"
+    "varying vec4 v_color;\n"
+    "#define texture texture2D\n"
+    "#define mcrf_texture u_texture\n"
+    "#define mcrf_uv v_texcoord\n"
+    "#define mcrf_color v_color\n"
+    "#define mcrf_out gl_FragColor\n"
+    "#line 1\n";
+#else
+// Desktop SFML: GLSL 1.30 on the compatibility context, which has in/out/texture() and still
+// has the fixed-function inputs SFML's vertex stage writes (gl_TexCoord[0], gl_Color).
+// mcrf_uv is gl_TexCoord[0].xy as before, so a ported shader's pixels are unchanged (Q6).
+const char* const kShaderPrologue =
+    "#version 130\n"
+    "uniform sampler2D mcrf_texture;\n"
+    "#define mcrf_uv (gl_TexCoord[0].xy)\n"
+    "#define mcrf_color gl_Color\n"
+    "out vec4 mcrf_out;\n"
+    "#line 0\n";   // GLSL 1.30: the line after `#line N` is N + 1 (3.30 changed it to N)
+#endif
 
 sf::Transform toSf(const Affine2D& t) {
     return sf::Transform(t.a, t.b, t.tx,
@@ -91,11 +123,7 @@ const Caps& SfmlDevice::caps() const {
         c->shaders = sf::Shader::isAvailable();
         c->native_gl = true;
         c->max_texture_size = sf::Texture::getMaximumSize();
-#ifdef MCRF_SDL2
-        c->shader_dialect = "glsl-es100-mcrf";   // u_texture / v_texcoord / v_color
-#else
-        c->shader_dialect = "glsl120-sfml";      // gl_TexCoord[0], gl_Color, uniform sampler2D texture
-#endif
+        c->shader_dialect = kShaderDialect;      // #731: the engine dialect (kShaderPrologue)
         caps_ = std::move(c);
     });
     return *caps_;
@@ -257,7 +285,9 @@ ShaderHandle SfmlDevice::createShader(std::string_view fragment_source) {
     std::streambuf* old = sf::err().rdbuf();   // SFML reports the info log on sf::err()
     std::ostringstream log;
     sf::err().rdbuf(log.rdbuf());
-    const bool ok = sh->loadFromMemory(std::string(fragment_source), sf::Shader::Fragment);
+    std::string source(kShaderPrologue);
+    source.append(fragment_source);
+    const bool ok = sh->loadFromMemory(source, sf::Shader::Fragment);
     sf::err().rdbuf(old);
     if (!ok) {
         std::string msg = log.str();
@@ -312,9 +342,9 @@ void SfmlDevice::drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vert
     if (cmd.pipeline.shader) {
         ShaderSlot& slot = shader(cmd.pipeline.shader, "draw");
         sf::Shader& sh = *slot.program;
-        // The draw's texture is the dialect's sampler: `uniform sampler2D texture` in
-        // glsl120-sfml (the web shim binds u_texture at the draw and ignores this).
-        sh.setUniform("texture", sf::Shader::CurrentTexture);
+        // The draw's texture is the dialect's sampler, mcrf_texture (the web shim binds
+        // u_texture, which its prologue names mcrf_texture, at the draw and ignores this).
+        sh.setUniform("mcrf_texture", sf::Shader::CurrentTexture);
         // The draw's snapshot, in order (a later value of a name wins), applied at this draw.
         // A name the snapshot leaves out keeps the program's last value (GL keeps uniform
         // values in the program object), as it did when drawables set them on a shared

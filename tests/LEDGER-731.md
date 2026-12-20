@@ -23,7 +23,33 @@ backend name in text.
 | File | What changed | Reason class | Commit |
 |---|---|---|---|
 
+### feat/shader-dialect
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/unit/shader_test.py` | 9 shader sources: `uniform sampler2D texture` removed, `texture2D(texture, gl_TexCoord[0].xy)` -> `texture(mcrf_texture, mcrf_uv)`, `gl_Color` -> `mcrf_color`, `gl_FragColor` -> `mcrf_out` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_563_shader_alpha_contract_test.py` | 2 shader sources ported as above; docstring and failure-message text say `mcrf_color` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_562_tilelayer_alpha_test.py` | 3 shader sources ported; comment and row-label text say `mcrf_color` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_755_shader_uniforms_test.py` | 2 shader sources ported | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_465_466_shader_uniform_leaks_test.py` | 1 shader source: `gl_FragColor` -> `mcrf_out` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_601_shader_mouse_uniform_test.py` | 1 shader source: unused `uniform sampler2D texture` removed, `gl_FragColor` -> `mcrf_out` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_692_bounds_hit_draw_test.py` | 1 shader source ported | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/regression/issue_451_no_display_test.py` | 1 shader source: `gl_FragColor` -> `mcrf_out` (still a RuntimeError with no display) | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/unit/grid_cell_sizes_test.py` | 1 shader source ported | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/integration/null_backend_test.py` | 1 shader source: `gl_FragColor` -> `mcrf_out` (still a RuntimeError on the null backend) | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/benchmarks/render_batch_bench.py` | 1 shader source ported | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/fuzz/fuzz_shader_bindings.py` | `GOOD_FRAG`: `gl_FragColor` -> `mcrf_out` (compiles on SFML; the fuzz build was not run) | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+| `tests/unit/render_shaders_probe_test.py` | the asserted dialect name `glsl120-sfml` -> `mcrf-glsl-1` (plan 5.2; the only assertion changed), and the docstring; the probe's own source (TestHooks.cpp) writes `mcrf_out` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
 |---|---|---|
+
+### feat/shader-dialect
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/unit/shader_dialect_test.py` | the dialect compiles; `Shader.source` is the user's text; `mcrf_uv` orientation (y 1 at the top); compile-error lines are the user's; every old construct is a ValueError naming it, its line and its replacement; comments and longer identifiers are not | feat/shader-dialect |
+| `tests/integration/shaders_guide_recipes_test.py` | every fence of docs/shaders.md runs and its claims hold by pixels | feat/shader-dialect |
+| `tests/wasm/run_wasm_tests.py::shader_dialect` | on the web: two dialect shaders draw (tint, `mcrf_uv` ramp) and old constructs are refused by name | feat/shader-dialect |

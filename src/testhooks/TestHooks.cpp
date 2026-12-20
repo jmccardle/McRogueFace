@@ -862,7 +862,7 @@ PyObject* renderShadersProbe(PyObject*, PyObject*)
     const mcrf::IntRect whole(0, 0, int(W), int(H));
     const char* src =
         "uniform vec4 col;\n"
-        "void main() { gl_FragColor = col; }\n";
+        "void main() { mcrf_out = col; }\n";
     const std::uint32_t col = R::internUniform("col");
     auto value = [col](float r, float g, float b) {
         R::Uniform u; u.name = col; u.count = 4; u.v[0] = r; u.v[1] = g; u.v[2] = b; u.v[3] = 1.f; return u;

@@ -38,9 +38,8 @@ if RES:
     win.game_resolution = RES
     win.scaling_mode = "fit"
 shader = mcrfpy.Shader("""
-uniform sampler2D texture;
 uniform vec2 mouse;
-void main() { gl_FragColor = vec4(mouse.x / 255.0, mouse.y / 255.0, 0.0, 1.0); }
+void main() { mcrf_out = vec4(mouse.x / 255.0, mouse.y / 255.0, 0.0, 1.0); }
 """, dynamic=True)
 scene = mcrfpy.Scene("s601m"); mcrfpy.current_scene = scene
 f = mcrfpy.Frame(pos=(0, 0), size=tuple(win.game_resolution), fill_color=(255, 255, 255))
