@@ -15,6 +15,15 @@ in the new backend, C5 intended change.
 | Shot | Pixels differing | Max channel delta | Class | Evidence | Branch / reviewer |
 |---|---|---|---|---|---|
 
+### feat/sdl3-gl-device
+
+No row. First measurement of the GL device (`build-sdl3`, llvmpipe, 9b1276c1) against the SFML
+baseline 2dc2bad1: 345 of the 346 2D shots byte-identical, no C1/C2 difference. Not entered,
+because they are not accepted differences: the 12 3D shots (520-531: 3D does not draw on this
+context until B2's core-profile 3D lands, then they are measured again) and
+`071_mouse_state` (aborts in `platform::isButtonPressed`, B3's). The `MCRF_GL=es` run is
+byte-identical to the core run on all 357 captured shots (Q13).
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -40,6 +49,13 @@ backend name in text.
 | `tests/benchmarks/render_batch_bench.py` | 1 shader source ported | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
 | `tests/fuzz/fuzz_shader_bindings.py` | `GOOD_FRAG`: `gl_FragColor` -> `mcrf_out` (compiles on SFML; the fuzz build was not run) | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
 | `tests/unit/render_shaders_probe_test.py` | the asserted dialect name `glsl120-sfml` -> `mcrf-glsl-1` (plan 5.2; the only assertion changed), and the docstring; the probe's own source (TestHooks.cpp) writes `mcrf_out` | dialect port, verified on SFML at 057eafc2 | 057eafc2 |
+
+### feat/sdl3-gl-device
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `src/testhooks/TestHooks.cpp` (`render_deferred_probe`'s shader) | `gl_FragColor = col` -> `mcrf_out = col`: B1 missed this source, which reaches the device directly (no old-dialect check); Mesa's 3.30 core accepts `gl_FragColor`, GLSL ES 3.00 refuses it, so the probe failed only under `MCRF_GL=es` | dialect port | c3c0241c |
+| `src/backend/sdl3/Sdl3TestHooks.cpp` (`render_context_probe_test`'s reference) | on the sdl3 backend the reference is raw GL (own program, buffer, framebuffer, matrices) instead of SFML; the test file is unchanged and passes on core and ES | SFML-only reference removed (replaced on sdl3; the SFML one stays until B10) | 75f61883 |
 
 ## 3. Tests added
 

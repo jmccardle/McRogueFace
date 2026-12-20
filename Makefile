@@ -30,6 +30,7 @@
 # SDL3 backend (#731, being built; draws nothing until step B4), beside SFML until it replaces it:
 #   make sdl3         - Build build-sdl3/mcrogueface (-DMCRF_BACKEND=sdl3)
 #   make sdl3-hooks   - The same with the test hooks, in build-sdl3-hooks/
+#   make sdl3-asan    - The same as `make asan` (ASan + UBSan, hooks), in build-sdl3-asan/
 #   make sdl3-shots   - Snippet shots on build-sdl3 on a GL 3.3 core and a GLES 3.0 context:
 #                       the two must be byte-identical (#731 Q13); SHOT_BASE=<dir> also diffs core
 #   make windows-sdl3 - The same for Windows (MinGW) in build-windows-sdl3/
@@ -67,7 +68,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
-.PHONY: sdl3 sdl3-hooks sdl3-shots windows-sdl3 wasm-sdl3
+.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-shots windows-sdl3 wasm-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -316,6 +317,13 @@ sdl3-hooks:
 	@mkdir -p build-sdl3-hooks
 	@cd build-sdl3-hooks && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 -DMCRF_TEST_HOOKS=ON && make -j$(JOBS)
 	@echo "SDL3-backend test-hooks build complete! Output: build-sdl3-hooks/mcrogueface"
+
+sdl3-asan:
+	@mkdir -p build-sdl3-asan
+	@cd build-sdl3-asan && cmake .. -DCMAKE_BUILD_TYPE=Debug -DMCRF_BACKEND=sdl3 \
+		-DMCRF_TEST_HOOKS=ON -DMCRF_DEBUG_PYTHON=ON \
+		-DMCRF_SANITIZE_ADDRESS=ON -DMCRF_SANITIZE_UNDEFINED=ON && make -j$(JOBS)
+	@echo "SDL3-backend ASan build complete! Output: build-sdl3-asan/mcrogueface"
 
 # #731 Q13: the device is the GLES 3.0 subset of GL 3.3, so the same shots on an ES context
 # must be byte-identical to the core run. SHOT_BASE (a directory of shots, e.g. the SFML
