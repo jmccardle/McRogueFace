@@ -11,32 +11,6 @@
 1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2f
 1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2i
 1 backend-leak|src/EngineTypes.h|<file-scope>|sf::Vector2u
-1 backend-leak|src/GameEngine.cpp|GameEngine::getFont|sf::Font
-4 backend-leak|src/GameEngine.h|<file-scope>|sf::Font
-1 backend-leak|src/GameEngine.h|<file-scope>|sf::Text
-1 backend-leak|src/ProfilerOverlay.cpp|GameEngine::ProfilerOverlay::ProfilerOverlay|sf::Font
-1 backend-leak|src/ProfilerOverlay.cpp|GameEngine::ProfilerOverlay::render|sf::RenderTarget
-1 backend-leak|src/PyFont.cpp|PyFont::PyFont|sf::Font
-1 backend-leak|src/PyFont.h|<file-scope>|sf::Font
-1 backend-leak|src/Resources.cpp|<file-scope>|sf::Font
-1 backend-leak|src/Resources.h|<file-scope>|sf::Font
-1 backend-leak|src/UICaption.cpp|UICaption::render|sf::Text
-1 backend-leak|src/UICaption.cpp|text_advance|sf::Text
-1 backend-leak|src/UICaption.cpp|text_advance|sf::Transform
-1 backend-leak|src/UICaption.h|<file-scope>|sf::Text
-1 backend-leak|src/Utf8.h|<file-scope>|#include <SFML/System/String.hpp>
-2 backend-leak|src/Utf8.h|from_utf8|sf::String
-1 backend-leak|src/Utf8.h|to_utf8|sf::String
-1 backend-leak|src/devtools/ConsolePanel.cpp|ConsolePanel::render|sf::RenderTarget
-1 backend-leak|src/devtools/ConsolePanel.h|<file-scope>|sf::Text
-1 backend-leak|src/render/RenderContext.cpp|RenderContext::drawLegacy|sf::Drawable
-1 backend-leak|src/render/RenderContext.cpp|RenderContext::legacyTarget|sf::RenderTarget
-1 backend-leak|src/render/RenderContext.h|<file-scope>|namespace sf
-1 backend-leak|src/render/RenderContext.h|<file-scope>|sf::Drawable
-1 backend-leak|src/render/RenderContext.h|<file-scope>|sf::RenderTarget
-1 backend-leak|src/render/RenderDevice.h|<file-scope>|namespace sf
-1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::Drawable
-1 backend-leak|src/render/RenderDevice.h|<file-scope>|sf::RenderTarget
 4 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::RenderTexture
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe/<lambda>|sf::Sprite
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::BlendAdd
@@ -48,15 +22,3 @@
 1 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Transform
 2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Triangles
 2 backend-leak|src/testhooks/TestHooks.cpp|renderContextProbe|sf::Vertex
-1 backend-leak|src/widgets/UIButton.cpp|Tooltip::render|sf::RenderTarget
-1 backend-leak|src/widgets/UIButton.cpp|UIButton::render|sf::RenderTarget
-1 backend-leak|src/widgets/UIButton.cpp|drawCentred|sf::RenderTarget
-1 backend-leak|src/widgets/UIButton.cpp|drawCentred|sf::Text
-1 backend-leak|src/widgets/UIButton.cpp|styleText|sf::Text
-1 backend-leak|src/widgets/UIButton.cpp|textExtent|sf::Font
-1 backend-leak|src/widgets/UIButton.cpp|textExtent|sf::Text
-2 backend-leak|src/widgets/UIButton.h|<file-scope>|sf::Text
-1 backend-leak|src/widgets/UIPanel.cpp|PanelGrip::render|sf::RenderTarget
-1 backend-leak|src/widgets/UIPanel.cpp|UIPanel::render|sf::RenderTarget
-1 backend-leak|src/widgets/UIPanel.cpp|fitTitle|sf::Text
-2 backend-leak|src/widgets/UIPanel.h|<file-scope>|sf::Text
