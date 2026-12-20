@@ -20,6 +20,25 @@ static mcrf::platform::Window& platformWindow(GameEngine* game)
 // reference for the life of the process so the cache always hits: that is what makes
 // `mcrfpy.window is Window.get()` hold. cached_wrapper's tp_alloc bypasses tp_new,
 // which blocks user instantiation.
+// Runs a platform call that may fail (the backend could not apply new window settings) and
+// turns its exception into a RuntimeError. false when it raised.
+template <typename F>
+static bool windowCall(F&& f)
+{
+    try {
+        f();
+        return true;
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "Window: %s", e.what());
+        return false;
+    }
+}
+
+// #757: what leaving fullscreen goes back to: the style and size the window had when it
+// entered it. The engine's own window opens Resizable at 1024x768 (GameEngine's constructor).
+static mcrf::platform::WindowStyle windowed_style = mcrf::platform::WindowStyle::Resizable;
+static mcrf::Vector2u windowed_size{1024, 768};
+
 static uint64_t window_serial = 0;
 static PyObject* window_instance = nullptr;
 
@@ -116,22 +135,13 @@ int PyWindow::set_resolution(PyWindowObject* self, PyObject* value, void* closur
     
     auto& window = platformWindow(game);
     
-    // Get current window settings
+    // #757: the window keeps its style (a fullscreen window changes its video mode), and the
+    // backend keeps its vsync and frame limit.
     mcrf::platform::WindowDesc desc;
     desc.size = mcrf::Vector2u(width, height);
     desc.title = game->getWindowTitle();
-    desc.style = mcrf::platform::WindowStyle::Fixed;
-    if (window.size() == mcrf::platform::desktopSize()) {
-        desc.style = mcrf::platform::WindowStyle::Fullscreen;
-    }
-    
-    // Recreate window with new size
-    window.create(desc);
-    
-    // Restore vsync and framerate settings
-    // Note: We'll need to store these settings in GameEngine
-    window.setFramerateLimit(60);  // Default for now
-    
+    desc.style = window.style();
+    if (!windowCall([&] { window.create(desc); })) return -1;
     return 0;
 }
 
@@ -147,10 +157,8 @@ PyObject* PyWindow::get_fullscreen(PyWindowObject* self, void* closure)
         Py_RETURN_FALSE;
     }
     
-    // Check if window size matches desktop size (rough fullscreen check)
-    bool fullscreen = platformWindow(game).size() == mcrf::platform::desktopSize();
-    
-    return PyBool_FromLong(fullscreen);
+    // #757: the style the window was created with, never a guess from its size.
+    return PyBool_FromLong(platformWindow(game).style() == mcrf::platform::WindowStyle::Fullscreen);
 }
 
 int PyWindow::set_fullscreen(PyWindowObject* self, PyObject* value, void* closure)
@@ -175,23 +183,24 @@ int PyWindow::set_fullscreen(PyWindowObject* self, PyObject* value, void* closur
     if (fullscreen_truth < 0) return -1;
     bool fullscreen = fullscreen_truth != 0;
     auto& window = platformWindow(game);
+    const bool is_fullscreen = window.style() == mcrf::platform::WindowStyle::Fullscreen;
+    if (fullscreen == is_fullscreen) return 0;
     mcrf::platform::WindowDesc desc;
     desc.title = game->getWindowTitle();
-    
     if (fullscreen) {
-        // Switch to fullscreen
-        desc.size = mcrf::platform::desktopSize();
+        // #757: leaving fullscreen goes back to this style and size.
+        windowed_style = window.style();
+        windowed_size = window.size();
         desc.style = mcrf::platform::WindowStyle::Fullscreen;
     } else {
-        // Switch to windowed mode
-        desc.size = mcrf::Vector2u(1024, 768);
-        desc.style = mcrf::platform::WindowStyle::Fixed;
+        desc.style = windowed_style;
+        desc.size = windowed_size;
     }
-    window.create(desc);
-    
-    // Restore settings
-    window.setFramerateLimit(60);
-    
+    if (!windowCall([&] {
+            if (fullscreen) desc.size = mcrf::platform::desktopSize();
+            window.create(desc);
+        }))
+        return -1;
     return 0;
 }
 
@@ -203,6 +212,7 @@ PyObject* PyWindow::get_vsync(PyWindowObject* self, void* closure)
         return NULL;
     }
     
+    if (!game->isHeadless()) return PyBool_FromLong(platformWindow(game).vsync());   // #757
     return PyBool_FromLong(game->getVSync());
 }
 
@@ -316,6 +326,7 @@ PyObject* PyWindow::get_framerate_limit(PyWindowObject* self, void* closure)
         return NULL;
     }
     
+    if (!game->isHeadless()) return PyLong_FromLong(platformWindow(game).framerateLimit());   // #757
     return PyLong_FromLong(game->getFramerateLimit());
 }
 
@@ -629,9 +640,9 @@ void PyWindow::call_focus_callback(bool gained)
 // Property definitions
 PyGetSetDef PyWindow::getsetters[] = {
     {"resolution", (getter)get_resolution, (setter)set_resolution,
-     MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting this recreates the window."), NULL},
+     MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
     {"fullscreen", (getter)get_fullscreen, (setter)set_fullscreen,
-     MCRF_PROPERTY(fullscreen, "Window fullscreen state (bool). Setting this recreates the window."), NULL},
+     MCRF_PROPERTY(fullscreen, "Whether the window is fullscreen (bool). True makes it fullscreen at the desktop's size; False returns it to the style and size it had before. vsync and framerate_limit are kept."), NULL},
     {"vsync", (getter)get_vsync, (setter)set_vsync,
      MCRF_PROPERTY(vsync, "Vertical sync enabled state (bool). Prevents screen tearing but may limit framerate."), NULL},
     {"title", (getter)get_title, (setter)set_title,
