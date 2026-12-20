@@ -270,10 +270,6 @@ if(EMSCRIPTEN)
         ${LIBTCOD_WASM_BUILD}/_deps/lodepng-c-build/liblodepng-c.a
         ${LIBTCOD_WASM_BUILD}/_deps/utf8proc-build/libutf8proc.a)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)  # Use Linux platform stubs for now
-    # For SDL2 builds, add stb headers for image/font loading
-    if(MCRF_SDL2)
-        include_directories(${CMAKE_SOURCE_DIR}/deps/stb)
-    endif()
     message(STATUS "Linking Emscripten Python: ${PYTHON_WASM_BUILD}/libpython${MCRF_PYTHON_VERSION}.a")
     message(STATUS "Linking Emscripten libtcod: ${LIBTCOD_WASM_BUILD}/libtcod.a")
 elseif(MCRF_SDL2)
@@ -288,7 +284,6 @@ elseif(MCRF_SDL2)
         python${MCRF_PYTHON_VERSION}
         m dl util pthread)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
-    include_directories(${CMAKE_SOURCE_DIR}/deps/stb)  # stb_image.h, stb_image_write.h
     link_directories(${CMAKE_SOURCE_DIR}/__lib)
     message(STATUS "Building with SDL2 backend (desktop)")
 elseif(MCRF_BACKEND STREQUAL "null")

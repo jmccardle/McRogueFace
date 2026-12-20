@@ -248,7 +248,8 @@ def test_text_entry_audit():
     assert "next_codepoint" in block, "TEXTINPUT must decode every code point"
     assert "g_pendingText" in block, "extra code points must be queued, not dropped"
     assert "text.text[0]" not in block, "TEXTINPUT must not read only the first byte"
-    poll = src[src.index("bool RenderWindow::pollEvent"):src.index("bool RenderWindow::waitEvent")]
+    start = src.index("bool RenderWindow::pollEvent")
+    poll = src[start:src.index("\n}\n", start)]
     assert "g_pendingText" in poll, "pollEvent must drain the queued code points"
     kb = src[src.index("case SDL_KEYDOWN"):src.index("case SDL_TEXTINPUT")]
     for field in ("key.alt", "key.control", "key.shift", "key.system"):

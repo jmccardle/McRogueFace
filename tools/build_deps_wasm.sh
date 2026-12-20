@@ -3,7 +3,7 @@
 # Build the Emscripten inputs CMakeLists.txt links a web build against, in the
 # places it looks for them. Needs an active emsdk (source emsdk_env.sh).
 #
-#   deps/stb/stb_image{,_write}.h                  (SDL2Renderer's image loader and writer)
+#   deps/stb/stb_image{,_write}.h                  (mcrf::Image's decoder and encoder, src/render/Image.cpp)
 #   modules/libtcod-headless/build-emscripten/     libtcod.a plus its fetched
 #                                                  lodepng-c and utf8proc builds
 #   __lib_wasm/ghostty-vt/                         libghostty-vt static archive (Zig, via build_libghostty.sh)

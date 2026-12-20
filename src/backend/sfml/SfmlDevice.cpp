@@ -211,12 +211,19 @@ Image SfmlDevice::readBackbuffer() {
     }
     auto* win = dynamic_cast<sf::RenderWindow*>(&bb);
     if (!win) throw DeviceError("SfmlDevice::readBackbuffer: the backbuffer is neither a window nor a texture");
+#if defined(MCRF_SDL2)
+    // The web shim cannot copy the window into a texture (#755 S12: its Texture::update(window)
+    // was an empty stub that returned a blank image). Nothing reads the web window back: a
+    // windowed screenshot draws into an offscreen target (GameEngine::captureOnDeviceThread).
+    throw DeviceError("SfmlDevice::readBackbuffer: the web build cannot read the window back");
+#else
     sf::Texture tex;
     if (!tex.create(win->getSize().x, win->getSize().y))
         throw DeviceError("SfmlDevice::readBackbuffer: could not create the readback texture");
     tex.update(*win);
     const sf::Image img = tex.copyToImage();
     return toImage(img, whole(fromSf(img.getSize())));
+#endif
 }
 
 sf::RenderTarget& SfmlDevice::backbuffer() {
