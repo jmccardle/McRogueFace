@@ -15,7 +15,6 @@
 #include "UIParticleEmitter.h"
 #include "Timer.h"
 #include "BenchmarkLogger.h"
-#include "platform/GLContext.h"
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -245,14 +244,6 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         platform_window->create(desc);
         platform_window->setFramerateLimit(60);
         main_input.focused = platform_window->hasFocus();   // #591: the events report changes from here on
-
-        // Initialize OpenGL function pointers via GLAD for 3D rendering. Not fatal here:
-        // 2D does not need it. 3D does, and a Viewport3D fails loudly at its first draw if GL
-        // is still unavailable then (#585). Headless does this on first need instead (the
-        // first Viewport3D draw), because its context only exists once a frame is drawn (#451).
-        if (!mcrf::gl::initGL()) {
-            fprintf(stderr, "Warning: OpenGL initialization failed. 3D will raise when used.\n");
-        }
     }
 
     // #755: the render device owns the backbuffer: the window, or (headless) an offscreen
