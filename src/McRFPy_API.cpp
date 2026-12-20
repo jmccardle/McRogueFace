@@ -2908,7 +2908,7 @@ PyObject* McRFPy_API::_getMetrics(PyObject* self, PyObject* args) {
     ok &= mcrf::dict_steal(dict, "lock_waiting", PyLong_FromLong(game->getFrameLock().waitingCount())) == 0;
     ok &= mcrf::dict_steal(dict, "lock_windows", PyLong_FromUnsignedLongLong(game->getFrameLock().windowsOpened())) == 0;
     ok &= mcrf::dict_steal(dict, "lock_admissions", PyLong_FromUnsignedLongLong(game->getFrameLock().admissions())) == 0;
-    ok &= mcrf::dict_steal(dict, "runtime", PyFloat_FromDouble(game->runtime.getElapsedTime().asSeconds())) == 0;
+    ok &= mcrf::dict_steal(dict, "runtime", PyFloat_FromDouble(game->runtime.elapsedSeconds())) == 0;
 
     // #396 - The SIMULATION clock, in integer milliseconds. The _ms suffix is deliberate:
     // the sibling "runtime" key is float SECONDS, and mistaking one for the other is the

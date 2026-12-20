@@ -7,8 +7,8 @@
 #include <sstream>
 
 // Static clock for time uniform
-static sf::Clock shader_engine_clock;
-static sf::Clock shader_frame_clock;
+static mcrf::Clock shader_engine_clock;
+static mcrf::Clock shader_frame_clock;
 
 // Python method and getset definitions
 PyGetSetDef PyShader::getsetters[] = {
@@ -225,8 +225,8 @@ PyObject* PyShader::set_uniform(PyShaderObject* self, PyObject* args, PyObject* 
 void PyShader::applyEngineUniforms(sf::Shader& shader, mcrf::Vector2f resolution)
 {
     // Time uniforms
-    shader.setUniform("time", shader_engine_clock.getElapsedTime().asSeconds());
-    shader.setUniform("delta_time", shader_frame_clock.restart().asSeconds());
+    shader.setUniform("time", shader_engine_clock.elapsedSeconds());
+    shader.setUniform("delta_time", shader_frame_clock.restart());
 
     // Resolution
     shader.setUniform("resolution", resolution);

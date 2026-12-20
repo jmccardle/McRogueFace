@@ -12,6 +12,7 @@
 #include "SceneTransition.h"
 #include "Profiler.h"
 #include "InputEvent.h"
+#include "EngineClock.h"
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
 #include <optional>
@@ -309,7 +310,7 @@ private:
     // undefined after a swap, #554). Sized to the window; recreated when that changes.
     std::unique_ptr<sf::RenderTexture> capture_target;
     sf::View visible;
-    sf::Clock clock;
+    mcrf::Clock clock;
     float frameTime;
     std::string window_title;
     
@@ -360,7 +361,7 @@ private:
     float runSimFrame(int ms, float actual_dt);
 
 public:
-    sf::Clock runtime;
+    mcrf::Clock runtime;
     std::map<std::string, std::shared_ptr<Timer>> timers;
     std::string scene;
     

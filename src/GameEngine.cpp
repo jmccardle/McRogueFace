@@ -650,12 +650,12 @@ void GameEngine::doFrame()
     currentScene()->update();
     refreshOverlayHover();   // #730: overlay content changed under a still pointer
     if (McRFPy_API::exitPending()) return;
-    testTimers(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    testTimers(headless ? simulation_time : runtime.elapsedMilliseconds());
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
-    TerminalLayer::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    TerminalLayer::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
     // #730: the native widgets' presentation timing (tooltip delay), on the same clock
-    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.getElapsedTime().asMilliseconds());
+    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
 
     // Update Python scenes
     {
@@ -738,7 +738,7 @@ void GameEngine::doFrame()
 
 
     // Record work time before display (which may block for vsync/framerate limit)
-    metrics.workTime = clock.getElapsedTime().asSeconds() * 1000.0f;
+    metrics.workTime = clock.elapsedSeconds() * 1000.0f;
 
     // Display the frame
     // #219 - Release GIL during display() to allow background threads to run
@@ -765,7 +765,7 @@ void GameEngine::doFrame()
     }
 
     currentFrame++;
-    frameTime = clock.restart().asSeconds();
+    frameTime = clock.restart();
     float fps = 1 / frameTime;
 
     // Update profiling metrics
