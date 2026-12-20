@@ -21,12 +21,10 @@
 #include <stdexcept>
 #include <string>
 
-#if !defined(MCRF_HEADLESS)
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
-#endif
 
 namespace {
 
@@ -160,7 +158,6 @@ bool parse_codepoints(PyObject* spec, std::set<uint32_t>& out)
     return ok;
 }
 
-#if !defined(MCRF_HEADLESS)
 
 // A font face being rasterised at one pixel size.
 struct Rasteriser {
@@ -297,7 +294,6 @@ void render_glyph(Rasteriser& r, uint32_t cp, FT_UInt gi, int baseline, Canvas& 
     }
 }
 
-#endif  // !MCRF_HEADLESS
 
 const char* face_name(FontAtlasData::Face f)
 {
@@ -342,9 +338,6 @@ std::set<uint32_t> widgetCodepoints()
 std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
 {
     mcrf::require_display("Texture.from_font()");  // #451: the atlas is a GL texture
-#if defined(MCRF_HEADLESS)
-    throw std::runtime_error("Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
-#else
     const unsigned size = req.size;
     if (size < 1 || size > 2048)
         throw std::invalid_argument(strf("size must be between 1 and 2048 pixels, got %u", size));
@@ -522,7 +515,6 @@ std::shared_ptr<PyTexture> buildFontAtlas(const FontAtlasRequest& req)
     auto ptex = PyTexture::fromImageOrThrow(std::move(img), data->cell_w, data->cell_h, name);
     ptex->font_atlas = std::move(data);
     return ptex;
-#endif
 }
 
 
@@ -576,10 +568,6 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "Oi|OOOO", const_cast<char**>(keywords),
             &font_obj, &size, &cp_spec, &cell_obj, &bold_obj, &italic_obj))
         return NULL;
-#if defined(MCRF_HEADLESS)
-    PyErr_SetString(PyExc_RuntimeError, "Texture.from_font() is not available in an MCRF_HEADLESS build (no font rasterizer)");
-    return NULL;
-#else
     if (size < 1 || size > 2048) {
         PyErr_Format(PyExc_ValueError, "size must be between 1 and 2048 pixels, got %d", size);
         return NULL;
@@ -646,7 +634,6 @@ PyObject* PyTexture::from_font(PyObject* cls, PyObject* args, PyObject* kwds)
         return NULL;
     }
     return PyTexture::pyobject_for(ptex);
-#endif
 }
 
 // ---------------------------------------------------------------------------

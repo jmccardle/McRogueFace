@@ -816,7 +816,7 @@ PyMethodDef PyTexture::methods[] = {
          MCRF_RETURNS("Texture: sprite_width/height is the cell; use index() to map codepoints to tiles")
          MCRF_RAISES("ValueError", "size, cell or codepoints is invalid, no codepoint is in any of the fonts, a glyph is a colour bitmap, or the atlas would exceed the maximum texture size")
          MCRF_RAISES("TypeError", "font/bold/italic is not a Font, codepoints has the wrong type (a bare (a, b) tuple is rejected as ambiguous; a bool is not a codepoint), or cell is not a pair of ints")
-         MCRF_RAISES("RuntimeError", "no display (#451), or an MCRF_HEADLESS build with no font rasterizer")
+         MCRF_RAISES("RuntimeError", "no display (#451)")
          MCRF_NOTE("Glyphs larger than the cell are clipped and listed in clipped (variant_clipped). Bold-italic is not a face of its own: index(..., bold=True, italic=True) gives the bold tile.")
          MCRF_NOTE("Coverage: code page 437 (Texture.cp437()) is the baseline every font should convert cleanly; the engine font has all of it. Anything beyond it is an extra. Check the glyphs you plan to use (missing, clipped) and ship a prebuilt texture if a font does not convert cleanly.")
          MCRF_LINK("docs/terminal.md", "TerminalLayer guide: building an atlas")

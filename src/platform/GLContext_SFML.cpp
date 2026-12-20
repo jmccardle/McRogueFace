@@ -2,7 +2,7 @@
 // Uses GLAD for GL function loading
 
 #ifndef MCRF_SDL2
-#ifndef MCRF_HEADLESS
+#ifndef MCRF_BACKEND_NULL
 
 #include "GLContext.h"
 #include <glad/glad.h>
@@ -403,5 +403,5 @@ bool checkError(const char* operation) {
 } // namespace gl
 } // namespace mcrf
 
-#endif // MCRF_HEADLESS
+#endif // MCRF_BACKEND_NULL
 #endif // MCRF_SDL2

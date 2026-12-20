@@ -22,11 +22,7 @@ int use_system_clipboard()
 {
     GameEngine* game = McRFPy_API::game;
     if (!game) return -1;
-#if defined(MCRF_HEADLESS)
-    return 0;
-#else
     return game->isHeadless() ? 0 : 1;
-#endif
 }
 
 }  // namespace

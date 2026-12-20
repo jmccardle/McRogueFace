@@ -6,9 +6,10 @@
 // A backend implements it; engine code never names the backend's own window, event or
 // clipboard types.
 //
-//   * backend/sfml/SfmlPlatform.cpp -- the only implementation today. On the desktop it is
-//     SFML Window; compiled against the web shim (platform/SDL2Types.h) it is SDL2, and
-//     against the headless stubs (platform/HeadlessTypes.h) a window that never opens.
+//   * backend/sfml/SfmlPlatform.cpp -- SFML Window on the desktop; compiled against the web
+//     shim (platform/SDL2Types.h) it is SDL2.
+//   * backend/null/NullPlatform.cpp -- no window system: a window cannot be opened (the
+//     null build runs --headless only), no clipboard, nothing is ever pressed.
 //
 // Conventions: text is UTF-8 (#477; the backend converts), sizes and positions are pixels,
 // keys and buttons are the engine's names (src/EngineTypes.h, #754).
