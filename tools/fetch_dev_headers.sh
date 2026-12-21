@@ -20,13 +20,12 @@ MULTIARCH="$(gcc -print-multiarch)"
 [ -n "$MULTIARCH" ] || { echo "ERROR: gcc -print-multiarch is empty; the -dev sysroot needs a Debian-style multiarch gcc" >&2; exit 1; }
 
 PACKAGES=(
-    # SFML: window/graphics
+    # X11 and GL (SDL3's drivers; the engine's display probe links libX11)
     libx11-dev libxrandr-dev libxcursor-dev libxrender-dev libxext-dev libxfixes-dev
     libxi-dev x11proto-dev libxcb1-dev libxau-dev libxdmcp-dev libudev-dev
     libgl-dev libglx-dev libopengl-dev libegl-dev
+    # FreeType (the engine's text)
     libfreetype-dev libpng-dev libbrotli-dev
-    # SFML: audio
-    libopenal-dev libflac-dev libogg-dev libvorbis-dev
     # SDL3 (#731): it loads its window-system and audio libraries with dlopen, so a header
     # missing at build time silently drops a driver (tools/build_deps.sh asserts the set).
     libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev

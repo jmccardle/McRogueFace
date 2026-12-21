@@ -17,8 +17,8 @@
 
 namespace mcrf::render {
 
-// Layout-identical to sf::Vertex (position 2f, colour 4ub, texture coordinates 2f: 20 bytes),
-// so the SFML backend hands vertex pointers straight to SFML (static_assert in the backend).
+// Position 2f, colour 4ub, texture coordinates 2f: 20 bytes, sf::Vertex's layout (the SDL3
+// device uploads vertex arrays as they are).
 // uv is in texels, origin at the top-left of the texture.
 // A default vertex is SFML's: at (0, 0), white, texture coordinates (0, 0).
 struct Vertex {
@@ -66,7 +66,7 @@ struct Affine2D {
 // The four blend states the engine uses (#562/#563): alpha blending, additive, CachePaint
 // (paint into a cache texture: stores premultiplied colour; stored alpha accumulates as
 // a + (1-a)*dst_a) and Premultiplied (composite a premultiplied texture: ONE,
-// ONE_MINUS_SRC_ALPHA). The backend defines their factors (SfmlDevice.cpp).
+// ONE_MINUS_SRC_ALPHA). The backend defines their factors (Sdl3Device.cpp).
 enum class Blend : std::uint8_t { Alpha, Add, CachePaint, Premultiplied };
 enum class Filter : std::uint8_t { Nearest, Linear };
 

@@ -20,7 +20,7 @@
 #   WINDOWS_BUILD_DIR  the Windows Release build [build-windows]
 #   DIST_DIR           the output directory [dist]
 # Relative paths are from the project root. The builds have whichever backend they were
-# configured with (SDL3 by default, #731; `make linux MCRF_BACKEND=sfml` until B10 removes it).
+# configured with (SDL3, #731).
 #
 # There is one package per platform (#435): the whole stdlib minus the exclusions in
 # runtime.py. There is no light/full split.

@@ -1,6 +1,6 @@
 #include "Display.h"
 
-#if !defined(MCRF_BACKEND_NULL) && !defined(MCRF_SDL2) && !defined(_WIN32) && !defined(__APPLE__) && \
+#if !defined(MCRF_BACKEND_NULL) && !defined(_WIN32) && !defined(__APPLE__) && \
     !defined(__EMSCRIPTEN__)
 #define MCRF_PROBE_X11 1
 #include <X11/Xlib.h>
@@ -13,7 +13,7 @@ NoDisplayError::NoDisplayError(const std::string& what) : std::runtime_error(wha
 bool display_available()
 {
 #ifdef MCRF_PROBE_X11
-    // The same call SFML makes for its shared context (sf::priv::OpenDisplay).
+    // Whether the X display the backend would open for its GL context can be reached.
     static const bool available = [] {
         Display* display = XOpenDisplay(nullptr);
         if (!display) return false;

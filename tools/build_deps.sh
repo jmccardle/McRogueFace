@@ -4,7 +4,7 @@
 # where CMake expects them. This is what `make deps` runs.
 #
 # Usage:
-#   tools/build_deps.sh                 # SFML + SDL3 + SDL3_mixer + libtcod + CPython -> __lib/, libghostty-vt
+#   tools/build_deps.sh                 # SDL3 + SDL3_mixer + libtcod + CPython -> __lib/, libghostty-vt
 #                                       # (static, via build_libghostty.sh) -> __lib_static/, deps/ links
 #   tools/build_deps.sh --free-threaded # also the free-threaded CPython -> __lib_ft/
 #   tools/build_deps.sh --clean         # rebuild everything from scratch
@@ -15,12 +15,12 @@
 #
 # Each component is skipped if it is already staged in __lib/ (use --clean to
 # force a rebuild). Output layout:
-#   __lib/libsfml-*.so*, __lib/libSDL3.so*, __lib/libSDL3_mixer.so*, __lib/libtcod.so*,
+#   __lib/libSDL3.so*, __lib/libSDL3_mixer.so*, __lib/libtcod.so*,
 #   __lib/libpython3.X.so*,
 #   __lib/Python/{Lib,lib.linux-<machine>-3.X}/, __lib/include/pyconfig.h
 #   __lib_static/ghostty-vt/{include,lib}  (libghostty-vt static archive: a link input, so it
 #                                           stays out of __lib/, which is shipped whole)
-#   deps/{cpython,Python,libtcod,SFML,SDL3,SDL3_mixer} -> modules/...
+#   deps/{cpython,Python,libtcod,SDL3,SDL3_mixer} -> modules/...
 #   build-deps/{sdl3,sdl3-mixer,sdl3-install}/  SDL's build trees (gitignored; submodules stay clean)
 #
 # Zig 0.17.1 (for libghostty-vt) is downloaded automatically on x86_64 and aarch64 Linux;
@@ -88,80 +88,15 @@ cd "$PROJECT_ROOT"
 # Shallow, and only what the native build needs (cpython is large).
 log "Submodules"
 git submodule update --init --depth 1 --jobs 6 \
-    modules/SFML modules/libtcod-headless modules/cpython \
+    modules/libtcod-headless modules/cpython \
     modules/json modules/RapidXML modules/ghostty modules/SDL modules/SDL_mixer
 # libtcod vendors utf8proc as a nested submodule (see LIBTCOD_UTF8PROC below)
 git -C modules/libtcod-headless submodule update --init --depth 1 src/vendor/utf8proc
 
 mkdir -p "$LIB_DIR"
 
-# --- SFML -------------------------------------------------------------------
-# Also re-run for a checkout staged before #525: no libFLAC, or SFML with a RUNPATH that is
-# not $ORIGIN (the build tree's), which packaging can't use.
-# A build from another commit of modules/SFML (a new pin, #673) is not staged: the stamp
-# records the commit __lib/'s SFML was built from.
-SFML_STAMP="$LIB_DIR/.sfml-commit"
-sfml_commit() { git -C "$PROJECT_ROOT/modules/SFML" rev-parse HEAD; }
-sfml_staged() {
-    ls "$LIB_DIR"/libsfml-graphics.so.* >/dev/null 2>&1 || return 1
-    [ "$(cat "$SFML_STAMP" 2>/dev/null)" = "$(sfml_commit)" ] || return 1
-    ls "$LIB_DIR"/libFLAC.so.* >/dev/null 2>&1 || return 1
-    local m
-    for m in "$LIB_DIR"/libsfml-*.so.?.?.?; do
-        [ "$(sfml_runpath "$m")" = '$ORIGIN' ] || return 1
-    done
-}
-sfml_runpath() { readelf -d "$1" | sed -n 's/.*(\(RUNPATH\|RPATH\)).*\[\(.*\)\]/\2/p'; }
-
-if [ "$CLEAN" -eq 1 ] || ! sfml_staged; then
-    log "SFML"
-    B="$PROJECT_ROOT/modules/SFML/build"
-    [ "$CLEAN" -eq 1 ] && rm -rf "$B"
-    # RUNPATH=$ORIGIN, not the build tree: a RUNPATH is not searched for the dependencies of
-    # dependencies, so what SFML needs (libFLAC, staged below) is found next to it, in lib/,
-    # wherever the package is unpacked (#525).
-    cmake -S modules/SFML -B "$B" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-        -DSFML_BUILD_NETWORK=OFF \
-        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
-        "${SYSROOT_CMAKE[@]}" > /dev/null
-    # The build tree is reused, and a version bump changes the library file names: the old
-    # version's libraries would stay in lib/ and be copied below with the new ones.
-    rm -f "$B"/lib/libsfml-*.so*
-    cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -30 "$B/build.log"; exit 1; }
-    # libFLAC goes too: the new SFML would resolve it from here, and a stale one from
-    # another host must be replaced, not kept.
-    rm -f "$LIB_DIR"/libsfml-*.so* "$LIB_DIR"/libFLAC.so* "$SFML_STAMP"
-    cp -a "$B"/lib/libsfml-*.so* "$LIB_DIR/"
-    for m in "$LIB_DIR"/libsfml-*.so.?.?.?; do
-        if [ "$(sfml_runpath "$m")" != '$ORIGIN' ]; then
-            echo "ERROR: $m has RUNPATH '$(sfml_runpath "$m")', expected \$ORIGIN"
-            exit 1
-        fi
-    done
-    # libFLAC is the one SFML dependency the package ships: its soname differs between
-    # distros (.8, .12, .14), so a package built here can't rely on the user's. The name is
-    # whatever libsfml-audio records; the file is the one the loader resolves for it here.
-    # openal, vorbis, ogg, X11, GL and freetype stay host-provided.
-    FLAC="$(readelf -d "$LIB_DIR/libsfml-audio.so" | sed -n 's/.*Shared library: \[\(libFLAC\.so\.[0-9.]*\)\].*/\1/p')"
-    if [ -z "$FLAC" ]; then
-        echo "ERROR: libsfml-audio does not record a libFLAC dependency"
-        exit 1
-    fi
-    # Resolve it as the host would: through SFML's build-tree copy, whose RUNPATH ($ORIGIN)
-    # is the build dir, which holds no FLAC -- never through __lib/.
-    FLAC_PATH="$(ldd "$B/lib/libsfml-audio.so" | awk -v n="$FLAC" '$1 == n && $3 ~ /^\// {print $3}')"
-    if [ -z "$FLAC_PATH" ]; then
-        echo "ERROR: $FLAC (needed by libsfml-audio) does not resolve on this machine"
-        exit 1
-    fi
-    cp -L "$FLAC_PATH" "$LIB_DIR/$FLAC"
-    sfml_commit > "$SFML_STAMP"
-else
-    log "SFML already staged (skip)"
-fi
-
 # --- SDL3 + SDL3_mixer (#731) -------------------------------------------------
-# Shared, beside SFML until the SDL3 backend replaces it. What both are built with, and the
+# Shared libraries. What both are built with, and the
 # feature assertion, are in tools/sdl3_common.sh (shared with the Windows and web scripts).
 # libSDL3 has no RUNPATH: everything it needs beyond libc is opened with dlopen by its
 # soname, from the host. libSDL3_mixer has RUNPATH=$ORIGIN, so it finds libSDL3.so.0 next to
@@ -302,11 +237,10 @@ mkdir -p deps
 ln -sfn ../modules/cpython deps/cpython
 ln -sfn ../modules/cpython/Include deps/Python
 ln -sfn ../modules/libtcod-headless/src/libtcod deps/libtcod
-ln -sfn ../modules/SFML/include/SFML deps/SFML
 ln -sfn ../modules/SDL/include/SDL3 deps/SDL3
 ln -sfn ../modules/SDL_mixer/include/SDL3_mixer deps/SDL3_mixer
-# stb_image / stb_image_write are in the tree now (src/render/stb/, #731); the old link into
-# SFML's copy is not used by anything.
+# stb_image / stb_image_write are in the tree now (src/render/stb/, #731); an older checkout's
+# deps/stb link is not used by anything.
 if [ -L deps/stb ]; then rm deps/stb; fi
 
 echo

@@ -3,15 +3,15 @@
 // device-thread rule.
 //
 // THE DEVICE THREAD. Device calls are made on one thread: the one that registered the device
-// (GameEngine's main thread). SFML hides this by giving every thread its own GL context; the
-// single-context backends to come (SDL3 + GLES, SDL_GPU) will not. So engine objects that
+// (GameEngine's main thread). A single-context backend (SDL3 over GL / GLES, SDL_GPU)
+// cannot use its context from another thread. So engine objects that
 // can be made on another thread (a Texture built under mcrfpy.lock(), #755 U1) keep their CPU
 // data and create their device object on the device thread, on first use ("lazy realise"),
 // and give it back through the device thread too (reset() below queues it). A Shader is not
 // realised lazily: its compile error is Shader()'s ValueError, so a Shader() made under
 // mcrfpy.lock() on another thread is compiled by the device thread while the holder waits
 // (GameEngine::runOnDeviceThread, as a screenshot is).
-// SfmlDevice checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
+// The device checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
 // once known, any thread). Rendering itself (passes, draws, readback) happens on the device
 // thread only: a render asked for on another thread -- a screenshot or Sprite(snapshot=) from
 // a thread holding mcrfpy.lock() -- is handed to the device thread and waited for

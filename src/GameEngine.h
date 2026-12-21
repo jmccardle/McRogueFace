@@ -494,8 +494,7 @@ public:
     using KeyModifiers = mcrf::Modifiers;
     const KeyModifiers& keyModifiers() const { return mainWindow().input.mods; }
     // #549: true when the key event noted most recently was an auto-repeat (a KeyPressed
-    // for a key that is already held). SFML does not flag repeats and SDL's flag does not
-    // reach the shared Event, so the engine tracks held keys itself, from the event
+    // for a key that is already held). The engine tracks held keys itself, from the event
     // stream, on every backend. routeEvent() updates it once per event, first.
     bool keyEventIsRepeat() const { return mainWindow().input.key_event_repeat; }
     // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events

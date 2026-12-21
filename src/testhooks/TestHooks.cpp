@@ -31,7 +31,7 @@
 #include "render/Texture.h"   // #755
 #include "render/text/Font.h"
 #include "render/text/TextLayout.h"
-#include "testhooks/BackendReference.h"   // #755 S11: the SFML reference side of render_context_probe
+#include "testhooks/BackendReference.h"   // #755 S11: the backend's reference side of render_context_probe
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -613,7 +613,7 @@ PyObject* consoleFault(PyObject*, PyObject* arg)
 }
 
 // render_context_probe -> dict (#755): the engine's RenderContext and its device against the
-// backend library (SFML) drawing the same thing directly, offscreen (testhooks/BackendReference.h). Each entry is True when the two images are
+// backend drawing the same thing directly in raw GL, offscreen (testhooks/BackendReference.h). Each entry is True when the two images are
 // byte-identical (or the device behaved as specified).
 PyObject* renderContextProbe(PyObject*, PyObject*)
 {
@@ -666,7 +666,7 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
             mcrf::dict_steal(out.get(), "triangles",
                              PyBool_FromLong(same(a, ref::triangles(WH, bg, tri, 3, xf))));
         }
-        // 2. each blend state, textured, against the SFML blend mode it names (spelled out by
+        // 2. each blend state, textured, against the blend mode it names (spelled out by
         //    the reference, independently of the device's definitions, #562/#563)
         const R::Blend blends[] = {R::Blend::Alpha, R::Blend::Add, R::Blend::CachePaint,
                                    R::Blend::Premultiplied};
@@ -1350,7 +1350,7 @@ PyMethodDef methods[] = {
     {"console_fault", consoleFault, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_fault, MCRF_SIG("(widget: str)", "None"), MCRF_DESC("Report a forced terminal fault from the console's 'input' or 'log' widget."))},
     {"render_context_probe", renderContextProbe, METH_NOARGS,
-     MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and SFML directly, offscreen; which results are byte-identical (#755)."))},
+     MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and the backend's raw-GL reference, offscreen; which results are byte-identical (#755)."))},
     {"render_shaders_probe", renderShadersProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
     {"read_unreadable_target_probe", readUnreadableTargetProbe, METH_NOARGS,

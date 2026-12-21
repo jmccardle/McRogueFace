@@ -53,10 +53,9 @@ if [ "$SUBMODULES_ONLY" -eq 0 ]; then
 fi
 
 cd "$PROJECT_ROOT"
-# Every submodule the web build reads: SFML (the sfml backend over the shim), SDL and
-# SDL_mixer (the sdl3 backend), libtcod, CPython, and the header-only RapidXML and json the
-# engine includes on every backend.
-git submodule update --init --depth 1 --jobs 6 modules/SFML modules/libtcod-headless modules/cpython \
+# Every submodule the web build reads: SDL and SDL_mixer, libtcod, CPython, and the
+# header-only RapidXML and json the engine includes.
+git submodule update --init --depth 1 --jobs 6 modules/libtcod-headless modules/cpython \
     modules/RapidXML modules/json modules/ghostty modules/SDL modules/SDL_mixer
 git -C modules/libtcod-headless submodule update --init --depth 1 src/vendor/utf8proc
 [ "$SUBMODULES_ONLY" -eq 1 ] && exit 0
@@ -71,8 +70,8 @@ ln -sfn ../modules/cpython/Include deps/Python
 ln -sfn ../modules/libtcod-headless/src/libtcod deps/libtcod
 ln -sfn ../modules/SDL/include/SDL3 deps/SDL3
 ln -sfn ../modules/SDL_mixer/include/SDL3_mixer deps/SDL3_mixer
-# stb_image / stb_image_write are in the tree (src/render/stb/, #731); the old link into SFML's
-# copy is not used by anything.
+# stb_image / stb_image_write are in the tree (src/render/stb/, #731); an older checkout's
+# deps/stb link is not used by anything.
 if [ -L deps/stb ]; then rm deps/stb; fi
 
 # --- SDL3 + SDL3_mixer (#731) -------------------------------------------------
