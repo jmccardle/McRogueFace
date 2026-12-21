@@ -1,4 +1,4 @@
-"""#675: the Windows package ships the DLLs the engine imports, not every DLL in build-windows/.
+"""#675: the Windows package ships the DLLs the engine imports, not every DLL in its build directory.
 
 The engine's post-build step merges DLLs into build-windows/ and never clears it, and staging
 used to copy `*.dll`: the 0.4.0 zip shipped a libutf8proc.dll that nothing imported, left by
@@ -10,7 +10,11 @@ because `mcrf_project dist` runs on end-user machines).
      decode delay imports, so it cannot be the oracle)
   2. Runtime.windows_dlls() of a build directory with a planted, unreferenced DLL is exactly
      the closure llvm-readobj finds from the exe, the .pyds and python3.dll; the planted DLL
-     and any other unreferenced one are left out; SFML's DLLs and openal32.dll are in
+     and any other unreferenced one are left out; every DLL beside the exe that the exe
+     imports itself (the backend's: SFML's and openal32.dll, or SDL3.dll and SDL3_mixer.dll),
+     libtcod.dll and python3.dll are in
+
+The Windows build is MCRF_WINDOWS_BUILD_DIR (build-windows/, or build-windows-sdl3/, #731).
 
 No Wine and no package build: the run of a staged package under Wine is
 network_stdlib_packaged_windows_test.py and tools/smoke_package.py.
@@ -23,8 +27,7 @@ from pathlib import Path
 
 from mcrf_project.runtime import Runtime, pe_imports
 
-ROOT = Path(__file__).resolve().parents[2]
-WIN = ROOT / "build-windows"
+from _builds import WINDOWS_DIR as WIN  # the Windows build under test (#731)
 READOBJ = next((n for n in ("llvm-readobj", "llvm-readobj-19", "llvm-readobj-18")
                 if shutil.which(n)), None)
 
@@ -70,7 +73,7 @@ def readobj_closure(build):
 
 def main():
     if not (WIN / "mcrogueface.exe").is_file():
-        fail("no build-windows/mcrogueface.exe (make windows)")
+        fail("no %s/mcrogueface.exe (make windows, or make windows-sdl3)" % WIN)
     if READOBJ is None:
         fail("llvm-readobj not found (apt install llvm); it is the oracle for the PE reader")
 
@@ -99,12 +102,14 @@ def main():
                  % (sorted(got), sorted(want), sorted(got - want), sorted(want - got)))
         if stray in got:
             fail("the planted, unreferenced %s is shipped" % stray)
-        for need in ("sfml-graphics-2.dll", "sfml-window-2.dll", "sfml-system-2.dll",
-                     "sfml-audio-2.dll", "openal32.dll", "libtcod.dll", "python3.dll"):
+        beside = {p.name.lower(): p.name for p in WIN.glob("*.dll")}
+        direct = [beside[n.lower()] for n in pe_imports(WIN / "mcrogueface.exe") if n.lower() in beside]
+        for need in direct + ["libtcod.dll", "python3.dll"]:
             if need not in got:
                 fail("%s is not shipped: %s" % (need, sorted(got)))
         left_out = sorted({p.name for p in build.glob("*.dll")} - got)
-    print("OK  ships %d DLLs: %s" % (len(got), ", ".join(sorted(got))))
+    print("OK  ships %d DLLs: %s (the exe imports %s itself)"
+          % (len(got), ", ".join(sorted(got)), ", ".join(direct)))
     print("OK  left out (nothing imports them): %s" % ", ".join(left_out))
     print("PASS")
     sys.exit(0)

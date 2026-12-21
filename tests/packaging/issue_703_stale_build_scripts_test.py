@@ -15,8 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-BUILD = ROOT / "build"
+from _builds import ENGINE_DIR as BUILD, ROOT  # the build under test (#731)
 SRC = ROOT / "src" / "scripts"
 DEST = BUILD / "scripts"
 

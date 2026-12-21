@@ -15,6 +15,14 @@
 #   ./tools/package.sh linux      # McRogueFace-<version>-Linux.tar.gz
 #   ./tools/package.sh all        # both
 #
+# Which builds are packaged, and where the archives go (defaults in brackets):
+#   BUILD_DIR          the Linux Release build: packaged, and its interpreter runs this [build]
+#   WINDOWS_BUILD_DIR  the Windows Release build [build-windows]
+#   DIST_DIR           the output directory [dist]
+# Relative paths are from the project root. The SDL3 backend's builds (#731) are packaged with
+# BUILD_DIR=build-sdl3 WINDOWS_BUILD_DIR=build-windows-sdl3 (make package-linux-sdl3 and
+# package-windows-sdl3 do that, into dist/sdl3).
+#
 # There is one package per platform (#435): the whole stdlib minus the exclusions in
 # runtime.py. There is no light/full split.
 
@@ -22,8 +30,11 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-DIST_DIR="$PROJECT_ROOT/dist"
-ENGINE="$PROJECT_ROOT/build/mcrogueface"
+abs() { case "$1" in /*) echo "$1" ;; *) echo "$PROJECT_ROOT/$1" ;; esac; }
+BUILD_DIR="$(abs "${BUILD_DIR:-build}")"
+WINDOWS_BUILD_DIR="$(abs "${WINDOWS_BUILD_DIR:-build-windows}")"
+DIST_DIR="$(abs "${DIST_DIR:-dist}")"
+ENGINE="$BUILD_DIR/mcrogueface"
 
 # The version header is the source of truth (#475), never a git tag.
 VERSION=$("$SCRIPT_DIR/version.sh")
@@ -31,11 +42,11 @@ VERSION=$("$SCRIPT_DIR/version.sh")
 package() {
     local platform=$1 engine_dir
     case "$platform" in
-        linux)   engine_dir="$PROJECT_ROOT/build" ;;
-        windows) engine_dir="$PROJECT_ROOT/build-windows" ;;
+        linux)   engine_dir="$BUILD_DIR" ;;
+        windows) engine_dir="$WINDOWS_BUILD_DIR" ;;
     esac
     if [ ! -x "$ENGINE" ]; then
-        echo "[ERROR] $ENGINE not found: packaging runs on the Linux build's interpreter. Run 'make' first." >&2
+        echo "[ERROR] $ENGINE not found: packaging runs on the Linux build's interpreter. Build it first ('make', or 'make sdl3' for BUILD_DIR=build-sdl3)." >&2
         return 1
     fi
     "$ENGINE" -m mcrf_project package-engine --engine "$engine_dir" \
