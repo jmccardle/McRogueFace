@@ -26,7 +26,7 @@ work too. Fix it once, natively, and both backends benefit.
 
 **Reserve browser profiling for genuinely web-specific costs** native cannot predict:
 
-- **WASM↔JS boundary crossings** — `Module.ccall`/`cwrap`, `emscripten_pre.js`,
+- **WASM↔JS boundary crossings** — `Module.ccall`/`cwrap`,
   `SDL2Renderer.cpp` GL calls that trap out to WebGL. Each crossing has overhead with no
   native analogue.
 - **The WebGL / GL ES 2 render backend** — `src/platform/SDL2Renderer.cpp` is a *different

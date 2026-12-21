@@ -59,6 +59,16 @@ Or directly:
 
 Exit code `0` = all passed, `1` = a test failed, `2` = setup/harness error.
 
+The SDL3 backend's web builds (#731) sit beside the shim's until it becomes the default:
+`make playground-sdl3` (`build-playground-sdl3/`), `make wasm-game-sdl3`
+(`build-wasm-game-sdl3/`) and `make wasm-sdl3` (`build-emscripten-sdl3/`, game + REPL shell).
+`make test-wasm-sdl3` runs the suite on the first two and the key tests on the playground.
+The checks `shader_pixels`, `key_repeat`, `framerate_limit`, `audio_decode` and `zoomed_resize`
+came with the SDL3 web build (#731 plan section 10) and run on both backends. Two are things the
+shim cannot do: its vsync replaces `framerate_limit`, and it decodes no FLAC or MP3. On a shim
+build (the page has no `Module.SDL3`) a failure of those two is printed as `[KNOWN]` with its
+detail and not counted (`SHIM_KNOWN`, removed with the shim); the SDL3 build has no allowance.
+
 ## Cross-backend screenshot diff (#388)
 
 `snippet_diff.py` renders the `tests/snippets/` corpus on the **web** (SDL2/WebGL)

@@ -255,10 +255,9 @@ if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     # Add GLAD for OpenGL function loading (needed for 3D rendering on SFML)
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
-if(MCRF_BACKEND STREQUAL "sdl3")
-    # The GL 3.3 core + GLES 3.0 loader (src/3d/GL.h). The web build still compiles it until
-    # step B7, though its 3D code already uses Emscripten's <GLES3/gl3.h> (GL.h, B2); nothing
-    # calls through it before the device has a context (B4).
+if(MCRF_BACKEND STREQUAL "sdl3" AND NOT EMSCRIPTEN)
+    # The GL 3.3 core + GLES 3.0 loader (src/3d/GL.h, backend/sdl3/Sdl3GL.h), desktop only: the
+    # web links WebGL 2 directly through Emscripten's <GLES3/gl3.h> (#731 B7).
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 
@@ -720,8 +719,6 @@ if(EMSCRIPTEN)
         ${MCRF_ASSET_PRELOADS}
         # Use custom HTML shell - game shell (fullscreen) or playground shell (REPL)
         --shell-file=${CMAKE_SOURCE_DIR}/src/$<IF:$<BOOL:${MCRF_GAME_SHELL}>,shell_game.html,shell.html>
-        # Pre-JS to fix browser zoom causing undefined values in events
-        --pre-js=${CMAKE_SOURCE_DIR}/src/emscripten_pre.js
     )
 
     # Add SDL2 options if using SDL2 backend
@@ -765,6 +762,11 @@ if(EMSCRIPTEN)
     endif()
 
     target_link_options(mcrogueface PRIVATE ${EMSCRIPTEN_LINK_OPTIONS})
+    # C++ exceptions are caught in the engine on purpose (render::DeviceError and ShaderError
+    # becoming Python exceptions, runOnDeviceThread's hand-back, the parsers). Emscripten
+    # compiles every catch to nothing unless -fexceptions is given at COMPILE time too: with it
+    # on the link line only, a thrown exception went past every catch to JavaScript (#769).
+    target_compile_options(mcrogueface PRIVATE -fexceptions)
 
     # Output as HTML to use the shell file
     set_target_properties(mcrogueface PROPERTIES SUFFIX ".html")

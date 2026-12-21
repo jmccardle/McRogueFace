@@ -105,6 +105,9 @@ def t_focus_loss_clears_modifiers(page):
     page.wait_for_timeout(100)
     state = rp(page, "print(mcrfpy.keyboard.ctrl)").strip()
     page.keyboard.up("Control")
+    # A browser that blurs the page focuses it again when the user comes back. Without that
+    # half, SDL3 keeps the window unfocused, and an unfocused window gets no text (#731 B7).
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
     log(page)
     return state == "False", f"keyboard.ctrl after blur with Ctrl down -> {state}"
 
@@ -178,6 +181,35 @@ def t_shared_key_rejected(page):
     return out == "ValueError", f"console_key = profiler_key -> {out!r}"
 
 
+def t_editor_keeps_its_keys(page):
+    """#731 B7 (plan section 10, risk R7): the playground's code editor gets its own keystrokes.
+    Typed into the editor, letters, Backspace and the console key edit the code and reach
+    neither on_key/on_text nor the developer tools; clicked back, the canvas has the keyboard
+    again. (SDL3 reads keys from the canvas only, SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT.)"""
+    if not page.locator(".CodeMirror").count():
+        return False, "this page has no code editor (the key tests run on the playground)"
+    get = "() => document.querySelector('.CodeMirror').CodeMirror.getValue()"
+    before = page.evaluate(get)
+    try:
+        page.evaluate("() => { const cm = document.querySelector('.CodeMirror').CodeMirror;"
+                      " cm.focus(); cm.setCursor(cm.lineCount(), 0); }")
+        page.keyboard.type("zqx")
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Backquote")
+        typed = page.evaluate(get)
+        in_editor = log(page)
+    finally:
+        page.evaluate("(v) => document.querySelector('.CodeMirror').CodeMirror.setValue(v)", before)
+    page.click("canvas")
+    page.keyboard.press("a")
+    on_canvas = log(page)
+    # A Backquote that reached the engine would have opened the console, which would then take
+    # the "a": the canvas's "a" reaching on_text shows the console stayed closed.
+    ok = typed.endswith("zq`") and in_editor == [] and texts(on_canvas) == ["a"]
+    return ok, (f"editor ends {typed[-6:]!r} (want 'zq`'); game saw {in_editor} while typing in "
+                f"the editor; then on the canvas: {on_canvas}")
+
+
 TESTS = [
     ("text_between_press_and_release", t_text_between_press_and_release),
     ("shift_text_and_modifier", t_shift_text_and_modifier),
@@ -191,6 +223,7 @@ TESTS = [
     ("profiler_key_rebind", t_profiler_key_rebind),
     ("printable_hotkey_swallows_text", t_printable_hotkey_swallows_text),
     ("shared_key_rejected", t_shared_key_rejected),
+    ("editor_keeps_its_keys", t_editor_keeps_its_keys),
 ]
 
 

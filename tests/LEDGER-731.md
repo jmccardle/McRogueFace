@@ -40,6 +40,14 @@ and core = the SFML baseline 2dc2bad1 on all 358 (`071_mouse_state` is captured 
 ### feat/sdl3-packaging
 
 No row: B8 touches no rendering code; no shots were taken.
+### feat/sdl3-web
+
+No row: B7 changes no desktop code (every change is under `__EMSCRIPTEN__` or in the web build's
+CMake), so the desktop shots were not re-taken. `tests/wasm/snippet_diff.py` (not a gate), web
+canvas against the SFML desktop baseline 2dc2bad1: build-playground-sdl3 291 pass, 2 diverge, 75
+skipped (74 animated or without an oracle, and `531_3d_moving_parts`, whose own wall-clock
+assertion raised on web). The two divergences, `271/272_part_02_tiles_collision` (8.83% of
+pixels, mean 19.2), are the same numbers on the shim's build-playground: not the backend's.
 
 ## 2. Tests edited
 
@@ -150,6 +158,15 @@ backend name in text.
 | `tests/packaging/venv_packaged_test.py` | runs tools/package.sh with BUILD_DIR = the build under test | packaging set | 9a20f659 |
 | `tests/packaging/web_package_test.py` | stand-in builds write `EMSCRIPTEN:INTERNAL=1` (what emcmake writes) and MCRF_BACKEND; a desktop build is refused as "not a web build" instead of naming MCRF_SDL2; new cases: an SDL3 web build is accepted, a desktop SDL3 build refused | packaging set | b77030d3 |
 | `tests/run_tests.py` | MCRF_WINDOWS_BUILD_DIR (default build-windows/), made absolute and exported; the three Windows packaging tests' EXTERNAL_INPUTS name it; comments say packaging packages the build under test | packaging set | 9a20f659 |
+### feat/sdl3-web
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/wasm/run_wasm_tests.py` (`arc_pixels`) | arc D's `origin` is `(0, 0)`, not its centre `(700, 550)`: since #692 (bc7a557e) the pivot is pos + origin and an Arc's pos is its centre, so the old value turned D about (1400, 1100), off the frame, on every backend (desktop SFML and SDL3: no magenta pixel, bounds at x 1865; with `(0, 0)` 1257 px). #756 was this stale test, not the renderer. Passes on all four web builds | stale test (pre-#692 origin) | 10370c86 |
+| `tests/wasm/run_wasm_tests.py` (`shader_dialect`) | comment only: a compile error is `shader_pixels`' check now that the web compiles with `-fexceptions` (#769) | comment | 1326ff85 |
+| `tests/wasm/run_wasm_tests.py` (runner) | `SHIM_KNOWN`: on a page without `Module.SDL3` (the SDL2 shim), a failure of `framerate_limit` or `audio_decode` is printed `[KNOWN]` with its detail, JUnit `skipped`, not counted; the SDL3 build has no allowance. Deleted with the shim (B10) | backend capability reported | 1326ff85 |
+| `tests/wasm/run_wasm_key_tests.py` (`focus_loss_clears_modifiers`) | after its window `blur`, dispatches the `focus` a browser sends when the user returns. SDL3 kept the window unfocused, and an unfocused SDL3 window gets no text, so every later typing test failed on SDL3. Passes on both | test left the page in a state no user reaches | 6b15f8b5 |
+| `tests/packaging/web_package_test.py` | stand-in caches are SDL3 caches (`MCRF_BACKEND:STRING=sdl3`); a web one carries `EMSCRIPTEN:INTERNAL=1`, and the desktop one is refused naming `EMSCRIPTEN` (`web_archive` checks that now, not `MCRF_SDL2`). B8's file; the one check line plan section 10 gives B7 | packaging set | 62095210 |
 
 ## 3. Tests added
 
@@ -197,6 +214,16 @@ backend name in text.
 | File | What it pins | Branch |
 |---|---|---|
 | `tests/packaging/_builds.py` | (helper, not a test) the builds the packaging tests package: the running engine's directory, and MCRF_WINDOWS_BUILD_DIR | feat/sdl3-packaging |
+### feat/sdl3-web
+
+| File | What it pins | Branch |
+|---|---|---|
+| `run_wasm_tests.py::shader_pixels` | a user uniform tints a Frame (magenta), a shader samples a Sprite's texture (green to red by `.gbra`), the background stays black, by canvas pixels; a compile error is `Shader()`'s `ValueError` naming line 3 (#769), and Python runs after it | feat/sdl3-web |
+| `run_wasm_tests.py::key_repeat` | T6 on the web: a key held on the focused canvas is PRESSED, REPEATED x3, RELEASED, with its text on every press and repeat. Passes on both backends | feat/sdl3-web |
+| `run_wasm_tests.py::framerate_limit` | T2 on the web: limit 30 gives 20..33 fps over 2 s, also with vsync on; limit 0 (requestAnimationFrame) > 1.5x that. SDL3: passes; shim: `[KNOWN]` (vsync 60.3 fps: the shim's vsync replaces the limit) | feat/sdl3-web |
+| `run_wasm_tests.py::audio_decode` | WAV (written by the page), OGG (engine asset), FLAC and MP3 (`tests/assets/audio`) load as SoundBuffer, Sound and Music with the file's rate, channels and length, and play and stop. SDL3: passes; shim: `[KNOWN]` (no FLAC/MP3, WAV resampled to 44100, Music duration 0) | feat/sdl3-web |
+| `run_wasm_tests.py::zoomed_resize` | fractional device-pixel ratios (1.25, 1.5, 0.9) with resize and scroll give no page error, and Python keeps running: what `emscripten_pre.js` guarded against, deleted in 25e6b39e | feat/sdl3-web |
+| `run_wasm_key_tests.py::editor_keeps_its_keys` | R7: with the playground's code editor focused, letters, Backspace and Backquote edit the code and reach neither `on_key`/`on_text` nor the developer tools; a canvas click gives the keyboard back. Passes on both backends | feat/sdl3-web |
 
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
@@ -228,3 +255,12 @@ reason it cannot be observed, demonstrated.
 |---|---|---|---|
 | A Linux package's lib/ holds only the DT_NEEDED closure, each library under the name recorded: the SFML package loses the short-name copies the old staging made as links (`libpython3.15.so`, `libtcod.so`, `libsfml-*.so`, `libsfml-*.so.2.6`) and ships `libsfml-*.so.2.6` as the real file instead of `.so.2.6.2` | The loader asks only for DT_NEEDED names; no test, tool or doc in the tree read the other names (grep); `issue_525` and the clean-distro `ldd` and boot pass on both backends | `tests/packaging/issue_525_linux_closure_packaged_test.py` (exactly the closure) | feat/sdl3-packaging |
 | The smoke gate's container run now also plays a sound (`--audio-on`) and records every library the loader initialised (`LD_DEBUG=files`), on both backends; for SDL3 it uses SDL's real ALSA driver on ALSA's null PCM, for SFML OpenAL's null driver as before | It is a gate, not engine behaviour. Mutation-checked on debian:13-slim with the SDL3 package: without `libxrandr2` the run fails naming `libXrandr.so.2` (Xvfb brings it: undocumented); without `libxcursor1` it fails on `REQUIRED_LOADS` (SDL runs without Xcursor); without `libasound2t64` no sound plays; without `libpulse0` among the recommended packages `libpulse.so.0` does not load | `tools/smoke_package.py` (run by `tools/release.sh` and the package workflows) | feat/sdl3-packaging |
+### feat/sdl3-web
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| Web `vsync` asks nothing of SDL (stored and read back): SDL's Emscripten driver would turn a swap interval into `emscripten_set_main_loop_timing()`, replacing GameEngine's `framerate_limit` pacing. The shim's vsync does replace it (60 fps with limit 30) | The browser presents the canvas in step with the display whatever the swap interval, so there is no tearing to see; `framerate_limit` keeps working with vsync on (SDL3) | `run_wasm_tests.py::framerate_limit` | feat/sdl3-web |
+| Web `waitForFrameLimit()` does not sleep | The main-loop timing GameEngine sets is the limit; `SDL_Delay` would busy-wait the page's only thread | `run_wasm_tests.py::framerate_limit` | feat/sdl3-web |
+| The SDL3 web canvas has no alpha channel (`SDL_GL_ALPHA_SIZE` 0; desktop asks for 8) | The shim's canvas had none either; a desktop window ignores its alpha. With one, a translucent pixel would show the page behind the canvas | the web pixel checks (`arc_pixels`, `layer_alpha_pixels`, `shader_pixels`) | feat/sdl3-web |
+| SDL3 web reads keys from `#canvas` (`SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT`), not the whole page (SDL's default) | It is seen, as intended: the game gets keys only while the canvas has the focus, which a click gives (both shells focus it on mousedown and on start) | `run_wasm_key_tests.py::editor_keeps_its_keys` | feat/sdl3-web |
+| `MCRF_GL` on the web may only be `es` or unset (the context asks for ES 3.0 only; anything else is a DeviceError) | Emscripten's environment is empty unless a page sets it; no shell does | none | feat/sdl3-web |
