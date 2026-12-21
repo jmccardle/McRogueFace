@@ -19,7 +19,7 @@ import time
 import mcrfpy
 
 if not mcrfpy.config.audio_enabled:
-    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
+    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
                          capture_output=True, text=True, timeout=120, env=env)
     sys.stdout.write(run.stdout[-4000:])

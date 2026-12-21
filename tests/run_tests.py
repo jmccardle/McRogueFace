@@ -52,13 +52,13 @@ TESTS_DIR = Path(__file__).parent
 BUILD_DIR = Path(os.environ.get('MCRF_BUILD_DIR', str(TESTS_DIR.parent / "build")))
 LIB_DIR = Path(os.environ.get('MCRF_LIB_DIR', str(TESTS_DIR.parent / "__lib")))
 MCROGUEFACE = BUILD_DIR / "mcrogueface"
-# The Windows build the packaging tests package (#731: build-windows-sdl3 for the SDL3 backend).
+# The Windows build the packaging tests package (#731).
 # Made absolute and exported, so the tests (tests/packaging/_builds.py) read the same directory.
 WINDOWS_BUILD_DIR = Path(os.environ.get('MCRF_WINDOWS_BUILD_DIR') or TESTS_DIR.parent / "build-windows").resolve()
 os.environ['MCRF_WINDOWS_BUILD_DIR'] = str(WINDOWS_BUILD_DIR)
 # Its executable as EXTERNAL_INPUTS names files: relative to the project root, never absolute.
 WINDOWS_EXE = os.path.relpath(WINDOWS_BUILD_DIR / "mcrogueface.exe", TESTS_DIR.parent.resolve())
-# The game-shell web build the web packaging tests package (build-wasm-game-sdl3 for SDL3), the same way.
+# The game-shell web build the web packaging tests package, the same way.
 WEB_BUILD_DIR = Path(os.environ.get('MCRF_WEB_BUILD_DIR') or TESTS_DIR.parent / "build-wasm-game").resolve()
 os.environ['MCRF_WEB_BUILD_DIR'] = str(WEB_BUILD_DIR)
 WEB_WASM = os.path.relpath(WEB_BUILD_DIR / "mcrogueface.wasm", TESTS_DIR.parent.resolve())
@@ -153,7 +153,7 @@ EXTERNAL_INPUTS = {
     "packaging/network_stdlib_packaged_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and wine)"),
     "packaging/issue_675_windows_dll_closure_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and llvm-readobj)"),
     "packaging/license_notices_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR)"),
-    "packaging/license_notices_web_test.py": ([WEB_WASM], "needs a `make wasm-game` build (MCRF_WEB_BUILD_DIR; `make wasm-game-sdl3` for SDL3)"),
+    "packaging/license_notices_web_test.py": ([WEB_WASM], "needs a `make wasm-game` build (MCRF_WEB_BUILD_DIR)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_716_ubsan_handlers_from_libubsan_test.py": (["build-asan/mcrogueface"], "needs a `make asan` build"),
@@ -377,8 +377,7 @@ def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
     env['LD_LIBRARY_PATH'] = f"{LIB_DIR}:{existing_ld}" if existing_ld else str(LIB_DIR)
     # Keep the committed demo gallery (tests/demo/screenshots/) out of suite runs
     env.setdefault('MCRF_DEMO_SCREENSHOT_DIR', str(BUILD_DIR / "demo-screenshots"))
-    # A test with audio on plays into SDL's silent dummy device, never the host's speakers
-    # (#731; the sfml build's equivalent is ALSOFT_DRIVERS=null, set by whoever runs the suite).
+    # A test with audio on plays into SDL's silent dummy device, never the host's speakers (#731).
     env['SDL_AUDIO_DRIVER'] = 'dummy'
 
     # Build the command

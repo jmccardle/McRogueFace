@@ -10,10 +10,10 @@ One tiny file per codec, all tracked:
       (the same, plus  -b:a 32k -write_xing 0 -id3v2_version 0  for tone.mp3)
 
 Before this, no test loaded a FLAC or an MP3 at all, and the OGG tests ran only where an
-untracked asset pack happened to be. The Linux package bundles libFLAC for exactly this
-(#525), and dr_mp3 is compiled into SFML's audio module.
+untracked asset pack happened to be. FLAC and MP3 are decoded by the dr_flac and dr_mp3
+copies compiled into SDL_mixer 3 (#731).
 
-ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy (the suite's setting) gives the engine a silent device, so play() works.
+SDL_AUDIO_DRIVER=dummy (the suite's setting) gives the engine a silent device, so play() works.
 """
 import sys
 

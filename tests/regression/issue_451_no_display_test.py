@@ -32,7 +32,6 @@ def check(cond, msg):
 engine = sys.executable
 cwd = os.path.dirname(engine)
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 
 

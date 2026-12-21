@@ -29,7 +29,7 @@ def check(cond, msg):
 
 engine = os.path.realpath(sys.executable)
 engine_scripts = os.path.join(os.path.dirname(engine), "scripts")
-env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
+env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 
 
 def run(args, cwd):

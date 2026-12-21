@@ -14,10 +14,10 @@ SDL3 backend:
   * after destroySurface() the context lives on a hidden window, and a texture uploads and reads
     back its pixels;
   * a second device whose home window was freed first is destroyed without touching it.
-Under ASan (make sdl3-asan) the old code reported heap-use-after-free here. The SFML backend's one
-window owns its own context, so it has no such case: the probe says so.
+Under ASan (make asan) the old code reported heap-use-after-free here. A backend without the case
+says so (supported False); the SDL3 backend, the only one a hooks build has, has it.
 
-Hooks builds only (make hooks / make sdl3-hooks).
+Hooks builds only (make hooks).
 """
 import sys
 
@@ -43,7 +43,7 @@ if r["supported"]:
     check(r["recovered"] is True, "after destroySurface a texture uploads and reads back")
     check(r["torn_down"] is True, "a device whose home window went first was destroyed")
 else:
-    check("SFML" in r["reason"], "only the SFML backend has no such case, and says why (%r)" % (r["reason"],))
+    check(False, "the backend has the case (it says it has not: %r)" % (r["reason"],))
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

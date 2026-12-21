@@ -9,11 +9,10 @@ away (its texture redefined as 0x0, so the framebuffer is incomplete), reads it 
 device, and then draws and reads a new target. On the SDL3 backend:
   * the read raises DeviceError, saying the framebuffer cannot be read;
   * the device still works after it.
-The SFML backend reads a texture with glGetTexImage, never through its framebuffer, so it has no
-such failure to produce: the probe says so (supported False, with the reason), and that is what
-is checked there (ledger LEDGER-731.md section 4; SFML goes in B10).
+A backend that cannot make such a target says so (supported False); the SDL3 backend, the only
+one a hooks build has, must make one, so that is a failure here.
 
-Hooks builds only (make hooks / make sdl3-hooks).
+Hooks builds only (make hooks).
 """
 import sys
 
@@ -38,8 +37,7 @@ if r["supported"]:
           "the error says the framebuffer cannot be read (%r)" % (r["error"],))
     check(r["device_ok_after"] is True, "a target drawn and read after it has its pixels")
 else:
-    check("SFML" in r["reason"] and "glGetTexImage" in r["reason"],
-          "only the SFML backend cannot make one, and says why (%r)" % (r["reason"],))
+    check(False, "the backend makes an unreadable target (it says it cannot: %r)" % (r["reason"],))
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

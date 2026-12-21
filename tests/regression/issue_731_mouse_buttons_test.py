@@ -12,7 +12,6 @@ either. This does:
   2. with no display (a child with DISPLAY and WAYLAND_DISPLAY removed): each of them, and
      repr(mcrfpy.mouse), raises RuntimeError, and the child exits 0 (no abort).
 
-Runs on the SFML and SDL3 builds.
 """
 import os
 import subprocess
@@ -91,7 +90,6 @@ for name in ("left", "middle", "right", "repr"):
 print("DONE")
 '''
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 try:
     r = subprocess.run([sys.executable, "--headless", "-c", probe], capture_output=True, text=True,

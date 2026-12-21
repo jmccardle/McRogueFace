@@ -80,7 +80,7 @@ def main():
             tag = "%s-rep%d-%s" % (a.backend, rep, leg)
             print("== %s: gate" % tag, flush=True)
             g = gate(limit=a.gate_limit)
-            env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy", BENCH_OUT=str(out / (tag + ".json")),
+            env = dict(os.environ, SDL_AUDIO_DRIVER="dummy", BENCH_OUT=str(out / (tag + ".json")),
                        BENCH_FRAMES=str(a.frames), BENCH_WARMUP=str(a.warmup), BENCH_ONLY=a.only,
                        BENCH_LABEL=tag)
             env.setdefault("DISPLAY", ":0")

@@ -12,8 +12,8 @@ so they stay NUMPAD_n.
 
 The SDL3 backend's table (src/backend/sdl3/Sdl3Keys.h) also proves at compile time that every
 Key is listed exactly once and no SDL key code twice; this test is that the codes are the right
-ones. The same test runs on the SFML build, which is the specification (decision Q4: keys are
-the letter on the key). Runs before the child's first frame (_x11_input.py), so it needs no
+ones. It was written against the SFML build, which was the specification (decision Q4: keys are
+the letter on the key), and passed there before B10 removed it. Runs before the child's first frame (_x11_input.py), so it needs no
 drawing. SKIPs without xdotool or Xvfb.
 """
 import _x11_input as x

@@ -2,7 +2,7 @@
 """Real-browser key-input tests for the web build (#495, #496, #497, #503, #730).
 
 Automates docs/web-key-test-sheet.md: Playwright presses real keys in headless
-Chromium, SDL2's emscripten backend turns them into events, and a scene's
+Chromium, SDL3's emscripten backend turns them into events, and a scene's
 ``on_key`` / ``on_text`` log is read back through ``run_python_string_with_output``.
 Reuses the server and ccall helpers of run_wasm_tests.py.
 

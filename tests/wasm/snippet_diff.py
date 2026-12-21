@@ -7,11 +7,11 @@ the two images. The desktop shot gate (tools/generate_snippet_shots.py + tools/s
 stays byte-exact; this tool only sorts the web build's differences so they can be triaged.
 
     .venv-wasmtest/bin/python tests/wasm/snippet_diff.py \\
-        --build-dir build-playground-sdl3 --desktop-build build-sdl3      # whole corpus
+        --build-dir build-playground --desktop-build build                   # whole corpus
     ... --oracle DIR 14 124                                               # a subset, given shots
 
 THE ORACLE is a desktop render, and it is always named: either --oracle DIR (PNGs from
-tools/generate_snippet_shots.py, e.g. `make sdl3-shots`' build-sdl3/shots/core) or
+tools/generate_snippet_shots.py, e.g. `make shots`' build/shots/core) or
 --desktop-build DIR (this tool runs generate_snippet_shots.py on that build into
 <out>/oracle first). There is no default: a stale checked-in or left-over directory must not
 be able to stand in for it. Compare like with like: an SDL3 web build against an SDL3 desktop

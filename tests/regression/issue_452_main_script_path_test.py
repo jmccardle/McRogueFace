@@ -29,7 +29,7 @@ def check(cond, msg):
 # lib/, assets/ and scripts/ of the engine under test. Nothing else is in that directory.
 real_engine = os.path.realpath(sys.executable)
 real_dir = os.path.dirname(real_engine)
-env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
+env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 _engine_tmp = tempfile.TemporaryDirectory()
 engine_dir = os.path.realpath(_engine_tmp.name)
 engine = os.path.join(engine_dir, os.path.basename(real_engine))

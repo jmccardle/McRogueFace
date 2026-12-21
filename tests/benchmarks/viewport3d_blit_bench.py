@@ -9,7 +9,7 @@ billboards) in a full-window 1024x768 viewport, at render resolutions 320x240, 6
 and 1024x768.
 
 Run windowed, on a private display:
-  cd build && ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \\
+  cd build && SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \\
       ./mcrogueface --exec ../tests/benchmarks/viewport3d_blit_bench.py
 VP3D_BENCH_SCENE=empty draws the same viewport with nothing in it (bg clear only), which
 isolates the per-frame cost of getting the 3D frame onto the target (the #612 blit).
