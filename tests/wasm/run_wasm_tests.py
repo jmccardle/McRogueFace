@@ -312,7 +312,10 @@ def with_scene_viewport(page, fn):
 #      (250, 550), r 60, 0..270, opaque (50, 200, 100): tests the parent's offset.
 #   D  scene child, centre (700, 550), r 80, 0..90, rotation 90 about its own centre,
 #      opaque (220, 40, 200): rotation turns a point at angle t to t + 90, so it
-#      sweeps 90..180 (lower left).
+#      sweeps 90..180 (lower left). Its own centre is origin (0, 0): since #692 the pivot
+#      is pos + origin, and an Arc's pos is its centre. (This check set origin = centre,
+#      the pre-#692 convention, which pivots about (1400, 1100) and puts D off-screen on
+#      every backend: #756.)
 ARC_SCENE_SRC = (
     "import mcrfpy\n"
     "sc = mcrfpy.Scene('arc542')\n"
@@ -328,7 +331,7 @@ ARC_SCENE_SRC = (
     "sc.children.append(box)\n"
     "d = mcrfpy.Arc(center=(700, 550), radius=80, start_angle=0, end_angle=90,"
     " color=mcrfpy.Color(220, 40, 200), thickness=10)\n"
-    "d.origin = (700, 550)\n"
+    "d.origin = (0, 0)\n"
     "d.rotation = 90\n"
     "sc.children.append(d)\n"
     "mcrfpy.current_scene = sc\n"
