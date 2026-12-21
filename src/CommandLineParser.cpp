@@ -104,6 +104,12 @@ CommandLineParser::ParseResult CommandLineParser::parse(McRogueFaceConfig& confi
             continue;
         }
         
+        if (arg == "--capabilities") {   // #732 S1
+            config.print_capabilities = true;
+            current_arg++;
+            continue;
+        }
+
         if (arg == "--run-forever") {
             config.run_forever = true;
             current_arg++;
@@ -287,6 +293,8 @@ void CommandLineParser::print_help() {
               << "                       exits 0, or 1 if timers or animations are left pending\n"
               << "  --audio-off  : disable audio\n"
               << "  --audio-on   : enable audio (even in headless mode)\n"
+              << "  --capabilities : print what this build can do on this host, as a windowed run\n"
+              << "                       would have it (mcrfpy.capabilities.report()), and exit 0\n"
               << "  --screenshot [path] : after the startup script(s) set the scene up, save it as\n"
               << "                       a PNG (default screenshot.png) and exit: 0 if written,\n"
               << "                       1 if not. No frames run; a script's sys.exit() comes first.\n"

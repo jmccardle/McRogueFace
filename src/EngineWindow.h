@@ -80,6 +80,17 @@ struct EngineWindow {
     platform::WindowStyle windowed_style = platform::WindowStyle::Resizable;
     Vector2u windowed_size{1024, 768};
 
+    // #732 S1: the window-system styles (mcrfpy.Window's). Windowed, the getters read the
+    // platform window (what the window system did); headless (Q10) these are only kept, and read
+    // back from here. The setters keep them in step in both.
+    bool borderless = false;
+    bool transparent = false;
+    bool always_on_top = false;
+    bool skip_taskbar = false;
+    bool focusable = true;
+    bool visible = true;             // shown at its first frame (Q3)
+    Vector2i position{0, 0};
+
     // Python (PyWindow.cpp). Strong references, released by releasePython() when the engine
     // releases what it holds (#468); the Window is not GC-tracked, so a cycle through a focus
     // callback is broken there, as every other engine-held reference is.

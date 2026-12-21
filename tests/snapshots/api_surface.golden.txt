@@ -19,7 +19,8 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (4) ===
+=== MODULE SINGLETONS / CONSTANTS (5) ===
+const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
 const mouse: Mouse
@@ -264,7 +265,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (43) ===
+=== FROZEN TYPES (44) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -383,6 +384,31 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[Capabilities]
+  prop audio_device: bool (ro)
+  prop backend: str (ro)
+  prop desktop_pointer: bool (ro)
+  prop global_hotkey: bool (ro)
+  prop global_hotkey_release: bool (ro)
+  prop multiple_windows: bool (ro)
+  prop platform: str (ro)
+  prop processes: bool (ro)
+  prop rasterizer: bool (ro)
+  prop render_targets: bool (ro)
+  prop renderer: str | None (ro)
+  prop shaders: bool (ro)
+  prop threads: bool (ro)
+  prop tray: bool (ro)
+  prop video_driver: str | None (ro)
+  prop window_always_on_top: bool (ro)
+  prop window_borderless: bool (ro)
+  prop window_click_through: bool (ro)
+  prop window_position: bool (ro)
+  prop window_skip_taskbar: bool (ro)
+  prop window_transparent: bool (ro)
+  prop window_unfocusable: bool (ro)
+  meth report :: report() -> str
+  meth why :: why(name: str) -> str
 [Caption]
   prop advance: float (ro)
   prop align: Any (rw)
@@ -955,6 +981,7 @@ submodule clipboard
   meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
   prop capture: Drawable | None (ro)
+  prop desktop_pos: Vector | None (ro)
   prop grabbed: Any (rw)
   prop left: Any (ro)
   prop middle: Any (ro)
@@ -1535,24 +1562,33 @@ submodule clipboard
   meth magnitude_squared :: magnitude_squared() -> float
   meth normalize :: normalize() -> Vector
 [Window]
+  prop always_on_top: bool (rw)
+  prop borderless: bool (rw)
   prop console_key: Key (rw)
   prop explorer_key: Key (rw)
+  prop focusable: bool (rw)
   prop focused: bool (ro)
   prop framerate_limit: int (rw)
   prop fullscreen: bool (rw)
   prop game_resolution: Any (rw)
   prop on_focus: Callable | None (rw)
   prop on_unfocus: Callable | None (rw)
+  prop pos: Vector (rw)
   prop profiler_key: Key (rw)
   prop resolution: Any (rw)
   prop scaling_mode: str (rw)
   prop scene: Scene | None (rw)
+  prop skip_taskbar: bool (rw)
   prop title: str (rw)
+  prop transparent: bool (rw)
   prop visible: bool (rw)
   prop vsync: bool (rw)
+  prop work_area: Any (ro)
   meth center :: center() -> None
   meth get :: get() -> Window
+  meth hide :: hide() -> None
   meth screenshot :: screenshot(filename: str = None) -> bytes | None
+  meth show :: show() -> None
 
 === EXPERIMENTAL TYPES (NOT FROZEN) (19) ===
 [AutoRuleSet]

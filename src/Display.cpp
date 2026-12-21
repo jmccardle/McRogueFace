@@ -1,10 +1,5 @@
 #include "Display.h"
-
-#if !defined(MCRF_BACKEND_NULL) && !defined(_WIN32) && !defined(__APPLE__) && \
-    !defined(__EMSCRIPTEN__)
-#define MCRF_PROBE_X11 1
-#include <X11/Xlib.h>
-#endif
+#include "platform/Platform.h"   // platform::displayAvailable
 
 namespace mcrf {
 
@@ -12,25 +7,18 @@ NoDisplayError::NoDisplayError(const std::string& what) : std::runtime_error(wha
 
 bool display_available()
 {
-#ifdef MCRF_PROBE_X11
-    // Whether the X display the backend would open for its GL context can be reached.
-    static const bool available = [] {
-        Display* display = XOpenDisplay(nullptr);
-        if (!display) return false;
-        XCloseDisplay(display);
-        return true;
-    }();
+    // The backend's answer (Platform.h), asked once: the engine links no window-system library
+    // (#732: SDL opens X11 or Wayland itself, with dlopen).
+    static const bool available = platform::displayAvailable();
     return available;
-#else
-    return true;
-#endif
 }
 
 std::string no_display_message(const char* what)
 {
-    return std::string(what) + " needs a display, and none is available "
-           "(DISPLAY is unset or the X server can't be reached). Pure-Python work runs "
-           "without one; to render headlessly, run under a virtual display: xvfb-run -a mcrogueface ...";
+    return std::string(what) + " needs a display, and none is available (neither an X server "
+           "(DISPLAY) nor a Wayland compositor (WAYLAND_DISPLAY) can be reached). Pure-Python work "
+           "runs without one; to render headlessly, run under a virtual display: xvfb-run -a "
+           "mcrogueface ...";
 }
 
 void require_display(const char* what)

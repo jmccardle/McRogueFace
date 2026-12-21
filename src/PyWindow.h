@@ -65,7 +65,16 @@ public:
     // mcrf::print_callback_error (#569).
     static void call_focus_callback(mcrf::EngineWindow& window, bool gained);
     
+    // #732 S1: window styles (closure: the property's row in PyWindow.cpp), position, work area
+    static PyObject* get_style(PyWindowObject* self, void* closure);
+    static int set_style(PyWindowObject* self, PyObject* value, void* closure);
+    static PyObject* get_pos(PyWindowObject* self, void* closure);
+    static int set_pos(PyWindowObject* self, PyObject* value, void* closure);
+    static PyObject* get_work_area(PyWindowObject* self, void* closure);
+
     // Methods
+    static PyObject* show(PyWindowObject* self, PyObject* args);
+    static PyObject* hide(PyWindowObject* self, PyObject* args);
     static PyObject* center(PyWindowObject* self, PyObject* args);
     static PyObject* screenshot(PyWindowObject* self, PyObject* args, PyObject* kwds);
     

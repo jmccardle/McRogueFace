@@ -8,6 +8,9 @@
 #include "Common.h"
 #include "platform/Platform.h"  // #755: the window is the platform backend's
 #include "PySceneObject.h"      // #731 B6: Window.scene
+#include "PyVector.h"
+#include "Capabilities.h"       // #732 S1
+#include <cmath>
 #include <cstring>
 
 // The platform window of a windowed engine (callers have checked isHeadless()).
@@ -28,6 +31,19 @@ static bool windowCall(F&& f)
         PyErr_Format(PyExc_RuntimeError, "Window: %s", e.what());
         return false;
     }
+}
+
+// #732 S1: `f` (a call on the platform window) on the device thread, where windows live: at once
+// there, run by the main thread for a mcrfpy.lock() holder, RuntimeError on any other thread
+// (GameEngine::runOnDeviceThread). `f` returns false with a Python error set, or throws.
+template <typename F>
+static bool onDeviceThread(const std::string& what, F&& f)
+{
+    return McRFPy_API::game->runOnDeviceThread(what.c_str(), [&]() -> bool {
+        bool ok = false;
+        if (!windowCall([&] { ok = f(); })) return false;
+        return ok;
+    });
 }
 
 // #731 B6: the engine window `self` is, or nullptr with a RuntimeError set.
@@ -274,47 +290,174 @@ int PyWindow::set_title(PyWindowObject* self, PyObject* value, void* closure)
     return 0;
 }
 
+// #732 S1 (Q3): a window is shown at its first frame unless hidden first; show() / visible = True
+// map it now. Headless the value is only kept (Q10).
 PyObject* PyWindow::get_visible(PyWindowObject* self, void* closure)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) {
-        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
-        return NULL;
-    }
-    
-    if (game->isHeadless()) {
-        Py_RETURN_FALSE;
-    }
-    
-    bool visible = platformWindow(game).isOpen();  // Best approximation
-    
-    return PyBool_FromLong(visible);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    if (!w->platform) return PyBool_FromLong(w->visible);
+    bool v = false;
+    if (!onDeviceThread("Window.visible", [&] { v = w->platform->visible(); return true; })) return NULL;
+    return PyBool_FromLong(v);
+}
+
+static int apply_visible(mcrf::EngineWindow& w, bool visible)
+{
+    if (w.platform && !onDeviceThread("Window.visible",
+                                      [&] { w.platform->setVisible(visible); return true; }))
+        return -1;
+    w.visible = visible;
+    return 0;
 }
 
 int PyWindow::set_visible(PyWindowObject* self, PyObject* value, void* closure)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) {
-        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    if (!value || !PyBool_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "visible must be a bool");
         return -1;
     }
-    
-    if (game->isHeadless()) {
-        // Silently ignore in headless mode
-        return 0;
+    return apply_visible(*w, value == Py_True);
+}
+
+PyObject* PyWindow::show(PyWindowObject* self, PyObject* args)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w || apply_visible(*w, true) < 0) return NULL;
+    Py_RETURN_NONE;
+}
+
+PyObject* PyWindow::hide(PyWindowObject* self, PyObject* args)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w || apply_visible(*w, false) < 0) return NULL;
+    Py_RETURN_NONE;
+}
+
+// #732 S1: the boolean styles. One table: the property, the capability a request needs (and for
+// which value), where headless keeps it, the platform's setter, and the applied state it reads.
+struct StyleProp {
+    const char* name;
+    const char* capability;
+    bool needs_capability_when;
+    bool mcrf::EngineWindow::*stored;
+    void (mcrf::platform::Window::*set)(bool);
+    bool mcrf::platform::WindowStyleState::*applied;
+};
+
+static const StyleProp kBorderless{"borderless", "window_borderless", true,
+    &mcrf::EngineWindow::borderless, &mcrf::platform::Window::setBorderless,
+    &mcrf::platform::WindowStyleState::borderless};
+static const StyleProp kTransparent{"transparent", "window_transparent", true,
+    &mcrf::EngineWindow::transparent, &mcrf::platform::Window::setTransparent,
+    &mcrf::platform::WindowStyleState::transparent};
+static const StyleProp kAlwaysOnTop{"always_on_top", "window_always_on_top", true,
+    &mcrf::EngineWindow::always_on_top, &mcrf::platform::Window::setAlwaysOnTop,
+    &mcrf::platform::WindowStyleState::always_on_top};
+static const StyleProp kSkipTaskbar{"skip_taskbar", "window_skip_taskbar", true,
+    &mcrf::EngineWindow::skip_taskbar, &mcrf::platform::Window::setSkipTaskbar,
+    &mcrf::platform::WindowStyleState::skip_taskbar};
+static const StyleProp kFocusable{"focusable", "window_unfocusable", false,
+    &mcrf::EngineWindow::focusable, &mcrf::platform::Window::setFocusable,
+    &mcrf::platform::WindowStyleState::focusable};
+
+// Q4: a request the platform cannot honour raises the capability's why() sentence.
+static bool require_capability(const char* capability)
+{
+    try {
+        const std::string why = mcrf::capabilities::why(capability);
+        if (why.empty()) return true;
+        PyErr_SetString(PyExc_RuntimeError, why.c_str());
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
     }
-    
-    if (!PyBool_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "visible must be a boolean");
+    return false;
+}
+
+PyObject* PyWindow::get_style(PyWindowObject* self, void* closure)
+{
+    const StyleProp& prop = *static_cast<const StyleProp*>(closure);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    if (!w->platform) return PyBool_FromLong(w->*prop.stored);
+    bool v = false;
+    if (!onDeviceThread(std::string("Window.") + prop.name,
+                        [&] { v = w->platform->applied().*prop.applied; return true; }))
+        return NULL;
+    return PyBool_FromLong(v);
+}
+
+int PyWindow::set_style(PyWindowObject* self, PyObject* value, void* closure)
+{
+    const StyleProp& prop = *static_cast<const StyleProp*>(closure);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    if (!value || !PyBool_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a bool", prop.name);
         return -1;
     }
-    
-    const int visible_truth = PyObject_IsTrue(value);
-    if (visible_truth < 0) return -1;
-    bool visible = visible_truth != 0;
-    platformWindow(game).setVisible(visible);
-    
+    const bool v = value == Py_True;
+    if (w->platform) {
+        // On the device thread: a re-create (skip_taskbar, transparent off X11) destroys and makes
+        // an SDL window and moves the GL context.
+        const bool ok = onDeviceThread(std::string("Window.") + prop.name, [&] {
+            if (w->platform->applied().*prop.applied == v) return true;
+            if (v == prop.needs_capability_when && !require_capability(prop.capability)) return false;
+            (w->platform.get()->*prop.set)(v);
+            return true;
+        });
+        if (!ok) return -1;
+    }
+    w->*prop.stored = v;
     return 0;
+}
+
+// #732 S1: Window.pos, desktop coordinates.
+PyObject* PyWindow::get_pos(PyWindowObject* self, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    mcrf::Vector2i p = w->position;
+    if (w->platform && !onDeviceThread("Window.pos", [&] { p = w->platform->position(); return true; }))
+        return NULL;
+    return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", float(p.x), float(p.y));
+}
+
+int PyWindow::set_pos(PyWindowObject* self, PyObject* value, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    if (!value) {
+        PyErr_SetString(PyExc_AttributeError, "cannot delete pos");
+        return -1;
+    }
+    mcrf::Vector2f v;
+    if (!mcrf::to_vector2f(value, v, "pos")) return -1;
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || std::fabs(v.x) > 1e9f || std::fabs(v.y) > 1e9f) {
+        PyErr_SetString(PyExc_ValueError, "pos must be finite desktop coordinates");
+        return -1;
+    }
+    const mcrf::Vector2i p(int(std::lround(v.x)), int(std::lround(v.y)));
+    if (w->platform && !onDeviceThread("Window.pos", [&] {
+            if (!require_capability("window_position")) return false;
+            w->platform->setPosition(p);
+            return true;
+        }))
+        return -1;
+    w->position = p;
+    return 0;
+}
+
+PyObject* PyWindow::get_work_area(PyWindowObject* self, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    if (!w->platform) Py_RETURN_NONE;   // headless: no display, no work area
+    mcrf::IntRect r;
+    if (!onDeviceThread("Window.work_area", [&] { r = w->platform->workArea(); return true; })) return NULL;
+    return Py_BuildValue("(iiii)", r.left, r.top, r.width, r.height);
 }
 
 PyObject* PyWindow::get_framerate_limit(PyWindowObject* self, void* closure)
@@ -669,7 +812,7 @@ PyGetSetDef PyWindow::getsetters[] = {
          "with the default transition (mcrfpy.default_transition). mcrfpy.current_scene is "
          "mcrfpy.window.scene, and Scene.activate() shows the scene in this, the main, window."), NULL},
     {"resolution", (getter)get_resolution, (setter)set_resolution,
-     MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
+     MCRF_PROPERTY(resolution, "The window's size in pixels (tuple[int, int]): (width, height). Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
     {"fullscreen", (getter)get_fullscreen, (setter)set_fullscreen,
      MCRF_PROPERTY(fullscreen, "Whether the window is fullscreen (bool). True makes it fullscreen at the desktop's size; False returns it to the style and size it had before. vsync and framerate_limit are kept."), NULL},
     {"vsync", (getter)get_vsync, (setter)set_vsync,
@@ -677,11 +820,51 @@ PyGetSetDef PyWindow::getsetters[] = {
     {"title", (getter)get_title, (setter)set_title,
      MCRF_PROPERTY(title, "Window title string (str). Displayed in the window title bar."), NULL},
     {"visible", (getter)get_visible, (setter)set_visible,
-     MCRF_PROPERTY(visible, "Window visibility state (bool). Hidden windows still process events."), NULL},
+     MCRF_PROPERTY(visible, "Whether the window is shown (bool). A window is created hidden and shown at "
+         "its first frame, so a startup script's changes never flash: True before then means 'shown at "
+         "the first frame'. Setting True (or show()) shows it now; False (or hide()) hides it, also "
+         "through its first frame. Hidden windows still process events. Headless the value is only kept."), NULL},
+    {"borderless", (getter)get_style, (setter)set_style,
+     MCRF_PROPERTY(borderless, "Whether the window has no border or title bar (bool). Default False. "
+         "Reads what the window system did. True raises RuntimeError when "
+         "mcrfpy.capabilities.window_borderless is False (the message is its why()). Headless the value "
+         "is only kept."), (void*)&kBorderless},
+    {"transparent", (getter)get_style, (setter)set_style,
+     MCRF_PROPERTY(transparent, "Whether the window may show the desktop through its pixels (bool). "
+         "Default False: an opaque window is held at full alpha and marked opaque to the compositor. "
+         "On X11 it is a switch; on Windows setting it re-creates the native window in place (size, "
+         "position, title and settings kept), invisibly before the first frame. True raises "
+         "RuntimeError when mcrfpy.capabilities.window_transparent is False (X11 needs a compositing "
+         "manager). Headless the value is only kept."), (void*)&kTransparent},
+    {"always_on_top", (getter)get_style, (setter)set_style,
+     MCRF_PROPERTY(always_on_top, "Whether the window stays above other windows (bool). Default False. "
+         "True raises RuntimeError when mcrfpy.capabilities.window_always_on_top is False (X11 needs a "
+         "window manager; native Wayland has no such protocol). Headless the value is only kept."),
+     (void*)&kAlwaysOnTop},
+    {"skip_taskbar", (getter)get_style, (setter)set_style,
+     MCRF_PROPERTY(skip_taskbar, "Whether the window is left out of the taskbar and alt-tab (bool): a "
+         "utility window. Default False. Changing it re-creates the native window in place (size, "
+         "position, title and settings kept), invisibly before the first frame. True raises RuntimeError "
+         "when mcrfpy.capabilities.window_skip_taskbar is False. Headless the value is only kept."),
+     (void*)&kSkipTaskbar},
+    {"focusable", (getter)get_style, (setter)set_style,
+     MCRF_PROPERTY(focusable, "Whether the window takes the keyboard focus when clicked (bool). "
+         "Default True. False raises RuntimeError when mcrfpy.capabilities.window_unfocusable is "
+         "False (native Wayland). Headless the value is only kept."), (void*)&kFocusable},
+    {"pos", (getter)get_pos, (setter)set_pos,
+     MCRF_PROPERTY(pos, "The window's top-left corner in desktop coordinates (Vector). Settable "
+         "(Vector or (x, y)); raises RuntimeError when mcrfpy.capabilities.window_position is False "
+         "(native Wayland). Before the first frame it is where the window will appear. Desktop "
+         "coordinates are points, not pixels, on a high-density display. Headless the value is only "
+         "kept (default (0, 0))."), NULL},
+    {"work_area", (getter)get_work_area, NULL,
+     MCRF_PROPERTY(work_area, "The usable area of the window's display, without panels and docks "
+         "(tuple[int, int, int, int] | None, read-only): (x, y, w, h) in desktop coordinates. None "
+         "headless."), NULL},
     {"framerate_limit", (getter)get_framerate_limit, (setter)set_framerate_limit,
      MCRF_PROPERTY(framerate_limit, "Frame rate limit in FPS (int, 0 for unlimited). Caps maximum frame rate."), NULL},
     {"game_resolution", (getter)get_game_resolution, (setter)set_game_resolution,
-     MCRF_PROPERTY(game_resolution, "Fixed game resolution as (width, height) tuple. Enables resolution-independent rendering with scaling."), NULL},
+     MCRF_PROPERTY(game_resolution, "The fixed game resolution (tuple[int, int]): (width, height). Enables resolution-independent rendering with scaling."), NULL},
     {"scaling_mode", (getter)get_scaling_mode, (setter)set_scaling_mode,
      MCRF_PROPERTY(scaling_mode, "Viewport scaling mode (str): 'center' (no scaling), 'stretch' (fill window), or 'fit' (maintain aspect ratio)."), NULL},
     {"on_focus", (getter)get_on_focus, (setter)set_on_focus,
@@ -724,6 +907,18 @@ PyMethodDef PyWindow::methods[] = {
          MCRF_DESC("Get the main window (mcrfpy.window)."),
          MCRF_RETURNS("Window: The main window")
          MCRF_NOTE("This is a class method. Call as Window.get(). The main window is the only one in this version.")
+     )},
+    {"show", (PyCFunction)PyWindow::show, METH_NOARGS,
+     MCRF_METHOD(Window, show,
+         MCRF_SIG("()", "None"),
+         MCRF_DESC("Show the window now, before its first frame if that has not come yet (visible = True)."),
+         MCRF_RETURNS("None")
+     )},
+    {"hide", (PyCFunction)PyWindow::hide, METH_NOARGS,
+     MCRF_METHOD(Window, hide,
+         MCRF_SIG("()", "None"),
+         MCRF_DESC("Hide the window (visible = False); it stays hidden through its first frame."),
+         MCRF_RETURNS("None")
      )},
     {"center", (PyCFunction)PyWindow::center, METH_NOARGS,
      MCRF_METHOD(Window, center,
