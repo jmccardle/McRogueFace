@@ -7,6 +7,7 @@
 #include "Capability.h"   // warnOnce
 #include "PyTexture.h"
 #include "render/Image.h"
+#include "render/Texture.h"   // render::onDeviceThread
 
 #include <algorithm>
 #include <functional>
@@ -34,7 +35,8 @@ const char* const kClosed = "the tray is closed";
 
 // Runs `work` on the device thread (SDL's tray calls are main-thread only): at once there, or
 // for a thread holding mcrfpy.lock() through GameEngine::runOnDeviceThread. A platform failure
-// becomes RuntimeError. false with a Python error set.
+// (TrayError) becomes RuntimeError, any other C++ exception SystemError: none reaches CPython.
+// false with a Python error set.
 bool onDevice(const char* what, const std::function<void()>& work)
 {
     GameEngine* game = McRFPy_API::game;
@@ -42,18 +44,25 @@ bool onDevice(const char* what, const std::function<void()>& work)
         PyErr_Format(PyExc_RuntimeError, "%s: no game engine is running", what);
         return false;
     }
+    if (!mcrf::render::onDeviceThread() && !FrameLock::heldByCurrentThread()) {
+        PyErr_Format(PyExc_RuntimeError,
+            "%s: called on a thread other than the engine's main thread without holding "
+            "mcrfpy.lock(); tray calls run on the main thread, which makes them for a thread "
+            "inside a `with mcrfpy.lock():` block", what);
+        return false;
+    }
     return game->runOnDeviceThread(what, [&] {
         try {
             work();
             return true;
         } catch (const P::TrayError& e) {
-            if (e.packages.empty())
-                PyErr_SetString(PyExc_RuntimeError, e.what());
-            else
-                PyErr_Format(PyExc_RuntimeError, "%s (install %s)", e.what(), e.packages.c_str());
+            PyErr_SetString(PyExc_RuntimeError, e.what());
             return false;
-        } catch (const std::logic_error& e) {
+        } catch (const std::exception& e) {
             PyErr_Format(PyExc_SystemError, "%s: internal error: %s", what, e.what());
+            return false;
+        } catch (...) {
+            PyErr_Format(PyExc_SystemError, "%s: internal error (an unknown C++ exception)", what);
             return false;
         }
     });
@@ -124,12 +133,11 @@ void releaseMenu(mcrf::TrayMenuData& menu)
     if (mcrf::python_alive()) menu.pin.release();
 }
 
-// Close one tray: the native icon first, then every Python reference it held. `tray` by value:
-// releasing the pins may free the wrappers, and with them the last other owner.
-void closeTray(std::shared_ptr<mcrf::TrayData> tray)
+// Forget one tray whose native icon is closed already: every Python reference it held. `tray` by
+// value: releasing the pins may free the wrappers, and with them the last other owner.
+void releaseTray(std::shared_ptr<mcrf::TrayData> tray)
 {
     if (!tray->native) return;
-    tray->native->close();
     tray->native.reset();
     auto& open = openTrays();
     open.erase(std::remove(open.begin(), open.end(), tray), open.end());
@@ -258,7 +266,8 @@ mcrf::TrayEntryData::~TrayEntryData() { if (serial) mcrf::unregister_wrapper(ser
 mcrf::TrayMenuData::~TrayMenuData() { if (serial) mcrf::unregister_wrapper(serial); }
 mcrf::TrayData::~TrayData()
 {
-    if (native) native->close();   // never reached while the engine holds it (open trays are held)
+    // `native`, if still set, removes its icon in its own destructor (never reached while the
+    // engine holds the tray: open trays are held).
     if (serial) mcrf::unregister_wrapper(serial);
 }
 
@@ -269,14 +278,15 @@ bool mcrf::trayCapability(std::string* why)
         if (why) *why = "no game engine is running";
         return false;
     }
-    // What the build or system lacks first (the null backend, the web, missing libraries): it is
-    // the more lasting reason.
-    if (!P::trayAvailable(why)) return false;
+    // The reasons that load nothing first: what the build lacks (the null backend, the web; the
+    // more lasting reason), then --headless. Only a run that could have a tray loads the system's
+    // libraries to see whether they are installed (Linux: AppIndicator and GTK 3).
+    if (!P::trayInBuild(why)) return false;
     if (game->isHeadless()) {
         if (why) *why = "this run is --headless: a tray icon needs the window system";
         return false;
     }
-    return true;
+    return P::trayAvailable(why);
 }
 
 // -- Tray --
@@ -319,7 +329,10 @@ int PyTray::init(PyTrayObject* self, PyObject* args, PyObject* kwds)
     tray->menu->tray = tray;
     self->data = tray;
     if (mcrf::register_wrapper(tray->serial, (PyObject*)self) < 0) {
-        closeTray(tray);
+        PyObject* raised = PyErr_GetRaisedException();
+        if (!onDevice("Tray()", [&] { tray->native->close(); })) PyErr_Clear();   // keep the first error
+        releaseTray(tray);
+        PyErr_SetRaisedException(raised);
         return -1;
     }
     tray->pin.sync(true, tray->serial);
@@ -380,7 +393,7 @@ static PyObject* tray_close(PyTrayObject* self, PyObject*)
     if (!self->data || !self->data->native) Py_RETURN_NONE;   // idempotent
     std::shared_ptr<mcrf::TrayData> tray = self->data;
     if (!onDevice("Tray.close", [&] { tray->native->close(); })) return nullptr;
-    closeTray(tray);
+    releaseTray(tray);
     Py_RETURN_NONE;
 }
 
@@ -526,8 +539,12 @@ PyObject* PyTray::open_trays()
 
 void PyTray::dispatchClicks()
 {
-    P::TrayEntryId id = 0;
-    while (!McRFPy_API::exitPending() && P::pollTrayClick(id)) {
+    // Only the clicks queued before this call: one a callback causes (a test hook's click) waits
+    // for the next frame, as every input does.
+    std::vector<P::TrayEntryId> clicks;
+    for (P::TrayEntryId id = 0; P::pollTrayClick(id);) clicks.push_back(id);
+    for (P::TrayEntryId id : clicks) {
+        if (McRFPy_API::exitPending()) break;
         auto it = entriesById().find(id);
         if (it == entriesById().end()) continue;    // its tray closed after the click
         auto entry = it->second.lock();
@@ -545,8 +562,11 @@ void PyTray::dispatchClicks()
 
 void PyTray::closeAll()
 {
-    auto open = openTrays();   // a copy: closeTray edits the list
-    for (auto& tray : open) closeTray(tray);
+    auto open = openTrays();   // a copy: releaseTray edits the list
+    for (auto& tray : open) {
+        tray->native->close();
+        releaseTray(tray);
+    }
 }
 
 // -- TrayEntry --

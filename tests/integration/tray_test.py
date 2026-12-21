@@ -6,7 +6,8 @@ user's click does). Each child gets its own XDG_CACHE_HOME, where SDL writes the
 
   1. entries: add / add_separator / add_submenu, label / enabled / checked read and write,
      entries in order (separators not listed), mcrfpy.trays; the C locale is the one the
-     script had (GTK's initialisation would otherwise reset it);
+     script had (GTK's initialisation would otherwise reset it); SDL's icon directory exists
+     while the tray is open;
   2. clicks: on_click(entry) runs after the frame's input, in click order, with the object add()
      returned (identity kept by the pin, the script holding no reference); a checkbox is toggled
      before its on_click; a submenu's entry; a click on a closed tray's entry is not delivered;
@@ -15,7 +16,9 @@ user's click does). Each child gets its own XDG_CACHE_HOME, where SDL writes the
   4. exit with a tray open, through sys.exit() in a callback (atexit) and through
      mcrfpy.exit() (the loop's cleanup, then _Exit): exit 0, and SDL's icon directory removed;
   5. --headless (this process): Tray() raises RuntimeError naming --headless;
-  6. the cookbook launcher's back() closes the trays an entry left open, and no others.
+  6. the cookbook launcher's back() closes the trays an entry left open, and no others;
+  7. an X error nothing traps is still fatal after a tray was made (GDK's handler, installed by
+     the first tray, ignores errors on displays GDK did not open; the engine chains past it).
 Needs Xvfb, the AppIndicator and GTK 3 libraries, and a hooks build (SKIP otherwise). Under ASan
 the children also get sanitizers/asan_tray.supp (Mesa allocations held at exit once GTK is loaded).
 """
@@ -46,11 +49,13 @@ if not os.path.exists("/usr/bin/Xvfb") and not __import__("shutil").which("Xvfb"
 
 
 PRELUDE = r'''
-import mcrfpy, sys, locale
+import mcrfpy, sys, locale, glob, os
 from _mcrf_testhooks import tray_click
 mcrfpy.set_dev_console(False)
 def log(*parts):
     print("EV " + " ".join(str(p) for p in parts), flush=True)
+def icondirs():
+    return len(glob.glob(os.path.join(os.environ["XDG_CACHE_HOME"], "SDL", "tray-*")))
 mcrfpy.current_scene = mcrfpy.Scene("tray")
 ICON = ICON_PATH
 '''
@@ -60,6 +65,7 @@ before = locale.setlocale(locale.LC_ALL)
 t = mcrfpy.Tray(icon=mcrfpy.default_texture, tooltip="Pet")
 log("locale", locale.setlocale(locale.LC_ALL) == before)
 log("trays", mcrfpy.trays == (t,), t.closed)
+log("icondirs", icondirs())
 show = t.add("Show")
 mute = t.add("Mute", checked=False)
 t.add_separator()
@@ -134,6 +140,7 @@ def boom(entry):
     raise ValueError("tray boom")
 e = t.add("Boom", on_click=boom)
 def tick(timer, runtime):
+    log("icondirs", icondirs())
     tray_click(e)
     timer.stop()
 mcrfpy.Timer("tick", tick, 50)
@@ -144,6 +151,7 @@ EXIT_IN_CALLBACK = r'''
 t = mcrfpy.Tray(icon=mcrfpy.default_texture)
 t.add("Quit", on_click=lambda e: sys.exit(0))
 def tick(timer, runtime):
+    log("icondirs", icondirs())
     tray_click(t.entries[0])
     timer.stop()
 mcrfpy.Timer("tick", tick, 50)
@@ -153,9 +161,27 @@ EXIT_LOOP = r'''
 t = mcrfpy.Tray(icon=mcrfpy.default_texture)
 t.add("Quit", on_click=lambda e: mcrfpy.exit())
 def tick(timer, runtime):
+    log("icondirs", icondirs())
     tray_click(t.entries[0])
     timer.stop()
 mcrfpy.Timer("tick", tick, 50)
+'''
+
+XERROR = r'''
+import ctypes
+t = mcrfpy.Tray(icon=mcrfpy.default_texture)
+t.add("Hi")
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+dpy = x11.XOpenDisplay(None)
+log("display", bool(dpy))
+x11.XMapWindow(dpy, 0x7ffffff)   # BadWindow
+x11.XSync(dpy, 0)
+log("survived")
+sys.exit(0)
 '''
 
 
@@ -218,8 +244,11 @@ def icon_dirs(cache):
 with x.Display() as d:
     # Is a tray possible here at all? (the libraries are optional host packages)
     rc, lines, err, cache = run_child(d, "log('cap', mcrfpy.Tray(icon=mcrfpy.default_texture).closed)\nsys.exit(0)\n")
-    if rc != 0 and ("AppIndicator" in err or "GTK" in err):
-        x.skip("this host has no tray libraries: " + err.strip().splitlines()[-1])
+    # Skip only for trayAvailable()'s "not installed" reason; any other failure is a failure.
+    missing = re.search(r"RuntimeError: Tray: (the AppIndicator library|GTK 3) is not installed \(install [^\n]*\)", err)
+    if rc != 0 and missing:
+        x.skip("this host has no tray libraries: " + missing.group(0))
+    check(rc == 0 and lines == ["EV cap False"], "a tray can be made here (rc=%r)" % rc) or print(lines, err[-2000:])
 
     # 1. Entries.
     rc, lines, err, cache = run_child(d, ENTRIES)
@@ -228,6 +257,7 @@ with x.Display() as d:
     expect = [
         "locale True",
         "trays True False",
+        "icondirs 1",
         "entries True True True",
         "types TrayEntry TrayMenu",
         "read Show True None False True False More",
@@ -253,6 +283,7 @@ with x.Display() as d:
     # 3. A raising callback fails the run.
     rc, lines, err, cache = run_child(d, RAISES)
     check(rc == 1, "a raising on_click exits 1 (rc=%r)" % rc)
+    check(lines == ["EV icondirs 1"], "the icon directory existed while the tray was open: %r" % lines)
     check("ValueError: tray boom" in err and "TrayEntry.on_click" in err,
           "the exception and its note are printed") or print(err[-2000:])
     check(not icon_dirs(cache), "the run's end removed SDL's icon directory (raise)")
@@ -261,6 +292,7 @@ with x.Display() as d:
     for name, body in (("sys.exit() in on_click", EXIT_IN_CALLBACK), ("mcrfpy.exit()", EXIT_LOOP)):
         rc, lines, err, cache = run_child(d, body)
         check(rc == 0, "%s with a tray open exits 0 (rc=%r)" % (name, rc)) or print(err[-2000:])
+        check(lines == ["EV icondirs 1"], "%s: the icon directory existed while the tray was open: %r" % (name, lines))
         check(not icon_dirs(cache), "%s removed SDL's icon directory" % name)
 
     # 6. The cookbook launcher closes the trays an entry leaves, and only those.
@@ -270,5 +302,10 @@ with x.Display() as d:
     expect = ["launched True 1 False", "back True True False"]
     check(ev == expect, "the launcher's back() closes the entry's tray and keeps its own: %s"
           % ("ok" if ev == expect else "\n   got %r\n  want %r" % (ev, expect)))
+
+    # 7. X errors stay fatal after a tray (Xlib's default handler: printed, exit 1).
+    rc, lines, err, cache = run_child(d, XERROR)
+    check(rc == 1 and lines == ["EV display True"] and "BadWindow" in err,
+          "an untrapped X error after a tray is printed and exits 1 (rc=%r, %r)" % (rc, lines)) or print(err[-2000:])
 
 check.finish()

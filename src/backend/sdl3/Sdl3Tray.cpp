@@ -11,14 +11,22 @@
 //     after its own event poll (pollTrayClick) and runs Python from there.
 //   * GTK's initialisation (inside the first SDL_CreateTray on Linux) calls setlocale(LC_ALL, ""),
 //     which would change the C locale of the whole process under the game (LC_NUMERIC: the
-//     decimal point of every printf and strtod). The locale is saved and restored around it.
+//     decimal point of every printf and strtod) while other threads may be running. trayAvailable()
+//     loads GTK before any tray is made and calls gtk_disable_setlocale() first, so the process
+//     locale is never touched.
+//   * GDK's X11 initialisation (the same first SDL_CreateTray) installs its X error handler for the
+//     whole process. SDL3 keeps none of its own (it sets one around a few calls and restores what
+//     it found), so until then an X error nothing traps is Xlib's default: printed, exit 1. GDK's
+//     handler ignores every error on a display GDK did not open, SDL's included, so after a tray
+//     the engine's X errors would pass silently. XErrorChain puts a handler in front: an error on
+//     a GDK display goes to GDK (its error traps need it), any other to the handler that was there
+//     before the tray.
 //   * AppIndicator has no tooltip; SDL_SetTrayTooltip is a no-op there (tooltipShown()).
 
 #include "platform/Platform.h"
 
 #include <SDL3/SDL.h>
 
-#include <clocale>
 #include <cstdint>
 #include <deque>
 #include <stdexcept>
@@ -36,6 +44,7 @@ namespace {
 #endif
 
 // What a Linux host installs for a tray (Debian 13 / Ubuntu 24.04 names; README.md lists them).
+// Named only by trayAvailable(), when one of them is missing.
 [[maybe_unused]] constexpr const char* kLinuxTrayPackages =
     "libayatana-appindicator3-1 and libgtk-3-0t64 (Debian 13 / Ubuntu 24.04; other distributions: "
     "their ayatana-appindicator and GTK 3 packages)";
@@ -64,30 +73,75 @@ struct SurfaceOver {
     SDL_Surface* surface = nullptr;
     explicit SurfaceOver(const mcrf::Image& image)
     {
-        if (!image.pixels()) throw TrayError("a tray icon cannot be an empty image", "");
+        if (!image.pixels()) throw TrayError("a tray icon cannot be an empty image");
         surface = SDL_CreateSurfaceFrom(int(image.size().x), int(image.size().y),
                                         SDL_PIXELFORMAT_RGBA32,
                                         const_cast<std::uint8_t*>(image.pixels()),
                                         int(image.size().x) * 4);
         if (!surface)
             throw TrayError(std::string("SDL could not make a surface for the tray icon: ") +
-                            SDL_GetError(), "");
+                            SDL_GetError());
     }
     ~SurfaceOver() { SDL_DestroySurface(surface); }
     SurfaceOver(const SurfaceOver&) = delete;
     SurfaceOver& operator=(const SurfaceOver&) = delete;
 };
 
-// Restores the C locale it found (see the header comment).
-struct LocaleGuard {
-    std::string saved;
-    LocaleGuard()
+#if defined(__linux__) && !defined(__ANDROID__)
+// See the header comment. Xlib's types by hand: SDL loads libX11 with dlopen, and so does this.
+class XErrorChain {
+public:
+    using Handler = int (*)(void* display, void* event);
+
+    // The handler now (before the first tray: Xlib's default, or whatever the program set).
+    static Handler current()
     {
-        const char* now = std::setlocale(LC_ALL, nullptr);
-        saved = now ? now : "C";
+        if (!setter()) return nullptr;
+        Handler h = setter()(&ignore);
+        setter()(h);
+        return h;
     }
-    ~LocaleGuard() { std::setlocale(LC_ALL, saved.c_str()); }
+    // After the first tray: if GDK replaced `before`, put the chain in front of it. Once.
+    static void install(Handler before)
+    {
+        static bool done = false;
+        if (done || !setter() || !before) return;
+        Handler now = current();
+        if (now == before) return;   // GDK did not open X (a Wayland session): nothing replaced
+        auto lookup = reinterpret_cast<void* (*)(void*)>(gdkLookup());
+        if (!lookup) return;          // not GDK's handler: leave it alone
+        done = true;
+        previous_ = before;
+        gdk_ = now;
+        lookup_ = lookup;
+        setter()(&chained);
+    }
+
+private:
+    static int ignore(void*, void*) { return 0; }
+    static int chained(void* display, void* event)
+    {
+        return lookup_(display) ? gdk_(display, event) : previous_(display, event);
+    }
+    static Handler (*setter())(Handler)
+    {
+        static auto set = [] {
+            SDL_SharedObject* x11 = SDL_LoadObject("libX11.so.6");
+            return x11 ? reinterpret_cast<Handler (*)(Handler)>(SDL_LoadFunction(x11, "XSetErrorHandler"))
+                       : nullptr;
+        }();
+        return set;
+    }
+    static SDL_FunctionPointer gdkLookup()
+    {
+        SDL_SharedObject* gdk = SDL_LoadObject("libgdk-3.so.0");
+        return gdk ? SDL_LoadFunction(gdk, "gdk_x11_lookup_xdisplay") : nullptr;
+    }
+    static inline Handler previous_ = nullptr;
+    static inline Handler gdk_ = nullptr;
+    static inline void* (*lookup_)(void*) = nullptr;
 };
+#endif
 
 class Sdl3Tray final : public Tray {
 public:
@@ -95,14 +149,18 @@ public:
     {
         SurfaceOver surface(icon);
         SDL_ClearError();
-        {
-            LocaleGuard locale;
-            tray_ = SDL_CreateTray(surface.surface, tooltip.c_str());
-        }
+#if defined(__linux__) && !defined(__ANDROID__)
+        const XErrorChain::Handler before = XErrorChain::current();
+        tray_ = SDL_CreateTray(surface.surface, tooltip.c_str());
+        if (tray_) XErrorChain::install(before);
+#else
+        tray_ = SDL_CreateTray(surface.surface, tooltip.c_str());
+#endif
         if (!tray_) {
+            // The libraries are there (trayAvailable() said so): what failed is not a package.
             const std::string why = SDL_GetError();
-            throw TrayError("SDL could not make a tray icon: " + (why.empty() ? std::string("no reason given") : why),
-                            kLinux ? kLinuxTrayPackages : "");
+            throw TrayError("SDL could not make a tray icon: " +
+                            (why.empty() ? std::string("no reason given") : why));
         }
     }
     ~Sdl3Tray() override { close(); }
@@ -134,7 +192,7 @@ public:
         SDL_TrayEntry* entry = SDL_InsertTrayEntryAt(
             menu, -1, kind == TrayEntryKind::Separator ? nullptr : label.c_str(), flags);
         if (!entry)
-            throw TrayError(std::string("SDL could not add a tray menu entry: ") + SDL_GetError(), "");
+            throw TrayError(std::string("SDL could not add a tray menu entry: ") + SDL_GetError());
         const TrayEntryId id = nextEntryId();
         entries_[id] = entry;
         if (kind == TrayEntryKind::Submenu) {
@@ -143,7 +201,7 @@ public:
                 const std::string why = SDL_GetError();
                 SDL_RemoveTrayEntry(entry);
                 entries_.erase(id);
-                throw TrayError("SDL could not make a tray submenu: " + why, "");
+                throw TrayError("SDL could not make a tray submenu: " + why);
             }
             submenus_[id] = sub;
         } else if (kind != TrayEntryKind::Separator) {
@@ -200,7 +258,7 @@ private:
                 SDL_ClearError();
                 top_ = SDL_CreateTrayMenu(tray_);
                 if (!top_)
-                    throw TrayError(std::string("SDL could not make the tray's menu: ") + SDL_GetError(), "");
+                    throw TrayError(std::string("SDL could not make the tray's menu: ") + SDL_GetError());
             }
             return top_;
         }
@@ -219,26 +277,39 @@ private:
 
 } // namespace
 
+bool trayInBuild(std::string* why)
+{
+#if defined(__EMSCRIPTEN__)
+    if (why) *why = "the web has no system tray";
+    return false;
+#else
+    if (why) why->clear();
+    return true;
+#endif
+}
+
 bool trayAvailable(std::string* why)
 {
-    auto no = [&](const char* reason) {
-        if (why) *why = reason;
-        return false;
-    };
-#if defined(__EMSCRIPTEN__)
-    return no("the web has no system tray");
-#else
+    if (!trayInBuild(why)) return false;
+#if !defined(__EMSCRIPTEN__)
     if (kLinux) {
         // What SDL's unix tray loads (SDL:src/tray/unix/SDL_tray.c, src/core/unix/SDL_gtk.c), in
-        // its order. Loaded once and kept: GTK does not unload.
+        // its order. Loaded once and kept: GTK does not unload. GTK is told here, before anything
+        // can initialise it, to leave the process locale alone (see the header comment).
         static const std::string missing = [] () -> std::string {
             void* indicator = SDL_LoadObject("libayatana-appindicator3.so.1");
             if (!indicator) indicator = SDL_LoadObject("libappindicator3.so.1");
             if (!indicator)
                 return std::string("the AppIndicator library is not installed (install ") +
                        kLinuxTrayPackages + ")";
-            if (!SDL_LoadObject("libgtk-3.so.0"))
+            SDL_SharedObject* gtk = SDL_LoadObject("libgtk-3.so.0");
+            if (!gtk)
                 return std::string("GTK 3 is not installed (install ") + kLinuxTrayPackages + ")";
+            auto disable_setlocale =
+                reinterpret_cast<void (*)(void)>(SDL_LoadFunction(gtk, "gtk_disable_setlocale"));
+            if (!disable_setlocale)
+                return "the GTK 3 library has no gtk_disable_setlocale (not GTK 3?)";
+            disable_setlocale();
             return "";
         }();
         if (!missing.empty()) {
@@ -246,19 +317,18 @@ bool trayAvailable(std::string* why)
             return false;
         }
     }
+#endif
     if (why) why->clear();
     return true;
-#endif
 }
 
 std::unique_ptr<Tray> createTray(const mcrf::Image& icon, const std::string& tooltip)
 {
     std::string why;
-    // The reason already names the packages.
-    if (!trayAvailable(&why)) throw TrayError(why, "");
+    if (!trayAvailable(&why)) throw TrayError(why);   // the reason names any missing packages
 #if defined(__EMSCRIPTEN__)
     (void)icon; (void)tooltip;
-    throw TrayError(why, "");
+    throw TrayError(why);
 #else
     return std::make_unique<Sdl3Tray>(icon, tooltip);
 #endif

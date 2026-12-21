@@ -369,8 +369,10 @@ come from a documented package, `REQUIRED_LOADS` (the X11 extensions, GL and ALS
 `RECOMMENDED_LOADS` (PipeWire, PulseAudio) must load. Last, the optional tier (#732 S4a, the tray): the
 tray probe (`TRAY_PROBE`, windowed) must raise naming `OPTIONAL_PACKAGES` (GTK 3, ayatana-appindicator),
 then they install, a tray must be made, used and closed, `OPTIONAL_LOADS` must load, and every
-library that run loaded must come from a documented package or the recommended and optional
-packages' apt dependency closure. SDL loads them with dlopen only when a tray is made, so they are
+library that run loaded (with SDL's dummy audio driver) must come from a documented package or
+the optional packages' own hard dependency closure (`DEPENDS_CLOSURE`: alternatives and virtual
+packages count only for the candidates installed). The menu is never opened (no tray host), so
+libraries GTK loads only at menu layout are not gated. SDL loads them with dlopen only when a tray is made, so they are
 never needed to start; `tools/sdl3_common.sh` (`sdl3_assert_tray`) fails an SDL configured with the
 dummy tray on Linux or Windows. The Windows gate makes and closes a tray under Wine.
 

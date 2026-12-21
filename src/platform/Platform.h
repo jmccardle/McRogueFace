@@ -130,12 +130,10 @@ using TrayEntryId = std::uint64_t;   // 0: none (and, as a menu, a tray's top me
 
 enum class TrayEntryKind : uint8_t { Button, Checkbox, Submenu, Separator };
 
-// The backend's failure: what it said, and the host packages that would provide what is missing
-// (empty when no package would help). mcrfpy.Tray() raises RuntimeError with both.
+// The backend's failure, as one sentence. mcrfpy.Tray() raises RuntimeError with it. Only
+// trayAvailable()'s reason names host packages (when they are what is missing).
 struct TrayError : std::runtime_error {
-    TrayError(const std::string& what, std::string packages_)
-        : std::runtime_error(what), packages(std::move(packages_)) {}
-    std::string packages;
+    using std::runtime_error::runtime_error;
 };
 
 class Tray {
@@ -169,10 +167,14 @@ public:
     virtual bool isOpen() const = 0;
 };
 
-// Whether this build, on this system, can make a tray: false with the reason in `why` (one
-// sentence), true with `why` cleared. On Linux it loads the AppIndicator library (and GTK 3 with
-// it) to find out. It cannot tell whether the desktop shows tray icons (GNOME needs an
-// extension). Needs no window, and the device thread.
+// Whether this BUILD has a tray (the null backend and the web do not): false with the reason in
+// `why` (one sentence), true with `why` cleared. Loads nothing; any thread.
+bool trayInBuild(std::string* why);
+// Whether this build, on this system, can make a tray: trayInBuild(), then on Linux whether the
+// AppIndicator and GTK 3 libraries are installed, which it finds out by loading them (once; they
+// stay loaded), so call it only when a tray is about to be made or asked for: never for a run
+// that cannot have one (--headless; check that first). The reason names the packages to install.
+// It cannot tell whether the desktop shows tray icons (GNOME needs an extension). Any thread.
 bool trayAvailable(std::string* why);
 // A new tray icon. TrayError when the system cannot make one (trayAvailable()'s reason, or what
 // SDL said). On the device thread, with the video subsystem started (a window open).

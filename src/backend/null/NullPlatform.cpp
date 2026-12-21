@@ -72,12 +72,13 @@ mcrf::Vector2u desktopSize() { return {0, 0}; }   // no display, so no desktop
 
 // #732 S4a: no window system, so no tray.
 constexpr const char* kNoTray = "the null backend (MCRF_BACKEND=null) has no window system, so no tray";
-bool trayAvailable(std::string* why)
+bool trayInBuild(std::string* why)
 {
     if (why) *why = kNoTray;
     return false;
 }
-std::unique_ptr<Tray> createTray(const mcrf::Image&, const std::string&) { throw TrayError(kNoTray, ""); }
+bool trayAvailable(std::string* why) { return trayInBuild(why); }
+std::unique_ptr<Tray> createTray(const mcrf::Image&, const std::string&) { throw TrayError(kNoTray); }
 bool pollTrayClick(TrayEntryId&) { return false; }
 
 bool isKeyPressed(mcrf::Key) { return false; }

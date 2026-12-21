@@ -87,8 +87,11 @@ RECOMMENDED_LOADS = ("libpipewire-0.3.so.0", "libpulse.so.0")
 # requires the tray probe to raise without them, naming these packages (so nothing else installs
 # them by accident and the message tells a user what to install); then installs them, after the
 # recommended phase, and requires a tray to be made, used and closed, OPTIONAL_LOADS to load, and
-# every library that run loaded to come from a documented package or from the recommended and
-# optional packages' dependency closure (apt-cache depends --recurse; GTK brings about 60).
+# every library that run loaded to come from a documented package (the three lists and what the
+# first list installed) or from the optional packages' own dependency closure (DEPENDS_CLOSURE;
+# GTK brings about 60). The run has SDL's dummy audio driver, so that what it loads is the tray's.
+# The probe cannot open the menu (no tray host shows it), so a library GTK loads only to lay a
+# menu out (Pango's fontconfig modules, say) is not gated.
 OPTIONAL_PACKAGES = "libgtk-3-0t64 libayatana-appindicator3-1"
 OPTIONAL_LOADS = ("libayatana-appindicator3.so.1", "libgtk-3.so.0")
 # The audio device in the container, which has no sound card or server: SDL's real ALSA
@@ -154,13 +157,13 @@ if [ -n "{recommended}" ]; then
 fi
 apt-get install -y -qq --no-install-recommends {optional} >/dev/null \\
     || {{ echo "APT-FAILED install of the optional packages"; exit 5; }}
-# The recommended and optional packages' dependency closure, from apt (not what installing them
-# added: a dependency the test packages had already installed is theirs too).
-apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks \\
-    --no-replaces --no-enhances {recommended} {optional} 2>/dev/null \\
-    | grep -E '^[a-z0-9]' | sed 's/:.*//' | sort -u - /tmp/documented.txt > /tmp/allowed.txt
+# The optional packages' own dependency closure (DEPENDS_CLOSURE), not what installing them
+# added: a dependency the test packages had already installed is theirs too.
+printf '%s' "$DEPENDS_CLOSURE" > /tmp/closure.sh
+bash /tmp/closure.sh {optional} > /tmp/closure.txt || {{ echo "CLOSURE-FAILED"; exit 5; }}
+printf '%s\\n' {recommended} {optional} | sort -u - /tmp/documented.txt /tmp/closure.txt > /tmp/allowed.txt
 echo "TRAY-AFTER-BEGIN"
-run trayafter /tmp/tray_probe.py 2>&1 || echo "TRAY-RC $?"
+SDL_AUDIO_DRIVER=dummy run trayafter /tmp/tray_probe.py 2>&1 || echo "TRAY-RC $?"
 echo "TRAY-AFTER-END"
 for lib in $(loaded trayafter); do
     case "$lib" in /pkg/*) continue ;; esac
@@ -171,6 +174,46 @@ for lib in $(loaded trayafter); do
 done | sort -u
 kill %1 2>/dev/null || true
 exit $rc
+"""
+
+# The hard dependency closure of the packages given as arguments (inside the container; bash, awk
+# and apt-cache only), one package a line. A Depends/Pre-Depends with one candidate is followed;
+# of an alternative (a | b) or a virtual package, only the candidates that are installed, which
+# are the ones satisfying it. Recommends, Suggests and the rest are not dependencies.
+DEPENDS_CLOSURE = r"""set -e
+dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}' \
+    | sed 's/:.*//' | sort -u > /tmp/installed.txt
+seen=" "
+queue="$*"
+while [ -n "$queue" ]; do
+    next=""
+    for p in $queue; do
+        case "$seen" in *" $p "*) continue ;; esac
+        seen="$seen$p "
+        echo "$p"
+        deps=$(apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks \
+                   --no-replaces --no-enhances "$p" | awk -v installed=/tmp/installed.txt '
+            BEGIN { while ((getline l < installed) > 0) ok[l] = 1 }
+            function flush(   i) {
+                if (n == 1 && !virt) print grp[1]
+                else for (i = 1; i <= n; i++) if (grp[i] in ok) print grp[i]
+                n = 0; virt = 0
+            }
+            /^ [ |](Pre)?Depends: / {
+                if (!cont) flush()
+                cont = (substr($0, 2, 1) == "|")
+                name = $2; sub(/:.*/, "", name)
+                providers = (name ~ /^</)
+                if (providers) virt = 1; else grp[++n] = name
+                next
+            }
+            /^    [^ ]/ && providers { name = $1; sub(/:.*/, "", name); grp[++n] = name; next }
+            { providers = 0 }
+            END { flush() }')
+        next="$next $deps"
+    done
+    queue=$next
+done
 """
 
 # A sound from the package's own assets (a stb_vorbis / libvorbis decode), played on the
@@ -380,6 +423,7 @@ def smoke_clean_distro(name, pkg, version):
             r = subprocess.run([tool, "run", "--rm", "-v", "%s:/pkg:ro" % pkg,
                                 "-e", "PROBE=" + PROBE, "-e", "AUDIO_PROBE=" + AUDIO_PROBE,
                                 "-e", "TRAY_PROBE=" + TRAY_PROBE,
+                                "-e", "DEPENDS_CLOSURE=" + DEPENDS_CLOSURE,
                                 image, "bash", "-c", script],
                                capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
@@ -425,7 +469,7 @@ def smoke_clean_distro(name, pkg, version):
 
 
 def section(out, name):
-    """The text between NAME-BEGIN and NAME-END in a container's output ("" if absent)."""
+    """The text between NAME-BEGIN and NAME-END in a container's output (None if absent)."""
     if name + "-BEGIN" not in out or name + "-END" not in out:
         return None
     return out.split(name + "-BEGIN", 1)[1].split(name + "-END", 1)[0]

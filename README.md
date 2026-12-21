@@ -63,7 +63,9 @@ directly: it boots the default game, plays a sound and checks that every library
 loaded, those SDL opens included, came from a listed package (the recommended ones are
 installed last, and SDL must load the sound servers' libraries from them). Then the optional
 ones: a tray must fail without them, naming them, and work with them, loading nothing but
-their libraries and their dependencies'.
+the listed packages' libraries and the optional packages' dependencies. The gate cannot open the
+tray's menu (no tray host shows one), so a library GTK loads only to lay a menu out (Pango's
+fontconfig modules, say) is not checked.
 
 ### Your First Game
 
