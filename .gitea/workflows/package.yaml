@@ -235,6 +235,26 @@ jobs:
           path: dist/McRogueFace-*-WASM.zip
           if-no-files-found: warn
 
+      # #731: the SDL3 backend's web package, beside the SFML one until it is the default
+      # (B9). Same definition (runtime.web_archive) and licence gate (the build's link map
+      # against THIRD_PARTY_LICENSES.md's Web rows), from build-wasm-game-sdl3, packaged by
+      # the SDL3 engine (make deps builds SDL3 into __lib).
+      - name: Package (SDL3 backend)
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          make package-web-sdl3
+
+      - name: Smoke-test the package (SDL3 backend, headless Chromium)
+        run: python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/sdl3/McRogueFace-*-WASM.zip
+
+      - name: Upload package (SDL3 backend)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: McRogueFace-WASM-SDL3
+          path: dist/sdl3/McRogueFace-*-WASM.zip
+          if-no-files-found: warn
+
   windows:
     runs-on: [docker, ubuntu]
     steps:
