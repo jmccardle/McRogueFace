@@ -101,6 +101,10 @@ No row: no rendering code changed; no shots were taken.
   the screenshot is byte-identical. Not fixed here (a real failure: reported before the flip).
 - TSan: not run (the flip is held on the Windows failure; it should run on the fixed code).
 
+| Shot | Pixels differing | Max channel delta | Class | Evidence | Branch / reviewer |
+|---|---|---|---|---|---|
+| `110_version_info` | 265 (bbox x 452-480, y 545-556: the one word) | 215 | C5 intended change | The snippet's caption says "Built with SDL3, libtcod, and Python" (was "SFML"). Before that edit, the flipped default build (40b963eb) gave core = ES = SFML baseline 2dc2bad1 on 358/358 | chore/sdl3-default |
+
 ### test/web-snippet-triage
 
 No row: no engine code or desktop shot changed (the oracle build-sdl3 takes, 358 shots, is
@@ -260,7 +264,8 @@ backend name in text.
 
 | File | What changed | Reason class | Commit |
 |---|---|---|---|
-| `tests/regression/issue_773_backend_sibling_test.py` | the make command the "no Windows build" error names: `make windows` for an SDL3 engine (was `make windows-sdl3`) and `make windows MCRF_BACKEND=sfml` for an SFML one (was `make windows`), as `locate._make_target` now says with SDL3 the default. Every other check unchanged | default backend flipped | the flip commit |
+| `tests/regression/issue_773_backend_sibling_test.py` | the make command the "no Windows build" error names: `make windows` for an SDL3 engine (was `make windows-sdl3`) and `make windows MCRF_BACKEND=sfml` for an SFML one (was `make windows`), as `locate._make_target` now says with SDL3 the default. Every other check unchanged | default backend flipped | 40b963eb |
+| `tests/snippets/110_version_info.py` | caption text "Built with SFML, libtcod, and Python" -> "Built with SDL3, libtcod, and Python" (plan 11.3); its shot is the one C5 row in section 1 | backend name in text | this commit |
 
 ## 3. Tests added
 
