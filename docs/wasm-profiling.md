@@ -37,10 +37,10 @@ work too. Fix it once, natively, and desktop and web both benefit.
 - **`ALLOW_MEMORY_GROWTH` realloc stalls** — the heap is growable
   (`-sALLOW_MEMORY_GROWTH=1`, the Emscripten link options in `CMakeLists.txt`). Each growth event copies the whole WASM
   heap and can cause a visible hitch that never appears natively.
-- **Browser frame pacing (rAF)** — the main loop runs under
-  `emscripten_set_main_loop_timing(EM_TIMING_RAF, 1)` (`GameEngine.cpp`), i.e.
-  `requestAnimationFrame`. Jank, dropped frames, and vsync alignment are browser-scheduler
-  behavior, observable only in the browser.
+- **Browser frame pacing** — the main loop runs under `emscripten_set_main_loop_timing`
+  (`GameEngine.cpp`): `setTimeout` at `framerate_limit` (60 by default), or
+  `requestAnimationFrame` when the limit is 0. Jank, dropped frames, and vsync alignment are
+  browser-scheduler behavior, observable only in the browser.
 
 ## Chrome DevTools Performance panel
 

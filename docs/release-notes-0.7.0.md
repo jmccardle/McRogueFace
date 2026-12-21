@@ -4,8 +4,10 @@
 
 0.7.0 has one backend, SDL 3, for Linux, Windows and the web. The engine draws with its own
 renderer on OpenGL 3.3 core, OpenGL ES 3.0 or WebGL 2, and plays audio through SDL_mixer 3.
-SFML, OpenAL and the SDL2 web layer are gone. Pictures are unchanged: all 358 documentation
-screenshots are byte for byte those of 0.6's renderer, on the core and on the ES context.
+SFML, OpenAL and the SDL2 web layer are gone. Pictures are unchanged: 357 of the 358
+documentation screenshots are byte for byte those of the SFML backend this one replaces, on the
+core and on the ES context; the other, `110_version_info`, differs only in its caption, which
+now names SDL3.
 
 ## Breaking changes and upgrade notes
 
@@ -13,11 +15,11 @@ screenshots are byte for byte those of 0.6's renderer, on the core and on the ES
 |---|---|
 | **Shaders are written in one dialect** ([shaders.md](shaders.md), #731). The web takes the same source as the desktop. Old constructs raise `ValueError` naming the construct, its line and what to write instead; nothing is translated. | Port with the table below. A mechanical port draws the same pixels as before. |
 | **Web keys are the letter on the key**, as the desktop's always were: on an AZERTY keyboard the key left of S is `Key.Q` on both. Position-based input is not offered. `Key` values are unchanged. | Nothing on the desktop. A web game that assumed key positions should read the letter. |
-| **No text while Ctrl or Alt is held** (#770): Alt+A no longer calls `on_text("a")` on Linux. Backspace, Tab, Enter and Escape never arrive as text (they did not reach `on_text` before either). | Handle chords in `on_key`. |
-| **`mcrfpy.Window()` raises `RuntimeError`** (one window; a second is #732). `mcrfpy.current_scene` is `mcrfpy.window.scene`; read with no engine (after a quit on the web) it raises `RuntimeError` where it returned `None`. The setter's `TypeError` reads `Window.scene / current_scene must be a Scene or a scene name (str), not <type>`. | Use `mcrfpy.window` or `Window.get()`. |
+| **On Linux, no text while Ctrl or Alt is held** (SDL's X11 driver; #770): Alt+A no longer calls `on_text("a")`. | Handle chords in `on_key`. |
+| **`mcrfpy.Window()` raises `RuntimeError`** where it raised `TypeError` (one window; a second is #732). `mcrfpy.current_scene` is `mcrfpy.window.scene`; read with no engine (after a quit on the web) it raises `RuntimeError` where it returned `None`. The setter's `TypeError` reads `Window.scene / current_scene must be a Scene or a scene name (str), not <type>`. | Code that caught `TypeError` from `Window()` catches `RuntimeError`. `mcrfpy.window` and `Window.get()` are unchanged. |
 | **`Sound.pitch` must be within 0.01..100**; `ValueError` otherwise, NaN and inf included. | Clamp pitches before setting them. |
 | **An OGG file with loop tags is refused** ("the file never ends", #772). | Strip the loop tags. |
-| **Linux host packages changed** (see Packages). `ALSOFT_DRIVERS` does nothing. | On a machine without sound use `--audio-off` or `SDL_AUDIO_DRIVER=dummy`. |
+| **Linux host packages changed.** Newly needed: `libxext6`, `libxi6`, `libxfixes3`, `libasound2t64`. No longer needed: `libopenal1`, `libvorbisfile3`, `libvorbisenc2`, `libudev1`, `libopengl0`. Full lists under Packages. `ALSOFT_DRIVERS` does nothing. | On a machine without sound use `--audio-off` or `SDL_AUDIO_DRIVER=dummy`. |
 | **OpenGL 3.3 or OpenGL ES 3.0 is required.** 0.6 asked SFML for its default context, with no minimum version. | Nothing on current desktops; `MCRF_GL=es` forces ES 3.0. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
 
@@ -37,11 +39,12 @@ Shader migration, from `docs/shaders.md` section 5:
 
 - `Window.scene`, the window's scene; `mcrfpy.current_scene` is the same property.
 - The web plays FLAC and MP3 as well as WAV and OGG, and `Music.duration` is the file's there.
-- `framerate_limit` works on the web; `vsync` is stored there and has no effect (the browser
-  presents in step with the display).
+- On the web, `vsync` is stored and has no effect (the browser presents in step with the
+  display); `framerate_limit` paces frames whatever `vsync` says.
 - The engine falls back to OpenGL ES 3.0 where 3.3 core is missing, with one warning;
   `MCRF_GL=core|es` forces one.
-- Native Wayland where there is no X server (X11 is preferred; `SDL_VIDEO_DRIVER` overrides).
+- SDL's Wayland driver is built in and used where there is no X server (X11 is preferred;
+  `SDL_VIDEO_DRIVER` overrides). No test runs the engine on native Wayland yet.
 - Audio through PipeWire or PulseAudio when one runs, else ALSA.
 - A shader compile error on the web is a `ValueError` with the browser's log (#769).
 - `make shots` renders every snippet on an OpenGL 3.3 core and an OpenGL ES 3.0 context and

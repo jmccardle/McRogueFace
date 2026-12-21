@@ -131,7 +131,7 @@ great for "did this do less work," not for real-time behavior.
 
 ## Profiling the render path — and the screenshot/PNG trap
 
-In headless mode `mcrfpy.step()` does **not** render (`step()` never draws); the
+In headless mode `mcrfpy.step()` does **not** render; the
 only way to force a real render is `automation.screenshot()`, which flushes the
 off-screen target to a PNG. (Every screenshot renders the current state, then saves
 it, wherever it is called, #568: one render per screenshot, and none otherwise.) That has a sharp consequence for profiling: **PNG encoding

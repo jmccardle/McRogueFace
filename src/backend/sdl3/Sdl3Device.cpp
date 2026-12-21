@@ -998,7 +998,7 @@ private:
         glUniform4fv(prog->mvp_y, 1, y_row);
 
         // The draw's uniform snapshot, in order (a later value of a name wins). A name the
-        // snapshot leaves out keeps the program's last value, as on the SFML device.
+        // snapshot leaves out keeps the program's last value (GL's own uniform state).
         const Uniform* uniforms = frame.uniforms.data() + cmd.uniforms.first;
         for (std::uint32_t i = 0; i < cmd.uniforms.count; ++i) {
             const Uniform& u = uniforms[i];

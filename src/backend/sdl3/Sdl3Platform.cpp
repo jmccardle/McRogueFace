@@ -544,7 +544,7 @@ public:
         // On X11, SDL asks for the selection without sending the request: until SDL next talks
         // to the server (the next frame's events), another program asking for the clipboard is
         // told there is no owner. Reading the events sends it, so the text is the system's when
-        // set() returns, as it was on the SFML build. (The device thread only, where SDL's
+        // set() returns. (The device thread only, where SDL's
         // events may be read; they stay queued for pollEvent().)
         if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
         return true;

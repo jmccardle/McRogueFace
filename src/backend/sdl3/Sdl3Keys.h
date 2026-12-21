@@ -3,7 +3,7 @@
 // section 7.2, decision Q4).
 //
 // Keys are named by the letter on the key (SDL "key codes", which follow the keyboard layout),
-// as the SFML build has always reported them on the desktop: on a French layout the key where
+// on desktop and web alike: on a French layout the key where
 // QWERTY has Q is Key.A. mcrf::Key keeps SFML 2.6's values (they are mcrfpy.Key's and
 // api/manifest.json's); this table only says which SDL key code each one is.
 //

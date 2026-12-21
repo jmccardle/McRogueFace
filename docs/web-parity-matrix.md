@@ -58,7 +58,7 @@ The **Test coverage** column cites a real test file, or says `triage: snippet_di
 | **Web build boots / Python runs / UI constructs / error recovery** | n/a (native) | ✅ Works | ✅ `tests/wasm/run_wasm_tests.py` (#239) | Headless-Chromium (Playwright) suite drives the real JS interop surface (`runPython`, `resetGame`, `getPythonState`, `clearPythonError`, `getPythonGlobalsCount`). Asserts eval, stdout capture, `import mcrfpy`, `Frame` construction, syntax/runtime-error recovery, global persistence, reset (and, #715, that a raising `game.py` makes the reset return 1, not 0). A page-level JS error fails the run even if every Python assertion passes. |
 | **Default game (cookbook launcher, #720)** | ✅ Works | ✅ Works (keyboard and mouse; no quit hint) | ✅ `tests/wasm/run_wasm_tests.py::cookbook_launcher` (real Enter/Escape, then every entry); desktop `tests/integration/cookbook_launcher_test.py` | Recipes preload one file each from `tests/snippets/`. Entries that need a PTY or process are not listed. |
 | **Shaders** (custom `mcrfpy.Shader`) | ✅ One dialect | ✅ One dialect | ✅ `tests/unit/shader_dialect_test.py`, `tests/integration/shaders_guide_recipes_test.py`; web: `run_wasm_tests.py::shader_dialect` (a tint and an `mcrf_uv` ramp by canvas pixels; old constructs refused), `::shader_pixels` (a user uniform, a sampled texture, a compile error naming the user's line) | One source on both: the engine dialect (`mcrf_texture`, `mcrf_uv`, `mcrf_color`, `mcrf_out`; [shaders.md](shaders.md)), the common subset of GLSL 3.30 and GLSL ES 3.00, fragment shaders only. Each context prepends its own prologue; old-dialect constructs are refused with a `ValueError`, never translated. A compile error is a `ValueError` with the GL log on both (the web build compiles with `-fexceptions`, #769). |
-| **Render targets** (`cache_subtree`, `clip_children`, shader intermediates, grid chunks) | ✅ Full | ✅ Same device code | desktop: the snippet shots; web: `run_wasm_tests.py::layer_alpha_pixels`, `::screenshot_file`; triage: snippet_diff (2026-12-21): `010_frame_clip_children`, `108_cache_subtree`, `241_Frame` and the grid snippets identical or within 1/255 | A render target is stored bottom-up by GL and read and sampled top-left first, by the same device code on both. |
+| **Render targets** (`cache_subtree`, `clip_children`, shader intermediates, grid chunks) | ✅ Full | ✅ Same device code | desktop: the snippet shots; web: `run_wasm_tests.py::layer_alpha_pixels`, `::screenshot_file`; triage: snippet_diff (2026-12-21): `010_frame_clip_children`, `108_cache_subtree`, `241_Frame` and the grid snippets at integer zoom identical or within 1/255 | A render target is stored bottom-up by GL and read and sampled top-left first, by the same device code on both. |
 | **Pixel-perfect scaling** | ✅ Reference | ✅ Same device code | web: `run_wasm_tests.py::zoomed_resize`; triage: snippet_diff (2026-12-21): fractional zoom and scale (`027`, `082`, `258`, `271`, `406`) differ only in pixels whose texel seam passes through or near the pixel centre (rasterizer precision; 0.0003 more zoom makes 082 and 406 identical) | Every texture and target samples NEAREST (font glyph pages LINEAR) with clamp to edge, on both. The grid camera's blit origins are `int`-truncated in shared code (`UIGridView.cpp`). |
 | **Text rendering** (kerning + UTF-8) | ✅ Engine text (`src/render/text/`) | ✅ The same engine text | ✅ UTF-8: `tests/regression/issue_477_utf8_text_test.py` (desktop), `run_wasm_tests.py::utf8_text` (web); triage: snippet_diff (2026-12-21), the caption snippets identical or within 1/255 | Text is UTF-8 everywhere regardless of locale (#477); layout, kerning, glyph pages and bounds are the engine's port of SFML 2.6 `sf::Font`/`sf::Text`. A character the font lacks draws as its .notdef box. |
 | **Caption baseline** (`Caption.baseline`, #478) | ✅ Baseline at the FreeType ascent | ✅ Same code | ✅ desktop pixels: `tests/regression/issue_478_caption_baseline_test.py`, `issue_478_em_top_reference_test.py`; web: `run_wasm_tests.py::text_baseline` | The ascent is FreeType's `face->size->metrics.ascender` after `FT_Set_Pixel_Sizes(face, 0, font_size)`. |
@@ -124,15 +124,16 @@ because there is no cross-platform behaviour to compare.
 
 ## Known web divergences (open work)
 
-- **Alt/Ctrl chords and text** (#770): no text arrives while Ctrl or Alt is held; the design of
-  chords is open.
-- **OGG loop tags** (#772): a file with loop tags is refused as never-ending, on every platform.
+- **Alt/Ctrl chords and text** (#770): on Linux, SDL's X11 driver sends no text while Ctrl or
+  Alt is held; the web and Windows are `unverified`. The design of chords is open.
 - **Browser clipboard** (#592): SDL 3.4.22's Emscripten driver has no clipboard, so
   `mcrfpy.clipboard` is page-local on the web.
 - **Keys need the canvas focused**: keys are read from `#canvas`; the shells focus it on
   mousedown, and a page that embeds the canvas must do the same.
-- **Snippet diff**: the 9 `small` entries of the 2026-12-21 run are not individually explained;
-  every `large` one has its demonstrated cause in `KNOWN_LARGE`.
+- **Snippet diff**: the 9 `small` entries of the 2026-12-21 run (`131_combat_melee`,
+  `194_ui_menu_3`, `277`-`282` (tutorial parts 7-11 and 13), `510_terminal_hello`; largest
+  channel difference 2 or 3) have no demonstrated cause yet; every `large` one has its cause
+  in `KNOWN_LARGE`.
 - **Web shader and 3D pixels are triaged, not gated**, beyond the pixel checks
   `run_wasm_tests.py` makes (`shader_dialect`, `shader_pixels`, `viewport3d_pixels`,
   `arc_pixels`, `layer_alpha_pixels`).

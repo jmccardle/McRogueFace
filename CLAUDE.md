@@ -522,10 +522,11 @@ own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
 `make shots` holds the core and ES runs byte-identical; the web asks for ES 3.0 (WebGL 2) only.
 **When the context exists:** it is made with the device's first surface, at startup: on the game
 window, or headless on a display on an unmapped 1x1 window "McRogueFace GL"; with no display
-nothing is made and drawing raises (#451; a display-free `--headless` is #767). **Video
+nothing is made and drawing raises (#451; a display-free `--headless` is #767; pinned by
+`tests/regression/issue_601_real_pointer_mapping_test.py`, which must not find the hidden window). **Video
 driver:** X11 first (it runs on Wayland desktops too, through XWayland), native Wayland only
 where there is no X server, with a warning that the window cannot be positioned there;
-`SDL_VIDEO_DRIVER` overrides. **Pixel format:** every window is created with the device's one
+`SDL_VIDEO_DRIVER` overrides (no test runs native Wayland). **Pixel format:** every window is created with the device's one
 pixel format (`applyPixelFormatAttributes()`), because a context can be made current only on a
 window of its own pixel format (WGL refuses any other); gate: the Windows package smoke under
 Wine.
@@ -1171,10 +1172,10 @@ evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipel
 `render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
 uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
 dialect's sampler. **One engine dialect (#731, `src/render/ShaderDialect.h`, user page
-`docs/shaders.md`):** the user reads `mcrf_texture`, `mcrf_uv` (y 1 at the top, as before) and
+`docs/shaders.md`):** the user reads `mcrf_texture`, `mcrf_uv` (y is 1 at the top) and
 `mcrf_color` and writes `mcrf_out`; each device prepends its own prologue declaring them, ending in
 a `#line` that keeps the log's line numbers the user's (`#version 330 core`, or `#version 300 es`
-with `precision highp float;` on an ES context, then the four declarations and `#line 1`). The
+with `precision highp float;` and `precision highp sampler2D;` on an ES context, then the four declarations and `#line 1`). The
 language is the common subset of GLSL 3.30 and GLSL ES 3.00; the `MCRF_GL=es` shot run and
 `run_wasm_tests.py::shader_dialect` / `::shader_pixels` hold the ES side. A compile error is a
 `ValueError` on the web too (the web build compiles with `-fexceptions`, #769). `PyShader::init` refuses an old

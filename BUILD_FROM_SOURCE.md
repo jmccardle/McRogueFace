@@ -37,7 +37,8 @@ itself at run time, so a missing header would silently leave a driver out; `buil
 checks SDL's generated `SDL_build_config.h` for the drivers the engine promises (X11 with
 XInput2/Xcursor/Xrandr/Xfixes, Wayland, GLX/EGL, ALSA, PulseAudio, PipeWire) and fails naming
 the missing `-dev` package. (`libudev-dev` is not among the asserted ones: SDL builds its udev
-device support when the header is there, and the engine uses no subsystem that needs it.)
+device support when the header is there; the engine uses no subsystem that needs it, and it is
+listed so the build matches the release host's.)
 SDL_mixer is built with its own decoders only (WAV, FLAC, MP3, Ogg Vorbis): no codec library is
 needed. libtcod-headless is built without SDL.
 
@@ -193,7 +194,7 @@ differently.
 ## Running the tests
 
 ```bash
-cd tests && xvfb-run -a -s "-noreset" python3 run_tests.py
+(cd tests && xvfb-run -a -s "-noreset" python3 run_tests.py)
 make test     # from the project root: the suite, then make shots
 make shots    # every snippet on an OpenGL 3.3 core and an OpenGL ES 3.0 context: byte-identical
 ```

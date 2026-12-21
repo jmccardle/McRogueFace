@@ -16,7 +16,7 @@ failing boot usually fails the later pixel tests too (no GL context); read it fi
 
 This validates that the web build boots, that Python runs, that UI objects
 construct, and that the interpreter reports **and recovers from** errors — the
-substrate the #388 cross-backend screenshot-diff harness builds on.
+substrate the web-vs-desktop snippet diff (below) builds on.
 
 This is a **host** tool (system Python + Playwright), separate from mcrfpy's
 embedded interpreter. It does not touch the desktop test suite in `tests/`.

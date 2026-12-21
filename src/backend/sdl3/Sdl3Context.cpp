@@ -95,7 +95,7 @@ void applyPixelFormatAttributes()
 #if defined(__EMSCRIPTEN__)
     // The canvas is composited into the page: with an alpha channel (SDL asks WebGL for one
     // when ALPHA_SIZE > 0) a pixel the engine leaves translucent would show the page behind
-    // it. A desktop window ignores its alpha, and the shim's canvas had none: neither here.
+    // it. A desktop window ignores its alpha, so the web asks for none.
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
 #else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
