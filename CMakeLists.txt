@@ -288,8 +288,9 @@ elseif(MCRF_CROSS_WINDOWS)
 elseif(MCRF_BACKEND STREQUAL "sdl3")
     # Linux. libSDL3 and libSDL3_mixer are in __lib/ (tools/build_deps.sh); their headers are
     # the submodules' (deps/SDL3, deps/SDL3_mixer). SDL opens X11/Wayland, GL and the audio
-    # servers itself with dlopen, so they are not linked. X11 is: mcrf::display_available()
-    # probes the X display (src/Display.cpp, #451).
+    # servers itself with dlopen, so none of them is linked: the display probe asks SDL
+    # (platform::displayAvailable, #451), and Xlib calls go through SDL_LoadObject
+    # (backend/sdl3/Sdl3X11.cpp, #732). Never link a window-system library.
     foreach(_mcrf_sdl_lib libSDL3.so.0 libSDL3_mixer.so.0)
         if(NOT EXISTS "${CMAKE_SOURCE_DIR}/__lib/${_mcrf_sdl_lib}")
             message(FATAL_ERROR "__lib/${_mcrf_sdl_lib} not found. Run tools/build_deps.sh "
@@ -301,8 +302,7 @@ elseif(MCRF_BACKEND STREQUAL "sdl3")
         SDL3
         tcod
         ${PYTHON_LIB}
-        m dl util pthread
-        X11)
+        m dl util pthread)
     find_package(Freetype REQUIRED)
     list(APPEND LINK_LIBS Freetype::Freetype)
     include_directories(${CMAKE_SOURCE_DIR}/deps/platform/linux)
@@ -489,7 +489,7 @@ if(MCRF_FREE_THREADED_PYTHON)
 endif()
 
 # MCRF_BACKEND_NULL for the null backend (#755): code that would call GL (3D) compiles
-# without it, and the X11 display probe is left out
+# without it
 if(MCRF_BACKEND STREQUAL "null")
     target_compile_definitions(mcrogueface PRIVATE MCRF_BACKEND_NULL)
 endif()

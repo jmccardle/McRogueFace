@@ -34,6 +34,34 @@ Window* windowWithId(std::uint32_t id);
 bool applyVsync(Window& window);
 void waitForFrameLimit(Window& window);
 
+// #732 S1. The native window behind a platform window can be re-created in place (a style SDL
+// sets only at creation: Platform.h). The render device keeps its surfaces' windows by
+// SDL_WindowID and its GL context may live on that window, so the platform tells it, through the
+// one listener the device registers (null: none):
+//   * nativeWindowGoing(id): the SDL window `id` is about to be destroyed; a context made on it
+//     must move off it now (GLContext::rehome()). May throw: the window is then kept.
+//   * nativeWindowReplaced(old_id, new_id): its replacement exists, same pixel format; surfaces
+//     naming old_id name new_id, and a context that lived on the old window moves onto it.
+class NativeWindowListener {
+public:
+    virtual void nativeWindowGoing(std::uint32_t id) = 0;
+    virtual void nativeWindowReplaced(std::uint32_t old_id, std::uint32_t new_id) = 0;
+
+protected:
+    ~NativeWindowListener() = default;
+};
+void setNativeWindowListener(NativeWindowListener* listener);
+
+// The flags every SDL window the backend makes needs for the shared visual (Sdl3X11.h):
+// SDL_WINDOW_TRANSPARENT when the video driver is X11 and MCRF_X11_VISUAL allows the ARGB visual
+// (SDL picks the 32-bit visual for it), else 0. Call it once video is up: it reads the current
+// driver and starts nothing. The window and both GL carrier sites use it.
+std::uint64_t visualWindowFlags();
+
+// #732 S1 (Q3): called by the device right before each swap of `window`; the first maps the
+// window unless the engine hid it.
+void presenting(Window& window);
+
 // SDL is initialised lazily, one subsystem at a time, when something first needs it: a run that
 // never opens a window needs no display. Throws mcrf::NoDisplayError with SDL's message when
 // the video subsystem cannot start. Counted by SDL; quitVideo() releases one reference.

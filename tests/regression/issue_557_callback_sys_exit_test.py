@@ -321,6 +321,7 @@ run_special("inspect mode (-i) windowed", "inspect", 5, lambda path: ["-i", path
 KEYS = r'''
 import os, sys, time, mcrfpy
 FLAG = %r
+mcrfpy.window.show()   # #732 S1: windows are shown at their first present; the keys come before it
 sc = mcrfpy.Scene("k557"); mcrfpy.current_scene = sc
 n = [0]
 def on_key(key, action):

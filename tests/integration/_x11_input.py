@@ -37,6 +37,8 @@ mcrfpy.window.title = TITLE
 # keys these tests press.
 mcrfpy.set_dev_console(False)
 mcrfpy.window.profiler_key = None
+# #732 S1 (Q3): a window is shown at its first frame; these children work before it.
+mcrfpy.window.show()
 
 def xdo(*args, check=True):
     r = subprocess.run(["xdotool"] + [str(a) for a in args], capture_output=True, text=True,

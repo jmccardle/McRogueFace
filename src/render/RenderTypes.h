@@ -199,6 +199,9 @@ struct Caps {
     // mcrf_uv and mcrf_color and writing mcrf_out, which the device's prologue declares.
     // "" on a device without shaders (the null device).
     const char* shader_dialect = "";
+    // #732 S1: what draws (mcrfpy.capabilities.renderer): the GL context's description, "OpenGL
+    // 3.3 core (<GL_VERSION>, <GL_RENDERER>)" or "OpenGL ES 3.0 (...)"; "" with no rasterizer.
+    std::string renderer;
 };
 
 } // namespace mcrf::render

@@ -522,11 +522,26 @@ own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
 `make shots` holds the core and ES runs byte-identical; the web asks for ES 3.0 (WebGL 2) only.
 **When the context exists:** it is made with the device's first surface, at startup: on the game
 window, or headless on a display on an unmapped 1x1 window "McRogueFace GL"; with no display
-nothing is made and drawing raises (#451; a display-free `--headless` is #767; pinned by
+nothing is made and drawing raises (#451: "a display" is whether SDL's video starts with the
+windows' driver order, `platform::displayAvailable()`, so a Wayland-only host has one; the
+engine links no window-system library, #732; a display-free `--headless` is #767; pinned by
 `tests/regression/issue_601_real_pointer_mapping_test.py`, which must not find the hidden window). **Video
 driver:** X11 first (it runs on Wayland desktops too, through XWayland), native Wayland only
 where there is no X server, with a warning that the window cannot be positioned there;
-`SDL_VIDEO_DRIVER` overrides (no test runs native Wayland). **Pixel format:** every window is created with the device's one
+`SDL_VIDEO_DRIVER` overrides (no test runs native Wayland). **X11 visual (#732):** every X11
+window, the GL carriers included, is on the 32-bit ARGB visual (a 24- and a 32-bit window cannot
+share the one context), so `Window.transparent` is a switch there; an opaque window stays at
+alpha 1 with no colour mask (it is cleared opaque and every blend keeps destination alpha 1; a
+mask made a Viewport3D's composite additive) and carries `_NET_WM_OPAQUE_REGION` (its whole area,
+kept on resize) and SDL's `_NET_WM_BYPASS_COMPOSITOR` 1; transparent: no region, bypass 2.
+`MCRF_X11_VISUAL=default` keeps SDL's 24-bit visual (transparency then absent); another value is
+a `DeviceError`. Xlib is reached only in `src/backend/sdl3/Sdl3X11.cpp`, through
+`SDL_LoadObject("libX11.so.6")` (the window's own `Display`; probes on a private one).
+**Shown at the first frame (#732):** every window is created hidden and mapped by the device's
+first `present()` of it (`platform::sdl3::presenting`), so startup changes never flash;
+`Window.show()` maps at once, `hide()` keeps it unmapped through its first frame. A windowed test
+that looks for the window before a frame has been presented calls `mcrfpy.window.show()`
+(`_x11_input.py`'s prelude does). **Pixel format:** every window is created with the device's one
 pixel format (`applyPixelFormatAttributes()`), because a context can be made current only on a
 window of its own pixel format (WGL refuses any other); gate: the Windows package smoke under
 Wine.
@@ -551,8 +566,20 @@ display-free `--headless` for the default build: that is #767.
 **Capability absent versus operation failed (#755, `src/Capability.h`).** A capability a build
 lacks degrades where the work can still be done (or is a no-op by nature, such as sound with no
 audio device), warns once (`mcrf::warnOnce(capability, what)`) and is queryable (the device's
-`Caps`); an explicit request it cannot meet, or an operation that failed, raises. C++ only: no
-`mcrfpy.capabilities` until a backend that lacks something designs its Python shape.
+`Caps`); an explicit request it cannot meet, or an operation that failed, raises.
+**`mcrfpy.capabilities` (#732, `src/Capabilities.{h,cpp}`, `PyCapabilities`)** is the Python
+view: a singleton with one bool per row (`window_transparent`, `window_borderless`,
+`window_always_on_top`, `window_skip_taskbar`, `window_unfocusable`, `window_position`, `desktop_pointer`,
+`window_click_through`, `multiple_windows`, `tray`, `global_hotkey`, `global_hotkey_release`,
+`rasterizer`, `shaders`, `render_targets`, `audio_device`, `threads`, `processes`), `platform`,
+`backend`, `video_driver`, `renderer`, `why(name)` (`""` or `"<name> is not available: <reason>"`)
+and `report()`; `mcrogueface --capabilities` prints the report and exits. Values are live
+(window rows ask the platform each time: `platform::unsupported(Feature)`). A style request the
+platform cannot honour raises `RuntimeError` with exactly `why()`'s text; headless, every window
+row is False and styles are stored without raising. A row not built yet is False, "not built yet
+(#732)". A new capability is a row in `Capabilities.cpp`'s table and a getter in
+`PyCapabilities.cpp`; `window_style_headless_test.py` holds the report, the attributes and `why()`
+together.
 
 **Engine value types (#754, #755).** The value, math and input-enum types are engine
 structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
@@ -611,6 +638,18 @@ window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's s
 getter and setter; `PySceneClass::scene_of` / `set_scene_of`). GL windows are kept by
 `SDL_WindowID`, never by pointer: a window gone before its surface is a `DeviceError`. Gates:
 `tests/unit/window_scene_test.py`, `tests/regression/issue_731_window_gone_before_surface_test.py`.
+**Window styles (#732, guide `docs/windows.md`):** `Window.borderless`, `transparent`,
+`always_on_top`, `skip_taskbar`, `focusable`, `pos`, `visible` / `show()` / `hide()` and the
+read-only `work_area`; `mouse.desktop_pos` is the pointer in the same desktop coordinates.
+Getters read what the platform applied. `platform::Window` carries them (`WindowDesc` at
+creation, setters after, `applied()`); a style the system sets only at creation (`skip_taskbar`;
+`transparent` off X11) re-creates the native window in place (`Sdl3Window::recreate`): the
+render device is told through `NativeWindowListener` (`nativeWindowGoing` moves the GL context to
+a carrier, `nativeWindowReplaced` renames the surface and moves it home), and size, position,
+title, grab, vsync and the frame limit survive. Gates: `tests/unit/window_style_headless_test.py`,
+`tests/integration/window_style_x11_test.py` (Xvfb, no WM: visual, opaque region, hints, refused
+requests, first-present mapping), `window_style_wm_test.py` (marco, picom, xlogo: stacking,
+re-creation before and after mapping, live capabilities), `windows_guide_recipes_test.py`.
 Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`).
 
 ### Web Build Constraints
@@ -634,6 +673,7 @@ When developing features that must work in WebGL:
 | Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Same code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
 | 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ✅ Same device code and shader source | desktop: 3D unit/regression tests + `guide_3d_*`; web `::viewport3d_pixels`; triage: snippet_diff 520-531 |
 | Frame pacing | ✅ `framerate_limit` + `vsync` | ⚠️ `framerate_limit` paces; `vsync` stored only | `framerate_limit_test.py`; web `::framerate_limit` |
+| Window styles (`borderless`, `always_on_top`, `pos`, ...) | ✅ Per platform (`mcrfpy.capabilities`) | ❌ Raise (the canvas is the page's) | `window_style_*_test.py`, `windows_guide_recipes_test.py`; web: unverified |
 | Multi-window / free-threading / numpy | ⚠️ Planned | ❌ One canvas; single-threaded | n/a (#732 / #336 / #337) |
 
 ### Development Workflow

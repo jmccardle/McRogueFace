@@ -151,7 +151,10 @@ class EngineState:
     # forces a decision. (Functions that change state are in MUTATORS.)
     WINDOW = ("title", "framerate_limit", "game_resolution", "scaling_mode", "vsync", "fullscreen",
               "resolution", "visible", "on_focus", "on_unfocus",
-              "console_key", "profiler_key", "explorer_key")
+              "console_key", "profiler_key", "explorer_key",
+              # #732 S1: window styles (restored in this order: transparent and skip_taskbar
+              # may re-create the native window, which keeps the others)
+              "borderless", "transparent", "always_on_top", "skip_taskbar", "focusable")
     MODULE = ("default_transition", "default_transition_duration", "default_fov",
               "default_font", "default_texture", "default_text_baseline")
     MOUSE = ("visible", "grabbed")
@@ -170,6 +173,7 @@ class EngineState:
     UNTRACKED = {
         ("mcrfpy", "current_scene"): "back() makes the menu current itself",
         ("window", "scene"): "it is mcrfpy.current_scene (#731): back() makes the menu current itself",
+        ("window", "pos"): "the person may move the window too (#732): putting it back would undo that",
     }
     # state-changing functions: (name, how restore() undoes it)
     MUTATORS = {
