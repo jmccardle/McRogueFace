@@ -33,6 +33,9 @@ env:
     zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev
     libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev
     libgl-dev libopenal-dev libzstd-dev uuid-dev curl xz-utils ca-certificates
+    libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev
+    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
     libssl-dev libffi-dev libsqlite3-dev libbz2-dev liblzma-dev
     libreadline-dev libncurses-dev libgdbm-dev
   # CPython 3.15's Platforms/emscripten/config.toml pins this version.
@@ -64,7 +67,7 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Cache built dependencies
@@ -110,6 +113,23 @@ jobs:
           path: dist/McRogueFace-*-Linux.tar.gz
           if-no-files-found: error
 
+      # #731: the SDL3 backend's package, beside the SFML one until it is the default (B9).
+      # Same runtime definition (the binary's library closure); smoke_package.py reads the
+      # backend from the binary and checks the SDL3 package list (README.md) in the clean
+      # containers, including the libraries SDL opens at run time.
+      - name: Package (SDL3 backend)
+        run: make package-linux-sdl3
+
+      - name: Smoke-test the package (SDL3 backend)
+        run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/sdl3/McRogueFace-*-Linux.tar.gz
+
+      - name: Upload package (SDL3 backend)
+        uses: actions/upload-artifact@v4
+        with:
+          name: McRogueFace-Linux-SDL3
+          path: dist/sdl3/McRogueFace-*-Linux.tar.gz
+          if-no-files-found: error
+
   web:
     # Pinned: the package must run on the documented floor (Debian 13 / Ubuntu 24.04,
     # glibc 2.39). ubuntu-latest moved to 26.04, whose builds need GLIBC_2.43.
@@ -131,10 +151,10 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          wasm_tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/ghostty)
-          wasm_files=$(cat tools/build_deps_wasm.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
+          wasm_tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/ghostty modules/SDL modules/SDL_mixer)
+          wasm_files=$(cat tools/build_deps_wasm.sh tools/sdl3_common.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
           echo "wasm=$(printf '%s\n' "$wasm_tree" "$wasm_files" | sha256sum | cut -c1-16)-$EMSDK_VERSION" >> "$GITHUB_OUTPUT"
 
       # Restore and save are separate steps so that a build which gets this far
@@ -245,10 +265,10 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          win_tree=$(git ls-tree HEAD modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty)
-          win_files=$(cat tools/build_deps_windows.sh tools/build_libghostty.sh tools/fetch_windows_python.sh cmake/toolchains/mingw-w64-x86_64.cmake /etc/os-release)
+          win_tree=$(git ls-tree HEAD modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty modules/SDL modules/SDL_mixer)
+          win_files=$(cat tools/build_deps_windows.sh tools/sdl3_common.sh tools/build_libghostty.sh tools/fetch_windows_python.sh cmake/toolchains/mingw-w64-x86_64.cmake /etc/os-release)
           # The compilers, headers and import libraries the dependencies are built with.
           win_tools=$(dpkg-query -W -f='${Package} ${Version}\n' g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64)
           win_cmake=$(cmake --version)
@@ -320,4 +340,19 @@ jobs:
         with:
           name: McRogueFace-Windows
           path: dist/McRogueFace-*-Windows.zip
+          if-no-files-found: error
+
+      # #731: the SDL3 backend's package (SDL3.dll and SDL3_mixer.dll, built by deps-windows),
+      # beside the SFML one until it is the default (B9), run under Wine the same way.
+      - name: Package (SDL3 backend)
+        run: make package-windows-sdl3
+
+      - name: Smoke-test the package (SDL3 backend, Wine)
+        run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/sdl3/McRogueFace-*-Windows.zip
+
+      - name: Upload package (SDL3 backend)
+        uses: actions/upload-artifact@v4
+        with:
+          name: McRogueFace-Windows-SDL3
+          path: dist/sdl3/McRogueFace-*-Windows.zip
           if-no-files-found: error

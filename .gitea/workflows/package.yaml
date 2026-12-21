@@ -108,6 +108,23 @@ jobs:
           path: dist/McRogueFace-*-Linux.tar.gz
           if-no-files-found: error
 
+      # #731: the SDL3 backend's package, beside the SFML one until it is the default (B9).
+      # Same runtime definition (the binary's library closure); smoke_package.py reads the
+      # backend from the binary and checks the SDL3 package list (README.md) in the clean
+      # containers, including the libraries SDL opens at run time.
+      - name: Package (SDL3 backend)
+        run: make package-linux-sdl3
+
+      - name: Smoke-test the package (SDL3 backend)
+        run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/sdl3/McRogueFace-*-Linux.tar.gz
+
+      - name: Upload package (SDL3 backend)
+        uses: actions/upload-artifact@v4
+        with:
+          name: McRogueFace-Linux-SDL3
+          path: dist/sdl3/McRogueFace-*-Linux.tar.gz
+          if-no-files-found: error
+
   web:
     runs-on: [docker, ubuntu]
     steps:
@@ -314,4 +331,19 @@ jobs:
         with:
           name: McRogueFace-Windows
           path: dist/McRogueFace-*-Windows.zip
+          if-no-files-found: error
+
+      # #731: the SDL3 backend's package (SDL3.dll and SDL3_mixer.dll, built by deps-windows),
+      # beside the SFML one until it is the default (B9), run under Wine the same way.
+      - name: Package (SDL3 backend)
+        run: make package-windows-sdl3
+
+      - name: Smoke-test the package (SDL3 backend, Wine)
+        run: xvfb-run -a -s "-noreset" python3 tools/smoke_package.py --version "$(tools/version.sh)" dist/sdl3/McRogueFace-*-Windows.zip
+
+      - name: Upload package (SDL3 backend)
+        uses: actions/upload-artifact@v4
+        with:
+          name: McRogueFace-Windows-SDL3
+          path: dist/sdl3/McRogueFace-*-Windows.zip
           if-no-files-found: error
