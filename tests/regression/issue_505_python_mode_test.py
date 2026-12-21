@@ -59,7 +59,6 @@ def make_engine(root):
 def run(argv, cwd, timeout):
     """(returncode or None if it was still running at the timeout, stdout, stderr)"""
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    env["ALSOFT_DRIVERS"] = "null"
     env["SDL_AUDIO_DRIVER"] = "dummy"
     p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True)

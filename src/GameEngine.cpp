@@ -978,8 +978,8 @@ void GameEngine::testTimers(int now)
 }
 
 // #497 - mcrfpy.keyboard reports what the event stream says, not the hardware. A key event
-// carries the modifiers in effect for it (SFML sets them, the SDL2 pump copies SDL's mod
-// mask, automation computes them), and that value stands until the next key event. A window
+// carries the modifiers in effect for it (the backend reports them, automation computes
+// them), and that value stands until the next key event. A window
 // that loses focus stops receiving key releases, so it also forgets what was held.
 //
 // #549: this is also where held keys are tracked. A KeyPressed for a key already held is an
@@ -1000,10 +1000,10 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::R
             }
         }
         in.mods = event.mods;
-        // #511: X11 (through SFML) reports the modifier state from BEFORE the event, so a
-        // modifier key's own event carried its bit inverted (press -> False, release ->
-        // True); automation and SDL2 report the state after it. For a modifier key's own
-        // event that one modifier comes from the held keys instead, on every backend: its
+        // #511: X11 reports the modifier state from BEFORE the event (the SFML backend passed
+        // it on, so a modifier key's own event carried its bit inverted: press -> False,
+        // release -> True); automation and SDL report the state after it. For a modifier key's
+        // own event that one modifier comes from the held keys instead, on every backend: its
         // press counts, its release does not, and the other side (LShift/RShift) still does.
         using K = mcrf::Key;
         auto held = [&in](K a, K b) { return in.keys_held[a] || in.keys_held[b]; };
@@ -1074,10 +1074,10 @@ void GameEngine::noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEve
     else if (reached_game) in.game_keys_held[code] = true;
 }
 
-// #495 - Deliver one typed code point to the current scene's on_text. SFML reports
-// control characters (Backspace 8, Tab 9, Enter 13, Escape 27, Delete 127) as text; SDL's
-// SDL_TEXTINPUT never does. Those are keys, and on_key already carries them, so both
-// backends deliver the same thing: printable code points only. A value that is not a
+// #495 - Deliver one typed code point to the current scene's on_text. A window system may
+// report control characters (Backspace 8, Tab 9, Enter 13, Escape 27, Delete 127) as text
+// (SFML on X11 did; SDL's text input never does). Those are keys, and on_key already carries
+// them, so on_text gets printable code points only. A value that is not a
 // Unicode scalar can't be UTF-8 and is a backend bug, not something to repair.
 void GameEngine::dispatchText(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
 {
@@ -1834,7 +1834,7 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const mcrf::platform::Raw
         in.hotkey_text_pending = false;
     }
 
-    // #503: the profiler overlay exists wherever there is a window (SFML and SDL2); headless
+    // #503: the profiler overlay exists wherever there is a window; headless
     // has none, so there F3 always reaches the game.
     if (!headless && profiler_key != mcrf::Key::Unknown &&
         (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) &&
@@ -2052,10 +2052,9 @@ void GameEngine::updateViewport() {
     mainWindow().overlay.resize(renderSize());   // #730: the overlay spans the window, in window pixels
 }
 
-// #730: one written-out mapping on every backend (src/ViewMapping.h): SFML's
+// #730: one written-out mapping on every backend (src/ViewMapping.h): SFML 2.6's
 // mapPixelToCoords for the (unrotated) game view, from the render size, whether or not the
-// target exists yet (#451). SDL2's and the headless build's View transforms and
-// mapPixelToCoords do not agree with SFML's, so neither is used.
+// target exists yet (#451).
 mcrf::Vector2f GameEngine::windowToGameCoords(const mcrf::Vector2f& windowPos) const {
     return mcrf::pixelToCoords(windowPos, gameView());
 }

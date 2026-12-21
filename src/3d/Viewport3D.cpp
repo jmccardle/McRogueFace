@@ -102,7 +102,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     // Every raw GL call -- GL initialisation and the one-time FBO/shader/geometry setup
     // included, which bind textures, buffers and framebuffers -- runs in ctx.runNative(), on
     // the current target's GL context with the backend's own state saved and restored around
-    // it (#755; on SFML that is push/popGLStates plus the #583 cache reset, in the backend).
+    // it (#755, #583: the device re-establishes its state after the native work).
     // #585: GL is initialised on first need, on the context of the target being drawn
     // (headless that context exists only once a frame is drawn, #451): the backend calls
     // gl::initGL() in runNative (#731). When it could not, the viewport fails loudly; it never
@@ -128,7 +128,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         return;
     }
 
-    // Blit FBO to the target (SFML drawing, so after the state restore)
+    // Blit FBO to the target (a device draw, so after the native work)
     blitToScreen(offset, ctx);
 
     // A caching ancestor (Frame clip_children/cache_subtree) re-renders its children only
@@ -798,8 +798,7 @@ void Viewport3D::initFBO() {
     // never leaves the GPU (it used to be read back with glReadPixels, flipped on the CPU and
     // re-uploaded every frame). The FBO does not own the texture.
     // #755: a device texture; its origin is BottomLeft because GL rows run bottom-up, and the
-    // device turns its texture coordinates when it is drawn (the flip that used to be a
-    // negative-height sprite rect on SFML and a flipped texture on the web shim).
+    // device turns its texture coordinates when it is drawn.
     mcrf::render::TextureDesc desc;
     desc.size = mcrf::Vector2u(static_cast<unsigned>(internalWidth_), static_cast<unsigned>(internalHeight_));
     desc.filter = mcrf::render::Filter::Nearest;   // nearest-neighbour upscaling: the PS1 look

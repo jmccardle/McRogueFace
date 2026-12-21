@@ -1,7 +1,7 @@
 // GLContext.cpp - platform/GLContext.h over any current GL context (#731)
 //
 // Needs only a current context and, on desktop, loaded function pointers: whichever backend
-// made the context calls initGL() on it (the SFML backend in RenderDevice::runNative, before
+// made the context calls initGL() on it (the SDL3 backend in RenderDevice::runNative, before
 // the 3D code runs). Written to the common subset of GL 3.3 core and GLES 3.0. The null
 // backend has its own (backend/null/NullGLContext.cpp): there is no GL there.
 

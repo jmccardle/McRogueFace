@@ -1068,7 +1068,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
     // Types that are exported to Python (visible in module namespace)
     PyTypeObject* exported_types[] = {
-        /*SFML exposed types*/
+        /*value and resource types*/
         &PyColorType, /*&PyLinkedColorType,*/ &PyFontType, &PyTextureType, &PyVectorType,
 
         /*Base classes*/

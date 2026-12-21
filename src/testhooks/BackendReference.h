@@ -3,8 +3,8 @@
 // the engine's RenderContext and device are compared against byte for byte (TestHooks.cpp).
 //
 // Declared here in engine types; the backend this build links defines them
-// (backend/sfml/SfmlTestHooks.cpp: SFML's own RenderTexture, Sprite, BlendMode and Transform,
-// spelled out independently of SfmlDevice). Test-hooks builds only (MCRF_TEST_HOOKS).
+// (backend/sdl3/Sdl3TestHooks.cpp: raw GL with its own program, buffer and framebuffer,
+// spelled out independently of Sdl3Device). Test-hooks builds only (MCRF_TEST_HOOKS).
 //
 // Each draws into a new render texture of `size`, cleared with `bg`, and returns its pixels.
 // A device-side failure (no render texture) throws std::runtime_error.
@@ -38,8 +38,7 @@ mcrf::Image sprite(mcrf::Vector2u size, mcrf::Color bg, const std::uint8_t* rgba
 // #731 T5: leave the render target `target` of `device` unreadable, as a target whose storage
 // was lost is: its texture's storage is redefined as 0x0, so the framebuffer it is attached to
 // is incomplete. The device still believes the target has its size. Called on the device
-// thread. Throws std::runtime_error when the backend has no read that such a target can fail
-// (the SFML backend reads a texture's pixels with glGetTexImage, never through its framebuffer).
+// thread. Throws std::runtime_error when redefining the texture fails.
 void make_unreadable(render::RenderDevice& device, render::TextureHandle target);
 
 // #731 B6: a window's surface whose platform window is freed before the surface is destroyed,

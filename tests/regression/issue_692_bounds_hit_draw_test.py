@@ -23,7 +23,7 @@ an origin; an aligned child stays put when its parent rotates about an origin; a
 bounds are right before its first draw; Viewport3D bounds and clicks (it has no rotation or
 origin); a Caption aligned in a Frame does not move with its origin or rotation.
 
-Run under the SFML build with a display (headless Captions have no glyph bounds).
+Run with a display.
 """
 import math
 import os

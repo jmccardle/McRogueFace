@@ -11,7 +11,6 @@ from pathlib import Path
 ENGINE = Path(sys.executable).resolve()
 ENV = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE")}
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()
-ENV["ALSOFT_DRIVERS"] = "null"
 ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 with tempfile.TemporaryDirectory() as tmp:

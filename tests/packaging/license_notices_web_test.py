@@ -4,9 +4,8 @@ The web twin of license_notices_packaged_test.py and license_notices_windows_tes
 web package is one .wasm that keeps no names of what it was linked from, so what it contains
 is read from the build it is made from: the linker's map (mcrogueface.linkmap, written by
 every web build) names every library member, object, Emscripten port and system library that
-went into it. The web build is MCRF_WEB_BUILD_DIR (build-wasm-game/, or build-wasm-game-sdl3/
-for the SDL3 backend); it is packaged with the engine under test, as `make package-web` and
-`make package-web-sdl3` do:
+went into it. The web build is MCRF_WEB_BUILD_DIR (build-wasm-game/ by default); it is packaged with the
+engine under test, as `make package-web` does:
 
   1. the web build has the running engine's backend (both from their CMake caches, #773)
   2. `mcrf_project package-web` makes a flat zip whose notices and assets pass the package
@@ -42,7 +41,7 @@ def check(cond, msg):
 
 
 if not (WEB_DIR / "mcrogueface.wasm").is_file():
-    print("FAIL: %s/mcrogueface.wasm not found; run `make wasm-game` (or `make wasm-game-sdl3`) "
+    print("FAIL: %s/mcrogueface.wasm not found; run `make wasm-game` "
           "from the project root" % WEB_DIR)
     sys.exit(1)
 

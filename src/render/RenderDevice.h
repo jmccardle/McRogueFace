@@ -73,9 +73,7 @@ public:
     // target, or null for `surface`'s backbuffer). The contract, on every backend (#583): GL state
     // that gl_work changes or leaves behind never reaches a later draw of the device, whether
     // gl_work returns or throws; gl_work starts from no promised state beyond the bound
-    // framebuffer, and sets whatever it relies on. How a backend keeps it is its own: the
-    // SFML backend saves and restores SFML's state and resets its cache (over the web shim,
-    // which caches no GL state, there is nothing to save); the SDL3 backend
+    // framebuffer, and sets whatever it relies on. How a backend keeps it is its own: the SDL3 backend
     // saves nothing and sets every piece of state it relies on at the start of each pass and
     // after gl_work. A device without caps().native_gl throws DeviceError.
     virtual void runNative(SurfaceId surface, TextureHandle target,

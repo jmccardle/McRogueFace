@@ -52,7 +52,6 @@ def rows_of(text):
 
 # 1. No display: the child measures.
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 try:
     out = subprocess.run([sys.executable, "-c", MEASURE], capture_output=True, text=True,

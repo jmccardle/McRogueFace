@@ -3,7 +3,7 @@
 One large heightmap terrain (N x N cells, default 384 -> ~295k quads) viewed from a low camera
 looking along it, so only part of the map is in the frustum. Windowed (step() never draws), frame
 limit off, software GL under Xvfb:
-  cd build && ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 nice -n 10 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \\
+  cd build && SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 nice -n 10 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \\
       ./mcrogueface --exec ../tests/benchmarks/terrain_chunk_cull_bench.py
 Env: TCC_N (384), TCC_FRAMES (120), TCC_WARMUP (15), TCC_SCENARIO=static|pan|both (both).
 Also read from the engine: MCRF_TERRAIN_CHUNK_SIZE (0 = legacy single draw) and MCRF_TERRAIN_CULL (0/1),

@@ -6,9 +6,7 @@
 // A backend implements it; engine code never names the backend's own window, event or
 // clipboard types.
 //
-//   * backend/sfml/SfmlPlatform.cpp -- SFML Window on the desktop; compiled against the web
-//     shim (platform/SDL2Types.h) it is SDL2.
-//   * backend/sdl3/Sdl3Platform.cpp -- SDL3 (#731).
+//   * backend/sdl3/Sdl3Platform.cpp -- SDL3 (#731), desktop and web.
 //   * backend/null/NullPlatform.cpp -- no window system: a window cannot be opened (the
 //     null build runs --headless only), no clipboard, nothing is ever pressed.
 //
@@ -70,7 +68,7 @@ struct WindowDesc {
 
 // A window is also the backbuffer its frames are drawn into: the render device makes a surface
 // for the window this build's createWindow() made (RenderDevice::createSurface, #731 B6), and
-// the backend reaches its own window type from it (backend/sfml/SfmlWindow.h). Engine code
+// the backend reaches its own window type from it (backend/sdl3/Sdl3Window.h). Engine code
 // draws through the device, never the window.
 class Window {
 public:

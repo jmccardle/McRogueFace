@@ -6,9 +6,8 @@
 // and streams that play a file. A backend implements it; engine code never names the
 // backend's own types.
 //
-//   * backend/<name>/  -- the device backend (`platform_backend()`). backend/sfml/SfmlAudio.cpp
-//     is SFML Audio (OpenAL) on the desktop and SDL_mixer compiled against the web shim;
-//     backend/sdl3/Sdl3Audio.cpp is SDL_mixer 3 (#731);
+//   * backend/<name>/  -- the device backend (`platform_backend()`).
+//     backend/sdl3/Sdl3Audio.cpp is SDL_mixer 3 (#731), desktop and web;
 //     backend/null/NullAudioBackend.cpp (the null build) has no device and no decoder.
 //   * audio/NullAudio.cpp  -- the null device, used while audio is off and after
 //     shutdown(): silent voices and streams that keep their settings, built on the

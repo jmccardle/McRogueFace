@@ -73,7 +73,6 @@ mcrfpy.current_scene = scene
 '''
 
 env = dict(os.environ)
-env.setdefault("ALSOFT_DRIVERS", "null")
 env.setdefault("SDL_AUDIO_DRIVER", "dummy")
 scratch = os.getcwd()
 path = os.path.join(scratch, "framerate_limit_child.py")

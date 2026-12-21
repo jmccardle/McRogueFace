@@ -6,7 +6,7 @@ disagree about it again (#420: a copy of these rules frozen into every game's Ma
 kept naming Python 3.14 after the engine moved to 3.15).
 
 A runtime is read from a built engine directory: ``build/``, ``build-windows/`` (or another
-backend's build, such as ``build-sdl3/``) in a source tree, or an extracted release package.
+build, such as ``build-null/``) in a source tree, or an extracted release package.
 Everything version-dependent (the Python version, the extension-module directory, which
 libraries ship and under which names) is read from that directory, never written down here:
 the libraries a package ships are the dynamic-linking closure of the engine binary, read
@@ -258,7 +258,7 @@ class Runtime:
     @property
     def backend(self):
         """The backend this build was configured with (#731, #773): MCRF_BACKEND in its CMake
-        cache (sfml, sdl3 or null), read, never assumed. Only a build has one: an extracted
+        cache (sdl3 or null), read, never assumed. Only a build has one: an extracted
         package has no CMakeCache.txt, and asking it is an error."""
         cache = cmake_cache(self.dir)
         backend = cache.get("MCRF_BACKEND")
@@ -352,9 +352,9 @@ class Runtime:
         lib/ under the name their DT_NEEDED records; a name not found there is the host's
         (glibc, X11, GL, FreeType, OpenSSL, ...: README.md lists them). The same rule as
         windows_dlls(), so one definition packages every backend: no library name is written
-        down here, and whatever a backend links (SFML and the libFLAC its audio module
-        records, or SDL3 and SDL3_mixer) ships because the binary names it. lib/ is a copy of
-        __lib/, which holds every backend's libraries; only the closure ships. Libraries a
+        down here, and whatever a backend links (SDL3 and SDL3_mixer) ships because the binary
+        names it. lib/ is a copy of __lib/, which may hold other libraries; only the closure
+        ships. Libraries a
         library opens with dlopen are not in it: SDL's window-system and audio libraries are
         the host's, and the clean-distro gate (tools/smoke_package.py) proves README.md's list.
         """
@@ -618,8 +618,7 @@ def web_archive(build, out):
 
     Only a game-shell web build qualifies: the dev/playground shell carries the REPL
     code panel, which the 0.2.8 WASM zip shipped by mistake. A web build is one configured
-    with emcmake (CMake's EMSCRIPTEN), whichever backend it has: the SFML backend over the
-    SDL2 shim (MCRF_SDL2) or the SDL3 backend (MCRF_BACKEND=sdl3, #731)."""
+    with emcmake (CMake's EMSCRIPTEN): the SDL3 backend (#731)."""
     build, out = Path(build), Path(out)
     cache = cmake_cache(build)
     if cache.get("EMSCRIPTEN", "") != "1":

@@ -44,7 +44,6 @@ for what, fn in (("screenshot", lambda: automation.screenshot("never.png")),):
 sys.exit(0)
 '''
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 try:
     r = subprocess.run([sys.executable, "--headless", "-c", NO_DISPLAY_PROBE], capture_output=True,

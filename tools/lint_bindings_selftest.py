@@ -294,7 +294,7 @@ void f(mcrf::Key k, const mcrf::FloatRect& r, sf::RenderTarget& t) {
        ("backend-leak", "sf::Keyboard"), ("backend-leak", "sf::Event")]),
     ("#755: the backend leaking into engine code", """
 #include <SFML/Graphics.hpp>
-#include "backend/sfml/SfmlDevice.h"
+#include "backend/sdl3/Sdl3Device.h"
 #include "render/RenderContext.h"
 namespace sf { class RenderTarget; }
 using namespace sf;
@@ -305,7 +305,7 @@ void f(mcrf::render::RenderContext& ctx, std::unique_ptr<sf::RenderTexture> rt) 
     // sf::Shader in a comment, and "sf::Shader" in a string, are not code
     const char* s = "sf::Shader";
 }""", [("backend-leak", "#include <SFML/Graphics.hpp>"),
-       ("backend-leak", '#include "backend/sfml/SfmlDevice.h": engine code includes no backend header'),
+       ("backend-leak", '#include "backend/sdl3/Sdl3Device.h": engine code includes no backend header'),
        ("backend-leak", "namespace sf"), ("backend-leak", "using namespace sf"),
        ("backend-leak", "sf::RenderTexture"), ("backend-leak", "sf::RenderTarget"),
        ("backend-leak", "sf::Sprite"), ("backend-leak", "sf::BlendMode"),
@@ -321,63 +321,65 @@ void f(mcrf::render::RenderContext& ctx, const std::vector<mcrf::render::Vertex>
 }""", []),
 ]
 
-# (name, path the source is linted as, source, expected): the backend-leak exemptions by place.
+# (name, path the source is linted as, source, expected): the backend-leak rules by place.
 PLACED_CASES = [
-    ("#755: the SFML backend may use SFML", "src/backend/sfml/SfmlDevice.cpp", """
+    ("#731: the SDL3 backend may include SDL and its own headers", "src/backend/sdl3/Sdl3Device.cpp", """
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
+#include "backend/sdl3/Sdl3GL.h"
+#include "render/DeviceFactory.h"
+void f(SDL_Window* w) {}""", []),
+    ("#731: SFML is nowhere, the SDL3 backend included", "src/backend/sdl3/Sdl3Device.cpp", """
 #include <SFML/Graphics.hpp>
-#include "backend/sfml/SfmlDevice.h"
-void f(sf::RenderTarget& t) { t.draw(sf::Sprite()); sf::Color c; }""", []),
-    ("#755: the platform shim may use SFML", "src/platform/SDL2Types.h", """
 namespace sf { class RenderTarget; }
-void f(sf::RenderTexture& t) { sf::Vector2f v; }""", []),
-    ("#755 S11: no engine file includes a backend header, the old factory neither", "src/render/DeviceFactory.cpp", """
-#include "backend/sfml/SfmlDevice.h"
-std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b) { return {}; }""",
-     [("backend-leak", '#include "backend/sfml/SfmlDevice.h": engine code includes no backend header'),
-      ("backend-leak", "sf::RenderTarget")]),
-    ("#755 S11: engine code includes none of the sf:: stand-ins", "src/GameEngine.cpp", """
+void f(sf::RenderTarget& t) { t.draw(sf::Sprite()); sf::Color c; }""",
+     [("backend-leak", "#include <SFML/Graphics.hpp>"), ("backend-leak", "namespace sf"),
+      ("backend-leak", "sf::RenderTarget"), ("backend-leak", "sf::Sprite"),
+      ("backend-type", "sf::Color: use mcrf::Color")]),
+    ("#731: src/platform/ is engine code: no SFML, no SDL", "src/platform/GLContext.cpp", """
+#include <SDL3/SDL_video.h>
+#include "SDL.h"
+namespace sf { class RenderTarget; }
+void f(sf::RenderTexture& t) { sf::Vector2f v; }""",
+     [("backend-leak", "#include <SDL3/SDL_video.h>: SDL, for src/backend/sdl3/ only"),
+      ("backend-leak", '#include "SDL.h": SDL, for src/backend/sdl3/ only'),
+      ("backend-leak", "namespace sf"), ("backend-leak", "sf::RenderTexture"),
+      ("backend-type", "sf::Vector2f: use mcrf::Vector2f")]),
+    ("#731: engine code includes no SDL", "src/GameEngine.cpp", """
 #include "platform/Platform.h"
 #include "platform/GLContext.h"
-#include "platform/SDL2Types.h"
-#include "SDL2Renderer.h"
+#include <SDL3/SDL_events.h>
+#include <SDL3_mixer/SDL_mixer.h>
 """,
-     [("backend-leak", '#include "platform/SDL2Types.h": the backend'),
-      ("backend-leak", '#include "SDL2Renderer.h": the backend')]),
-    ("#755 S11: the backend includes the stand-ins: ok", "src/backend/sfml/Convert.h", """
-#include "platform/SDL2Types.h"
-""", []),
-    ("#755: another backend directory may include its own headers, not SFML", "src/backend/null/NullDevice.cpp", """
+     [("backend-leak", "#include <SDL3/SDL_events.h>: SDL, for src/backend/sdl3/ only"),
+      ("backend-leak", "#include <SDL3_mixer/SDL_mixer.h>: SDL, for src/backend/sdl3/ only")]),
+    ("#755 S11: no engine file includes a backend header, the old factory neither", "src/render/DeviceFactory.cpp", """
+#include "backend/sdl3/Sdl3Device.h"
+std::unique_ptr<RenderDevice> createDevice(std::function<sf::RenderTarget&()> b) { return {}; }""",
+     [("backend-leak", '#include "backend/sdl3/Sdl3Device.h": engine code includes no backend header'),
+      ("backend-leak", "sf::RenderTarget")]),
+    ("#755: another backend directory may include its own headers, not SDL or SFML", "src/backend/null/NullDevice.cpp", """
 #include "backend/null/NullDevice.h"
-#include <SFML/Graphics.hpp>""", [("backend-leak", "#include <SFML/Graphics.hpp>")]),
-    ("#755 S12: the null backend has no SFML: no sf:: name, value types included, no shim", "src/backend/null/NullDevice.cpp", """
-#include "platform/SDL2Types.h"
-mcrf::Vector2u f(sf::Vector2u v, sf::RenderTexture& t);""",
-     [("backend-leak", '#include "platform/SDL2Types.h": the backend'),
-      ("backend-leak", "sf::Vector2u"), ("backend-leak", "sf::RenderTexture")]),
+#include <SDL3/SDL.h>
+#include <SFML/Graphics.hpp>""",
+     [("backend-leak", "#include <SDL3/SDL.h>: SDL, for src/backend/sdl3/ only"),
+      ("backend-leak", "#include <SFML/Graphics.hpp>")]),
     ("#755 S12: a backend includes only its own headers", "src/backend/null/NullDevice.cpp", """
-#include "backend/sfml/Convert.h"
+#include "backend/sdl3/Sdl3Keys.h"
 #include "backend/null/NullThing.h"
 #include "render/DeviceFactory.h"
 """,
-     [("backend-leak", '#include "backend/sfml/Convert.h": a backend includes only its own headers')]),
+     [("backend-leak", '#include "backend/sdl3/Sdl3Keys.h": a backend includes only its own headers')]),
     ("#755 S11: EngineTypes.h is engine code: an alias of a backend type is backend-type's", "src/EngineTypes.h", """
 namespace mcrf { using Vector2f = sf::Vector2f; using Key = sf::Keyboard::Key; }""",
      [("backend-type", "sf::Vector2f: use mcrf::Vector2f"), ("backend-type", "sf::Keyboard::Key: use mcrf::Key")]),
     ("#755 S11: Common.h includes no backend", "src/Common.h", """
 #include <SFML/Graphics.hpp>
-#include "platform/SDL2Types.h"
+#include <SDL3/SDL.h>
 #include "EngineTypes.h"
 """,
      [("backend-leak", "#include <SFML/Graphics.hpp>"),
-      ("backend-leak", '#include "platform/SDL2Types.h": the backend')]),
-    ("#477: a backend text API takes text only through from_utf8 / to_utf8", "src/backend/sfml/SfmlPlatform.cpp", """
-void Win::title(const std::string& t) { window_.setTitle(t); }
-std::string Win::clip() { return text_.getString(); }""",
-     [("text-unencoded", "setTitle(t) without mcrf::from_utf8"),
-      ("text-unencoded", "text_.getString() without mcrf::to_utf8")]),
-    ("#477: converted at the backend edge: ok", "src/backend/sfml/SfmlPlatform.cpp", """
-void Win::title(const std::string& t) { window_.setTitle(mcrf::from_utf8(t)); window_.setTitle("x"); }
-std::string Win::clip() { return mcrf::to_utf8(text_.getString()); }""", []),
+      ("backend-leak", "#include <SDL3/SDL.h>: SDL, for src/backend/sdl3/ only")]),
     ("#755 S7: the engine's text API takes the engine's UTF-8 std::string: ok", "src/UICaption.cpp", """
 void UICaption::f(const std::string& utf8) { text.setString(utf8); label_.setString(W::encode(s)); }""", []),
 ]
@@ -404,13 +406,17 @@ def main() -> int:
         b = src.encode()
         tree = lb._PARSER.parse(b)
         got = sorted((f.rule, f.detail) for f in
-                     lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel) +
-                     lb.check_text_encoding(b, tree, rel))
+                     lb.check_backend_types(b, tree, rel) + lb.check_backend_leak(b, tree, rel))
         failures += not check(name, got, expected)
-    # #755 S11: a backend finding in Common.h / EngineTypes.h can never be baselined.
-    hard = [("backend-leak|src/Common.h|<file-scope>|#include <SFML/Graphics.hpp>", True),
+    # #755 S11: a backend finding in Common.h / EngineTypes.h can never be baselined; #731:
+    # nor can SFML anywhere. An SDL include outside its directory elsewhere can (empty baseline).
+    hard = [("backend-leak|src/Common.h|<file-scope>|#include <SDL3/SDL.h>: SDL, for src/backend/sdl3/ only", True),
             ("backend-type|src/EngineTypes.h|<file-scope>|sf::Color: use mcrf::Color", True),
-            ("backend-leak|src/UIFrame.cpp|f|sf::Sprite", False),
+            ("backend-leak|src/UIFrame.cpp|f|sf::Sprite", True),
+            ("backend-leak|src/UIFrame.cpp|<file-scope>|#include <SFML/Graphics.hpp>", True),
+            ("backend-leak|src/UIFrame.cpp|<file-scope>|namespace sf", True),
+            ("backend-type|src/backend/sdl3/Sdl3Device.cpp|f|sf::Vector2f: use mcrf::Vector2f", True),
+            ("backend-leak|src/GameEngine.cpp|<file-scope>|#include <SDL3/SDL.h>: SDL, for src/backend/sdl3/ only", False),
             ("identity-alloc|src/Common.h|f|tp_alloc PyUIEntityType", False)]
     for key, want in hard:
         failures += not check(f"is_hard({key.split('|')[1]}, {key.split('|')[0]})",

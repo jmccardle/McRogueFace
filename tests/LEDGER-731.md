@@ -135,6 +135,34 @@ changes none of them), `136` timer names from `id()` (same-frame timers fire in 
 and `091` get_metrics() counts the web's draws. The `271/272` pair noted under feat/sdl3-web is
 precision at zoom 1.5 (69440 px -> 990 at 1.5003).
 
+### chore/remove-sfml
+
+No row: no shot differs. `make shots SHOT_BASE=.claude/scratch/shots-baseline-sdl3-5c9da1c0` at
+df8d3f2d: 358 captured, core = ES 358/358, core = the B9 baseline 358/358.
+
+**Evidence run (B10), at df8d3f2d.** Suites `-j 6`; a test that failed was re-run alone with no load.
+
+- `run_tests.py -j 6` on build/ (packaging included): 1118/1124, 15 skipped (hooks-only tests).
+  Failures: `music_duration_position`, `sound_pitch_live`, `issue_505_interpreter_flags`,
+  `issue_505_virtual_env_ignored`, `issue_557_callback_sys_exit` (all pass alone; timing under
+  load) and `license_notices_web` (build-wasm-game was built before the licence change and
+  carried the old THIRD_PARTY_LICENSES.md; passes after `make wasm-game`).
+- `make hooks-test TEST_JOBS=6`: 1117/1125, 1 skipped (the paid pack). `issue_517_console_scripts`
+  and `mcrf_project` fail alone too (#777: dist refuses a hooks build); the rest pass alone
+  (`sound_pitch_live` once failed alone on a slow first pitch-1 run, then passed 4 of 4).
+- `make null-test`: PASS. `make test-wasm`: 30/30 on each web build, keys 13/13.
+- `make asan-test TEST_JOBS=6` (the first full suite on an SDL3 ASan build; build-asan was
+  configured sfml before): 1107/1119, 7 skipped. None comes from this branch: libX11's
+  XOpenDisplay leak in the windowed children of `window_recreate`, `key_repeat_x11`,
+  `text_control_chars`, `platform_clipboard_x11` (B9 noted it); UBSan `Model3D.cpp:2133` (null
+  to memcpy, an empty buffer) in `model3d_from_mesh_buffer`; LSan of CPython objects in
+  `issue_724_api_server_{access,actions}`; `cpython_openssl_floor` (__lib_debug's `_ssl` built
+  against the host's OpenSSL 3.0.20); timeouts under load (`textarea_log` passes alone in 22 s,
+  `demo_scripts_smoke`, `issue_677_headless_script_return`, `issue_730_console_callback_exception`
+  passes alone).
+- Package smokes (`tools/smoke_package.py`): Linux (host, debian:13-slim, ubuntu:24.04), Windows
+  (Wine), web: PASS (3 packages).
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -284,6 +312,86 @@ backend name in text.
 | `tests/regression/issue_773_backend_sibling_test.py` | the make command the "no Windows build" error names: `make windows` for an SDL3 engine (was `make windows-sdl3`) and `make windows MCRF_BACKEND=sfml` for an SFML one (was `make windows`), as `locate._make_target` now says with SDL3 the default. Every other check unchanged | default backend flipped | 40b963eb |
 | `tests/snippets/110_version_info.py` | caption text "Built with SFML, libtcod, and Python" -> "Built with SDL3, libtcod, and Python" (plan 11.3); its shot is the one C5 row in section 1 | backend name in text | this commit |
 
+### chore/remove-sfml
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/benchmarks/run_terrain_voxel_vs_050.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/benchmarks/terrain_chunk_cull_bench.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/benchmarks/terrain_voxel_vs_050.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/benchmarks/viewport3d_blit_bench.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/benchmarks/voxel_upload_bench.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/cookbook_audio_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/cookbook_demos_standalone_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/framerate_limit_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/issue_500_engine_locate_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/issue_509_deps_keeps_foreign_venv_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/issue_517_console_scripts_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/venv_pip_end_to_end_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/packaging/issue_498_sysconfigdata_packaged_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/packaging/issue_499_project_deps_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/packaging/venv_packaged_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/regression/callback_sys_exit_quiet_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_422_script_filename_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_440_audio_voices_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_451_no_display_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_452_main_script_path_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_453_454_grid_texture_cell_size_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_468_exit_teardown_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_496_dev_hotkeys_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_502_sys_path_order_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_503_profiler_key_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_505_interpreter_flags_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_505_python_mode_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_505_venv_prefix_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_505_virtual_env_ignored_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_508_hotkey_text_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_511_x11_modifier_state_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_518_init_ready_path_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_580_script_path_directory_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_585_headless_3d_screenshot_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_603_non_ascii_argv_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_605_windows_utf8_argv_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_709_exec_script_dir_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_731_mouse_buttons_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_755_text_no_display_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/stress/run_thread_matrix.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/unit/engine_config_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/unit/music_duration_position_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/unit/sound_pitch_live_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/unit/soundbuffer_format_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/run_tests.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/_x11_input.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/integration/mcrf_project_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/packaging/network_stdlib_packaged_windows_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/regression/issue_566_windows_freetype_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/regression/issue_718_running_engine_first_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | c64d62b4 |
+| `tests/unit/audio_formats_test.py` | `ALSOFT_DRIVERS=null` (OpenAL Soft's, for the SFML build) no longer set; `SDL_AUDIO_DRIVER=dummy` stays | env var removed | 2afa8760 |
+| `tests/unit/input_parity_test.py` | docstring rewritten for the SDL3 backend; `test_text_entry_audit` audits `src/backend/sdl3/Sdl3Platform.cpp` (TEXT_INPUT decodes every code point and queues the rest, `pollEvent` drains them, key events carry `modsFrom` with all four SDL_KMOD flags) instead of the deleted `SDL2Renderer.cpp` | SFML-only reference removed | 2afa8760 |
+| `tests/unit/read_incomplete_target_test.py` | the `supported: False` branch ("only the SFML backend cannot make one") is now a failure: every hooks build is SDL3 | SFML-only reference removed | 2afa8760 |
+| `tests/regression/issue_731_window_gone_before_surface_test.py` | the same: "only the SFML backend has no such case" is now a failure | SFML-only reference removed | 2afa8760 |
+| `tests/unit/render_context_probe_test.py` | docstring: compares against the backend's raw-GL reference (BackendReference.h), not SFML; checks unchanged | backend name in text | 2afa8760 |
+| `tests/wasm/run_wasm_tests.py` | `SHIM_KNOWN` and the KNOWN outcome removed (a shim web build no longer exists): `framerate_limit` and `audio_decode` must pass | SFML-only reference removed | 2afa8760 |
+| `tests/wasm/run_wasm_key_tests.py` | docstring: SDL3's emscripten backend, not SDL2's | backend name in text | 2afa8760 |
+| `tests/wasm/snippet_diff.py` | usage text names `build-playground`/`build` and `make shots` (the -sdl3 targets are gone) | backend name in text | 2afa8760 |
+| `tests/run_tests.py` | comments: no build-*-sdl3 directories or `make wasm-game-sdl3` | backend name in text | 2afa8760 |
+| `tests/integration/null_backend_test.py` | the banned-library regex drops `sfml` and `openal` (neither exists); docstring says no SDL, GL or X11 | SFML-only reference removed | 2afa8760 |
+| `tests/integration/_x11_input.py` | two comments no longer name the SFML backend as live | backend name in text | 2afa8760 |
+| `tests/integration/clipboard_system_test.py` | docstring: text crosses into the system clipboard as UTF-8 (no `from_utf8`/SFML) | backend name in text | 2afa8760 |
+| `tests/integration/platform_key_table_x11_test.py` | docstring: the SFML build was the specification and passed before B10 | backend name in text | 2afa8760 |
+| `tests/integration/window_recreate_test.py` | docstring and a comment: no SFML-backend alternative | backend name in text | 2afa8760 |
+| `tests/regression/issue_692_bounds_hit_draw_test.py` | docstring: "Run with a display" (was "under the SFML build") | backend name in text | 2afa8760 |
+| `tests/regression/issue_731_mouse_buttons_test.py` | docstring: "Runs on the SFML and SDL3 builds" removed | backend name in text | 2afa8760 |
+| `tests/regression/issue_566_windows_freetype_test.py` | docstring/comment: Captions are the engine's text on the same FreeType, no `sfml-graphics-2.dll` | backend name in text | 2afa8760 |
+| `tests/unit/audio_formats_test.py` | docstring: FLAC and MP3 are decoded by SDL_mixer 3's dr_flac/dr_mp3 | backend name in text | 2afa8760 |
+| `tests/fuzz/fuzz_texture_factory.py` | docstring: no `sf::Texture`/SFML-backed fuzz build | backend name in text | 2afa8760 |
+| `tests/packaging/issue_525_linux_closure_packaged_test.py` | one Linux closure: HOST_PROVIDED has no OpenAL/vorbis/ogg/FLAC, check 4 reads the flat `smoke_package.ENGINE_PACKAGES`; docstring updated | packaging set | c64d62b4 |
+| `tests/packaging/web_package_test.py` | stand-in builds have `MCRF_BACKEND=sdl3` only (no `MCRF_SDL2` line, no `backend=` argument); case 1b (the SDL3 build) folds into case 1 and the desktop-SDL3 refusal into the desktop one | SFML-only reference removed | c64d62b4 |
+| `tests/regression/issue_773_backend_sibling_test.py` | rewritten for one backend: the other backend's builds are stand-ins of a removed one (`old`), passed over and listed in the error; an engine of `null` or `old` asking for a Windows package is refused (`<backend>-backend build, which has no windows build`), not told `make windows MCRF_BACKEND=<it>`; the web configure is `-DMCRF_BACKEND=sdl3` and nothing else backend-specific; an `old` engine's web build is refused | SFML-only reference removed | c64d62b4 |
+| `tests/regression/issue_718_running_engine_first_test.py` | the fake caches say `MCRF_BACKEND=sdl3` (were sfml) | SFML-only reference removed | c64d62b4 |
+| `tests/integration/mcrf_project_test.py` | `package_backend` recognises SDL3 libraries only; a comment | SFML-only reference removed | c64d62b4 |
+| `tests/packaging/_builds.py, issue_675_windows_dll_closure_test.py, license_notices_web_test.py, license_notices_windows_test.py, network_stdlib_packaged_test.py, network_stdlib_packaged_windows_test.py` | docstrings and messages: no `build-*-sdl3` directories, `make windows-sdl3`, `make wasm-game-sdl3` or `package-web-sdl3`; issue_675 names SDL3.dll and SDL3_mixer.dll only | backend name in text | c64d62b4 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -411,3 +519,10 @@ reason it cannot be observed, demonstrated.
 | Difference | Why nothing sees it | Pinned by | Branch |
 |---|---|---|---|
 | **Fixed (B9): every SDL window has the device's one pixel format.** The game window was made with SDL's default GL attributes (`Sdl3Context.h` said the platform applied the device's; it did not), the context was made on it (B6), and at quit `GLContext::rehome()` made the hidden carrier with the device's attributes: another pixel format, on which WGL refuses the context (`internal error: destroying window 0's render surface: ... wglMakeCurrent()`, every Windows quit, 3 of 3 under Wine; GLX accepts it, so Linux never showed it). `applyGLAttributes(es)` is split: `applyPixelFormatAttributes()` (reset, RGBA8, double buffer, no depth/stencil/MSAA/sRGB; the same for core and ES) runs before every `SDL_CreateWindow` with `SDL_WINDOW_OPENGL` (the platform's only create; the #757 re-create and fullscreen keep the window) and before the context's own hidden window; the version attributes are set after it, right before `SDL_GL_CreateContext`. On Linux the game window's visual is now RGBA8 with no depth buffer (was SDL's default) | Nothing draws into the window's depth buffer (the device has none, 3D renders into its own FBO) and screenshots render offscreen: shots core = ES = SFML baseline 358/358 after the fix; window, recreate, clipboard, key and B6 surface tests pass on build-sdl3, build-sdl3-hooks and build-sdl3-asan (the ASan run's only failures are the libX11 leak SFML has too) | The Windows package smoke gate (`tools/smoke_package.py` under Wine), which caught it: 3 of 3 runs pass after the fix | chore/sdl3-default |
+
+### chore/remove-sfml
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| `mcrf_project` (locate): an engine whose backend has no Windows build (`null`, or a leftover build directory of the removed SFML backend) asking for a Windows package is refused with that reason; it used to be told `make windows MCRF_BACKEND=<backend>`, which the Makefile now rejects | Only a null or stale engine asks; an SDL3 engine finds its sibling as before | `tests/regression/issue_773_backend_sibling_test.py` | chore/remove-sfml |
+| The Makefile refuses `MCRF_BACKEND` other than `sdl3` (the null backend is `make null`); CMake accepts `sdl3` or `null`. A build directory configured with `sfml` is reconfigured to sdl3 by the next `make <target>` (every target passes `-DMCRF_BACKEND=sdl3`) | No test configures another backend | `make` itself | chore/remove-sfml |

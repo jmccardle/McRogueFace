@@ -1,6 +1,6 @@
 // NullDevice.cpp -- the null render device (#755 S12, plan-755 §4): a RenderDevice with no
 // rasterizer. Built only by the null backend (cmake -DMCRF_BACKEND=null, `make null`), which
-// links no SFML, no GL and no window system.
+// links no SDL, no GL and no window system.
 //
 // What it does, by the fallback principle (Capability.h, plan-755 §2.10):
 //   * caps(): nothing but textures. rasterizer, render_targets, readback, shaders and

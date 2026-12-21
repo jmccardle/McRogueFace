@@ -8,7 +8,7 @@
 #   make run          - Run the Linux build
 #
 # Dependencies (fresh clone: `make deps && make`):
-#   make deps         - Build SDL3, SFML, libtcod, CPython from submodules into __lib/, and libghostty-vt
+#   make deps         - Build SDL3, SDL3_mixer, libtcod, CPython from submodules into __lib/, and libghostty-vt
 #                       (static; Zig 0.17.1 is downloaded and sha256-checked) into __lib_static/
 #   make deps-ft      - Same, plus the free-threaded CPython into __lib_ft/
 #   (no root? tools/fetch_dev_headers.sh, then export MCRF_SYSROOT=...)
@@ -19,22 +19,18 @@
 #   make python-debug - pydebug (3.Xd) into __lib_debug/  (for debug/asan/fuzz)
 #   make python-tsan  - free-threaded pydebug + TSan (3.Xtd) into __lib_tsan/ (for tsan)
 #   make python-windows - Fetch python.org's embeddable 3.X into __lib_windows/ (for windows)
-#   make deps-windows - CPython + SFML + libtcod + libghostty-vt for MinGW into __lib_windows/ (for windows)
+#   make deps-windows - CPython + SDL3 + libtcod + libghostty-vt for MinGW into __lib_windows/ (for windows)
 #   make python-wasm  - Cross-build modules/cpython for Emscripten (for wasm; needs emsdk_env.sh)
 #   make free-threaded - Build McRogueFace against __lib_ft/ in build-ft/
 #
-# Null backend (#755): no window, no rasterizer, no audio device; links no SFML/GL/X11:
+# Null backend (#755): no window, no rasterizer, no audio device; links no SDL/GL/X11:
 #   make null         - Build build-null/mcrogueface (-DMCRF_BACKEND=null; --headless only)
 #   make null-test    - Build it, then run its test (tests/integration/null_backend_test.py)
 #
-# Backend (#731): every build target above and below builds the SDL3 backend (MCRF_BACKEND=sdl3,
-# the default). Until #731 B10 removes it, MCRF_BACKEND=sfml builds the SFML backend instead (the
-# web: SFML over the SDL2 shim), into the same directories: `make linux MCRF_BACKEND=sfml`.
-#   make sdl3-shots   - Snippet shots on build/ on a GL 3.3 core and a GLES 3.0 context:
+# Backend (#731): every other build target builds the SDL3 backend (desktop and web).
+#   make shots        - Snippet shots on build/ on a GL 3.3 core and a GLES 3.0 context:
 #                       the two must be byte-identical (#731 Q13); SHOT_BASE=<dir> also diffs core
-#   make sdl3-test    - The suite on build/ (packaging too), then sdl3-shots (SHOT_BASE= too)
-#   sdl3, sdl3-hooks, sdl3-asan, sdl3-tsan, sdl3-*-test, windows-sdl3, wasm-sdl3, playground-sdl3,
-#   wasm-game-sdl3, test-wasm-sdl3, package-*-sdl3: aliases of the plain targets, until B10.
+#   make test         - The suite on build/ (packaging too), then shots (SHOT_BASE= too)
 #
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
@@ -68,8 +64,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
-.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-asan-test sdl3-tsan sdl3-tsan-test sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3 playground-sdl3 wasm-game-sdl3 test-wasm-sdl3
-.PHONY: package-linux-sdl3 package-windows-sdl3 package-web-sdl3
+.PHONY: shots test
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -85,19 +80,15 @@ TEST_JOBS ?= 1
 # (CI run 112: six timeouts, zero race reports).
 TSAN_TIMEOUT_MULTIPLIER ?= 30
 
-# The backend every build target configures (#731). sfml is kept until #731 B10 removes it.
+# The backend every build target configures (#731): sdl3, passed explicitly so that a build
+# directory configured for another backend is switched. The one other backend, null, is
+# `make null` (build-null/); MCRF_BACKEND is not a knob of the other targets.
 MCRF_BACKEND ?= sdl3
-ifeq ($(filter sdl3 sfml,$(MCRF_BACKEND)),)
-$(error MCRF_BACKEND must be sdl3 or sfml (the null backend is `make null`), not '$(MCRF_BACKEND)')
+ifneq ($(MCRF_BACKEND),sdl3)
+$(error MCRF_BACKEND is sdl3 for every target but `make null` (the null backend), not '$(MCRF_BACKEND)')
 endif
-BACKEND_FLAGS := -DMCRF_BACKEND=$(MCRF_BACKEND)
-# The web: sfml reaches it only over the SDL2 shim (MCRF_SDL2). The shim's switch is set either
-# way, so a web build directory configured for one backend switches cleanly to the other.
-ifeq ($(MCRF_BACKEND),sfml)
-WEB_BACKEND_FLAGS := -DMCRF_BACKEND=sfml -DMCRF_SDL2=ON
-else
-WEB_BACKEND_FLAGS := -DMCRF_BACKEND=$(MCRF_BACKEND) -DMCRF_SDL2=OFF
-endif
+BACKEND_FLAGS := -DMCRF_BACKEND=sdl3
+WEB_BACKEND_FLAGS := $(BACKEND_FLAGS)
 
 all: linux
 
@@ -310,7 +301,7 @@ hooks:
 hooks-test: hooks
 	cd tests && MCRF_BUILD_DIR=../build-hooks python3 run_tests.py -j $(TEST_JOBS) --exclude=packaging
 
-# The null backend (#755 S12): a Release build with no SFML, GL or X11 (src/backend/null/).
+# The null backend (#755 S12): a Release build with no SDL, GL or X11 (src/backend/null/).
 # Its test runs from the default suite too (it needs build-null/, an external input there).
 null:
 	@mkdir -p build-null
@@ -322,55 +313,22 @@ null-test: null
 
 # #731 Q13: the device is the GLES 3.0 subset of GL 3.3, so the same shots on an ES context
 # must be byte-identical to the core run. SHOT_BASE (a directory of shots, e.g. a baseline) is
-# compared with the core run too. On build/, which is SDL3 whatever MCRF_BACKEND says.
-SDL3_SHOTS := build/shots
+# compared with the core run too.
+SHOTS_DIR := build/shots
 SHOT_JOBS ?= 6
-sdl3-shots: sdl3
-	@rm -rf $(SDL3_SHOTS) && mkdir -p $(SDL3_SHOTS)
-	MCRF_GL=core MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SDL3_SHOTS)/core
-	MCRF_GL=es MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SDL3_SHOTS)/es
-	python3 tools/shot_diff.py $(SDL3_SHOTS)/core $(SDL3_SHOTS)/es
-	@if [ -n "$(SHOT_BASE)" ]; then python3 tools/shot_diff.py $(SHOT_BASE) $(SDL3_SHOTS)/core; fi
+shots: linux
+	@rm -rf $(SHOTS_DIR) && mkdir -p $(SHOTS_DIR)
+	MCRF_GL=core MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SHOTS_DIR)/core
+	MCRF_GL=es MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SHOTS_DIR)/es
+	python3 tools/shot_diff.py $(SHOTS_DIR)/core $(SHOTS_DIR)/es
+	@if [ -n "$(SHOT_BASE)" ]; then python3 tools/shot_diff.py $(SHOT_BASE) $(SHOTS_DIR)/core; fi
 
 # #731 plan 11.1: the suite on build/ (packaging included: tests/packaging/ packages the build
 # under test, with build-windows/ and build-wasm-game/ when they exist), then the shots on both
-# GL flavours (sdl3-shots; SHOT_BASE=<dir> diffs against it too).
-sdl3-test: sdl3
-	cd tests && python3 run_tests.py -j $(TEST_JOBS) $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/sdl3-test.xml)
-	$(MAKE) sdl3-shots SHOT_BASE=$(SHOT_BASE)
-
-# The SDL3 backend's old target names (#731), from before it was the default: each runs its plain
-# target with MCRF_BACKEND=sdl3, in the plain target's directory. #731 B10 removes them.
-sdl3:
-	@$(MAKE) linux MCRF_BACKEND=sdl3
-sdl3-hooks:
-	@$(MAKE) hooks MCRF_BACKEND=sdl3
-sdl3-hooks-test:
-	@$(MAKE) hooks-test MCRF_BACKEND=sdl3
-sdl3-asan:
-	@$(MAKE) asan MCRF_BACKEND=sdl3
-sdl3-asan-test:
-	@$(MAKE) asan-test MCRF_BACKEND=sdl3
-sdl3-tsan:
-	@$(MAKE) tsan MCRF_BACKEND=sdl3
-sdl3-tsan-test:
-	@$(MAKE) tsan-test MCRF_BACKEND=sdl3
-windows-sdl3:
-	@$(MAKE) windows MCRF_BACKEND=sdl3
-wasm-sdl3:
-	@$(MAKE) wasm MCRF_BACKEND=sdl3
-playground-sdl3:
-	@$(MAKE) playground MCRF_BACKEND=sdl3
-wasm-game-sdl3:
-	@$(MAKE) wasm-game MCRF_BACKEND=sdl3
-test-wasm-sdl3:
-	@$(MAKE) test-wasm MCRF_BACKEND=sdl3
-package-linux-sdl3:
-	@$(MAKE) package-linux MCRF_BACKEND=sdl3
-package-windows-sdl3:
-	@$(MAKE) package-windows MCRF_BACKEND=sdl3
-package-web-sdl3:
-	@$(MAKE) package-web MCRF_BACKEND=sdl3
+# GL flavours (shots; SHOT_BASE=<dir> diffs against it too).
+test: linux
+	cd tests && python3 run_tests.py -j $(TEST_JOBS) $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/test.xml)
+	$(MAKE) shots SHOT_BASE=$(SHOT_BASE)
 
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to

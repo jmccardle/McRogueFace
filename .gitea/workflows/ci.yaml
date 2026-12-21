@@ -17,19 +17,17 @@ on:
         default: asan
 
 # Every job starts from a plain checkout: `make deps` shallow-inits the
-# submodules it needs and builds SDL3, SFML, libtcod and CPython into __lib/ and libghostty-vt
+# submodules it needs and builds SDL3, SDL3_mixer, libtcod and CPython into __lib/ and libghostty-vt
 # (static, built by Zig) into __lib_static/ (cached on the submodule pins + build scripts).
 # The Zig tarball and Zig's package caches (build-deps/) are cached apart, keyed on the ghostty
 # pin and the build script, and only used (restored and saved) when the deps cache above misses:
 # a warm run does no network fetches at all.
 # Tests need an X display -- the build opens one even with --headless -- so `run_tests.py -j N` starts N
 # private Xvfb servers itself (no outer xvfb-run), with SDL's dummy audio driver
-# (run_tests.py sets SDL_AUDIO_DRIVER; ALSOFT_DRIVERS is the SFML build's, until #731 B10)
-# standing in for an audio device. Every build here is the default backend, SDL3 (#731). Jobs run on the `ffwf-k8s` runner: a fresh
+# (run_tests.py sets SDL_AUDIO_DRIVER) standing in for an audio device. Jobs run on the `ffwf-k8s` runner: a fresh
 # Ubuntu 24.04 container per job, 10 CPUs, no docker daemon, egress on 80/443 only.
 
 env:
-  ALSOFT_DRIVERS: "null"
   # ccache (default dir ~/.cache/ccache). BASEDIR (set per job from $PWD: each job runs in a
   # fresh random directory) + NOHASHDIR: hits do not depend on the checkout path. Each
   # build job restores the newest ccache-<kind>- entry; only master (and PRs, for the
@@ -40,8 +38,8 @@ env:
   APT_PACKAGES: >-
     build-essential cmake git rsync xvfb
     zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev
-    libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev
-    libgl-dev libopenal-dev libzstd-dev uuid-dev
+    libfreetype-dev libudev-dev
+    libgl-dev libzstd-dev uuid-dev
     libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev
     libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
     libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
@@ -85,7 +83,7 @@ jobs:
         id: web-key
         shell: bash
         run: |
-          tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/SFML modules/ghostty modules/SDL modules/SDL_mixer)
+          tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/ghostty modules/SDL modules/SDL_mixer)
           files=$(cat tools/build_deps_wasm.sh tools/sdl3_common.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)-$EMSDK_VERSION" >> "$GITHUB_OUTPUT"
           echo "emsdk=$EMSDK_VERSION-$(sha256sum < /etc/os-release | cut -c1-8)" >> "$GITHUB_OUTPUT"
@@ -369,11 +367,11 @@ jobs:
             exit 1
           fi
 
-  # #731: the pixel gate. The snippet shots of the default (SDL3) build on a GL 3.3 core and a
-  # GLES 3.0 context, which must be byte-identical, and the core shots against the SFML
-  # backend's, built beside it in build-sfml/ until #731 B10 removes SFML (then this job keeps
-  # only core = ES). build-and-test runs the suite on the same build. Same dependencies and
-  # cache as build-and-test.
+  # #731: the pixel gate. The snippet shots of the build on a GL 3.3 core and a GLES 3.0
+  # context, which must be byte-identical (core = ES). There is no other backend to compare
+  # against since B10 removed SFML; a change of pixels against the last release is found by
+  # running `make shots SHOT_BASE=<a previous build's shots>` locally. build-and-test runs the
+  # suite on the same build. Same dependencies and cache as build-and-test.
   shots:
     runs-on: ffwf-k8s
     if: github.event_name != 'workflow_dispatch'
@@ -432,11 +430,8 @@ jobs:
             ccache-shots-
             ccache-release-
 
-      - name: Build (SDL3, the default, and SFML, Release)
-        run: |
-          make linux
-          mkdir -p build-sfml
-          cd build-sfml && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sfml && make -j"$(nproc)"
+      - name: Build (Release)
+        run: make linux
 
       - name: ccache statistics
         run: ccache --show-stats
@@ -448,12 +443,8 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-shots-${{ github.run_id }}
 
-      # The SFML build's shots are the reference the SDL3 core shots must equal.
-      - name: SFML reference shots
-        run: MCRF_BUILD_DIR=$PWD/build-sfml python3 tools/generate_snippet_shots.py -j 8 --out build-sfml/shots
-
-      - name: Shots (SDL3, core and ES, against SFML)
-        run: make sdl3-shots SHOT_JOBS=8 SHOT_BASE=build-sfml/shots
+      - name: Shots (core and ES)
+        run: make shots SHOT_JOBS=8
 
       - name: Test run left the tree clean
         run: |

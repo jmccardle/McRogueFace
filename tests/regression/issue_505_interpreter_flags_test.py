@@ -26,7 +26,6 @@ def check(cond, msg):
 engine = sys.executable
 cwd = os.path.dirname(engine)
 env = dict(os.environ)
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 env.pop("PYTHONPATH", None)
 

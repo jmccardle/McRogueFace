@@ -1,5 +1,5 @@
 // NullAudioBackend.cpp -- audio::platform_backend() for the null backend (#755 S12): no audio
-// device and no decoder (no SFML Audio, no SDL_mixer).
+// device and no decoder (no SDL_mixer).
 //
 // By the fallback principle (Capability.h): playing is a no-op by nature without a device, so
 // sounds made from samples (SoundBuffer from PCM, the sfxr synthesiser) play silently, as with

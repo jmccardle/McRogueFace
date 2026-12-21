@@ -118,7 +118,7 @@ make wasm-game
 step test "full suite and snippet check"
 # -j > 1 starts its own Xvfb per worker; -j 1 needs the wrapper.
 if [ "$TEST_JOBS" -gt 1 ]; then SUITE_DISPLAY=(); else SUITE_DISPLAY=("${WITH_DISPLAY[@]}"); fi
-(cd tests && ALSOFT_DRIVERS=null "${SUITE_DISPLAY[@]}" python3 run_tests.py -j "$TEST_JOBS")
+(cd tests && "${SUITE_DISPLAY[@]}" python3 run_tests.py -j "$TEST_JOBS")
 "${WITH_DISPLAY[@]}" make check-snippets
 
 # --- 4. docs -------------------------------------------------------------------------

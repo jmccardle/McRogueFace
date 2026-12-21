@@ -17,7 +17,7 @@ so these are deltas over the measured frames). Byte counts do not depend on mach
 frame times do.
 
 Run windowed, on a private display:
-  cd build && ALSOFT_DRIVERS=null SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \\
+  cd build && SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \\
       xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" \\
       ./mcrogueface --exec ../tests/benchmarks/voxel_upload_bench.py
 VOXEL_BENCH_GRIDS (default 4), VOXEL_BENCH_SIZE (default 32) and VOXEL_BENCH_FRAMES

@@ -56,7 +56,6 @@ real_engine = os.path.realpath(sys.executable)
 real_dir = os.path.dirname(real_engine)
 env = {k: v for k, v in os.environ.items()
        if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
 env["SDL_AUDIO_DRIVER"] = "dummy"
 env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
 env["PIP_NO_INPUT"] = "1"

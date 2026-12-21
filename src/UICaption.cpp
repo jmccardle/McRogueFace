@@ -199,10 +199,10 @@ void UICaption::move(float dx, float dy)
 void UICaption::resize(float w, float h)
 {
     // Implement multiline text support by setting bounds
-    // Width constraint enables automatic word wrapping in SFML
+    // Width constraint enables automatic word wrapping
     if (w > 0) {
         // Store the requested width for word wrapping
-        // Note: SFML doesn't have direct width constraint, but we can
+        // Note: text layout has no direct width constraint, but we can
         // implement basic word wrapping by inserting newlines
         
         // For now, we'll store the constraint for future use

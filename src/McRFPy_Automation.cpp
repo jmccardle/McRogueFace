@@ -35,7 +35,7 @@ void McRFPy_Automation::sleep_ms(int milliseconds) {
     std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
 }
 
-// Convert string to SFML key code
+// Convert a key name to its mcrf::Key
 mcrf::Key McRFPy_Automation::stringToKey(const std::string& keyName) {
     static const std::unordered_map<std::string, mcrf::Key> keyMap = {
         // Letters

@@ -293,7 +293,7 @@ PyObject* PySound::py_play_varied(PySoundObject* self, PyObject* args, PyObject*
     float variedVolume = std::max(0.0f, std::min(100.0f, origVolume + static_cast<float>(volDist(rng))));
 
     // #407: the variation plays on its own voice. It used to be applied to the
-    // object's voice and restored right after play(), but OpenAL applies pitch and
+    // object's voice and restored right after play(), but the device applies pitch and
     // gain live, so the restore cancelled it. The draw happens even with audio off,
     // so an audio-on and an audio-off run consume the AUDIO stream identically.
     self->data->playVoice(variedPitch, variedVolume);

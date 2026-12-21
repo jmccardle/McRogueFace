@@ -11,10 +11,10 @@ because `mcrf_project dist` runs on end-user machines).
   2. Runtime.windows_dlls() of a build directory with a planted, unreferenced DLL is exactly
      the closure llvm-readobj finds from the exe, the .pyds and python3.dll; the planted DLL
      and any other unreferenced one are left out; every DLL beside the exe that the exe
-     imports itself (the backend's: SFML's and openal32.dll, or SDL3.dll and SDL3_mixer.dll),
+     imports itself (SDL3.dll and SDL3_mixer.dll),
      libtcod.dll and python3.dll are in
 
-The Windows build is MCRF_WINDOWS_BUILD_DIR (build-windows/, or build-windows-sdl3/, #731).
+The Windows build is MCRF_WINDOWS_BUILD_DIR (build-windows/ by default).
 
 No Wine and no package build: the run of a staged package under Wine is
 network_stdlib_packaged_windows_test.py and tools/smoke_package.py.
@@ -73,7 +73,7 @@ def readobj_closure(build):
 
 def main():
     if not (WIN / "mcrogueface.exe").is_file():
-        fail("no %s/mcrogueface.exe (make windows, or make windows-sdl3)" % WIN)
+        fail("no %s/mcrogueface.exe (make windows)" % WIN)
     if READOBJ is None:
         fail("llvm-readobj not found (apt install llvm); it is the oracle for the PE reader")
 

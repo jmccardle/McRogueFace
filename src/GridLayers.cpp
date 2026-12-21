@@ -261,7 +261,7 @@ void GridLayer::ensureChunkTexture(int chunk_idx, int cell_width, int cell_heigh
     }
 
     // #470: this size already failed; the caller keeps drawing the chunk cell by cell.
-    // Don't retry (SFML logs every attempt) until the required size changes.
+    // Don't retry (each attempt warns) until the required size changes.
     if (chunk_texture_failed_size[chunk_idx] ==
         std::make_pair(required_width, required_height)) {
         chunk_texture_initialized[chunk_idx] = false;

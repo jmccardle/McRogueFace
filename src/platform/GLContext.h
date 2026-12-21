@@ -13,7 +13,7 @@ namespace gl {
 // Initialization
 // =============================================================================
 
-// Called by the backend that made the GL context, with that context current (the SFML
+// Called by the backend that made the GL context, with that context current (the SDL3
 // backend does it in RenderDevice::runNative, before the 3D work): loads the GL function
 // pointers where the build needs a loader (glad, desktop) and records isGLES(). Returns true
 // if GL is ready to use; a no-op after the first success, and a failure is remembered.
@@ -72,7 +72,7 @@ unsigned int linkProgram(unsigned int vertShader, unsigned int fragShader);
 void deleteProgram(unsigned int program);
 
 // =============================================================================
-// GL State Management (for mixing with SFML rendering)
+// GL State Management (for mixing raw GL with the device's drawing)
 // =============================================================================
 
 // Save current OpenGL state before custom 3D rendering

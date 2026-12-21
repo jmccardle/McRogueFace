@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "except ValueError:\n"
                 "    traceback.print_exc(file=sys.stdout)\n"
                 "sys.exit(0)\n")
-    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
+    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     for args in (["--headless", "--exec", script], ["--headless", script]):
         try:
             out = subprocess.run([engine] + args, capture_output=True, text=True,

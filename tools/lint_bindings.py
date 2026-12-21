@@ -44,16 +44,6 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    UIEntity::moveToGrid() / Entity3D::moveToViewport() /
                    Entity3D::moveToParent(). (Entity3D::removeFromViewport() leaves
                    whichever list holds it: a viewport's or a parent's.)
-  text-unencoded   Text handed to or read from a backend text API (setString,
-                   getString, setTitle, a window's create) in src/backend/ without going
-                   through mcrf::from_utf8 / mcrf::to_utf8 (backend/sfml/SfmlUtf8.h).
-                   SFML widens a bare std::string one byte per code point, so "╔" drew as
-                   "â•”" (#477). String literals are exempt; src/platform/ implements the
-                   shim. Engine code has no backend text API left (#755 S7): drawn text is
-                   render::text::TextLayout, whose setString() takes the engine's UTF-8
-                   std::string and decodes it in one place (mcrf::utf8::next_codepoint), and
-                   window titles and the clipboard take UTF-8 (platform/Platform.h); a
-                   backend string type there is a backend-leak finding.
   type-by-name     A type identified by its NAME (tp_name compared with strcmp / ==, directly or through
                    a local) or by a MODULE ATTRIBUTE looked up at call time (PyObject_GetAttrString on the
                    module, then used as the type of PyObject_TypeCheck / IsInstance) instead of by the
@@ -68,27 +58,23 @@ audit_pymethoddef.py) and flags the recipes that have already produced bugs:
                    Convert every argument first, then validate and use. Deliberately narrow: only
                    relational checks (not null checks, not call-result checks), only the listed
                    converter calls, only state read through `self->`.
-  backend-type     A backend value, math or input-enum type spelled sf:: (sf::Vector2f,
-                   sf::Color, sf::FloatRect, sf::Uint8, sf::Keyboard::Key, sf::Mouse::Left, ...)
-                   outside the backends (src/platform/, src/backend/). Engine code uses the
-                   engine types (mcrf::Vector2f, mcrf::Color, mcrf::Key, std::uint8_t, ...:
-                   src/EngineTypes.h, engine structs since #755 S11), and the message names the
-                   one to use. BACKEND_TYPES is the one list (#754). Any other sf:: name is
-                   backend-leak's.
-  backend-leak     Anything else of the backend in engine code (#755): an sf:: name (render,
-                   window, event and audio objects, input queries, ...; the value types are
-                   backend-type's), `namespace sf` (a forward declaration), `using namespace
-                   sf`, an #include <SFML/...>, an #include of a backend/ header outside
-                   src/backend/ (the backend defines the engine's factory functions instead:
-                   render/DeviceFactory.h, platform/Platform.h) or of another backend's
-                   header inside one, or of the web shim's sf:: stand-ins
-                   (platform/SDL2Types.h, SDL2Renderer.h). Only src/backend/sfml/ and
-                   src/platform/ may use SFML: src/backend/null/ is backend code (it may
-                   include its own headers) with no SFML at all. Its baseline is its own
-                   file, tools/lint_backend_baseline.txt (same format, also shrink-only; empty
-                   since #755 S11). HARD_FILES (src/Common.h, src/EngineTypes.h: every engine
-                   file includes them) can never be baselined: a finding there always fails,
-                   and --update-baseline refuses it even with --allow-growth.
+  backend-type     A value, math or input-enum type spelled sf:: (sf::Vector2f, sf::Color,
+                   sf::FloatRect, sf::Uint8, sf::Keyboard::Key, sf::Mouse::Left, ...), anywhere
+                   in src/. The engine has no SFML since #731; it uses the engine types
+                   (mcrf::Vector2f, mcrf::Color, mcrf::Key, std::uint8_t, ...: src/EngineTypes.h),
+                   and the message names the one to use. BACKEND_TYPES is the one list (#754).
+                   Any other sf:: name is backend-leak's. Never baselined.
+  backend-leak     The backend outside its directory (#755, #731): an #include of an SDL header
+                   (<SDL3/...>, <SDL3_mixer/...>, ...) outside src/backend/sdl3/, an #include of
+                   a backend/ header outside src/backend/ (the backend defines the engine's
+                   factory functions instead: render/DeviceFactory.h, platform/Platform.h) or of
+                   another backend's header inside one; and SFML anywhere in src/ (an sf:: name,
+                   `namespace sf`, `using namespace sf`, an #include <SFML/...>), which is never
+                   baselined. Its baseline is its own file, tools/lint_backend_baseline.txt (same
+                   format, also shrink-only; empty). HARD_FILES (src/Common.h,
+                   src/EngineTypes.h: every engine file includes them) can never be baselined
+                   either: a finding there always fails, and --update-baseline refuses it even
+                   with --allow-growth.
 
 Findings are matched against tools/lint_bindings_baseline.txt (backend-leak:
 tools/lint_backend_baseline.txt), keyed by
@@ -461,7 +447,6 @@ def lint_file(path: Path) -> list[Finding]:
     out.extend(check_traverse(src, tree, rel))
     out.extend(check_adopt(src, tree, rel))
     out.extend(check_entity_link(src, tree, rel))
-    out.extend(check_text_encoding(src, tree, rel))
     out.extend(check_backend_types(src, tree, rel))
     out.extend(check_backend_leak(src, tree, rel))
     out.extend(check_type_by_name(src, tree, rel))
@@ -606,56 +591,6 @@ def check_then_convert(src: bytes, tree, rel: str) -> list:
     return out
 
 
-# #477: the text-taking argument of each backend text API, by method name.
-TEXT_SINKS = {"setString": 0, "setTitle": 0, "create": 1}
-TEXT_LITERALS = ("string_literal", "raw_string_literal", "concatenated_string")
-
-
-def check_text_encoding(src: bytes, tree, rel: str) -> list:
-    """#477: text crosses into and out of the backend only as UTF-8. Since #755 S7 the only
-    backend text APIs are the backend's own (src/backend/): engine code's text API is UTF-8 by
-    type (TextLayout::setString(const std::string&)), and any backend string type in engine
-    code is already a backend-leak finding."""
-    if not rel.startswith("src/backend/") or rel == "src/backend/sfml/SfmlUtf8.h":
-        return []
-    out = []
-    for n in walk(tree.root_node):
-        if n.type != "call_expression":
-            continue
-        f = n.child_by_field_name("function")
-        if f is None or f.type != "field_expression":
-            continue
-        field = f.child_by_field_name("field")
-        method = text(src, field) if field is not None else ""
-        args = n.child_by_field_name("arguments")
-        argv = args.named_children if args is not None else []
-        if method == "getString" and not argv:
-            # Only legal as the direct argument of mcrf::to_utf8(...).
-            p = n.parent
-            call = p.parent if p is not None and p.type == "argument_list" else None
-            if call is None or callee_name(src, call) != "mcrf::to_utf8":
-                out.append(Finding("text-unencoded", rel, n.start_point[0] + 1,
-                                   scope_label(src, n), f"{text(src, n)} without mcrf::to_utf8"))
-            continue
-        if method not in TEXT_SINKS:
-            continue
-        if method == "create":
-            # Only a window's create(VideoMode(...), title, ...) carries text.
-            if len(argv) < 2 or "VideoMode" not in text(src, argv[0]):
-                continue
-        i = TEXT_SINKS[method]
-        if i >= len(argv):
-            continue
-        a = argv[i]
-        if a.type in TEXT_LITERALS:
-            continue
-        if a.type == "call_expression" and callee_name(src, a) == "mcrf::from_utf8":
-            continue
-        out.append(Finding("text-unencoded", rel, n.start_point[0] + 1, scope_label(src, n),
-                           f"{method}({text(src, a)}) without mcrf::from_utf8"))
-    return out
-
-
 # #754: backend types that engine code names by their engine spelling (src/EngineTypes.h).
 # THE list: backend name (after "sf::") -> what to write instead. Keyboard / Mouse members
 # that start with a capital are enumerators (mcrf::Key::A, mcrf::MouseButton::Left); the ones
@@ -677,7 +612,6 @@ BACKEND_TYPES = {
     "Keyboard::Scan": "an engine name added to src/EngineTypes.h",
     "Keyboard::Scancode": "an engine name added to src/EngineTypes.h",
 }
-BACKEND_TYPE_DIRS = ("src/platform/", "src/backend/")
 
 
 def backend_type_replacement(name: str):
@@ -693,9 +627,7 @@ def backend_type_replacement(name: str):
 
 
 def check_backend_types(src: bytes, tree, rel: str) -> list:
-    """#754: value, math and input-enum types are spelled mcrf:: / std:: outside the backends."""
-    if rel.startswith(BACKEND_TYPE_DIRS):
-        return []
+    """#754, #731: value, math and input-enum types are spelled mcrf:: / std:: everywhere."""
     out = []
     for n in walk(tree.root_node):
         if n.type != "qualified_identifier":
@@ -710,22 +642,21 @@ def check_backend_types(src: bytes, tree, rel: str) -> list:
     return out
 
 
-# #755: where SFML may appear at all. Engine code includes no backend/ header (S11: the backend
-# defines render::createDevice and the platform functions), and none of the platform headers
-# that define the web shim's sf:: stand-ins. A backend (src/backend/<name>/) includes its own
-# headers only; the null backend (S12) is not in BACKEND_LEAK_DIRS: it has no SFML at all.
-BACKEND_LEAK_DIRS = ("src/backend/sfml/", "src/platform/")
-SF_STANDIN_HEADERS = ("SDL2Types.h", "SDL2Renderer.h")
+# #755, #731: where a backend library may appear. SDL headers only in the SDL3 backend's
+# directory. Engine code includes no backend/ header (S11: the backend defines
+# render::createDevice and the platform functions); a backend (src/backend/<name>/) includes its
+# own headers only. SFML is nowhere (#731 removed it).
+SDL_DIR = "src/backend/sdl3/"
+SDL_INCLUDE = re.compile(r'^[<"](SDL[0-9]*(_[a-z]+)?/|SDL[0-9]*(_[a-z]+)?\.h)')
 # #755 S11: every engine file includes these; their findings are never baselined.
 HARD_FILES = ("src/Common.h", "src/EngineTypes.h")
 HARD_RULES = ("backend-leak", "backend-type")
+# #731: SFML findings are never baselined, in any file (the detail of each starts so).
+SFML_DETAIL = re.compile(r"^(sf::|namespace sf$|using namespace sf$|#include <SFML/)")
 
 
 def check_backend_leak(src: bytes, tree, rel: str) -> list:
-    """#755: the backend (SFML) stays in src/backend/sfml/ and src/platform/."""
-    if rel.startswith(BACKEND_LEAK_DIRS):
-        return []
-    value_types_ok = rel.startswith(BACKEND_TYPE_DIRS)
+    """#755, #731: SDL stays in src/backend/sdl3/; SFML is nowhere."""
     out = []
 
     def add(n, detail):
@@ -737,7 +668,7 @@ def check_backend_leak(src: bytes, tree, rel: str) -> list:
             if m is None:
                 continue
             name = m.group(1) + (f"::{m.group(2)}" if m.group(2) else "")
-            if not value_types_ok and backend_type_replacement(name) is not None:
+            if backend_type_replacement(name) is not None:
                 continue   # a value type: reported (with its engine name) by backend-type
             add(n, f"sf::{m.group(1)}")
         elif n.type == "namespace_definition":
@@ -754,13 +685,13 @@ def check_backend_leak(src: bytes, tree, rel: str) -> list:
             inc = text(src, path).strip()
             if re.match(r"<SFML/", inc):
                 add(n, f"#include {inc}")
+            elif SDL_INCLUDE.match(inc) and not rel.startswith(SDL_DIR):
+                add(n, f"#include {inc}: SDL, for {SDL_DIR} only")
             elif re.match(r'"backend/', inc) and not rel.startswith("src/backend/"):
                 add(n, f"#include {inc}: engine code includes no backend header")
             elif re.match(r'"backend/', inc) and \
                     inc.strip('"').split("/")[1] != rel.split("/")[2]:
                 add(n, f"#include {inc}: a backend includes only its own headers")
-            elif inc.strip('"<>').rsplit("/", 1)[-1] in SF_STANDIN_HEADERS:
-                add(n, f"#include {inc}: the backend's sf:: stand-ins, for src/backend/ and src/platform/ only")
     return out
 
 
@@ -1032,9 +963,12 @@ def baseline_file(rule: str) -> Path:
 
 
 def is_hard(key: str) -> bool:
-    """A finding no baseline may cover (#755 S11): backend findings in HARD_FILES."""
-    rule, file = key.split("|", 2)[:2]
-    return rule in HARD_RULES and file in HARD_FILES
+    """A finding no baseline may cover: backend findings in HARD_FILES (#755 S11), and every
+    backend-type finding and SFML backend-leak finding, in any file (#731)."""
+    rule, file, _fn, detail = key.split("|", 3)
+    if rule not in HARD_RULES:
+        return False
+    return file in HARD_FILES or rule == "backend-type" or bool(SFML_DETAIL.match(detail))
 
 
 def load_baseline() -> Counter:
@@ -1058,9 +992,9 @@ BASELINE_HEADERS = {
                "# New code must not add entries (CI fails on any finding not covered here).\n"),
     BACKEND_BASELINE: (
         "# lint_bindings.py backend-leak allowlist (#755). Each line: <count> rule|file|function|detail.\n"
-        "# Engine code that uses SFML outside src/backend/sfml/ and src/platform/. Empty since #755 S11,\n"
-        "# and it only shrinks: new code must not add entries. Common.h and EngineTypes.h can never be\n"
-        "# listed (HARD_FILES).\n"),
+        "# A backend outside its directory (SDL outside src/backend/sdl3/, a backend header in engine\n"
+        "# code). Empty, and it only shrinks: new code must not add entries. SFML findings, and any in\n"
+        "# Common.h and EngineTypes.h (HARD_FILES), can never be listed.\n"),
 }
 
 
@@ -1118,9 +1052,10 @@ def main() -> int:
     if a.update_baseline:
         if hard:
             for k, n in hard.items():
-                print(f"cannot baseline {n} {k}: {k.split('|')[1]} is in HARD_FILES", file=sys.stderr)
-            print("refusing to baseline a backend finding in Common.h / EngineTypes.h (#755 S11)",
-                  file=sys.stderr)
+                print(f"cannot baseline {n} {k}: SFML, or a backend finding in HARD_FILES",
+                      file=sys.stderr)
+            print("refusing to baseline SFML (#731) or a backend finding in Common.h / "
+                  "EngineTypes.h (#755 S11)", file=sys.stderr)
             return 1
         grown = current - baseline
         if grown and not a.allow_growth:

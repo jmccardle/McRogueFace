@@ -1254,17 +1254,6 @@ def wait_runtime_ready(page, timeout_ms):
         "() => Module.ccall('get_python_state', 'string', [], []) === 'OK'", timeout=timeout_ms)
 
 
-# What the SDL2 shim's web build cannot do, which the SDL3 one does (#731 plan section 10).
-# On a shim build (no Module.SDL3) a failure of one of these is reported as KNOWN with its
-# detail, not counted as a failure; a pass is a pass. The SDL3 web build gets no such allowance.
-# This table goes when B10 deletes the shim.
-SHIM_KNOWN = {
-    "framerate_limit": "the shim's vsync sets requestAnimationFrame timing, which replaces "
-                       "framerate_limit (the SDL3 web keeps the limit)",
-    "audio_decode": "SDL2_mixer in the shim decodes no FLAC or MP3, resamples WAV to 44100 Hz "
-                    "and reports a Music's duration as 0",
-}
-
 # JUnit cases of this run (--junit): (classname, name, seconds, status, detail)
 JUNIT_CASES = []
 
@@ -1310,10 +1299,8 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
             browser.close()
             return 2
 
-        shim = page.evaluate("typeof Module.SDL3 === 'undefined'")
-        print(f"[wasm-test] runtime ready ({'SDL2 shim' if shim else 'SDL3'} backend); "
-              "running tests\n")
-        passed = failed = known = 0
+        print("[wasm-test] runtime ready; running tests\n")
+        passed = failed = 0
         # First, before any test runs Python of its own: until it ends, what the page
         # prints is the default game's output and nothing else.
         tests = ([("default_game_boot", t_default_game_boot(console_errors)),
@@ -1326,12 +1313,6 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
                 ok, detail = fn(page)
             except Exception as e:  # a thrown test is a failure, not a crash
                 ok, detail = False, f"raised {type(e).__name__}: {e}"
-            if not ok and shim and name in SHIM_KNOWN:
-                detail = f"{SHIM_KNOWN[name]}; got: {detail}"
-                JUNIT_CASES.append(("wasm", name, time.time() - t0, "skip", str(detail)))
-                known += 1
-                print(f"  [KNOWN] {name}: {detail}")
-                continue
             JUNIT_CASES.append(("wasm", name, time.time() - t0, "pass" if ok else "fail",
                                 "" if ok else str(detail)))
             mark = "PASS" if ok else "FAIL"
@@ -1361,8 +1342,7 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         for c in console_errors[:40]:
             print(f"    {c[:300]}", file=sys.stderr)
 
-    print(f"\n[wasm-test] {passed} passed, {failed} failed"
-          + (f", {known} known shim gaps" if known else ""))
+    print(f"\n[wasm-test] {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
 

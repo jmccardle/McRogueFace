@@ -13,8 +13,8 @@
 //     voices and never ask whether audio is on.
 //   * Closing the device. Every object holding device resources is tracked, and
 //     shutdown() (part of McRFPy_API::release_python_references(), so it runs on
-//     sys.exit() too) destroys them all, so OpenAL's own atexit cleanup finds no open
-//     device to race on.
+//     sys.exit() too) destroys them all before the interpreter and the process end, so
+//     no device is left open for an atexit cleanup to race on.
 
 #include "audio/AudioBackend.h"
 #include <memory>

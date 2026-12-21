@@ -16,7 +16,7 @@ CHILD_PRELUDE is prepended to every child script. It gives the child:
   WIN            its X window id (the only mapped window on the private display)
   xdo(*args)     run xdotool on the test's display
   xkey(name, down) / tap(name)   a key by its keysym, by keycode through XTEST
-  find_window()  search again (the SFML backend re-creates the window on resolution changes)
+  find_window()  search again (a backend may re-create the window on resolution changes)
   log(*parts)    print one "EV ..." line, flushed
   done()         print DONE and exit 0
   handlers_run_next()  the script's last call when its handlers are to finish the test
@@ -49,7 +49,7 @@ def find_window():
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         # The test's X server is private: the engine's is its only mapped window. (Not by
-        # title: SFML sends a new title to the server only at its next event poll.)
+        # title: a title set by the engine may reach the server only at a later event poll.)
         ids = xdo("search", "--onlyvisible", "--name", "", check=False).split()
         if ids:
             return ids[-1]
@@ -134,8 +134,7 @@ class Display:
             self.proc.kill()
             skip("could not start a private Xvfb")
         self.name = ":" + number
-        self.env = dict(os.environ, DISPLAY=self.name, ALSOFT_DRIVERS="null",
-                        SDL_AUDIO_DRIVER="dummy")
+        self.env = dict(os.environ, DISPLAY=self.name, SDL_AUDIO_DRIVER="dummy")
         self.env.pop("WAYLAND_DISPLAY", None)
         return self
 

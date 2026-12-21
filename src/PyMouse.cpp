@@ -12,7 +12,7 @@
 
 int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 {
-    // Initialize tracked state to SFML defaults
+    // Initialize tracked state to the window system's defaults
     self->cursor_visible = true;
     self->cursor_grabbed = false;
     return 0;
@@ -26,8 +26,8 @@ static mcrf::Vector2i getMousePosition()
 }
 
 // The button's real-time state from the window system: 1 pressed, 0 not, -1 with a
-// RuntimeError set when there is no window system to ask (SFML abort()s on X11 without a
-// display; SDL3 cannot start its video subsystem, #731).
+// RuntimeError set when there is no window system to ask (SDL3 cannot start its video
+// subsystem, #731).
 static int buttonPressed(mcrf::MouseButton button, const char* what)
 {
     if (!mcrf::require_display_py(what)) return -1;

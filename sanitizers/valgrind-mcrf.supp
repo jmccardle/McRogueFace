@@ -243,7 +243,7 @@
 }
 
 ###############################################################################
-# SFML / OpenGL driver internals — graphics drivers have their own allocators
+# OpenGL driver internals — graphics drivers have their own allocators
 # that produce false positives. Only suppress known-safe patterns.
 ###############################################################################
 
@@ -261,9 +261,3 @@
    fun:XOpenDisplay
 }
 
-{
-   SFML font/texture init
-   Memcheck:Leak
-   ...
-   fun:*sf*Font*
-}

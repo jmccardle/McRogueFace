@@ -3,8 +3,8 @@
 Two windowed child engines: the first sets the clipboard and keeps running (an X11 clipboard
 is served by its owner, so the owner must stay alive); the second reads it. Text set in one
 process and read in another can only have crossed through the system clipboard, not the
-in-process store headless uses. The text is non-ASCII, so it must cross into SFML through
-mcrf::from_utf8/to_utf8 (#477); a bare std::string would come back mangled.
+in-process store headless uses. The text is non-ASCII, so it must cross into the system clipboard
+as UTF-8 (#477); a byte-for-code-point conversion would come back mangled.
 
 Needs a display (the suite provides an Xvfb per worker). Never run it on a real desktop: it
 overwrites that desktop's clipboard.

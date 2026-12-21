@@ -1,7 +1,7 @@
 """The Windows package carries the license notices, and THIRD_PARTY_LICENSES.md covers its DLLs.
 
 The Windows twin of license_notices_packaged_test.py. Stages the Windows build under test
-(MCRF_WINDOWS_BUILD_DIR: build-windows/, or build-windows-sdl3/ for the SDL3 backend) with
+(MCRF_WINDOWS_BUILD_DIR: build-windows/ by default) with
 Runtime.stage() (what `package-engine` and `dist --platform windows` both do) and checks:
 
   1. LICENSE.md and THIRD_PARTY_LICENSES.md at the root, identical to this tree's, and
@@ -34,7 +34,7 @@ def check(cond, msg):
 
 
 if not (WIN / "mcrogueface.exe").is_file():
-    print("FAIL: %s/mcrogueface.exe not found; run `make windows` (or `make windows-sdl3`) from "
+    print("FAIL: %s/mcrogueface.exe not found; run `make windows` from "
           "the project root" % WIN)
     sys.exit(1)
 
