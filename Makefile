@@ -36,6 +36,8 @@
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
 #   make callgrind SCRIPT=tests/benchmarks/foo.py - Callgrind a headless benchmark
 #   make gauntlet     - Windowed Gauntlet run under a memory cgroup (GAUNTLET_MEM=4G)
+#   make gauntlet2    - Gauntlet 2 (#781): every engine process on a private Xvfb in a memory
+#                       cgroup; G2_BUILD=<dir> or G2_BIN=<binary>, G2_OUT=<dir>, G2_ARGS="--smoke"
 #
 # WebAssembly / Emscripten:
 #   make wasm         - Build full game for web WITH the REPL console (dev/debug build)
@@ -65,7 +67,7 @@
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
 .PHONY: shots test
-.PHONY: profile callgrind clean-profile gauntlet
+.PHONY: profile callgrind clean-profile gauntlet gauntlet2
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
 
@@ -360,6 +362,20 @@ gauntlet: linux
 	@cd build && systemd-run --user --scope --quiet \
 		-p MemoryMax=$(GAUNTLET_MEM) -p MemorySwapMax=0 \
 		./mcrogueface ../tests/benchmarks/gauntlet/run_gauntlet.py
+
+# Gauntlet 2 (#781): fixed workloads, frame-time distributions, capacity search, Capacity
+# Score. The runner (host python3) starts each engine process on its own Xvfb inside a
+# systemd-run scope with MemoryMax=$(GAUNTLET_MEM). No build dependency: G2_BUILD/G2_BIN may
+# name any build (the bridge builds included). Scored runs wait for a quiet machine.
+# Examples: make gauntlet2 G2_ARGS="--smoke"
+#           make gauntlet2 G2_BUILD=build-sfml G2_ARGS="--search --allow-unfrozen"
+G2_BUILD ?= build
+G2_BIN ?= $(G2_BUILD)/mcrogueface
+G2_OUT ?= build-gauntlet2/$(notdir $(G2_BUILD))
+G2_ARGS ?=
+gauntlet2:
+	python3 tests/benchmarks/gauntlet2/runner.py run --bin $(G2_BIN) --out $(G2_OUT) \
+		--mem $(GAUNTLET_MEM) $(G2_ARGS)
 
 clean-profile:
 	@echo "Cleaning profile build..."
