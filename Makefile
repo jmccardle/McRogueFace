@@ -37,6 +37,8 @@
 #   make sdl3-hooks-test - The suite on build-sdl3-hooks (the _mcrf_testhooks tests run)
 #   make windows-sdl3 - The same for Windows (MinGW) in build-windows-sdl3/
 #   make wasm-sdl3    - The same for the web (full game + REPL shell) in build-emscripten-sdl3/
+#   make playground-sdl3 / wasm-game-sdl3 - the playground / clean game web builds on SDL3
+#   make test-wasm-sdl3 - run_wasm_tests.py on both SDL3 web builds, key tests on the playground
 #
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
@@ -70,7 +72,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
-.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3
+.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3 playground-sdl3 wasm-game-sdl3 test-wasm-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -367,6 +369,33 @@ wasm-sdl3:
 	@emmake make -C build-emscripten-sdl3 -j$(JOBS)
 	@echo "WebAssembly SDL3-backend build complete! Files in build-emscripten-sdl3/"
 
+# The playground (REPL shell, playground scripts) and the clean game build (game shell, what the
+# release WASM zip ships) on the SDL3 backend (#731 B7), beside the shim's build-playground/ and
+# build-wasm-game/ until the default flips (B9) and B10 drops the suffixes.
+playground-sdl3:
+	@if ! command -v emcmake >/dev/null 2>&1; then \
+		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
+		exit 1; \
+	fi
+	@mkdir -p build-playground-sdl3
+	@cd build-playground-sdl3 && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 -DMCRF_PLAYGROUND=ON
+	@emmake make -C build-playground-sdl3 -j$(JOBS)
+	@echo "Playground SDL3-backend build complete! Files in build-playground-sdl3/"
+
+wasm-game-sdl3:
+	@if ! command -v emcmake >/dev/null 2>&1; then \
+		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
+		exit 1; \
+	fi
+	@mkdir -p build-wasm-game-sdl3
+	@cd build-wasm-game-sdl3 && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sdl3 -DMCRF_GAME_SHELL=ON
+	@emmake make -C build-wasm-game-sdl3 -j$(JOBS)
+	@echo "Clean game SDL3-backend build complete! Files in build-wasm-game-sdl3/"
+
+# The web suite and the key tests on the SDL3 web builds (test-wasm does the shim's).
+test-wasm-sdl3:
+	@$(MAKE) test-wasm WASM_TEST_BUILDS="build-playground-sdl3 build-wasm-game-sdl3" WASM_KEY_TEST_BUILD=build-playground-sdl3
+
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to
 # both Callgrind (deterministic, no perms) and perf (--call-graph fp).
@@ -655,6 +684,7 @@ test-wasm-setup:
 # Both web builds: the playground (the docs site's REPL) and the game build that the
 # release WASM zip ships (#473). Override to test one: make test-wasm WASM_TEST_BUILDS=build-wasm-game
 WASM_TEST_BUILDS ?= build-playground build-wasm-game
+WASM_KEY_TEST_BUILD ?= build-playground
 test-wasm:
 	@test -x $(WASM_TEST_VENV)/bin/python || { \
 		echo "Playwright venv missing. Run 'make test-wasm-setup' first."; exit 1; }
@@ -666,8 +696,8 @@ test-wasm:
 		echo "=== $$d ==="; \
 		$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_tests.py --build-dir $$d $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/wasm-$$d.xml) || exit 1; \
 	done
-	@echo "=== build-playground: key input (#495 #496 #497 #503) ==="
-	@$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_key_tests.py --build-dir build-playground
+	@echo "=== $(WASM_KEY_TEST_BUILD): key input (#495 #496 #497 #503) ==="
+	@$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_key_tests.py --build-dir $(WASM_KEY_TEST_BUILD)
 
 # #388: cross-backend screenshot diff. Renders the snippet corpus on web (SDL2/
 # WebGL) in headless Chromium and diffs each frame against the desktop-headless
