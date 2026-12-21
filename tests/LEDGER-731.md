@@ -101,6 +101,19 @@ No row: no rendering code changed; no shots were taken.
   the screenshot is byte-identical. Not fixed here (a real failure: reported before the flip).
 - TSan: not run (the flip is held on the Windows failure; it should run on the fixed code).
 
+### test/web-snippet-triage
+
+No row: no engine code or desktop shot changed (the oracle build-sdl3 takes, 358 shots, is
+byte-identical to the SFML baseline 2dc2bad1). `tests/wasm/snippet_diff.py` (triage, not a
+gate), now deterministic, web build-playground-sdl3 against build-sdl3 shots: 233 identical, 96
+within 1/255, 9 small (2-8), 20 large, 0 web-failed, 10 skipped (`noshot`). Every large one has its
+demonstrated cause in the script's `KNOWN_LARGE`: 17 rasterizer precision at pixel centres
+(perturbing zoom/scale by 0.0003 removes or shrinks them; drawing the desktop after every step
+changes none of them), `136` timer names from `id()` (same-frame timers fire in name order),
+`434` a grid's first draw assigns its texture (#453; web frames draw, a desktop step() does not)
+and `091` get_metrics() counts the web's draws. The `271/272` pair noted under feat/sdl3-web is
+precision at zoom 1.5 (69440 px -> 990 at 1.5003).
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -236,6 +249,12 @@ backend name in text.
 | `tests/integration/mcrf_project_test.py` | the Windows check no longer looks for `build-windows/` itself: it runs `dist --platform windows` and, if this tree has no Windows build of the engine's backend, requires the error to name the make target; the Linux and Windows packages' binaries must link the engine's backend (DT_NEEDED / PE imports, #773). Passes on build/ and build-sdl3/ (with build-windows-sdl3 there) | packaging set | 82da3890 |
 | `tests/run_tests.py` (runner) | `MCRF_WEB_BUILD_DIR` (default build-wasm-game), made absolute and exported like `MCRF_WINDOWS_BUILD_DIR`; `license_notices_web_test.py` is in `EXTERNAL_INPUTS` (SKIP without the web build's `.wasm`) | packaging set | 04555d72 |
 | `tests/packaging/_builds.py` (helper) | `WEB_DIR`: the web build the packaging tests package (`MCRF_WEB_BUILD_DIR`) | packaging set | 04555d72 |
+
+### test/web-snippet-triage
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/wasm/snippet_diff.py` (triage tool, not a gate) | rewritten: the web capture runs at the desktop shot's simulated time (virtual `performance.now()`, a gate on Emscripten's main loop, 16 ms per frame, `/scripts/game.py` emptied before `main()`, `automation.screenshot()` read from the in-memory FS instead of the canvas); the oracle is named (`--oracle` / `--desktop-build`), no `snippet-shots/` default; categories identical / match (max 1/255) / small (2-8) / large / web-failed / skipped; exit 1 on web-failed or an unexplained large (`KNOWN_LARGE`); `--channel-tol`/`--frac-gate` gone. `make test-wasm-diff` takes `WASM_DIFF_BUILD` / `WASM_DIFF_DESKTOP`; tests/wasm/README.md section rewritten | triage rule (John, 2026-12-21: ±1/255 is a match) | ac00975a |
 
 ## 3. Tests added
 

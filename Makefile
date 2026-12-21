@@ -752,17 +752,16 @@ test-wasm:
 	@echo "=== $(WASM_KEY_TEST_BUILD): key input (#495 #496 #497 #503) ==="
 	@$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_key_tests.py --build-dir $(WASM_KEY_TEST_BUILD)
 
-# #388: cross-backend screenshot diff. Renders the snippet corpus on web (SDL2/
-# WebGL) in headless Chromium and diffs each frame against the desktop-headless
-# oracle from `make snippet-shots`. Needs both oracles and a built playground.
+# #388 / #347: web-vs-desktop snippet diff, a triage tool (tests/wasm/README.md). Runs the snippet
+# corpus in the web build WASM_DIFF_BUILD at the desktop shots' simulated time and compares it
+# with shots taken by the desktop build WASM_DIFF_DESKTOP (compare like with like).
+WASM_DIFF_BUILD ?= build-playground
+WASM_DIFF_DESKTOP ?= build
 test-wasm-diff:
 	@test -x $(WASM_TEST_VENV)/bin/python || { \
 		echo "Playwright venv missing. Run 'make test-wasm-setup' first."; exit 1; }
-	@test -f build-playground/mcrogueface.html || { \
-		echo "Playground not built. Run 'make playground' first."; exit 1; }
-	@test -d snippet-shots || { \
-		echo "No oracle shots. Run 'make snippet-shots' first."; exit 1; }
-	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py $(SNIPPETS)
+	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py --build-dir $(WASM_DIFF_BUILD) \
+		--desktop-build $(WASM_DIFF_DESKTOP) -j $(SHOT_JOBS) $(SNIPPETS)
 
 # WASM_GAME_SCRIPTS=dir preloads that directory as /scripts instead of src/scripts (first
 # configure only). The default, src/scripts, is the engine's welcome scene (#703).
