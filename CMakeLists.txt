@@ -765,6 +765,11 @@ if(EMSCRIPTEN)
     endif()
 
     target_link_options(mcrogueface PRIVATE ${EMSCRIPTEN_LINK_OPTIONS})
+    # C++ exceptions are caught in the engine on purpose (render::DeviceError and ShaderError
+    # becoming Python exceptions, runOnDeviceThread's hand-back, the parsers). Emscripten
+    # compiles every catch to nothing unless -fexceptions is given at COMPILE time too: with it
+    # on the link line only, a thrown exception went past every catch to JavaScript (#769).
+    target_compile_options(mcrogueface PRIVATE -fexceptions)
 
     # Output as HTML to use the shell file
     set_target_properties(mcrogueface PROPERTIES SUFFIX ".html")
