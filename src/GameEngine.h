@@ -335,6 +335,9 @@ private:
     void requireBackbuffer() const;
     // #568: captureFrame()'s work, on the device thread.
     bool captureOnDeviceThread(mcrf::Image& out, bool with_overlay);
+    // #732 S5a: once per frame, after every window presented: sleep out what is left of the
+    // frame limit (the main window's framerate_limit; the frame loop's). Nothing headless.
+    void paceFrame();
     // #219: open the frame lock's window for waiting threads and park until they are done;
     // the device thread runs their DeviceTasks meanwhile (#755 S5).
     void parkForLockHolders();

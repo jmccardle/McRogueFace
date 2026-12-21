@@ -32,6 +32,7 @@ public:
     void setFramerateLimit(unsigned) override { closed(); }
     bool vsync() const override { return false; }
     unsigned framerateLimit() const override { return 0; }
+    void waitForFrameLimit() override { closed(); }
     void setCursorVisible(bool) override { closed(); }
     void setCursorGrabbed(bool) override { closed(); }
 

@@ -805,8 +805,16 @@ void GameEngine::doFrame()
     // Display the frame
     // #219 - Release GIL during display() to allow background threads to run
     // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
+    // #732 S5a: the window presents, then the frame limit is slept out once, for the loop. The
+    // main window paces: it swaps with the swap interval its vsync asks for (what the driver
+    // granted, platform::Window::vsync()).
     Py_BEGIN_ALLOW_THREADS
-    render_device->present(mainWindow().surface);
+    {
+        mcrf::EngineWindow& w = mainWindow();
+        const int interval = w.platform && w.platform->vsync() ? 1 : 0;
+        render_device->present(w.surface, interval);
+    }
+    paceFrame();
     Py_END_ALLOW_THREADS
     renderScope.end();
 
@@ -842,6 +850,15 @@ void GameEngine::doFrame()
     if (McRFPy_API::shouldExit()) {
         running = false;
     }
+}
+
+void GameEngine::paceFrame()
+{
+#ifndef __EMSCRIPTEN__
+    // The browser runs the frames (run()'s emscripten_set_main_loop_timing is the limit).
+    // Headless there is no window and nothing paces, as before.
+    if (mcrf::platform::Window* pw = mainWindow().platform.get()) pw->waitForFrameLimit();
+#endif
 }
 
 std::shared_ptr<Timer> GameEngine::getTimer(const std::string& name)

@@ -15,8 +15,9 @@
 //     diagonal scroll is two events, vertical first.
 //   * Re-creating an open window (#757) reconfigures it in place: the GL context, vsync, the
 //     frame limit, the title and the cursor settings survive.
-//   * Vsync and the frame limit belong to the window, but take effect at present(), which is
-//     the device's (Sdl3Window.h: applyVsync(), waitForFrameLimit()).
+//   * Vsync and the frame limit belong to the window. Vsync takes effect at present(), which is
+//     the device's (Sdl3Window.h: applyVsync()); the frame limit is slept out once per frame by
+//     the engine, after every window presented (waitForFrameLimit(), #732 S5a).
 //   * Linux video driver (decision Q3): X11 first (it also runs on Wayland desktops, through
 //     XWayland), native Wayland only where there is no X server, with a warning that the window
 //     cannot be positioned there. SDL_VIDEO_DRIVER in the environment overrides this.
@@ -293,7 +294,7 @@ public:
 #endif
     }
 
-    void waitForFrameLimit()
+    void waitForFrameLimit() override
     {
 #if defined(__EMSCRIPTEN__)
         // The browser runs the frames (GameEngine's emscripten_set_main_loop_timing is the
@@ -564,8 +565,6 @@ Window* sdl3::windowWithId(std::uint32_t id)
 }
 
 bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
-
-void sdl3::waitForFrameLimit(Window& window) { own(window).waitForFrameLimit(); }
 
 std::unique_ptr<Window> createWindow() { return std::make_unique<Sdl3Window>(); }
 

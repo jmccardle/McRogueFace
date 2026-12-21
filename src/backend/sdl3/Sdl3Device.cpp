@@ -591,6 +591,7 @@ public:
             if (!s.vsync_applied) {
                 platform::sdl3::applyVsync(pw);
                 s.vsync_applied = true;
+                s.swap_interval = pw.vsync() ? 1 : 0;   // what the driver granted
             }
             return;
         }
@@ -603,20 +604,30 @@ public:
         }
     }
 
-    void present(SurfaceId id) override
+    void present(SurfaceId id, int interval) override
     {
         assertDeviceThread("present");
-        const SurfaceSlot& s = surface(id, "present");
+        SurfaceSlot& s = surface(id, "present");
         if (!s.window) return;   // offscreen: nothing to show
         if (!gl_) return;        // nothing was drawn
-        // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
-        // display() slept after swapping.
+        // The swap, with the interval asked for (#732 S5a). The frame limit is not slept here:
+        // the engine sleeps it out once per frame, after every window presented.
         platform::Window& pw = platformWindow(s, "present");
         SDL_Window* w = platform::sdl3::sdlWindowOf(pw);
         if (homeless_) current();   // raises (destroySurface)
         gl_->makeCurrent(w);
+#if !defined(__EMSCRIPTEN__)
+        // (Not on the web: SDL's Emscripten driver would turn a swap interval into the main
+        // loop's timing, which is framerate_limit's; Sdl3Platform.cpp's applyVsync.)
+        if (s.swap_interval != interval) {
+            // Set on the context that is current on this window: per drawable on some GLX
+            // stacks, per context on others, so it is set whenever this window's differs.
+            // A refusal keeps what the driver has (applyVsync reported the vsync one).
+            SDL_GL_SetSwapInterval(interval);
+            s.swap_interval = interval;
+        }
+#endif
         gl_->swap(w);
-        platform::sdl3::waitForFrameLimit(pw);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -674,6 +685,7 @@ private:
         mcrf::Vector2u size;                  // an offscreen one of this size,
         TextureHandle offscreen;              // its render target, made by acquireBackbuffer
         bool vsync_applied = false;           // a window's: its swap interval has been set
+        int swap_interval = -1;               // #732 S5a: the interval last set for it (-1: none)
     };
     // How one command is drawn (prepare()).
     struct Draw {
