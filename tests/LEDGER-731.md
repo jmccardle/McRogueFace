@@ -49,6 +49,10 @@ skipped (74 animated or without an oracle, and `531_3d_moving_parts`, whose own 
 assertion raised on web). The two divergences, `271/272_part_02_tiles_collision` (8.83% of
 pixels, mean 19.2), are the same numbers on the shim's build-playground: not the backend's.
 
+### feat/sdl3-web-package
+
+No row: no rendering code changed; no shots were taken.
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -176,6 +180,15 @@ backend name in text.
 | `tests/regression/issue_430_identity_window_timer_test.py` | `Window()` is expected to raise RuntimeError naming #732, not TypeError: a second window is Milestone C, and the brief fixes the message | API changed on purpose | b2a5addd |
 | `tests/snapshots/api_surface.golden.txt` | re-baselined with `MCRF_UPDATE_API_SNAPSHOT=1`: `current_scene`'s doc (it is `mcrfpy.window.scene`) and the new `Window.scene: Scene \| None` | API changed on purpose | b2a5addd |
 
+### feat/sdl3-web-package
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/regression/issue_718_running_engine_first_test.py` | the in-tree fakes (`build/`, `build-windows/`) get a CMake cache (`MCRF_BACKEND=sfml`, Release): the Windows sibling is now chosen by backend from the caches (#773), and a fake without one cannot say its backend | packaging set | 82da3890 |
+| `tests/integration/mcrf_project_test.py` | the Windows check no longer looks for `build-windows/` itself: it runs `dist --platform windows` and, if this tree has no Windows build of the engine's backend, requires the error to name the make target; the Linux and Windows packages' binaries must link the engine's backend (DT_NEEDED / PE imports, #773). Passes on build/ and build-sdl3/ (with build-windows-sdl3 there) | packaging set | 82da3890 |
+| `tests/run_tests.py` (runner) | `MCRF_WEB_BUILD_DIR` (default build-wasm-game), made absolute and exported like `MCRF_WINDOWS_BUILD_DIR`; `license_notices_web_test.py` is in `EXTERNAL_INPUTS` (SKIP without the web build's `.wasm`) | packaging set | 04555d72 |
+| `tests/packaging/_builds.py` (helper) | `WEB_DIR`: the web build the packaging tests package (`MCRF_WEB_BUILD_DIR`) | packaging set | 04555d72 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -240,6 +253,13 @@ backend name in text.
 | `tests/unit/window_scene_test.py` | `Window.scene` and `mcrfpy.current_scene` are one property: each sees what the other set, by Scene and by name, and `Scene.activate()` shows the scene in the main window; the same TypeError / KeyError / AttributeError from both spellings, a failed assignment changes nothing; on_enter/on_exit once per switch whichever spelling switched; `Window()` raises RuntimeError naming #732; `Window.get() is mcrfpy.window`, and a weak reference to it stays alive after the last Python reference while the engine has the window (identity pin). Passes on SFML and build-sdl3 | feat/window-object |
 | `tests/regression/issue_731_window_gone_before_surface_test.py` (hooks) | a window freed before its render surface (as `GameEngine::cleanup()` does when `destroySurface()` fails, or a constructor that throws after `createSurface()`), on a device and window of the probe's own (`_mcrf_testhooks.window_gone_probe`, `reference::window_gone`): `acquireBackbuffer()` and a texture raise DeviceError saying the window has closed, `destroySurface()` then moves the context to a hidden window and a texture reads back, and a device whose home window went first is destroyed. Before the fix the device kept the window by pointer: under `make sdl3-asan` the probe stopped with a SEGV in `__dynamic_cast` from `sdlWindowOf` on the freed window (`Sdl3Device.cpp:557`, acquireBackbuffer). On SFML the probe reports it has no such case (section 4) | feat/window-object |
 | `run_wasm_tests.py::quit` | runs last: `mcrfpy.exit()` ends the main loop, `GameEngine::cleanup()` runs (`current_scene` then raises "No game engine initialized") and the page prints no `internal error`. Before the fix the SDL3 build printed `mcrogueface: internal error: destroying window 0's render surface: could not make the GL context current on its hidden window: Cannot make context current to another window` (measured on build-wasm-game-sdl3 at 8b944a3e). Passes on build-playground-sdl3 and build-wasm-game-sdl3 | feat/window-object |
+
+### feat/sdl3-web-package
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/regression/issue_773_backend_sibling_test.py` | #773 with fake trees and stand-in emcmake/emmake: an SDL3 engine packages the tree's Release Windows build whose cache says sdl3 (an SFML engine the sfml one; a Debug build, a web build and a dependency build passed over; the directory name does not matter); none is an error naming `make windows-sdl3` / `make windows`, never the other backend's build or an install; two are an error asking for --engine; an engine with no `MCRF_BACKEND` or no cache is refused; the game's web build is configured `-DMCRF_BACKEND=sdl3 -DMCRF_SDL2=OFF` (sfml: `-DMCRF_SDL2=ON`), and a null-backend engine is refused | feat/sdl3-web-package |
+| `tests/packaging/license_notices_web_test.py` | the web build under test (`MCRF_WEB_BUILD_DIR`) is the engine's backend; `package-web` from it makes a flat zip whose notices and assets pass; every input of its link map but the engine's objects has a Web row (SDL3: SDL 3, SDL_mixer 3 with dr_flac, dr_mp3, stb_vorbis; no SDL2 port, libogg or libvorbis); removing any Web row that covers the build names exactly the files it covered (25 rows on build-wasm-game, 29 on build-wasm-game-sdl3); a missing `sdl3` summary entry is named; a build without `mcrogueface.linkmap` fails. Passes on build/ + build-wasm-game and build-sdl3 + build-wasm-game-sdl3 | feat/sdl3-web-package |
 
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
