@@ -130,6 +130,14 @@ backend name in text.
 | `tests/regression/issue_601_real_pointer_mapping_test.py` | the child's window is searched with `xdotool search --onlyvisible`: the test's own engine (headless, same display) holds the SDL3 device's unmapped 1x1 "McRogueFace GL" context window (section 4), which the unfiltered search found first, so the pointer was placed relative to it (offset 511,383). The engine's mapping was right. Passes on both | test found the wrong window | a0a947bd |
 | `tests/snapshots/api_surface.golden.txt` | `Sound.pitch: Any` -> `float`: e4c84861 (B5) typed the docstring without re-baselining, so `api_surface_snapshot_test` failed on SFML and build-sdl3 alike; regenerated with `MCRF_UPDATE_API_SNAPSHOT=1`, one line changed | docstring typed | 77899226 |
 
+### feat/window-object
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/unit/render_deferred_probe_test.py` (hooks) | a new expected key, `two_contexts`: a second RenderContext on a second offscreen surface records a draw of a texture, the texture is released, the engine context draws and submits a frame; the texture must survive that submit, be drawn by the second context's and be destroyed after it, and the second surface's backbuffer must read back what its pass drew at its own size. Mutation-checked: a submit that clears every context's recorded uses makes the second submit draw a freed texture (`SfmlDevice::draw: no texture has id 22`, abort). Passes on build-hooks and build-sdl3-hooks | new case (recorded uses per context, plan 9.1) | 3780a10c |
+| `tests/regression/issue_430_identity_window_timer_test.py` | `Window()` is expected to raise RuntimeError naming #732, not TypeError: a second window is Milestone C, and the brief fixes the message | API changed on purpose | b2a5addd |
+| `tests/snapshots/api_surface.golden.txt` | re-baselined with `MCRF_UPDATE_API_SNAPSHOT=1`: `current_scene`'s doc (it is `mcrfpy.window.scene`) and the new `Window.scene: Scene \| None` | API changed on purpose | b2a5addd |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -171,6 +179,12 @@ backend name in text.
 | `tests/integration/framerate_limit_test.py` | T2: windowed, vsync off: `framerate_limit = 30` gives 20..33 fps over 2 s, `0` gives > 60 and > 1.8x the limited rate, `15` set on the running window gives 10..17. Passes on SFML (29.0 / 294 / 14.9) and build-sdl3 (29.9 / 426 / 15.0) | feat/sdl3-join |
 | `tests/unit/read_incomplete_target_test.py` (hooks) | T5: a render target whose texture storage the backend took away (`make_unreadable`, 0x0 storage: incomplete framebuffer) read through the device raises DeviceError naming the unreadable framebuffer, returns no image, and the device works after. On SFML the probe reports it cannot make one (glGetTexImage reads never fail that way), section 4 | feat/sdl3-join |
 
+### feat/window-object
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/unit/window_scene_test.py` | `Window.scene` and `mcrfpy.current_scene` are one property: each sees what the other set, by Scene and by name, and `Scene.activate()` shows the scene in the main window; the same TypeError / KeyError / AttributeError from both spellings, a failed assignment changes nothing; on_enter/on_exit once per switch whichever spelling switched; `Window()` raises RuntimeError naming #732; `Window.get() is mcrfpy.window`, and a weak reference to it stays alive after the last Python reference while the engine has the window (identity pin). Passes on SFML and build-sdl3 | feat/window-object |
+
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
 A difference between the backends' raw events that no engine path reads. Entered only with the
@@ -194,3 +208,9 @@ reason it cannot be observed, demonstrated.
 | SDL_mixer 3.2.6 leaks the FILE and descriptor it opened when `MIX_CreateAudioDecoder(path)` fails to probe a file; `Sdl3Audio.cpp`'s `Decoder` opens the stream itself so it can close it | Nothing: the workaround closes the stream on every path (LSan clean); tracked upstream-side as #771, cited in the code comment | LSan run of the audio tests (B5) | feat/sdl3-join |
 | A headless engine on a display holds a GL context from startup, on an unmapped 1x1 X window titled "McRogueFace GL" (B4: `Sdl3Device` makes the context at construction when a display exists, so `caps()` can be answered on any thread; plan 4.1 said "on first draw"). SFML makes its context lazily, on an unnamed window | Only X clients that list unmapped windows see it: `xdotool search` without `--onlyvisible` found it (issue_601's fix). No engine path reads it. A run with no display still makes nothing (#451) | `tests/regression/issue_601_real_pointer_mapping_test.py` (searches mapped windows only) | feat/sdl3-join |
 | `read_incomplete_target_test` (T5) cannot fail on SFML: SFML reads a texture's pixels with glGetTexImage (`sf::Texture::copyToImage`), never through its framebuffer, so its backend hook refuses to make an unreadable target and the test checks that refusal | SFML is removed in B10; the SDL3 device is the one that reads through framebuffers | `tests/unit/read_incomplete_target_test.py` | feat/sdl3-join |
+
+### feat/window-object
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| **Decision (B6): when the GL context is made.** Kept as B4 made it: with the device's first surface, which the engine creates in its constructor, so at startup. Windowed, the context is made on the game window (no other X window: measured 0 "McRogueFace GL" windows, 1 engine window on build-sdl3 under Xvfb); headless on a display, on an unmapped 1x1 "McRogueFace GL" window (measured 1); with no display nothing is made (#451). Making it on first render instead was not done: `caps()` must be answerable on any thread (a texture made under `mcrfpy.lock()` asks for `max_texture_size`, `Texture.from_font`, `Shader`, `GlyphCache::pageLimit`), SDL makes windows and contexts only on the device thread, and a thread that does not hold `mcrfpy.lock()` cannot ask the main thread to do it, so the first such query would fail or wait forever. A headless run with no context until something renders needs a context with no window: #767 (EGL offscreen). New in B6: destroying the surface of the window the context lives on moves the context onto the hidden carrier window first (`GLContext::rehome`), so at shutdown a windowed run makes that unmapped window for the moments before exit (read from the code path, `Sdl3Device::destroySurface` -> `GLContext::rehome`, called by `GameEngine::cleanup()` before the window closes; not measured) | Only X clients that list unmapped windows see the headless carrier (section 4, feat/sdl3-join row); the shutdown carrier exists after the game window is closed and before the process exits, when no engine path runs | probe: `.claude/scratch/b6/ctx/probe.sh` and `probe_h.sh` in the B6 worktree (xdotool counts while the engine idles), not committed | feat/window-object |
