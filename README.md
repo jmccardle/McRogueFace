@@ -23,11 +23,11 @@ names its file, which you can open, copy and change. Crypt of Sokoban, the game 
 with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
-Python, libtcod, SFML and libFLAC; the rest comes from the system. To start the engine:
+Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. To start the engine:
 
 ```bash
-sudo apt install libopenal1 libvorbisfile3 libvorbisenc2 libfreetype6 libx11-6 \
-    libxrandr2 libxcursor1 libudev1 libopengl0 libgl1
+sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
+    libfreetype6 libasound2t64
 ```
 
 Some of Python's standard-library modules (sqlite3, ssl, readline, curses, dbm.gnu, uuid,
@@ -36,15 +36,6 @@ bz2, lzma, ctypes, ...) load extension modules that need more:
 ```bash
 sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 libncursesw6 \
     libuuid1 libbz2-1.0 liblzma5 libzstd1
-```
-
-A package built with the SDL3 backend (#731: `make package-linux-sdl3`; it replaces SFML in a
-coming release) ships SDL3 and SDL3_mixer instead of SFML and libFLAC, and needs instead of the
-first list:
-
-```bash
-sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
-    libfreetype6 libasound2t64
 ```
 
 SDL loads the window-system and sound libraries when it starts rather than linking them, and

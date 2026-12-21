@@ -195,7 +195,6 @@ def run_probe(pkg_dir, probe_path):
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
         env.pop(var, None)
     env["WINEDEBUG"] = "-all"
-    env["ALSOFT_DRIVERS"] = "null"
     env["SDL_AUDIO_DRIVER"] = "dummy"
     return subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", str(probe_path)],
                           cwd=pkg_dir, env=env, capture_output=True, text=True, timeout=120)
@@ -219,7 +218,7 @@ def main():
     if shutil.which("wine") is None:
         fail("wine not found; it runs the Windows package")
     if not (WINDOWS_DIR / "mcrogueface.exe").is_file():
-        fail("%s/mcrogueface.exe not found; run `make windows` (or `make windows-sdl3`) from the "
+        fail("%s/mcrogueface.exe not found; run `make windows` from the "
              "project root" % WINDOWS_DIR)
 
     version = engine_version()

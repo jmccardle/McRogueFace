@@ -181,7 +181,7 @@ def find_expected_tarball(version):
 def check_release_build_present():
     """
     tools/package.sh packages BUILD_DIR, which this test sets to the build under
-    test (the engine running it: build/, or build-sdl3/ for the SDL3 backend, #731).
+    test (the engine running it: build/ by default).
     Say so plainly instead of letting package.sh fail with a bare 'Linux build not found'.
 
     The alternate-build suites (make debug-test / asan-test / tsan-test /

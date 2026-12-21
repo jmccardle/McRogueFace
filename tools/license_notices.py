@@ -21,8 +21,8 @@ web build writes beside its output) names every static library member, object, E
 port and system library that put code or data into it. A web build passes when every one of
 them outside the engine's own objects matches a "Web" row of the shipped-libraries table,
 whose File column is then a glob on the input's file name, with the archive member in
-parentheses: `libSDL3.a(*)`, `libSDL3_mixer.a(decoder_drflac.c.o)`. `make package-web` and
-`make package-web-sdl3` run this before they package.
+parentheses: `libSDL3.a(*)`, `libSDL3_mixer.a(decoder_drflac.c.o)`. `make package-web` runs
+this before it packages.
 
 Usage:  tools/license_notices.py PACKAGE_DIR {linux,windows,web}
         tools/license_notices.py WEB_BUILD_DIR web-build

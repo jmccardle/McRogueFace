@@ -1,18 +1,21 @@
 """#773: another platform's package, and a game's web build, have the running engine's backend.
 
 `mcrf_project dist --platform windows`, run with the engine from build-sdl3/, packaged the
-Windows engine from build-windows/, the SFML build: the source-tree rule looked for that one
-directory name. And `dist --platform web` configured the game's web build with
--DMCRF_SDL2=ON whatever the engine was. Now:
+Windows engine from build-windows/, a build of the other backend: the source-tree rule looked
+for that one directory name. And `dist --platform web` configured the game's web build for the
+other backend whatever the engine was. Since #731 (B10) the SDL3 backend is the only one with a
+Windows or web build; a build directory of a removed backend ("old" here) can still be on disk.
+Now:
 
   1. the Windows sibling is the source tree's Release Windows build whose CMake cache has the
      running engine's MCRF_BACKEND (also read from its cache), whatever its directory is called;
      a Debug build and another backend's build are passed over
   2. no such build is an error naming the backend and the make target, never the other
-     backend's build and never an install; two are an error asking for --engine
+     backend's build and never an install; two are an error asking for --engine; an engine of
+     a backend with no Windows build (null, a removed one) is refused, saying so
   3. a build without MCRF_BACKEND in its cache (configured before backends) is an error
   4. the web build is configured with -DMCRF_BACKEND=<the engine's> (stand-in emcmake/emmake
-     record the command line; nothing is compiled)
+     record the command line; nothing is compiled); another backend's engine is refused
 
 Fake engines and stand-in builds: no Windows build or emsdk needed.
 """
@@ -91,28 +94,24 @@ with tempfile.TemporaryDirectory() as tmp:
     project = Project(game)
     # A Windows install that the old code would have reached: never used from a source tree.
     data = tmp / "data"
-    fake_windows(data / "mcrogueface" / "9.9.9", "sfml")
+    fake_windows(data / "mcrogueface" / "9.9.9", "sdl3")
     env = {"XDG_DATA_HOME": str(data)}
 
     print("1. the sibling of the running engine's backend, whatever it is called")
     t = tree(tmp / "t1")
-    sfml = Runtime(fake_linux(t / "build", "sfml"))
-    sdl3 = Runtime(fake_linux(t / "build-sdl3", "sdl3"))
-    fake_windows(t / "build-windows", "sfml")
+    sdl3 = Runtime(fake_linux(t / "build", "sdl3"))
+    fake_windows(t / "build-windows", "old")
     fake_windows(t / "build-windows-sdl3", "sdl3")
-    fake_windows(t / "build-windows-debug", "sfml", kind="Debug")
-    (t / "build-wasm-game-sdl3").mkdir()
-    cache(t / "build-wasm-game-sdl3", "sdl3", web=True)   # a build, not a Windows engine
+    fake_windows(t / "build-windows-debug", "sdl3", kind="Debug")
+    (t / "build-wasm-game").mkdir()
+    cache(t / "build-wasm-game", "sdl3", web=True)   # a build, not a Windows engine
     (t / "build-deps").mkdir()
     (t / "build-deps" / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n")
     found, err = located(project, sdl3, env)
     check(found is not None and found.runtime.dir == t / "build-windows-sdl3"
           and found.source == "source tree" and "sdl3" in found.detail,
-          "an SDL3 engine packages build-windows-sdl3: %s" % (found.describe() if found else err))
-    found, err = located(project, sfml, env)
-    check(found is not None and found.runtime.dir == t / "build-windows",
-          "an SFML engine packages build-windows (the Debug SFML build passed over): %s"
-          % (found.describe() if found else err))
+          "an SDL3 engine packages build-windows-sdl3 (the Debug build and the old backend's "
+          "build-windows passed over): %s" % (found.describe() if found else err))
     os.rename(t / "build-windows-sdl3", t / "win-sdl3-anything")
     found, err = located(project, sdl3, env)
     check(found is not None and found.runtime.dir == t / "win-sdl3-anything",
@@ -120,30 +119,31 @@ with tempfile.TemporaryDirectory() as tmp:
 
     print("2. a missing sibling is an error, not the other backend's build or an install")
     t2 = tree(tmp / "t2")
-    sdl3_only = Runtime(fake_linux(t2 / "build-sdl3", "sdl3"))
-    fake_windows(t2 / "build-windows", "sfml")
+    sdl3_only = Runtime(fake_linux(t2 / "build", "sdl3"))
+    fake_windows(t2 / "build-windows", "old")
     found, err = located(project, sdl3_only, env)
     check(found is None and err and "sdl3" in err and "make windows`" in err
-          and "build-windows: sfml" in err,
-          "SDL3 engine, only an SFML Windows build: refused, naming the backend, what is there "
-          "and `make windows` (SDL3 is the default): %s" % (err or found.describe()))
-    t3 = tree(tmp / "t3")
-    sfml_alone = Runtime(fake_linux(t3 / "build", "sfml"))
-    found, err = located(project, sfml_alone, env)
-    check(found is None and err and "make windows MCRF_BACKEND=sfml`" in err and "9.9.9" not in err,
-          "no Windows build at all: refused with `make windows MCRF_BACKEND=sfml`, the install "
-          "not used: %s"
-          % (err or found.describe()))
-    fake_windows(t3 / "build-windows", "sfml")
-    fake_windows(t3 / "build-windows-2", "sfml")
-    found, err = located(project, sfml_alone, env)
+          and "build-windows: old" in err and "9.9.9" not in err,
+          "SDL3 engine, only another backend's Windows build: refused, naming the backend, what "
+          "is there and `make windows`, the install not used: %s" % (err or found.describe()))
+    fake_windows(t2 / "build-windows-2", "sdl3")
+    fake_windows(t2 / "build-windows-3", "sdl3")
+    found, err = located(project, sdl3_only, env)
     check(found is None and err and "more than one" in err and "--engine" in err,
           "two matching builds: refused, asking for --engine: %s" % (err or found.describe()))
+    for label, backend in (("null", "null"), ("a removed backend's", "old")):
+        t3 = tree(tmp / ("t3-" + backend))
+        other = Runtime(fake_linux(t3 / "build", backend))
+        fake_windows(t3 / "build-windows", backend)
+        found, err = located(project, other, env)
+        check(found is None and err and ("%s-backend build" % backend) in err
+              and "no windows build" in err and "sdl3" in err and "9.9.9" not in err,
+              "%s engine: refused, it has no Windows build: %s" % (label, err or found.describe()))
 
     print("3. a build that cannot say its backend")
     t4 = tree(tmp / "t4")
     old = Runtime(fake_linux(t4 / "build", None))
-    fake_windows(t4 / "build-windows", "sfml")
+    fake_windows(t4 / "build-windows", "sdl3")
     found, err = located(project, old, env)
     check(found is None and err and "MCRF_BACKEND" in err and "configure it again" in err,
           "a running build with no MCRF_BACKEND: refused, asking to configure again: %s"
@@ -175,20 +175,25 @@ with tempfile.TemporaryDirectory() as tmp:
     old_path = os.environ.get("PATH", "")
     os.environ["PATH"] = str(bindir) + os.pathsep + old_path
     try:
-        for engine, backend, extra in ((sdl3, "sdl3", "-DMCRF_SDL2=OFF"), (sfml, "sfml", "-DMCRF_SDL2=ON")):
-            record.write_text("")
-            try:
-                project.dist_web(engine, tmp / "out", lambda m: None, jobs=1)
-                check(False, "the stand-in emmake fails the build")
-            except ProjectError as exc:
-                calls = record.read_text().splitlines()
-                configure = next((c for c in calls if c.startswith("cmake")), "")
-                check("-DMCRF_BACKEND=%s" % backend in configure and extra in configure
-                      and ("-DMCRF_SDL2=ON" not in configure) == (backend == "sdl3"),
-                      "a %s engine configures the web build with -DMCRF_BACKEND=%s %s: %s"
-                      % (backend, backend, extra, configure))
-                check(any(c.startswith("make") for c in calls) and "emmake" in str(exc),
-                      "and then builds it (the stand-in emmake's failure is reported: %s)" % exc)
+        record.write_text("")
+        try:
+            project.dist_web(sdl3, tmp / "out", lambda m: None, jobs=1)
+            check(False, "the stand-in emmake fails the build")
+        except ProjectError as exc:
+            calls = record.read_text().splitlines()
+            configure = next((c for c in calls if c.startswith("cmake")), "")
+            check("-DMCRF_BACKEND=sdl3" in configure and "MCRF_SDL" not in configure.replace("MCRF_BACKEND", ""),
+                  "an SDL3 engine configures the web build with -DMCRF_BACKEND=sdl3 and nothing "
+                  "else backend-specific: %s" % configure)
+            check(any(c.startswith("make") for c in calls) and "emmake" in str(exc),
+                  "and then builds it (the stand-in emmake's failure is reported: %s)" % exc)
+        removed = Runtime(fake_linux(tree(tmp / "t7") / "build", "old"))
+        try:
+            project.dist_web(removed, tmp / "out", lambda m: None, jobs=1)
+            check(False, "an engine of a removed backend is refused")
+        except ProjectError as exc:
+            check("old-backend build" in str(exc) and "no web build" in str(exc),
+                  "an engine of a removed backend: refused, it has no web build: %s" % exc)
         old_engine = Runtime(fake_linux(tree(tmp / "t5") / "build", None))
         try:
             project.dist_web(old_engine, tmp / "out", lambda m: None, jobs=1)

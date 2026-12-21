@@ -1,24 +1,22 @@
 """#525: the Linux package carries what its own libraries need, and nothing build-host specific.
 
-`libsfml-audio` records the libFLAC it was linked against (a soname that differs between
-distros), and used to carry a RUNPATH into the build tree; the package shipped no FLAC, so
-it failed to start on a distro with another one. Since #731 the package ships the binary's
-DT_NEEDED closure inside the build's lib/ (runtime.Runtime.linux_libraries), whichever backend
-the build has, so that libFLAC ships because libsfml-audio names it, and SDL3's
-libSDL3_mixer.so.0 and libSDL3.so.0 because the binary names them. Stages a package of the
+The SFML build's audio library recorded the libFLAC it was linked against (a soname that
+differs between distros), and used to carry a RUNPATH into the build tree; the package shipped
+no FLAC, so it failed to start on a distro with another one. Since #731 the package ships the
+binary's DT_NEEDED closure inside the build's lib/ (runtime.Runtime.linux_libraries), so
+libSDL3_mixer.so.0 and libSDL3.so.0 ship because the binary names them. Stages a package of the
 build under test with `mcrf_project package-engine`, then reads the ELF headers (readelf, an
 oracle independent of runtime.py's reader) of what it ships:
 
   1. lib/ holds exactly the closure: every library the binary or an extension module needs,
      transitively, that the build's lib/ has, as a real file under the name recorded, and
-     nothing else; so every library a shipped library needs and the build provides (SFML's
-     libFLAC) ships
+     nothing else; so every library a shipped library needs and the build provides ships
   2. every DT_NEEDED of the engine binary and of the libraries directly in lib/ is either
      shipped in lib/ or one of the host-provided libraries documented in README.md
   3. the binary, and every lib/*.so that needs another library from lib/, carries a RUNPATH
      containing $ORIGIN (a RUNPATH is not used for the dependencies of dependencies, so each
      library must find its siblings itself), and no shipped ELF has an absolute one
-  4. README.md documents every host package the clean-distro gate installs, for every backend
+  4. README.md documents every host package the clean-distro gate installs
 
 No containers needed; the clean-distro run itself is in tools/smoke_package.py.
 """
@@ -31,17 +29,12 @@ from pathlib import Path
 
 from _builds import ENGINE, ROOT  # the build under test (#731)
 
-# Provided by the host, not the package: glibc/libstdc++/libgcc, and the audio, video and
-# input libraries README.md lists as requirements. libGL.so.1 and libOpenGL.so.0 are both
-# there because SFML links whichever of them its build host's CMake found: the libgl1
-# package (README.md, ENGINE_PACKAGES) provides libGL.so.1 and libopengl0 the other, and
-# the clean-distro gate installs both. (The SDL3 build links only libX11 and FreeType from
-# this list; SDL opens the rest with dlopen, which smoke_package.py's container run proves.)
+# Provided by the host, not the package: glibc/libstdc++/libgcc, and the libraries README.md
+# lists as requirements that the binary links: libX11 (the display probe) and FreeType. SDL
+# opens the rest with dlopen, which smoke_package.py's container run proves.
 HOST_PROVIDED = re.compile(
     r"^(ld-linux-x86-64\.so\.2|lib(c|m|dl|pthread|rt|util|stdc\+\+|gcc_s)\.so\.[0-9.]+"
-    r"|libopenal\.so\.1|libvorbis(file|enc)?\.so\.[0-9]+|libogg\.so\.0|libfreetype\.so\.6"
-    r"|libX11\.so\.6|libXrandr\.so\.2|libXcursor\.so\.1|libudev\.so\.1|libOpenGL\.so\.0"
-    r"|libGL\.so\.1|libz\.so\.1)$")
+    r"|libfreetype\.so\.6|libX11\.so\.6|libz\.so\.1)$")
 
 
 def fail(msg):
@@ -140,12 +133,9 @@ with tempfile.TemporaryDirectory() as tmp:
 sys.path.insert(0, str(ROOT / "tools"))
 import smoke_package  # noqa: E402  (the gate's constants are the one list of host packages)
 readme = (ROOT / "README.md").read_text()
-for backend, engine_packages in sorted(smoke_package.ENGINE_PACKAGES.items()):
-    for pkg_name in (engine_packages + " " + smoke_package.STDLIB_PACKAGES).split():
-        if pkg_name not in readme:
-            fail("README.md does not document %s, which the clean-distro gate installs for a %s "
-                 "package" % (pkg_name, backend))
-print("ok: README.md lists every package the clean-distro gate installs, for %s"
-      % " and ".join(sorted(smoke_package.ENGINE_PACKAGES)))
+for pkg_name in (smoke_package.ENGINE_PACKAGES + " " + smoke_package.STDLIB_PACKAGES).split():
+    if pkg_name not in readme:
+        fail("README.md does not document %s, which the clean-distro gate installs" % pkg_name)
+print("ok: README.md lists every package the clean-distro gate installs")
 print("PASS")
 sys.exit(0)

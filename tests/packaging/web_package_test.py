@@ -11,8 +11,7 @@ build without them is refused.
 It refuses a build that isn't a game-shell web build: the dev/playground shell carries the
 REPL code panel (the 0.2.8 WASM zip shipped that by mistake), and a desktop build has no
 web files. A web build is one configured with emcmake (EMSCRIPTEN in its CMake cache),
-whichever backend it has: the SFML backend over the SDL2 shim or the SDL3 backend (#731); a
-desktop SDL3 build is refused. No emsdk needed: the build directories here are stand-ins.
+the SDL3 backend (#731); a desktop build is refused. No emsdk needed: the build directories here are stand-ins.
 """
 import subprocess
 import sys
@@ -38,15 +37,14 @@ NOTICES = {n: (ROOT / n).read_bytes() for n in ("LICENSE.md", "THIRD_PARTY_LICEN
 FILES.update(NOTICES)
 
 
-def fake_build(root, name, game_shell=True, web=True, backend="sfml", skip=()):
+def fake_build(root, name, game_shell=True, web=True, skip=()):
     """A stand-in build directory: the CMake cache lines web_archive reads (emcmake writes
-    EMSCRIPTEN:INTERNAL=1; the SFML web build sets MCRF_SDL2, the SDL3 one MCRF_BACKEND=sdl3)."""
+    EMSCRIPTEN:INTERNAL=1)."""
     d = Path(root) / name
     d.mkdir()
     (d / "CMakeCache.txt").write_text(
-        "%sMCRF_BACKEND:STRING=%s\nMCRF_SDL2:BOOL=%s\nMCRF_GAME_SHELL:BOOL=%s\n"
-        % ("EMSCRIPTEN:INTERNAL=1\n" if web else "", backend,
-           "ON" if web and backend == "sfml" else "OFF", "ON" if game_shell else "OFF"))
+        "%sMCRF_BACKEND:STRING=sdl3\nMCRF_GAME_SHELL:BOOL=%s\n"
+        % ("EMSCRIPTEN:INTERNAL=1\n" if web else "", "ON" if game_shell else "OFF"))
     for n, data in FILES.items():
         if n not in skip:
             (d / n).write_bytes(data)
@@ -80,17 +78,10 @@ with tempfile.TemporaryDirectory() as tmp:
             check(all(zf.read(n) == data for n, data in NOTICES.items()),
                   "the notices are identical to the tree's")
 
-    print("1b. so does an SDL3-backend game-shell web build (#731)")
-    rc, log = package_web(fake_build(tmp, "game-sdl3", backend="sdl3"), tmp / "out-sdl3")
-    check(rc == 0 and (tmp / "out-sdl3" / "McRogueFace-9.9.9-WASM.zip").is_file(),
-          "package-web accepts an emcmake SDL3 build (%d)%s" % (rc, "" if rc == 0 else "\n" + log[-400:]))
-
     print("2. it refuses builds that would ship the wrong thing")
     for label, build, needle in [
         ("dev/playground shell", fake_build(tmp, "dev", game_shell=False), "MCRF_GAME_SHELL"),
         ("desktop build", fake_build(tmp, "desktop", web=False), "not a web build"),
-        ("desktop SDL3 build", fake_build(tmp, "desktop-sdl3", web=False, backend="sdl3"),
-         "not a web build"),
         ("missing .wasm", fake_build(tmp, "partial", skip=("mcrogueface.wasm",)), "mcrogueface.wasm"),
         ("no license notices", fake_build(tmp, "nonotice", skip=("THIRD_PARTY_LICENSES.md",)),
          "THIRD_PARTY_LICENSES.md"),

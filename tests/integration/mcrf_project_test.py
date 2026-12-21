@@ -28,7 +28,6 @@ ENGINE = Path(sys.executable).resolve()
 PY = "%d.%d" % sys.version_info[:2]
 ENV = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE")}
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()  # no per-user engine installs (#500)
-ENV["ALSOFT_DRIVERS"] = "null"
 ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 
@@ -38,7 +37,7 @@ BACKEND = runtime.Runtime(ENGINE.parent).backend   # this engine's, from its CMa
 
 def package_backend(imports):
     """The backend a packaged engine binary is, from the libraries it links (#773)."""
-    found = {b for b, prefix in (("sdl3", "sdl3"), ("sdl3", "libSDL3"), ("sfml", "sfml-"), ("sfml", "libsfml-"))
+    found = {b for b, prefix in (("sdl3", "sdl3"), ("sdl3", "libSDL3"))
              for name in imports if name.lower().startswith(prefix.lower())}
     return found.pop() if len(found) == 1 else "unknown: %s" % imports
 
@@ -172,8 +171,8 @@ with tempfile.TemporaryDirectory() as tmp:
                   % (out.returncode, "" if ran else "\n" + (out.stdout + out.stderr)[-600:]))
 
         # --- dist: Windows, when this tree has a Windows build of this engine's backend ---
-        # #773: the Windows engine is the one of the running engine's backend (an SDL3 engine
-        # never packages the SFML build-windows/); without one, dist says which to build.
+        # #773: the Windows engine is the one of the running engine's backend (never another
+        # backend's build-windows/); without one, dist says which to build.
         rc, out = tool("dist", "--platform", "windows", cwd=game)
         zip_path = game / "dist" / "my-game-1.2.3-Windows.zip"
         if rc != 0 and "no Release windows build of the %s backend" % BACKEND in out:

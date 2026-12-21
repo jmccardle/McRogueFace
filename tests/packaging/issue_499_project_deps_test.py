@@ -29,7 +29,6 @@ ENGINE = Path(sys.executable).resolve()
 PY = "%d.%d" % sys.version_info[:2]
 ENV = {k: v for k, v in os.environ.items()
        if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE", "PYTHONPATH", "PYTHONHOME")}
-ENV["ALSOFT_DRIVERS"] = "null"
 ENV["SDL_AUDIO_DRIVER"] = "dummy"
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()
 

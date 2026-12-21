@@ -10,8 +10,8 @@ first of these that names one:
      version, else that per-user install (none is an error)
   5. the engine running ``mcrf_project`` (#718). For another platform's package
      (``dist --platform windows`` on Linux) from an engine in a source tree, that tree's
-     Release Windows build of the same backend as the running engine (#773: an SDL3 engine
-     packages build-windows-sdl3/, never the SFML build-windows/). Backends are read from
+     Release Windows build of the same backend as the running engine (#773: never another
+     backend's Windows build). Backends are read from
      the builds' CMake caches (MCRF_BACKEND). A tree with no such build is an error naming
      the make target, never a fall-through to another backend's build or to an install
   6. a per-user install: ``$XDG_DATA_HOME/mcrogueface/<version>/`` (default
@@ -150,11 +150,9 @@ def locate(project, platform=None, flag=None, running=None, environ=None):
                           % running.platform, platform, ENV_VAR, root))
 
 
-# The make command that builds a platform's engine of a backend, for the error that asks for
-# one: `make windows` builds the default backend (sdl3, #731); another is chosen with
-# MCRF_BACKEND, `make windows MCRF_BACKEND=sfml`.
-def _make_target(platform, backend):
-    return platform if backend == "sdl3" else "%s MCRF_BACKEND=%s" % (platform, backend)
+# The backends that have a build for another platform than native Linux (#731: the null
+# backend is native Linux only). `make <platform>` builds it.
+PLATFORM_BACKENDS = ("sdl3",)
 
 
 def _source_tree_sibling(running, platform):
@@ -163,6 +161,10 @@ def _source_tree_sibling(running, platform):
     build type each has is read from its CMake cache. None, or more than one, is an error."""
     backend = running.backend
     root = running.source_root
+    if backend not in PLATFORM_BACKENDS:
+        raise ProjectError("%s is a %s-backend build, which has no %s build; run this with an "
+                           "engine of the %s backend, or pass --engine DIR"
+                           % (running.dir, backend, platform, " or ".join(PLATFORM_BACKENDS)))
     builds = []
     binary = {"windows": "mcrogueface.exe"}[platform]
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
@@ -182,8 +184,7 @@ def _source_tree_sibling(running, platform):
     if not matching:
         raise ProjectError("no Release %s build of the %s backend (the running engine's) in %s "
                            "(%s builds there: %s). Build one with `make %s`, or pass --engine DIR"
-                           % (platform, backend, root, platform, found,
-                              _make_target(platform, backend)))
+                           % (platform, backend, root, platform, found, platform))
     raise ProjectError("more than one Release %s build of the %s backend in %s: %s. Pass "
                        "--engine DIR to choose" % (platform, backend, root,
                                                    ", ".join(d.name for d in matching)))
