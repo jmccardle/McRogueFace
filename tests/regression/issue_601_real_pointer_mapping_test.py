@@ -82,7 +82,10 @@ def run(label, res, window_px, want):
                 check(False, "%s: child ran (rc=%d)" % (label, proc.returncode),
                       "\n--- stdout:\n" + out[-600:] + "\n--- stderr:\n" + err[-900:])
                 return
-            r = xdo("search", "--name", "McRogueFace")  # SFML sets no _NET_WM_PID
+            # Mapped windows only: SFML sets no _NET_WM_PID, and this test's own engine (headless,
+            # on the same display) may hold an unmapped GL window of that name (the SDL3 backend's
+            # context window), which would otherwise be found before the child's.
+            r = xdo("search", "--onlyvisible", "--name", "McRogueFace")
             ids = r.stdout.split()
             if ids:
                 wid = ids[-1]
