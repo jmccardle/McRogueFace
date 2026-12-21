@@ -40,7 +40,9 @@ sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 lib
 
 SDL loads the window-system and sound libraries when it starts rather than linking them, and
 plays through PipeWire or PulseAudio when one of them runs, else ALSA; native Wayland needs its
-own libraries. A desktop has these already; on a minimal system they are, recommended:
+own libraries. McRogueFace uses X11 (XWayland on a Wayland desktop) and native Wayland only where
+there is no X server; there a window cannot be placed (`Window.pos`), kept on top or made
+unfocusable, and `mcrogueface --capabilities` says so. A desktop has these already; on a minimal system they are, recommended:
 
 ```bash
 sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
