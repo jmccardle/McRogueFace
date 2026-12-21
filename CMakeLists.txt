@@ -762,6 +762,11 @@ if(EMSCRIPTEN)
     endif()
 
     target_link_options(mcrogueface PRIVATE ${EMSCRIPTEN_LINK_OPTIONS})
+    # The linker's map: every input (static library member, object, Emscripten port and system
+    # library) that put code or data into mcrogueface.wasm. A .wasm keeps no names of what it
+    # was linked from, so this is how the licence gate (tools/license_notices.py, web-build)
+    # knows what a web package contains. Written beside the output; not shipped.
+    target_link_options(mcrogueface PRIVATE "LINKER:--Map=${CMAKE_CURRENT_BINARY_DIR}/mcrogueface.linkmap")
     # C++ exceptions are caught in the engine on purpose (render::DeviceError and ShaderError
     # becoming Python exceptions, runOnDeviceThread's hand-back, the parsers). Emscripten
     # compiles every catch to nothing unless -fexceptions is given at COMPILE time too: with it

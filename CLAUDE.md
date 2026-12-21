@@ -205,6 +205,7 @@ make package-linux      # dist/McRogueFace-<v>-Linux.tar.gz
 make package-windows    # dist/McRogueFace-<v>-Windows.zip
 make package-all        # both (one package per platform, #435)
 make package-linux-sdl3 # dist/sdl3/...-Linux.tar.gz from build-sdl3/ (#731; -windows-sdl3 too)
+make package-web-sdl3   # dist/sdl3/...-WASM.zip from build-wasm-game-sdl3/ (needs emsdk)
 
 # Cleanup
 make clean-all          # Remove all builds and packages
@@ -286,16 +287,27 @@ Packaging tools:
   Never re-list runtime files anywhere else; that duplication is how #420 happened.
 - `runtime.web_archive()` - **the** definition of a web package (#474): a flat zip,
   `index.html` (the build's `mcrogueface.html`) + `mcrogueface.{js,wasm,data}`, from a
-  game-shell web build only. `make package-web` (engine release, `McRogueFace-<v>-WASM.zip`)
-  and `mcrf_project dist --platform web` (games) both use it. Flat with `index.html` at
-  the root is what itch.io, static hosts and folder URLs serve.
+  game-shell web build only. `make package-web` (engine release, `McRogueFace-<v>-WASM.zip`;
+  `package-web-sdl3` for the SDL3 backend, into `dist/sdl3/`) and `mcrf_project dist --platform
+  web` (games) both use it. Flat with `index.html` at the root is what itch.io, static hosts
+  and folder URLs serve.
+- A game's other-platform package has the running engine's backend (#773):
+  `Runtime.backend` is `MCRF_BACKEND` from the build's CMake cache. `dist --platform windows`
+  from an engine in a source tree takes the tree's one Release Windows build of that backend
+  (whatever its directory is called; none or two is an error naming `make windows[-sdl3]`, never
+  another backend's build or an install), and `dist --platform web` configures the game's web
+  build with `-DMCRF_BACKEND=<it>` (`tests/regression/issue_773_backend_sibling_test.py`).
 - License notices: every package, engine or game, on every platform, carries `LICENSE.md` and
   `THIRD_PARTY_LICENSES.md` at its root (Windows also `PYTHON-LICENSE.txt`, python.org's notice
   for its embeddable build). The build copies them beside the binary (`mcrf_notices` target);
   `runtime.copy_notices()` and `web_archive()` take them from there, and fail if absent
   (`runtime.PLATFORM_NOTICES` is the list). A library a package newly ships needs a row in
   THIRD_PARTY_LICENSES.md's shipped-libraries table, or `tests/packaging/license_notices_*_test.py`
-  and `tools/smoke_package.py` (via `tools/license_notices.py`) fail.
+  and `tools/smoke_package.py` (via `tools/license_notices.py`) fail. A `.wasm` keeps no names,
+  so the web package's libraries are read from its build: every web build writes the linker's
+  map (`mcrogueface.linkmap`), and `tools/license_notices.py <build> web-build` (run by both
+  package-web targets before they zip, and `license_notices_web_test.py` on
+  `MCRF_WEB_BUILD_DIR`) requires every input in it but the engine's own objects to match a Web row.
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 

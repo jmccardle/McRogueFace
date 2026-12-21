@@ -9,8 +9,11 @@ first of these that names one:
   4. ``engine-version`` in the project's mcrf.toml: the running engine if it is that
      version, else that per-user install (none is an error)
   5. the engine running ``mcrf_project`` (#718). For another platform's package
-     (``dist --platform windows`` on Linux), the ``build-windows/`` beside it in its
-     source tree, if there is one
+     (``dist --platform windows`` on Linux) from an engine in a source tree, that tree's
+     Release Windows build of the same backend as the running engine (#773: an SDL3 engine
+     packages build-windows-sdl3/, never the SFML build-windows/). Backends are read from
+     the builds' CMake caches (MCRF_BACKEND). A tree with no such build is an error naming
+     the make target, never a fall-through to another backend's build or to an install
   6. a per-user install: ``$XDG_DATA_HOME/mcrogueface/<version>/`` (default
      ``~/.local/share/mcrogueface/<version>/``), the newest version. Reached only when the
      running engine is not the platform asked for: an installed engine never beats the
@@ -28,7 +31,7 @@ import re
 from pathlib import Path
 
 from .errors import ProjectError
-from .runtime import Runtime
+from .runtime import Runtime, cmake_cache
 
 ENV_VAR = "MCROGUEFACE"
 _VERSION_DIR = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$")
@@ -133,10 +136,8 @@ def locate(project, platform=None, flag=None, running=None, environ=None):
         if running.platform == platform:
             return Located(running, "running engine", "no --engine, $%s, or engine or engine-version in %s"
                            % (ENV_VAR, project.config_path.name))
-        sibling = (running.source_root / "build-windows"
-                   if running.source_root and platform == "windows" else None)
-        if sibling is not None and (sibling / "mcrogueface.exe").is_file():
-            return Located(Runtime(sibling), "source tree", "%s beside the running engine" % sibling)
+        if running.source_root is not None and platform == "windows":
+            return _source_tree_sibling(running, platform)
         for name, path in reversed(installed_versions(root)):  # newest first
             found = offer(path, "user install", "%s, the newest installed %s engine"
                           % (path, platform))
@@ -147,6 +148,44 @@ def locate(project, platform=None, flag=None, running=None, environ=None):
                        "extracted release package), set %s, or install one under %s"
                        % (platform, "; ".join(rejected) or "nothing set; the running engine is %s"
                           % running.platform, platform, ENV_VAR, root))
+
+
+# The make target that builds a platform's engine of a backend, for the error that asks for
+# one: the Makefile's names, `make windows` (sfml) and `make windows-sdl3`.
+def _make_target(platform, backend):
+    return platform if backend == "sfml" else "%s-%s" % (platform, backend)
+
+
+def _source_tree_sibling(running, platform):
+    """The running engine's source tree's Release build for `platform` with the running
+    engine's backend (#773). Every build directory of the tree is looked at; which backend and
+    build type each has is read from its CMake cache. None, or more than one, is an error."""
+    backend = running.backend
+    root = running.source_root
+    builds = []
+    binary = {"windows": "mcrogueface.exe"}[platform]
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        # A build of the engine for `platform`: its binary and the CMake cache that says how it
+        # was configured (a dependency's build directory has no engine binary).
+        if not ((d / binary).is_file() and (d / "CMakeCache.txt").is_file()):
+            continue
+        cache = cmake_cache(d)
+        builds.append((d, cache.get("MCRF_BACKEND") or "unknown (configured before backends)",
+                       cache.get("CMAKE_BUILD_TYPE") or "no build type"))
+    matching = [d for d, b, kind in builds if b == backend and kind == "Release"]
+    if len(matching) == 1:
+        return Located(Runtime(matching[0]), "source tree",
+                       "%s beside the running engine: Release, the %s backend, as the running "
+                       "engine's" % (matching[0], backend))
+    found = "; ".join("%s: %s, %s" % (d.name, b, kind) for d, b, kind in builds) or "none"
+    if not matching:
+        raise ProjectError("no Release %s build of the %s backend (the running engine's) in %s "
+                           "(%s builds there: %s). Build one with `make %s`, or pass --engine DIR"
+                           % (platform, backend, root, platform, found,
+                              _make_target(platform, backend)))
+    raise ProjectError("more than one Release %s build of the %s backend in %s: %s. Pass "
+                       "--engine DIR to choose" % (platform, backend, root,
+                                                   ", ".join(d.name for d in matching)))
 
 
 def _running_version():

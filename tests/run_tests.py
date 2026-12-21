@@ -22,14 +22,15 @@ Each worker runs its tests in its own scratch directory, <project root>/.test-wo
 looks like the build directory (assets, scripts, lib and the executables are symlinked in;
 everything a test writes lands in the worker's own directory) with a private TMPDIR.
 tests/packaging/ stays serial, after the parallel phase (SERIAL_DIRS): the tests there package
-the build under test (BUILD_DIR; MCRF_WINDOWS_BUILD_DIR for Windows), write into it and into
-the shared dist/ directory.
+the build under test (BUILD_DIR; MCRF_WINDOWS_BUILD_DIR for Windows, MCRF_WEB_BUILD_DIR for the
+web), write into it and into the shared dist/ directory.
 With -j 1 (the default) nothing changes: tests run one at a time in BUILD_DIR on whatever
 DISPLAY the caller provides (e.g. an outer xvfb-run).
 
 Environment variables:
     MCRF_BUILD_DIR          Build directory (default: ../build)
     MCRF_WINDOWS_BUILD_DIR  Windows build the packaging tests package (default: ../build-windows)
+    MCRF_WEB_BUILD_DIR      Web (game-shell) build the web packaging tests package (default: ../build-wasm-game)
     MCRF_LIB_DIR            Library directory for LD_LIBRARY_PATH (default: ../__lib)
     MCRF_TIMEOUT_MULTIPLIER Multiply per-test timeout (default: 1, use 50 for valgrind)
 """
@@ -57,6 +58,10 @@ WINDOWS_BUILD_DIR = Path(os.environ.get('MCRF_WINDOWS_BUILD_DIR') or TESTS_DIR.p
 os.environ['MCRF_WINDOWS_BUILD_DIR'] = str(WINDOWS_BUILD_DIR)
 # Its executable as EXTERNAL_INPUTS names files: relative to the project root, never absolute.
 WINDOWS_EXE = os.path.relpath(WINDOWS_BUILD_DIR / "mcrogueface.exe", TESTS_DIR.parent.resolve())
+# The game-shell web build the web packaging tests package (build-wasm-game-sdl3 for SDL3), the same way.
+WEB_BUILD_DIR = Path(os.environ.get('MCRF_WEB_BUILD_DIR') or TESTS_DIR.parent / "build-wasm-game").resolve()
+os.environ['MCRF_WEB_BUILD_DIR'] = str(WEB_BUILD_DIR)
+WEB_WASM = os.path.relpath(WEB_BUILD_DIR / "mcrogueface.wasm", TESTS_DIR.parent.resolve())
 DEFAULT_TIMEOUT = 10  # seconds per test
 
 # Sanitizer error patterns to scan for in stderr
@@ -148,6 +153,7 @@ EXTERNAL_INPUTS = {
     "packaging/network_stdlib_packaged_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and wine)"),
     "packaging/issue_675_windows_dll_closure_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and llvm-readobj)"),
     "packaging/license_notices_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR)"),
+    "packaging/license_notices_web_test.py": ([WEB_WASM], "needs a `make wasm-game` build (MCRF_WEB_BUILD_DIR; `make wasm-game-sdl3` for SDL3)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_716_ubsan_handlers_from_libubsan_test.py": (["build-asan/mcrogueface"], "needs a `make asan` build"),

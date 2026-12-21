@@ -15,8 +15,19 @@ file glob, entry) and "Shipped assets" (file, entry). A package passes when:
     (#717), which names files exactly, with no globs;
   * every entry a row names is in the summary and has its section (<a id="entry">).
 
+A web package is one .wasm, which keeps no names of what it was linked from, so what it
+contains is read from its build instead: the linker's map (mcrogueface.linkmap, which every
+web build writes beside its output) names every static library member, object, Emscripten
+port and system library that put code or data into it. A web build passes when every one of
+them outside the engine's own objects matches a "Web" row of the shipped-libraries table,
+whose File column is then a glob on the input's file name, with the archive member in
+parentheses: `libSDL3.a(*)`, `libSDL3_mixer.a(decoder_drflac.c.o)`. `make package-web` and
+`make package-web-sdl3` run this before they package.
+
 Usage:  tools/license_notices.py PACKAGE_DIR {linux,windows,web}
-Used by tests/packaging/license_notices_*_test.py and tools/smoke_package.py.
+        tools/license_notices.py WEB_BUILD_DIR web-build
+Used by tests/packaging/license_notices_*_test.py, web_package_sdl3_test.py and
+tools/smoke_package.py.
 """
 import fnmatch
 import re
@@ -169,6 +180,60 @@ def unlisted(doc, files, platform):
             "covers" % (title, f) for f in files if not any(fnmatch.fnmatch(f, g) for g in globs)]
 
 
+WEB_LINK_MAP = "mcrogueface.linkmap"
+# An input line of a wasm-ld map: "<addr> <offset> <size> <input>:(<symbol>)", the input being
+# an object path or "<archive path>(<member>)". The engine's own objects are relative to the
+# build directory (CMakeFiles/...); everything linked from elsewhere has an absolute path.
+_MAP_INPUT = re.compile(r"^\s*\S+\s+[0-9a-f]+\s+[0-9a-f]+\s+(\S+?\.(?:a|o)(?:\([^)]*\))?):\(")
+
+
+def web_link_inputs(build):
+    """{input: archive or object file name} of every input outside the engine's own objects that
+    the linker put into the web build's .wasm, read from its map. An archive member is
+    "libX.a(member.o)". Raises ValueError when the build has no map."""
+    path = Path(build) / WEB_LINK_MAP
+    if not path.is_file():
+        raise ValueError("%s has no %s (the linker's map; every web build configured by this "
+                         "tree's CMakeLists.txt writes one): reconfigure and rebuild it"
+                         % (build, WEB_LINK_MAP))
+    inputs = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = _MAP_INPUT.match(line)
+            if not m or not m.group(1).startswith("/"):
+                continue
+            full = m.group(1)
+            archive, paren, member = full.partition("(")
+            name = Path(archive).name
+            inputs[name + (paren + member if paren else "")] = name
+    if not inputs:
+        raise ValueError("%s names no inputs: not a wasm-ld map" % path)
+    return inputs
+
+
+def web_build_problems(build, doc):
+    """The inputs of the web build's .wasm that no Web row covers, one message per archive or
+    object (naming its members), and the build's own notices; [] when it passes."""
+    try:
+        inputs = web_link_inputs(build)
+    except ValueError as exc:
+        return [str(exc)]
+    globs = [g for p, g, e in shipped_rows(doc) if p == PLATFORM_TITLES["web"] and g]
+    missed = {}
+    for item, name in sorted(inputs.items()):
+        if not any(fnmatch.fnmatch(item, g) for g in globs):
+            missed.setdefault(name, []).append(item[len(name):].strip("()"))
+    problems = doc_problems(doc) + notice_problems(build, "web")
+    for name, members in sorted(missed.items()):
+        detail = ""
+        if members != [""]:
+            detail = " (%d member%s: %s%s)" % (len(members), "" if len(members) == 1 else "s",
+                                                ", ".join(members[:4]), ", ..." if len(members) > 4 else "")
+        problems.append("Web links %s%s into mcrogueface.wasm, which no Web row of "
+                        "THIRD_PARTY_LICENSES.md's shipped-libraries table covers" % (name, detail))
+    return problems
+
+
 def notice_problems(pkg, platform):
     problems = []
     for name in PLATFORM_NOTICES[platform]:
@@ -192,10 +257,13 @@ def check_package(pkg, platform, doc=None):
 
 
 def main(argv):
-    if len(argv) != 3 or argv[2] not in PLATFORM_TITLES:
-        print(__doc__.split("\n\n")[-1].strip().splitlines()[0], file=sys.stderr)
+    if len(argv) != 3 or argv[2] not in tuple(PLATFORM_TITLES) + ("web-build",):
+        print(__doc__.split("\n\n")[-1].strip(), file=sys.stderr)
         return 2
-    problems = check_package(argv[1], argv[2])
+    if argv[2] == "web-build":
+        problems = web_build_problems(argv[1], DOC.read_text(encoding="utf-8"))
+    else:
+        problems = check_package(argv[1], argv[2])
     for p in problems:
         print("FAIL: " + p)
     if not problems:
