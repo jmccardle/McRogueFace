@@ -26,6 +26,17 @@ device's context (80eea6c3): 357 of 357 captured shots byte-identical to the bas
 all 357 (Q13), once the 3D shaders declare `precision highp sampler2D` (80eea6c3: without it
 `528_3d_billboards` differed between ES and core in 112 px, max delta 8).
 
+### feat/sdl3-join
+
+First full suite on `build-sdl3` (`run_tests.py -j 4`, `SDL_AUDIO_DRIVER=dummy`, at 4b0559dc):
+1111/1114 passed, 21 skipped; SFML on the same tree 1113/1114, 21 skipped. Shared failure:
+`api_surface_snapshot_test` (fixed, section 2). SDL3-only: `packaging/issue_499_project_deps_test`
+(2 checks) and `integration/mcrf_project_test` (1 check): a game packaged from `build-sdl3` by
+`mcrf_project dist` lacks `libSDL3_mixer.so.0` (`runtime.py` still lists the SFML libraries by
+name). That is B8's closure rule (plan section 3), not fixed here. The 13 tests that skip without
+the test hooks pass on `build-sdl3-hooks`. Shots at 77899226: `make sdl3-shots` 358/358 core = ES,
+and core = the SFML baseline 2dc2bad1 on all 358 (`071_mouse_state` is captured now); SFML 358/358.
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -111,6 +122,14 @@ backend name in text.
 | `tests/unit/audio_formats_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
 | `tests/unit/engine_config_test.py` | `SDL_AUDIO_DRIVER=dummy` added beside `ALSOFT_DRIVERS=null` (child env, or the documented command line) | env var rename | 948beecc |
 
+### feat/sdl3-join
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/integration/window_recreate_test.py` | `vsync` is checked against the contract, not the request: after `vsync = True` it reads True with no warning, or False with exactly one `[McRogueFace] Warning: ... vsync ...` line on stderr (the fallback rule: degrade, warn once, queryable); every later state keeps whichever it was. Xvfb's GL refuses a swap interval of 1 once the SDL3 device's context exists; SFML cannot tell and reads the request. Passes on both | backend capability reported | 4f89e5de |
+| `tests/regression/issue_601_real_pointer_mapping_test.py` | the child's window is searched with `xdotool search --onlyvisible`: the test's own engine (headless, same display) holds the SDL3 device's unmapped 1x1 "McRogueFace GL" context window (section 4), which the unfiltered search found first, so the pointer was placed relative to it (offset 511,383). The engine's mapping was right. Passes on both | test found the wrong window | a0a947bd |
+| `tests/snapshots/api_surface.golden.txt` | `Sound.pitch: Any` -> `float`: e4c84861 (B5) typed the docstring without re-baselining, so `api_surface_snapshot_test` failed on SFML and build-sdl3 alike; regenerated with `MCRF_UPDATE_API_SNAPSHOT=1`, one line changed | docstring typed | 77899226 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -144,6 +163,14 @@ backend name in text.
 | `tests/integration/platform_clipboard_x11_test.py` | the clipboard both ways with another X client (xclip), non-ASCII text, before the first frame (`clipboard_system_test.py` needs the owner to run frames) | feat/sdl3-platform |
 | `tests/integration/window_recreate_test.py` | #757: `resolution` and `fullscreen` keep the style (WM_NORMAL_HINTS), `framerate_limit` and `vsync`; a windowed window the desktop's size reads `fullscreen` False; leaving fullscreen restores style and size | feat/sdl3-platform |
 
+### feat/sdl3-join
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/regression/issue_731_mouse_buttons_test.py` | `mcrfpy.mouse.left/middle/right` and `repr(mouse)` are bools at top level, in a Timer callback and in a thread holding `mcrfpy.lock()`; with no display each raises RuntimeError and the process exits 0 (the B4-era abort of `071_mouse_state` was the B0 stub throwing through PyMouse). Passes on SFML and build-sdl3 | feat/sdl3-join |
+| `tests/integration/framerate_limit_test.py` | T2: windowed, vsync off: `framerate_limit = 30` gives 20..33 fps over 2 s, `0` gives > 60 and > 1.8x the limited rate, `15` set on the running window gives 10..17. Passes on SFML (29.0 / 294 / 14.9) and build-sdl3 (29.9 / 426 / 15.0) | feat/sdl3-join |
+| `tests/unit/read_incomplete_target_test.py` (hooks) | T5: a render target whose texture storage the backend took away (`make_unreadable`, 0x0 storage: incomplete framebuffer) read through the device raises DeviceError naming the unreadable framebuffer, returns no image, and the device works after. On SFML the probe reports it cannot make one (glGetTexImage reads never fail that way), section 4 | feat/sdl3-join |
+
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
 A difference between the backends' raw events that no engine path reads. Entered only with the
@@ -165,3 +192,5 @@ reason it cannot be observed, demonstrated.
 |---|---|---|---|
 | An OGG with loop tags (LOOPSTART and friends): SFML plays it once; the SDL3 backend refuses it as never-ending ("the file never ends"), because SDL_mixer 3.2.6 ignores `MIX_PROP_AUDIO_LOAD_IGNORE_LOOPS_BOOLEAN` | It is seen: such a file loads on SFML and raises on SDL3. No engine asset or test file carries loop tags. Tracked as #772; no fix and no test in the join | none (#772) | feat/sdl3-join |
 | SDL_mixer 3.2.6 leaks the FILE and descriptor it opened when `MIX_CreateAudioDecoder(path)` fails to probe a file; `Sdl3Audio.cpp`'s `Decoder` opens the stream itself so it can close it | Nothing: the workaround closes the stream on every path (LSan clean); tracked upstream-side as #771, cited in the code comment | LSan run of the audio tests (B5) | feat/sdl3-join |
+| A headless engine on a display holds a GL context from startup, on an unmapped 1x1 X window titled "McRogueFace GL" (B4: `Sdl3Device` makes the context at construction when a display exists, so `caps()` can be answered on any thread; plan 4.1 said "on first draw"). SFML makes its context lazily, on an unnamed window | Only X clients that list unmapped windows see it: `xdotool search` without `--onlyvisible` found it (issue_601's fix). No engine path reads it. A run with no display still makes nothing (#451) | `tests/regression/issue_601_real_pointer_mapping_test.py` (searches mapped windows only) | feat/sdl3-join |
+| `read_incomplete_target_test` (T5) cannot fail on SFML: SFML reads a texture's pixels with glGetTexImage (`sf::Texture::copyToImage`), never through its framebuffer, so its backend hook refuses to make an unreadable target and the test checks that refusal | SFML is removed in B10; the SDL3 device is the one that reads through framebuffers | `tests/unit/read_incomplete_target_test.py` | feat/sdl3-join |
