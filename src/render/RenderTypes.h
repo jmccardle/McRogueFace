@@ -82,6 +82,16 @@ struct ShaderHandle {
     bool operator==(ShaderHandle o) const { return id == o.id; }
     bool operator!=(ShaderHandle o) const { return id != o.id; }
 };
+// A surface (#731 B6, plan-731 9.1): where one window's finished frames go, its backbuffer.
+// RenderDevice::createSurface makes one for a platform window, or an offscreen one (headless,
+// and the second context of a test). One device draws on every surface, so a texture, shader
+// or glyph page is usable in every window (as SDL_GPU acquires a swapchain texture per window).
+struct SurfaceId {
+    std::uint32_t id = 0;
+    explicit operator bool() const { return id != 0; }
+    bool operator==(SurfaceId o) const { return id == o.id; }
+    bool operator!=(SurfaceId o) const { return id != o.id; }
+};
 
 // Where a texture's first stored row is. Engine texture coordinates (Vertex::uv, read(),
 // upload()) always have a top-left origin; the device turns them for a BottomLeft texture.
@@ -156,7 +166,7 @@ struct View {
 };
 
 struct Pass {
-    TextureHandle target;                    // null: the backbuffer
+    TextureHandle target;                    // null: the backbuffer (of Frame::surface)
     std::optional<mcrf::Color> clear;        // clear the whole target first, else load
     View view;
     std::uint32_t first_cmd = 0, cmd_count = 0;   // into Frame::cmds
@@ -168,6 +178,7 @@ struct Frame {
     std::vector<Uniform> uniforms;
     std::vector<DrawCmd> cmds;
     std::vector<Pass> passes;   // POST-ORDER: a pass precedes every pass that samples its target
+    SurfaceId surface;          // whose backbuffer a pass with a null target draws into (#731 B6)
     void clear() { vertices.clear(); uniforms.clear(); cmds.clear(); passes.clear(); }
 };
 

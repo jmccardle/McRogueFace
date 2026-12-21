@@ -169,6 +169,7 @@ class EngineState:
              "syntax_number", "syntax_comment", "syntax_op", "syntax_prompt", "font", "font_size")
     UNTRACKED = {
         ("mcrfpy", "current_scene"): "back() makes the menu current itself",
+        ("window", "scene"): "it is mcrfpy.current_scene (#731): back() makes the menu current itself",
     }
     # state-changing functions: (name, how restore() undoes it)
     MUTATORS = {

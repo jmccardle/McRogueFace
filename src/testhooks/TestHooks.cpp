@@ -732,7 +732,7 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         mcrf::dict_steal(out.get(), "shader_error", PyBool_FromLong(shader_error));
         // 6. no scope open: no target to draw into
         bool no_target = false;
-        R::RenderContext bare(dev);
+        R::RenderContext bare(dev, ctx.surface());   // #731 B6: a context is for a surface
         try {
             (void)bare.targetSize();
         } catch (const std::logic_error&) {
@@ -834,6 +834,43 @@ PyObject* renderTargetsProbe(PyObject*, PyObject*)
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.render_targets_probe: %s", e.what());
         return nullptr;
     }
+    return out.release();
+}
+
+// window_gone_probe -> dict (#731 B6): a window freed before its render surface, on a device
+// and windows of the probe's own (BackendReference.h, window_gone). On a backend that has the
+// case: {"supported": True, "acquire_error": str, "texture_error": str, "recovered": bool,
+// "torn_down": bool}; the errors are "" when nothing raised. On one that does not:
+// {"supported": False, "reason": str}.
+PyObject* windowGoneProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: no engine");
+        return nullptr;
+    }
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    mcrf::testhooks::reference::WindowGoneReport r;
+    try {
+        r = mcrf::testhooks::reference::window_gone();
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: %s", e.what());
+        return nullptr;
+    } catch (const std::runtime_error& e) {
+        if (mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(0)) < 0 ||
+            mcrf::dict_steal(out.get(), "reason", PyUnicode_FromString(e.what())) < 0)
+            return nullptr;
+        return out.release();
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: %s", e.what());
+        return nullptr;
+    }
+    if (mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(1)) < 0 ||
+        mcrf::dict_steal(out.get(), "acquire_error", PyUnicode_FromString(r.acquire_error.c_str())) < 0 ||
+        mcrf::dict_steal(out.get(), "texture_error", PyUnicode_FromString(r.texture_error.c_str())) < 0 ||
+        mcrf::dict_steal(out.get(), "recovered", PyBool_FromLong(r.recovered)) < 0 ||
+        mcrf::dict_steal(out.get(), "torn_down", PyBool_FromLong(r.torn_down)) < 0)
+        return nullptr;
     return out.release();
 }
 
@@ -1019,7 +1056,11 @@ PyObject* renderShadersProbe(PyObject*, PyObject*)
 //     the old one lives until the submit);
 //   read_in_pass: a readback inside an open pass reads the submitted target, and the open
 //     pass resumes as if nothing happened;
-//   native_flushed: runNative's work runs with nothing recorded left unsubmitted.
+//   native_flushed: runNative's work runs with nothing recorded left unsubmitted;
+//   two_contexts (#731 B6): a second context on a second offscreen surface. A texture released
+//     while only that context has recorded a draw of it survives the engine context's submit,
+//     is drawn by the second context's, and is destroyed after it; the second surface's
+//     backbuffer has what its pass drew, at its own size.
 PyObject* renderDeferredProbe(PyObject*, PyObject*)
 {
     if (!McRFPy_API::game) {
@@ -1212,7 +1253,7 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
             {
                 auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
-                ctx.runNative([&] { flushed = !R::recordedWrite(a.handle()); });
+                ctx.runNative([&] { flushed = !ctx.hasRecordedWrite(a.handle()); });
                 ctx.draw(rect(32.f, 0.f, 64.f, 32.f, blue));
             }
             const mcrf::Image img = dev.read(a.handle(), whole);
@@ -1220,6 +1261,48 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
                              PyBool_FromLong(flushed && img.getPixel(8, 8) == green && img.getPixel(40, 8) == blue));
         } else {
             throw std::runtime_error("the device has no native GL");
+        }
+        {
+            const mcrf::Vector2u S2(48, 24);
+            const R::SurfaceId s2 = dev.createSurface(nullptr, S2);
+            bool alive_after_other = false, destroyed = false, drawn = false, backbuffer = false;
+            {
+                R::RenderContext ctx2(dev, s2);
+                R::TextureDesc d;
+                d.size = mcrf::Vector2u(2, 1);
+                R::Texture tex = R::Texture::create(d);
+                const std::uint8_t px[8] = {255, 0, 0, 255, 0, 255, 0, 255};
+                dev.upload(tex.handle(), mcrf::IntRect(0, 0, 2, 1), px, 8);
+                const R::TextureHandle h = tex.handle();
+                R::Target b = R::Target::create(WH), a = R::Target::create(WH);
+                {
+                    auto pass2 = ctx2.beginPass(b, bg, R::View::pixels(WH));
+                    auto v = rect(0.f, 0.f, 64.f, 32.f, mcrf::Color::White);
+                    for (auto& q : v) q.uv = {q.pos.x == 0.f ? 0.f : 2.f, q.pos.y == 0.f ? 0.f : 1.f};
+                    ctx2.draw(v, h);
+                    tex.reset();   // queued: ctx2 names it
+                    {   // the engine's context draws and submits a whole frame meanwhile
+                        auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                        ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
+                    }
+                    (void)dev.textureSize(h);   // throws DeviceError if that submit freed it
+                    alive_after_other = true;
+                }
+                try { (void)dev.textureSize(h); } catch (const R::DeviceError&) { destroyed = true; }
+                const mcrf::Image img = dev.read(b.handle(), whole);
+                drawn = img.getPixel(8, 8) == red && img.getPixel(56, 8) == green;
+                {
+                    auto pass2 = ctx2.beginBackbufferPass(blue, R::View::pixels(S2));
+                    ctx2.draw(rect(0.f, 0.f, 24.f, 24.f, red));
+                }
+                const mcrf::Image bb = ctx2.read({}, mcrf::IntRect(0, 0, int(S2.x), int(S2.y)));
+                backbuffer = bb.size() == S2 && dev.backbufferSize(s2) == S2 &&
+                             bb.getPixel(4, 4) == red && bb.getPixel(40, 20) == blue &&
+                             !ctx2.hasTarget();
+            }
+            dev.destroySurface(s2);
+            mcrf::dict_steal(out.get(), "two_contexts",
+                             PyBool_FromLong(alive_after_other && destroyed && drawn && backbuffer));
         }
         mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
     } catch (const std::exception& e) {
@@ -1272,6 +1355,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
     {"read_unreadable_target_probe", readUnreadableTargetProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, read_unreadable_target_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Reads a render target whose storage the backend took away (#731 T5): whether the device raised DeviceError or returned an image, and whether it still works after."))},
+    {"window_gone_probe", windowGoneProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, window_gone_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Frees a window before its render surface, on a device of its own (#731 B6): the errors the device raised, and whether it recovered and tore down."))},
     {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
     {"render_deferred_probe", renderDeferredProbe, METH_NOARGS,

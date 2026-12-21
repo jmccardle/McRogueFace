@@ -10,6 +10,9 @@
 #include "backend/sfml/SfmlWindow.h"
 #include "backend/sfml/SfmlUtf8.h"   // #477: text crosses into SFML only as UTF-8
 
+#include <algorithm>
+#include <vector>
+
 #if defined(MCRF_SDL2)
 // The shim has no sf::Clipboard: SDL's own, which reports errors.
 #ifdef __EMSCRIPTEN__
@@ -88,8 +91,19 @@ bool translate(const sf::Event& in, RawEvent& out)
     }
 }
 
+class SfmlWindow;
+// #731 B6: every SfmlWindow that exists, for the free pollEvent() (SFML has a queue per window).
+// Device thread only, as windows are.
+std::vector<SfmlWindow*>& liveWindows()
+{
+    static std::vector<SfmlWindow*> windows;
+    return windows;
+}
+std::uint32_t g_next_window_id = 1;
+
 class SfmlWindow final : public Window {
     sf::RenderWindow window_;
+    std::uint32_t id_ = 0;   // #731 B6: Window::id(), given when it opens
     // #757: SFML re-creates its window on every create(), which resets these; they are the
     // window's, so they are kept here and applied again.
     WindowStyle style_ = WindowStyle::Resizable;
@@ -99,19 +113,27 @@ class SfmlWindow final : public Window {
     bool cursor_grabbed_ = false;
 
 public:
+    SfmlWindow() { liveWindows().push_back(this); }
+    ~SfmlWindow() override
+    {
+        auto& all = liveWindows();
+        all.erase(std::remove(all.begin(), all.end(), this), all.end());
+    }
+
     void create(const WindowDesc& desc) override
     {
         const bool reopen = window_.isOpen();
         window_.create(sf::VideoMode(desc.size.x, desc.size.y), mcrf::from_utf8(desc.title),
                        sfStyle(desc.style));
         style_ = desc.style;
+        if (!reopen) id_ = g_next_window_id++;   // the same window re-created keeps its id
         if (!reopen) return;
         window_.setVerticalSyncEnabled(vsync_);
         window_.setFramerateLimit(frame_limit_);
         window_.setMouseCursorVisible(cursor_visible_);
         window_.setMouseCursorGrabbed(cursor_grabbed_);
     }
-    void close() override { window_.close(); }
+    void close() override { window_.close(); id_ = 0; }
     bool isOpen() const override { return window_.isOpen(); }
     bool hasFocus() const override { return window_.hasFocus(); }
 
@@ -147,11 +169,16 @@ public:
         cursor_grabbed_ = grabbed;
     }
 
-    bool pollEvent(RawEvent& event) override
+    std::uint32_t id() const override { return window_.isOpen() ? id_ : 0; }
+
+    bool pollEvent(RawEvent& event)
     {
         sf::Event e;
         while (window_.pollEvent(e)) {
-            if (translate(e, event)) return true;
+            if (translate(e, event)) {
+                event.window = id_;
+                return true;
+            }
         }
         return false;
     }
@@ -213,6 +240,13 @@ sf::RenderWindow& sfml::renderWindowOf(Window& window)
 std::unique_ptr<Window> createWindow()
 {
     return std::make_unique<SfmlWindow>();
+}
+
+bool pollEvent(RawEvent& event)
+{
+    for (SfmlWindow* w : liveWindows())
+        if (w->isOpen() && w->pollEvent(event)) return true;
+    return false;
 }
 
 Clipboard& clipboard()

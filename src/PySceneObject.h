@@ -18,6 +18,8 @@ typedef struct {
 } PySceneObject;
 
 // C++ interface for Python Scene class
+namespace mcrf { struct EngineWindow; }
+
 class PySceneClass
 {
 public:
@@ -49,6 +51,12 @@ public:
 
     // #183: Lookup scene by name (returns new reference or nullptr)
     static PyObject* get_scene_by_name(const std::string& name);
+    // #731 B6: a window's scene, mcrfpy.Window.scene (mcrfpy.current_scene is the main
+    // window's, through the same two functions). scene_of: the Scene, or None when the
+    // current scene is not one of Python's. set_scene_of: a Scene or a registered scene's
+    // name, switched to with the default transition; 0, or -1 with an error set.
+    static PyObject* scene_of(const mcrf::EngineWindow& window);
+    static int set_scene_of(mcrf::EngineWindow& window, PyObject* value);
 
     // #464: the live Python object for a C++ scene, registered or not (new reference),
     // or nullptr when it has none (a scene made in C++).

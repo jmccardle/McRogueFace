@@ -13,6 +13,8 @@
 //     shader, acquireBackbuffer() (so a screenshot, Sprite(snapshot=) or a frame loop that
 //     draws fails where it asks for the backbuffer, before anything is recorded), read(),
 //     and the composite slot (3D).
+//   * Surfaces (#731 B6): offscreen ones only, a size each (the engine's headless window asks
+//     it); a window cannot be presented on (NullPlatform cannot open one).
 //   * submit() accepts a frame and drops it. A frame can only hold passes the context opened,
 //     and every pass needs the backbuffer or a render target, so in practice it is empty.
 //
@@ -20,7 +22,8 @@
 
 #include "render/DeviceFactory.h"
 #include "render/RenderDevice.h"
-#include "render/Texture.h"   // assertDeviceThread, assertNotRecorded
+#include "render/Texture.h"   // assertDeviceThread
+#include "render/RenderContext.h"   // RenderContext::assertNotRecorded
 
 #include <string>
 #include <unordered_map>
@@ -40,7 +43,7 @@ constexpr const char* kNoRasterizer =
 
 class NullDevice final : public RenderDevice {
 public:
-    explicit NullDevice(mcrf::Vector2u headless_size) : headless_size_(headless_size)
+    NullDevice()
     {
         caps_.rasterizer = false;
         caps_.render_targets = false;
@@ -83,7 +86,7 @@ public:
                 std::size_t row_bytes) override
     {
         assertDeviceThread("upload");
-        assertNotRecorded(h, "upload");
+        RenderContext::assertNotRecorded(h, "upload");
         const mcrf::Vector2u s = size(h, "upload");
         if (region.left < 0 || region.top < 0 || region.width <= 0 || region.height <= 0 ||
             unsigned(region.left + region.width) > s.x || unsigned(region.top + region.height) > s.y)
@@ -94,7 +97,7 @@ public:
     }
 
     Image read(TextureHandle, mcrf::IntRect) override { refuse("read"); }
-    Image readBackbuffer() override { refuse("readBackbuffer"); }
+    Image readBackbuffer(SurfaceId) override { refuse("readBackbuffer"); }
 
     ShaderHandle createShader(std::string_view) override { refuse("a shader"); }
     void destroyShader(ShaderHandle) override
@@ -103,13 +106,34 @@ public:
         throw DeviceError("NullDevice::destroyShader: this device made no shader");
     }
 
+    SurfaceId createSurface(platform::Window* window, mcrf::Vector2u offscreen_size) override
+    {
+        assertDeviceThread("createSurface");
+        // NullPlatform's window cannot be opened, so the engine never has one to give.
+        if (window) throw DeviceError("NullDevice: the null backend has no window to present on");
+        const SurfaceId id{next_surface_++};
+        surfaces_.emplace(id.id, offscreen_size);
+        return id;
+    }
+    void destroySurface(SurfaceId id) override
+    {
+        assertDeviceThread("destroySurface");
+        if (surfaces_.erase(id.id) == 0)
+            throw DeviceError("NullDevice::destroySurface: no surface has id " + std::to_string(id.id));
+    }
     void submit(const Frame&) override { assertDeviceThread("submit"); }   // dropped
-    mcrf::Vector2u backbufferSize() const override { return headless_size_; }
-    void acquireBackbuffer() override { refuse("rendering"); }
-    void present() override { refuse("present"); }
+    mcrf::Vector2u backbufferSize(SurfaceId id) const override
+    {
+        auto it = surfaces_.find(id.id);
+        if (it == surfaces_.end())
+            throw DeviceError("NullDevice::backbufferSize: no surface has id " + std::to_string(id.id));
+        return it->second;
+    }
+    void acquireBackbuffer(SurfaceId) override { refuse("rendering"); }
+    void present(SurfaceId) override { refuse("present"); }
 
     unsigned nativeTexture(TextureHandle) override { refuse("a native GL texture (3D)"); }
-    void runNative(TextureHandle, const std::function<void()>&) override
+    void runNative(SurfaceId, TextureHandle, const std::function<void()>&) override
     {
         refuse("native GL work (3D)");
     }
@@ -124,18 +148,16 @@ private:
     }
 
     Caps caps_;
-    mcrf::Vector2u headless_size_;
     std::unordered_map<std::uint32_t, mcrf::Vector2u> sizes_;
-    std::uint32_t next_texture_ = 1;
+    std::unordered_map<std::uint32_t, mcrf::Vector2u> surfaces_;   // offscreen surfaces' sizes
+    std::uint32_t next_texture_ = 1, next_surface_ = 1;
 };
 
 } // namespace
 
-std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size)
+std::unique_ptr<RenderDevice> createDevice()
 {
-    // NullPlatform's window cannot be opened, so the engine never has one to give.
-    if (window) throw DeviceError("NullDevice: the null backend has no window to present on");
-    return std::make_unique<NullDevice>(headless_size);
+    return std::make_unique<NullDevice>();
 }
 
 } // namespace mcrf::render

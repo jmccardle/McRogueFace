@@ -1180,6 +1180,47 @@ def t_version(expected):
     return t
 
 
+# #731 B6: a game that quits (mcrfpy.exit(): the main loop stops, then GameEngine::cleanup()
+# destroys the window's render surface and closes the window) does so without an error. The
+# SDL3 device used to move its GL context to a hidden SDL window of its own there; on the web
+# every SDL window is the page's #canvas (SDL's Emscripten_CreateWindow) and the WebGL context
+# cannot be made current on another window (Emscripten_GLES_MakeCurrent), so the page printed
+# "internal error: destroying window 0's render surface". Runs last: the main loop is gone.
+# The canvas is reported, not checked: SDL sizes a destroyed window's canvas to 0x0
+# (Emscripten_DestroyWindow), which is the game's window closing, not this.
+QUIT_TIMEOUT_MS = 5000
+
+
+def t_quit(console_errors):
+    def t(page):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+        before = len(console_errors)
+        rp(page, "import mcrfpy; mcrfpy.exit()")
+        # cleanup() has run once the engine is gone: current_scene then raises.
+        try:
+            page.wait_for_function(
+                "() => Module.ccall('run_python_string_with_output', 'string', ['string'],"
+                " ['import mcrfpy\\ntry:\\n    mcrfpy.current_scene\\nexcept RuntimeError as e:\\n"
+                "    print(e)']).includes('No game engine initialized')",
+                timeout=QUIT_TIMEOUT_MS, polling=50)
+            cleaned_up = True
+        except PlaywrightTimeout:
+            cleaned_up = False
+        errors = [ANSI_ESCAPE.sub("", c) for c in console_errors[before:]]
+        internal = [e for e in errors if "internal error" in e]
+        canvas = page.evaluate("() => { const c = document.querySelector('#canvas');"
+                               " return c ? c.width + 'x' + c.height : 'none'; }")
+        if cleaned_up and not internal:
+            return True, f"mcrfpy.exit(): the engine cleaned up, no internal error (canvas {canvas})"
+        why = []
+        if not cleaned_up:
+            why.append(f"the engine was still there {QUIT_TIMEOUT_MS} ms after mcrfpy.exit()")
+        if internal:
+            why.append(f"the page printed {internal[0].strip()!r}")
+        return False, "quitting failed: " + "; ".join(why) + f" (canvas {canvas})"
+    return t
+
+
 # Readiness without Module.calledRun (current emsdk no longer exposes it, #512).
 # Calling a native function before the runtime is initialised is not a safe probe: with
 # ASSERTIONS it abort()s the module for good. So the page tells us instead: before any page
@@ -1277,7 +1318,8 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         # prints is the default game's output and nothing else.
         tests = ([("default_game_boot", t_default_game_boot(console_errors)),
                   ("cookbook_launcher", t_cookbook_launcher)] + TESTS
-                 + ([("version", t_version(expect_version))] if expect_version else []))
+                 + ([("version", t_version(expect_version))] if expect_version else [])
+                 + [("quit", t_quit(console_errors))])   # last: it ends the main loop
         for name, fn in tests:
             t0 = time.time()
             try:

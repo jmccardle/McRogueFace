@@ -20,10 +20,10 @@ namespace mcrf::render {
 
 class SfmlDevice final : public RenderDevice {
 public:
-    // The backbuffer is `window`, or (window null, --headless) an offscreen render texture of
-    // `headless_size`, created when a pass first draws into it (#451: the engine checks for a
-    // display before it renders).
-    SfmlDevice(sf::RenderWindow* window, mcrf::Vector2u headless_size);
+    // Surfaces (#731 B6): one on a window (SFML makes a GL context per window; this backend
+    // presents on one), and any number offscreen: a render texture each, created when a pass
+    // first draws into it (#451: the engine checks for a display before it renders).
+    SfmlDevice();
     ~SfmlDevice() override;
 
     const Caps& caps() const override;
@@ -34,18 +34,21 @@ public:
     void upload(TextureHandle, mcrf::IntRect region, const std::uint8_t* rgba,
                 std::size_t row_bytes) override;
     Image read(TextureHandle, mcrf::IntRect region) override;
-    Image readBackbuffer() override;
+    Image readBackbuffer(SurfaceId) override;
 
     ShaderHandle createShader(std::string_view fragment_source) override;
     void destroyShader(ShaderHandle) override;
 
+    SurfaceId createSurface(platform::Window* window, mcrf::Vector2u offscreen_size) override;
+    void destroySurface(SurfaceId) override;
     void submit(const Frame&) override;
-    mcrf::Vector2u backbufferSize() const override;
-    void acquireBackbuffer() override;
-    void present() override;
+    mcrf::Vector2u backbufferSize(SurfaceId) const override;
+    void acquireBackbuffer(SurfaceId) override;
+    void present(SurfaceId) override;
 
     unsigned nativeTexture(TextureHandle) override;
-    void runNative(TextureHandle target, const std::function<void()>& gl_work) override;
+    void runNative(SurfaceId surface, TextureHandle target,
+                   const std::function<void()>& gl_work) override;
 
 private:
     struct TextureSlot {
@@ -69,15 +72,23 @@ private:
     ShaderSlot& shader(ShaderHandle, const char* what);
     void drawOn(sf::RenderTarget& target, const DrawCmd& cmd, const Vertex* vertices,
                 const Uniform* uniforms);
-    // The window, or the headless render texture (created here on first use).
-    sf::RenderTarget& backbuffer();
-    // The backend target a handle names: the backbuffer for null, else a render target's
-    // texture (DeviceError for a plain texture or an unknown handle).
-    sf::RenderTarget& targetOf(TextureHandle h, const char* what);
+    struct SurfaceSlot {
+        sf::RenderWindow* window = nullptr;           // a window's surface, or
+        mcrf::Vector2u size;                          // an offscreen one of this size,
+        std::unique_ptr<sf::RenderTexture> offscreen; // made on first use
+    };
+    const SurfaceSlot& surface(SurfaceId, const char* what) const;
+    SurfaceSlot& surface(SurfaceId s, const char* what) {
+        return const_cast<SurfaceSlot&>(static_cast<const SfmlDevice*>(this)->surface(s, what));
+    }
+    // The surface's window, or its offscreen render texture (created here on first use).
+    sf::RenderTarget& backbuffer(SurfaceId, const char* what);
+    // The backend target a handle names: `surface`'s backbuffer for null, else a render
+    // target's texture (DeviceError for a plain texture or an unknown handle).
+    sf::RenderTarget& targetOf(SurfaceId surface, TextureHandle h, const char* what);
 
-    sf::RenderWindow* window_ = nullptr;
-    mcrf::Vector2u headless_size_;
-    std::unique_ptr<sf::RenderTexture> headless_;
+    std::unordered_map<std::uint32_t, SurfaceSlot> surfaces_;
+    std::uint32_t next_surface_ = 1;
     mutable std::once_flag caps_once_;   // caps() may be first called off the device thread
     mutable std::unique_ptr<Caps> caps_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;

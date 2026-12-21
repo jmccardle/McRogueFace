@@ -1,29 +1,31 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "InputEvent.h"   // mcrf::WindowId
 
 // Forward declarations
 class GameEngine;
+namespace mcrf { struct EngineWindow; }
 
-// Python object structure for Window singleton
+// #731 B6: an mcrfpy.Window is a view onto one of the engine's windows (src/EngineWindow.h),
+// named by its id; an identity type (PyWrap.h): one wrapper per window, kept alive by the
+// window's identity pin while the engine has the window.
 typedef struct {
     PyObject_HEAD
-    // No data - Window is a singleton that accesses GameEngine
+    mcrf::WindowId id;      // the EngineWindow this is (0: the main window)
     PyObject* weakreflist;  // Required by the wrapper cache (#430)
 } PyWindowObject;
 
-// C++ interface for the Window singleton
 class PyWindow
 {
 public:
     // Static methods for Python type
     static PyObject* get(PyObject* cls, PyObject* args);
-    // The one Window object, created on first use and never freed (#184, #430).
-    // Both mcrfpy.window and Window.get() return it. New reference, or nullptr with
-    // an error set.
+    // THE wrapper of `window`: the live one, else a new registered one, pinned while the
+    // engine has the window. New reference, or nullptr with an error set.
+    static PyObject* pyobject_for(mcrf::EngineWindow& window);
+    // The main window's wrapper: mcrfpy.window and Window.get() (#184, #430).
     static PyObject* instance();
-    // #468: drop the singleton's strong reference, and the focus callbacks (#591).
-    static void release_instance();
     static PyObject* repr(PyWindowObject* self);
     
     // Getters and setters for window properties
@@ -55,9 +57,13 @@ public:
     static PyObject* get_on_unfocus(PyWindowObject* self, void* closure);
     static int set_on_unfocus(PyWindowObject* self, PyObject* value, void* closure);
     static PyObject* get_focused(PyWindowObject* self, void* closure);
-    // #591: run on_focus (gained) or on_unfocus (lost), if set. Called by GameEngine when
-    // the window's focus changes; errors go through mcrf::print_callback_error (#569).
-    static void call_focus_callback(bool gained);
+    // #731 B6: the window's scene (mcrfpy.current_scene is the main window's)
+    static PyObject* get_scene(PyWindowObject* self, void* closure);
+    static int set_scene(PyWindowObject* self, PyObject* value, void* closure);
+    // #591: run `window`'s on_focus (gained) or on_unfocus (lost), if set. Called by
+    // GameEngine when the window's focus changes; errors go through
+    // mcrf::print_callback_error (#569).
+    static void call_focus_callback(mcrf::EngineWindow& window, bool gained);
     
     // Methods
     static PyObject* center(PyWindowObject* self, PyObject* args);
@@ -75,18 +81,27 @@ namespace mcrfpydef {
         .tp_basicsize = sizeof(PyWindowObject),
         .tp_itemsize = 0,
         .tp_dealloc = (destructor)[](PyObject* self) {
-            // Never reached in practice: PyWindow::instance() holds the singleton.
+            // While the engine has the window its identity pin holds the wrapper; after that
+            // (exit teardown, #468) the wrapper dies with its last reference.
             if (((PyWindowObject*)self)->weakreflist) PyObject_ClearWeakRefs(self);
             Py_TYPE(self)->tp_free(self);
         },
         .tp_repr = (reprfunc)PyWindow::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT,
-        .tp_doc = PyDoc_STR("Window singleton for accessing and modifying the game window properties"),
+        .tp_doc = PyDoc_STR(
+            "Window()\n\n"
+            "A window of the game: its scene, size, title, scaling and focus. mcrfpy.window (or "
+            "Window.get()) is the main window, the only one in this version: Window() raises "
+            "RuntimeError (#732).\n\n"
+            "Properties:\n"
+            "    scene (Scene | None): the scene the window shows; mcrfpy.current_scene is "
+            "mcrfpy.window.scene.\n"),
         .tp_weaklistoffset = offsetof(PyWindowObject, weakreflist),
         .tp_methods = nullptr,  // Set in McRFPy_API.cpp after definition
         .tp_getset = nullptr,   // Set in McRFPy_API.cpp after definition
         .tp_new = [](PyTypeObject* type, PyObject* args, PyObject* kwds) -> PyObject* {
-            PyErr_SetString(PyExc_TypeError, "Cannot instantiate Window. Use Window.get() to access the singleton.");
+            // #731 B6: a window is opened by the engine; a second one is #732.
+            PyErr_SetString(PyExc_RuntimeError, "a second window is not available in this version (#732)");
             return NULL;
         }
     };

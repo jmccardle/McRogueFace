@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <string_view>
 
+namespace mcrf::platform { class Window; }
+
 namespace mcrf::render {
 
 struct DeviceError : std::runtime_error { using std::runtime_error::runtime_error; };
@@ -34,30 +36,41 @@ public:
                         std::size_t row_bytes) = 0;
     // Synchronous. Throw DeviceError when !caps().readback or the read fails.
     virtual Image read(TextureHandle, mcrf::IntRect region) = 0;
-    virtual Image readBackbuffer() = 0;
+    virtual Image readBackbuffer(SurfaceId) = 0;
 
     // Shaders: fragment source in caps().shader_dialect. Throws ShaderError with the info log.
     virtual ShaderHandle createShader(std::string_view fragment_source) = 0;
     virtual void destroyShader(ShaderHandle) = 0;
 
+    // Surfaces (#731 B6, plan-731 9.1): one per window. `window` is the platform window the
+    // surface presents on (this build's platform::createWindow() made it, open); null makes an
+    // offscreen surface of `offscreen_size`, whose buffer is created when a pass first draws
+    // into it (#451: making a surface needs no display). A device that cannot present on a
+    // window, or on another one, throws DeviceError. destroySurface() before the window closes;
+    // its frames must all have been submitted.
+    virtual SurfaceId createSurface(platform::Window* window, mcrf::Vector2u offscreen_size) = 0;
+    virtual void destroySurface(SurfaceId) = 0;
+
     // Frames: runs the passes in order (post-order, see Frame), each from its start: clear the
     // whole target if the pass says so (else keep its contents), set its view, then its draws
-    // in order. Never nested. A texture, shader or target a command names stays alive until
-    // submit returns (render/Texture.h: recorded uses). Errors here are internal ones: the
-    // context validates what a caller can get wrong when it records.
+    // in order; a pass with a null target draws into frame.surface's backbuffer. Never nested.
+    // A texture, shader or target a command names stays alive until submit returns
+    // (render/RenderContext.h: RECORDED USES). Errors here are internal ones: the context
+    // validates what a caller can get wrong when it records.
     virtual void submit(const Frame&) = 0;
-    virtual mcrf::Vector2u backbufferSize() const = 0;
-    // Make the backbuffer ready to be drawn into (the headless one is created here, #451).
-    // Throws DeviceError when it cannot be. The context calls it when a backbuffer pass opens,
-    // so the failure is reported where the pass is asked for, not at submit.
-    virtual void acquireBackbuffer() = 0;
-    virtual void present() = 0;
+    // The surface's size: its window's, or the offscreen size. Never creates anything (#451).
+    virtual mcrf::Vector2u backbufferSize(SurfaceId) const = 0;
+    // Make the surface's backbuffer ready to be drawn into (an offscreen one is created here,
+    // #451). Throws DeviceError when it cannot be. The context calls it when a backbuffer pass
+    // opens, so the failure is reported where the pass is asked for, not at submit.
+    virtual void acquireBackbuffer(SurfaceId) = 0;
+    virtual void present(SurfaceId) = 0;
 
     // The composite slot (3D, §2.6). Only when caps().native_gl.
     virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
     // Run raw GL at once, between submissions (RenderContext::runNative submits what it has
     // recorded first), on the device's GL context with `target`'s framebuffer bound (a render
-    // target, or null for the backbuffer). The contract, on every backend (#583): GL state
+    // target, or null for `surface`'s backbuffer). The contract, on every backend (#583): GL state
     // that gl_work changes or leaves behind never reaches a later draw of the device, whether
     // gl_work returns or throws; gl_work starts from no promised state beyond the bound
     // framebuffer, and sets whatever it relies on. How a backend keeps it is its own: the
@@ -65,7 +78,8 @@ public:
     // which caches no GL state, there is nothing to save); the SDL3 backend
     // saves nothing and sets every piece of state it relies on at the start of each pass and
     // after gl_work. A device without caps().native_gl throws DeviceError.
-    virtual void runNative(TextureHandle target, const std::function<void()>& gl_work) = 0;
+    virtual void runNative(SurfaceId surface, TextureHandle target,
+                           const std::function<void()>& gl_work) = 0;
 };
 
 } // namespace mcrf::render

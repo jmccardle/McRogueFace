@@ -24,7 +24,67 @@ namespace {
 constexpr unsigned kTransientIdleLimit = 240;
 } // namespace
 
-RenderContext::~RenderContext() = default;
+RenderContext::RenderContext(RenderDevice& device, SurfaceId surface)
+    : device_(device), surface_(surface) {
+    frame_.surface = surface;
+    detail::attachRecordedUses(&uses_);
+}
+
+RenderContext::~RenderContext() { detail::detachRecordedUses(&uses_); }
+
+// ---- Recorded uses ------------------------------------------------------------------------
+
+void RenderContext::noteRecordedWrite(TextureHandle target) {
+    if (target) detail::noteWrite(uses_, target);
+    else detail::noteWrite(uses_, surface_);
+}
+
+bool RenderContext::hasRecordedUse(TextureHandle h) const { return detail::hasUse(uses_, h); }
+bool RenderContext::hasRecordedWrite(TextureHandle h) const { return detail::hasWrite(uses_, h); }
+bool RenderContext::recordedUse(TextureHandle h) { return detail::anyUse(h); }
+bool RenderContext::recordedUse(ShaderHandle h) { return detail::anyUse(h); }
+bool RenderContext::recordedWrite(TextureHandle h) { return detail::anyWrite(h); }
+bool RenderContext::recordedWrite(SurfaceId s) { return detail::anyWrite(s); }
+
+void RenderContext::assertNotRecorded(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedUse(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: texture %u uploaded after a recorded use in "
+                     "the same frame (#755 S8: the recorded draw would see the new texels)\n",
+                     what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
+}
+
+void RenderContext::assertNoRecordedWrite(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedWrite(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: target %u read while a recorded pass has not "
+                     "drawn it yet (#755 S8: submit first, RenderContext::read)\n", what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
+}
+
+void RenderContext::assertNoRecordedWrite(SurfaceId s, const char* what) {
+#ifndef NDEBUG
+    if (recordedWrite(s)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: surface %u read while a recorded pass has not "
+                     "drawn it yet (#755 S8: submit first, RenderContext::read)\n", what, s.id);
+        std::abort();
+    }
+#else
+    (void)s; (void)what;
+#endif
+}
 
 void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandle texture,
                          Pipeline pipeline, UniformSpan uniforms) {
@@ -207,8 +267,8 @@ RenderContext::PassScope RenderContext::beginPass(const Target& target, std::opt
 
 RenderContext::PassScope RenderContext::beginBackbufferPass(std::optional<mcrf::Color> clear,
                                                             const View& view) {
-    device_.acquireBackbuffer();   // throws DeviceError here, not at submit
-    return open(TextureHandle{}, device_.backbufferSize(), clear, view, true);
+    device_.acquireBackbuffer(surface_);   // throws DeviceError here, not at submit
+    return open(TextureHandle{}, device_.backbufferSize(surface_), clear, view, true);
 }
 
 RenderContext::PassScope RenderContext::pushView(const View& view) {
@@ -259,7 +319,7 @@ void RenderContext::flush() {
 
 Image RenderContext::read(TextureHandle target, mcrf::IntRect region) {
     flush();
-    if (!target) return device_.readBackbuffer();
+    if (!target) return device_.readBackbuffer(surface_);
     return device_.read(target, region);
 }
 
@@ -316,7 +376,7 @@ void RenderContext::runNative(const std::function<void()>& gl_work) {
         throw DeviceError("RenderContext::runNative: this device has no native GL");
     requireTarget();
     flush();
-    device_.runNative(passes_.back().target, gl_work);
+    device_.runNative(surface_, passes_.back().target, gl_work);
 }
 
 } // namespace mcrf::render

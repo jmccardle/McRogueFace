@@ -20,6 +20,7 @@
 #include "platform/Platform.h"
 #include "EngineOverlay.h"
 #include "devtools/DevTools.h"
+#include "EngineWindow.h"   // #731 B6: what is per window
 #include <optional>
 #include <deque>
 #include <functional>
@@ -314,24 +315,19 @@ public:
     // Forward declare nested class so private section can use it
     class ProfilerOverlay;
 
-    // Viewport modes (moved here so private section can use it)
-    enum class ViewportMode {
-        Center,     // 1:1 pixels, viewport centered in window
-        Stretch,    // viewport size = window size, doesn't respect aspect ratio
-        Fit         // maintains original aspect ratio, leaves black bars
-    };
+    // Viewport modes (#731 B6: per window, src/EngineWindow.h)
+    using ViewportMode = mcrf::ViewportMode;
 
 private:
-    // #755: the window (events, title, size, focus) is the platform backend's. Null headless.
-    std::unique_ptr<mcrf::platform::Window> platform_window;
-    // --headless: the size of the device's offscreen backbuffer, which the device creates on
-    // the first draw into it (#451: renderSize() never needs a display).
-    mcrf::Vector2u headless_size{1024, 768};
-    // #755: this window's render device and context (plan-755 §2.2-2.3). The device is made
-    // by render::createDevice() (render/DeviceFactory.h) and owns the backbuffer (the window, or the headless buffer);
-    // the context is what every render() draws through.
+    // #755: the render device (plan-755 §2.2-2.3), made by render::createDevice()
+    // (render/DeviceFactory.h); every window's surface is on it (#731 B6, Q9).
     std::unique_ptr<mcrf::render::RenderDevice> render_device;
-    std::unique_ptr<mcrf::render::RenderContext> render_context;
+    // #731 B6: the windows (src/EngineWindow.h): each has its platform window (null headless),
+    // its surface on the device and its RenderContext, input, overlay, developer tools,
+    // current scene and view settings. One today, window 0; built in the constructor, before
+    // anything reads it, and never empty after. Declared after the device, so destroyed
+    // before it: a window's context and targets name the device's objects.
+    std::vector<std::unique_ptr<mcrf::EngineWindow>> windows;
     // #755 S5: the current scene drawn in one pass on `target` (null: the backbuffer), cleared
     // black, in `view`.
     void drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view);
@@ -357,12 +353,8 @@ private:
         void end() { if (active) { flag = saved; active = false; } }
         ~RenderScope() { end(); }
     };
-    // #568: windowed captures draw here, never into the window (whose back buffer is
-    // undefined after a swap, #554). Sized to the window; recreated when that changes.
-    mcrf::render::Target capture_target;
     mcrf::Clock clock;
     float frameTime;
-    std::string window_title;
     
     bool headless = false;
     McRogueFaceConfig config;
@@ -372,16 +364,9 @@ private:
     int simulation_time = 0;           // Simulated time in milliseconds (for headless mode)
     bool simulation_clock_paused = false;  // True when simulation is paused (waiting for step())
     
-    // Window state tracking
-    bool vsync_enabled = false;
-    unsigned int framerate_limit = 60;
-    
     // Scene transition state
     SceneTransition transition;
     
-    // Viewport system
-    mcrf::Vector2u gameResolution{1024, 768};  // Fixed game resolution
-    ViewportMode viewportMode = ViewportMode::Fit;
     // Where the game view sits in a target of `target` size, as fractions (the viewport
     // mode's letterboxing; gameViewFor() rounds it to pixels).
     mcrf::FloatRect viewportFraction(mcrf::Vector2u target) const;
@@ -411,7 +396,13 @@ private:
 public:
     mcrf::Clock runtime;
     std::map<std::string, std::shared_ptr<Timer>> timers;
-    std::string scene;
+    // #731 B6: window `id` (0, the main window, is the only one until #732). Throws
+    // std::logic_error for an id there is no window for.
+    mcrf::EngineWindow& window(mcrf::WindowId id);
+    mcrf::EngineWindow& mainWindow() { return *windows.front(); }
+    const mcrf::EngineWindow& mainWindow() const { return *windows.front(); }
+    // The main window's current scene's name (mcrfpy.current_scene is mcrfpy.window.scene).
+    const std::string& sceneName() const { return mainWindow().scene; }
     
     // Profiling metrics (struct defined above class)
     ProfilingMetrics metrics;
@@ -440,10 +431,10 @@ public:
     void setPause(bool);
     // #755: the platform window, or nullptr headless. Window state (title, size, focus,
     // cursor) goes through this, never through getWindow().
-    mcrf::platform::Window* platformWindow() { return platform_window.get(); }
+    mcrf::platform::Window* platformWindow() { return mainWindow().platform.get(); }
     // #755: the context render() draws through. A render outside a frame (a snapshot, a test
     // hook) opens its own pass on it, on its own target.
-    mcrf::render::RenderContext& renderContext() { return *render_context; }
+    mcrf::render::RenderContext& renderContext() { return *mainWindow().context; }
     // The size of the render target, whether or not it has been created.
     mcrf::Vector2u renderSize() const;
     void run();
@@ -454,6 +445,9 @@ public:
     void doFrame();  // Single frame update - extracted for Emscripten callback support
     bool isRunning() const { return running; }  // Check if engine should continue running
     void sUserInput();
+    // #731 B6: the engine window a platform event happened in (RawEvent::window; 0, said by no
+    // window, is the main one), or nullopt for a window the engine does not have.
+    std::optional<mcrf::WindowId> windowForEvent(std::uint32_t platform_window_id) const;
     void cleanup(); // Clean up Python references before destruction
     bool executeStartupScripts(); // Execute --exec scripts (called once after final engine setup)
     int getFrame() { return currentFrame; }
@@ -464,7 +458,7 @@ public:
     bool isHeadless() const { return headless; }
     // #591: whether the window has keyboard focus, as the focus events last reported it
     // (mcrfpy.window.focused). Headless starts focused.
-    bool isWindowFocused() const { return main_input.focused; }
+    bool isWindowFocused() const { return mainWindow().input.focused; }
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
     void setExitOnException(bool enabled) { config.exit_on_exception = enabled; }  // #501
@@ -492,18 +486,18 @@ public:
 
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
-    mcrf::Vector2f pointerPosition() const { return main_input.pointer; }
+    mcrf::Vector2f pointerPosition() const { return mainWindow().input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
     // events and queued events agree with what on_key is being told. Cleared on focus loss.
     using KeyModifiers = mcrf::Modifiers;
-    const KeyModifiers& keyModifiers() const { return main_input.mods; }
+    const KeyModifiers& keyModifiers() const { return mainWindow().input.mods; }
     // #549: true when the key event noted most recently was an auto-repeat (a KeyPressed
     // for a key that is already held). SFML does not flag repeats and SDL's flag does not
     // reach the shared Event, so the engine tracks held keys itself, from the event
     // stream, on every backend. routeEvent() updates it once per event, first.
-    bool keyEventIsRepeat() const { return main_input.key_event_repeat; }
+    bool keyEventIsRepeat() const { return mainWindow().input.key_event_repeat; }
     // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events
     // the game was given decide it: PRESSED/REPEATED set, RELEASED clears, focus loss clears
     // all. A key a developer tool owns (every key while a tool holds the overlay's focus, the
@@ -636,9 +630,6 @@ private:
     void hoverDiff(mcrf::WindowInput& in, const mcrf::InputEvent& ev, std::vector<HoverNow> now,
                    UIDrawable* target, bool moves);
 
-    mcrf::WindowInput main_input;                    // #730: window 0
-    mcrf::EngineOverlay main_overlay{0};             // #730: window 0's engine overlay
-    mcrf::DevTools main_devtools{main_overlay};      // #730: window 0's developer tools (after the overlay)
     std::optional<bool> dev_tools_enabled;           // #730 (D1): see devToolsEnabled()
     const mcrf::InputEvent* current_event = nullptr; // #730: see currentEvent()
     // Sets current_event for one dispatch and restores the outer one (an injected event nests).
@@ -659,18 +650,18 @@ private:
 public:
     
     // Window property accessors
-    const std::string& getWindowTitle() const { return window_title; }
+    const std::string& getWindowTitle() const { return mainWindow().title; }
     void setWindowTitle(const std::string& title);
-    bool getVSync() const { return vsync_enabled; }
+    bool getVSync() const { return mainWindow().vsync; }
     void setVSync(bool enabled);
-    unsigned int getFramerateLimit() const { return framerate_limit; }
+    unsigned int getFramerateLimit() const { return mainWindow().framerate_limit; }
     void setFramerateLimit(unsigned int limit);
     
     // Viewport system
     void setGameResolution(unsigned int width, unsigned int height);
-    mcrf::Vector2u getGameResolution() const { return gameResolution; }
+    mcrf::Vector2u getGameResolution() const { return mainWindow().game_resolution; }
     void setViewportMode(ViewportMode mode);
-    ViewportMode getViewportMode() const { return viewportMode; }
+    ViewportMode getViewportMode() const { return mainWindow().viewport_mode; }
     std::string getViewportModeString() const;
     mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
     // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
@@ -703,7 +694,7 @@ public:
     void renderScene(const mcrf::render::Target* target, const mcrf::render::View& view);
     // #568: THE capture every screenshot goes through. Draw, then capture: renders the
     // current state on demand into an offscreen target (headless: the device's offscreen
-    // backbuffer; windowed: capture_target, never the window) and reads it back into `out`
+    // backbuffer; windowed: the window's capture_target, never the window) and reads it back into `out`
     // (#755: RenderDevice::read), synchronously, on the device thread (runOnDeviceThread: a
     // lock holder's capture is drawn by the main thread while the holder waits),
     // wherever it is called -- inside a callback or outside, headless or windowed. A capture

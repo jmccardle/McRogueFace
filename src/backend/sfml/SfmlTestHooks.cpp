@@ -101,4 +101,10 @@ void make_unreadable(render::RenderDevice&, render::TextureHandle)
                              "target it can read is unreadable");
 }
 
+WindowGoneReport window_gone()
+{
+    throw std::runtime_error("the SFML backend presents on one window, which owns its own GL "
+                             "context: no context outlives it or moves off it");
+}
+
 } // namespace mcrf::testhooks::reference

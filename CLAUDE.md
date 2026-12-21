@@ -562,10 +562,27 @@ or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automat
 builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
 delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
 Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
-(`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
-also the backbuffer, so `createDevice()` is given the `platform::Window` and the backend reaches
-its own window type from it (`backend/sfml/SfmlWindow.h`, #755 S12); `Platform.h` names no
-backend type. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
+(`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). Events come from the free
+`platform::pollEvent(RawEvent&)` (one queue for every window; `RawEvent::window` is the
+platform window's `id()`, 0 when not said), which `GameEngine::windowForEvent` maps to an engine
+window id for `routeEvent` (#731 B6). The render seam: one device draws every window; a window is
+a **surface** on it (`RenderDevice::createSurface(window, offscreen_size)`, a `SurfaceId`; a null
+window makes an offscreen surface, the headless backbuffer), and the backend reaches its own
+window type from the `platform::Window` (`backend/sfml/SfmlWindow.h`, #755 S12). Backbuffer
+calls (`acquireBackbuffer`, `present`, `readBackbuffer`, `backbufferSize`, `runNative`) and a
+`render::Frame` name their surface; a `RenderContext` is made for one. `Platform.h` names no
+backend type.
+
+**Windows (#731 B6).** What is per window is `mcrf::EngineWindow` (`src/EngineWindow.h`): its
+platform window (null headless), surface, `RenderContext`, `WindowInput`, `EngineOverlay`,
+`DevTools`, current scene name, game resolution and scaling mode, title, vsync, frame limit and its
+Python half (the `mcrfpy.Window` serial and identity pin, the focus callbacks). `GameEngine::windows`
+holds them (one, window 0, until #732); `window(id)`, `mainWindow()`, `windowInput(id)`,
+`overlay(id)`, `devTools(id)`, `renderContext()`, `platformWindow()` and `sceneName()` read it.
+`mcrfpy.Window` is an identity type (`PyWindow::pyobject_for`, pinned while the engine has the
+window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's scene, and
+`mcrfpy.current_scene` is exactly `mcrfpy.window.scene` (the module property calls the Window
+getter and setter; `PySceneClass::scene_of` / `set_scene_of`). Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
 `sf::Clock`.
 
 ### SDL2 Backend Architecture
@@ -1079,8 +1096,11 @@ ends when the inner opens and resumes, no clear, its own view, when it closes), 
 in the order immediate mode drew them: post-order, and a target drawn, sampled and drawn again
 in one frame or a `pushView` behave as before; transients stay lent until after the submit. (2)
 A texture, target or shader released on the device thread while a recorded command names it is
-queued (`render::noteRecordedUse`/`recordedUse` in `src/render/Texture.h`) and destroyed after
-the submit. (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
+queued and destroyed after the submit. Recorded uses are per `RenderContext` (#731 B6: one per
+window): each notes what its unsubmitted commands name and its passes write (a backbuffer by
+`SurfaceId`), and forgets only its own at its submit; a release waits until NO live context names
+the handle (`RenderContext::recordedUse` and friends, statics over every context; the registry in
+`src/render/Texture.cpp`). (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
 `assertNotRecorded`): the glyph cache gives such a page a new texture and lets the old one live
 until the submit (`GlyphCache::texture`), which is also what keeps a page that grows mid-frame
 correct for the draws recorded against its old size. (4) Read inside a render with
@@ -1279,8 +1299,8 @@ the interpreter is torn down (recorded at `claimClock()`). The clock owner's own
 stepping but stays alive while a non-daemon thread waits in `lock()` still hangs the exit.
 
 **Engine overlay (#730).** `mcrf::EngineOverlay` (`src/EngineOverlay.h`) is an engine-owned
-root, one per window, owned by `GameEngine` beside the window's `WindowInput`
-(`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
+root, one per window, owned by the window's `EngineWindow` beside its `WindowInput`
+(`mainWindow().overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
 content (the developer tools are its first occupant). Content joins and leaves only through
 `add()`/`remove()`. **Draw slot:** `doFrame()` only, a second pass on the backbuffer after the
 scene and the profiler, in window pixels (`EngineOverlay::view()`, not the game view), and not at
@@ -1311,7 +1331,7 @@ anything Python it ever holds in `EngineOverlay::release()` (called by
 holds it absent from children/find/screenshots/hit-testing and `devtools_launcher_test.py` has
 it survive the launcher.
 
-**Developer tools (#730).** `mcrf::DevTools` (`src/devtools/DevTools.h`, `GameEngine::main_devtools`,
+**Developer tools (#730).** `mcrf::DevTools` (`src/devtools/DevTools.h`, the window's `EngineWindow::devtools`,
 `devTools(id)`) owns the console (`ConsolePanel`), the code editor (`EditorPanel`) and the scene
 explorer (`ExplorerPanel`, over `SceneTreeModel`): `UIPanel` subclasses built from the engine
 widgets, on the engine overlay, built lazily on first open, hidden by removal from the overlay.

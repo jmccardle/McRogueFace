@@ -35,7 +35,7 @@ public:
     void setCursorVisible(bool) override { closed(); }
     void setCursorGrabbed(bool) override { closed(); }
 
-    bool pollEvent(RawEvent&) override { return false; }
+    std::uint32_t id() const override { return 0; }   // never open
 
 private:
     // Never reached: create() throws, and GameEngine makes no window when headless.
@@ -59,6 +59,8 @@ public:
 } // namespace
 
 std::unique_ptr<Window> createWindow() { return std::make_unique<NullWindow>(); }
+
+bool pollEvent(RawEvent&) { return false; }   // no window, no events
 
 Clipboard& clipboard()
 {
