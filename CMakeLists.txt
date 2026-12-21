@@ -255,10 +255,9 @@ if(MCRF_BACKEND STREQUAL "sfml" AND NOT MCRF_SDL2)
     # Add GLAD for OpenGL function loading (needed for 3D rendering on SFML)
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
-if(MCRF_BACKEND STREQUAL "sdl3")
-    # The GL 3.3 core + GLES 3.0 loader (src/3d/GL.h). The web build still compiles it until
-    # step B7, though its 3D code already uses Emscripten's <GLES3/gl3.h> (GL.h, B2); nothing
-    # calls through it before the device has a context (B4).
+if(MCRF_BACKEND STREQUAL "sdl3" AND NOT EMSCRIPTEN)
+    # The GL 3.3 core + GLES 3.0 loader (src/3d/GL.h, backend/sdl3/Sdl3GL.h), desktop only: the
+    # web links WebGL 2 directly through Emscripten's <GLES3/gl3.h> (#731 B7).
     list(APPEND SOURCES "${CMAKE_SOURCE_DIR}/src/3d/glad.c")
 endif()
 
