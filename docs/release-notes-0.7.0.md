@@ -1,0 +1,82 @@
+# McRogueFace 0.7.0 — release notes
+
+> Changes since the `0.6.0` tag.
+
+0.7.0 has one backend, SDL 3, for Linux, Windows and the web. The engine draws with its own
+renderer on OpenGL 3.3 core, OpenGL ES 3.0 or WebGL 2, and plays audio through SDL_mixer 3.
+SFML, OpenAL and the SDL2 web layer are gone. Pictures are unchanged: all 358 documentation
+screenshots are byte for byte those of 0.6's renderer, on the core and on the ES context.
+
+## Breaking changes and upgrade notes
+
+| Change | What to do |
+|---|---|
+| **Shaders are written in one dialect** ([shaders.md](shaders.md), #731). The web takes the same source as the desktop. Old constructs raise `ValueError` naming the construct, its line and what to write instead; nothing is translated. | Port with the table below. A mechanical port draws the same pixels as before. |
+| **Web keys are the letter on the key**, as the desktop's always were: on an AZERTY keyboard the key left of S is `Key.Q` on both. Position-based input is not offered. `Key` values are unchanged. | Nothing on the desktop. A web game that assumed key positions should read the letter. |
+| **No text while Ctrl or Alt is held** (#770): Alt+A no longer calls `on_text("a")` on Linux. Backspace, Tab, Enter and Escape never arrive as text (they did not reach `on_text` before either). | Handle chords in `on_key`. |
+| **`mcrfpy.Window()` raises `RuntimeError`** (one window; a second is #732). `mcrfpy.current_scene` is `mcrfpy.window.scene`; read with no engine (after a quit on the web) it raises `RuntimeError` where it returned `None`. The setter's `TypeError` reads `Window.scene / current_scene must be a Scene or a scene name (str), not <type>`. | Use `mcrfpy.window` or `Window.get()`. |
+| **`Sound.pitch` must be within 0.01..100**; `ValueError` otherwise, NaN and inf included. | Clamp pitches before setting them. |
+| **An OGG file with loop tags is refused** ("the file never ends", #772). | Strip the loop tags. |
+| **Linux host packages changed** (see Packages). `ALSOFT_DRIVERS` does nothing. | On a machine without sound use `--audio-off` or `SDL_AUDIO_DRIVER=dummy`. |
+| **OpenGL 3.3 or OpenGL ES 3.0 is required.** 0.6 asked SFML for its default context, with no minimum version. | Nothing on current desktops; `MCRF_GL=es` forces ES 3.0. |
+| **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
+
+Shader migration, from `docs/shaders.md` section 5:
+
+| Old | Now |
+|---|---|
+| `uniform sampler2D texture;` | remove it (the engine declares `mcrf_texture`) |
+| `texture2D(texture, gl_TexCoord[0].xy)` | `texture(mcrf_texture, mcrf_uv)` |
+| `gl_TexCoord[0].xy` | `mcrf_uv` (the same values: it was already 1 at the top) |
+| `gl_Color` | `mcrf_color` |
+| `gl_FragColor = ...` | `mcrf_out = ...` |
+| `#version ...` | remove it |
+| web: `u_texture`, `v_texcoord`, `v_color`, `precision ...` | `mcrf_texture`, `mcrf_uv`, `mcrf_color`; no precision line is needed |
+
+## New
+
+- `Window.scene`, the window's scene; `mcrfpy.current_scene` is the same property.
+- The web plays FLAC and MP3 as well as WAV and OGG, and `Music.duration` is the file's there.
+- `framerate_limit` works on the web; `vsync` is stored there and has no effect (the browser
+  presents in step with the display).
+- The engine falls back to OpenGL ES 3.0 where 3.3 core is missing, with one warning;
+  `MCRF_GL=core|es` forces one.
+- Native Wayland where there is no X server (X11 is preferred; `SDL_VIDEO_DRIVER` overrides).
+- Audio through PipeWire or PulseAudio when one runs, else ALSA.
+- A shader compile error on the web is a `ValueError` with the browser's log (#769).
+- `make shots` renders every snippet on an OpenGL 3.3 core and an OpenGL ES 3.0 context and
+  requires them byte-identical; `make test` runs the suite, then the shots.
+- `make test-wasm-diff` compares every snippet in a web build with the desktop shots: a triage
+  tool, not a gate (`tests/wasm/README.md`).
+
+## Fixes
+
+- A resized or fullscreen-toggled window keeps its style, vsync and frame limit, and
+  `fullscreen` is stored rather than guessed from the window size (#757).
+- `vsync` reads back False, with one warning, when the driver refuses the swap interval; it
+  read back the request.
+- On the web, `vsync` no longer replaces `framerate_limit` pacing.
+
+## Packages
+
+- **Linux** (`McRogueFace-<v>-Linux.tar.gz`): `lib/` ships `libSDL3.so.0` and
+  `libSDL3_mixer.so.0` with CPython and libtcod, and no longer SFML or libFLAC. Host packages:
+
+  ```bash
+  sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
+      libfreetype6 libasound2t64
+  sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 libncursesw6 \
+      libuuid1 libbz2-1.0 liblzma5 libzstd1
+  # recommended: the sound servers' clients and native Wayland
+  sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
+      libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
+  ```
+
+  The floor is unchanged: Debian 13 / Ubuntu 24.04 (glibc 2.38).
+- **Windows** (`McRogueFace-<v>-Windows.zip`): `SDL3.dll` and `SDL3_mixer.dll`; no SFML DLLs,
+  `openal32.dll` or libFLAC.
+- **Web** (`McRogueFace-<v>-WASM.zip`): SDL 3 and SDL_mixer 3 linked statically, built from the
+  same submodules (not Emscripten's ports).
+- **Licences** (`THIRD_PARTY_LICENSES.md`): SDL 3 and SDL_mixer 3 (zlib), dr_flac and dr_mp3
+  (public domain or MIT-0), stb_vorbis (MIT or public domain). OpenAL Soft, the one LGPL
+  component, is gone, as are libFLAC, libogg, libvorbis and SDL2_mixer.
