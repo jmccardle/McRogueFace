@@ -4,7 +4,7 @@ target in headless mode). Exercises render + update + animation together so
 Callgrind/perf surface where the ENGINE actually spends time -- not a microbench.
 
 NOTE: forcing renders via automation.screenshot() means ~96% of instructions go
-to PNG encoding (libsfml stbi_zlib_compress). See docs/profiling.md "screenshot/
+to PNG encoding (stbi_zlib_compress). See docs/profiling.md "screenshot/
 PNG trap": profile update/animation with step()-only, or subtract stbi_* symbols.
 This workload found #348 (get_grid alloc churn).
 

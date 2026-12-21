@@ -64,7 +64,7 @@ cd build && MCRF_PERF_TRAMPOLINE=1 gdb -q -batch -x ../tools/fp_walk_gdb.py \
   even with `-mno-omit-leaf-frame-pointer`. A sample in such a leaf hides that leaf's
   immediate caller, but the chain is never broken. The regression test allows these and
   rejects any frameless function that makes a call.
-- **libtcod and SFML** are prebuilt in `__lib/` without frame pointers. That only
+- **libtcod, SDL3 and SDL3_mixer** are prebuilt in `__lib/` without frame pointers. That only
   matters for code they call *back* into (for example a Python A* heuristic called from
   libtcod). Samples inside them still show their callers via the engine's frames.
 - **libpython** keeps its `.symtab` (`build_python.sh` uses `--strip-debug`, ~+1 MB
@@ -131,12 +131,13 @@ great for "did this do less work," not for real-time behavior.
 
 ## Profiling the render path — and the screenshot/PNG trap
 
-In headless mode `mcrfpy.step()` does **not** render (the render path is stubbed); the
+In headless mode `mcrfpy.step()` does **not** render (`step()` never draws); the
 only way to force a real render is `automation.screenshot()`, which flushes the
 off-screen target to a PNG. (Every screenshot renders the current state, then saves
 it, wherever it is called, #568: one render per screenshot, and none otherwise.) That has a sharp consequence for profiling: **PNG encoding
 dominates the profile**. On a representative full-loop workload, ~96% of instructions
-landed in libsfml's `stbi_zlib_compress` / `stbiw__encode_png_line` — the actual engine
+landed in the engine's PNG encoder (`stbi_zlib_compress` / `stbiw__encode_png_line`,
+`src/render/stb/`) — the actual engine
 render/update/animation work was buried under 3%.
 
 Implications:
@@ -145,7 +146,7 @@ Implications:
   screenshots — the render cost (and the PNG artifact) is absent, so engine work is the
   whole profile.
 - To profile the **render path** itself, expect to subtract the PNG cost (filter out
-  `stbi_*` / libsfml-graphics symbols) or drive rendering by another means.
+  `stbi_*` symbols) or drive rendering by another means.
 - The per-frame PNG cost is an artifact of the screenshot *serialization format*, not of
   rendering. A faster capture path (e.g. QOI encoding, plus a McRogueFace-specific UI-tree
   serialization) is explored in the wiki proposal
@@ -157,7 +158,7 @@ forced renders) lives at `tests/benchmarks/profile_workload.py`.
 
 ## perf — real wall-clock sampling
 
-For the interactive game where you need actual time spent (draw calls, SFML/Python cost
+For the interactive game where you need actual time spent (draw calls, GL driver and Python cost
 Callgrind's model hides):
 
 ```bash
@@ -221,5 +222,5 @@ sudo sysctl kernel.perf_event_paranoid=1
 ## Notes
 
 - gprof is intentionally not used: it requires a `-pg` instrumentation recompile and
-  handles the Python/SFML shared libraries poorly.
+  handles the Python and SDL shared libraries poorly.
 - Clean up with `make clean-profile` (also covered by `make clean-all`).

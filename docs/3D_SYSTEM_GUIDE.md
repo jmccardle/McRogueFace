@@ -1110,10 +1110,10 @@ xvfb-run -a mcrogueface --headless --exec tests/snippets/520_3d_hello.py --scree
 
 ## 14. Platforms
 
-Desktop (Linux, Windows) is where this guide's behaviour is tested. The web build has the
-same 3D code with GLSL ES 2 shaders, but this batch of 3D changes (screenshots of 3D, clip
-planes, lighting, colours, pitch and roll, billboard sprites) has **not been verified on the
-web build**: see `docs/web-parity-matrix.md`.
+Desktop (Linux, Windows) is where this guide's behaviour is tested. The web build runs the same
+3D code and the same shader source on WebGL 2; snippets 520-531 are compared with the desktop
+by the snippet diff (a triage tool, not a gate), and `run_wasm_tests.py::viewport3d_pixels`
+checks one scene's pixels: see `docs/web-parity-matrix.md`.
 
 ---
 
