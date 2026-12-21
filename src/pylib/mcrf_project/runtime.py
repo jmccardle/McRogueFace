@@ -597,8 +597,10 @@ def web_archive(build, out):
     code panel, which the 0.2.8 WASM zip shipped by mistake."""
     build, out = Path(build), Path(out)
     cache = _cmake_cache(build)
-    if cache.get("MCRF_SDL2", "").upper() not in ("ON", "TRUE", "1", "YES"):
-        raise ProjectError("%s is not a web build (MCRF_SDL2 is off)" % build)
+    # Emscripten's toolchain caches EMSCRIPTEN=1: a web build on either backend (the shim's
+    # MCRF_SDL2, or MCRF_BACKEND=sdl3, #731 B7); a desktop build has none.
+    if cache.get("EMSCRIPTEN", "") != "1":
+        raise ProjectError("%s is not a web build (its CMakeCache.txt has no EMSCRIPTEN)" % build)
     if cache.get("MCRF_GAME_SHELL", "").upper() not in ("ON", "TRUE", "1", "YES"):
         raise ProjectError("%s uses the dev shell, with the REPL panel (MCRF_GAME_SHELL is off); "
                            "package a game-shell build such as build-wasm-game (make wasm-game)"

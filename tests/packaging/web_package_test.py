@@ -36,12 +36,13 @@ NOTICES = {n: (ROOT / n).read_bytes() for n in ("LICENSE.md", "THIRD_PARTY_LICEN
 FILES.update(NOTICES)
 
 
-def fake_build(root, name, game_shell=True, sdl2=True, skip=()):
+def fake_build(root, name, game_shell=True, web=True, skip=()):
+    # #731 B7: an SDL3 build's cache; a web one (emcmake) also carries EMSCRIPTEN.
     d = Path(root) / name
     d.mkdir()
     (d / "CMakeCache.txt").write_text(
-        "MCRF_SDL2:BOOL=%s\nMCRF_GAME_SHELL:BOOL=%s\n"
-        % ("ON" if sdl2 else "OFF", "ON" if game_shell else "OFF"))
+        "%sMCRF_BACKEND:STRING=sdl3\nMCRF_GAME_SHELL:BOOL=%s\n"
+        % ("EMSCRIPTEN:INTERNAL=1\n" if web else "", "ON" if game_shell else "OFF"))
     for n, data in FILES.items():
         if n not in skip:
             (d / n).write_bytes(data)
@@ -78,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print("2. it refuses builds that would ship the wrong thing")
     for label, build, needle in [
         ("dev/playground shell", fake_build(tmp, "dev", game_shell=False), "MCRF_GAME_SHELL"),
-        ("desktop build", fake_build(tmp, "desktop", sdl2=False), "MCRF_SDL2"),
+        ("desktop build", fake_build(tmp, "desktop", web=False), "EMSCRIPTEN"),
         ("missing .wasm", fake_build(tmp, "partial", skip=("mcrogueface.wasm",)), "mcrogueface.wasm"),
         ("no license notices", fake_build(tmp, "nonotice", skip=("THIRD_PARTY_LICENSES.md",)),
          "THIRD_PARTY_LICENSES.md"),
