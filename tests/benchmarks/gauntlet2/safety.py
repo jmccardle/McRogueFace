@@ -1,4 +1,4 @@
-"""Memory safety guards for The Gauntlet.
+"""Memory safety guards for Gauntlet 2 (copied from the old Gauntlet's safety.py, #781).
 
 The Gauntlet auto-ramps load geometrically until the frame budget breaks. Some
 trials (GRID TITAN especially) scale COST but not necessarily FRAME TIME with

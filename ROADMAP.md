@@ -77,7 +77,7 @@ Later (tier3/4): #471, #415, #439, #338, #152, #124, #107, #67, #62, #54, #70, #
 - Multi-tile entities (`sprite_grid` / `tile_width`) are never drawn.
 - Open #494 decisions: `Font(path)` raising IOError, the Windows build needing the `modules/SFML` submodule for FreeType headers, `bounds` being the ink box on desktop but the line box on web, and `Font.metrics` returning a plain tuple.
 - Machine concern: `~/.local/bin/python3.15` is a symlink into a `/tmp` scratchpad (3.15.0rc3); mcrf-term's `.venv` depends on it.
-- Gauntlet baseline (`tests/benchmarks/gauntlet/run_gauntlet.py`) should be recaptured on a quiet machine; resolution is ~2x too coarse (#472).
+- The Gauntlet was replaced by Gauntlet 2 (`tests/benchmarks/gauntlet2/`, #781): capacity search at ~10x the old resolution, P95/P99, a Capacity Score. Reference run: master 27a1709f, on-screen. A better entity scene is #782.
 
 ---
 

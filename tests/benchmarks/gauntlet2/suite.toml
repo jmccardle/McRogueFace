@@ -1,0 +1,165 @@
+# Gauntlet 2 suite definition (#781; design: akb 1333, task mcrogueface-benchmark-spec).
+#
+# Changing ANY scene parameter, tier, window length or search setting changes what a score
+# means: bump `version`. Scores compare only within one version (and one profile); the
+# runner refuses to compare results whose suite_hash differs.
+#
+# `frozen = false`: the tiers below are the spec's starting points, NOT calibrated (spec D4:
+# calibrate on llvmpipe so the middle tier sits near 60 FPS, then freeze). `runner.py
+# calibrate` proposes tiers; review them, copy them here, set frozen = true, version = 1.
+# Capacity search does not depend on the tiers (it starts at each scene's n0).
+
+[suite]
+name = "gauntlet2"
+version = 0
+frozen = false
+width = 1280
+height = 720
+budget_ms = 16.667
+event_k = 2
+
+[window]            # fixed tiers (spec D6)
+settle = 120
+warmup = 120
+measured = 1200
+cap_s = 60
+
+[search_window]     # capacity probes: settle 60 + measure 300 (~5 s at the budget)
+settle = 60
+warmup = 0
+measured = 300
+cap_s = 15
+
+[search]
+# resolution: steps per old Gauntlet level. The bisect stops when the bracket is within
+# growth ** (1 / resolution) - 1 of N* (growth 1.6 -> 4.8%, 1.4 -> 3.4%, 2.0 -> 7.2%),
+# about 10x the old ramp's resolution. runner.py / bridge.py --resolution refines it.
+resolution = 10
+warm_factor = 1.26      # bracket factor from a warm start (sqrt 1.6); cold starts double
+confirm = 3
+need = 2
+criterion = "p95_ms"     # spec D2: P95 at 16.7 ms
+mem_budget_mb = 2048     # predicted-footprint cap (GRID TITAN's chunk textures, #469/#471)
+
+[smoke]             # per push / sanity only: tiny counts, ~30 frames, numbers not kept
+settle = 5
+warmup = 5
+measured = 30
+cap_s = 20
+search_settle = 3
+search_warmup = 3
+search_measured = 20
+
+[score]
+# spec D7: the headline Capacity Score is the geometric mean of N* over these scenes
+# S3 (grid_titan) is not in it: its memory cap (side 810) binds before the budget on
+# llvmpipe, so it would add a constant; it stays in the Gauntlet view with its bound.
+capacity_set = ["S1", "S2", "C2", "S6"]
+# searched as well, for the Gauntlet view only (every old trial gets a level)
+gauntlet_view = ["S1", "S2", "S3", "S4", "S5", "S6"]
+
+# ------------------------------------------------------------------ S: the old Gauntlet's six trials
+[scenes.S1]
+tiers = [600, 2400, 9600]
+smoke_tiers = [60]
+search = { n0 = 60, max_n = 200000, growth = 1.6 }
+
+[scenes.S2]
+tiers = [250, 1000, 4000]
+smoke_tiers = [60]
+search = { n0 = 60, max_n = 100000, growth = 1.6 }
+
+[scenes.S3]
+tiers = [64, 128, 256]       # tier jobs refuse a side over the memory prediction
+smoke_tiers = [20]
+search = { n0 = 20, max_n = 810, growth = 1.4 }   # 810: the old Gauntlet's own mem_predict stop
+
+[scenes.S4]
+tiers = [4, 16, 64]
+smoke_tiers = [1]
+search = { n0 = 1, max_n = 100000, growth = 1.6 }
+
+[scenes.S5]
+tiers = [40, 160, 640]
+smoke_tiers = [20]
+search = { n0 = 20, max_n = 50000, growth = 1.6 }
+
+[scenes.S6]
+tiers = [400, 1600, 6400]
+smoke_tiers = [60]
+search = { n0 = 60, max_n = 200000, growth = 1.6 }
+
+# ------------------------------------------------------------------ C: churn
+[scenes.C1]
+params = { population = 4000 }
+smoke_params = { population = 60 }
+tiers = [0.01, 0.05, 0.2]
+smoke_tiers = [0.05]
+
+[scenes.C2]
+params = { population = 4000, k_frac = 0.05 }
+smoke_params = { population = 60, k_frac = 0.05 }
+tiers = [0.01, 0.05, 0.2]
+smoke_tiers = [0.05]
+search = { n0 = 250, max_n = 200000, growth = 2.0 }   # capacity variable: population P at k = 5%
+
+[scenes.C3]
+params = { lifetime = 30 }
+tiers = [50, 200, 800]
+smoke_tiers = [5]
+
+# ------------------------------------------------------------------ B: batch
+[scenes.B1]
+params = { population = 4000, period = 60 }
+smoke_params = { population = 60, period = 10 }
+tiers = [0.1, 0.5]
+smoke_tiers = [0.5]
+
+[scenes.B2]
+params = { population = 4000, period = 60 }
+smoke_params = { population = 60, period = 10 }
+tiers = [0.1, 0.5]
+smoke_tiers = [0.5]
+
+[scenes.B3]
+params = { side = 256, period = 120 }
+smoke_params = { side = 32, period = 10 }
+tiers = [1000]
+smoke_tiers = [20]
+
+# ------------------------------------------------------------------ A: allocation (per-op timing)
+[scenes.A1]   # grid create (+ crucible grid_alloc: with two filled layers)
+params = { sizes = [64, 256, 1024, 4096], layer_sizes = [64, 256, 600], reps = 5 }
+smoke_params = { sizes = [16, 32], layer_sizes = [16], reps = 2 }
+
+[scenes.A2]   # grid grow: no in-place resize at 0.6.0, so create-new-and-swap
+params = { sizes = [256, 1024, 4096] }
+smoke_params = { sizes = [16, 32] }
+
+[scenes.A3]   # layer first render
+params = { sizes = [64, 256, 1024] }
+smoke_params = { sizes = [16] }
+
+[scenes.A4]   # object create (A5, teardown, is timed in the same job)
+params = { counts = [1000, 10000, 100000], reps = 3 }
+smoke_params = { counts = [10, 100], reps = 1 }
+
+[scenes.A6]   # crucible grid_fill: walkable+transparent on every cell
+params = { side = 400, reps = 3 }
+smoke_params = { side = 20, reps = 1 }
+
+[scenes.A7]   # crucible layer_fill: full fills + 60 fill_rect windows
+params = { side = 500, rects = 60, reps = 3 }
+smoke_params = { side = 64, rects = 4, reps = 1 }
+
+[scenes.A8]   # crucible entity_churn: add+remove 800 entities x 8 on 80x80
+params = { side = 80, entities = 800, rounds = 8, reps = 3 }
+smoke_params = { side = 20, entities = 20, rounds = 2, reps = 1 }
+
+# ------------------------------------------------------------------ X: validation only
+[scenes.X1]
+scored = false
+params = { us_per_object = 10.0 }
+tiers = [100]
+smoke_tiers = [10]
+search = { n0 = 50, max_n = 100000, growth = 2.0 }
