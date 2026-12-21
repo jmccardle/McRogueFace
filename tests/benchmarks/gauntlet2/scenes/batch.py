@@ -1,13 +1,12 @@
 """B1-B3: batch. Every `period` frames a burst of destroys and creates (B3: a level swap).
 The burst frame and the next k frames are "event frames"; their statistics are reported
 apart from the quiet frames (harness event_split)."""
-import random
 import time
 
 import mcrfpy
 
-from . import Scene
-from .churn import UIPool, EntityPool
+from . import Scene, obj_rng
+from .churn import UIPool, EntityPool, churn_once
 
 
 class _Batch(Scene):
@@ -16,8 +15,7 @@ class _Batch(Scene):
     POOL = None
 
     def setup(self):
-        self.rng = random.Random(self.seed)
-        self.pool = self.POOL(self.ctx, self.rng)
+        self.pool = self.POOL(self.ctx, self.seed)
         self.population = int(self.params.get("population", 4000))
         self.period = int(self.params.get("period", 60))
         self.b_frac = float(self.params.get("b_frac", 0.1))
@@ -41,10 +39,7 @@ class _Batch(Scene):
             return None
         self.phase = 0
         b = max(1, int(round(self.population * self.b_frac)))
-        t0 = time.perf_counter_ns()
-        self.pool.drop_oldest(b)
-        self.pool.add(b)
-        return (time.perf_counter_ns() - t0, True)
+        return churn_once(self.pool, b, b, event=True)
 
     def teardown(self):
         self.pool = None
@@ -75,7 +70,6 @@ class LevelSwap(Scene):
     unit = "entities per level"
 
     def setup(self):
-        self.rng = random.Random(self.seed)
         self.side = int(self.params.get("side", 256))
         self.period = int(self.params.get("period", 120))
         self.n_ent = int(self.params.get("entities", 1000))
@@ -85,7 +79,7 @@ class LevelSwap(Scene):
         self._swap()
 
     def _build(self):
-        rng = self.rng
+        rng = obj_rng(self.seed, self.levels)   # level L is the same level on every run
         tex = mcrfpy.default_texture
         s = self.side
         g = mcrfpy.Grid(grid_size=(s, s), pos=(0, 0), size=(1280, 720), texture=tex)
@@ -124,8 +118,17 @@ class LevelSwap(Scene):
             return None
         self.phase = 0
         t0 = time.perf_counter_ns()
-        self._swap()
-        return (time.perf_counter_ns() - t0, True)
+        new = self._build()
+        t1 = time.perf_counter_ns()
+        old = self.grid
+        if old is not None:
+            self.ctx.root.remove(old)
+        self.ctx.root.append(new)
+        self.grid = new
+        self.levels += 1
+        del old                                  # the old level is freed here
+        t2 = time.perf_counter_ns()
+        return (t2 - t0, True, {"create": t1 - t0, "swap_destroy": t2 - t1})
 
     def teardown(self):
         self.grid = None

@@ -15,9 +15,10 @@ def run_markdown(rec):
     L = []
     L.append("# Gauntlet 2 run: %s" % rec.get("label"))
     L.append("")
-    L.append("Suite %s v%s (hash %s, frozen=%s)%s. Profile %s. Timing: **submit + present** "
+    L.append("Suite %s v%s (hash %s, engine files %s, gauntlet2 %s, frozen=%s)%s. Profile %s. Timing: **submit + present** "
              "(no GPU finish; wall time between frames)." % (
                  rec["suite"]["name"], rec["suite"]["version"], rec["suite"]["suite_hash"][:12],
+                 (rec["suite"].get("engine_files_hash") or "?")[:12], (rec["suite"].get("gauntlet2_commit") or "?")[:10],
                  rec["suite"]["frozen"], ", **SMOKE: numbers not meaningful**" if rec.get("smoke") else "",
                  rec.get("profile")))
     L.append("")
@@ -37,8 +38,8 @@ def run_markdown(rec):
     if cap is not None:
         bounds = s.get("capacity_bounds", {})
         odd = {k: v for k, v in bounds.items() if v != "budget"}
-        L.append("**Capacity Score: %.0f objects** (geometric mean of N* at P95 <= 16.7 ms)%s" % (
-            cap, (" -- not budget-bound: %s" % odd) if odd else ""))
+        L.append("**Capacity Score: %.0f** (geometric mean of N* at P95 <= 16.7 ms over %s)%s" % (
+            cap, ", ".join(sorted(bounds)), (" -- not budget-bound: %s" % odd) if odd else ""))
     else:
         L.append("**Capacity Score: not available** (missing N*: %s)" % s.get("capacity_missing"))
     L.append("")
@@ -50,17 +51,35 @@ def run_markdown(rec):
     if rec.get("capacity"):
         L.append("## Capacity")
         L.append("")
-        L.append("| scene | unit | N* | bound | interval | probes | P50 / P95 / P99 at N* (ms) | Gauntlet level (load) | wall s |")
-        L.append("|---|---|---|---|---|---|---|---|---|")
+        L.append("N* is the live count at the found value. bound: budget = P95 broke the budget; "
+                 "strikes = 3 frames over 100 ms ended the probe; time_cap = the window hit its time "
+                 "cap; memory = an RSS refusal; cap = max_n passed (lower bound); floor = n=1 failed. "
+                 "Failed probes are counted by the rule that failed them.")
+        L.append("")
+        L.append("| scene | unit | N* | bound | failed probes by rule | interval | probes | P50 / P95 / P99 at N* (ms) | strikes at N* | Gauntlet level (load) | wall s |")
+        L.append("|---|---|---|---|---|---|---|---|---|---|---|")
+        notes = []
         for cp in rec["capacity"]:
             at = cp.get("at_n_star") or {}
             g = cp.get("gauntlet") or {}
-            L.append("| %s | %s | %d | %s | %s | %d | %s / %s / %s | %s | %s |" % (
-                cp["id"], cp["unit"], cp["n_star"], cp["bound"], cp["interval"], len(cp["probes"]),
-                _f(at.get("p50_ms")), _f(at.get("p95_ms")), _f(at.get("p99_ms")),
+            L.append("| %s | %s | %d | %s | %s | %s | %d | %s / %s / %s | %s | %s | %s |" % (
+                cp["id"], cp["unit"], cp["n_star"], cp["bound"], cp.get("fail_rules", "-"), cp["interval"],
+                len(cp["probes"]), _f(at.get("p50_ms")), _f(at.get("p95_ms")), _f(at.get("p99_ms")),
+                at.get("strikes_100ms", "-"),
                 ("%s %s (%s)" % (g.get("trial"), g.get("level"), g.get("level_load"))) if g else "-",
                 cp.get("wall_s")))
+            oc = cp.get("at_n_star_op_costs") or {}
+            if "destroy" in oc and at.get("mean_ms"):
+                share = oc["destroy"]["ms_per_frame"] / at["mean_ms"]
+                notes.append("%s at N*: destroying the oldest (pop(0)) costs %.3f ms per frame, %.0f%% of the "
+                             "mean frame (create %.3f ms)%s." % (
+                                 cp["id"], oc["destroy"]["ms_per_frame"], 100 * share,
+                                 oc.get("create", {}).get("ms_per_frame", 0.0),
+                                 " -- REMOVAL DOMINATES this scene's frame time" if share > 0.5 else ""))
         L.append("")
+        L.extend("- " + n for n in notes)
+        if notes:
+            L.append("")
         gv = [cp for cp in rec["capacity"] if cp.get("gauntlet")]
         if gv:
             L.append("### Gauntlet view")
@@ -68,16 +87,21 @@ def run_markdown(rec):
             L.append("Old Gauntlet level = largest k with round(base x growth^k) <= N*. On the same build "
                      "and machine it should match the old Gauntlet's own max_load step.")
             L.append("")
-            L.append("| trial | N* | level | old-ramp load at level |")
-            L.append("|---|---|---|---|")
+            L.append("Not like for like: Gauntlet 2 has no HUD, a 1280x720 window (old: 1024x768) and "
+                     "ticks every 6 frames (old: a 100 ms Timer), so a level mismatch is expected where "
+                     "those matter.")
+            L.append("")
+            L.append("| trial | N* | bound | level | old-ramp load at level |")
+            L.append("|---|---|---|---|---|")
             for cp in gv:
                 g = cp["gauntlet"]
-                L.append("| %s | %d | %s | %s |" % (g["trial"], cp["n_star"], g["level"], g["level_load"]))
+                L.append("| %s | %d | %s | %s | %s |" % (g["trial"], cp["n_star"], cp["bound"], g["level"],
+                                                       g["level_load"]))
             L.append("")
     if rec.get("scenes"):
         L.append("## Fixed tiers (ms)")
         L.append("")
-        L.append("| scene | tier | n | mean | P50 | mode | P90 | P95 | P99 | P99.9 | max | >16.7 | >33.3 | 1%low FPS | tail | gc0/1/2 | op p95 | event P99 / quiet P50 |")
+        L.append("| scene | tier | n | mean | P50 | mode | P90 | P95 | P99 | P99.9 | max | >16.7 | >33.3 | 1%low FPS | tail | gc0/1/2 | ops ms/frame | event P99 / quiet P50 |")
         L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for w in rec["scenes"]:
             st = w["stats"]
@@ -90,7 +114,8 @@ def run_markdown(rec):
                 st["p50_ms"], st["mode_bin_ms"], st["p90_ms"], st["p95_ms"], st["p99_ms"], st["p999_ms"],
                 st["max_ms"], st["over_16_7"], st["over_33_3"], st["low_1pct_fps"], st["tail_share"],
                 w["gc"]["gen0"], w["gc"]["gen1"], w["gc"]["gen2"],
-                _f((w.get("op_costs") or {}).get("p95_ms"), "%.3f"), evs))
+                ", ".join("%s %.3f" % (k, v["ms_per_frame"]) for k, v in sorted((w.get("op_costs") or {}).items())) or "-",
+                evs))
         L.append("")
     if rec.get("allocation"):
         L.append("## Allocation (per operation)")
@@ -119,13 +144,29 @@ def run_markdown(rec):
 
 
 # ---------------------------------------------------------------- A/B
-def _check_same_suite(runs):
-    hashes = {r["suite"]["suite_hash"] for r in runs}
-    if len(hashes) != 1:
-        raise SystemExit("runs come from different suite versions (suite_hash differs): not comparable")
-    profiles = {r["profile"] for r in runs}
-    if len(profiles) != 1:
-        raise SystemExit("runs come from different profiles %s: not comparable" % profiles)
+IDENTITY = (
+    ("suite hash", lambda r: r["suite"]["suite_hash"]),
+    ("engine-side files hash", lambda r: r["suite"].get("engine_files_hash")),
+    ("frozen flag", lambda r: r["suite"].get("frozen")),
+    ("smoke flag", lambda r: bool(r.get("smoke"))),
+    ("profile", lambda r: r.get("profile")),
+    ("host", lambda r: (r.get("machine") or {}).get("host")),
+)
+
+
+def check_comparable(runs):
+    """Runs compare only if they measured the same benchmark the same way: same suite.toml,
+    same engine-side code (scenes, harness, stats, search, alloc, engine_main, safety), both
+    smoke or both scored, both frozen or both not, same profile, same host. Raises SystemExit."""
+    for what, key in IDENTITY:
+        vals = {repr(key(r)) for r in runs}
+        if len(vals) != 1:
+            raise SystemExit("not comparable: the runs differ in %s (%s)" % (what, ", ".join(sorted(vals))))
+    if any(r["suite"].get("engine_files_hash") is None for r in runs):
+        raise SystemExit("not comparable: a run has no engine_files_hash (made before the identity check)")
+
+
+_check_same_suite = check_comparable
 
 
 def _windows(runs):
@@ -150,13 +191,13 @@ def compare_runs(a_runs, b_runs, aa_runs=None, reps=2000):
     rows = []
     for key in sorted(set(wa) & set(wb)):
         la, lb = wa[key], wb[key]
-        fa = [t for w in la for t in stats.unpack_frames(w["frames_us_z"])]
-        fb = [t for w in lb for t in stats.unpack_frames(w["frames_us_z"])]
+        fa = [stats.unpack_frames(w["frames_us_z"]) for w in la]
+        fb = [stats.unpack_frames(w["frames_us_z"]) for w in lb]
         row = {"id": key[0], "tier": key[1], "legs": [len(la), len(lb)]}
         for st in ("p50", "p95", "p99"):
-            ma = statistics.median(w["stats"][st + "_ms"] for w in la)
-            mb = statistics.median(w["stats"][st + "_ms"] for w in lb)
-            _, lo, hi = stats.bootstrap_delta(fa, fb, st, reps=reps)
+            ma = stats.leg_estimate(fa, st) / 1000.0
+            mb = stats.leg_estimate(fb, st) / 1000.0
+            _, lo, hi = stats.bootstrap_legs(fa, fb, st, reps=reps)
             floor = _spread_pct([w["stats"][st + "_ms"] for w in la])
             if floor is None and key in waa:
                 x = statistics.median(w["stats"][st + "_ms"] for w in waa[key])
@@ -205,7 +246,9 @@ def compare_runs(a_runs, b_runs, aa_runs=None, reps=2000):
 def compare_markdown(cmp):
     L = ["# Gauntlet 2 A/B: %s vs %s" % (cmp["a"], cmp["b"]), ""]
     L.append("Suite v%s (%s), profile %s. Timing: submit + present. Delta = B vs A; for frame "
-             "times + is slower, for capacity + is more. CI: 95%% bootstrap on pooled raw frames. "
+             "times + is slower, for capacity + is more. Point values: the median over legs. CI: 95%% "
+             "hierarchical bootstrap (legs drawn with replacement, then 60-frame blocks within each leg), "
+             "same estimator. "
              "A/A floor: spread of the A legs (or the --aa run)." % (
                  cmp["suite"]["version"], cmp["suite"]["suite_hash"][:12], cmp["profile"]))
     L.append("")

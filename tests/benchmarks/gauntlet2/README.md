@@ -8,9 +8,10 @@ same: scenes get harder until the frame budget breaks. What changes is how they 
 - Every frame time is recorded. Each window reports the mean, the median, the modal bin,
   P90/P95/P99/P99.9, the max, the frames over 16.7 ms and over 33.3 ms, the 1% low FPS, the tail
   share, and spikes tagged with the garbage collections they line up with.
-- A capacity search replaces the doubling staircase. It doubles the count to bracket N*, then
-  binary-searches to within 2% for the largest count whose **P95 frame time fits 16.7 ms**. A
-  candidate N* must pass 2 of 3 confirm windows.
+- A capacity search replaces the doubling staircase. It brackets N*, then binary-searches for
+  the largest count whose **P95 frame time fits 16.7 ms**, to a resolution of 10 steps per old
+  Gauntlet level (`--resolution`; growth 1.6 gives 4.8% steps). A candidate N* must pass 2 of
+  3 confirm windows, and one step above it is tried the same way (if it holds, N* moves up).
 - The headline number is the **Capacity Score**, the geometric mean of N* over the capacity
   scenes, in objects. The Throughput Score (1000 / geomean P50) and the Smoothness Score
   (1000 / geomean P99) are printed beside it.
@@ -50,7 +51,8 @@ make gauntlet2 G2_BIN=/path/to/other/build/mcrogueface    # any build
 
 python3 tests/benchmarks/gauntlet2/runner.py run --bin build/mcrogueface --out OUT \
     [--smoke] [--scenes S1,S2] [--search | --search-only [--search-all]] [--profile llvmpipe|gpu] \
-    [--display :N] [--gc-frozen] [--reference REF/run.json] [--max-temp 60]
+    [--display :N] [--gc-frozen] [--reference REF/run.json] [--resolution 10] \
+    [--max-temp 80] [--gate-wait 120] [--lp-threads 4] [--busy-margin 1]
 python3 tests/benchmarks/gauntlet2/runner.py compare --a A1/run.json A2/run.json --b B1/run.json B2/run.json [--aa AA/run.json] --out cmp.md
 python3 tests/benchmarks/gauntlet2/runner.py report OUT/run.json
 python3 tests/benchmarks/gauntlet2/runner.py calibrate --bin build/mcrogueface --out CAL
@@ -68,13 +70,26 @@ result are kept under `OUT/jobs/`.
   `llvmpipe` profile, and must not for `gpu`. The engine process also lists the GL driver
   libraries it mapped (`/proc/self/maps`). For `llvmpipe`, Mesa's software driver
   (`libgallium`) must be among them. A failed check fails the job.
-- **Quiet machine.** Scored runs wait before each job until the 1-minute load average is below
-  1.0 (`--max-load`), and the package temperature below `--max-temp` if one is given. The wait
-  gives up after `--gate-wait` seconds and fails. Load and temperature are recorded before and
-  after every job. `--smoke` skips the gate.
+- **Machine conditions.** A desktop is never idle, so nothing waits for a low load average.
+  Before each job the runner waits, at most `--gate-wait` s (120), for the CPU package to cool
+  below `--max-temp` (80 C: a few degrees over this laptop's ~73 C idle, under the 79-88 C a
+  heavy job leaves); then the job runs either way and the record says `hot_start`.
+  `--max-load` adds a (bounded) load wait if you want one. Every job records load and
+  temperature before and after, and its CPU time: the engine's (with llvmpipe's threads), the
+  Xvfb server's, and everyone else's (`/proc/stat` minus those two), as cores. A job whose
+  other processes used more than the background measured at the start (10 s) plus
+  `--busy-margin` (1 core) is flagged `busy`; the bridge runs such a leg again.
+- **llvmpipe threads.** `LP_NUM_THREADS` is pinned (`--lp-threads`, default 4, the
+  i5-1135G7's physical cores) and recorded, so every build rasterises with the same thread
+  count whatever Mesa would pick from the SMT siblings and the load. `0` leaves it unset.
 - **Frozen suite.** A scored `run` with tiers refuses an unfrozen `suite.toml`, unless
-  `--allow-unfrozen` is given (the results are then stamped `frozen=false`). `compare` refuses
-  runs whose suite hash or profile differ.
+  `--allow-unfrozen` is given (the results are then stamped `frozen=false`).
+- **Identity.** Every record carries the suite hash, a hash of the engine-side files
+  (`scenes/`, `harness.py`, `stats.py`, `search.py`, `alloc.py`, `engine_main.py`,
+  `safety.py`) and the gauntlet2 git commit (`-dirty` if it has local changes). `compare` and
+  `--reference` refuse runs that differ in suite hash, engine-files hash, smoke, frozen,
+  profile or host. They do not refuse a different commit: a README or host-side change does
+  not change what was measured, and the engine-files hash says whether anything did.
 
 ## Frame timing: which hook, and how it was proved
 
@@ -111,22 +126,26 @@ reports the stored value.
 
 - Percentiles use linear interpolation between the closest ranks (Hyndman-Fan type 7, numpy's
   default).
-- The modal bin is the fullest 0.25 ms bin; ties go to the lower bin, and the bin's centre is
-  reported.
+- The modal bin is the fullest 250 us bin, binned on integer microseconds (`us // 250`); ties
+  go to the lower bin, and the bin's centre is reported.
 - 1% low FPS is 1000 / the mean of the slowest ceil(n/100) frames.
 - Tail share is the fraction of the window's time spent in frames longer than 2x the median.
 - Spikes are frames longer than 3x the median, recorded as `[index, ms, gcN]`.
 - For B scenes, event frames (the burst frame and the next `event_k` = 2) are reported apart
   from the quiet frames.
-- The bootstrap resamples A and B independently, with replacement, at their own sizes (2000
-  replicates), and gives a percentile 95% CI on the % change of P50, P95 or P99. A result is
-  "no change" when the CI holds 0, or when |delta| is inside the A/A noise floor. The floor is
-  the spread of the A legs, or the `--aa` run.
+- `compare` reports, per scene, the median over legs of each leg's P50/P95/P99, and a
+  hierarchical bootstrap CI on the % change (2000 replicates): each replicate draws each
+  side's legs with replacement, block-resamples each drawn leg's frames (60-frame blocks, so a
+  tick every 6 frames stays inside a block) and applies the same median-over-legs estimator.
+  Variance between legs (heat, load, run order) therefore widens the CI; pooling frames would
+  hide it. With two or three legs a side the CI is coarse, and honestly so. A result is "no
+  change" when the CI holds 0, or when |delta| is inside the A/A noise floor (the spread of
+  the A legs, or the `--aa` run).
 
 Tests: `tests/unit/gauntlet2_stats_test.py` checks hand-computed percentiles, the modal bin,
-1% low, tail share, spikes, the event split and the bootstrap. The bootstrap is checked on a
-degenerate case (the CI is exactly the shift) and against the normal approximation (within
-15%). `tests/unit/gauntlet2_search_test.py` runs the search against fake measurers with a
+1% low, tail share, spikes, the event split and both bootstraps. The leg bootstrap is
+checked on legs that differ only between legs (the CI must hold 0 around the +9.09% point), a
+degenerate case (the CI is exactly the shift) and a consistent 3% shift (resolved). `tests/unit/gauntlet2_search_test.py` runs the search against fake measurers with a
 known N*. Both are pure Python and finish in under a second, in the suite or with `python3`.
 
 ## Scenes
@@ -161,30 +180,55 @@ S1-S6 copy the old trials workload for workload (spec D14), with these differenc
   screen, and ANIMATION STORM's arena is 20 px shorter. S1's tree rows still run off the
   bottom, as they did before.
 - Seeds follow D5 rather than the old constants.
-- Their work stays on the 100 ms simulation tick, an `mcrfpy.Timer` (the old cadence). The
+- **The tick.** Their 100 ms simulation work runs from the frame hook every 6 frames (100 ms
+  at the 60 FPS budget), not from a 100 ms `mcrfpy.Timer`. With a Timer, the share of frames
+  carrying a tick fell as a build got faster: a build at 2 ms frames had a tick in 1 frame of
+  50, its P95 never saw one, and its N* was set by the 3-strikes rule instead. Every 6 frames,
+  every build's P95 includes the tick. The tick's cost is reported as op part `tick`. The
   spec's "M queries per frame" for S4/S5 is not used: the S scenes have to be the old trials
   for the Gauntlet view to mean anything.
+- Every object's random properties come from its own RNG, seeded from (scene seed, object
+  index), and the tick's choices from a separate one, so object i is the same object at any
+  count and a search's history does not change the scene it measures.
 
 ### Capacity and the Gauntlet view
 
-The capacity scenes (D7) are S1, S2, S3, C2 at k = 5%, and S6. The Capacity Score is their
-geometric mean. S4 and S5 are searched as well, but only for the Gauntlet view: every old
-trial gets a level. They are not part of the score. The score mixes units (elements,
+The capacity scenes (D7) are S1, S2, C2 at k = 5%, and S6. The Capacity Score is their
+geometric mean. S3, S4 and S5 are searched as well, but only for the Gauntlet view: every old
+trial gets a level. They are not part of the score. S3 (GRID TITAN) left the score because on
+llvmpipe its side is capped by memory (810, the old trial's own `mem_predict` stop) before
+the budget, so it would add a constant; its bound is reported in the view. The score mixes units (elements,
 entities, grid side, animations), so read it as a ratio between runs, not as a count of
 objects.
 
 A probe works like this:
 1. `set_count(n)` grows or shrinks the live objects incrementally. The time this takes is
-   recorded but is outside the window.
-2. 60 settle frames, then a 60-frame warm-up and a 600-frame window (D6), capped at 30 s.
-3. The probe passes if the window's P95 is at most 16.667 ms, no 3 frames went over 100 ms
-   (the old Gauntlet's hard cap), and the window was not cut short by its time cap.
+   recorded but is outside the window. RSS is checked after it and again after the settle
+   frames (render textures are made at first draw).
+2. 60 settle frames, then a 300-frame window (about 5 s at the budget), capped at 15 s.
+3. The probe passes unless a rule fails it, and the rule is recorded (`fail_rule`): `p95`
+   (P95 over 16.667 ms), `hard_cap` (3 frames over 100 ms, the old Gauntlet's hard cap; the
+   window ends there), `time_cap` (the window hit its time cap), `mem_rss` (RSS ceiling).
+   Each probe also reports its frames over 100 ms (`strikes_100ms`).
 
-Each result has a `bound`:
-- `budget`: the normal case.
+The search: from the start (n0, or a warm start), multiply by 2 (cold) or 1.26 (warm) until
+a probe fails, bisect until the bracket is one resolution step wide, confirm N* 2 of 3 (step
+down one resolution step while it does not hold), then try one step above it the same way,
+moving up while that holds. `n_star` is the live `count()` at N* (the request is kept as
+`n_star_requested`).
+
+Each result has a `bound`, from the rule that failed the nearest probe above N*:
+- `budget`: P95 broke the budget (the normal case).
+- `strikes`: the 3-strikes rule ended it.
+- `time_cap`: the window could not finish in its time cap.
+- `memory`: an RSS refusal.
 - `cap`: `max_n` passed, so N* is a lower bound.
-- `memory`: an RSS refusal shaped the bracket.
 - `floor`: even n = 1 failed.
+`fail_rules` counts every failed probe by rule.
+
+C2 removes the oldest entities with `pop(0)`, which shifts the vector: O(P) per removal.
+Destroy and create are timed apart (op parts), and the report says when destroying costs
+more than half the frame at N*.
 
 GRID TITAN's `max_n` is reduced to the largest side whose predicted footprint fits
 `mem_budget_mb`. The prediction is the old trial's own model: grid data plus two layers of
@@ -202,54 +246,74 @@ A capacity search must not take the machine down. There are four layers:
 - **Memory cgroup.** Every engine process runs in a `systemd-run --user --scope` with
   `MemoryMax=--mem` (default `$GAUNTLET_MEM`, 4G) and no swap. This is the old
   `make gauntlet` backstop (#469). Running without it needs `--no-cgroup`.
-- **RSS ceiling.** After every `set_count`, a probe above `--rss-mb` (default 3000) is refused
-  and counted as a fail. A fixed tier above the ceiling fails the job.
-- **Predicted footprint.** `predict_bytes()` lowers `max_n` before anything is allocated, and
-  family A skips sizes predicted over the budget, saying so.
+- **RSS ceiling.** After every `set_count`, and again after the settle frames, a probe above
+  `--rss-mb` (default 3000) is refused and counted as a fail. A fixed tier above the ceiling
+  (either time) fails the job.
+- **Predicted footprint.** `predict_bytes()` lowers `max_n` before anything is allocated; a
+  fixed S tier over the prediction fails the job before it is built; `calibrate` refuses to
+  propose tiers past a scene's `max_n` or prediction; family A skips sizes predicted over
+  the budget, saying so.
 - **Time limits.** The 3-strike 100 ms hard cap and the window time caps end a hopeless probe
   early. Every job also has a timeout.
 
 ## Calibration (spec D4), not yet run
 
-`runner.py calibrate --bin <reference build> --out CAL` runs, for each S/C/B scene, a capacity
-search on the **median** (P50 at 16.7 ms, about 60 FPS). It then writes
+`runner.py calibrate --bin <reference build> --out CAL` runs, for each S/C/B scene, the same
+capacity search as a scored run (P95 at 16.7 ms, the 3-strikes rule). It then writes
 `CAL/calibration.toml` with proposed tiers:
 - `[N/4, N, 4N]` for scenes whose tier is a count;
 - the population P = N for C1/C2/B1/B2, whose tiers are fractions.
 
-It never edits `suite.toml`. Review the proposal, copy it in, set `frozen = true` and
+A proposal whose top tier would pass the scene's `max_n` or memory prediction (GRID TITAN's
+4N would) is written as `REFUSED` and the command exits 1. It never edits `suite.toml`. Review the proposal, copy it in, set `frozen = true` and
 `version = 1`. Run it on the reference machine, quiet, with the `llvmpipe` profile, on the
 reference build (D10).
 
-Estimated duration: 12 scenes x about 14 probes x 720 frames. Near the boundary that is about
-12 s a probe, faster below it, so about **30-45 minutes**.
+Estimated duration: 12 scenes x about 16 cold probes x 360 frames, about 6.5 s a probe near
+the boundary: about **20 minutes**.
+
+`--gc-frozen` (D8 diagnostic) calls `gc.collect(); gc.freeze()` after setup and after every
+`set_count` / `set_tier`, so a window's collections see only the garbage made during it.
 
 ## Bridge (old Gauntlet vs Gauntlet 2)
 
 ```bash
-W=.claude/worktrees
-python3 tests/benchmarks/gauntlet2/bridge.py \
-  --build v060-sfml=$W/bench-060/build/mcrogueface --build rb-sfml=$W/bench-2dc2/build/mcrogueface \
-  --build b9-sfml=$W/bench-b9/build-sfml/mcrogueface --build b9-sdl3=$W/bench-b9/build/mcrogueface \
-  --build master-sdl3=$W/bench-master/build/mcrogueface --rounds 3 --out <DIR> [--dry-run] [--smoke]
+# builds.txt: NAME=/path/to/mcrogueface lines, # comments
+python3 tests/benchmarks/gauntlet2/bridge.py --builds-file builds.txt --out <DIR> \
+    [--rounds 3] [--full] [--resolution 10] [--dry-run [--estimate-from DIR ...]] [--smoke] [--resume]
 ```
 
-See the `bridge.py` docstring for the schedule. Legs are interleaved per trial or scene
-across builds, for R rounds, so the A/A floor comes from the repeated legs of the same build.
-The old legs run the old Gauntlet's own code from a copy made under `<DIR>/old_tree`, so
+See the `bridge.py` docstring for the schedule. By default each build-round runs the six old
+trials, each followed by Gauntlet 2's capacity search on the same scene, then C2's search:
+the Capacity Score and the Gauntlet view. `--full` adds the fixed tiers and the C, B and A
+families. Builds rotate every round and reverse on alternate trials. A search starts warm:
+at the same build's N* from an earlier round, else at this round's old `max_load`. The old
+legs run the old Gauntlet's own code from a copy made once under `<DIR>/old_tree`, so
 `tests/benchmarks/baseline/gauntlet/` is never touched. Each Gauntlet 2 record
 `<DIR>/runs/<build>.rN.json` is a valid `runner.py compare` input.
 
-`--dry-run` prints the schedule and a wall-time estimate from a rough model: an old leg is
-about 30 s, a search about 120 s, a tiers leg about 90 s and an A leg about 40 s. Quiet-gate
-waits come on top. For the five bridge builds:
+Conditions: the background CPU is measured at the start (10 s); each leg waits at most
+`--gate-wait` (30 s) for the package to cool below 80 C, then runs; a leg whose other
+processes used more than the background + `--busy-margin` (1 core) is run again
+(`--busy-retries`, 1) and every attempt is kept. `--resume` continues a stopped bridge: legs
+with a `.done.json` are read back, the old tree is verified against the schedule's digests
+(never deleted), and it refuses if `suite.toml` or the engine-side files changed. Without
+`--resume`, an existing schedule is refused.
 
-| rounds | all scenes | `--no-rest` (six trials only) |
+`--dry-run` prints the schedule and an estimate: measured scored legs from `--estimate-from`
+dirs where there are any, otherwise a model (startup from measured smoke legs; an old leg
+~33 s; a search probe ~5 s, measured near the budget on X1; 9 probes warm, 14 cold; 10 s of
+thermal wait a leg). For the four default builds (v060-sfml, b9-sfml, b9-sdl3,
+master-sdl3):
+
+| rounds | default (capacity) | `--full` |
 |---|---|---|
-| 2 | 320 legs, ~6.6 h | 180 legs, ~4.0 h |
-| 3 | 480 legs, ~9.9 h | 270 legs, ~6.0 h |
+| 2 | 104 legs, ~1.5 h | 256 legs, ~4.9 h |
+| 3 | 156 legs, ~2.2 h | 384 legs, ~7.4 h |
 
-A `--smoke` bridge (1 round, 5 builds, 160 legs) took 2.2 minutes.
+A `--smoke` bridge (1 round, 5 builds, 65 legs) measured: old legs 1.55 s, searches 0.4 s
+(the engine's start-up and a few frames), about 1 minute of leg time; the rest was thermal
+waits.
 
-Calibrate and freeze `suite.toml` before the scored bridge, so its tier numbers are the ones
+Calibrate and freeze `suite.toml` before a `--full` bridge, so its tier numbers are the ones
 used from then on. The capacity searches and the Gauntlet view do not depend on the tiers.

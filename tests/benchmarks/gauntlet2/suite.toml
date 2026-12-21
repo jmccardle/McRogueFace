@@ -24,14 +24,18 @@ warmup = 120
 measured = 1200
 cap_s = 60
 
-[search_window]     # capacity probes (spec D6, section 6)
+[search_window]     # capacity probes: settle 60 + measure 300 (~5 s at the budget)
 settle = 60
-warmup = 60
-measured = 600
-cap_s = 30
+warmup = 0
+measured = 300
+cap_s = 15
 
 [search]
-tol = 0.02
+# resolution: steps per old Gauntlet level. The bisect stops when the bracket is within
+# growth ** (1 / resolution) - 1 of N* (growth 1.6 -> 4.8%, 1.4 -> 3.4%, 2.0 -> 7.2%),
+# about 10x the old ramp's resolution. runner.py / bridge.py --resolution refines it.
+resolution = 10
+warm_factor = 1.26      # bracket factor from a warm start (sqrt 1.6); cold starts double
 confirm = 3
 need = 2
 criterion = "p95_ms"     # spec D2: P95 at 16.7 ms
@@ -48,7 +52,9 @@ search_measured = 20
 
 [score]
 # spec D7: the headline Capacity Score is the geometric mean of N* over these scenes
-capacity_set = ["S1", "S2", "S3", "C2", "S6"]
+# S3 (grid_titan) is not in it: its memory cap (side 810) binds before the budget on
+# llvmpipe, so it would add a constant; it stays in the Gauntlet view with its bound.
+capacity_set = ["S1", "S2", "C2", "S6"]
 # searched as well, for the Gauntlet view only (every old trial gets a level)
 gauntlet_view = ["S1", "S2", "S3", "S4", "S5", "S6"]
 
@@ -56,32 +62,32 @@ gauntlet_view = ["S1", "S2", "S3", "S4", "S5", "S6"]
 [scenes.S1]
 tiers = [600, 2400, 9600]
 smoke_tiers = [60]
-search = { n0 = 60, max_n = 200000 }
+search = { n0 = 60, max_n = 200000, growth = 1.6 }
 
 [scenes.S2]
 tiers = [250, 1000, 4000]
 smoke_tiers = [60]
-search = { n0 = 60, max_n = 100000 }
+search = { n0 = 60, max_n = 100000, growth = 1.6 }
 
 [scenes.S3]
-tiers = [64, 128, 256]
+tiers = [64, 128, 256]       # tier jobs refuse a side over the memory prediction
 smoke_tiers = [20]
-search = { n0 = 20, max_n = 1000 }
+search = { n0 = 20, max_n = 810, growth = 1.4 }   # 810: the old Gauntlet's own mem_predict stop
 
 [scenes.S4]
 tiers = [4, 16, 64]
 smoke_tiers = [1]
-search = { n0 = 1, max_n = 100000 }
+search = { n0 = 1, max_n = 100000, growth = 1.6 }
 
 [scenes.S5]
 tiers = [40, 160, 640]
 smoke_tiers = [20]
-search = { n0 = 20, max_n = 50000 }
+search = { n0 = 20, max_n = 50000, growth = 1.6 }
 
 [scenes.S6]
 tiers = [400, 1600, 6400]
 smoke_tiers = [60]
-search = { n0 = 60, max_n = 200000 }
+search = { n0 = 60, max_n = 200000, growth = 1.6 }
 
 # ------------------------------------------------------------------ C: churn
 [scenes.C1]
@@ -95,7 +101,7 @@ params = { population = 4000, k_frac = 0.05 }
 smoke_params = { population = 60, k_frac = 0.05 }
 tiers = [0.01, 0.05, 0.2]
 smoke_tiers = [0.05]
-search = { n0 = 250, max_n = 200000 }   # capacity variable: population P at k = 5%
+search = { n0 = 250, max_n = 200000, growth = 2.0 }   # capacity variable: population P at k = 5%
 
 [scenes.C3]
 params = { lifetime = 30 }
@@ -156,4 +162,4 @@ scored = false
 params = { us_per_object = 10.0 }
 tiers = [100]
 smoke_tiers = [10]
-search = { n0 = 50, max_n = 100000 }
+search = { n0 = 50, max_n = 100000, growth = 2.0 }

@@ -189,7 +189,7 @@ def a4(h, p):
 
     for kind, mk in (("Frame", mk_frame), ("Caption", mk_caption), ("Sprite", mk_sprite), ("Entity", None)):
         for count in p["counts"]:
-            create, destroy = [], []
+            create, destroy, holder_ms = [], [], []
             for _ in range(int(p["reps"])):
                 gc.collect()
                 yield
@@ -201,8 +201,9 @@ def a4(h, p):
                     t1 = ns()
                     t2 = ns()
                     g.entities.clear()
-                    del g
                     t3 = ns()
+                    del g                       # the grid's own teardown, timed apart
+                    holder_ms.append(_ms(t3, ns()))
                 else:
                     holder = mcrfpy.Frame(pos=(0, 0), size=(8, 8))
                     kids = holder.children
@@ -212,28 +213,32 @@ def a4(h, p):
                     t1 = ns()
                     t2 = ns()
                     kids.clear()
-                    del kids, holder
                     t3 = ns()
+                    del kids, holder
+                    holder_ms.append(_ms(t3, ns()))
                 create.append(_ms(t0, t1))
                 destroy.append(_ms(t2, t3))
             c = _summ(create)
             d = _summ(destroy)
             out.append({"id": "A4", "op": "create_" + kind, "count": count, "status": "ok",
-                        "create_ms": c, "destroy_ms": d,
+                        "create_ms": c, "destroy_ms": d, "container_teardown_ms": _summ(holder_ms),
                         "us_per_object_create": round(c["median"] * 1000.0 / count, 4),
                         "us_per_object_destroy": round(d["median"] * 1000.0 / count, 4)})
     return out
 
 
-def _reps(p, fn):
+def _reps(p, setup, fn):
+    """setup() (not timed) builds the grid or layers; fn(state) is the timed work."""
     times = []
     work = 0
     for _ in range(int(p["reps"])):
         gc.collect()
         yield
+        state = setup()
         t0 = ns()
-        work = fn()
+        work = fn(state)
         times.append(_ms(t0, ns()))
+        del state
         gc.collect()
     return times, work
 
@@ -241,8 +246,10 @@ def _reps(p, fn):
 def a6(h, p):
     side = int(p["side"])
 
-    def fn():
-        g = mcrfpy.Grid(grid_size=(side, side), texture=mcrfpy.default_texture)
+    def setup():
+        return mcrfpy.Grid(grid_size=(side, side), texture=mcrfpy.default_texture)
+
+    def fn(g):
         for y in range(side):
             for x in range(side):
                 c = g.at(x, y)
@@ -250,7 +257,7 @@ def a6(h, p):
                 c.transparent = True
         return side * side
 
-    times, work = yield from _reps(p, fn)
+    times, work = yield from _reps(p, setup, fn)
     s = _summ(times)
     return [{"id": "A6", "op": "cell_write", "size": side, "status": "ok", "ms": s,
              "us_per_cell": round(s["median"] * 1000.0 / work, 5)}]
@@ -262,8 +269,10 @@ def a7(h, p):
     import random
     rng = random.Random(h.scene_seed("A7"))
 
-    def fn():
-        g = _grid(side, layers=True)
+    def setup():
+        return _grid(side, layers=True)
+
+    def fn(g):
         color = g.layer("overlay")
         tile = g.layer("base")
         span = max(1, side - 64)
@@ -275,7 +284,7 @@ def a7(h, p):
             tile.fill_rect((ox, oy), (w, w), i % 10)
         return rects * w * w
 
-    times, work = yield from _reps(p, fn)
+    times, work = yield from _reps(p, setup, fn)
     s = _summ(times)
     return [{"id": "A7", "op": "layer_fill", "size": side, "status": "ok", "ms": s,
              "us_per_cell": round(s["median"] * 1000.0 / work, 5)}]
@@ -287,11 +296,14 @@ def a8(h, p):
     rng = random.Random(h.scene_seed("A8"))
     tex = mcrfpy.default_texture
 
-    def fn():
+    def setup():
         g = mcrfpy.Grid(grid_size=(side, side), texture=tex)
         for y in range(side):
             for x in range(side):
                 g.at(x, y).walkable = True
+        return g
+
+    def fn(g):
         for _ in range(rounds):
             for _ in range(n_ent):
                 e = mcrfpy.Entity(grid_pos=(rng.randrange(side), rng.randrange(side)),
@@ -302,7 +314,7 @@ def a8(h, p):
                 col.remove(col[len(col) - 1])
         return rounds * n_ent * 2
 
-    times, work = yield from _reps(p, fn)
+    times, work = yield from _reps(p, setup, fn)
     s = _summ(times)
     return [{"id": "A8", "op": "entity_add_remove", "status": "ok", "ms": s,
              "us_per_op": round(s["median"] * 1000.0 / work, 5)}]

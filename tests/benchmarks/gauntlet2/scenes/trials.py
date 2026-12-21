@@ -1,10 +1,15 @@
 """S1-S6: the old Gauntlet's six trials, copied workload for workload (spec D14).
 
-Each class keeps its trial's object types, per-object behaviour, load unit and 100 ms
-simulation tick (tests/benchmarks/gauntlet/trials/*.py at master, byte-identical to tag
-0.6.0's). What differs, on purpose:
+Each class keeps its trial's object types, per-object behaviour, load unit and tick work
+(tests/benchmarks/gauntlet/trials/*.py at master, byte-identical to tag 0.6.0's). What
+differs, on purpose:
+- the tick runs from the frame hook every 6 frames (100 ms at the 60 FPS budget), not from a
+  100 ms Timer. With a Timer the tick's share of frames fell as the build got faster, so a
+  ~2 ms build's P95 never saw a tick frame and its N* measured the 3-strikes rule instead;
+  per-frame cadence makes the tick one frame in six on every build (review of 2a0a77d2);
 - no HUD (the old one drew a constant 60-bar sparkline and captions at 10 Hz);
-- seeds come from the scene id and suite version (spec D5), not the trials' constants;
+- seeds come from the scene id and suite version (spec D5), not the trials' constants, and
+  each object from obj_rng(seed, index), the tick from run_rng(seed);
 - arenas sit in a 1280x720 window (the old one was 1024x768): GRID TITAN moves up 55 px to
   stay on screen; every other arena keeps its position.
 The load (`set_count`) is the trial's own load: elements, entities, grid side, queries per
@@ -15,7 +20,7 @@ import random
 
 import mcrfpy
 
-from . import Scene
+from . import Scene, obj_rng, run_rng
 
 BG = (13, 15, 20)
 
@@ -32,7 +37,8 @@ class Trial(Scene):
     uses_tick = True
 
     def setup(self):
-        self.rng = random.Random(self.seed)
+        self.rng = random.Random(self.seed)      # setup-time layout (walls) only
+        self.tick_rng = run_rng(self.seed)       # the tick's choices
         _bg(self.ctx)
 
 
@@ -57,7 +63,7 @@ class UIAvalanche(Trial):
         self.total = 0
 
     def _build_tree(self, index):
-        rng = self.rng
+        rng = obj_rng(self.seed, index)
         col = index % self.COLS
         row = index // self.COLS
         x = self.ARENA_X + col * self.COL_W
@@ -103,7 +109,7 @@ class UIAvalanche(Trial):
 
     def tick(self):
         order = list(range(len(self.trees)))
-        self.rng.shuffle(order)
+        self.tick_rng.shuffle(order)
         for z, root in zip(order, self.trees):
             root.z_index = z
 
@@ -130,6 +136,7 @@ class EntitySwarm(Trial):
         self.SEEK = int(mcrfpy.Behavior.SEEK)
         self.ticks = 0
         self.target = (self.GRID_W // 2, self.GRID_H // 2)
+        self.spawn_target = self.target
         W, H = self.GRID_W, self.GRID_H
         grid = mcrfpy.Grid(grid_size=(W, H), pos=(self.ARENA_X, self.ARENA_Y),
                            size=(W * self.CELL, H * self.CELL))
@@ -148,11 +155,11 @@ class EntitySwarm(Trial):
         grid.center_camera((W / 2.0, H / 2.0))
 
     def _spawn(self):
-        rng = self.rng
+        rng = obj_rng(self.seed, len(self.entities))
         while True:
             x = rng.randint(1, self.GRID_W - 2)
             y = rng.randint(1, self.GRID_H - 2)
-            if (x, y) != self.target:
+            if (x, y) != self.spawn_target:
                 break
         e = mcrfpy.Entity((x, y), grid=self.grid)
         e.sprite_index = rng.choice((84, 85, 86, 100, 101))
@@ -173,7 +180,7 @@ class EntitySwarm(Trial):
     def tick(self):
         self.ticks += 1
         if self.ticks % 4 == 0:
-            self.target = (self.rng.randint(1, self.GRID_W - 2), self.rng.randint(1, self.GRID_H - 2))
+            self.target = (self.tick_rng.randint(1, self.GRID_W - 2), self.tick_rng.randint(1, self.GRID_H - 2))
             self.dmap = self.grid.get_dijkstra_map(self.target)
             for e in self.entities:
                 e.set_behavior(self.SEEK, pathfinder=self.dmap)
@@ -312,7 +319,7 @@ class PathfinderRush(Trial):
 
     def tick(self):
         w = self.walkables
-        rng = self.rng
+        rng = self.tick_rng
         for _ in range(self.queries):
             a = w[rng.randrange(len(w))]
             b = w[rng.randrange(len(w))]
@@ -369,7 +376,8 @@ class SightlineSiege(Trial):
         self.entities = []
 
     def _spawn(self):
-        x, y = self.walkables[self.rng.randrange(len(self.walkables))]
+        rng = obj_rng(self.seed, len(self.entities))
+        x, y = self.walkables[rng.randrange(len(self.walkables))]
         e = mcrfpy.Entity((x, y), grid=self.grid)
         e.sprite_index = 90
         e.sight_radius = self.SIGHT
@@ -393,7 +401,7 @@ class SightlineSiege(Trial):
         for e in self.entities:
             x, y = e.grid_x, e.grid_y
             dirs = list(self.STEPS)
-            self.rng.shuffle(dirs)
+            self.tick_rng.shuffle(dirs)
             for dx, dy in dirs:
                 nx, ny = x + dx, y + dy
                 if 0 <= nx < W and 0 <= ny < H and g.at(nx, ny).walkable:
@@ -432,7 +440,7 @@ class AnimationStorm(Trial):
                         E.EASE_OUT_BOUNCE]
 
     def _new_frame(self):
-        rng = self.rng
+        rng = obj_rng(self.seed, len(self.frames))
         x = rng.uniform(self.ARENA_X, self.ARENA_X + self.ARENA_W - self.BOX)
         y = rng.uniform(self.ARENA_Y, self.ARENA_Y + self.ARENA_H - self.BOX)
         fr = mcrfpy.Frame(pos=(x, y), size=(self.BOX, self.BOX))
@@ -446,15 +454,16 @@ class AnimationStorm(Trial):
     def _launch_pos(self, fr):
         if fr not in self.live:
             return
-        tx = self.rng.uniform(self.ARENA_X, self.ARENA_X + self.ARENA_W - self.BOX)
-        dur = self.rng.uniform(0.4, 1.2)
-        fr.animate("x", tx, dur, self.rng.choice(self.easings), callback=self._on_pos_done)
+        rng = self.tick_rng
+        tx = rng.uniform(self.ARENA_X, self.ARENA_X + self.ARENA_W - self.BOX)
+        dur = rng.uniform(0.4, 1.2)
+        fr.animate("x", tx, dur, rng.choice(self.easings), callback=self._on_pos_done)
 
     def _launch_color(self, fr):
         if fr not in self.live:
             return
-        tgt = float(self.rng.choice((40, 255)))
-        dur = self.rng.uniform(0.3, 0.9)
+        tgt = float(self.tick_rng.choice((40, 255)))
+        dur = self.tick_rng.uniform(0.3, 0.9)
         fr.animate("fill_color.r", tgt, dur, mcrfpy.Easing.EASE_IN_OUT_SINE, callback=self._on_color_done)
 
     def _on_pos_done(self, target, prop, val):

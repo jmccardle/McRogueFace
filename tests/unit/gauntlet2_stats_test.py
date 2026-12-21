@@ -82,5 +82,35 @@ d, lo, hi = stats.bootstrap_delta(a, c, "p50", reps=400)
 assert lo <= 0 <= hi, (d, lo, hi)
 
 close(stats.geomean([2, 8]), 4.0)
+
+# modal bin on integer microseconds: [k*250, (k+1)*250) exactly, no float edge
+mode, counts = stats.modal_bin([249, 250, 250, 499, 500])
+close(mode, 0.375)                      # bin 1 = [250, 500) holds 3; centre 375 us
+assert counts == {0: 1, 1: 3, 2: 1}, counts
+mode, counts = stats.modal_bin([1000, 1100, 1200, 2000])
+close(mode, 1.125)                      # 1000, 1100, 1200 share bin 4 = [1000, 1250)
+assert counts[4] == 3
+
+# leg bootstrap. Legs constant inside, different between legs: A legs 1000 and 1200 us,
+# B legs 1100 and 1300 us. Estimator: median over legs -> A 1100, B 1200: +9.09%.
+# All variance is between legs, so the CI must be wide and hold zero (a pooled-frame
+# bootstrap would call it a sure +9%).
+A = [[1000] * 300, [1200] * 300]
+B = [[1100] * 300, [1300] * 300]
+d, lo, hi = stats.bootstrap_legs(A, B, "p50", reps=800)
+close(d, 100.0 / 11.0, 1e-9)
+assert lo < 0 < d < hi, (d, lo, hi)
+assert lo <= (1100 - 1200) / 1200 * 100 + 1e-9 and hi >= (1300 - 1000) / 1000 * 100 - 1e-9, (lo, hi)
+# degenerate: every leg constant and the same -> exactly the shift, zero width
+d, lo, hi = stats.bootstrap_legs([[1000] * 100] * 3, [[1100] * 100] * 3, "p95", reps=200)
+close(d, 10.0)
+close(lo, 10.0)
+close(hi, 10.0)
+# a real 3% shift with consistent legs is resolved
+rng2 = random.Random(11)
+A = [[rng2.gauss(10000, 800) for _ in range(600)] for _ in range(3)]
+B = [[rng2.gauss(10300, 800) for _ in range(600)] for _ in range(3)]
+d, lo, hi = stats.bootstrap_legs(A, B, "p50", reps=400)
+assert 0 < lo < d < hi, (d, lo, hi)
 print("PASS")
 sys.exit(0)

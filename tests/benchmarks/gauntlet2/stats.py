@@ -6,8 +6,8 @@ host's (compare / report / bridge). Frame times are integer microseconds.
 Definitions (README.md, "Statistics"):
 - percentile: linear interpolation between closest ranks (Hyndman-Fan type 7, numpy's
   default): rank h = (n - 1) * q / 100, value = s[floor h] + (h - floor h) * (s[floor h + 1] - s[floor h]).
-- modal bin: the fullest bin of a BIN_MS histogram (bins [k*BIN_MS, (k+1)*BIN_MS)); ties go
-  to the lower bin. Reported as the bin's centre.
+- modal bin: the fullest bin of a 250 us histogram (integer bins us // 250); ties go to the
+  lower bin. Reported as the bin's centre.
 - 1% low FPS: 1000 / mean (ms) of the slowest ceil(n / 100) frames.
 - tail share: fraction of the window's total time spent in frames longer than 2 x median.
 - spikes: frames longer than 3 x median, as [index, ms, gc tag or null].
@@ -62,16 +62,21 @@ def geomean(values):
     return math.exp(sum(math.log(v) for v in vals) / len(vals))
 
 
-def modal_bin_ms(frames_ms, bin_ms=BIN_MS):
+BIN_US = 250
+
+
+def modal_bin(frames_us, bin_us=BIN_US):
+    """The fullest bin [k*bin_us, (k+1)*bin_us) of integer microseconds (exact integer
+    binning: no float edge effects). Returns (centre in ms, {k: count})."""
     counts = {}
-    for t in frames_ms:
-        k = int(math.floor(t / bin_ms))
+    for t in frames_us:
+        k = int(t) // bin_us
         counts[k] = counts.get(k, 0) + 1
     best = None
     for k in sorted(counts):
         if best is None or counts[k] > counts[best]:
             best = k
-    return (best + 0.5) * bin_ms, counts
+    return (best * bin_us + bin_us / 2.0) / 1000.0, counts
 
 
 def low_1pct_fps(frames_ms):
@@ -103,7 +108,7 @@ def window_stats(frames_us, gc_marks=None, budget_ms=BUDGET_MS, with_histogram=F
     mu = sum(s) / n
     var = sum((x - mu) ** 2 for x in s) / (n - 1) if n > 1 else 0.0
     med = percentile_sorted(s, 50.0)
-    mode, counts = modal_bin_ms(ms)
+    mode, counts = modal_bin(frames_us)
     gc_marks = gc_marks or {}
     spikes = []
     for i, t in enumerate(ms):
@@ -129,7 +134,7 @@ def window_stats(frames_us, gc_marks=None, budget_ms=BUDGET_MS, with_histogram=F
         "p999_indicative": n < 1000,
     }
     if with_histogram:
-        out["histogram"] = {"bin_ms": BIN_MS, "counts": {str(k): v for k, v in sorted(counts.items())}}
+        out["histogram"] = {"bin_us": BIN_US, "counts": {str(k): v for k, v in sorted(counts.items())}}
     return out
 
 
@@ -181,6 +186,58 @@ def bootstrap_delta(a, b, stat="p50", reps=2000, ci=0.95, seed=781):
         rb = sorted([b[choice(nb)] for _ in range(nb)])
         fa = f(ra)
         deltas.append((f(rb) - fa) / fa * 100.0)
+    deltas.sort()
+    alpha = (1.0 - ci) / 2.0
+    return point, percentile_sorted(deltas, alpha * 100.0), percentile_sorted(deltas, (1 - alpha) * 100.0)
+
+
+def _block_resample(x, block, rng):
+    """Circular moving-block resample of x to its own length (keeps frame-to-frame
+    correlation, such as a tick burst every few frames, inside a block)."""
+    n = len(x)
+    b = max(1, min(block, n))
+    out = []
+    while len(out) < n:
+        s0 = rng.randrange(n)
+        out.extend(x[(s0 + j) % n] for j in range(b))
+    return out[:n]
+
+
+def leg_estimate(legs, stat):
+    """The reported estimator: the median over legs of each leg's statistic."""
+    f = STATS[stat]
+    return percentile_sorted(sorted(f(sorted(l)) for l in legs), 50.0)
+
+
+def bootstrap_legs(a_legs, b_legs, stat="p50", reps=2000, ci=0.95, block=60, seed=781):
+    """Percent change of the leg-median `stat` from A to B, with a hierarchical bootstrap CI.
+
+    a_legs, b_legs: lists of legs, each a list of frame times. A replicate draws each side's
+    legs with replacement (leg-to-leg variance: thermal drift, load, run order), block-
+    resamples every drawn leg's frames (frame-level variance, keeping correlation inside
+    `block` frames) and applies the same estimator as the point value: the median over legs.
+    Returns (delta_pct, lo_pct, hi_pct)."""
+    if not a_legs or not b_legs or not all(a_legs) or not all(b_legs):
+        raise ValueError("bootstrap needs non-empty legs on both sides")
+    f = STATS[stat]
+    base = leg_estimate(a_legs, stat)
+    if base <= 0:
+        raise ValueError("bootstrap baseline statistic is not positive")
+    point = (leg_estimate(b_legs, stat) - base) / base * 100.0
+    rng = random.Random(seed)
+
+    def draw(legs):
+        vals = []
+        for _ in range(len(legs)):
+            leg = legs[rng.randrange(len(legs))]
+            vals.append(f(sorted(_block_resample(leg, block, rng))))
+        vals.sort()
+        return percentile_sorted(vals, 50.0)
+
+    deltas = []
+    for _ in range(reps):
+        fa = draw(a_legs)
+        deltas.append((draw(b_legs) - fa) / fa * 100.0)
     deltas.sort()
     alpha = (1.0 - ci) / 2.0
     return point, percentile_sorted(deltas, alpha * 100.0), percentile_sorted(deltas, (1 - alpha) * 100.0)
