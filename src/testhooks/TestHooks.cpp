@@ -837,6 +837,68 @@ PyObject* renderTargetsProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// read_unreadable_target_probe -> dict (#731 T5): a render target whose storage is gone (the
+// backend's make_unreadable) is read through the device. On a backend that can make one:
+// {"supported": True, "raised": bool, "error": str | None, "black": bool | None,
+//  "device_ok_after": bool}. "raised" is True when read() threw DeviceError (its message in
+// "error"); otherwise "black" says whether the image it returned was all zero (the web shim's
+// old answer). "device_ok_after": a new target drawn and read afterwards has its pixels. On a
+// backend that cannot: {"supported": False, "reason": str}.
+PyObject* readUnreadableTargetProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.read_unreadable_target_probe: no engine");
+        return nullptr;
+    }
+    namespace R = mcrf::render;
+    R::RenderContext& ctx = McRFPy_API::game->renderContext();
+    R::RenderDevice& dev = ctx.device();
+    const mcrf::Vector2u WH(32, 24);
+    const mcrf::IntRect whole(0, 0, 32, 24);
+    const mcrf::Color fill(200, 40, 90, 255);
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    try {
+        R::Target t = R::Target::create(WH);
+        { auto pass = ctx.beginPass(t, fill, R::View::pixels(WH)); }
+        try {
+            mcrf::testhooks::reference::make_unreadable(dev, t.handle());
+        } catch (const R::DeviceError&) {
+            throw;
+        } catch (const std::runtime_error& e) {
+            mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(0));
+            mcrf::dict_steal(out.get(), "reason", PyUnicode_FromString(e.what()));
+            return out.release();
+        }
+        mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(1));
+        try {
+            const mcrf::Image img = dev.read(t.handle(), whole);
+            bool black = true;
+            const std::uint8_t* px = img.pixels();
+            for (std::size_t i = 0, n = std::size_t(img.size().x) * img.size().y * 4; i < n; ++i)
+                if (px[i]) { black = false; break; }
+            mcrf::dict_steal(out.get(), "raised", PyBool_FromLong(0));
+            Py_INCREF(Py_None);
+            mcrf::dict_steal(out.get(), "error", Py_None);
+            mcrf::dict_steal(out.get(), "black", PyBool_FromLong(black));
+        } catch (const R::DeviceError& e) {
+            mcrf::dict_steal(out.get(), "raised", PyBool_FromLong(1));
+            mcrf::dict_steal(out.get(), "error", PyUnicode_FromString(e.what()));
+            Py_INCREF(Py_None);
+            mcrf::dict_steal(out.get(), "black", Py_None);
+        }
+        R::Target ok = R::Target::create(WH);
+        { auto pass = ctx.beginPass(ok, fill, R::View::pixels(WH)); }
+        const mcrf::Image back = dev.read(ok.handle(), whole);
+        mcrf::dict_steal(out.get(), "device_ok_after",
+                         PyBool_FromLong(back.getPixel(0, 0) == fill && back.getPixel(31, 23) == fill));
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.read_unreadable_target_probe: %s", e.what());
+        return nullptr;
+    }
+    return out.release();
+}
+
 // render_shaders_probe -> dict (#755 S6): shader handles and per-draw uniform snapshots on the
 // engine's device. "dialect" is caps().shader_dialect; every other entry is True when the
 // device behaved as specified: two draws with one program and different snapshots each get
@@ -1208,6 +1270,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, render_context_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Draw through the engine's RenderContext and SFML directly, offscreen; which results are byte-identical (#755)."))},
     {"render_shaders_probe", renderShadersProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
+    {"read_unreadable_target_probe", readUnreadableTargetProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, read_unreadable_target_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Reads a render target whose storage the backend took away (#731 T5): whether the device raised DeviceError or returned an image, and whether it still works after."))},
     {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
     {"render_deferred_probe", renderDeferredProbe, METH_NOARGS,
