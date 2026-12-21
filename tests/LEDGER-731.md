@@ -98,8 +98,25 @@ No row: no rendering code changed; no shots were taken.
   hidden carrier with the device's attributes, a different pixel format, on which WGL refuses
   the context. GLX does not care, so Linux never showed it. With one line,
   `sdl3::applyGLAttributes(false)` before that `SDL_CreateWindow`, the error is gone (2 of 2) and
-  the screenshot is byte-identical. Not fixed here (a real failure: reported before the flip).
-- TSan: not run (the flip is held on the Windows failure; it should run on the fixed code).
+  the screenshot is byte-identical. Fixed in 62678a0d (row in section 4): every OpenGL window
+  gets one pixel format; Wine smoke 3 of 3 PASS after it, shots unchanged 358/358.
+- TSan (SDL3, 62678a0d, `make sdl3-tsan-test TEST_JOBS=4`): 1106/1120, 6 skipped. 7 pass alone
+  (button, scrollview, textarea_syntax, textinput, demo_scripts_smoke, widgets_guide_recipes:
+  200-260 s of a 300 s budget alone, so load timeouts; issue_505_python_mode). The other 7 fail
+  alone the same way on the SFML TSan build (build-tsan, sfml): cpython_openssl_floor (host
+  OpenSSL headers in __lib_tsan), textarea_log (timeout alone), issue_529 (timeout alone),
+  issue_716 (runs build-asan under the TSan environment), issue_724 access and actions (thread
+  leak in CPython's do_start_joinable_thread), issue_730_console_callback_exception. No data
+  race or report in SDL3 code.
+- After the flip (40b963eb; build-*-sdl3 deleted, plain targets rebuilt): `build/` is SDL3
+  (links libSDL3/libSDL3_mixer). Suite `run_tests.py -j 4` (packaging included) -> 1120/1123,
+  16 skipped; the 3 failures (sound_pitch_live, issue_505_interpreter_flags, issue_557) pass
+  alone, as before the flip. `make test-wasm`: build-playground 30/30, build-wasm-game 30/30,
+  keys 13/13. `make package-linux package-windows package-web` + `tools/smoke_package.py`:
+  PASS (3 packages; Linux host, debian:13-slim, ubuntu:24.04; Windows under Wine; web).
+  `make sdl3-shots` on build/: core = ES = SFML baseline 2dc2bad1, 358/358. SDL3 baseline:
+  `.claude/scratch/shots-baseline-sdl3-5c9da1c0` (358; equals 2dc2bad1 but for 110, below).
+  `api/manifest.json`: no API change with the flip (the generator says "No API changes").
 
 | Shot | Pixels differing | Max channel delta | Class | Evidence | Branch / reviewer |
 |---|---|---|---|---|---|
