@@ -33,6 +33,19 @@ static bool windowCall(F&& f)
     }
 }
 
+// #732 S1: `f` (a call on the platform window) on the device thread, where windows live: at once
+// there, run by the main thread for a mcrfpy.lock() holder, RuntimeError on any other thread
+// (GameEngine::runOnDeviceThread). `f` returns false with a Python error set, or throws.
+template <typename F>
+static bool onDeviceThread(const std::string& what, F&& f)
+{
+    return McRFPy_API::game->runOnDeviceThread(what.c_str(), [&]() -> bool {
+        bool ok = false;
+        if (!windowCall([&] { ok = f(); })) return false;
+        return ok;
+    });
+}
+
 // #731 B6: the engine window `self` is, or nullptr with a RuntimeError set.
 static mcrf::EngineWindow* windowOf(PyWindowObject* self)
 {
@@ -283,12 +296,16 @@ PyObject* PyWindow::get_visible(PyWindowObject* self, void* closure)
     mcrf::EngineWindow* w = windowOf(self);
     if (!w) return NULL;
     if (!w->platform) return PyBool_FromLong(w->visible);
-    return PyBool_FromLong(w->platform->visible());
+    bool v = false;
+    if (!onDeviceThread("Window.visible", [&] { v = w->platform->visible(); return true; })) return NULL;
+    return PyBool_FromLong(v);
 }
 
 static int apply_visible(mcrf::EngineWindow& w, bool visible)
 {
-    if (w.platform && !windowCall([&] { w.platform->setVisible(visible); })) return -1;
+    if (w.platform && !onDeviceThread("Window.visible",
+                                      [&] { w.platform->setVisible(visible); return true; }))
+        return -1;
     w.visible = visible;
     return 0;
 }
@@ -364,7 +381,11 @@ PyObject* PyWindow::get_style(PyWindowObject* self, void* closure)
     mcrf::EngineWindow* w = windowOf(self);
     if (!w) return NULL;
     if (!w->platform) return PyBool_FromLong(w->*prop.stored);
-    return PyBool_FromLong(w->platform->applied().*prop.applied);
+    bool v = false;
+    if (!onDeviceThread(std::string("Window.") + prop.name,
+                        [&] { v = w->platform->applied().*prop.applied; return true; }))
+        return NULL;
+    return PyBool_FromLong(v);
 }
 
 int PyWindow::set_style(PyWindowObject* self, PyObject* value, void* closure)
@@ -378,10 +399,15 @@ int PyWindow::set_style(PyWindowObject* self, PyObject* value, void* closure)
     }
     const bool v = value == Py_True;
     if (w->platform) {
-        if (w->platform->applied().*prop.applied != v) {
-            if (v == prop.needs_capability_when && !require_capability(prop.capability)) return -1;
-            if (!windowCall([&] { (w->platform.get()->*prop.set)(v); })) return -1;
-        }
+        // On the device thread: a re-create (skip_taskbar, transparent off X11) destroys and makes
+        // an SDL window and moves the GL context.
+        const bool ok = onDeviceThread(std::string("Window.") + prop.name, [&] {
+            if (w->platform->applied().*prop.applied == v) return true;
+            if (v == prop.needs_capability_when && !require_capability(prop.capability)) return false;
+            (w->platform.get()->*prop.set)(v);
+            return true;
+        });
+        if (!ok) return -1;
     }
     w->*prop.stored = v;
     return 0;
@@ -393,7 +419,8 @@ PyObject* PyWindow::get_pos(PyWindowObject* self, void* closure)
     mcrf::EngineWindow* w = windowOf(self);
     if (!w) return NULL;
     mcrf::Vector2i p = w->position;
-    if (w->platform && !windowCall([&] { p = w->platform->position(); })) return NULL;
+    if (w->platform && !onDeviceThread("Window.pos", [&] { p = w->platform->position(); return true; }))
+        return NULL;
     return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", float(p.x), float(p.y));
 }
 
@@ -412,10 +439,12 @@ int PyWindow::set_pos(PyWindowObject* self, PyObject* value, void* closure)
         return -1;
     }
     const mcrf::Vector2i p(int(std::lround(v.x)), int(std::lround(v.y)));
-    if (w->platform) {
-        if (!require_capability("window_position")) return -1;
-        if (!windowCall([&] { w->platform->setPosition(p); })) return -1;
-    }
+    if (w->platform && !onDeviceThread("Window.pos", [&] {
+            if (!require_capability("window_position")) return false;
+            w->platform->setPosition(p);
+            return true;
+        }))
+        return -1;
     w->position = p;
     return 0;
 }
@@ -426,7 +455,7 @@ PyObject* PyWindow::get_work_area(PyWindowObject* self, void* closure)
     if (!w) return NULL;
     if (!w->platform) Py_RETURN_NONE;   // headless: no display, no work area
     mcrf::IntRect r;
-    if (!windowCall([&] { r = w->platform->workArea(); })) return NULL;
+    if (!onDeviceThread("Window.work_area", [&] { r = w->platform->workArea(); return true; })) return NULL;
     return Py_BuildValue("(iiii)", r.left, r.top, r.width, r.height);
 }
 

@@ -29,9 +29,8 @@ namespace mcrfpydef {
         .tp_repr = PyCapabilities::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
-            "Capabilities()\n\n"
-            "What this build can do on this host, read live: mcrfpy.capabilities is the one "
-            "object (the type has no constructor).\n\n"
+            "What this build can do on this host, read live. Not constructed: "
+            "mcrfpy.capabilities is the one instance.\n\n"
             "Each boolean attribute is a capability; why(name) is '' when it is True, else one "
             "sentence saying why not, the same text as the RuntimeError an explicit request for "
             "it raises. report() is the text `mcrogueface --capabilities` prints. Headless, "

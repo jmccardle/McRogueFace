@@ -528,8 +528,9 @@ driver:** X11 first (it runs on Wayland desktops too, through XWayland), native 
 where there is no X server, with a warning that the window cannot be positioned there;
 `SDL_VIDEO_DRIVER` overrides (no test runs native Wayland). **X11 visual (#732):** every X11
 window, the GL carriers included, is on the 32-bit ARGB visual (a 24- and a 32-bit window cannot
-share the one context), so `Window.transparent` is a switch there; an opaque window is drawn
-with alpha writes masked (clear alpha 255) and carries `_NET_WM_OPAQUE_REGION` (its whole area,
+share the one context), so `Window.transparent` is a switch there; an opaque window stays at
+alpha 1 with no colour mask (it is cleared opaque and every blend keeps destination alpha 1; a
+mask made a Viewport3D's composite additive) and carries `_NET_WM_OPAQUE_REGION` (its whole area,
 kept on resize) and SDL's `_NET_WM_BYPASS_COMPOSITOR` 1; transparent: no region, bypass 2.
 `MCRF_X11_VISUAL=default` keeps SDL's 24-bit visual (transparency then absent); another value is
 a `DeviceError`. Xlib is reached only in `src/backend/sdl3/Sdl3X11.cpp`, through
@@ -566,7 +567,7 @@ audio device), warns once (`mcrf::warnOnce(capability, what)`) and is queryable 
 `Caps`); an explicit request it cannot meet, or an operation that failed, raises.
 **`mcrfpy.capabilities` (#732, `src/Capabilities.{h,cpp}`, `PyCapabilities`)** is the Python
 view: a singleton with one bool per row (`window_transparent`, `window_borderless`,
-`window_always_on_top`, `window_skip_taskbar`, `window_unfocusable`, `window_position`,
+`window_always_on_top`, `window_skip_taskbar`, `window_unfocusable`, `window_position`, `desktop_pointer`,
 `window_click_through`, `multiple_windows`, `tray`, `global_hotkey`, `global_hotkey_release`,
 `rasterizer`, `shaders`, `render_targets`, `audio_device`, `threads`, `processes`), `platform`,
 `backend`, `video_driver`, `renderer`, `why(name)` (`""` or `"<name> is not available: <reason>"`)

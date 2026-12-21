@@ -52,17 +52,15 @@ protected:
 };
 void setNativeWindowListener(NativeWindowListener* listener);
 
-// The flags every SDL window the backend makes needs for the shared visual (Sdl3X11.h): under
-// X11's ARGB visual SDL_WINDOW_TRANSPARENT, else 0. Starts video. Both GL carrier sites use it.
+// The flags every SDL window the backend makes needs for the shared visual (Sdl3X11.h):
+// SDL_WINDOW_TRANSPARENT when the video driver is X11 and MCRF_X11_VISUAL allows the ARGB visual
+// (SDL picks the 32-bit visual for it), else 0. Call it once video is up: it reads the current
+// driver and starts nothing. The window and both GL carrier sites use it.
 std::uint64_t visualWindowFlags();
 
 // #732 S1 (Q3): called by the device right before each swap of `window`; the first maps the
 // window unless the engine hid it.
 void presenting(Window& window);
-
-// Whether the device holds `window`'s backbuffer opaque (alpha written as 1): every window
-// whose `transparent` is False.
-bool opaque(Window& window);
 
 // SDL is initialised lazily, one subsystem at a time, when something first needs it: a run that
 // never opens a window needs no display. Throws mcrf::NoDisplayError with SDL's message when

@@ -41,6 +41,12 @@ Besides the booleans, `caps.platform` (`"linux"`, `"windows"`, `"macos"`, `"web"
 built yet in this version: `window_click_through`, `multiple_windows`, `tray`,
 `global_hotkey` and `global_hotkey_release` are False with the reason "not built yet".
 
+**Threads.** The answers ask the window system, so they are given on the engine's main thread.
+A thread inside `with mcrfpy.lock():` gets them (the main thread answers for it); any other
+thread gets a `RuntimeError` naming `mcrfpy.lock()`. The same holds for every window style and
+`mouse.desktop_pos`: setting `skip_taskbar` from a thread re-creates the window on the main
+thread.
+
 **Headless** (`--headless`), every `window_*` capability is False ("the run is headless"), and
 the styles are only stored: setting one never raises, and reading it gives back what was set.
 A script can set up its window the same way headless and windowed.
@@ -96,12 +102,21 @@ startup script makes (size, styles, position, the scene) never flash on screen.
 `visible = True`) shows the window at once; `hide()` (or `visible = False`) hides it, and it
 stays hidden through its first frame until shown.
 
+**Before the window is first shown**, what the getters read is what was asked: a window
+system answers some requests (fullscreen, a window manager's state) only for a window on
+screen. `fullscreen = True` asked before then is carried out when the window is first shown;
+if the window system does not do it (X11 with no window manager), the window is shown windowed,
+`fullscreen` reads False from then on, and one warning says so. A request refused outright
+(the capability is False) raises at once, shown or not.
+
 ## Dragging a borderless window
 
 A borderless window has no title bar to drag it by. `mcrfpy.mouse.desktop_pos` is the pointer
 in desktop coordinates, the same coordinates as `Window.pos`, and it does not move when the
 window does, so it is what a drag needs (`mouse.pos` is in game coordinates, which move with
-the window). `desktop_pos` is None headless.
+the window). `desktop_pos` is None headless. It needs `capabilities.desktop_pointer`: native
+Wayland reports the pointer only over the focused window, so there it raises `RuntimeError`
+(the message is `why("desktop_pointer")`) rather than give a position that is not the desktop's.
 
 <!-- recipe: drag -->
 ```python
@@ -138,6 +153,7 @@ Positions are SDL window coordinates: on a high-density display they are points,
 | skip taskbar | a window manager that supports it | yes | per SDL, untested | stored | raises |
 | not focusable | yes | yes | raises | stored | raises |
 | position | yes | yes | raises | stored | raises |
+| `mouse.desktop_pos` | yes | yes | raises | None | raises |
 | shown at the first frame | yes | yes | yes | n/a | n/a |
 
 Tested: X11 on Xvfb, with and without marco and picom

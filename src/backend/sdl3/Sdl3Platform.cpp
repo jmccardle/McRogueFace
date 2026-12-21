@@ -20,7 +20,7 @@
 //   * Window styles (#732 S1): borderless, always on top, focusable and position are SDL setters.
 //     Skip taskbar (SDL_WINDOW_UTILITY) is creation-only in SDL, and so is transparent except
 //     under X11's ARGB visual (Sdl3X11.h), where every window already has the visual and
-//     transparent is a switch (opaque region, the device's alpha mask): both re-create the
+//     transparent is a switch (the opaque region and the compositor bypass hint): both re-create the
 //     native window in place (recreate()), the device's surface and GL context following it
 //     (NativeWindowListener, Sdl3Window.h). Every window is created hidden and mapped at its
 //     first present (Q3), so a re-create before the first frame is never seen.
@@ -48,6 +48,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -241,7 +242,7 @@ public:
     void setVisible(bool visible) override
     {
         visible_wanted_ = visible;
-        if (visible) SDL_ShowWindow(open("setVisible"));
+        if (visible) showNative();
         else SDL_HideWindow(open("setVisible"));
     }
     bool visible() const override
@@ -285,8 +286,7 @@ public:
         open("setTransparent");
         if (transparent == transparent_) return;
         if (argbSwitch()) {
-            // The window already has the ARGB visual: only the compositor and the device's alpha
-            // mask (opaque()) change.
+            // The window already has the ARGB visual: only what the compositor is told changes.
             transparent_ = transparent;
 #if defined(MCRF_SDL3_X11)
             sdl3::x11::setOpaque(window_, !transparent_);
@@ -370,9 +370,8 @@ public:
     {
         if (presented_ || !window_) return;
         presented_ = true;
-        if (visible_wanted_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN)) SDL_ShowWindow(window_);
+        if (visible_wanted_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN)) showNative();
     }
-    bool opaque() const { return !transparent_; }
 
     // Window coordinates to pixels (Platform.h: positions are pixels). 1 unless the window has
     // a pixel density above 1, which B never asks for (plan-731 section 7.1).
@@ -437,6 +436,23 @@ private:
     // for the window system to carry them out (they are requests in SDL3).
     void apply(const WindowDesc& desc)
     {
+        // #732 S1: a window that has never been mapped (Q3: before its first frame) cannot be
+        // made fullscreen: SDL keeps the request pending and reports it as done, whether or not
+        // the window system will carry it out. So it is kept and carried out when the window is
+        // first shown (showNative), where the check below runs; until then style() is the request.
+        if (!mapped_once_) {
+            if (desc.style == WindowStyle::Fullscreen) {
+                if (!deferred_fullscreen_) style_before_fullscreen_ = style_;
+                deferred_fullscreen_ = desc;
+                style_ = WindowStyle::Fullscreen;
+                SDL_SetWindowTitle(window_, desc.title.c_str());
+                return;
+            }
+            if (deferred_fullscreen_) {
+                deferred_fullscreen_.reset();
+                style_ = style_before_fullscreen_;
+            }
+        }
         if (desc.style == WindowStyle::Fullscreen) {
             // The desktop's mode is SDL's borderless fullscreen; any other size is a video mode
             // change to the closest mode the display has (SFML also switched modes).
@@ -483,6 +499,26 @@ private:
         noteSize(pixelSize());
     }
 
+    // #732 S1: map the native window. The first time, a fullscreen asked for before it was ever
+    // shown is carried out now (apply()); a window system that does not do it (X11 with no window
+    // manager) leaves the window windowed, with one warning: there is no caller left to raise to.
+    void showNative()
+    {
+        SDL_ShowWindow(window_);
+        if (mapped_once_) return;
+        mapped_once_ = true;
+        if (!deferred_fullscreen_) return;
+        const WindowDesc d = *deferred_fullscreen_;
+        deferred_fullscreen_.reset();
+        style_ = style_before_fullscreen_;
+        try {
+            apply(d);
+        } catch (const std::exception& e) {
+            // warnOnce reads "this build has no fullscreen window: <why>"
+            mcrf::warnOnce("fullscreen window", std::string(e.what()) + "; it is shown windowed");
+        }
+    }
+
     // Creates the native window: hidden (Q3), on the shared visual, with desc's styles.
     // Throws (the window is then closed, and the video reference released).
     void openNative(const WindowDesc& desc)
@@ -504,6 +540,8 @@ private:
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
         id_ = SDL_GetWindowID(window_);
+        mapped_once_ = false;
+        deferred_fullscreen_.reset();
         transparent_ = desc.transparent;
 #if defined(MCRF_SDL3_X11)
         if (isDriver("x11")) sdl3::x11::setOpaque(window_, !transparent_);
@@ -519,8 +557,10 @@ private:
     }
 
     // A style SDL sets only at creation: the native window is replaced, everything else kept
-    // (Platform.h). The device moves its context off the old window first and its surface onto
-    // the new one (NativeWindowListener). Should the new window fail, the window is closed.
+    // (Platform.h). The new native window is made BEFORE the old one goes, so a failure to make
+    // it changes nothing (the old window, its surface and the GL context stay as they were) and
+    // raises. Only then is the device told: it moves its context off the old window and its
+    // surface onto the new one (NativeWindowListener). A minimized window stays minimized.
     void recreate(bool transparent, bool skip_taskbar)
     {
         const SDL_WindowFlags f = SDL_GetWindowFlags(window_);
@@ -536,27 +576,73 @@ private:
         d.skip_taskbar = skip_taskbar;
         d.focusable = (f & SDL_WINDOW_NOT_FOCUSABLE) == 0;
         const bool mapped = (f & SDL_WINDOW_HIDDEN) == 0;
+        const bool minimized = (f & SDL_WINDOW_MINIMIZED) != 0;
         const bool keep_position = mapped || position_set_;
         int x = 0, y = 0;
         SDL_GetWindowPosition(window_, &x, &y);
         const bool grabbed = SDL_GetWindowMouseGrab(window_);
-        const SDL_WindowID old_id = id_;
 
-        if (nativeListener()) nativeListener()->nativeWindowGoing(old_id);   // may throw: kept
-        SDL_StopTextInput(window_);
-        SDL_DestroyWindow(window_);
-        window_ = nullptr;
+        // What openNative() overwrites, put back if it fails.
+        SDL_Window* const old_window = window_;
+        const SDL_WindowID old_id = id_;
+        const bool old_transparent = transparent_, old_mapped_once = mapped_once_;
+        const std::optional<WindowDesc> old_deferred = deferred_fullscreen_;
+        const WindowStyle old_style = style_;
+        const mcrf::Vector2u old_size = size_;
+        auto restore = [&] {
+            window_ = old_window;
+            id_ = old_id;
+            transparent_ = old_transparent;
+            mapped_once_ = old_mapped_once;
+            deferred_fullscreen_ = old_deferred;
+            style_ = old_style;
+            size_ = old_size;
+        };
+        // openNative() releases one video reference when it fails (create()'s); this is ours.
+        sdl3::initVideo();
+        try {
+            openNative(d);
+        } catch (...) {
+            restore();
+            throw;
+        }
+        SDL_Window* const new_window = window_;
+        const SDL_WindowID new_id = id_;
+        if (keep_position) SDL_SetWindowPosition(new_window, x, y);
+        if (grabbed) SDL_SetWindowMouseGrab(new_window, true);
+
+        if (nativeListener()) {
+            try {
+                nativeListener()->nativeWindowGoing(old_id);
+            } catch (...) {
+                SDL_StopTextInput(new_window);
+                SDL_DestroyWindow(new_window);
+                dropPendingEvents(new_id);
+                restore();
+                sdl3::quitVideo();
+                throw;
+            }
+        }
+        SDL_StopTextInput(old_window);
+        SDL_DestroyWindow(old_window);
+        dropPendingEvents(old_id);
+        sdl3::quitVideo();   // the old window's reference; the new one holds ours
+        // The old window is gone: from here the surface must name the new one whatever happens.
+        if (nativeListener()) nativeListener()->nativeWindowReplaced(old_id, new_id);
+        if (mapped) {
+            showNative();
+            if (minimized) SDL_MinimizeWindow(new_window);
+        }
+        SDL_SyncWindow(new_window);
+        noteSize(pixelSize());
+    }
+
+    static void dropPendingEvents(SDL_WindowID id)
+    {
         auto& pending = pendingEvents();
         pending.erase(std::remove_if(pending.begin(), pending.end(),
-                                     [old_id](const RawEvent& e) { return e.window == old_id; }),
+                                     [id](const RawEvent& e) { return e.window == id; }),
                       pending.end());
-        openNative(d);
-        if (keep_position) SDL_SetWindowPosition(window_, x, y);
-        if (grabbed) SDL_SetWindowMouseGrab(window_, true);
-        if (nativeListener()) nativeListener()->nativeWindowReplaced(old_id, id_);
-        if (mapped) SDL_ShowWindow(window_);
-        SDL_SyncWindow(window_);
-        noteSize(pixelSize());
     }
 
 
@@ -580,6 +666,9 @@ private:
     bool visible_wanted_ = true;   // shown at the first present, or by setVisible(true)
     bool presented_ = false;       // the first present has happened
     bool position_set_ = false;    // the engine placed it (a re-create keeps the place)
+    bool mapped_once_ = false;     // this native window has been shown (apply() can check)
+    std::optional<WindowDesc> deferred_fullscreen_;   // asked for before that (showNative)
+    WindowStyle style_before_fullscreen_ = WindowStyle::Resizable;
 };
 
 Sdl3Window& own(Window& window)
@@ -769,8 +858,6 @@ std::uint64_t sdl3::visualWindowFlags() { return argbSwitch() ? SDL_WINDOW_TRANS
 
 void sdl3::presenting(Window& window) { own(window).presenting(); }
 
-bool sdl3::opaque(Window& window) { return own(window).opaque(); }
-
 std::unique_ptr<Window> createWindow() { return std::make_unique<Sdl3Window>(); }
 
 bool pollEvent(RawEvent& event)
@@ -827,9 +914,16 @@ std::string unsupported(Feature feature)
                 if (!sdl3::x11::available(&why)) return why;
                 why = sdl3::x11::argbVisualAvailable();
                 if (!why.empty()) return why;
-                for (Sdl3Window* w : liveWindows())
-                    if (w->sdl() && sdl3::x11::depth(w->sdl()) != 32)
-                        return "the GL driver gave the windows a 24-bit visual (no ARGB GLX visual)";
+                // Every SDL window, the GL context's hidden carrier included: with no game window
+                // (--capabilities, headless on a display) the carrier is the visual the GL driver
+                // chose. No window at all: nothing to check yet.
+                int count = 0;
+                SDL_Window** all = SDL_GetWindows(&count);
+                bool deep = true;
+                for (int i = 0; i < count && all; ++i)
+                    if (sdl3::x11::depth(all[i]) != 32) deep = false;
+                SDL_free(all);
+                if (!deep) return "the GL driver gave the windows a 24-bit visual (no ARGB GLX visual)";
                 return sdl3::x11::compositor();
             }
             case Feature::AlwaysOnTop:
@@ -841,6 +935,7 @@ std::string unsupported(Feature feature)
             case Feature::Borderless:
             case Feature::Unfocusable:
             case Feature::Position:
+            case Feature::DesktopPointer:
                 return "";
         }
 #endif
@@ -854,6 +949,9 @@ std::string unsupported(Feature feature)
                 return "a native Wayland window cannot be placed on the desktop";
             case Feature::Unfocusable:
                 return "a native Wayland toplevel window cannot refuse the keyboard focus";
+            case Feature::DesktopPointer:
+                return "native Wayland reports the pointer only over the focused window, not on "
+                       "the desktop";
             default:
                 return "";
         }

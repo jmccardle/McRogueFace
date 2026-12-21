@@ -4,6 +4,7 @@ Headless (Q10) every style is stored and read back, nothing raises, and every wi
 capability is False with a reason that says why. The capability object: one instance, no
 constructor, flat boolean attributes, why(), report(); unknown names raise AttributeError.
 """
+import os
 import sys
 import mcrfpy
 
@@ -77,7 +78,7 @@ check(raises(TypeError, mcrfpy.Capabilities), "Capabilities() cannot be construc
 check(mcrfpy.capabilities is caps, "one object")
 
 BOOLS = ["window_transparent", "window_borderless", "window_always_on_top", "window_skip_taskbar",
-         "window_unfocusable", "window_position", "window_click_through", "multiple_windows",
+         "window_unfocusable", "window_position", "desktop_pointer", "window_click_through", "multiple_windows",
          "tray", "global_hotkey", "global_hotkey_release", "rasterizer", "shaders",
          "render_targets", "audio_device", "threads", "processes"]
 for name in BOOLS:
@@ -90,7 +91,7 @@ for name in BOOLS:
         check(why.startswith(name + " is not available: "), "why(%s) names it: %r" % (name, why))
     check(raises(AttributeError, lambda: setattr(caps, name, True)), "%s is read-only" % name)
 
-for name in BOOLS[:6]:
+for name in BOOLS[:7]:
     check(getattr(caps, name) is False, "%s is False headless" % name)
     check("headless" in caps.why(name), "why(%s) says headless: %r" % (name, caps.why(name)))
 for name in ("window_click_through", "multiple_windows", "tray", "global_hotkey",
@@ -125,6 +126,34 @@ for line in report.splitlines()[5:]:
 attrs = sorted(n for n in dir(caps) if not n.startswith("_") and n not in ("why", "report"))
 check(attrs == sorted(["platform", "backend", "video_driver", "renderer"] + BOOLS),
       "the attributes are exactly the report's names: %r" % attrs)
+
+# audio_device means "sound is heard": SDL's dummy driver (the suite's) has no speaker.
+import subprocess  # noqa: E402
+r = subprocess.run([sys.executable, "--headless", "--audio-on", "-c",
+                    "import mcrfpy; c = mcrfpy.capabilities; print(c.audio_device, c.why('audio_device'))"],
+                   env=dict(os.environ, SDL_AUDIO_DRIVER="dummy"), capture_output=True, text=True, timeout=60)
+check(r.returncode == 0 and r.stdout.startswith("False audio_device is not available: SDL's 'dummy' audio driver"),
+      "--audio-on on SDL's dummy driver: audio_device False, naming it (%r %r)" % (r.stdout, r.stderr[-300:]))
+
+# Off the device thread: a thread without mcrfpy.lock() is refused (RuntimeError naming the lock).
+import threading  # noqa: E402
+seen = {}
+def off_thread():
+    for key, fn in (("cap", lambda: caps.window_borderless), ("why", lambda: caps.why("rasterizer")),
+                    ("style", lambda: setattr(mcrfpy.window, "borderless", True))):
+        try:
+            fn()
+            seen[key] = "no raise"
+        except RuntimeError as e:
+            seen[key] = str(e)
+t = threading.Thread(target=off_thread)
+t.start()
+t.join()
+for key in ("cap", "why"):
+    check("mcrfpy.lock()" in seen.get(key, ""), "%s off the device thread without the lock raises: %r" % (key, seen.get(key)))
+# headless a style is only stored: no window, nothing for the device thread to do
+check(seen.get("style") == "no raise", "a headless style set from a thread is only stored (%r)" % seen.get("style"))
+mcrfpy.window.borderless = False
 
 if failures:
     print("FAIL: %d" % len(failures))

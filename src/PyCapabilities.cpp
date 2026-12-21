@@ -2,6 +2,8 @@
 
 #include "PyCapabilities.h"
 #include "Capabilities.h"
+#include "GameEngine.h"
+#include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
 
 #include <stdexcept>
@@ -9,15 +11,42 @@
 
 namespace {
 
+// Every answer that asks SDL, Xlib (SDL's Display, the process-wide X error handler), the render
+// device or a live window is computed on the device thread: at once there, by the main thread
+// for a mcrfpy.lock() holder, and RuntimeError on any other thread (GameEngine::runOnDeviceThread,
+// as Shader() does). A snapshot would not be live (a compositor that starts shows at once).
+template <typename F>
+PyObject* answer(const char* what, F&& f)
+{
+    PyObject* out = nullptr;
+    auto work = [&]() -> bool {
+        try {
+            out = f();
+        } catch (const std::exception& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            out = nullptr;
+        }
+        return out != nullptr;
+    };
+    GameEngine* game = McRFPy_API::game;
+    if (!game) {
+        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
+        return nullptr;
+    }
+    if (!game->runOnDeviceThread(what, work)) {
+        Py_XDECREF(out);
+        return nullptr;
+    }
+    return out;
+}
+
 // A boolean capability; the closure is its name (Capabilities.h).
 PyObject* get_capability(PyObject*, void* closure)
 {
-    try {
-        return PyBool_FromLong(mcrf::capabilities::why(static_cast<const char*>(closure)).empty());
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
+    const char* name = static_cast<const char*>(closure);
+    return answer("mcrfpy.capabilities", [&] {
+        return PyBool_FromLong(mcrf::capabilities::why(name).empty());
+    });
 }
 
 PyObject* str_or_none(const std::string& s)
@@ -28,8 +57,14 @@ PyObject* str_or_none(const std::string& s)
 
 PyObject* get_platform(PyObject*, void*) { return str_or_none(mcrf::capabilities::platform()); }
 PyObject* get_backend(PyObject*, void*) { return str_or_none(mcrf::capabilities::backend()); }
-PyObject* get_video_driver(PyObject*, void*) { return str_or_none(mcrf::capabilities::videoDriver()); }
-PyObject* get_renderer(PyObject*, void*) { return str_or_none(mcrf::capabilities::renderer()); }
+PyObject* get_video_driver(PyObject*, void*)
+{
+    return answer("mcrfpy.capabilities", [] { return str_or_none(mcrf::capabilities::videoDriver()); });
+}
+PyObject* get_renderer(PyObject*, void*)
+{
+    return answer("mcrfpy.capabilities", [] { return str_or_none(mcrf::capabilities::renderer()); });
+}
 
 PyObject* why(PyObject*, PyObject* arg)
 {
@@ -44,24 +79,19 @@ PyObject* why(PyObject*, PyObject* arg)
         PyErr_Format(PyExc_AttributeError, "'mcrfpy.Capabilities' has no capability '%s'", name);
         return nullptr;
     }
-    try {
-        const std::string text = mcrf::capabilities::why(name);
+    const std::string n(name);
+    return answer("mcrfpy.capabilities.why()", [&] {
+        const std::string text = mcrf::capabilities::why(n);
         return PyUnicode_FromStringAndSize(text.data(), Py_ssize_t(text.size()));
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
+    });
 }
 
 PyObject* report(PyObject*, PyObject*)
 {
-    try {
+    return answer("mcrfpy.capabilities.report()", [] {
         const std::string text = mcrf::capabilities::report();
         return PyUnicode_FromStringAndSize(text.data(), Py_ssize_t(text.size()));
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
+    });
 }
 
 #define MCRF_CAP(name, text) \
@@ -96,6 +126,7 @@ PyGetSetDef PyCapabilities::getsetters[] = {
     MCRF_CAP("window_skip_taskbar", "A window can have no taskbar entry (Window.skip_taskbar). X11 needs a window manager that supports _NET_WM_STATE_SKIP_TASKBAR."),
     MCRF_CAP("window_unfocusable", "A window can refuse the keyboard focus (Window.focusable = False)."),
     MCRF_CAP("window_position", "A window can be placed on the desktop (Window.pos, Window.center())."),
+    MCRF_CAP("desktop_pointer", "The pointer can be read in desktop coordinates (mouse.desktop_pos), wherever it is. Native Wayland reports it only over the focused window."),
     MCRF_CAP("window_click_through", "Clicks on a window's empty pixels can reach the desktop. Not built yet (#732)."),
     MCRF_CAP("multiple_windows", "More than one window. Not built yet (#732)."),
     MCRF_CAP("tray", "A system tray icon. Not built yet (#732)."),

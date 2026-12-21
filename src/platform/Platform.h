@@ -91,6 +91,7 @@ struct WindowStyleState {
 // now (live: a window manager or a compositor can come and go).
 enum class Feature : uint8_t {
     Transparent, Borderless, AlwaysOnTop, SkipTaskbar, Unfocusable, Position,
+    DesktopPointer,   // the pointer in desktop coordinates (mcrfpy.mouse.desktop_pos)
 };
 
 // A window is also the backbuffer its frames are drawn into: the render device makes a surface

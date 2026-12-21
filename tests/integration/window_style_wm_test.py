@@ -27,6 +27,7 @@ x.need_tools("xprop", "xwininfo", "marco", "picom", "xlogo")
 
 CHILD = r'''
 import signal
+import threading
 w = mcrfpy.window
 caps = mcrfpy.capabilities
 MARCO = int(os.environ["MCRF_TEST_MARCO_PID"])
@@ -87,7 +88,9 @@ def tick(timer, runtime):
         if not until(lambda: mapped(WIN), "the first present to map the window"):
             return
         check(pixel(WIN, 500, 400) == (255, 0, 0, 255), "the device draws into the re-created window (%r)" % (pixel(WIN, 500, 400),))
-        state["logo"] = subprocess.Popen(["xlogo", "-geometry", "300x300+200+200"])
+        # DEVNULL: xlogo must not hold the child's stdout open (the harness reads it to EOF)
+        state["logo"] = subprocess.Popen(["xlogo", "-geometry", "300x300+200+200"], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
         go("logo")
     elif s == "logo":
         ids = sh("xdotool", "search", "--onlyvisible", "--class", "xlogo").split()
@@ -122,6 +125,66 @@ def tick(timer, runtime):
                      "the re-created mapped window to be shown and drawn"):
             return
         check(True, "re-created while mapped: shown again and drawn into")
+        # #732 S1: a re-create from a thread holding mcrfpy.lock() runs on the device thread
+        # (the main thread, in the lock's window); without the lock it is refused.
+        res = state["thread"] = {}
+        def worker():
+            try:
+                w.skip_taskbar = True
+                res["unlocked"] = "no raise"
+            except RuntimeError as e:
+                res["unlocked"] = str(e)
+            try:
+                caps.window_always_on_top
+                res["caps_unlocked"] = "no raise"
+            except RuntimeError as e:
+                res["caps_unlocked"] = str(e)
+            with mcrfpy.lock():
+                w.skip_taskbar = True
+                res["applied"] = w.skip_taskbar
+                res["caps"] = (caps.window_always_on_top, caps.why("window_transparent") != "", caps.report().count("\n"))
+        state["worker"] = threading.Thread(target=worker)
+        state["worker"].start()
+        go("thread")
+    elif s == "thread":
+        if not until(lambda: not state["worker"].is_alive(), "the worker thread"):
+            return
+        res = state["thread"]
+        check("mcrfpy.lock()" in res.get("unlocked", ""), "skip_taskbar from a thread without the lock raises (%r)" % res.get("unlocked"))
+        check("mcrfpy.lock()" in res.get("caps_unlocked", ""), "capabilities from a thread without the lock raise (%r)" % res.get("caps_unlocked"))
+        check(res.get("applied") is True, "skip_taskbar from a mcrfpy.lock() holder re-created the window (%r)" % res.get("applied"))
+        check(res.get("caps", (None,))[0] is True and res["caps"][1] is True and res["caps"][2] > 10,
+              "capabilities answered for the lock holder (%r)" % (res.get("caps"),))
+        old = WIN
+        WIN = find_window()
+        check(WIN != old and "_NET_WM_STATE_SKIP_TASKBAR" in prop(WIN, "_NET_WM_STATE"),
+              "the re-created window is a skip-taskbar window (%s -> %s)" % (old, WIN))
+        w.skip_taskbar = False
+        WIN = find_window()
+        go("thread-remapped")
+    elif s == "thread-remapped":
+        if not until(lambda: mapped(WIN) and pixel(WIN, 500, 400) == (255, 0, 0, 255),
+                     "the window re-created from the thread to be shown and drawn"):
+            return
+        check(True, "frames continue after a re-create from another thread")
+        sh("xdotool", "windowminimize", "--sync", str(int(WIN)))
+        go("minimized")
+    elif s == "minimized":
+        if not until(lambda: "_NET_WM_STATE_HIDDEN" in prop(WIN, "_NET_WM_STATE"), "marco to minimize the window"):
+            return
+        go("minimized-seen")
+    elif s == "minimized-seen":
+        # one more frame: the engine reads marco's state change from its event queue
+        old = WIN
+        w.skip_taskbar = True
+        WIN = find_window()
+        go("still-minimized")
+        state["old"] = old
+    elif s == "still-minimized":
+        if not until(lambda: "_NET_WM_STATE_HIDDEN" in prop(WIN, "_NET_WM_STATE"), "the re-created window to be minimized"):
+            return
+        check(WIN != state["old"] and "_NET_WM_STATE_SKIP_TASKBAR" in prop(WIN, "_NET_WM_STATE"),
+              "a minimized window re-created (skip_taskbar) stays minimized (%r)" % prop(WIN, "_NET_WM_STATE"))
         state["picom"] = subprocess.Popen(["picom", "--config", "/dev/null", "--backend", "xrender",
                                            "--no-vsync", "--no-frame-pacing"],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -165,6 +228,24 @@ def tick(timer, runtime):
 mcrfpy.Timer("tick", tick, 30)
 '''
 
+# Fullscreen asked for before the first frame is carried out when the window is first mapped.
+FULLSCREEN = r'''
+w = mcrfpy.window
+w.fullscreen = True
+check(w.fullscreen is True, "before the first frame fullscreen reads the request")
+mcrfpy.current_scene = mcrfpy.Scene("fs")
+state = {"n": 0}
+def tick(timer, runtime):
+    state["n"] += 1
+    if state["n"] < 3:
+        return
+    timer.stop()
+    check(w.fullscreen is True, "after the first frame (marco) the window is fullscreen")
+    check(tuple(w.resolution) == (1280, 800), "it fills the screen (%r)" % (tuple(w.resolution),))
+    finish()
+mcrfpy.Timer("fs", tick, 30)
+'''
+
 check = x.Checks()
 with x.Display() as d:
     env = dict(d.env, GSETTINGS_BACKEND="memory")
@@ -180,6 +261,7 @@ with x.Display() as d:
             time.sleep(0.1)
         else:
             x.skip("marco did not start on the private Xvfb")
+        st.collect(check, "fullscreen", *st.run_child(env, FULLSCREEN))
         st.collect(check, "wm", *st.run_child(env, CHILD, timeout=120,
                                               extra_env={"MCRF_TEST_MARCO_PID": str(marco.pid)}))
     finally:

@@ -64,6 +64,7 @@ const std::vector<Row>& rows()
         {"window_skip_taskbar", [] { return windowReason(Feature::SkipTaskbar); }},
         {"window_unfocusable", [] { return windowReason(Feature::Unfocusable); }},
         {"window_position", [] { return windowReason(Feature::Position); }},
+        {"desktop_pointer", [] { return windowReason(Feature::DesktopPointer); }},
         {"window_click_through", [] { return std::string(kNotBuilt); }},
         {"multiple_windows", [] { return std::string(kNotBuilt); }},
         {"tray", [] { return std::string(kNotBuilt); }},

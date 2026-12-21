@@ -24,6 +24,7 @@ struct Xlib {
     SDL_SharedObject* so = nullptr;
     std::string error;   // why it is not usable, "" when it is
     ::Display* (*OpenDisplay)(const char*) = nullptr;
+    int (*CloseDisplay)(::Display*) = nullptr;
     Atom (*InternAtom)(::Display*, const char*, Bool) = nullptr;
     int (*ChangeProperty)(::Display*, ::Window, Atom, Atom, int, int, const unsigned char*, int) = nullptr;
     int (*DeleteProperty)(::Display*, ::Window, Atom) = nullptr;
@@ -58,6 +59,7 @@ Xlib& xlib()
             return r;
         }
         load(r, r.OpenDisplay, "XOpenDisplay");
+        load(r, r.CloseDisplay, "XCloseDisplay");
         load(r, r.InternAtom, "XInternAtom");
         load(r, r.ChangeProperty, "XChangeProperty");
         load(r, r.DeleteProperty, "XDeleteProperty");
@@ -76,19 +78,28 @@ Xlib& xlib()
     return x;
 }
 
-// The connection the probes use: the display SDL opens (DISPLAY), opened once. Null when it
-// cannot be, with the reason in `why`.
-::Display* probeDisplay(std::string* why)
-{
-    Xlib& x = xlib();
-    if (!x.error.empty()) {
-        if (why) *why = x.error;
-        return nullptr;
+// The connection a probe uses: the display SDL opens (DISPLAY), for the probe's scope only (a
+// capability is read rarely; a connection kept open would outlive the X server it names).
+// get() is null when it cannot be opened, with the reason in `why`.
+class ProbeDisplay {
+public:
+    explicit ProbeDisplay(std::string* why)
+    {
+        Xlib& x = xlib();
+        if (!x.error.empty()) {
+            if (why) *why = x.error;
+            return;
+        }
+        d_ = x.OpenDisplay(nullptr);
+        if (!d_ && why) *why = "the X display could not be opened";
     }
-    static ::Display* d = x.OpenDisplay(nullptr);
-    if (!d && why) *why = "the X display could not be opened";
-    return d;
-}
+    ~ProbeDisplay() { if (d_) xlib().CloseDisplay(d_); }
+    ProbeDisplay(const ProbeDisplay&) = delete;
+    ProbeDisplay& operator=(const ProbeDisplay&) = delete;
+    ::Display* get() const { return d_; }
+private:
+    ::Display* d_ = nullptr;
+};
 
 // The X window and display behind an SDL window of the X11 driver.
 bool native(SDL_Window* w, ::Display*& d, ::Window& xw)
@@ -200,7 +211,8 @@ void setOpaque(SDL_Window* w, bool opaque)
 std::string compositor()
 {
     std::string why;
-    ::Display* d = probeDisplay(&why);
+    const ProbeDisplay probe(&why);
+    ::Display* d = probe.get();
     if (!d) return why;
     Xlib& x = xlib();
     const std::string name = "_NET_WM_CM_S" + std::to_string(x.DefaultScreenOf(d));
@@ -212,7 +224,8 @@ std::string compositor()
 std::string wmSupports(const char* atom)
 {
     std::string why;
-    ::Display* d = probeDisplay(&why);
+    const ProbeDisplay probe(&why);
+    ::Display* d = probe.get();
     if (!d) return why;
     Xlib& x = xlib();
     const ::Window root = x.RootWindowOf(d, x.DefaultScreenOf(d));
@@ -233,7 +246,8 @@ std::string wmSupports(const char* atom)
 std::string argbVisualAvailable()
 {
     std::string why;
-    ::Display* d = probeDisplay(&why);
+    const ProbeDisplay probe(&why);
+    ::Display* d = probe.get();
     if (!d) return why;
     Xlib& x = xlib();
     XVisualInfo info{};

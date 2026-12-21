@@ -17,6 +17,7 @@ manager to be honoured at all: window_style_wm_test.py has them. SKIPs without X
 xprop or xwininfo.
 """
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -133,13 +134,72 @@ check(prop(WIN, "_NET_WM_OPAQUE_REGION") == "0, 0, 1024, 768", "still marked opa
 finish()
 '''
 
+# The window's REAL pixels (XGetImage, not a screenshot: offscreen targets are never the window)
+# over a plain scene and over a Viewport3D on a coloured backdrop: colour as drawn, alpha 255.
+# A Viewport3D's FBO composite used to be added onto what was behind it while the window's alpha
+# writes were masked (Frame (100,0,0) + viewport bg (30,30,60) showed (130,30,60)).
+PIXELS = r'''
+scene = mcrfpy.Scene("pixels")
+scene.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=(100, 0, 0)))
+scene.children.append(mcrfpy.Frame(pos=(600, 100), size=(200, 200), fill_color=(20, 140, 60)))
+vp = mcrfpy.Viewport3D(pos=(100, 100), size=(300, 300), bg_color=(30, 30, 60))
+scene.children.append(vp)
+mcrfpy.current_scene = scene
+state = {"n": 0}
+def tick(timer, runtime):
+    state["n"] += 1
+    if state["n"] < 3:
+        return
+    timer.stop()
+    check(info(WIN).get("Map State") == "IsViewable", "the window is mapped")
+    for (px, py, want, what) in ((50, 50, (255, 100, 0, 0), "the scene's backdrop"),
+                                 (700, 200, (255, 20, 140, 60), "a frame on it"),
+                                 (250, 250, (255, 30, 30, 60), "a Viewport3D's background over the backdrop")):
+        got = pixel(WIN, px, py)
+        check(got == want, "%s: window pixel (a,r,g,b) %r == %r" % (what, got, want))
+    finish()
+mcrfpy.Timer("pixels", tick, 30)
+'''
+
+# Fullscreen asked for before the first frame (the window has never been mapped): SDL would keep
+# the request pending and report it done. It is carried out at the first map; with no window
+# manager nothing makes an X11 window fullscreen, so it is shown windowed, with one warning.
+FULLSCREEN = r'''
+w = mcrfpy.window
+w.fullscreen = True
+check(w.fullscreen is True, "before the first frame fullscreen reads the request")
+mcrfpy.current_scene = mcrfpy.Scene("fs")
+state = {"n": 0}
+def tick(timer, runtime):
+    state["n"] += 1
+    if state["n"] < 3:
+        return
+    timer.stop()
+    check(w.fullscreen is False, "after the first frame (no WM) fullscreen reads False")
+    check(info(WIN).get("Width") == "1024", "the window is its windowed size (%r)" % info(WIN).get("Width"))
+    finish()
+mcrfpy.Timer("fs", tick, 30)
+'''
+
 check = x.Checks()
 with x.Display() as d:
     st.intern_atoms(d.name, ["_MOTIF_WM_HINTS"])
     st.collect(check, "main", *st.run_child(d.env, MAIN))
     st.collect(check, "hidden", *st.run_child(d.env, HIDDEN))
+    st.collect(check, "pixels", *st.run_child(d.env, PIXELS))
+    rc, lines, err = st.run_child(d.env, FULLSCREEN)
+    st.collect(check, "fullscreen", rc, lines, err)
+    check(err.count("no fullscreen window: the window system did not make the window fullscreen") == 1,
+          "fullscreen: one warning says the window is shown windowed (%r)" % err[-400:])
     st.collect(check, "default visual", *st.run_child(d.env, DEFAULT_VISUAL,
                                                        extra_env={"MCRF_X11_VISUAL": "default"}))
+    # --capabilities has no game window, only the GL context's hidden carrier: its visual is the
+    # one checked (32-bit here), so transparency is refused for the compositor, not the visual.
+    r = subprocess.run([sys.executable, "--capabilities"], env=dict(d.env), capture_output=True,
+                       text=True, timeout=60)
+    line = [l for l in r.stdout.splitlines() if l.strip().startswith("window_transparent")]
+    check(r.returncode == 0 and line and "no compositing manager" in line[0],
+          "--capabilities (only the GL carrier): transparency refused for the compositor (%r)" % (line,))
     rc, lines, err = st.run_child(d.env, "finish()\n", extra_env={"MCRF_X11_VISUAL": "bogus"})
     check(rc == 1 and "mcrogueface: MCRF_X11_VISUAL='bogus'" in err and "'default'" in err,
           "MCRF_X11_VISUAL=bogus fails the run, naming the choices (rc=%r, %r)" % (rc, err[-300:]))

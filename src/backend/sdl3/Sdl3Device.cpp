@@ -555,16 +555,15 @@ public:
                 glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo(frame.surface));
                 size = backbufferSize(frame.surface);
             }
-            // #732 S1: an opaque window's backbuffer keeps alpha 1 (its X11 visual has alpha):
-            // cleared opaque, then alpha writes masked until the next pass's establish().
-            const bool opaque = !pass.target && opaqueBackbuffer(frame.surface);
+            // #732 S1: a window's backbuffer has alpha on X11's ARGB visual. An opaque window
+            // stays at alpha 1 with no mask: the engine clears it opaque (Color::Black) and every
+            // blend keeps a destination alpha of 1 (S0 measured every snippet frame). A colour
+            // mask here once made a Viewport3D's composite additive (its FBO kept alpha 0).
             if (pass.clear) {
-                mcrf::Color c = *pass.clear;
-                if (opaque) c.a = 255;
+                const mcrf::Color& c = *pass.clear;
                 glClearColor(c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f);
                 glClear(GL_COLOR_BUFFER_BIT);
             }
-            if (opaque) glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
             const mcrf::IntRect& vp = pass.view.viewport_px;
             glViewport(vp.left, int(size.y) - (vp.top + vp.height), vp.width, vp.height);
             const Mat4 projection = viewMatrix(pass.view.world);
@@ -649,7 +648,6 @@ public:
         } else {
             acquireBackbuffer(surf);
             glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo(surf));
-            if (opaqueBackbuffer(surf)) glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);   // #732 S1
         }
         // Nothing is saved: the next pass sets everything it relies on (establish), and so does
         // this, so native code that leaves state behind cannot reach a later draw (#583).
@@ -669,6 +667,7 @@ public:
 
     void nativeWindowGoing(std::uint32_t id) override
     {
+        assertDeviceThread("nativeWindowGoing");
         // The context leaves the window it was made on before that window is destroyed, for
         // its hidden carrier; it moves onto the replacement (nativeWindowReplaced), so frames do
         // not switch it between the carrier and the window.
@@ -681,6 +680,7 @@ public:
 
     void nativeWindowReplaced(std::uint32_t old_id, std::uint32_t new_id) override
     {
+        assertDeviceThread("nativeWindowReplaced");
         for (auto& [sid, s] : surfaces_)
             if (s.window == old_id) {
                 s.window = new_id;
@@ -696,13 +696,6 @@ public:
     }
 
 private:
-    // Whether `id`'s backbuffer is a window held opaque (#732 S1); offscreen surfaces are not.
-    bool opaqueBackbuffer(SurfaceId id) const
-    {
-        const SurfaceSlot& s = surface(id, "backbuffer");
-        return s.window && platform::sdl3::opaque(platformWindow(s, "backbuffer"));
-    }
-
     struct TextureSlot {
         GLuint tex = 0;
         GLuint fbo = 0;          // render targets
