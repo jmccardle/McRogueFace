@@ -94,4 +94,11 @@ mcrf::Image sprite(mcrf::Vector2u size, mcrf::Color bg, const std::uint8_t* rgba
     return readBack(rt);
 }
 
+void make_unreadable(render::RenderDevice&, render::TextureHandle)
+{
+    throw std::runtime_error("the SFML backend reads a texture's pixels with glGetTexImage "
+                             "(sf::Texture::copyToImage), never through its framebuffer: no "
+                             "target it can read is unreadable");
+}
+
 } // namespace mcrf::testhooks::reference

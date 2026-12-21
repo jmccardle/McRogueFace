@@ -1118,7 +1118,7 @@ submodule clipboard
   prop buffer: Any (ro)
   prop duration: Any (ro)
   prop loop: Any (rw)
-  prop pitch: Any (rw)
+  prop pitch: float (rw)
   prop playing: Any (ro)
   prop source: Any (ro)
   prop volume: Any (rw)

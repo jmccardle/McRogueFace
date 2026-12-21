@@ -12,6 +12,7 @@
 #include "Common.h"
 #include "render/Image.h"
 #include "render/RenderTypes.h"
+#include "render/RenderDevice.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,5 +33,12 @@ mcrf::Image texturedList(mcrf::Vector2u size, mcrf::Color bg, const render::Vert
 mcrf::Image sprite(mcrf::Vector2u size, mcrf::Color bg, const std::uint8_t* rgba,
                    mcrf::Vector2u tex_size, mcrf::IntRect src, mcrf::Vector2f pos,
                    mcrf::Vector2f scale, float degrees, mcrf::Color color);
+
+// #731 T5: leave the render target `target` of `device` unreadable, as a target whose storage
+// was lost is: its texture's storage is redefined as 0x0, so the framebuffer it is attached to
+// is incomplete. The device still believes the target has its size. Called on the device
+// thread. Throws std::runtime_error when the backend has no read that such a target can fail
+// (the SFML backend reads a texture's pixels with glGetTexImage, never through its framebuffer).
+void make_unreadable(render::RenderDevice& device, render::TextureHandle target);
 
 } // namespace mcrf::testhooks::reference

@@ -56,9 +56,15 @@ public:
     // The composite slot (3D, §2.6). Only when caps().native_gl.
     virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
     // Run raw GL at once, between submissions (RenderContext::runNative submits what it has
-    // recorded first), on the GL context of `target` (a render target, or null for the
-    // backbuffer), with the backend's state saved, restored and its cache reset afterwards
-    // (#583).
+    // recorded first), on the device's GL context with `target`'s framebuffer bound (a render
+    // target, or null for the backbuffer). The contract, on every backend (#583): GL state
+    // that gl_work changes or leaves behind never reaches a later draw of the device, whether
+    // gl_work returns or throws; gl_work starts from no promised state beyond the bound
+    // framebuffer, and sets whatever it relies on. How a backend keeps it is its own: the
+    // SFML backend saves and restores SFML's state and resets its cache (over the web shim,
+    // which caches no GL state, there is nothing to save); the SDL3 backend
+    // saves nothing and sets every piece of state it relies on at the start of each pass and
+    // after gl_work. A device without caps().native_gl throws DeviceError.
     virtual void runNative(TextureHandle target, const std::function<void()>& gl_work) = 0;
 };
 

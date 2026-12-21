@@ -274,4 +274,19 @@ mcrf::Image sprite(mcrf::Vector2u size, mcrf::Color bg, const std::uint8_t* rgba
     return s.read();
 }
 
+void make_unreadable(render::RenderDevice& device, render::TextureHandle target)
+{
+    const GLuint tex = device.nativeTexture(target);   // throws for an unknown handle
+    while (glGetError() != GL_NO_ERROR) {}             // only this call's error below
+    GLint prev = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, GLuint(prev));
+    const GLenum err = glGetError();
+    if (err != GL_NO_ERROR)
+        throw std::runtime_error("make_unreadable: redefining the texture failed (GL error " +
+                                 std::to_string(err) + ")");
+}
+
 } // namespace mcrf::testhooks::reference
