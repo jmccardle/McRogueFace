@@ -176,6 +176,13 @@ bool pollEvent(RawEvent& event);
 Clipboard& clipboard();
 // The desktop's video mode size (what fullscreen uses).
 mcrf::Vector2u desktopSize();
+// #451, #732: whether this process can make the GL resources it draws with: for the sdl3 backend,
+// whether SDL's video starts with the driver order the windows use (X11, then native Wayland
+// where there is no X server; SDL_VIDEO_DRIVER overrides), so a Wayland-only host has a display.
+// The web always has its canvas. The null backend's textures need nothing (true). Asked through
+// mcrf::display_available() (Display.h), which caches the first answer: the render device's first
+// surface asks it at startup, on the main thread, where SDL's video may be started.
+bool displayAvailable();
 // #732 S1: "" when this platform honours `feature` for a window now, else why not: one clause
 // in plain words, without the capability's name (mcrf::capabilities adds it).
 std::string unsupported(Feature feature);

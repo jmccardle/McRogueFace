@@ -23,7 +23,9 @@ names its file, which you can open, copy and change. Crypt of Sokoban, the game 
 with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
-Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. To start the engine:
+Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. The engine links only
+FreeType among these; SDL loads the X11 and GL libraries when it starts the window, so they are
+needed for a window (and for drawing headless on an X server). To start the engine:
 
 ```bash
 sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \

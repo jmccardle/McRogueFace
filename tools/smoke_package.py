@@ -61,7 +61,8 @@ WASM_VENV_PY = ROOT / ".venv-wasmtest" / "bin" / "python"
 # extension modules under lib/Python/). The package ships everything else: its
 # DT_NEEDED closure (runtime.py).
 #
-# SDL3 links only libX11 and FreeType and opens the rest with dlopen (X11 extensions, GL, ALSA), and runs without one it cannot
+# The engine links FreeType and no window-system library; SDL opens the rest with dlopen (libX11
+# and its extensions, GL, ALSA; #732: libX11 too), and runs without one it cannot
 # open (no cursors without Xcursor, say): the container run requires REQUIRED_LOADS, the
 # libraries of the drivers and features tools/sdl3_common.sh asserts SDL was built with, to
 # be loaded, and every library loaded to come from a documented package. libgl1 brings Mesa's

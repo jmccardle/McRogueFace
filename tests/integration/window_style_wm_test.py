@@ -172,9 +172,7 @@ def tick(timer, runtime):
     elif s == "minimized":
         if not until(lambda: "_NET_WM_STATE_HIDDEN" in prop(WIN, "_NET_WM_STATE"), "marco to minimize the window"):
             return
-        go("minimized-seen")
-    elif s == "minimized-seen":
-        # one more frame: the engine reads marco's state change from its event queue
+        # at once, in the frame that saw it: the re-create reads the window system's latest state
         old = WIN
         w.skip_taskbar = True
         WIN = find_window()

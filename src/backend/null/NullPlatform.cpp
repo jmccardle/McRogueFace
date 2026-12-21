@@ -86,6 +86,10 @@ std::string unsupported(Feature)
 
 std::string videoDriver() { return ""; }
 
+// Its textures are handles with a size, made with no display; what needs a rasterizer raises
+// for that (NullDevice), not for a display.
+bool displayAvailable() { return true; }
+
 mcrf::Vector2i desktopPointer() { throw mcrf::NoDisplayError(kNoWindowSystem); }
 
 bool isKeyPressed(mcrf::Key) { return false; }

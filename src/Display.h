@@ -1,10 +1,10 @@
 #pragma once
 // #451: whether this process can create GL resources.
 //
-// The desktop build creates every texture through a GL context, which needs the X display on
-// Linux. Anything that is about to create one checks display_available() first and raises
-// instead of failing deep in the backend. The null backend and the web always have what they
-// need.
+// The desktop build creates every texture through a GL context, which needs a window system
+// (X11, or native Wayland) on Linux. Anything that is about to create one checks
+// display_available() first and raises instead of failing deep in the backend. The backend
+// answers (platform::displayAvailable); the null backend and the web always have what they need.
 
 #include "Python.h"
 #include <stdexcept>

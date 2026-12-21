@@ -522,7 +522,9 @@ own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
 `make shots` holds the core and ES runs byte-identical; the web asks for ES 3.0 (WebGL 2) only.
 **When the context exists:** it is made with the device's first surface, at startup: on the game
 window, or headless on a display on an unmapped 1x1 window "McRogueFace GL"; with no display
-nothing is made and drawing raises (#451; a display-free `--headless` is #767; pinned by
+nothing is made and drawing raises (#451: "a display" is whether SDL's video starts with the
+windows' driver order, `platform::displayAvailable()`, so a Wayland-only host has one; the
+engine links no window-system library, #732; a display-free `--headless` is #767; pinned by
 `tests/regression/issue_601_real_pointer_mapping_test.py`, which must not find the hidden window). **Video
 driver:** X11 first (it runs on Wayland desktops too, through XWayland), native Wayland only
 where there is no X server, with a warning that the window cannot be positioned there;

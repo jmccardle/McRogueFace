@@ -563,6 +563,9 @@ private:
     // surface onto the new one (NativeWindowListener). A minimized window stays minimized.
     void recreate(bool transparent, bool skip_taskbar)
     {
+        // The window system's latest word on this window (minimized, moved, ...) into SDL's
+        // flags first; the events stay queued for pollEvent().
+        SDL_PumpEvents();
         const SDL_WindowFlags f = SDL_GetWindowFlags(window_);
         WindowDesc d;
         int ww = 0, wh = 0;
@@ -964,6 +967,15 @@ std::string unsupported(Feature feature)
         return "";
     }
     return "McRogueFace does not know what SDL's '" + driver + "' video driver can do";
+#endif
+}
+
+bool displayAvailable()
+{
+#if defined(__EMSCRIPTEN__)
+    return true;   // the page's canvas
+#else
+    return videoForQueries(nullptr);   // starts SDL's video (kept): what a window or GL context needs
 #endif
 }
 
