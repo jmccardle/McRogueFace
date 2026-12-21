@@ -9,7 +9,11 @@ Checked in a windowed child on a private Xvfb (no window manager, 1280x800):
   * resizable is read from the X window's WM_NORMAL_HINTS (xprop): a window the user cannot
     resize has a maximum size equal to its minimum;
   * framerate_limit and vsync read back from the platform window (#757 adds them to it), after
-    every change;
+    every change. vsync reads what the window does, not what was asked (#731, the fallback
+    rule: an absent capability degrades, warns once and can be queried): a display that refuses
+    a swap interval of 1 (Xvfb's GL does, once the SDL3 backend's context exists) reads False,
+    and the backend says so once on stderr ("...vsync..."); the SFML backend cannot tell and
+    reads what was asked. Either way the value is kept by every later change;
   * resolution == the desktop's size while windowed: fullscreen stays False;
   * fullscreen True, then False: back to the style and size it had. On this display, which has
     no window manager, the SDL3 backend cannot go fullscreen (SDL asks the window manager) and
@@ -82,6 +86,18 @@ expected = {
     "windowed":       dict(res="800x600", full="0", resizable="1", fps="30", vsync="1", title="True"),
     "windowed-again": dict(res="800x600", full="0", resizable="1", fps="30", vsync="1", title="True"),
 }
+# vsync: granted (1) or refused (0, warned once); whichever, every later state keeps it.
+granted = states.get("settings", {}).get("vsync")
+warnings = [l for l in err.splitlines() if "vsync" in l.lower() and "Warning" in l]
+if granted == "0":
+    check(len(warnings) == 1, "a refused vsync is warned about once on stderr (got %r)" % (warnings,))
+else:
+    check(granted == "1" and not warnings,
+          "vsync granted reads True with no warning (vsync=%r, warnings %r)" % (granted, warnings))
+for tag, want in expected.items():
+    if tag not in ("start",):
+        want["vsync"] = granted
+
 refused = [l for l in lines if l.startswith("NOFULLSCREEN ")]
 if refused:
     # Without a window manager the SDL3 backend cannot make the window fullscreen (SDL asks the
