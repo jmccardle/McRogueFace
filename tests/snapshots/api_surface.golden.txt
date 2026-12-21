@@ -27,7 +27,7 @@ const window: Window
 
 === MODULE DYNAMIC ATTRIBUTES (12) ===
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
-attr current_scene (rw) :: The active scene (Scene). Assign a Scene object, or a scene name as a string, to switch scenes.
+attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
 attr default_fov (rw) :: FOV algorithm (FOV) a new Grid or GridData starts with. Built-in default FOV.BASIC. A grid copies it at construction, so changing it does not affect existing grids; set grid.fov to change one.
 attr default_text_baseline (rw) :: TextBaseline a Caption gets when created without baseline= (TextBaseline). Built-in default TOP. A Caption copies it at construction, so changing it does not move existing captions. Set TextBaseline.EM_TOP for the pre-0.3.3 placement.
@@ -1118,7 +1118,7 @@ submodule clipboard
   prop buffer: Any (ro)
   prop duration: Any (ro)
   prop loop: Any (rw)
-  prop pitch: Any (rw)
+  prop pitch: float (rw)
   prop playing: Any (ro)
   prop source: Any (ro)
   prop volume: Any (rw)
@@ -1546,6 +1546,7 @@ submodule clipboard
   prop profiler_key: Key (rw)
   prop resolution: Any (rw)
   prop scaling_mode: str (rw)
+  prop scene: Scene | None (rw)
   prop title: str (rw)
   prop visible: bool (rw)
   prop vsync: bool (rw)

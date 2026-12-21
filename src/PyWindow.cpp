@@ -7,6 +7,7 @@
 #include "McRFPy_Doc.h"
 #include "Common.h"
 #include "platform/Platform.h"  // #755: the window is the platform backend's
+#include "PySceneObject.h"      // #731 B6: Window.scene
 #include <cstring>
 
 // The platform window of a windowed engine (callers have checked isHeadless()).
@@ -15,39 +16,53 @@ static mcrf::platform::Window& platformWindow(GameEngine* game)
     return *game->platformWindow();
 }
 
-// The singleton is a stateless view onto GameEngine, owned by the process. Its cache
-// key therefore lives here, as a file static, and `window_instance` holds a strong
-// reference for the life of the process so the cache always hits: that is what makes
-// `mcrfpy.window is Window.get()` hold. cached_wrapper's tp_alloc bypasses tp_new,
-// which blocks user instantiation.
-static uint64_t window_serial = 0;
-static PyObject* window_instance = nullptr;
-
-// #591: the focus callbacks. Strong references, or nullptr for None. The Window is a
-// process-lifetime singleton with no per-object state, so they live here and are dropped
-// at exit teardown (#468) by release_instance(). The Window is not GC-tracked: a cycle
-// through a callback (a closure reaching its own module) is broken at that teardown, as
-// every other engine-held reference is.
-static PyObject* on_focus_cb = nullptr;
-static PyObject* on_unfocus_cb = nullptr;
-
-PyObject* PyWindow::instance()
+// Runs a platform call that may fail (the backend could not apply new window settings) and
+// turns its exception into a RuntimeError. false when it raised.
+template <typename F>
+static bool windowCall(F&& f)
 {
-    PyObject* w = mcrf::cached_wrapper<PyWindowObject>(window_serial, &mcrfpydef::PyWindowType,
-        [](PyWindowObject* obj) { obj->weakreflist = nullptr; });
-    if (!w) return NULL;
-    if (!window_instance) {
-        Py_INCREF(w);
-        window_instance = w;
+    try {
+        f();
+        return true;
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "Window: %s", e.what());
+        return false;
     }
+}
+
+// #731 B6: the engine window `self` is, or nullptr with a RuntimeError set.
+static mcrf::EngineWindow* windowOf(PyWindowObject* self)
+{
+    GameEngine* game = McRFPy_API::game;
+    if (!game) {
+        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
+        return nullptr;
+    }
+    try {
+        return &game->window(self->id);
+    } catch (const std::logic_error&) {
+        PyErr_Format(PyExc_RuntimeError, "Window %u no longer exists", (unsigned)self->id);
+        return nullptr;
+    }
+}
+
+PyObject* PyWindow::pyobject_for(mcrf::EngineWindow& window)
+{
+    const mcrf::WindowId id = window.id;
+    PyObject* w = mcrf::cached_wrapper<PyWindowObject>(window.serial, &mcrfpydef::PyWindowType,
+        [id](PyWindowObject* obj) { obj->id = id; obj->weakreflist = nullptr; });
+    if (w) window.syncIdentityPin(true);
     return w;
 }
 
-void PyWindow::release_instance()
+PyObject* PyWindow::instance()
 {
-    Py_CLEAR(on_focus_cb);
-    Py_CLEAR(on_unfocus_cb);
-    Py_CLEAR(window_instance);
+    GameEngine* game = McRFPy_API::game;
+    if (!game) {
+        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
+        return NULL;
+    }
+    return pyobject_for(game->mainWindow());
 }
 
 PyObject* PyWindow::get(PyObject* cls, PyObject* args)
@@ -116,22 +131,13 @@ int PyWindow::set_resolution(PyWindowObject* self, PyObject* value, void* closur
     
     auto& window = platformWindow(game);
     
-    // Get current window settings
+    // #757: the window keeps its style (a fullscreen window changes its video mode), and the
+    // backend keeps its vsync and frame limit.
     mcrf::platform::WindowDesc desc;
     desc.size = mcrf::Vector2u(width, height);
     desc.title = game->getWindowTitle();
-    desc.style = mcrf::platform::WindowStyle::Fixed;
-    if (window.size() == mcrf::platform::desktopSize()) {
-        desc.style = mcrf::platform::WindowStyle::Fullscreen;
-    }
-    
-    // Recreate window with new size
-    window.create(desc);
-    
-    // Restore vsync and framerate settings
-    // Note: We'll need to store these settings in GameEngine
-    window.setFramerateLimit(60);  // Default for now
-    
+    desc.style = window.style();
+    if (!windowCall([&] { window.create(desc); })) return -1;
     return 0;
 }
 
@@ -147,10 +153,8 @@ PyObject* PyWindow::get_fullscreen(PyWindowObject* self, void* closure)
         Py_RETURN_FALSE;
     }
     
-    // Check if window size matches desktop size (rough fullscreen check)
-    bool fullscreen = platformWindow(game).size() == mcrf::platform::desktopSize();
-    
-    return PyBool_FromLong(fullscreen);
+    // #757: the style the window was created with, never a guess from its size.
+    return PyBool_FromLong(platformWindow(game).style() == mcrf::platform::WindowStyle::Fullscreen);
 }
 
 int PyWindow::set_fullscreen(PyWindowObject* self, PyObject* value, void* closure)
@@ -171,27 +175,30 @@ int PyWindow::set_fullscreen(PyWindowObject* self, PyObject* value, void* closur
         return -1;
     }
     
+    mcrf::EngineWindow* ew = windowOf(self);
+    if (!ew) return -1;
     const int fullscreen_truth = PyObject_IsTrue(value);
     if (fullscreen_truth < 0) return -1;
     bool fullscreen = fullscreen_truth != 0;
     auto& window = platformWindow(game);
+    const bool is_fullscreen = window.style() == mcrf::platform::WindowStyle::Fullscreen;
+    if (fullscreen == is_fullscreen) return 0;
     mcrf::platform::WindowDesc desc;
     desc.title = game->getWindowTitle();
-    
     if (fullscreen) {
-        // Switch to fullscreen
-        desc.size = mcrf::platform::desktopSize();
+        // #757: leaving fullscreen goes back to this style and size.
+        ew->windowed_style = window.style();
+        ew->windowed_size = window.size();
         desc.style = mcrf::platform::WindowStyle::Fullscreen;
     } else {
-        // Switch to windowed mode
-        desc.size = mcrf::Vector2u(1024, 768);
-        desc.style = mcrf::platform::WindowStyle::Fixed;
+        desc.style = ew->windowed_style;
+        desc.size = ew->windowed_size;
     }
-    window.create(desc);
-    
-    // Restore settings
-    window.setFramerateLimit(60);
-    
+    if (!windowCall([&] {
+            if (fullscreen) desc.size = mcrf::platform::desktopSize();
+            window.create(desc);
+        }))
+        return -1;
     return 0;
 }
 
@@ -203,6 +210,7 @@ PyObject* PyWindow::get_vsync(PyWindowObject* self, void* closure)
         return NULL;
     }
     
+    if (!game->isHeadless()) return PyBool_FromLong(platformWindow(game).vsync());   // #757
     return PyBool_FromLong(game->getVSync());
 }
 
@@ -316,6 +324,7 @@ PyObject* PyWindow::get_framerate_limit(PyWindowObject* self, void* closure)
         return NULL;
     }
     
+    if (!game->isHeadless()) return PyLong_FromLong(platformWindow(game).framerateLimit());   // #757
     return PyLong_FromLong(game->getFramerateLimit());
 }
 
@@ -592,22 +601,30 @@ static int focus_cb_set(PyObject* value, const char* what, PyObject** slot)
 
 PyObject* PyWindow::get_on_focus(PyWindowObject* self, void* closure)
 {
-    return Py_NewRef(on_focus_cb ? on_focus_cb : Py_None);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    return Py_NewRef(w->on_focus ? w->on_focus : Py_None);
 }
 
 int PyWindow::set_on_focus(PyWindowObject* self, PyObject* value, void* closure)
 {
-    return focus_cb_set(value, "on_focus", &on_focus_cb);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    return focus_cb_set(value, "on_focus", &w->on_focus);
 }
 
 PyObject* PyWindow::get_on_unfocus(PyWindowObject* self, void* closure)
 {
-    return Py_NewRef(on_unfocus_cb ? on_unfocus_cb : Py_None);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    return Py_NewRef(w->on_unfocus ? w->on_unfocus : Py_None);
 }
 
 int PyWindow::set_on_unfocus(PyWindowObject* self, PyObject* value, void* closure)
 {
-    return focus_cb_set(value, "on_unfocus", &on_unfocus_cb);
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    return focus_cb_set(value, "on_unfocus", &w->on_unfocus);
 }
 
 PyObject* PyWindow::get_focused(PyWindowObject* self, void* closure)
@@ -617,21 +634,41 @@ PyObject* PyWindow::get_focused(PyWindowObject* self, void* closure)
     return PyBool_FromLong(game->isWindowFocused());
 }
 
-void PyWindow::call_focus_callback(bool gained)
+void PyWindow::call_focus_callback(mcrf::EngineWindow& window, bool gained)
 {
-    PyObject* slot = gained ? on_focus_cb : on_unfocus_cb;
+    PyObject* slot = gained ? window.on_focus : window.on_unfocus;
     if (!slot) return;
     mcrf::PyRef cb(Py_NewRef(slot));   // the callback may replace or clear itself
     mcrf::PyRef r(PyObject_CallNoArgs(cb.get()));
     if (!r) mcrf::print_callback_error(gained ? "Window.on_focus" : "Window.on_unfocus");
 }
 
+// #731 B6: Window.scene. mcrfpy.current_scene calls these two on the main window.
+PyObject* PyWindow::get_scene(PyWindowObject* self, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    return PySceneClass::scene_of(*w);
+}
+
+int PyWindow::set_scene(PyWindowObject* self, PyObject* value, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    return PySceneClass::set_scene_of(*w, value);
+}
+
 // Property definitions
 PyGetSetDef PyWindow::getsetters[] = {
+    {"scene", (getter)get_scene, (setter)set_scene,
+     MCRF_PROPERTY(scene, "The scene this window shows (Scene | None). None until a Python Scene "
+         "is shown. Assign a Scene object, or a registered scene's name as a string, to switch to it "
+         "with the default transition (mcrfpy.default_transition). mcrfpy.current_scene is "
+         "mcrfpy.window.scene, and Scene.activate() shows the scene in this, the main, window."), NULL},
     {"resolution", (getter)get_resolution, (setter)set_resolution,
-     MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting this recreates the window."), NULL},
+     MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
     {"fullscreen", (getter)get_fullscreen, (setter)set_fullscreen,
-     MCRF_PROPERTY(fullscreen, "Window fullscreen state (bool). Setting this recreates the window."), NULL},
+     MCRF_PROPERTY(fullscreen, "Whether the window is fullscreen (bool). True makes it fullscreen at the desktop's size; False returns it to the style and size it had before. vsync and framerate_limit are kept."), NULL},
     {"vsync", (getter)get_vsync, (setter)set_vsync,
      MCRF_PROPERTY(vsync, "Vertical sync enabled state (bool). Prevents screen tearing but may limit framerate."), NULL},
     {"title", (getter)get_title, (setter)set_title,
@@ -681,9 +718,9 @@ PyMethodDef PyWindow::methods[] = {
     {"get", (PyCFunction)PyWindow::get, METH_VARARGS | METH_CLASS,
      MCRF_METHOD(Window, get,
          MCRF_SIG("()", "Window"),
-         MCRF_DESC("Get the Window singleton instance."),
-         MCRF_RETURNS("Window: The global window object")
-         MCRF_NOTE("This is a class method. Call as Window.get(). There is only one window instance per application.")
+         MCRF_DESC("Get the main window (mcrfpy.window)."),
+         MCRF_RETURNS("Window: The main window")
+         MCRF_NOTE("This is a class method. Call as Window.get(). The main window is the only one in this version.")
      )},
     {"center", (PyCFunction)PyWindow::center, METH_NOARGS,
      MCRF_METHOD(Window, center,

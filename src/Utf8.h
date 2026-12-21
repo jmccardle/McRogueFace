@@ -5,8 +5,8 @@
 // came from or goes back to a Python str -- is UTF-8, as it is in Python 3.15.
 // It is decoded to code points only where glyphs are laid out: the engine's text layout
 // (render/text/TextLayout, #755 S7) and the terminal / atlas glyph loops walk code points with
-// next_codepoint(). The SFML backend's remaining text APIs (window title, clipboard) convert at
-// the backend edge (backend/sfml/SfmlUtf8.h). Never hand a backend a bare std::string of text.
+// next_codepoint(). The backend's text APIs (window title, clipboard) take UTF-8, as SDL3's
+// do. Never hand a backend text in any other encoding.
 
 #include <cstdint>
 #include <string>

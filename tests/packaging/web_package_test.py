@@ -10,7 +10,8 @@ build without them is refused.
 
 It refuses a build that isn't a game-shell web build: the dev/playground shell carries the
 REPL code panel (the 0.2.8 WASM zip shipped that by mistake), and a desktop build has no
-web files. No emsdk needed: the build directories here are stand-ins.
+web files. A web build is one configured with emcmake (EMSCRIPTEN in its CMake cache),
+the SDL3 backend (#731); a desktop build is refused. No emsdk needed: the build directories here are stand-ins.
 """
 import subprocess
 import sys
@@ -36,12 +37,14 @@ NOTICES = {n: (ROOT / n).read_bytes() for n in ("LICENSE.md", "THIRD_PARTY_LICEN
 FILES.update(NOTICES)
 
 
-def fake_build(root, name, game_shell=True, sdl2=True, skip=()):
+def fake_build(root, name, game_shell=True, web=True, skip=()):
+    """A stand-in build directory: the CMake cache lines web_archive reads (emcmake writes
+    EMSCRIPTEN:INTERNAL=1)."""
     d = Path(root) / name
     d.mkdir()
     (d / "CMakeCache.txt").write_text(
-        "MCRF_SDL2:BOOL=%s\nMCRF_GAME_SHELL:BOOL=%s\n"
-        % ("ON" if sdl2 else "OFF", "ON" if game_shell else "OFF"))
+        "%sMCRF_BACKEND:STRING=sdl3\nMCRF_GAME_SHELL:BOOL=%s\n"
+        % ("EMSCRIPTEN:INTERNAL=1\n" if web else "", "ON" if game_shell else "OFF"))
     for n, data in FILES.items():
         if n not in skip:
             (d / n).write_bytes(data)
@@ -78,7 +81,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print("2. it refuses builds that would ship the wrong thing")
     for label, build, needle in [
         ("dev/playground shell", fake_build(tmp, "dev", game_shell=False), "MCRF_GAME_SHELL"),
-        ("desktop build", fake_build(tmp, "desktop", sdl2=False), "MCRF_SDL2"),
+        ("desktop build", fake_build(tmp, "desktop", web=False), "not a web build"),
         ("missing .wasm", fake_build(tmp, "partial", skip=("mcrogueface.wasm",)), "mcrogueface.wasm"),
         ("no license notices", fake_build(tmp, "nonotice", skip=("THIRD_PARTY_LICENSES.md",)),
          "THIRD_PARTY_LICENSES.md"),

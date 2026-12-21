@@ -13,6 +13,9 @@ Driven through _mcrf_testhooks.render_deferred_probe() (a build with -DMCRF_TEST
   page, or adds glyphs to it, in the same frame draws as it does alone;
 - read_in_pass: a readback inside an open pass, which then resumes;
 - native_flushed: runNative runs with everything recorded submitted;
+- two_contexts (#731 B6): a texture released while only a second context (on a second
+  offscreen surface) has recorded it survives the engine context's submit, is drawn by the
+  second's and destroyed after it; the second surface's backbuffer has what it drew;
 - scope_balanced: every pass the probe opened has closed.
 """
 import sys
@@ -23,7 +26,7 @@ import mcrfpy  # noqa: F401  (the engine)
 r = _mcrf_testhooks.render_deferred_probe()
 expected = ["write_after_sample", "view_order", "transients", "uniforms_growth",
             "release_texture", "release_shader", "glyph_growth", "glyph_dirty",
-            "read_in_pass", "native_flushed", "scope_balanced"]
+            "read_in_pass", "native_flushed", "two_contexts", "scope_balanced"]
 errors = [k for k in expected if r.get(k) is not True]
 for k in expected:
     print(("  ok: " if r.get(k) is True else "  FAIL: ") + k)

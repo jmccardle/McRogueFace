@@ -6,9 +6,10 @@
 #include <cerrno>
 #include <cstring>
 
-// The stb copies SFML 2.6 vendors, with SFML's configuration (none). Static: SFML's own
-// copy is compiled into libsfml-graphics; these symbols stay in this translation unit. This
-// is the engine's only image decoder and encoder on every backend (the web shim has none).
+// The stb copies SFML 2.6 vendors (copied byte for byte into src/render/stb/ from SFML
+// 2.6.x extlibs/headers/stb_image, #731), with SFML's configuration (none). Static: these
+// symbols stay in this translation unit. This is the engine's only image decoder and encoder,
+// desktop and web.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
@@ -19,8 +20,8 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
-#include "stb/stb_image.h"
-#include "stb/stb_image_write.h"
+#include "render/stb/stb_image.h"
+#include "render/stb/stb_image_write.h"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif

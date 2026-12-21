@@ -147,7 +147,7 @@ float PySound::getPitch() const
 
 void PySound::setPitch(float p)
 {
-    pitch = std::max(0.01f, p);
+    pitch = p;   // set_pitch refused anything outside kMinPitch..kMaxPitch
     device.voice->setPitch(pitch);
 }
 
@@ -287,11 +287,13 @@ PyObject* PySound::py_play_varied(PySoundObject* self, PyObject* args, PyObject*
     std::uniform_real_distribution<double> pitchDist(-pitch_range, pitch_range);
     std::uniform_real_distribution<double> volDist(-volume_range, volume_range);
 
-    float variedPitch = std::max(0.01f, origPitch + static_cast<float>(pitchDist(rng)));
+    // The draw may leave the range the voice can play; it plays at the nearest end.
+    float variedPitch = std::clamp(origPitch + static_cast<float>(pitchDist(rng)),
+                                   PySound::kMinPitch, PySound::kMaxPitch);
     float variedVolume = std::max(0.0f, std::min(100.0f, origVolume + static_cast<float>(volDist(rng))));
 
     // #407: the variation plays on its own voice. It used to be applied to the
-    // object's voice and restored right after play(), but OpenAL applies pitch and
+    // object's voice and restored right after play(), but the device applies pitch and
     // gain live, so the restore cancelled it. The draw happens even with audio off,
     // so an audio-on and an audio-off run consume the AUDIO stream identically.
     self->data->playVoice(variedPitch, variedVolume);
@@ -396,11 +398,17 @@ int PySound::set_pitch(PySoundObject* self, PyObject* value, void* closure)
         PyErr_SetString(PyExc_RuntimeError, "Sound object is invalid");
         return -1;
     }
-    float pitch = PyFloat_AsDouble(value);
+    double pitch = PyFloat_AsDouble(value);
     if (PyErr_Occurred()) {
         return -1;
     }
-    self->data->setPitch(pitch);
+    // #731: the range SDL_mixer plays (MIX_SetTrackFrequencyRatio); outside it, a pitch
+    // would be clamped where nobody sees it, so it is refused here, on every backend.
+    if (!(pitch >= PySound::kMinPitch && pitch <= PySound::kMaxPitch)) {
+        PyErr_Format(PyExc_ValueError, "pitch must be between 0.01 and 100, got %R", value);
+        return -1;
+    }
+    self->data->setPitch(static_cast<float>(pitch));
     return 0;
 }
 
@@ -442,7 +450,7 @@ PyMethodDef PySound::methods[] = {
          MCRF_DESC("Play an extra voice with randomized pitch and volume for natural variation. "
                    "Voices overlap, so rapid calls (footsteps, hits) layer instead of restarting."),
          MCRF_ARGS_START
-         MCRF_ARG("pitch_range", "Random pitch offset range (default 0.1)")
+         MCRF_ARG("pitch_range", "Random pitch offset range (default 0.1); the drawn pitch is kept within 0.01 to 100")
          MCRF_ARG("volume_range", "Random volume offset range (default 3.0)")
          MCRF_RETURNS("tuple[float, float]: the (pitch, volume) drawn for this voice. The "
                       "sound's own pitch/volume properties are not changed, and .playing "
@@ -468,7 +476,9 @@ PyGetSetDef PySound::getsetters[] = {
     {"source", (getter)PySound::get_source, NULL,
      MCRF_PROPERTY(source, "Filename path used to load this sound (read-only)."), NULL},
     {"pitch", (getter)PySound::get_pitch, (setter)PySound::set_pitch,
-     MCRF_PROPERTY(pitch, "Playback pitch multiplier (1.0 = normal, >1 = higher, <1 = lower)."), NULL},
+     MCRF_PROPERTY(pitch, "Playback pitch multiplier (float, 0.01 to 100; 1.0 = normal, >1 = higher "
+                           "and faster, <1 = lower and slower). Applies live. ValueError outside "
+                           "the range."), NULL},
     {"buffer", (getter)PySound::get_buffer, NULL,
      MCRF_PROPERTY(buffer, "The SoundBuffer if created from one, else None (read-only)."), NULL},
     {NULL}

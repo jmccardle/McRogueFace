@@ -77,8 +77,8 @@ Sprites are drawn **stretched to the render cell size**:
 ## Getting exact pixels
 
 Every texture, layer chunk, cached Frame, shader intermediate and screenshot target is drawn with
-nearest-neighbour sampling (`setSmooth(false)`; SFML and the web backend both default to it, and
-`PyTexture` sets it on every atlas). So **no colour that is not in the source ever appears**: there
+nearest-neighbour sampling (the render device's default for every texture and render target,
+desktop and web; only font glyph pages are smoothed). So **no colour that is not in the source ever appears**: there
 is no blur at any factor.
 
 What a factor changes is whether every cell gets the same number of pixels:

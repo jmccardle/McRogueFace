@@ -4,9 +4,8 @@
 //
 // Where the text goes depends on how the engine runs:
 //   - windowed: the system clipboard, mcrf::platform::clipboard() (platform/Platform.h, #755).
-//     The SFML backend uses sf::Clipboard on the desktop, and SDL_GetClipboardText /
-//     SDL_SetClipboardText on the web, where SDL 2's Emscripten driver has no clipboard, so
-//     SDL keeps the text inside the page (docs/web-parity-matrix.md);
+//     The SDL3 backend uses SDL_GetClipboardText / SDL_SetClipboardText
+//     (docs/web-parity-matrix.md for the web);
 //   - headless (--headless, or a headless build): a store inside this process, so tests never
 //     touch a desktop clipboard. It starts empty.
 // Text is UTF-8 everywhere (#477).
@@ -19,7 +18,7 @@ enum class Status {
     Ok,
     NoEngine,       // no GameEngine yet: nothing knows whether this run has a window system
     ContainsNul,    // set(): no clipboard carries a NUL; refused on every backend
-    BackendError,   // the system clipboard refused (SDL2); `error` says why
+    BackendError,   // the system clipboard refused; `error` says why
 };
 
 // The clipboard's text into `out` ("" when there is none). On a failure `out` is unchanged and

@@ -3,15 +3,15 @@
 // device-thread rule.
 //
 // THE DEVICE THREAD. Device calls are made on one thread: the one that registered the device
-// (GameEngine's main thread). SFML hides this by giving every thread its own GL context; the
-// single-context backends to come (SDL3 + GLES, SDL_GPU) will not. So engine objects that
+// (GameEngine's main thread). A single-context backend (SDL3 over GL / GLES, SDL_GPU)
+// cannot use its context from another thread. So engine objects that
 // can be made on another thread (a Texture built under mcrfpy.lock(), #755 U1) keep their CPU
 // data and create their device object on the device thread, on first use ("lazy realise"),
 // and give it back through the device thread too (reset() below queues it). A Shader is not
 // realised lazily: its compile error is Shader()'s ValueError, so a Shader() made under
 // mcrfpy.lock() on another thread is compiled by the device thread while the holder waits
 // (GameEngine::runOnDeviceThread, as a screenshot is).
-// SfmlDevice checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
+// The device checks the rule in debug builds (assertDeviceThread). Exempt: caps() (immutable
 // once known, any thread). Rendering itself (passes, draws, readback) happens on the device
 // thread only: a render asked for on another thread -- a screenshot or Sprite(snapshot=) from
 // a thread holding mcrfpy.lock() -- is handed to the device thread and waited for
@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace mcrf::render {
@@ -37,42 +38,41 @@ bool onDeviceThread();
 void assertDeviceThread(const char* what);
 // On the device thread: destroy the textures and shaders whose release was queued (released on
 // another thread, or on the device thread while a recorded command still named them, below)
-// and that no recorded, unsubmitted command names any more. Called before each texture or
+// and that no live context's recorded, unsubmitted command names any more. Called before each texture or
 // shader is made, at the start of every frame and after every submit (RenderContext); a no-op
 // elsewhere.
 void collectReleased();
 
-// ---- Recorded uses (#755 S8: the deferred frame) -------------------------------------------
-// RenderContext records draws and submits them later (RenderContext.h). Between the two, a
-// texture or shader a recorded command names must keep its contents and stay alive. The
-// context notes every such use here as it records (a draw's texture and shader, a pass's
-// target) and says when it has submitted them; device-thread only, like recording itself.
-//   - Release: a Texture/Target/Shader released on the device thread while a recorded command
-//     names it is queued instead of destroyed, and collectReleased() destroys it after the
-//     submit (so a glyph page that grows mid-frame, a drawable removed by a callback, or a
-//     `.shader = None` from a binding never frees what a recorded draw still samples).
-//   - Uploads: RenderDevice::upload() into a texture a recorded command samples would change
-//     what that draw sees (in immediate mode it saw the old texels). Debug builds abort
-//     (assertNotRecorded, called by the device); writers that may meet this (glyph pages)
-//     check recordedUse() and write a new texture instead.
-//   - Readback: reading a target a recorded pass still has to draw would read stale pixels.
-//     Debug builds abort; RenderContext::read() submits first.
-void noteRecordedUse(TextureHandle h);
-void noteRecordedUse(ShaderHandle h);
-void noteRecordedWrite(TextureHandle h);   // a pass's target (implies a use); null: the backbuffer
-bool recordedUse(TextureHandle h);
-bool recordedUse(ShaderHandle h);
-bool recordedWrite(TextureHandle h);
-// Every recorded command has been submitted: no texture or shader has a recorded use.
-void noteSubmitted();
-// Debug builds: abort naming `what` when `h` has a recorded use (an upload into it) or a
-// recorded write (a readback of it). Release builds: nothing.
-void assertNotRecorded(TextureHandle h, const char* what);
-void assertNoRecordedWrite(TextureHandle h, const char* what);
+// ---- Recorded uses (#755 S8; #731 B6: per RenderContext) ------------------------------------
+// What a recorded, unsubmitted command names must hold still until it is submitted; each
+// RenderContext keeps its own set (RenderContext.h, RECORDED USES, which also has the queries
+// and the debug checks devices call). A release here (Texture::reset, Shader::reset) and
+// collectReleased() wait until NO live context names the handle. The registry below lists
+// every live context's set and guards them with its lock: recording writes them on the device
+// thread, a release on any thread reads them. Only RenderContext uses these.
+namespace detail {
+struct RecordedUses {
+    std::unordered_set<std::uint32_t> used, written, used_shaders;
+    std::unordered_set<std::uint32_t> written_surfaces;   // backbuffer passes, by SurfaceId
+};
+void attachRecordedUses(RecordedUses* uses);   // the context is made
+void detachRecordedUses(RecordedUses* uses);   // the context is destroyed
+void noteUse(RecordedUses& uses, TextureHandle h);
+void noteUse(RecordedUses& uses, ShaderHandle h);
+void noteWrite(RecordedUses& uses, TextureHandle h);   // a pass's target (a render target)
+void noteWrite(RecordedUses& uses, SurfaceId s);       // a pass on a surface's backbuffer
+void clearUses(RecordedUses& uses);                    // the context submitted everything
+bool hasUse(const RecordedUses& uses, TextureHandle h);
+bool hasWrite(const RecordedUses& uses, TextureHandle h);
+bool anyUse(TextureHandle h);     // some live context
+bool anyUse(ShaderHandle h);
+bool anyWrite(TextureHandle h);
+bool anyWrite(SurfaceId s);
+} // namespace detail
 
 // A device texture, owned: destroyed with its owner. Move-only. Made on the device thread
-// (create()); released from any thread: at once on the device thread when no recorded command
-// names it, otherwise queued for collectReleased(). One that outlives its device (a texture held by a static past
+// (create()); released from any thread: at once on the device thread when no context's recorded
+// command names it, otherwise queued for collectReleased(). One that outlives its device (a texture held by a static past
 // engine shutdown) releases nothing: the device freed it already.
 class Texture {
 public:

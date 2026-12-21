@@ -2,7 +2,7 @@
 
 cookbook_launcher_test.py runs with audio off, where nothing ever plays, so it cannot see
 a sound left behind. This test runs itself again in a child engine with `--headless
---audio-on` (ALSOFT_DRIVERS=null stands in for a device) and there:
+--audio-on` (SDL_AUDIO_DRIVER=dummy stands in for a device) and there:
 
 * every entry of the manifest that makes a sound (its source says Sound or Music) is run
   and left with Esc: `get_metrics()["audio_playing"]` must be 0 afterwards;
@@ -22,7 +22,7 @@ import mcrfpy
 from mcrfpy import automation
 
 if not mcrfpy.config.audio_enabled:
-    env = dict(os.environ, ALSOFT_DRIVERS="null")
+    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
                          capture_output=True, text=True, timeout=300, env=env)
     sys.stdout.write(run.stdout[-3000:])

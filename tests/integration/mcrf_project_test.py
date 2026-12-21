@@ -4,7 +4,8 @@ mcrf-init.sh copied the packaging rules into each game's Makefile when it made t
 so every project made before the Python 3.15 move kept packaging libpython3.14. The rules
 now live in the engine (mcrf_project.runtime), shared with tools/package.sh, and every
 version-dependent name is read from the engine. This drives the real commands as a user
-would, with no display (#451), and checks the packages.
+would, with no display (#451), and checks the packages: their engine is the running engine's
+backend (#773), read from the packaged binary's libraries.
 """
 import os
 import subprocess
@@ -27,7 +28,18 @@ ENGINE = Path(sys.executable).resolve()
 PY = "%d.%d" % sys.version_info[:2]
 ENV = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE")}
 ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()  # no per-user engine installs (#500)
-ENV["ALSOFT_DRIVERS"] = "null"
+ENV["SDL_AUDIO_DRIVER"] = "dummy"
+
+
+from mcrf_project import runtime  # noqa: E402
+BACKEND = runtime.Runtime(ENGINE.parent).backend   # this engine's, from its CMake cache
+
+
+def package_backend(imports):
+    """The backend a packaged engine binary is, from the libraries it links (#773)."""
+    found = {b for b, prefix in (("sdl3", "sdl3"), ("sdl3", "libSDL3"))
+             for name in imports if name.lower().startswith(prefix.lower())}
+    return found.pop() if len(found) == 1 else "unknown: %s" % imports
 
 
 def tool(*args, cwd):
@@ -145,6 +157,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
             # The package runs on its own: its libraries, its stdlib, the game's scripts.
             pkg = extract / "my-game-1.2.3-Linux"
+            check(package_backend(runtime.elf_needed(pkg / "mcrogueface")) == BACKEND,
+                  "the Linux package's engine is the %s backend, as this engine (#773)" % BACKEND)
             probe = pkg / "probe.py"
             probe.write_text("import sys, os, helper, socket, mcrf_project\n"
                              "print('PKG', helper.VALUE, socket.__file__.startswith(%r))\n"
@@ -156,14 +170,26 @@ with tempfile.TemporaryDirectory() as tmp:
             check(ran, "the extracted package runs from its own stdlib (rc=%d)%s"
                   % (out.returncode, "" if ran else "\n" + (out.stdout + out.stderr)[-600:]))
 
-        # --- dist: Windows, when this tree has a Windows build ---
-        windows = ENGINE.parent.parent / "build-windows"
-        if (windows / "mcrogueface.exe").is_file():
-            rc, out = tool("dist", "--platform", "windows", cwd=game)
-            zip_path = game / "dist" / "my-game-1.2.3-Windows.zip"
-            check(rc == 0 and zip_path.is_file(), "dist --platform windows builds %s" % zip_path.name)
+        # --- dist: Windows, when this tree has a Windows build of this engine's backend ---
+        # #773: the Windows engine is the one of the running engine's backend (never another
+        # backend's build-windows/); without one, dist says which to build.
+        rc, out = tool("dist", "--platform", "windows", cwd=game)
+        zip_path = game / "dist" / "my-game-1.2.3-Windows.zip"
+        if rc != 0 and "no Release windows build of the %s backend" % BACKEND in out:
+            check("make windows" in out and "Traceback" not in out,
+                  "with no %s Windows build here, dist names the make target" % BACKEND)
+            print("  note: no %s Windows build here; the Windows package isn't checked" % BACKEND)
+        else:
+            check(rc == 0 and zip_path.is_file(), "dist --platform windows builds %s%s"
+                  % (zip_path.name, "" if rc == 0 else "\n" + out[-400:]))
             if zip_path.is_file():
-                names = set(n.split("/", 1)[1] for n in zipfile.ZipFile(zip_path).namelist() if "/" in n)
+                with zipfile.ZipFile(zip_path) as zf:
+                    zf.extractall(tmp / "windows-pkg")
+                    names = set(n.split("/", 1)[1] for n in zf.namelist() if "/" in n)
+                exe = next((tmp / "windows-pkg").glob("*/mcrogueface.exe"))
+                check(package_backend(runtime.pe_imports(exe)) == BACKEND,
+                      "the Windows package's engine is the %s backend, as this engine (imports %s)"
+                      % (BACKEND, runtime.pe_imports(exe)))
                 nodot = PY.replace(".", "")
                 for rel in ("mcrogueface.exe", "python%s.dll" % nodot, "lib/Python/Lib/os.py",
                             "lib/Python/Lib/mcrf_project/runtime.py", "scripts/game.py",
@@ -173,8 +199,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(any(n.startswith("lib/Python/DLLs/_socket") for n in names),
                       "the Windows package has the extension modules (lib/Python/DLLs)")
                 check(not any(n.endswith((".so", ".so.1.0")) for n in names), "no Linux libraries in it")
-        else:
-            print("  note: no build-windows/ here; the Windows package isn't checked")
 
     # --- errors say what's wrong ---
     rc, out = tool("dist", cwd=tmp)

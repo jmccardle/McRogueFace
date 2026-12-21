@@ -82,7 +82,7 @@ def make_venv(root, cfg_lines, libdir=OURS):
 
 def run(argv, cwd, virtual_env=None):
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     if virtual_env is not None:
         env["VIRTUAL_ENV"] = virtual_env
     return subprocess.run(argv, capture_output=True, text=True, timeout=30, env=env, cwd=cwd)

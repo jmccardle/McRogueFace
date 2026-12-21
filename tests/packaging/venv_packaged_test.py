@@ -33,6 +33,9 @@ THIS_FILE = Path(__file__).resolve()
 PROJECT_ROOT = THIS_FILE.parent.parent.parent
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DIST_DIR = PROJECT_ROOT / "dist"
+from _builds import ENGINE_DIR  # noqa: E402  (the build under test, #731)
+# tools/package.sh packages BUILD_DIR (default build/): the build the suite is testing.
+PACKAGE_ENV = dict(os.environ, BUILD_DIR=str(ENGINE_DIR))
 
 SUCCESS_MARKER = "VENV_PACKAGED_PROBE_OK"
 
@@ -76,9 +79,9 @@ def check_makefile_guard():
 
 
 def check_release_build_present():
-    exe = PROJECT_ROOT / "build" / "mcrogueface"
+    exe = ENGINE_DIR / "mcrogueface"
     if not exe.is_file():
-        fail("Release build not found at %s. tools/package.sh packages build/ "
+        fail("Release build not found at %s. tools/package.sh packages BUILD_DIR "
              "specifically; run `make` from the project root first." % exe)
 
 
@@ -158,7 +161,7 @@ def clean_env(pkg_dir):
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV"):
         env.pop(var, None)
     env["LD_LIBRARY_PATH"] = os.path.join(pkg_dir, "lib")
-    env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     return env
 
@@ -206,7 +209,8 @@ def main():
     pre_mtime = tarball.stat().st_mtime if pre_existed else None
 
     build_start = time.time()
-    r = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=180)
+    r = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=180,
+            env=PACKAGE_ENV)
     if r.returncode != 0:
         print(r.stdout)
         print(r.stderr)

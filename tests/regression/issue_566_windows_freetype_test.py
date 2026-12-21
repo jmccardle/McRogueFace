@@ -4,7 +4,7 @@ The MinGW build used to link SFML's extlibs/ FreeType 2.5.5 (2014) while Linux l
 system FreeType (2.13.3 on Debian 13), and the two hint the same glyph to different bitmaps:
 DejaVu Sans Mono Bold 'A' at 16 px fit a 9 px cell on Windows and needed 10 on Linux.
 tools/build_deps_windows.sh now builds modules/freetype (2.14.3; Debian 13 ships 2.13.3)
-and links it into both sfml-graphics-2.dll and the engine.
+and links it into the engine.
 
 This file is its own probe. Run by the suite (Linux engine) it renders the probe scene in
 process, then runs itself through `wine build-windows/mcrogueface.exe` and requires the
@@ -12,7 +12,7 @@ Windows result to be identical:
   - the engine's own FreeType copy (Texture.from_font, Font.metrics): line metrics, the
     narrowest bold-'A' cell that does not clip, and the pixels of an atlas drawn through a
     TileLayer;
-  - SFML's FreeType copy, inside sfml-graphics-2.dll: the pixels of Captions.
+  - the pixels of Captions (the engine's text, src/render/text/, #755 S7, on the same FreeType).
 Pixels are compared as a digest of the screenshot crop, plus the count of differing pixels
 when they disagree. Against FreeType 2.5.5 (the engine relinked with SFML's extlibs copy and
 the old sfml-graphics-2.dll) this fails: Font.metrics(13) of the bold face is (12, 3, 15)
@@ -123,7 +123,7 @@ def probe():
     s.children.append(g)
     atlas_px = shoot(s, "atlas")
 
-    # --- SFML's FreeType (sfml-graphics) -------------------------------------------------
+    # --- Captions (the engine's text on the same FreeType) ---------------------------------
     s2 = mcrfpy.Scene("issue566_caption")
     s2.children.append(mcrfpy.Frame(pos=(0, 0), size=(CROP_W, CROP_H), fill_color=(0, 0, 0)))
     for i, (font, size) in enumerate(((regular, 16), (bold, 16), (regular, 11), (bold, 23))):
@@ -171,7 +171,7 @@ def linux_main():
     env = os.environ.copy()
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
         env.pop(var, None)
-    env.update(WINEDEBUG="-all", ALSOFT_DRIVERS="null", ISSUE566_OUT=raw_out)
+    env.update(WINEDEBUG="-all", SDL_AUDIO_DRIVER="dummy", ISSUE566_OUT=raw_out)
     try:
         r = subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", os.path.abspath(__file__)],
                            cwd=exe_dir, env=env, capture_output=True, text=True, timeout=150)

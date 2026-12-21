@@ -148,8 +148,6 @@ public:
     static mcrf::InputResult triggerTextEvent(const std::string& utf8);  // #495
 
     // #151: Module-level scene property accessors
-    static PyObject* api_get_current_scene();
-    static int api_set_current_scene(PyObject* value);
     static PyObject* api_get_scenes();
 
     // #173: Module-level timer collection accessor

@@ -306,14 +306,29 @@ class Project:
             if shutil.which(tool) is None:
                 raise ProjectError("%s not found: activate emsdk first (source ~/emsdk/emsdk_env.sh)"
                                    % tool)
+        # The web build has the engine's backend (#773): an SDL3 engine makes an SDL3 web
+        # build. Read from the engine's own build, never assumed.
+        backend = engine.backend
+        if backend not in WEB_BACKENDS:
+            raise ProjectError("%s is a %s-backend build, which has no web build; run this "
+                               "with an engine of the %s backend" % (engine.dir, backend,
+                                                                     " or ".join(WEB_BACKENDS)))
         build = self.dir / "build-web"
-        log("building for the web in %s" % build)
+        log("building for the web (the %s backend, as %s) in %s" % (backend, engine.dir, build))
         _check_call(["emcmake", "cmake", "-S", str(root), "-B", str(build),
-                     "-DMCRF_SDL2=ON", "-DMCRF_GAME_SHELL=ON",
+                     "-DMCRF_BACKEND=%s" % backend, "-DMCRF_GAME_SHELL=ON",
                      "-DMCRF_ASSETS_DIR=%s" % self.assets, "-DMCRF_SCRIPTS_DIR=%s" % self.scripts])
+        configured = rt.cmake_cache(build).get("MCRF_BACKEND")
+        if configured != backend:
+            raise ProjectError("%s was configured with the %s backend, not %s"
+                               % (build, configured, backend))
         _check_call(["emmake", "make", "-C", str(build), "-j%d" % (jobs or os.cpu_count() or 1)])
 
         return rt.web_archive(build, Path(out_dir) / ("%s-%s-Web.zip" % (self.name, self.version)))
+
+
+# The backends that have a web build (the null backend is native Linux only).
+WEB_BACKENDS = ("sdl3",)
 
 
 def _check_call(cmd):

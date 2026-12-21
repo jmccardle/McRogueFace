@@ -7,10 +7,12 @@
 #include "PyVector.h"
 #include "PyWrap.h"      // #590: mcrf::to_python
 #include "platform/Platform.h"  // #755: real-time button state, the platform window
+#include "Display.h"            // require_display_py
+#include <stdexcept>
 
 int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
 {
-    // Initialize tracked state to SFML defaults
+    // Initialize tracked state to the window system's defaults
     self->cursor_visible = true;
     self->cursor_grabbed = false;
     return 0;
@@ -23,12 +25,29 @@ static mcrf::Vector2i getMousePosition()
     return McRFPy_Automation::pointerPosition();
 }
 
+// The button's real-time state from the window system: 1 pressed, 0 not, -1 with a
+// RuntimeError set when there is no window system to ask (SDL3 cannot start its video
+// subsystem, #731).
+static int buttonPressed(mcrf::MouseButton button, const char* what)
+{
+    if (!mcrf::require_display_py(what)) return -1;
+    try {
+        return mcrf::platform::isButtonPressed(button) ? 1 : 0;
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "%s: %s", what, e.what());
+        return -1;
+    }
+}
+
 PyObject* PyMouse::repr(PyObject* obj)
 {
     mcrf::Vector2i pos = getMousePosition();
-    bool left = mcrf::platform::isButtonPressed(mcrf::MouseButton::Left);
-    bool right = mcrf::platform::isButtonPressed(mcrf::MouseButton::Right);
-    bool middle = mcrf::platform::isButtonPressed(mcrf::MouseButton::Middle);
+    const int left = buttonPressed(mcrf::MouseButton::Left, "repr(mcrfpy.mouse)");
+    if (left < 0) return NULL;
+    const int right = buttonPressed(mcrf::MouseButton::Right, "repr(mcrfpy.mouse)");
+    if (right < 0) return NULL;
+    const int middle = buttonPressed(mcrf::MouseButton::Middle, "repr(mcrfpy.mouse)");
+    if (middle < 0) return NULL;
 
     PyMouseObject* self = (PyMouseObject*)obj;
 
@@ -66,19 +85,22 @@ PyObject* PyMouse::get_pos(PyObject* self, void* closure)
 
 PyObject* PyMouse::get_left(PyObject* self, void* closure)
 {
-    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Left);
+    const int pressed = buttonPressed(mcrf::MouseButton::Left, "mcrfpy.mouse.left");
+    if (pressed < 0) return NULL;
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_right(PyObject* self, void* closure)
 {
-    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Right);
+    const int pressed = buttonPressed(mcrf::MouseButton::Right, "mcrfpy.mouse.right");
+    if (pressed < 0) return NULL;
     return PyBool_FromLong(pressed);
 }
 
 PyObject* PyMouse::get_middle(PyObject* self, void* closure)
 {
-    bool pressed = mcrf::platform::isButtonPressed(mcrf::MouseButton::Middle);
+    const int pressed = buttonPressed(mcrf::MouseButton::Middle, "mcrfpy.mouse.middle");
+    if (pressed < 0) return NULL;
     return PyBool_FromLong(pressed);
 }
 

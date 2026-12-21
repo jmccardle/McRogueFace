@@ -168,7 +168,7 @@ void ExplorerPanel::refresh(bool describe)
 {
     model_->refresh();
     auto* game = McRFPy_API::game;
-    last_scene_ = game ? game->scene : std::string();
+    last_scene_ = game ? game->sceneName() : std::string();
     last_scene_count_ = game ? game->sceneCount() : 0;
     if (!scenes_expanded_ && last_scene_count_ > 0) {
         std::vector<TreeKey> scenes;
@@ -185,7 +185,7 @@ void ExplorerPanel::tick(int now_ms)
 {
     auto* game = McRFPy_API::game;
     if (!game) return;
-    const bool scenes_moved = game->scene != last_scene_ || game->sceneCount() != last_scene_count_;
+    const bool scenes_moved = game->sceneName() != last_scene_ || game->sceneCount() != last_scene_count_;
     const bool due = auto_refresh_ && (last_refresh_ms_ < 0 || now_ms - last_refresh_ms_ >= kAutoRefreshMs);
     if (scenes_moved || due) {
         refresh(false);

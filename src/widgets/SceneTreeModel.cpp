@@ -269,7 +269,7 @@ TreeRow SceneTreeModel::row(TreeKey key)
     switch (e->kind) {
         case Kind::Scene: {
             r.label = e->scene;
-            const bool active = engine() && engine()->scene == e->scene;
+            const bool active = engine() && engine()->sceneName() == e->scene;
             r.emphasized = active;
             if (active) r.detail = "active";
             break;
@@ -323,7 +323,7 @@ std::string SceneTreeModel::describe(TreeKey key)
     if (!e) return {};
     switch (e->kind) {
         case Kind::Scene:
-            return "Scene \"" + e->scene + "\"" + (engine() && engine()->scene == e->scene ? " (active)" : "");
+            return "Scene \"" + e->scene + "\"" + (engine() && engine()->sceneName() == e->scene ? " (active)" : "");
         case Kind::Drawable: {
             auto d = e->drawable.lock();
             if (!d) return {};

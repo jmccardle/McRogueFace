@@ -30,20 +30,7 @@
 #include <cmath>
 #include <algorithm>
 
-// Include appropriate GL headers based on backend
-#if defined(MCRF_SDL2)
-    #ifdef __EMSCRIPTEN__
-        #include <GLES2/gl2.h>
-    #else
-        #include <GL/gl.h>
-        #include <GL/glext.h>
-    #endif
-    #define MCRF_HAS_GL 1
-#elif !defined(MCRF_BACKEND_NULL)
-    // SFML backend - use GLAD
-    #include <glad/glad.h>
-    #define MCRF_HAS_GL 1
-#endif
+#include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
 
 namespace mcrf {
 
@@ -115,13 +102,14 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     // Every raw GL call -- GL initialisation and the one-time FBO/shader/geometry setup
     // included, which bind textures, buffers and framebuffers -- runs in ctx.runNative(), on
     // the current target's GL context with the backend's own state saved and restored around
-    // it (#755; on SFML that is push/popGLStates plus the #583 cache reset, in the backend).
+    // it (#755, #583: the device re-establishes its state after the native work).
     // #585: GL is initialised on first need, on the context of the target being drawn
-    // (headless that context exists only once a frame is drawn, #451). When it cannot be,
-    // the viewport fails loudly; it never draws a stand-in.
+    // (headless that context exists only once a frame is drawn, #451): the backend calls
+    // gl::initGL() in runNative (#731). When it could not, the viewport fails loudly; it never
+    // draws a stand-in.
     bool gl_ready = true;
     ctx.runNative([&] {
-        if (!gl::isGLReady() && !gl::initGL()) {
+        if (!gl::isGLReady()) {
             gl_ready = false;
             return;
         }
@@ -131,7 +119,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     });
     if (!gl_ready) {
         reportRenderFailure("Viewport3D cannot render: OpenGL could not be initialised "
-                            "(GLAD failed to load the GL functions on the render context)");
+                            "(no GL functions could be loaded on the render context)");
         return;
     }
 
@@ -140,7 +128,7 @@ void Viewport3D::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         return;
     }
 
-    // Blit FBO to the target (SFML drawing, so after the state restore)
+    // Blit FBO to the target (a device draw, so after the native work)
     blitToScreen(offset, ctx);
 
     // A caching ancestor (Frame clip_children/cache_subtree) re-renders its children only
@@ -810,8 +798,7 @@ void Viewport3D::initFBO() {
     // never leaves the GPU (it used to be read back with glReadPixels, flipped on the CPU and
     // re-uploaded every frame). The FBO does not own the texture.
     // #755: a device texture; its origin is BottomLeft because GL rows run bottom-up, and the
-    // device turns its texture coordinates when it is drawn (the flip that used to be a
-    // negative-height sprite rect on SFML and a flipped texture on the web shim).
+    // device turns its texture coordinates when it is drawn.
     mcrf::render::TextureDesc desc;
     desc.size = mcrf::Vector2u(static_cast<unsigned>(internalWidth_), static_cast<unsigned>(internalHeight_));
     desc.filter = mcrf::render::Filter::Nearest;   // nearest-neighbour upscaling: the PS1 look
@@ -1124,37 +1111,13 @@ void Viewport3D::renderVoxelLayers(const mat4& view, const mat4& proj) {
         // Set model matrix for this grid
         setModelUniforms(shader_->getProgram(), grid->getModelMatrix());
 
-        glBindBuffer(GL_ARRAY_BUFFER, grid->gpuBuffer());
+        glBindVertexArray(grid->gpuVertexArray());
         VoxelUploadStats::gridsDrawn++;
-
-        // Set up vertex attributes (same as MeshLayer)
-        size_t stride = sizeof(MeshVertex);
-
-        // Position
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, position));
-
-        // TexCoord
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, texcoord));
-
-        // Normal
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, normal));
-
-        // Color
-        glEnableVertexAttribArray(3);
-        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(MeshVertex, color));
 
         // Draw
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertexCount));
 
-        // Cleanup
-        glDisableVertexAttribArray(0);
-        glDisableVertexAttribArray(1);
-        glDisableVertexAttribArray(2);
-        glDisableVertexAttribArray(3);
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
     }
 
     shader_->unbind();

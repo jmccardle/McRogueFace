@@ -5,7 +5,7 @@
 // Singleton mouse state object
 typedef struct {
     PyObject_HEAD
-    // Track state for properties without SFML getters
+    // Track state for properties the platform has no getter for
     bool cursor_visible;
     bool cursor_grabbed;
 } PyMouseObject;
@@ -13,7 +13,7 @@ typedef struct {
 class PyMouse
 {
 public:
-    // Python getters - query real-time mouse state via SFML
+    // Python getters - query real-time mouse state via the platform (platform/Platform.h)
     static PyObject* get_x(PyObject* self, void* closure);
     static PyObject* get_y(PyObject* self, void* closure);
     static PyObject* get_pos(PyObject* self, void* closure);

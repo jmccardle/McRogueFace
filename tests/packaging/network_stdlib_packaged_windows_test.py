@@ -35,6 +35,7 @@ THIS_FILE = Path(__file__).resolve()
 PROJECT_ROOT = THIS_FILE.parent.parent.parent
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DIST_DIR = PROJECT_ROOT / "dist"
+from _builds import ENGINE_DIR, WINDOWS_DIR  # noqa: E402  (the builds under test, #731)
 
 SUCCESS_MARKER = "NETWORK_STDLIB_WINDOWS_PROBE_OK"
 
@@ -165,7 +166,8 @@ def check_makefile_guard():
 
 
 def run_packaging():
-    result = run(["bash", "tools/package.sh", "windows"], cwd=str(PROJECT_ROOT), timeout=300)
+    result = run(["bash", "tools/package.sh", "windows"], cwd=str(PROJECT_ROOT), timeout=300,
+                 env=dict(os.environ, BUILD_DIR=str(ENGINE_DIR), WINDOWS_BUILD_DIR=str(WINDOWS_DIR)))
     if result.returncode != 0:
         print("--- tools/package.sh stdout ---")
         print(result.stdout)
@@ -193,7 +195,7 @@ def run_probe(pkg_dir, probe_path):
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
         env.pop(var, None)
     env["WINEDEBUG"] = "-all"
-    env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     return subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", str(probe_path)],
                           cwd=pkg_dir, env=env, capture_output=True, text=True, timeout=120)
 
@@ -215,8 +217,9 @@ def main():
 
     if shutil.which("wine") is None:
         fail("wine not found; it runs the Windows package")
-    if not (PROJECT_ROOT / "build-windows" / "mcrogueface.exe").is_file():
-        fail("build-windows/mcrogueface.exe not found; run `make windows` from the project root")
+    if not (WINDOWS_DIR / "mcrogueface.exe").is_file():
+        fail("%s/mcrogueface.exe not found; run `make windows` from the "
+             "project root" % WINDOWS_DIR)
 
     version = engine_version()
     expected_zip = DIST_DIR / ("McRogueFace-%s-Windows.zip" % version)

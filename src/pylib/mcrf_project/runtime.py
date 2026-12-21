@@ -5,10 +5,12 @@ This is the one definition, used both for the engine's own release packages
 disagree about it again (#420: a copy of these rules frozen into every game's Makefile
 kept naming Python 3.14 after the engine moved to 3.15).
 
-A runtime is read from a built engine directory: ``build/`` or ``build-windows/`` in a
-source tree, or an extracted release package. Everything version-dependent (the Python
-and SFML library names, the extension-module directory) is read from that directory,
-never written down here.
+A runtime is read from a built engine directory: ``build/``, ``build-windows/`` (or another
+build, such as ``build-null/``) in a source tree, or an extracted release package.
+Everything version-dependent (the Python version, the extension-module directory, which
+libraries ship and under which names) is read from that directory, never written down here:
+the libraries a package ships are the dynamic-linking closure of the engine binary, read
+from its ELF or PE headers, that resolves inside the engine directory (#731).
 """
 import fnmatch
 import json
@@ -31,8 +33,6 @@ STDLIB_EXCLUDED_FILES = ("*.pyc", "*.pyo", "test_*.py", "*_test.py")
 # Left out of the extension modules (Linux).
 # (_tkinter: the tkinter package is excluded above, and its Tcl/Tk libraries are not shipped.)
 EXTENSION_EXCLUDED = ("*test*", "xxlimited*", "_ctypes_test*", "_xxtestfuzz*", "_tkinter*")
-
-SFML_MODULES = ("graphics", "window", "system", "audio")
 
 # Rendered API docs bundled into the engine's own packages: (source in the engine source
 # tree, destination under <package>/docs).
@@ -256,6 +256,18 @@ class Runtime:
         return self.dir == Path(sys.executable).resolve().parent
 
     @property
+    def backend(self):
+        """The backend this build was configured with (#731, #773): MCRF_BACKEND in its CMake
+        cache (sdl3 or null), read, never assumed. Only a build has one: an extracted
+        package has no CMakeCache.txt, and asking it is an error."""
+        cache = cmake_cache(self.dir)
+        backend = cache.get("MCRF_BACKEND")
+        if not backend:
+            raise ProjectError("%s's CMakeCache.txt has no MCRF_BACKEND: it was configured before "
+                               "backends could be chosen; configure it again (make)" % self.dir)
+        return backend
+
+    @property
     def source_root(self):
         """The engine source tree this was built in, or None for a release package."""
         root = self.dir.parent
@@ -327,44 +339,55 @@ class Runtime:
         else:
             self._stage_windows(dest)
 
-    def _stage_linux(self, dest):
+    def extension_dir(self):
+        """lib/Python/lib.linux-<machine>-3.X: the Linux extension modules."""
         lib = self.dir / "lib"
+        return _one((lib / "Python").glob("lib.linux-*-%s" % self.python_version),
+                    "extension-module directory", lib / "Python")
+
+    def linux_libraries(self):
+        """{name: path in lib/} of the shared libraries the Linux package ships.
+
+        What the engine binary and the extension modules need, transitively, and is found in
+        lib/ under the name their DT_NEEDED records; a name not found there is the host's
+        (glibc, X11, GL, FreeType, OpenSSL, ...: README.md lists them). The same rule as
+        windows_dlls(), so one definition packages every backend: no library name is written
+        down here, and whatever a backend links (SDL3 and SDL3_mixer) ships because the binary
+        names it. lib/ is a copy of __lib/, which may hold other libraries; only the closure
+        ships. Libraries a
+        library opens with dlopen are not in it: SDL's window-system and audio libraries are
+        the host's, and the clean-distro gate (tools/smoke_package.py) proves README.md's list.
+        """
+        lib = self.dir / "lib"
+        shipped = {}
+        todo = [self.exe] + sorted(p for p in self.extension_dir().iterdir()
+                                   if p.is_file() and re.search(r"\.so(\.|$)", p.name)
+                                   and not any(fnmatch.fnmatch(p.name, pat)
+                                               for pat in EXTENSION_EXCLUDED))
+        seen = set()
+        while todo:
+            image = todo.pop()
+            if image in seen:
+                continue
+            seen.add(image)
+            for name in elf_needed(image):
+                if name in shipped or not (lib / name).exists():
+                    continue
+                shipped[name] = lib / name
+                todo.append(lib / name)
+        return dict(sorted(shipped.items()))
+
+    def _stage_linux(self, dest):
         out_lib = dest / "lib"
         out_lib.mkdir(exist_ok=True)
         shutil.copy2(self.exe, dest / "mcrogueface")
 
-        # Each library under the name the binary's DT_NEEDED records, plus the short names
-        # as links.
-        v = self.python_version
-        links = {"libpython%s.so" % v: "libpython%s.so.1.0" % v, "libtcod.so": "libtcod.so.2"}
-        real = ["libpython%s.so.1.0" % v, "libtcod.so.2"]
-        for module in SFML_MODULES:
-            full = _one(lib.glob("libsfml-%s.so.*.*.*" % module), "libsfml-%s" % module, lib).name
-            major_minor = full.rsplit(".", 1)[0]
-            real.append(full)
-            if module == "audio":
-                audio = full
-            links[major_minor[:major_minor.rindex(".so") + 3]] = full
-            links[major_minor] = full
-        # SFML's audio library records the libFLAC it was linked against, whose soname
-        # differs between distros, so it ships with the package, under the name recorded.
-        # Build time put it next to the SFML libraries (tools/build_deps.sh). It is found
-        # by that name and nothing else is bundled: openal, vorbis, ogg, X11, GL and
-        # freetype are the host's (#525).
-        flac = [n for n in elf_needed(lib / audio) if fnmatch.fnmatch(n, "libFLAC.so.*")]
-        if len(flac) != 1:
-            raise ProjectError("%s records %d libFLAC dependencies (%s), expected 1"
-                               % (lib / audio, len(flac), ", ".join(flac)))
-        real.append(flac[0])
-        for name in real:
-            if not (lib / name).exists():
-                raise ProjectError("missing runtime library %s" % (lib / name))
-            shutil.copy2(lib / name, out_lib / name)  # follows links: ships the real object
-        for name, target in links.items():
-            os.symlink(target, out_lib / name)
+        # Each library under the name its DT_NEEDED records, and only that name: the loader
+        # asks for nothing else (copy2 follows links, so the real object ships).
+        for name, path in self.linux_libraries().items():
+            shutil.copy2(path, out_lib / name)
 
-        ext = _one((lib / "Python").glob("lib.linux-*-%s" % v), "extension-module directory",
-                   lib / "Python")
+        ext = self.extension_dir()
         out_ext = out_lib / "Python" / ext.name
         out_ext.mkdir(parents=True)
         # Everything in the directory but bytecode and the excluded test modules: the
@@ -574,7 +597,7 @@ WEB_RUNTIME = ("mcrogueface.js", "mcrogueface.wasm", "mcrogueface.data")
 WEB_PAGE = "mcrogueface.html"
 
 
-def _cmake_cache(build):
+def cmake_cache(build):
     cache = Path(build) / "CMakeCache.txt"
     if not cache.is_file():
         raise ProjectError("%s is not a CMake build directory (no CMakeCache.txt)" % build)
@@ -594,11 +617,13 @@ def web_archive(build, out):
     are plain files those hosts serve or ignore. Returns the zip's path.
 
     Only a game-shell web build qualifies: the dev/playground shell carries the REPL
-    code panel, which the 0.2.8 WASM zip shipped by mistake."""
+    code panel, which the 0.2.8 WASM zip shipped by mistake. A web build is one configured
+    with emcmake (CMake's EMSCRIPTEN): the SDL3 backend (#731)."""
     build, out = Path(build), Path(out)
-    cache = _cmake_cache(build)
-    if cache.get("MCRF_SDL2", "").upper() not in ("ON", "TRUE", "1", "YES"):
-        raise ProjectError("%s is not a web build (MCRF_SDL2 is off)" % build)
+    cache = cmake_cache(build)
+    if cache.get("EMSCRIPTEN", "") != "1":
+        raise ProjectError("%s is not a web build (not configured with emcmake: CMake's "
+                           "EMSCRIPTEN is not set)" % build)
     if cache.get("MCRF_GAME_SHELL", "").upper() not in ("ON", "TRUE", "1", "YES"):
         raise ProjectError("%s uses the dev shell, with the REPL panel (MCRF_GAME_SHELL is off); "
                            "package a game-shell build such as build-wasm-game (make wasm-game)"

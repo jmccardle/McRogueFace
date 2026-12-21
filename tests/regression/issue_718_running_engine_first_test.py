@@ -3,8 +3,8 @@
 Before the fix, an engine installed under ~/.local/share/mcrogueface/<version>/ beat the
 running one: `/path/to/0.5.1-dev/mcrogueface -m mcrf_project run` ran an installed 0.3.4.
 Now the order is --engine, $MCROGUEFACE, `engine` in mcrf.toml, `engine-version` in
-mcrf.toml, the running engine (for another platform's package: the build-windows/ beside it
-in its source tree), and only then the newest per-user install. Fake engines tell them apart.
+mcrf.toml, the running engine (for another platform's package: the Windows build of its
+backend beside it in its source tree, #773), and only then the newest per-user install. Fake engines tell them apart.
 """
 import os
 import subprocess
@@ -31,7 +31,7 @@ ENGINE = Path(sys.executable).resolve()
 PY = "%d.%d" % sys.version_info[:2]
 BASE_ENV = {k: v for k, v in os.environ.items()
             if k not in ("DISPLAY", "WAYLAND_DISPLAY", "MCROGUEFACE", "XDG_DATA_HOME")}
-BASE_ENV["ALSOFT_DRIVERS"] = "null"
+BASE_ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 
 def tool(*args, cwd, **env):
@@ -116,12 +116,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check(locate(project, running=running, environ=wenv).source == "running engine",
           "linux: the running engine, with installs present")
 
-    # A running engine in a source tree: its build-windows/ beats the installs.
+    # A running engine in a source tree: its build-windows/ beats the installs. Both are
+    # builds of one backend, as their CMake caches say (#773 picks the sibling by backend;
+    # issue_773_backend_sibling_test.py has the rest).
     tree = tmp / "tree"
     (tree / "src").mkdir(parents=True)
     (tree / "CMakeLists.txt").write_text("")
     in_tree = Runtime(fake_linux(tree / "build"))
     fake_windows(tree / "build-windows")
+    for d in ("build", "build-windows"):
+        (tree / d / "CMakeCache.txt").write_text("MCRF_BACKEND:STRING=sdl3\nCMAKE_BUILD_TYPE:STRING=Release\n")
     found = locate(project, "windows", running=in_tree, environ=wenv)
     check(found.source == "source tree" and found.runtime.dir == tree / "build-windows",
           "windows package: build-windows/ beside the running engine beats installs: %s"

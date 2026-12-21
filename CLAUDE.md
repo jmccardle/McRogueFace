@@ -184,7 +184,7 @@ McRogueFace uses a unified Makefile for both Linux native builds and Windows cro
 ### Quick Reference
 
 ```bash
-# Fresh clone: build SFML, libtcod, CPython into __lib/ (and libghostty-vt, static, into __lib_static/) first (see BUILD_FROM_SOURCE.md)
+# Fresh clone: build SDL3, SDL3_mixer, libtcod, CPython into __lib/ (and libghostty-vt, static, into __lib_static/) first (see BUILD_FROM_SOURCE.md)
 make deps               # no root? tools/fetch_dev_headers.sh + export MCRF_SYSROOT=...
 
 # Linux builds
@@ -193,7 +193,7 @@ make linux              # Same as above
 make run                # Build and run
 make clean              # Remove Linux build artifacts
 make hooks              # Release build with the test hooks (build-hooks/, never packaged)
-make null               # The null backend (build-null/: no SFML/GL/X11, --headless only)
+make null               # The null backend (build-null/: no SDL/GL/X11, --headless only)
 
 # Windows cross-compilation (requires MinGW-w64)
 make windows            # Release build for Windows
@@ -203,7 +203,8 @@ make clean-windows      # Remove Windows build artifacts
 # Distribution packages
 make package-linux      # dist/McRogueFace-<v>-Linux.tar.gz
 make package-windows    # dist/McRogueFace-<v>-Windows.zip
-make package-all        # both (one package per platform, #435)
+make package-all        # both desktop packages (one package per platform, #435)
+make package-web        # dist/McRogueFace-<v>-WASM.zip (needs emsdk)
 
 # Cleanup
 make clean-all          # Remove all builds and packages
@@ -217,15 +218,19 @@ make clean-dist         # Remove only distribution packages
 | `make` / `make linux` | `build/` | `build/mcrogueface` |
 | `make windows` | `build-windows/` | `build-windows/mcrogueface.exe` |
 | `make windows-debug` | `build-windows-debug/` | `build-windows-debug/mcrogueface.exe` |
+| `make hooks` | `build-hooks/` | `build-hooks/mcrogueface` (test hooks; never packaged) |
+| `make null` | `build-null/` | `build-null/mcrogueface` (null backend, `--headless` only) |
 | `make package-*` | `dist/` | `.tar.gz` or `.zip` archives |
+
+The web builds are in [Build Variants](#build-variants) below.
 
 ### Prerequisites
 
 **Linux build:**
 - CMake 3.14+
 - GCC/G++ with C++17 support
-- SFML 2.6 development libraries
-- Libraries in `__lib/` directory (libpython3.15, libtcod, SFML) -- produced by `make deps`
+- Libraries in `__lib/` (libpython3.15, libtcod, SDL3, SDL3_mixer), produced by `make deps`;
+  the `-dev` packages `BUILD_FROM_SOURCE.md` lists
 
 **Windows cross-compilation:**
 - MinGW-w64 (`x86_64-w64-mingw32-g++-posix`)
@@ -235,11 +240,12 @@ make clean-dist         # Remove only distribution packages
 ### Library Dependencies
 
 The build expects pre-built libraries in:
-- `__lib/` - Linux shared libraries (libpython3.15.so, libsfml-*.so, libtcod.so)
+- `__lib/` - Linux shared libraries (libpython3.15.so, `libSDL3.so.0`, `libSDL3_mixer.so.0`, libtcod.so)
 - `__lib_static/ghostty-vt/` - libghostty-vt static archive + headers (link input only; built with Zig 0.17.1 by `tools/build_libghostty.sh`, not shipped)
 - `__lib/Python/Lib/` - Python standard library source
 - `__lib/Python/lib.linux-<machine>-3.15/` - Python extension modules (.so; `x86_64` or `aarch64`)
-- `__lib_windows/` - Windows DLLs and libraries
+- `__lib_windows/` - Windows DLLs and libraries (SDL3 and SDL3_mixer in `__lib_windows/sdl3/`)
+- `__lib_wasm/sdl3/` - SDL3 and SDL3_mixer for Emscripten (static)
 
 ### Manual CMake Build
 
@@ -285,16 +291,27 @@ Packaging tools:
   Never re-list runtime files anywhere else; that duplication is how #420 happened.
 - `runtime.web_archive()` - **the** definition of a web package (#474): a flat zip,
   `index.html` (the build's `mcrogueface.html`) + `mcrogueface.{js,wasm,data}`, from a
-  game-shell web build only. `make package-web` (engine release, `McRogueFace-<v>-WASM.zip`)
-  and `mcrf_project dist --platform web` (games) both use it. Flat with `index.html` at
-  the root is what itch.io, static hosts and folder URLs serve.
+  game-shell web build only. `make package-web` (engine release, `McRogueFace-<v>-WASM.zip`;
+  `package-web-sdl3` for the SDL3 backend, into `dist/sdl3/`) and `mcrf_project dist --platform
+  web` (games) both use it. Flat with `index.html` at the root is what itch.io, static hosts
+  and folder URLs serve.
+- A game's other-platform package has the running engine's backend (#773):
+  `Runtime.backend` is `MCRF_BACKEND` from the build's CMake cache. `dist --platform windows`
+  from an engine in a source tree takes the tree's one Release Windows build of that backend
+  (whatever its directory is called; none or two is an error naming `make windows[-sdl3]`, never
+  another backend's build or an install), and `dist --platform web` configures the game's web
+  build with `-DMCRF_BACKEND=<it>` (`tests/regression/issue_773_backend_sibling_test.py`).
 - License notices: every package, engine or game, on every platform, carries `LICENSE.md` and
   `THIRD_PARTY_LICENSES.md` at its root (Windows also `PYTHON-LICENSE.txt`, python.org's notice
   for its embeddable build). The build copies them beside the binary (`mcrf_notices` target);
   `runtime.copy_notices()` and `web_archive()` take them from there, and fail if absent
   (`runtime.PLATFORM_NOTICES` is the list). A library a package newly ships needs a row in
   THIRD_PARTY_LICENSES.md's shipped-libraries table, or `tests/packaging/license_notices_*_test.py`
-  and `tools/smoke_package.py` (via `tools/license_notices.py`) fail.
+  and `tools/smoke_package.py` (via `tools/license_notices.py`) fail. A `.wasm` keeps no names,
+  so the web package's libraries are read from its build: every web build writes the linker's
+  map (`mcrogueface.linkmap`), and `tools/license_notices.py <build> web-build` (run by both
+  package-web targets before they zip, and `license_notices_web_test.py` on
+  `MCRF_WEB_BUILD_DIR`) requires every input in it but the engine's own objects to match a Web row.
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 
@@ -323,23 +340,33 @@ skip for a missing engine asset; `EXTERNAL_INPUTS` in `tests/run_tests.py` is fo
 docs, other builds and the one paid pack (`shade_sprite`, found only through the
 `MCRF_PUNY_CHARACTERS_DIR` environment variable; never put it in `assets/`).
 
-#### Linux package: bundled FLAC and the clean-distro gate (#525)
+#### Linux package: the library closure and the clean-distro gate (#525)
 
-`libsfml-audio` records the libFLAC soname of its build host (`.8`, `.12`, `.14`), so the
-package ships that library: `tools/build_deps.sh` stages the host's FLAC into `__lib/` next to
-SFML, and `runtime.py` copies the one `libsfml-audio`'s DT_NEEDED names (read from the ELF,
-never written down; a missing one is a `ProjectError`). SFML is built with `RUNPATH=$ORIGIN`,
-because a RUNPATH is not used for dependencies of dependencies. Only FLAC is bundled; openal,
-vorbis, ogg, X11, GL and freetype are the host's (list in README.md). OpenSSL is the host's too, so
-CPython's `_ssl`/`_hashlib` are always compiled against the floor's (Ubuntu 24.04, 3.0.13)
-headers (`tools/fetch_floor_openssl.sh`, pinned `.deb`), and `build_python.sh` fails if one
-needs an `OPENSSL_x.y.z` symbol version above that (`--check-openssl`). The floor is
-Debian 13 / Ubuntu 24.04 (glibc 2.38). `tools/smoke_package.py` runs the unpacked package in
+**What `lib/` ships is the binary's DT_NEEDED closure inside the build's `lib/`**
+(`Runtime.linux_libraries()`: the binary and the extension modules, transitively, read from the
+ELF, each under the name recorded; never a written list of library names), the Linux twin of
+the Windows PE-import rule: CPython, libtcod, `libSDL3.so.0` and `libSDL3_mixer.so.0`.
+`libSDL3_mixer` is built with `RUNPATH=$ORIGIN`, because a RUNPATH is not used for dependencies
+of dependencies. SDL_mixer carries its own decoders, so no codec library is shipped or needed.
+**SDL opens its window-system and audio libraries with dlopen**: X11 and its extensions, GL,
+ALSA, and when present PipeWire, PulseAudio and Wayland are the host's (README.md's lists),
+invisible to `ldd`. `tools/package.sh` packages `BUILD_DIR`/`WINDOWS_BUILD_DIR` (default
+`build`, `build-windows`) into `DIST_DIR`, and the packaging tests package the build under test
+(the running engine; `MCRF_WINDOWS_BUILD_DIR`, `tests/packaging/_builds.py`). OpenSSL is the
+host's too, so CPython's `_ssl`/`_hashlib` are always compiled against the floor's (Ubuntu
+24.04, 3.0.13) headers (`tools/fetch_floor_openssl.sh`, pinned `.deb`), and `build_python.sh`
+fails if one needs an `OPENSSL_x.y.z` symbol version above that (`--check-openssl`). The floor
+is Debian 13 / Ubuntu 24.04 (glibc 2.38). `tools/smoke_package.py` runs the unpacked package in
 clean `debian:13-slim` and `ubuntu:24.04` containers (podman or docker; `--no-clean-distro` is
 a developer opt-out that `tools/release.sh` never passes). It installs ONLY the packages
-README.md documents (`ENGINE_PACKAGES` + `STDLIB_PACKAGES` in that file), requires `ldd` to
-find every dependency of the binary and of every ELF under `lib/` (extension modules
-included), and only then installs Xvfb and runs the package, directly, with no `run.sh`.
+README.md documents (`ENGINE_PACKAGES` + `STDLIB_PACKAGES` in that file), requires `ldd` to find
+every dependency of the binary and of every ELF under `lib/` (extension modules included), and
+only then installs Xvfb and runs the package, directly, with no `run.sh`. Every container run
+records what the loader initialised (`LD_DEBUG=files`): each library outside the package must
+come from a documented package, `REQUIRED_LOADS` (the X11 extensions, GL and ALSA that
+`tools/sdl3_common.sh` asserts SDL was built with) must be among them, and a sound must play
+(SDL's real ALSA driver on ALSA's null PCM); then `RECOMMENDED_PACKAGES` install and
+`RECOMMENDED_LOADS` (PipeWire, PulseAudio) must load.
 
 **Default game boot (#704).** On every platform the gate first starts the unpacked package
 with no script argument, windowed, so it runs `scripts/game.py` as a player's launch does:
@@ -358,9 +385,11 @@ test, which also holds the package's recipes to `tests/snippets/` byte for byte)
 equivalent is `run_wasm_tests.py::cookbook_launcher` (real Enter/Escape key events, then
 every entry), which passes vacuously on a build without the launcher (the playground, a
 game's own web build).
-`tests/packaging/issue_525_linux_closure_packaged_test.py` checks, without containers, that the
-FLAC is shipped, that everything needing a sibling library carries an `$ORIGIN` RUNPATH (none
-absolute), and that README.md lists every package the gate installs. `_tkinter` is not
+`tests/packaging/issue_525_linux_closure_packaged_test.py` checks, without containers, that
+`lib/` holds exactly the closure; that every DT_NEEDED of the binary and of `lib/` is shipped or
+one of the host libraries README.md documents; that the binary and every library needing a
+sibling carry an `$ORIGIN` RUNPATH (none absolute); and that README.md lists every package the
+gate installs. `_tkinter` is not
 shipped (its package is excluded).
 
 #### Networking / async guarantee
@@ -438,13 +467,14 @@ The following are deprecated but kept for reference:
 
 ## Emscripten / WebAssembly Builds
 
-McRogueFace supports WebGL deployment via Emscripten with an SDL2+OpenGL ES 2 backend.
+The web build is the same SDL3 backend as the desktop, compiled with Emscripten: WebGL 2
+(OpenGL ES 3.0), SDL and SDL_mixer static from our submodules.
 
 ### Quick Start
 
 ```bash
 source ~/emsdk/emsdk_env.sh  # Activate Emscripten SDK
-tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, deps/stb
+tools/build_deps_wasm.sh      # Once per clone (after make deps): wasm CPython, libtcod, libghostty-vt, SDL3
 make wasm                     # Full game web build
 make playground               # REPL-focused web build
 make serve                    # Serve at http://localhost:8080
@@ -454,42 +484,58 @@ make serve                    # Serve at http://localhost:8080
 
 | Target | Output Directory | Purpose |
 |--------|------------------|---------|
-| `make wasm` | `build-emscripten/` | Full game with all scripts/assets |
+| `make wasm` | `build-emscripten/` | The game with the REPL shell (`shell.html`), for development |
+| `make wasm-game` | `build-wasm-game/` | The shipped game, no REPL (`shell_game.html`; `make package-web`) |
 | `make playground` | `build-playground/` | Minimal REPL build for interactive testing |
 | `make wasm-debug` | `build-wasm-debug/` | Debug build with DWARF symbols and source maps |
 | `make playground-debug` | `build-playground-debug/` | Debug playground with DWARF and source maps |
 
-### Rendering Backend Selection
+### Backends
 
 A backend (`src/backend/<name>/`) implements the render device (`render/DeviceFactory.h`'s
 `createDevice()`), the platform (`platform/Platform.h`) and audio (`audio::platform_backend()`);
 CMake compiles only the selected one's directory (#755):
 
 ```bash
-cmake ..                        # sfml backend: SFML 2.6 (desktop)
-emcmake cmake -DMCRF_SDL2=ON .. # sfml backend over the SDL2 + OpenGL ES 2 shim (web; required for Emscripten)
+cmake ..                        # sdl3: desktop (Linux, Windows) and web
+emcmake cmake ..                # the same backend on WebGL 2
 cmake -DMCRF_BACKEND=null ..    # null backend: no window, rasterizer or audio device (`make null`)
 ```
 
-Engine code never sees the choice: `Common.h` includes no backend header (#755 S11), only
-`EngineTypes.h`. The SFML backend selects its `sf::` headers in one place,
-`src/backend/sfml/Convert.h`:
+**The sdl3 backend (#731).** `src/backend/sdl3/`: `Sdl3Platform.cpp` (windows, events, clipboard,
+input queries), `Sdl3Keys.h` (SDL key codes to `mcrf::Key`), `Sdl3Window.h` (the window, its
+vsync and frame limit), `Sdl3Context.{h,cpp}` (the one GL context), `Sdl3GL.h` (the GL subset
+the device may call), `Sdl3Device.cpp` (the render device), `Sdl3Audio.cpp` (SDL_mixer) and
+`Sdl3TestHooks.cpp`. SDL 3.4 and SDL_mixer 3.2 are built from the `modules/SDL` and
+`modules/SDL_mixer` submodules (pinned release tags, `tools/sdl3_common.sh`) by
+`tools/build_deps*.sh` on all three platforms: shared into `__lib/` (Linux; SDL_mixer with
+`RUNPATH=$ORIGIN`), `__lib_windows/sdl3/` (MinGW), static into `__lib_wasm/sdl3/` (web, not
+Emscripten's ports). Headers through `deps/SDL3` and `deps/SDL3_mixer`. SDL opens its
+window-system and audio libraries with dlopen, so a missing -dev header silently drops a driver:
+the scripts check SDL's generated `SDL_build_config.h` for the drivers we need
+(`sdl3_assert_config`; Linux: X11 with XInput2/Xcursor/Xrandr/Xfixes, Wayland, GL/GLX/EGL/ES2,
+ALSA, PulseAudio, PipeWire, dummy) and fail naming the -dev package; SDL_mixer is built with its
+own decoders only (WAV, dr_flac, dr_mp3, stb_vorbis), checked at run time.
+`tools/fetch_dev_headers.sh` fetches those headers for a machine without root.
+**GL:** OpenGL 3.3 core, else OpenGL ES 3.0 with one `warnOnce`, else `DeviceError` naming both;
+`MCRF_GL=core|es` forces one. The device code is the ES 3.0 subset of GL 3.3 (`Sdl3GL.h`), and
+`make shots` holds the core and ES runs byte-identical; the web asks for ES 3.0 (WebGL 2) only.
+**When the context exists:** it is made with the device's first surface, at startup: on the game
+window, or headless on a display on an unmapped 1x1 window "McRogueFace GL"; with no display
+nothing is made and drawing raises (#451; a display-free `--headless` is #767; pinned by
+`tests/regression/issue_601_real_pointer_mapping_test.py`, which must not find the hidden window). **Video
+driver:** X11 first (it runs on Wayland desktops too, through XWayland), native Wayland only
+where there is no X server, with a warning that the window cannot be positioned there;
+`SDL_VIDEO_DRIVER` overrides (no test runs native Wayland). **Pixel format:** every window is created with the device's one
+pixel format (`applyPixelFormatAttributes()`), because a context can be made current only on a
+window of its own pixel format (WGL refuses any other); gate: the Windows package smoke under
+Wine.
 
-```cpp
-#if defined(MCRF_SDL2)
-#include "platform/SDL2Types.h"
-#else
-#include <SFML/Graphics.hpp>
-#endif
-```
+Engine code never sees the choice: `Common.h` includes no backend header, only `EngineTypes.h`;
+SDL headers are included only in `src/backend/sdl3/` (lint, below).
 
-Only files in `src/backend/sfml/` include `Convert.h`, and only they (and `src/platform/`) parse
-SFML or the shim; no other translation unit does. The shim (`SDL2Types.h`, `SDL2Renderer.*`)
-holds exactly the `sf::` subset the SFML backend uses (pruned in #755 S12); something the backend
-starts to use must be added there, as SFML 2.6 defines it. #731 replaces it with an SDL3 backend.
-
-**The null backend (#755 S12).** `src/backend/null/`, built with `-DMCRF_BACKEND=null` (`make null`,
-`build-null/`; native Linux only, never with `MCRF_TEST_HOOKS`), links no SFML, GL, X11 or OpenAL
+**The null backend (#755).** `src/backend/null/`, built with `-DMCRF_BACKEND=null` (`make null`,
+`build-null/`; native Linux only, never with `MCRF_TEST_HOOKS`), links no SDL, GL or X11
 (FreeType stays: engine text measures with it). `NullDevice`'s `Caps` say nothing but textures:
 plain textures are handles with a size and no storage (the CPU image is the content), and a
 render target, a shader, `read()`, `acquireBackbuffer()` and the composite slot throw
@@ -500,7 +546,7 @@ a window (the run exits 1: "run it with --headless"); a frame loop that draws
 sounds made from samples silently and fails audio files (they raise; `warnOnce` says why). 3D
 compiles without GL under `MCRF_BACKEND_NULL`. Gate: `tests/integration/null_backend_test.py`
 (`make null-test`; an external input of the default suite), run with no `DISPLAY`. It is not a
-display-free `--headless` for the default build: that is a separate issue.
+display-free `--headless` for the default build: that is #767.
 
 **Capability absent versus operation failed (#755, `src/Capability.h`).** A capability a build
 lacks degrades where the work can still be done (or is a no-op by nature, such as sound with no
@@ -508,68 +554,87 @@ audio device), warns once (`mcrf::warnOnce(capability, what)`) and is queryable 
 `Caps`); an explicit request it cannot meet, or an operation that failed, raises. C++ only: no
 `mcrfpy.capabilities` until a backend that lacks something designs its Python shape.
 
-**Engine value types (#754, #755 S11).** The value, math and input-enum types are engine
+**Engine value types (#754, #755).** The value, math and input-enum types are engine
 structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
 `FloatRect` / `IntRect` (`mcrf::Rect<T>`), `Color` (with SFML's named colours), `mcrf::Key`
 (`mcrf::Key::A`), `mcrf::MouseButton` (`mcrf::MouseButton::Left`), `mcrf::MouseWheel`; fixed-width
 integers are `std::uint8_t` and friends. They have the API the engine uses and no more; what they
 compute (`Rect::contains`) and how they are laid out is SFML 2.6's, and the input enums keep
-SFML's values (they are `mcrfpy.Key`'s and `mcrfpy.MouseButton`'s, and api/manifest.json's). The
-backend converts at its edge with `toSf()` / `fromSf()` from `src/backend/sfml/Convert.h`, which
-also asserts the layouts (a `render::Vertex` array goes to SFML as an `sf::Vertex` array) and
-every enum value (the key list is the `MCRF_KEY_LIST` X-macro). A new engine use of an API the
-struct lacks is added to the struct, computing what SFML computes. Images are engine-owned too:
-`mcrf::Image` (below), never `sf::Image`; so are shapes: `mcrf::render::RectShape` / `CircleShape`
-/ `ConvexShape` (below), never `sf::RectangleShape`, `sf::CircleShape`, `sf::ConvexShape` or
-`sf::VertexArray`; and so is text: `mcrf::render::text::Font` / `TextLayout` (below), never
-`sf::Font` or `sf::Text`.
+SFML 2.6's values (they are `mcrfpy.Key`'s and `mcrfpy.MouseButton`'s, and api/manifest.json's).
+The backend converts at its edge: `Sdl3Keys.h` maps SDL key codes to `mcrf::Key` (the letter on
+the key, on every platform), `Sdl3Platform.cpp` maps buttons and modifiers; `EngineTypes.h`
+static_asserts the values, and `tests/unit/input_parity_test.py` and
+`tests/integration/platform_key_table_x11_test.py` (every key from a real X keyboard) pin them.
+A new engine use of an API the struct lacks is added to the struct, computing what SFML 2.6
+computes. Images, shapes and text are engine-owned too: `mcrf::Image`,
+`render::RectShape`/`CircleShape`/`ConvexShape`, `render::text::Font`/`TextLayout` (below).
 
 **Platform (#755).** The window, its events, the clipboard and the real-time input queries are
 `src/platform/Platform.h` (`mcrf::platform::Window`, `RawEvent`, `Clipboard`, `createWindow()`,
 `clipboard()`, `desktopSize()`, `isKeyPressed()`, `isButtonPressed()`), implemented by
-`src/backend/sfml/SfmlPlatform.cpp` (which the web build compiles against the `sf::` shim) and
-`src/backend/null/NullPlatform.cpp`. The render device the same way: `render/DeviceFactory.h`
-declares `createDevice()`, and the backend defines it (`SfmlDevice.cpp`, `NullDevice.cpp`); no
-engine file includes a `backend/` header. Engine code never names `sf::Event`, `sf::VideoMode`, `sf::Style`, `sf::Clipboard`
-or the `sf::Keyboard`/`sf::Mouse` queries. Every window event and every `automation.*` injector
-builds a `RawEvent` (engine terms: `mcrf::Key`, `Modifiers` as the backend reported them, wheel
-delta positive up / right) and hands it to `GameEngine::routeEvent`, the one front door (#730).
-Window state goes through `GameEngine::platformWindow()` (null headless); text crosses as UTF-8
-(`setTitleUtf8`, `WindowDesc::title`; the backend converts, #477). The render seam: the window is
-also the backbuffer, so `createDevice()` is given the `platform::Window` and the backend reaches
-its own window type from it (`backend/sfml/SfmlWindow.h`, #755 S12); `Platform.h` names no
-backend type. Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`), never
-`sf::Clock`.
+`src/backend/sdl3/Sdl3Platform.cpp` and `src/backend/null/NullPlatform.cpp`. The render device
+the same way: `render/DeviceFactory.h` declares `createDevice()`, and the backend defines it
+(`Sdl3Device.cpp`, `NullDevice.cpp`); no engine file includes a `backend/` header. Every window
+event and every `automation.*` injector builds a `RawEvent` (engine terms: `mcrf::Key`,
+`Modifiers` as the backend reported them, wheel delta positive up / right) and hands it to
+`GameEngine::routeEvent`, the one front door (#730). Window state goes through
+`GameEngine::platformWindow()` (null headless); text crosses as UTF-8 (`setTitleUtf8`,
+`WindowDesc::title`; SDL takes UTF-8, #477). Events come from the free
+`platform::pollEvent(RawEvent&)` (one queue for every window; `RawEvent::window` is the
+platform window's `id()`, 0 when not said), which `GameEngine::windowForEvent` maps to an engine
+window id for `routeEvent`. What the SDL3 platform reports: auto-repeats arrive as KeyPressed
+and GameEngine reports them as REPEATED (#549); one TextEntered per code point, none for
+Backspace, Tab, Enter, Escape or Delete (they are keys; `tests/integration/text_control_chars_test.py`)
+and, from SDL's X11 driver, none while Ctrl or Alt is held (#770 owns chords); the wheel is positive up and right,
+and a diagonal turn is two events, vertical first; re-creating an open window reconfigures it in
+place (#757; `tests/integration/window_recreate_test.py`); vsync and the frame limit are the
+window's but take effect at present, and a swap interval the driver refuses reads back False
+with one warning. On the web, keys are read from `#canvas` (it needs the focus; the shells focus
+it on mousedown), `vsync` is stored only and `framerate_limit` paces
+(`run_wasm_tests.py::framerate_limit`, `run_wasm_key_tests.py::editor_keeps_its_keys`). The
+render seam: one device draws every window; a window is a **surface** on it
+(`RenderDevice::createSurface(window, offscreen_size)`, a `SurfaceId`; a null window makes an
+offscreen surface, the headless backbuffer), and the backend reaches its own window type from
+the `platform::Window` (`backend/sdl3/Sdl3Window.h`). Backbuffer calls (`acquireBackbuffer`,
+`present`, `readBackbuffer`, `backbufferSize`, `runNative`) and a `render::Frame` name their
+surface; a `RenderContext` is made for one. `Platform.h` names no backend type.
 
-### SDL2 Backend Architecture
-
-The web build is the SFML backend compiled over `SDL2Types.h`, which implements the subset of
-SFML 2.6's `sf::` interface that backend uses (window and events, textures and render textures,
-one vertex-array draw, fragment shaders, SDL_mixer sounds) over SDL2 and OpenGL ES 2. Text,
-shapes, sprites and images are the engine's own (`src/render/`), on every backend.
+**Windows (#731).** What is per window is `mcrf::EngineWindow` (`src/EngineWindow.h`): its
+platform window (null headless), surface, `RenderContext`, `WindowInput`, `EngineOverlay`,
+`DevTools`, current scene name, game resolution and scaling mode, title, vsync, frame limit and its
+Python half (the `mcrfpy.Window` serial and identity pin, the focus callbacks). `GameEngine::windows`
+holds them (one, window 0; a second window is #732); `window(id)`, `mainWindow()`, `windowInput(id)`,
+`overlay(id)`, `devTools(id)`, `renderContext()`, `platformWindow()` and `sceneName()` read it.
+`mcrfpy.Window` is an identity type (`PyWindow::pyobject_for`, pinned while the engine has the
+window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's scene, and
+`mcrfpy.current_scene` is exactly `mcrfpy.window.scene` (the module property calls the Window
+getter and setter; `PySceneClass::scene_of` / `set_scene_of`). GL windows are kept by
+`SDL_WindowID`, never by pointer: a window gone before its surface is a `DeviceError`. Gates:
+`tests/unit/window_scene_test.py`, `tests/regression/issue_731_window_gone_before_surface_test.py`.
+Wall-clock time is `mcrf::Clock` (`src/EngineClock.h`, `std::chrono::steady_clock`).
 
 ### Web Build Constraints
 
 When developing features that must work in WebGL:
 
-**Full audited parity matrix: [docs/web-parity-matrix.md](docs/web-parity-matrix.md)** — the living, per-row desktop↔web matrix with an honest **test-coverage** column (cites the real test or says `unverified`/`manual only`/`planned: #388`). Consult it before assuming a feature works on web. The trimmed summary below is only a quick reference:
+**Full audited parity matrix: [docs/web-parity-matrix.md](docs/web-parity-matrix.md)** — the living, per-row desktop↔web matrix with an honest **test-coverage** column (cites the real test, or says `triage: snippet_diff`/`unverified`/`manual only`). Consult it before assuming a feature works on web. The trimmed summary below is only a quick reference:
 
-| Feature | Desktop (SFML) | Web (SDL2) | Test coverage |
-|---------|----------------|------------|---------------|
-| Audio | ✅ Full | ✅ Full | desktop loading: `tests/unit/audio_formats_test.py`; web manual only |
-| Input (Key/MouseButton/mods) | ✅ Full | ✅ Full | ✅ `tests/unit/input_parity_test.py` (#389) |
-| Web boot / Python / UI / errors | n/a | ✅ Works | ✅ `tests/wasm/run_wasm_tests.py` (#239) |
+| Feature | Desktop | Web | Test coverage |
+|---------|---------|-----|---------------|
+| Audio (WAV, OGG Vorbis, FLAC, MP3) | ✅ Full | ✅ Full | `tests/unit/audio_formats_test.py`; web `run_wasm_tests.py::audio_decode`; heard: manual only |
+| Input (Key/MouseButton/mods) | ✅ Letter on the key | ✅ Letter on the key | `tests/unit/input_parity_test.py`, `platform_key_table_x11_test.py`; web `run_wasm_key_tests.py`, `::key_repeat` |
+| Web boot / Python / UI / errors | n/a | ✅ Works | `tests/wasm/run_wasm_tests.py` (#239) |
 | Dynamic assets | ✅ Filesystem | ⚠️ Preloaded | unverified (build-time invariant) |
-| Developer tools (console, editor, explorer) | ✅ Native | ✅ Native | ✅ `devtools_*_test.py`, `run_wasm_tests.py::dev_console` (#730) |
+| Developer tools (console, editor, explorer) | ✅ Native | ✅ Native | `devtools_*_test.py`, `run_wasm_tests.py::dev_console` (#730) |
 | Threading | ✅ Full | ⚠️ Single-threaded | unverified |
-| Shaders (custom) | ✅ Full | ⚠️ Wired (#390), pixel-unverified | planned: #388 (see #347 §1a) |
-| Text UTF-8 | ✅ Full | ✅ Full | ✅ `issue_477_utf8_text_test.py` + `run_wasm_tests.py::utf8_text` (#477) |
-| Text kerning | ✅ Full | ✅ Engine atlas (#755 S7), pixel-unverified | planned: #388 (see #347 §3d) |
-| RenderTexture / pixel scaling | ✅ Full | ⚠️ Verify | planned: #388 |
-| TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | ✅ `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
-| Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Shared code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
-| 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ⚠️ ES shaders exist; this batch unverified | desktop only: 3D unit/regression tests + `guide_3d_*`; web unverified |
-| Multi-window / free-threading / numpy | ⚠️ Planned | ❌ Desktop-only | n/a (#62 / #336 / #337) |
+| Shaders (custom) | ✅ One dialect | ✅ One dialect; compile error is `ValueError` | `shader_dialect_test.py`, `shaders_guide_recipes_test.py`; web `::shader_dialect`, `::shader_pixels` |
+| Text UTF-8 | ✅ Full | ✅ Full | `issue_477_utf8_text_test.py`, `run_wasm_tests.py::utf8_text` (#477) |
+| Render targets / pixel scaling / text kerning | ✅ Full | ✅ Same device code (ES 3.0 subset) | desktop: snippet shots; web: `::zoomed_resize`, `::text_baseline`; triage: `tests/wasm/snippet_diff.py`, not a gate |
+| TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
+| Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Same code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
+| 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ✅ Same device code and shader source | desktop: 3D unit/regression tests + `guide_3d_*`; web `::viewport3d_pixels`; triage: snippet_diff 520-531 |
+| Frame pacing | ✅ `framerate_limit` + `vsync` | ⚠️ `framerate_limit` paces; `vsync` stored only | `framerate_limit_test.py`; web `::framerate_limit` |
+| Multi-window / free-threading / numpy | ⚠️ Planned | ❌ One canvas; single-threaded | n/a (#732 / #336 / #337) |
 
 ### Development Workflow
 
@@ -577,8 +642,8 @@ For iterative Emscripten development:
 
 ```bash
 source ~/emsdk/emsdk_env.sh
-# Initial configure (once)
-emmake cmake -B build-emscripten -DMCRF_SDL2=ON
+# Configure and build once
+make wasm
 
 # Rebuild after code changes (fast)
 emmake make -C build-emscripten -j$(nproc)
@@ -589,25 +654,22 @@ make serve
 
 ### Adding Cross-Platform Features
 
-When adding rendering features:
+1. **One render path.** Draw through `RenderContext` (`src/render/`); it runs on GL 3.3 core and
+   ES 3.0 alike. A new device feature goes in `Sdl3Device.cpp` using only the ES 3.0 subset
+   (`Sdl3GL.h`), and `make shots` (core = ES) is its gate.
 
-1. **Check backend at compile time** if needed:
-   ```cpp
-   #ifdef MCRF_SDL2
-       // SDL2-specific implementation
-   #else
-       // SFML implementation
-   #endif
-   ```
+2. **Platform differences belong in the backend**, behind `Platform.h`. Use
+   `#ifdef __EMSCRIPTEN__` only for what the browser cannot do (processes, threads, files).
 
-2. **Prefer SFML API abstractions** - SDL2Types.h mirrors the SFML interface
-
-3. **For new SDL2 features**: Add to `SDL2Renderer.cpp` with GLSL ES 2.0 shaders
+3. **A device a build lacks** follows the capability rule (`src/Capability.h`, above).
 
 4. **Test headless mode** for CI compatibility:
    ```bash
    ./mcrogueface --headless --exec ../tests/unit/my_test.py
    ```
+
+5. **Check the web** with `make test-wasm` and, for pixels, `make test-wasm-diff` (a triage
+   tool, not a gate: `tests/wasm/README.md`).
 
 ### Asset Paths
 
@@ -627,13 +689,14 @@ The playground build (`-DMCRF_PLAYGROUND=ON`) provides:
 
 ### Key Files
 
-- `src/render/text/` - the engine's text (Font, GlyphCache, TextLayout; #755 S7), every backend
-- `src/platform/SDL2Types.h` - the web shim: the `sf::` subset the SFML backend uses
-- `src/platform/SDL2Renderer.cpp` - its OpenGL ES 2 implementation
+- `src/backend/sdl3/` - the sdl3 backend: platform, render device, audio, GL context
+- `src/render/` - the engine's renderer: context, geometry, text (`render/text/`), images
+- `src/platform/Platform.h` - the platform interface the backends implement
+- `src/platform/GLContext.cpp` - 3D's GL glue (any current context)
 - `src/backend/null/` - the null backend (no window, rasterizer or audio device)
-- `src/EmscriptenStubs.cpp` - JavaScript interop functions
-- `emscripten_pre.js` - Browser quirk fixes
-- `shell.html` - HTML template with REPL widget
+- `src/platform/EmscriptenStubs.cpp` - JavaScript interop functions
+- `src/shell.html` - HTML template with REPL widget (`make wasm`, `make playground`)
+- `src/shell_game.html` - HTML template of the shipped game (`make wasm-game`)
 
 ## Project Architecture
 
@@ -758,14 +821,21 @@ tests/
 ### Running Tests
 
 ```bash
-# Run the full test suite (from tests/ directory). Rendering in the SFML build needs a
-# display even with --headless (GL resources are created on first use, and raise
-# RuntimeError with no display, #451); ALSOFT_DRIVERS=null stands in for a missing audio device.
-cd tests && ALSOFT_DRIVERS=null xvfb-run -a -s "-noreset" python3 run_tests.py
+# Run the full test suite (from tests/ directory). Drawing needs a display even with
+# --headless (the GL context is made at startup when there is one, and drawing raises
+# RuntimeError with none, #451); the runner sets SDL_AUDIO_DRIVER=dummy, SDL's stand-in for an
+# audio device. A test run by hand needs SDL_AUDIO_DRIVER=dummy only on a machine with no audio device.
+cd tests && xvfb-run -a -s "-noreset" python3 run_tests.py
 
 # Parallel (-j N: N workers, each on its own private Xvfb, never the inherited DISPLAY; tests/packaging/
 # runs serially afterwards). No outer xvfb-run needed. --shard i/n splits the list across CI jobs.
-cd tests && ALSOFT_DRIVERS=null python3 run_tests.py -j 8 [--shard 1/2]
+cd tests && python3 run_tests.py -j 8 [--shard 1/2]
+
+# From the project root: the suite, then the shots; or the shots alone. `make shots` renders every
+# snippet on an OpenGL 3.3 core and an OpenGL ES 3.0 context and requires the two byte-identical;
+# SHOT_BASE=<dir> also compares the core run with a baseline directory.
+make test
+make shots [SHOT_BASE=<dir>]
 
 # Run a specific test
 cd build && ./mcrogueface --headless --exec ../tests/unit/some_test.py
@@ -919,8 +989,8 @@ mcrf::Color c; if (!PyColor::to_color(value, c)) return -1;
 // 3.15). Drawn text is a render::text::TextLayout, which takes and gives back the UTF-8
 // bytes and decodes them in one place (mcrf::utf8::next_codepoint, src/Utf8.h); the
 // terminal and atlas glyph loops walk code points the same way. Window titles and the
-// clipboard take UTF-8; the SFML backend converts at its edge (backend/sfml/SfmlUtf8.h).
-label.setString(s);  std::string s = label.string();   // UTF-8 both ways (#755 S7)
+// clipboard take UTF-8, as SDL does.
+label.setString(s);  std::string s = label.string();   // UTF-8 both ways (#755)
 // New references handed to non-stealing calls:
 mcrf::dict_steal(d, "fps", PyLong_FromLong(fps));      // steals; fails cleanly on nullptr
 _click(self, mcrf::PyRef(PyTuple_New(0)).get(), kw);  // PyRef owns it for the expression
@@ -976,16 +1046,16 @@ Pinning plain wrappers too (#443) is what makes this complete: otherwise a conta
 with a live wrapper has two owners, and neither may report its callbacks.
 
 **Textures and images (#755).** `mcrf::Image` (`src/render/Image.h`) is THE CPU image: RGBA8,
-top-left origin, decoded and encoded with the stb_image / stb_image_write copies SFML vendors
-(`deps/stb`), called as SFML called them, so pixels and saved files (screenshots included) are
-byte for byte what `sf::Image` gave (`tests/unit/image_codec_test.py` pins the digests). A
+top-left origin, decoded and encoded with stb_image / stb_image_write (`src/render/stb/`, the
+versions and call pattern of SFML 2.6), so pixels and saved files (screenshots included) are
+byte-stable (`tests/unit/image_codec_test.py` pins the digests). A
 `PyTexture` owns its pixels (`pixelImage()`, the #515 mirror: every texture has one) and a
 `render::Texture` (`src/render/Texture.h`), an RAII device handle. **Device calls are made on the
 device thread** (the one that created the engine; debug builds abort otherwise,
 `assertDeviceThread`): a texture made there uploads at once; one made under `mcrfpy.lock()` on
 another thread keeps its pixels and uploads at its first draw (`PyTexture::handle()`, lazy
 realise), and one released on another thread, or on the device thread while a recorded draw
-still names it (S8, below), is queued and destroyed later (`collectReleased`, which takes
+still names it (deferred frames, below), is queued and destroyed later (`collectReleased`, which takes
 shaders too, at the start of a frame and after every submit). So code that may run on another thread (constructors, setters) never
 calls `handle()` or `nativeTexture()`; `PyTexture::sprite()` returns a `render::Sprite`, which
 holds no texture: the draw names it (`sprite.draw(ctx, ptex->handle())`).
@@ -1004,25 +1074,26 @@ has the free functions (`tessellate`, `placement`, `transformRect`, `bounds`, `r
 lazily, drawn with `shape.draw(ctx)` or `shape.draw(ctx, states)` (the transform pushed on the
 context, combined as `sf::Transform` combines). Geometry kept in parent coordinates is drawn
 under `UIDrawable::drawAffine(offset)`; `localToParent()` is a `render::Affine2D` too (both
-combined step for step as the `sf::Transform`s they replaced). Hit-testing never asks a shape: it
+combined step for step as `sf::Transform` combines). Hit-testing never asks a shape: it
 is `containsLocal()` / `localBounds()` per drawable (#692).
 
-**Textured batches (#755 S4).** Sprites, entities, particles, tile/colour layer chunks, the
+**Textured batches (#755).** Sprites, entities, particles, tile/colour layer chunks, the
 TerminalLayer (chunks, fallback, cursor), the scene transition and the Viewport3D blit draw
 through `RenderContext` with device texture handles (`PyTexture::handle()`): vertex lists with
 `ctx.draw(verts, handle, pipeline)` (`render::Vertex` is `sf::Vertex`'s layout; scratch buffers
 are `std::vector<render::Vertex>`), quads with `render::Sprite` (`sf::Sprite`'s vertices, drawn by
-`ctx.drawSmallStrip`, which transforms a draw of 4 vertices or fewer on the CPU as SFML's vertex
-cache did, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`CachePaint` and
+`ctx.drawSmallStrip`, which transforms a draw of 4 vertices or fewer on the CPU as SFML 2.6's vertex
+cache does, so the pixels are `sf::Sprite`'s). Blends are `render::Blend` (`CachePaint` and
 `Premultiplied` are defined in the backend only). A texture written by native GL (the 3D FBO's
 colour attachment) is created with `Origin::BottomLeft`, and the device turns its texture
-coordinates: no `#ifdef MCRF_SDL2` flip. 3D's raw GL runs in `ctx.runNative(...)` (the backend
-saves, restores and resets SFML's state, #583). Text is glyph quads on a page (S7, below). A user
-`Shader` is a device shader in the draw's `Pipeline` (S6, below). **Transform stack:** every
+coordinates. 3D's raw GL runs in `ctx.runNative(...)`: the device submits first, and afterwards
+re-establishes all the GL state it relies on (every pass sets its own state; nothing is saved or
+restored, #583). Text is glyph quads on a page (below). A user `Shader` is a device shader in the
+draw's `Pipeline` (below). **Transform stack:** every
 context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity;
 transforms are pushed around leaf geometry only, never around a `render()`.
 
-**Render targets and passes (#755 S5).** Everything drawn offscreen is a `render::Target`
+**Render targets and passes (#755).** Everything drawn offscreen is a `render::Target`
 (`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
 by `Target::create(size)`, which throws `DeviceError`): the Frame cache (`cache_subtree`,
 `clip_children`, a shader), the GridView raster and its rotation target, layer and terminal
@@ -1033,17 +1104,17 @@ there) or `ctx.beginBackbufferPass(clear, view)`; passes nest (LIFO), each has i
 transform stack, and closing a nested pass on another target restores the outer one's view.
 `ctx.pushView(view)` changes the view of the current pass for a scope (the opacity group
 composites under `View::pixels(size)`). Views are `render::View` (world rectangle + pixel
-viewport, `src/render/RenderTypes.h`; never `sf::View`): `GameEngine::gameViewFor(size)` is the
+viewport, `src/render/RenderTypes.h`): `GameEngine::gameViewFor(size)` is the
 letterboxed game view, `EngineOverlay::view()` the window-pixel one, and `src/ViewMapping.h`
 maps pixels and coordinates through either. A composite draws the target's texture
-(`render::Sprite` + `target.handle()`, `Blend::Premultiplied`): target textures read and sample
-top-left first on every backend. Per-draw scratch targets come from `ctx.transient(size)`, lent
+(`render::Sprite` + `target.handle()`, `Blend::Premultiplied`): a render target is stored
+bottom-up by GL and read and sampled top-left first. Per-draw scratch targets come from `ctx.transient(size)`, lent
 for the rest of the outermost pass (two shader draws in one frame get two), pooled by exact size
 and destroyed after 240 idle frames: the opacity group and the Sprite/Caption shader
 intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks build) and the
-snippet shots, which S5 left byte-identical.
+snippet shots.
 
-**Deferred frames (#755 S8).** `RenderContext` records; the device draws later. Every draw
+**Deferred frames (#755).** `RenderContext` records; the device draws later. Every draw
 copies its vertices into the context's `render::Frame` (uniform spans are offsets into its
 arena, resolved by the device), and `RenderDevice::submit(frame)` runs it when the OUTERMOST pass
 closes (each of a frame's backbuffer passes, a capture, a snapshot) or at `ctx.flush()`. So
@@ -1053,8 +1124,11 @@ ends when the inner opens and resumes, no clear, its own view, when it closes), 
 in the order immediate mode drew them: post-order, and a target drawn, sampled and drawn again
 in one frame or a `pushView` behave as before; transients stay lent until after the submit. (2)
 A texture, target or shader released on the device thread while a recorded command names it is
-queued (`render::noteRecordedUse`/`recordedUse` in `src/render/Texture.h`) and destroyed after
-the submit. (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
+queued and destroyed after the submit. Recorded uses are per `RenderContext` (#731: one per
+window): each notes what its unsubmitted commands name and its passes write (a backbuffer by
+`SurfaceId`), and forgets only its own at its submit; a release waits until NO live context names
+the handle (`RenderContext::recordedUse` and friends, statics over every context; the registry in
+`src/render/Texture.cpp`). (3) Never `upload()` into a texture a recorded command samples (debug builds abort,
 `assertNotRecorded`): the glyph cache gives such a page a new texture and lets the old one live
 until the submit (`GlyphCache::texture`), which is also what keeps a page that grows mid-frame
 correct for the draws recorded against its old size. (4) Read inside a render with
@@ -1063,16 +1137,16 @@ not submitted). (5) `ctx.runNative()` (3D) submits first and runs at once, so it
 precedes the composite recorded after it. (6) Record on the device thread only (debug builds
 abort). Errors a caller can cause are thrown at the draw or pass (uniform spans, the headless
 backbuffer via `acquireBackbuffer()`); a failure inside `submit()`, which runs in a pass scope's
-destructor, is an internal error. The device draws each command as immediate mode did (its
-transform, the 6-vertex quad as a strip): snippet shots are byte-identical to S7. Merging draws
+destructor, is an internal error. The device draws each command as immediate mode would (its
+transform, the 6-vertex quad as a strip). Merging draws
 (CPU pre-transform, one draw per run of one texture and pipeline) was measured and left out:
 on Mesa llvmpipe (what the suite and Xvfb run on) it made text 49% slower (Ir +57%), fog-of-war
 9.5% faster (Ir -4.5%) and entities and shaders no faster (`tests/benchmarks/render_batch_bench.py`;
-recording itself costs 0-2% Ir against immediate mode). Revisit on a real GPU or SDL_GPU, where
+recording itself costs 0-2% Ir against immediate mode). Revisit on a real GPU, where
 draw calls cost more. Gate: `tests/unit/render_deferred_probe_test.py`
 (hooks build).
 
-**Rendering is on the device thread (#755 S5).** Screenshots, `Window.screenshot()`,
+**Rendering is on the device thread (#755).** Screenshots, `Window.screenshot()`,
 `Sprite(snapshot=)` and a scene transition's snapshots render, so they run on the main thread.
 From a thread that holds `mcrfpy.lock()`, `GameEngine::runOnDeviceThread()` posts the work to
 the main thread, which runs it in the lock's window (`parkForLockHolders`, both frame paths)
@@ -1081,7 +1155,7 @@ a background clock owner, #411) gets a `RuntimeError` naming `mcrfpy.lock()`. Th
 has the lock, so the main thread is parked and cannot be waiting on it: no deadlock. Gate:
 `tests/regression/issue_755_offthread_capture_test.py`.
 
-**Shaders and uniforms (#755 S6).** A `Shader` (`PyShaderObject::program`) is a
+**Shaders and uniforms (#755).** A `Shader` (`PyShaderObject::program`) is a
 `render::Shader` (`src/render/Texture.h`): an RAII device handle made by
 `RenderDevice::createShader(source)`, which throws `ShaderError` with the info log (that text is
 `Shader()`'s `ValueError`). It is compiled on the device thread: `Shader()` goes through
@@ -1097,21 +1171,29 @@ draws: `PyShader::drawUniforms(ctx, shader, resolution, collection)` builds ever
 evaluated there) -- and the draw passes it (`sprite.draw(ctx, tex, affine, pipeline, span)`). A
 `render::Uniform` is an interned name (`internUniform`) plus 1-4 floats, which is every kind a user
 uniform has; the one sampler is not a uniform: the device binds the draw's texture (unit 0) to the
-dialect's sampler. `caps().shader_dialect` names the convention the device compiles
-(`glsl120-sfml`: `gl_TexCoord[0]`, `gl_Color`, `uniform sampler2D texture`; the web shim's
-`glsl-es100-mcrf`: `v_texcoord`, `v_color`, `u_texture`); it is a name only (#731 makes one engine
-dialect), and Python cannot read it. Uniform locations are cached per program (SFML's own cache,
-the shim's `Shader::location`). No `sf::Shader` or `sf::Glsl` outside the backend and the shim.
-Gates: `tests/regression/issue_755_shader_uniforms_test.py` and
-`tests/unit/render_shaders_probe_test.py` (hooks build).
+dialect's sampler. **One engine dialect (#731, `src/render/ShaderDialect.h`, user page
+`docs/shaders.md`):** the user reads `mcrf_texture`, `mcrf_uv` (y is 1 at the top) and
+`mcrf_color` and writes `mcrf_out`; each device prepends its own prologue declaring them, ending in
+a `#line` that keeps the log's line numbers the user's (`#version 330 core`, or `#version 300 es`
+with `precision highp float;` and `precision highp sampler2D;` on an ES context, then the four declarations and `#line 1`). The
+language is the common subset of GLSL 3.30 and GLSL ES 3.00; the `MCRF_GL=es` shot run and
+`run_wasm_tests.py::shader_dialect` / `::shader_pixels` hold the ES side. A compile error is a
+`ValueError` on the web too (the web build compiles with `-fexceptions`, #769). `PyShader::init` refuses an old
+construct (`gl_FragColor`, `gl_TexCoord`, `gl_Color`, `texture2D`, `sampler2D texture`,
+`#version`) with a `ValueError` before compiling (`oldShaderConstruct`): never translate one.
+`caps().shader_dialect` is `"mcrf-glsl-1"` (`""` on the null device), a name only; Python cannot
+read it. Uniform locations are cached per program (`Sdl3Device.cpp`, `Program::locations`).
+Gates: `tests/regression/issue_755_shader_uniforms_test.py`, `tests/unit/shader_dialect_test.py`,
+`tests/integration/shaders_guide_recipes_test.py` and `tests/unit/render_shaders_probe_test.py`
+(hooks build).
 
-**Text (#755 S7).** The engine draws its own text on every backend: `src/render/text/`, ported
+**Text (#755).** The engine draws its own text, desktop and web: `src/render/text/`, ported
 from SFML 2.6 (`sfml-port` in THIRD_PARTY_LICENSES.md). A `Font` (`render/text/Font.h`) is one
 FreeType face, its stroker and a `GlyphCache`; `PyFont` owns the one Font of a `mcrfpy.Font`, and
 its metrics (#478) and `Texture.from_font` read that face. A glyph is rasterised as `sf::Font`
-did it and packed into its character size's page exactly as SFML packed it (the page bytes, and
+does it and packed into its character size's page exactly as SFML packs it (the page bytes, and
 so the pixels, are SFML's; a page's contents depend on the order glyphs are first asked for, so
-layout runs at the moments `sf::Text` ran it: lazily, on a bounds query or a draw). Pages are
+layout runs at the moments `sf::Text` runs it: lazily, on a bounds query or a draw). Pages are
 `mcrf::Image`s filled on the CPU; `GlyphCache::texture()` makes or updates the page's
 `render::Texture` only when it is drawn, on the device thread. A `TextLayout` is `sf::Text`
 without `sf::Transformable`: string (UTF-8), size, outline, letter and line spacing, colours; its
@@ -1129,11 +1211,17 @@ makes `Sound(...).play()` work without a held reference. Device resources are ba
 objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
 `mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
 null device (`src/audio/NullAudio.cpp`), whose silent objects behave the same with no device (so
-code never asks whether audio is on). Only `src/backend/sfml/SfmlAudio.cpp` names `sf::` audio types (its objects open
-the OpenAL device). They live in an `mcrf::audio::Source`, so that `shutdown()` (part of the exit
-teardown below) can swap them for silent ones and close the device before `exit()`. A Buffer
-must outlive its Voices. Never hold a device object anywhere else: an unused `sf::` audio member
-on `GameEngine` kept a device open in every run, and it is what caused #400.
+code never asks whether audio is on). Only `src/backend/sdl3/Sdl3Audio.cpp` names SDL_mixer.
+File functions and Buffers need `MIX_Init()` only, which opens no device and starts no thread
+(#406); the device is one `MIX_Mixer`, opened by the first Voice or Stream and destroyed with
+the last. With no playback device it warns once and every Voice and Stream is silent. Decoders
+are SDL_mixer's own (WAV, stb_vorbis, dr_flac, dr_mp3), the same on every platform; a file whose
+length is infinite (an OGG with loop tags, #772) is refused. `Sound.pitch` is 0.01..100. Voices
+and Streams live in an `mcrf::audio::Source`, so that `shutdown()` (part of the exit teardown
+below) can swap them for silent ones and close the device before `exit()`. A Buffer must
+outlive its Voices. Never hold a device object anywhere else (#400). Gates:
+`tests/unit/audio_formats_test.py`, `sound_pitch_live_test.py`, `music_duration_position_test.py`,
+`tests/regression/issue_440_audio_voices_test.py`, `run_wasm_tests.py::audio_decode`.
 
 **Exit teardown (#468).** Every Python reference the engine holds is released by ONE
 function, `McRFPy_API::release_python_references()`, registered with `atexit` when mcrfpy
@@ -1247,8 +1335,8 @@ the interpreter is torn down (recorded at `claimClock()`). The clock owner's own
 stepping but stays alive while a non-daemon thread waits in `lock()` still hangs the exit.
 
 **Engine overlay (#730).** `mcrf::EngineOverlay` (`src/EngineOverlay.h`) is an engine-owned
-root, one per window, owned by `GameEngine` beside the window's `WindowInput`
-(`main_overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
+root, one per window, owned by the window's `EngineWindow` beside its `WindowInput`
+(`mainWindow().overlay`, `overlay(id)`): a transparent window-sized `UIFrame` whose children are the
 content (the developer tools are its first occupant). Content joins and leaves only through
 `add()`/`remove()`. **Draw slot:** `doFrame()` only, a second pass on the backbuffer after the
 scene and the profiler, in window pixels (`EngineOverlay::view()`, not the game view), and not at
@@ -1279,7 +1367,7 @@ anything Python it ever holds in `EngineOverlay::release()` (called by
 holds it absent from children/find/screenshots/hit-testing and `devtools_launcher_test.py` has
 it survive the launcher.
 
-**Developer tools (#730).** `mcrf::DevTools` (`src/devtools/DevTools.h`, `GameEngine::main_devtools`,
+**Developer tools (#730).** `mcrf::DevTools` (`src/devtools/DevTools.h`, the window's `EngineWindow::devtools`,
 `devTools(id)`) owns the console (`ConsolePanel`), the code editor (`EditorPanel`) and the scene
 explorer (`ExplorerPanel`, over `SceneTreeModel`): `UIPanel` subclasses built from the engine
 widgets, on the engine overlay, built lazily on first open, hidden by removal from the overlay.
@@ -1301,18 +1389,15 @@ identity-type construction outside a converter (via `tp_alloc`, `Foo::pynew`, or
 non-stealing call, an unreleased `from_arg()`, the pin touched outside its owner, a
 `tp_traverse`/`tp_clear` reaching into the C++ object without `owns_exclusively`, a parent
 link without `canAdopt` (`adopt-unchecked`), an entity-list insert without
-`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), and backend text in `src/backend/`
-(`setString`/`getString`/`setTitle`/window `create`) not passed through `mcrf::from_utf8`/`to_utf8`
-from `backend/sfml/SfmlUtf8.h` (`text-unencoded`, #477; engine code has no backend text API since
-#755 S7: `TextLayout::setString` takes UTF-8 by type), and a value or input-enum type spelled `sf::` outside the backends
-(`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the list), and any other
-SFML in engine code (`backend-leak`, #755: an `sf::` name, `namespace sf`, `#include <SFML/...>`,
-a `backend/` header included outside `src/backend/` or another backend's inside one, or an
-include of the web shim's `SDL2Types.h` / `SDL2Renderer.h`; only `src/backend/sfml/` and
-`src/platform/` may use SFML, and `src/backend/null/` none at all). Every
+`removeFromGrid`/`removeFromViewport` (`entity-unlinked`), a value or input-enum type spelled
+`sf::` anywhere in `src/` (`backend-type`, #754: use the `mcrf::` name; `BACKEND_TYPES` is the
+list; never baselined), and the backend outside its directory (`backend-leak`, #755, #731): an
+SDL header (`<SDL3/...>`, `<SDL3_mixer/...>`) outside `src/backend/sdl3/`, a `backend/` header
+outside `src/backend/` or another backend's inside one, and SFML anywhere in `src/` (an `sf::`
+name, `namespace sf`, `#include <SFML/...>`), which is never baselined. Every
 constructed type must be classified identity/value in its `TYPE_CLASS` table. The baseline
 (`tools/lint_bindings_baseline.txt`) is empty and may only shrink; `backend-leak` has its own,
-`tools/lint_backend_baseline.txt`, empty since #755 S11 and also shrink-only. A backend finding
+`tools/lint_backend_baseline.txt`, empty and shrink-only. A backend finding
 in `src/Common.h` or `src/EngineTypes.h` (`HARD_FILES`) can never be baselined: it always fails,
 and `--update-baseline` refuses it even with `--allow-growth`. The pre-commit
 hook and CI fail on any finding either baseline does not cover. `tools/refactor_check.py FILE --site KEY` is the fast per-file
@@ -1342,7 +1427,7 @@ build/
 
 ## Important Notes
 
-- The project uses SFML for graphics/audio (or SDL2 when building for wasm) and libtcod for roguelike utilities
+- The project uses SDL3 and SDL_mixer 3 for the window, input, GL context and audio (desktop and web), its own renderer (`src/render/`) on OpenGL 3.3 core / ES 3.0, and libtcod for roguelike utilities
 - Python scripts are loaded at runtime from the `scripts/` directory
 - Asset loading expects specific paths relative to the executable
 - Crypt of Sokoban (7DRL 2024), the engine's default game until 0.6.0, is its own game repository now (#703)
@@ -1416,6 +1501,8 @@ timer = mcrfpy.Timer("test", run_test, 100)
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing
+- **`MCRF_GL=es`** runs the desktop build on an OpenGL ES 3.0 context, the web's GL: use it to
+  reproduce a web-only render or shader failure natively.
 - **Script directory on `sys.path` (#452, #709)**: a main script's directory replaces `E/scripts`
   at `sys.path[0]`; each `--exec` script's directory is inserted in front before it runs (earlier
   ones and `E/scripts` stay), so a test imports its sibling helpers with no `sys.path` edits. One
@@ -1427,6 +1514,8 @@ timer = mcrfpy.Timer("test", run_test, 100)
 # Scene: create and activate a scene, or create another scene
 mcrfpy.current_scene = mcrfpy.Scene("test")
 demo_scene = mcrfpy.Scene("demo")
+mcrfpy.window.scene = demo_scene  # the same thing: current_scene is mcrfpy.window.scene
+# mcrfpy.Window() raises RuntimeError: one window (a second is #732)
 
 # Animation: construct via the object's .animate() method (mcrfpy.Animation no longer exported).
 frame.animate("x", 500.0, 2.0, mcrfpy.Easing.EASE_IN_OUT)

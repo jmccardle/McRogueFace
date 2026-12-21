@@ -32,7 +32,7 @@ def check(cond, msg):
 engine = sys.executable
 cwd = os.path.dirname(engine)
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-env["ALSOFT_DRIVERS"] = "null"
+env["SDL_AUDIO_DRIVER"] = "dummy"
 
 
 def run(*args):
@@ -70,7 +70,7 @@ print("PURE OK", mcrfpy.automation.size())
 cap = mcrfpy.Caption(text="no display", font_size=20)
 print("CAPTION OK", cap.w > 0 and cap.h > 0 and cap.advance > 0)
 cases = {
-    "Shader": lambda: mcrfpy.Shader("void main() { gl_FragColor = vec4(1.0); }"),
+    "Shader": lambda: mcrfpy.Shader("void main() { mcrf_out = vec4(1.0); }"),
     "Texture": lambda: mcrfpy.Texture("assets/kenney_tinydungeon.png", 16, 16),
     "default_texture": lambda: mcrfpy.default_texture,
     "Sprite": lambda: mcrfpy.Sprite(),

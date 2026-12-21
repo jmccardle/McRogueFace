@@ -1,13 +1,12 @@
-"""#755 (S1): the engine's RenderContext and its SFML device draw what SFML draws.
+"""#755 (S1): the engine's RenderContext and its device draw what the backend's raw GL draws.
 
 Driven through _mcrf_testhooks.render_context_probe() (a build with -DMCRF_TEST_HOOKS=ON),
-which draws the same things offscreen through RenderContext (immediate mode, a target scope
-on an SFML render texture) and through SFML directly, and compares the images byte for byte:
-a transformed triangle list, a textured quad under each of the four blend states, and
-drawTexture() against an sf::Sprite (whole-pixel, fractional and rotated). It also checks the
+which draws the same things offscreen through RenderContext (a target scope on a render
+target) and through the backend's reference drawing (src/testhooks/BackendReference.h), and
+compares the images byte for byte: a transformed triangle list, a textured quad under each of
+the four blend states, and drawTexture() whole-pixel, fractional and rotated. It also checks the
 device's texture upload / readback, a shader compile error, and that a context with no target
-scope open refuses to draw. Later steps (S3, S4) move drawables onto these calls and rely on
-them matching SFML pixel for pixel.
+scope open refuses to draw.
 """
 import sys
 

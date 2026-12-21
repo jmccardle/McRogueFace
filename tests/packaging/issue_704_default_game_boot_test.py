@@ -23,8 +23,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "build" / "mcrogueface"
+from _builds import ENGINE, ROOT  # the build under test (#731)
 
 spec = importlib.util.spec_from_file_location("smoke_package", ROOT / "tools" / "smoke_package.py")
 smoke = importlib.util.module_from_spec(spec)

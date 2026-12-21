@@ -92,7 +92,7 @@ def make_venv(root, engine_dir, cfg=True):
 
 def run(argv, cwd, path=None, executable=None):
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
-    env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     if path is not None:
         env["PATH"] = path
     try:

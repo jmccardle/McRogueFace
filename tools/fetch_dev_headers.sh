@@ -20,13 +20,17 @@ MULTIARCH="$(gcc -print-multiarch)"
 [ -n "$MULTIARCH" ] || { echo "ERROR: gcc -print-multiarch is empty; the -dev sysroot needs a Debian-style multiarch gcc" >&2; exit 1; }
 
 PACKAGES=(
-    # SFML: window/graphics
+    # X11 and GL (SDL3's drivers; the engine's display probe links libX11)
     libx11-dev libxrandr-dev libxcursor-dev libxrender-dev libxext-dev libxfixes-dev
     libxi-dev x11proto-dev libxcb1-dev libxau-dev libxdmcp-dev libudev-dev
     libgl-dev libglx-dev libopengl-dev libegl-dev
+    # FreeType (the engine's text)
     libfreetype-dev libpng-dev libbrotli-dev
-    # SFML: audio
-    libopenal-dev libflac-dev libogg-dev libvorbis-dev
+    # SDL3 (#731): it loads its window-system and audio libraries with dlopen, so a header
+    # missing at build time silently drops a driver (tools/build_deps.sh asserts the set).
+    libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev
+    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
 )
 # CPython optional modules: the dev-package column of the list build_python.sh enforces
 while IFS=$'\t' read -r mod devpkg _runtime; do
@@ -55,6 +59,14 @@ for l in *.so; do
         echo "WARNING: runtime library for $l ($t) is not installed"
         missing=1
     fi
+done
+
+# pkg-config files name /usr: point them into the sysroot, so that what CMake's pkg-config
+# finds through CMAKE_PREFIX_PATH (SDL3 asks it for Wayland, PipeWire, PulseAudio, ...) gives
+# the sysroot's include directories, not the host's (which do not have these headers).
+for pc in "$LIBDIR"/pkgconfig/*.pc "$SYSROOT"/usr/share/pkgconfig/*.pc; do
+    [ -f "$pc" ] || continue
+    sed -i -E "s#^([A-Za-z_]+)=/usr(/|\$)#\1=$SYSROOT/usr\2#" "$pc"
 done
 
 echo

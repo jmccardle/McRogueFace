@@ -22,8 +22,8 @@ OOM the fuzzer rather than produce a clean crash. Dimensions are bounded so the
 length check rejects oversized inputs before any allocation. That overflow case
 warrants a separate, manual ASan check.
 
-Creating sf::Texture needs a GL context; the fuzz build is SFML-backed (not
-headless) and already loads default_texture at startup, so creation works.
+Creating a device texture needs a GL context; the fuzz build has a window backend
+(not headless) and already loads default_texture at startup, so creation works.
 
 Contract: fuzz_one_input(data: bytes) -> None.
 """

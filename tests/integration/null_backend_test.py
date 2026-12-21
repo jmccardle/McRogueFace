@@ -1,12 +1,12 @@
 """The null backend builds, runs Python with no display, and refuses to draw (#755 S12).
 
 `make null` builds build-null/mcrogueface with -DMCRF_BACKEND=null: src/backend/null/'s device
-(no rasterizer), platform (no window system) and audio (no device, no decoder), and no SFML,
+(no rasterizer), platform (no window system) and audio (no device, no decoder), and no SDL,
 GL or X11. run_tests.py skips this test when there is no such build (an external input);
 `make null-test` builds it and runs this file.
 
 Checks, with DISPLAY and WAYLAND_DISPLAY removed from the environment:
-  1. the binary links no SFML, GL, X11 or OpenAL library (DT_NEEDED)
+  1. the binary links no SDL, GL or X11 library (DT_NEEDED)
   2. non-rendering Python works: scenes, frames, caption measurement, textures (file,
      from_bytes, composite, from_font), grids and entities, timers and animations on step(),
      a procedural SoundBuffer
@@ -59,7 +59,7 @@ readelf = subprocess.run(["readelf", "-d", str(ENGINE)], capture_output=True, te
 needed = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", readelf.stdout)
 if not needed:
     fail("readelf found no DT_NEEDED in %s: %s" % (ENGINE, readelf.stderr))
-banned = [n for n in needed if re.match(r"lib(sfml|GL|EGL|X11|Xrandr|Xcursor|openal|SDL)", n)]
+banned = [n for n in needed if re.match(r"lib(GL|EGL|X11|Xrandr|Xcursor|SDL)", n)]
 if banned:
     fail("the null build links %s (DT_NEEDED: %s)" % (banned, needed))
 print("  ok: DT_NEEDED is %s" % ", ".join(needed))
@@ -122,7 +122,7 @@ expect_raise("Sprite(snapshot=)", lambda: mcrfpy.Sprite(snapshot=frame), "NO_RAS
 other = mcrfpy.Scene("null_probe_2")
 expect_raise("a scene transition",
              lambda: other.activate(transition=mcrfpy.Transition.FADE, duration=0.5), "NO_RASTERIZER")
-expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { gl_FragColor = vec4(1.0); }"),
+expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { mcrf_out = vec4(1.0); }"),
              "no rasterizer")
 expect_raise("Sound(file)", lambda: mcrfpy.Sound("assets/sfx/splat1.ogg"), "Failed to load")
 mcrfpy.step(0.016)   # the engine carries on

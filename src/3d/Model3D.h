@@ -135,6 +135,7 @@ struct SkinnedVertex {
 struct SkinnedMesh {
     unsigned int vbo = 0;
     unsigned int ebo = 0;
+    unsigned int vao = 0;      // reads vbo and ebo; made with them (#731)
     int vertex_count = 0;
     int index_count = 0;
     int material_index = -1;
@@ -161,6 +162,7 @@ struct SkinnedMesh {
 struct ModelMesh {
     unsigned int vbo = 0;      // Vertex buffer object
     unsigned int ebo = 0;      // Element (index) buffer object
+    unsigned int vao = 0;      // Vertex array reading vbo and ebo; made with them (#731)
     int vertex_count = 0;      // Number of vertices
     int index_count = 0;       // Number of indices (0 if non-indexed)
     int material_index = -1;   // Index into materials array (-1 = no material)

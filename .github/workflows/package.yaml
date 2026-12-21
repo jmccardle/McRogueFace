@@ -13,7 +13,7 @@ name: Package
 # The Windows package is cross-compiled with MinGW-w64 and run under Wine, as
 # tools/release.sh does it (#538). Its libraries in __lib_windows/ come from
 # tools/build_deps_windows.sh: CPython is python.org's embeddable package, pinned by
-# sha256; FreeType, SFML, libtcod and libghostty-vt (Zig cross-build) are built from the submodules.
+# sha256; FreeType, SDL3, SDL3_mixer, libtcod and libghostty-vt (Zig cross-build) are built from the submodules.
 #
 # Releases package here. .gitea/workflows/package.yaml is this file with the Forgejo
 # runner's label, manual-only (workflow_dispatch) there; keep the steps in step when one
@@ -27,12 +27,14 @@ on:
   workflow_dispatch:
 
 env:
-  ALSOFT_DRIVERS: "null"
   APT_PACKAGES: >-
     build-essential cmake git rsync xvfb pandoc
     zlib1g-dev libx11-dev libxrandr-dev libxcursor-dev libxi-dev
-    libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev
-    libgl-dev libopenal-dev libzstd-dev uuid-dev curl xz-utils ca-certificates
+    libfreetype-dev libudev-dev
+    libgl-dev libzstd-dev uuid-dev curl xz-utils ca-certificates
+    libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev
+    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
     libssl-dev libffi-dev libsqlite3-dev libbz2-dev liblzma-dev
     libreadline-dev libncurses-dev libgdbm-dev
   # CPython 3.15's Platforms/emscripten/config.toml pins this version.
@@ -64,7 +66,7 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Cache built dependencies
@@ -88,7 +90,7 @@ jobs:
         run: make package-linux
 
       - name: Smoke-test the package
-        # It boots the package's default game windowed (#704), and the SFML build
+        # It boots the package's default game windowed (#704), and the build
         # needs an X display to create a Grid even with --headless. smoke_package.py
         # also runs the package in clean debian:13 and
         # ubuntu:24.04 containers (#525), which needs podman or docker on the runner.
@@ -100,7 +102,7 @@ jobs:
           set -x
           cat /etc/os-release | head -3
           tar -tzf dist/McRogueFace-*-Linux.tar.gz | grep -E '/lib/[^/]+$' || true
-          readelf -d build/lib/libsfml-audio.so.* | grep NEEDED || true
+          readelf -d build/mcrogueface | grep NEEDED || true
           readelf -d build/lib/Python/lib.linux-x86_64-*/_ssl.*.so | grep NEEDED || true
 
       - name: Upload package
@@ -131,10 +133,10 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          wasm_tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/ghostty)
-          wasm_files=$(cat tools/build_deps_wasm.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
+          wasm_tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/ghostty modules/SDL modules/SDL_mixer)
+          wasm_files=$(cat tools/build_deps_wasm.sh tools/sdl3_common.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
           echo "wasm=$(printf '%s\n' "$wasm_tree" "$wasm_files" | sha256sum | cut -c1-16)-$EMSDK_VERSION" >> "$GITHUB_OUTPUT"
 
       # Restore and save are separate steps so that a build which gets this far
@@ -245,10 +247,10 @@ jobs:
         shell: bash
         run: |
           tree=$(git ls-tree HEAD modules/)
-          files=$(cat tools/build_deps.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
+          files=$(cat tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh /etc/os-release)
           echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          win_tree=$(git ls-tree HEAD modules/freetype modules/SFML modules/libtcod-headless modules/cpython modules/ghostty)
-          win_files=$(cat tools/build_deps_windows.sh tools/build_libghostty.sh tools/fetch_windows_python.sh cmake/toolchains/mingw-w64-x86_64.cmake /etc/os-release)
+          win_tree=$(git ls-tree HEAD modules/freetype modules/libtcod-headless modules/cpython modules/ghostty modules/SDL modules/SDL_mixer)
+          win_files=$(cat tools/build_deps_windows.sh tools/sdl3_common.sh tools/build_libghostty.sh tools/fetch_windows_python.sh cmake/toolchains/mingw-w64-x86_64.cmake /etc/os-release)
           # The compilers, headers and import libraries the dependencies are built with.
           win_tools=$(dpkg-query -W -f='${Package} ${Version}\n' g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix mingw-w64-x86-64-dev binutils-mingw-w64-x86-64)
           win_cmake=$(cmake --version)
@@ -286,7 +288,7 @@ jobs:
             build-deps/zig-pkg
           key: windows-deps-${{ steps.deps-key.outputs.windows }}
 
-      - name: Build the Windows dependencies (CPython, FreeType, SFML, libtcod, libghostty-vt)
+      - name: Build the Windows dependencies (CPython, FreeType, SDL3, SDL3_mixer, libtcod, libghostty-vt)
         run: make deps-windows
 
       - name: Save the Windows dependency builds

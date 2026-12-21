@@ -71,7 +71,7 @@ try:
     display = xvfb.stdout.readline().strip()
     if not display.isdigit():
         skip("could not start a private Xvfb")
-    env = dict(os.environ, DISPLAY=":" + display, ALSOFT_DRIVERS="null")
+    env = dict(os.environ, DISPLAY=":" + display, SDL_AUDIO_DRIVER="dummy")
     flag = os.path.join(tmp, "flag")
     path = os.path.join(tmp, "child.py")
     with open(path, "w") as fh:

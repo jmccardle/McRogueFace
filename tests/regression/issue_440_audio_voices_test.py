@@ -56,7 +56,7 @@ def run(body, *flags, wav=None):
         script = os.path.join(d, "child.py")
         with open(script, "w") as f:
             f.write(PRELUDE + "WAV = %r\n" % wav + body + "\nsys.exit(0)\n")
-        env = dict(os.environ, ALSOFT_DRIVERS="null")
+        env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
         p = subprocess.run([sys.executable, *flags, "--exec", script],
                            capture_output=True, text=True, timeout=60, env=env)
     results = {}

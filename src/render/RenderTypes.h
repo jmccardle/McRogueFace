@@ -17,8 +17,8 @@
 
 namespace mcrf::render {
 
-// Layout-identical to sf::Vertex (position 2f, colour 4ub, texture coordinates 2f: 20 bytes),
-// so the SFML backend hands vertex pointers straight to SFML (static_assert in the backend).
+// Position 2f, colour 4ub, texture coordinates 2f: 20 bytes, sf::Vertex's layout (the SDL3
+// device uploads vertex arrays as they are).
 // uv is in texels, origin at the top-left of the texture.
 // A default vertex is SFML's: at (0, 0), white, texture coordinates (0, 0).
 struct Vertex {
@@ -66,7 +66,7 @@ struct Affine2D {
 // The four blend states the engine uses (#562/#563): alpha blending, additive, CachePaint
 // (paint into a cache texture: stores premultiplied colour; stored alpha accumulates as
 // a + (1-a)*dst_a) and Premultiplied (composite a premultiplied texture: ONE,
-// ONE_MINUS_SRC_ALPHA). The backend defines their factors (SfmlDevice.cpp).
+// ONE_MINUS_SRC_ALPHA). The backend defines their factors (Sdl3Device.cpp).
 enum class Blend : std::uint8_t { Alpha, Add, CachePaint, Premultiplied };
 enum class Filter : std::uint8_t { Nearest, Linear };
 
@@ -81,6 +81,16 @@ struct ShaderHandle {
     explicit operator bool() const { return id != 0; }
     bool operator==(ShaderHandle o) const { return id == o.id; }
     bool operator!=(ShaderHandle o) const { return id != o.id; }
+};
+// A surface (#731 B6, plan-731 9.1): where one window's finished frames go, its backbuffer.
+// RenderDevice::createSurface makes one for a platform window, or an offscreen one (headless,
+// and the second context of a test). One device draws on every surface, so a texture, shader
+// or glyph page is usable in every window (as SDL_GPU acquires a swapchain texture per window).
+struct SurfaceId {
+    std::uint32_t id = 0;
+    explicit operator bool() const { return id != 0; }
+    bool operator==(SurfaceId o) const { return id == o.id; }
+    bool operator!=(SurfaceId o) const { return id != o.id; }
 };
 
 // Where a texture's first stored row is. Engine texture coordinates (Vertex::uv, read(),
@@ -110,7 +120,7 @@ const std::string& uniformName(std::uint32_t id);   // throws std::out_of_range 
 // shared program object. These are the only kinds a user uniform has (Shader.set_uniform,
 // UniformCollection: floats and 2-4 tuples; Python ints are floats there). The one sampler is
 // not a Uniform: the device binds the draw's texture (DrawCmd::texture, unit 0) to the
-// dialect's sampler itself (`texture` in glsl120-sfml, u_texture in glsl-es100-mcrf).
+// dialect's sampler itself (mcrf_texture, render/ShaderDialect.h).
 struct Uniform {
     std::uint32_t name = 0;
     std::uint8_t count = 0;
@@ -156,7 +166,7 @@ struct View {
 };
 
 struct Pass {
-    TextureHandle target;                    // null: the backbuffer
+    TextureHandle target;                    // null: the backbuffer (of Frame::surface)
     std::optional<mcrf::Color> clear;        // clear the whole target first, else load
     View view;
     std::uint32_t first_cmd = 0, cmd_count = 0;   // into Frame::cmds
@@ -168,6 +178,7 @@ struct Frame {
     std::vector<Uniform> uniforms;
     std::vector<DrawCmd> cmds;
     std::vector<Pass> passes;   // POST-ORDER: a pass precedes every pass that samples its target
+    SurfaceId surface;          // whose backbuffer a pass with a null target draws into (#731 B6)
     void clear() { vertices.clear(); uniforms.clear(); cmds.clear(); passes.clear(); }
 };
 
@@ -182,12 +193,11 @@ struct Caps {
     bool shaders = false;
     bool native_gl = false;
     unsigned max_texture_size = 0;
-    // The fragment-source convention createShader() accepts (a name only, #755 Q2; #731 makes
-    // one engine dialect):
-    //   "glsl120-sfml":    desktop SFML. GLSL 1.20, gl_TexCoord[0] (normalised), gl_Color,
-    //                      `uniform sampler2D texture`.
-    //   "glsl-es100-mcrf": the web shim (SDL2Renderer). GLSL ES 1.00, v_texcoord, v_color,
-    //                      `uniform sampler2D u_texture`; a default float precision is added.
+    // The fragment-source convention createShader() accepts, a name only (not readable from
+    // Python): "mcrf-glsl-1" (kShaderDialect, render/ShaderDialect.h, #731) on every device that
+    // has shaders: the common subset of GLSL 3.30 and GLSL ES 3.00, reading mcrf_texture,
+    // mcrf_uv and mcrf_color and writing mcrf_out, which the device's prologue declares.
+    // "" on a device without shaders (the null device).
     const char* shader_dialect = "";
 };
 

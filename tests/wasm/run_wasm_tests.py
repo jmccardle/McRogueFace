@@ -312,7 +312,10 @@ def with_scene_viewport(page, fn):
 #      (250, 550), r 60, 0..270, opaque (50, 200, 100): tests the parent's offset.
 #   D  scene child, centre (700, 550), r 80, 0..90, rotation 90 about its own centre,
 #      opaque (220, 40, 200): rotation turns a point at angle t to t + 90, so it
-#      sweeps 90..180 (lower left).
+#      sweeps 90..180 (lower left). Its own centre is origin (0, 0): since #692 the pivot
+#      is pos + origin, and an Arc's pos is its centre. (This check set origin = centre,
+#      the pre-#692 convention, which pivots about (1400, 1100) and puts D off-screen on
+#      every backend: #756.)
 ARC_SCENE_SRC = (
     "import mcrfpy\n"
     "sc = mcrfpy.Scene('arc542')\n"
@@ -328,7 +331,7 @@ ARC_SCENE_SRC = (
     "sc.children.append(box)\n"
     "d = mcrfpy.Arc(center=(700, 550), radius=80, start_angle=0, end_angle=90,"
     " color=mcrfpy.Color(220, 40, 200), thickness=10)\n"
-    "d.origin = (700, 550)\n"
+    "d.origin = (0, 0)\n"
     "d.rotation = 90\n"
     "sc.children.append(d)\n"
     "mcrfpy.current_scene = sc\n"
@@ -742,6 +745,280 @@ def _screenshot_file(page):
                    f"frame pixel red: {red}")
 
 
+# #731: the engine shader dialect on the web. One source for desktop and web: the page compiles
+# a shader that reads mcrf_texture / mcrf_uv / mcrf_color and writes mcrf_out, and draws it.
+#   tint: a white Frame at (100, 100) 100x100 through tex * vec4(0, 1, 1, 1) * mcrf_color: cyan.
+#   ramp: a Frame at (300, 100) 200x100 drawing (mcrf_uv.x, mcrf_uv.y, 0): y is 1 at the top
+#         (Q6), so its top edge is green, its right edge red, its bottom-left corner black.
+# An old-dialect construct is a ValueError naming it, before compiling. (A compile error is
+# shader_pixels' check, since the web build compiles with -fexceptions, #769.)
+SHADER_SCENE_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('shader731')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(0, 0, 0)))\n"
+    "tint = mcrfpy.Frame(pos=(100, 100), size=(100, 100), fill_color=mcrfpy.Color(255, 255, 255))\n"
+    "tint.shader = mcrfpy.Shader('void main() {\\n"
+    "  mcrf_out = texture(mcrf_texture, mcrf_uv) * vec4(0.0, 1.0, 1.0, 1.0) * mcrf_color;\\n}\\n')\n"
+    "ramp = mcrfpy.Frame(pos=(300, 100), size=(200, 100))\n"
+    "ramp.shader = mcrfpy.Shader('void main() { mcrf_out = vec4(mcrf_uv.x, mcrf_uv.y, 0.0, 1.0); }')\n"
+    "sc.children.extend([tint, ramp])\n"
+    "mcrfpy.current_scene = sc\n"
+)
+SHADER_ERRORS_SRC = (
+    "import mcrfpy\n"
+    "for src in ['void main() { gl_FragColor = vec4(1.0); }',\n"
+    "            'void main() {\\n  mcrf_out = texture2D(mcrf_texture, mcrf_uv);\\n}']:\n"
+    "    try:\n"
+    "        mcrfpy.Shader(src)\n"
+    "        print('compiled')\n"
+    "    except ValueError as e:\n"
+    "        print(repr(str(e)))\n"
+)
+
+
+def t_shader_dialect(page):
+    return with_scene_viewport(page, lambda: _shader_dialect(page))
+
+
+def _shader_dialect(page):
+    out = rp(page, SHADER_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the shader scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    bad = []
+
+    def px(xy):
+        return img.getpixel(xy)[:3]
+
+    if any(abs(a - b) > 2 for a, b in zip(px((150, 150)), (0, 255, 255))):
+        bad.append(f"tint at (150, 150): {px((150, 150))} != (0, 255, 255)")
+    top, right, bl = px((400, 101)), px((498, 150)), px((301, 198))
+    if not (top[1] > 247 and top[2] < 8):
+        bad.append(f"ramp top edge (400, 101) not green: {top}")
+    if not right[0] > 247:
+        bad.append(f"ramp right edge (498, 150) not red: {right}")
+    if max(bl) > 8:
+        bad.append(f"ramp bottom-left (301, 198) not black: {bl}")
+    errs = rp(page, SHADER_ERRORS_SRC).strip().split("\n")
+    if len(errs) != 2:
+        bad.append(f"shader errors printed {errs!r}")
+    else:
+        if "'gl_FragColor' (line 1)" not in errs[0] or "mcrf_out" not in errs[0]:
+            bad.append(f"gl_FragColor not refused by name: {errs[0]!r}")
+        if "'texture2D' (line 2)" not in errs[1] or "texture(mcrf_texture, mcrf_uv)" not in errs[1]:
+            bad.append(f"texture2D not refused by name: {errs[1]!r}")
+    return _expect(not bad, "; ".join(bad) or "dialect shaders draw; old constructs refused by name")
+
+
+
+# #731 B7 (plan section 10): the web's shader pixel test, beyond the dialect check above. Over
+# black, at 1024x768:
+#   uniform: a Frame at (100, 100) 100x100 whose shader writes a user uniform set from Python
+#            (frame.uniforms), magenta (255, 0, 255).
+#   texture: a Sprite at (300, 100), scale 4, of a 16x16 texture that is pure green, through a
+#            shader that swizzles the texel (.gbra): green becomes red, so the texture was
+#            sampled through the user's code, not drawn around it.
+# A compile error is Shader()'s ValueError with the user's line (the device's ShaderError,
+# caught in C++: #769, the web build compiles with exceptions), and the page carries on.
+SHADER_PIXELS_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('shaderpx731')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(0, 0, 0)))\n"
+    "u = mcrfpy.Frame(pos=(100, 100), size=(100, 100), fill_color=mcrfpy.Color(255, 255, 255))\n"
+    "u.shader = mcrfpy.Shader('uniform vec4 u_tint;\\nvoid main() { mcrf_out = u_tint; }')\n"
+    "u.uniforms['u_tint'] = (1.0, 0.0, 1.0, 1.0)\n"
+    "tex = mcrfpy.Texture.from_bytes(bytes((0, 255, 0, 255)) * 256, 16, 16, 16, 16, name='<g731>')\n"
+    "sp = mcrfpy.Sprite(pos=(300, 100), texture=tex, sprite_index=0, scale=4.0)\n"
+    "sp.shader = mcrfpy.Shader('void main() { mcrf_out = texture(mcrf_texture, mcrf_uv).gbra; }')\n"
+    "sc.children.extend([u, sp])\n"
+    "mcrfpy.current_scene = sc\n"
+)
+SHADER_COMPILE_ERROR_SRC = (
+    "import mcrfpy\n"
+    "try:\n"
+    "    mcrfpy.Shader('void main() {\\n    float a = 1.0;\\n    this is not glsl;\\n}\\n')\n"
+    "    print('compiled')\n"
+    "except ValueError as e:\n"
+    "    print('ValueError', str(e).replace(chr(10), ' | '))\n"
+)
+
+
+def t_shader_pixels(page):
+    return with_scene_viewport(page, lambda: _shader_pixels(page))
+
+
+def _shader_pixels(page):
+    out = rp(page, SHADER_PIXELS_SRC)
+    if out.strip():
+        return _expect(False, f"building the shader scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    bad = []
+    for label, xy, want in (("uniform", (150, 150), (255, 0, 255)),
+                            ("texture", (332, 132), (255, 0, 0)),
+                            ("background", (250, 150), (0, 0, 0))):
+        got = img.getpixel(xy)[:3]
+        if got != want:
+            bad.append(f"{label} at {xy}: {got} != {want}")
+    err = rp(page, SHADER_COMPILE_ERROR_SRC).strip()
+    if not (err.startswith("ValueError Shader compilation failed:") and re.search(r"\b0:3\b", err)):
+        bad.append(f"a compile error is not a ValueError naming line 3: {err[:300]!r}")
+    alive = rp(page, "9 + 9").strip()
+    if alive != "18":
+        bad.append(f"the page after the compile error: '9 + 9' -> {alive!r}")
+    return _expect(not bad, "; ".join(bad) or "uniform and texture shaders draw; a compile error is a ValueError (line 3)")
+
+
+# T6 on the web (#549, plan section 10): a held key is one PRESSED, a REPEATED per auto-repeat,
+# then one RELEASED, and each repeat types its text, as on the desktop
+# (tests/integration/key_repeat_x11_test.py). Playwright's keyboard.down() on a key that is
+# already down sends a keydown with repeat set, as a held key does in a browser.
+KEY_REPEAT_SRC = (
+    "import mcrfpy\n"
+    "_kr = mcrfpy.Scene('keyrepeat731'); _kr.activate()\n"
+    "_kr_log = []\n"
+    "_kr.on_key = lambda k, a: _kr_log.append((k.name, a.name))\n"
+    "_kr.on_text = lambda t: _kr_log.append(('text', t))\n"
+)
+
+
+def t_key_repeat(page):
+    out = rp(page, KEY_REPEAT_SRC)
+    if out.strip():
+        return _expect(False, f"building the scene printed/raised: {out!r}")
+    # The canvas takes the keyboard when it has the focus (a click gives it; the playground's
+    # start overlay would take a click here, so it is focused directly).
+    page.evaluate("Module.canvas.focus()")
+    _wait_frames(page, 2)
+    rp(page, "_kr_log.clear()")
+    page.keyboard.down("KeyD")
+    for _ in range(3):
+        page.keyboard.down("KeyD")         # repeat=true
+    page.keyboard.up("KeyD")
+    _wait_frames(page, 2)
+    log = rp(page, "print(_kr_log)").strip()
+    want = str([("D", "PRESSED"), ("text", "d")] + [("D", "REPEATED"), ("text", "d")] * 3
+               + [("D", "RELEASED")])
+    return _expect(log == want, f"held D -> {log}; want {want}")
+
+
+# T2 on the web (plan 7.1, section 10): framerate_limit is the main loop's timing
+# (emscripten_set_main_loop_timing, GameEngine), not a sleep. 30 runs about 30 frames a second
+# (setTimeout(33 ms) makes it a little less); 0 runs on requestAnimationFrame, the display's rate
+# (60 in headless Chromium), so clearly faster than 30. vsync must not change either: SDL's
+# Emscripten driver turns a swap interval into the main loop's timing, which the backend must
+# not let it do.
+def _fps(page, seconds=2.0):
+    f0, t0 = _frame(page), time.monotonic()
+    page.wait_for_timeout(int(seconds * 1000))
+    return (_frame(page) - f0) / (time.monotonic() - t0)
+
+
+def t_framerate_limit(page):
+    old = rp(page, "import mcrfpy; print(mcrfpy.window.framerate_limit, mcrfpy.window.vsync)").strip()
+    if len(old.split()) != 2:
+        return _expect(False, f"reading framerate_limit and vsync printed {old!r}")
+    try:
+        rp(page, "mcrfpy.window.framerate_limit = 30")
+        limited = _fps(page)
+        rp(page, "mcrfpy.window.vsync = True")
+        limited_vsync = _fps(page)
+        rp(page, "mcrfpy.window.vsync = False\nmcrfpy.window.framerate_limit = 0")
+        raf = _fps(page)
+    finally:
+        limit, vsync = old.split()
+        rp(page, f"mcrfpy.window.framerate_limit = {limit}\nmcrfpy.window.vsync = {vsync}")
+    ok = 20 <= limited <= 33 and 20 <= limited_vsync <= 33 and raf > 1.5 * limited
+    return _expect(ok, f"framerate_limit 30: {limited:.1f} fps, with vsync {limited_vsync:.1f}; "
+                       f"0 (requestAnimationFrame): {raf:.1f} fps")
+
+
+# #731 Q8 on the web: SDL_mixer's built-in decoders (WAV, Ogg Vorbis, FLAC, MP3), where the
+# shim's SDL2_mixer had only OGG. The FLAC and MP3 are the desktop suite's own files
+# (tests/assets/audio, 0.25 s of 440 Hz mono at 22050 Hz, audio_formats_test.py), written into
+# the page's file system; the OGG is the engine's asset; the WAV (0.25 s, 16-bit mono PCM at
+# 22050 Hz) is written by the page's Python (the web stdlib has no wave module). Each must load
+# as a SoundBuffer (decoded whole), a Sound and a Music with the file's rate, channels and
+# length, and play and stop. (Python cannot read a buffer's samples, so "not silent" is not
+# checked here: the desktop's soundbuffer_format_test covers decoding.)
+AUDIO_FILES = (("flac", "tests/assets/audio/tone.flac"), ("mp3", "tests/assets/audio/tone.mp3"))
+AUDIO_DECODE_SRC = (
+    "import math, struct, mcrfpy\n"
+    "pcm = b''.join(struct.pack('<h', int(12000 * math.sin(i * 0.1254))) for i in range(5512))\n"
+    "fmt = struct.pack('<4sIHHIIHH', b'fmt ', 16, 1, 1, 22050, 44100, 2, 16)\n"
+    "with open('/tmp/a731.wav', 'wb') as f:\n"
+    "    f.write(b'RIFF' + struct.pack('<I', 4 + len(fmt) + 8 + len(pcm)) + b'WAVE' + fmt\n"
+    "            + b'data' + struct.pack('<I', len(pcm)) + pcm)\n"
+    "rows = []\n"
+    "for fmt, path in (('wav', '/tmp/a731.wav'), ('ogg', '/assets/sfx/splat1.ogg'),\n"
+    "                  ('flac', '/tmp/a731.flac'), ('mp3', '/tmp/a731.mp3')):\n"
+    "    try:\n"
+    "        b = mcrfpy.SoundBuffer(path)\n"
+    "        s = mcrfpy.Sound(path); s.play(); s.stop()\n"
+    "        m = mcrfpy.Music(path); m.play(); m.stop()\n"
+    "        rows.append((fmt, b.sample_rate, b.channels, b.duration, b.sample_count, s.duration, m.duration))\n"
+    "    except Exception as e:\n"
+    "        rows.append((fmt, type(e).__name__, str(e)))\n"
+    "print(rows)\n"
+)
+
+
+def t_audio_decode(page):
+    import base64
+    for fmt, rel in AUDIO_FILES:
+        data = base64.b64encode((REPO_ROOT / rel).read_bytes()).decode()
+        page.evaluate("([p, d]) => Module.FS.writeFile(p, Uint8Array.from(atob(d), c => c.charCodeAt(0)))",
+                      [f"/tmp/a731.{fmt}", data])
+    out = rp(page, AUDIO_DECODE_SRC).strip()
+    try:
+        import ast
+        rows = ast.literal_eval(out.splitlines()[-1])
+    except Exception:
+        return _expect(False, f"the probe printed {out[:600]!r}")
+    bad = []
+    for row in rows:
+        fmt = row[0]
+        if len(row) != 7:
+            bad.append(f"{fmt}: {row[1]}: {row[2]}")
+            continue
+        _, rate, ch, dur, count, sdur, mdur = row
+        want_dur = {"wav": 0.25, "flac": 0.25, "mp3": 0.25}.get(fmt)
+        # MP3 frames pad the stream: one frame (1152 samples at 22050 Hz) and a bit, as on desktop.
+        if want_dur is not None and (rate != 22050 or ch != 1 or abs(dur - want_dur) > 0.08):
+            bad.append(f"{fmt}: rate {rate}, channels {ch}, duration {dur} (want 22050, 1, ~{want_dur})")
+        if dur <= 0.05 or abs(count - dur * rate * ch) > ch:
+            bad.append(f"{fmt}: {count} samples for {dur} s at {rate} Hz x {ch}")
+        if abs(sdur - dur) > 0.01 or abs(mdur - dur) > 0.08:
+            bad.append(f"{fmt}: Sound {sdur} s, Music {mdur} s, SoundBuffer {dur} s")
+    return _expect(not bad and len(rows) == 4, "; ".join(bad) or f"WAV, OGG, FLAC, MP3 decode and play: {rows}")
+
+
+def t_zoomed_resize(page):
+    """#731 B7 deleted src/emscripten_pre.js, which made window.innerWidth/innerHeight/outerWidth/
+    outerHeight/pageXOffset/pageYOffset return integers and gave resize/scroll events a detail
+    of 0, because Emscripten's resize handler wrote them to the heap through checkInt32
+    (-sASSERTIONS=2) and a zoomed page made them fractional or undefined. Emscripten 5.0.0's
+    handler (libhtml5.js registerUiEventCallback) writes a constant 0 for detail, ORs the scroll
+    offsets with 0, and the rest are integers by definition (IDL long). A resize at a fractional
+    device pixel ratio (browser zoom) must raise nothing and the page must run on."""
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    old = page.viewport_size
+    cdp = page.context.new_cdp_session(page)
+    try:
+        for w, h, dpr in ((1003, 701, 1.25), (877, 655, 1.5), (1024, 768, 0.9)):
+            cdp.send("Emulation.setDeviceMetricsOverride",
+                     {"width": w, "height": h, "deviceScaleFactor": dpr, "mobile": False})
+            page.evaluate("window.dispatchEvent(new Event('resize')); window.dispatchEvent(new Event('scroll'))")
+            _wait_frames(page, 2)
+        alive = rp(page, "4 * 4").strip()
+    finally:
+        cdp.send("Emulation.clearDeviceMetricsOverride")
+        cdp.detach()
+        page.set_viewport_size(old)
+        _wait_frames(page, 2)
+    return _expect(not errors and alive == "16",
+                   f"page errors {errors}; '4 * 4' after three zoomed resizes -> {alive!r}")
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -764,6 +1041,12 @@ TESTS = [
     ("widgets", t_widgets),
     ("dev_console", t_dev_console),
     ("screenshot_file", t_screenshot_file),
+    ("shader_dialect", t_shader_dialect),
+    ("shader_pixels", t_shader_pixels),
+    ("key_repeat", t_key_repeat),
+    ("framerate_limit", t_framerate_limit),
+    ("audio_decode", t_audio_decode),
+    ("zoomed_resize", t_zoomed_resize),
 ]
 
 
@@ -897,6 +1180,47 @@ def t_version(expected):
     return t
 
 
+# #731 B6: a game that quits (mcrfpy.exit(): the main loop stops, then GameEngine::cleanup()
+# destroys the window's render surface and closes the window) does so without an error. The
+# SDL3 device used to move its GL context to a hidden SDL window of its own there; on the web
+# every SDL window is the page's #canvas (SDL's Emscripten_CreateWindow) and the WebGL context
+# cannot be made current on another window (Emscripten_GLES_MakeCurrent), so the page printed
+# "internal error: destroying window 0's render surface". Runs last: the main loop is gone.
+# The canvas is reported, not checked: SDL sizes a destroyed window's canvas to 0x0
+# (Emscripten_DestroyWindow), which is the game's window closing, not this.
+QUIT_TIMEOUT_MS = 5000
+
+
+def t_quit(console_errors):
+    def t(page):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+        before = len(console_errors)
+        rp(page, "import mcrfpy; mcrfpy.exit()")
+        # cleanup() has run once the engine is gone: current_scene then raises.
+        try:
+            page.wait_for_function(
+                "() => Module.ccall('run_python_string_with_output', 'string', ['string'],"
+                " ['import mcrfpy\\ntry:\\n    mcrfpy.current_scene\\nexcept RuntimeError as e:\\n"
+                "    print(e)']).includes('No game engine initialized')",
+                timeout=QUIT_TIMEOUT_MS, polling=50)
+            cleaned_up = True
+        except PlaywrightTimeout:
+            cleaned_up = False
+        errors = [ANSI_ESCAPE.sub("", c) for c in console_errors[before:]]
+        internal = [e for e in errors if "internal error" in e]
+        canvas = page.evaluate("() => { const c = document.querySelector('#canvas');"
+                               " return c ? c.width + 'x' + c.height : 'none'; }")
+        if cleaned_up and not internal:
+            return True, f"mcrfpy.exit(): the engine cleaned up, no internal error (canvas {canvas})"
+        why = []
+        if not cleaned_up:
+            why.append(f"the engine was still there {QUIT_TIMEOUT_MS} ms after mcrfpy.exit()")
+        if internal:
+            why.append(f"the page printed {internal[0].strip()!r}")
+        return False, "quitting failed: " + "; ".join(why) + f" (canvas {canvas})"
+    return t
+
+
 # Readiness without Module.calledRun (current emsdk no longer exposes it, #512).
 # Calling a native function before the runtime is initialised is not a safe probe: with
 # ASSERTIONS it abort()s the module for good. So the page tells us instead: before any page
@@ -981,7 +1305,8 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         # prints is the default game's output and nothing else.
         tests = ([("default_game_boot", t_default_game_boot(console_errors)),
                   ("cookbook_launcher", t_cookbook_launcher)] + TESTS
-                 + ([("version", t_version(expect_version))] if expect_version else []))
+                 + ([("version", t_version(expect_version))] if expect_version else [])
+                 + [("quit", t_quit(console_errors))])   # last: it ends the main loop
         for name, fn in tests:
             t0 = time.time()
             try:

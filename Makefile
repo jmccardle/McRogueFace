@@ -8,7 +8,7 @@
 #   make run          - Run the Linux build
 #
 # Dependencies (fresh clone: `make deps && make`):
-#   make deps         - Build SFML, libtcod, CPython from submodules into __lib/, and libghostty-vt
+#   make deps         - Build SDL3, SDL3_mixer, libtcod, CPython from submodules into __lib/, and libghostty-vt
 #                       (static; Zig 0.17.1 is downloaded and sha256-checked) into __lib_static/
 #   make deps-ft      - Same, plus the free-threaded CPython into __lib_ft/
 #   (no root? tools/fetch_dev_headers.sh, then export MCRF_SYSROOT=...)
@@ -19,13 +19,18 @@
 #   make python-debug - pydebug (3.Xd) into __lib_debug/  (for debug/asan/fuzz)
 #   make python-tsan  - free-threaded pydebug + TSan (3.Xtd) into __lib_tsan/ (for tsan)
 #   make python-windows - Fetch python.org's embeddable 3.X into __lib_windows/ (for windows)
-#   make deps-windows - CPython + SFML + libtcod + libghostty-vt for MinGW into __lib_windows/ (for windows)
+#   make deps-windows - CPython + SDL3 + libtcod + libghostty-vt for MinGW into __lib_windows/ (for windows)
 #   make python-wasm  - Cross-build modules/cpython for Emscripten (for wasm; needs emsdk_env.sh)
 #   make free-threaded - Build McRogueFace against __lib_ft/ in build-ft/
 #
-# Null backend (#755): no window, no rasterizer, no audio device; links no SFML/GL/X11:
+# Null backend (#755): no window, no rasterizer, no audio device; links no SDL/GL/X11:
 #   make null         - Build build-null/mcrogueface (-DMCRF_BACKEND=null; --headless only)
 #   make null-test    - Build it, then run its test (tests/integration/null_backend_test.py)
+#
+# Backend (#731): every other build target builds the SDL3 backend (desktop and web).
+#   make shots        - Snippet shots on build/ on a GL 3.3 core and a GLES 3.0 context:
+#                       the two must be byte-identical (#731 Q13); SHOT_BASE=<dir> also diffs core
+#   make test         - The suite on build/ (packaging too), then shots (SHOT_BASE= too)
 #
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
@@ -59,6 +64,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
+.PHONY: shots test
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -74,12 +80,22 @@ TEST_JOBS ?= 1
 # (CI run 112: six timeouts, zero race reports).
 TSAN_TIMEOUT_MULTIPLIER ?= 30
 
+# The backend every build target configures (#731): sdl3, passed explicitly so that a build
+# directory configured for another backend is switched. The one other backend, null, is
+# `make null` (build-null/); MCRF_BACKEND is not a knob of the other targets.
+MCRF_BACKEND ?= sdl3
+ifneq ($(MCRF_BACKEND),sdl3)
+$(error MCRF_BACKEND is sdl3 for every target but `make null` (the null backend), not '$(MCRF_BACKEND)')
+endif
+BACKEND_FLAGS := -DMCRF_BACKEND=sdl3
+WEB_BACKEND_FLAGS := $(BACKEND_FLAGS)
+
 all: linux
 
 linux:
 	@echo "Building McRogueFace for Linux..."
 	@mkdir -p build
-	@cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make -j$(JOBS)
+	@cd build && cmake .. -DCMAKE_BUILD_TYPE=Release $(BACKEND_FLAGS) && make -j$(JOBS)
 	@echo "Build complete! Run with: ./build/mcrogueface"
 
 deps:
@@ -112,7 +128,7 @@ python-wasm:
 free-threaded:
 	@echo "Building McRogueFace against free-threaded CPython..."
 	@mkdir -p build-ft
-	@cd build-ft && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_FREE_THREADED_PYTHON=ON && make -j$(JOBS)
+	@cd build-ft && cmake .. -DCMAKE_BUILD_TYPE=Release $(BACKEND_FLAGS) -DMCRF_FREE_THREADED_PYTHON=ON && make -j$(JOBS)
 	@echo "Build complete! Run with: ./build-ft/mcrogueface"
 
 windows:
@@ -120,7 +136,7 @@ windows:
 	@mkdir -p build-windows
 	@cd build-windows && cmake .. \
 		-DCMAKE_TOOLCHAIN_FILE=../cmake/toolchains/mingw-w64-x86_64.cmake \
-		-DCMAKE_BUILD_TYPE=Release && make -j$(JOBS)
+		-DCMAKE_BUILD_TYPE=Release $(BACKEND_FLAGS) && make -j$(JOBS)
 	@echo "Windows build complete! Output: build-windows/mcrogueface.exe"
 
 windows-debug:
@@ -128,7 +144,7 @@ windows-debug:
 	@mkdir -p build-windows-debug
 	@cd build-windows-debug && cmake .. \
 		-DCMAKE_TOOLCHAIN_FILE=../cmake/toolchains/mingw-w64-x86_64.cmake \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(BACKEND_FLAGS) \
 		-DMCRF_WINDOWS_CONSOLE=ON && make -j$(JOBS)
 	@echo "Windows debug build complete! Output: build-windows-debug/mcrogueface.exe"
 	@echo "Run from cmd.exe to see console output"
@@ -260,7 +276,7 @@ debug:
 	@echo "Building McRogueFace with debug Python (pydebug assertions)..."
 	@mkdir -p build-debug
 	@cd build-debug && cmake .. \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(BACKEND_FLAGS) \
 		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON && make -j$(JOBS)
 	@echo "Debug build complete! Output: build-debug/mcrogueface"
@@ -279,13 +295,13 @@ debug-test: debug
 # (--no-skip: FAIL) on any other.
 hooks:
 	@mkdir -p build-hooks
-	@cd build-hooks && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_TEST_HOOKS=ON && make -j$(JOBS)
+	@cd build-hooks && cmake .. -DCMAKE_BUILD_TYPE=Release $(BACKEND_FLAGS) -DMCRF_TEST_HOOKS=ON && make -j$(JOBS)
 	@echo "Test-hooks build complete! Output: build-hooks/mcrogueface"
 
 hooks-test: hooks
 	cd tests && MCRF_BUILD_DIR=../build-hooks python3 run_tests.py -j $(TEST_JOBS) --exclude=packaging
 
-# The null backend (#755 S12): a Release build with no SFML, GL or X11 (src/backend/null/).
+# The null backend (#755 S12): a Release build with no SDL, GL or X11 (src/backend/null/).
 # Its test runs from the default suite too (it needs build-null/, an external input there).
 null:
 	@mkdir -p build-null
@@ -295,6 +311,25 @@ null:
 null-test: null
 	python3 tests/integration/null_backend_test.py
 
+# #731 Q13: the device is the GLES 3.0 subset of GL 3.3, so the same shots on an ES context
+# must be byte-identical to the core run. SHOT_BASE (a directory of shots, e.g. a baseline) is
+# compared with the core run too.
+SHOTS_DIR := build/shots
+SHOT_JOBS ?= 6
+shots: linux
+	@rm -rf $(SHOTS_DIR) && mkdir -p $(SHOTS_DIR)
+	MCRF_GL=core MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SHOTS_DIR)/core
+	MCRF_GL=es MCRF_BUILD_DIR=$(CURDIR)/build python3 tools/generate_snippet_shots.py -j $(SHOT_JOBS) --out $(SHOTS_DIR)/es
+	python3 tools/shot_diff.py $(SHOTS_DIR)/core $(SHOTS_DIR)/es
+	@if [ -n "$(SHOT_BASE)" ]; then python3 tools/shot_diff.py $(SHOT_BASE) $(SHOTS_DIR)/core; fi
+
+# #731 plan 11.1: the suite on build/ (packaging included: tests/packaging/ packages the build
+# under test, with build-windows/ and build-wasm-game/ when they exist), then the shots on both
+# GL flavours (shots; SHOT_BASE=<dir> diffs against it too).
+test: linux
+	cd tests && python3 run_tests.py -j $(TEST_JOBS) $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/test.xml)
+	$(MAKE) shots SHOT_BASE=$(SHOT_BASE)
+
 # Profiling build (#345): RelWithDebInfo (-O2 -g) + frame pointers, self-contained
 # in build-profile/ (lib/assets/scripts copied like the normal build). Suited to
 # both Callgrind (deterministic, no perms) and perf (--call-graph fp).
@@ -302,7 +337,7 @@ profile:
 	@echo "Building McRogueFace for profiling (RelWithDebInfo + frame pointers)..."
 	@mkdir -p build-profile
 	@cd build-profile && cmake .. \
-		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo $(BACKEND_FLAGS) \
 		-DMCRF_PROFILE=ON && make -j$(JOBS)
 	@echo "Profile build complete! Binary: build-profile/mcrogueface"
 
@@ -334,7 +369,7 @@ asan:
 	@echo "Building McRogueFace with ASan + UBSan..."
 	@mkdir -p build-asan
 	@cd build-asan && cmake .. \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(BACKEND_FLAGS) \
 		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON \
 		-DMCRF_SANITIZE_ADDRESS=ON \
@@ -379,7 +414,7 @@ fuzz-build:
 	@echo "Building mcrfpy_fuzz with libFuzzer + ASan (clang-18)..."
 	@mkdir -p build-fuzz
 	@cd build-fuzz && CC=clang-18 CXX=clang++-18 cmake .. \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(BACKEND_FLAGS) \
 		-DMCRF_DEBUG_PYTHON=ON \
 		-DMCRF_SANITIZE_ADDRESS=ON \
 		-DMCRF_SANITIZE_UNDEFINED=ON \
@@ -427,7 +462,7 @@ tsan:
 	@echo "NOTE: Requires free-threaded debug Python: make python-tsan"
 	@mkdir -p build-tsan
 	@cd build-tsan && cmake .. \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(BACKEND_FLAGS) \
 		-DMCRF_FREE_THREADED_PYTHON=ON \
 		-DMCRF_TEST_HOOKS=ON \
 		-DMCRF_DEBUG_PYTHON=ON \
@@ -492,8 +527,11 @@ package-all: windows linux
 	@./tools/package.sh all
 
 # The release web zip (#474): flat, index.html at the root, from the game-shell build.
-# What it contains is defined once, in mcrf_project.runtime.web_archive.
+# What it contains is defined once, in mcrf_project.runtime.web_archive. First, the licence
+# gate on what the .wasm links (the build's link map against THIRD_PARTY_LICENSES.md's Web rows):
+# a .wasm cannot be read for it afterwards, so it runs here, before the zip exists.
 package-web: linux wasm-game
+	@python3 tools/license_notices.py build-wasm-game web-build
 	@./build/mcrogueface -m mcrf_project package-web --build build-wasm-game \
 		--version "$$(tools/version.sh)" --out dist
 
@@ -508,13 +546,11 @@ wasm:
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-emscripten/Makefile ]; then \
-		echo "Configuring WebAssembly build (full game)..."; \
-		mkdir -p build-emscripten; \
-		cd build-emscripten && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Release \
-			-DMCRF_SDL2=ON; \
-	fi
+	@echo "Configuring WebAssembly build (full game)..."
+	@mkdir -p build-emscripten
+	@cd build-emscripten && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Release \
+		$(WEB_BACKEND_FLAGS)
 	@echo "Building McRogueFace for WebAssembly..."
 	@emmake make -C build-emscripten -j$(JOBS)
 	@echo "WebAssembly dev build complete (game + REPL console)! Files in build-emscripten/"
@@ -525,14 +561,12 @@ playground:
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-playground/Makefile ]; then \
-		echo "Configuring Playground build..."; \
-		mkdir -p build-playground; \
-		cd build-playground && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Release \
-			-DMCRF_SDL2=ON \
-			-DMCRF_PLAYGROUND=ON; \
-	fi
+	@echo "Configuring Playground build..."
+	@mkdir -p build-playground
+	@cd build-playground && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Release \
+		$(WEB_BACKEND_FLAGS) \
+		-DMCRF_PLAYGROUND=ON
 	@echo "Building McRogueFace Playground for WebAssembly..."
 	@emmake make -C build-playground -j$(JOBS)
 	@echo "Playground build complete! Files in build-playground/"
@@ -583,6 +617,7 @@ test-wasm-setup:
 # Both web builds: the playground (the docs site's REPL) and the game build that the
 # release WASM zip ships (#473). Override to test one: make test-wasm WASM_TEST_BUILDS=build-wasm-game
 WASM_TEST_BUILDS ?= build-playground build-wasm-game
+WASM_KEY_TEST_BUILD ?= build-playground
 test-wasm:
 	@test -x $(WASM_TEST_VENV)/bin/python || { \
 		echo "Playwright venv missing. Run 'make test-wasm-setup' first."; exit 1; }
@@ -594,37 +629,34 @@ test-wasm:
 		echo "=== $$d ==="; \
 		$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_tests.py --build-dir $$d $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/wasm-$$d.xml) || exit 1; \
 	done
-	@echo "=== build-playground: key input (#495 #496 #497 #503) ==="
-	@$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_key_tests.py --build-dir build-playground
+	@echo "=== $(WASM_KEY_TEST_BUILD): key input (#495 #496 #497 #503) ==="
+	@$(WASM_TEST_VENV)/bin/python tests/wasm/run_wasm_key_tests.py --build-dir $(WASM_KEY_TEST_BUILD)
 
-# #388: cross-backend screenshot diff. Renders the snippet corpus on web (SDL2/
-# WebGL) in headless Chromium and diffs each frame against the desktop-headless
-# oracle from `make snippet-shots`. Needs both oracles and a built playground.
+# #388 / #347: web-vs-desktop snippet diff, a triage tool (tests/wasm/README.md). Runs the snippet
+# corpus in the web build WASM_DIFF_BUILD at the desktop shots' simulated time and compares it
+# with shots taken by the desktop build WASM_DIFF_DESKTOP (compare like with like).
+WASM_DIFF_BUILD ?= build-playground
+WASM_DIFF_DESKTOP ?= build
 test-wasm-diff:
 	@test -x $(WASM_TEST_VENV)/bin/python || { \
 		echo "Playwright venv missing. Run 'make test-wasm-setup' first."; exit 1; }
-	@test -f build-playground/mcrogueface.html || { \
-		echo "Playground not built. Run 'make playground' first."; exit 1; }
-	@test -d snippet-shots || { \
-		echo "No oracle shots. Run 'make snippet-shots' first."; exit 1; }
-	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py $(SNIPPETS)
+	@$(WASM_TEST_VENV)/bin/python tests/wasm/snippet_diff.py --build-dir $(WASM_DIFF_BUILD) \
+		--desktop-build $(WASM_DIFF_DESKTOP) -j $(SHOT_JOBS) $(SNIPPETS)
 
-# WASM_GAME_SCRIPTS=dir preloads that directory as /scripts instead of src/scripts (first
-# configure only). The default, src/scripts, is the engine's welcome scene (#703).
+# WASM_GAME_SCRIPTS=dir preloads that directory as /scripts instead of src/scripts (kept in
+# the build's cache until given again). The default, src/scripts, is the engine's welcome scene (#703).
 wasm-game:
 	@if ! command -v emcmake >/dev/null 2>&1; then \
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-wasm-game/Makefile ]; then \
-		echo "Configuring WebAssembly game build (fullscreen, no REPL)..."; \
-		mkdir -p build-wasm-game; \
-		cd build-wasm-game && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Release \
-			-DMCRF_SDL2=ON \
-			-DMCRF_GAME_SHELL=ON \
-			$(if $(WASM_GAME_SCRIPTS),-DMCRF_SCRIPTS_DIR=$(abspath $(WASM_GAME_SCRIPTS))); \
-	fi
+	@echo "Configuring WebAssembly game build (fullscreen, no REPL)..."
+	@mkdir -p build-wasm-game
+	@cd build-wasm-game && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Release \
+		$(WEB_BACKEND_FLAGS) \
+		-DMCRF_GAME_SHELL=ON \
+		$(if $(WASM_GAME_SCRIPTS),-DMCRF_SCRIPTS_DIR=$(abspath $(WASM_GAME_SCRIPTS)))
 	@echo "Building McRogueFace game for WebAssembly..."
 	@emmake make -C build-wasm-game -j$(JOBS)
 	@echo "Clean game build complete (no REPL console)! Files in build-wasm-game/"
@@ -640,15 +672,13 @@ wasm-demo:
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-wasm-demo/Makefile ]; then \
-		echo "Configuring WebAssembly demo build..."; \
-		mkdir -p build-wasm-demo; \
-		cd build-wasm-demo && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Release \
-			-DMCRF_SDL2=ON \
-			-DMCRF_DEMO=ON \
-			-DMCRF_GAME_SHELL=ON; \
-	fi
+	@echo "Configuring WebAssembly demo build..."
+	@mkdir -p build-wasm-demo
+	@cd build-wasm-demo && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Release \
+		$(WEB_BACKEND_FLAGS) \
+		-DMCRF_DEMO=ON \
+		-DMCRF_GAME_SHELL=ON
 	@echo "Building McRogueFace demo for WebAssembly..."
 	@emmake make -C build-wasm-demo -j$(JOBS)
 	@cp web/index.html build-wasm-demo/index.html
@@ -669,14 +699,12 @@ wasm-debug:
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-wasm-debug/Makefile ]; then \
-		echo "Configuring WebAssembly debug build (DWARF + source maps)..."; \
-		mkdir -p build-wasm-debug; \
-		cd build-wasm-debug && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Debug \
-			-DMCRF_SDL2=ON \
-			-DMCRF_WASM_DEBUG=ON; \
-	fi
+	@echo "Configuring WebAssembly debug build (DWARF + source maps)..."
+	@mkdir -p build-wasm-debug
+	@cd build-wasm-debug && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Debug \
+		$(WEB_BACKEND_FLAGS) \
+		-DMCRF_WASM_DEBUG=ON
 	@echo "Building McRogueFace for WebAssembly (debug)..."
 	@emmake make -C build-wasm-debug -j$(JOBS)
 	@echo "Debug WASM build complete! Files in build-wasm-debug/"
@@ -693,15 +721,13 @@ playground-debug:
 		echo "Error: emcmake not found. Run 'source ~/emsdk/emsdk_env.sh' first."; \
 		exit 1; \
 	fi
-	@if [ ! -f build-playground-debug/Makefile ]; then \
-		echo "Configuring Playground debug build (DWARF + source maps)..."; \
-		mkdir -p build-playground-debug; \
-		cd build-playground-debug && emcmake cmake .. \
-			-DCMAKE_BUILD_TYPE=Debug \
-			-DMCRF_SDL2=ON \
-			-DMCRF_PLAYGROUND=ON \
-			-DMCRF_WASM_DEBUG=ON; \
-	fi
+	@echo "Configuring Playground debug build (DWARF + source maps)..."
+	@mkdir -p build-playground-debug
+	@cd build-playground-debug && emcmake cmake .. \
+		-DCMAKE_BUILD_TYPE=Debug \
+		$(WEB_BACKEND_FLAGS) \
+		-DMCRF_PLAYGROUND=ON \
+		-DMCRF_WASM_DEBUG=ON
 	@echo "Building McRogueFace Playground for WebAssembly (debug)..."
 	@emmake make -C build-playground-debug -j$(JOBS)
 	@echo "Playground debug build complete! Files in build-playground-debug/"

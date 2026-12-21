@@ -1,7 +1,7 @@
 # McRogueFace
 *Blame my wife for the name*
 
-A Python-powered 2D game engine for creating roguelike games, built with C++ and SFML.
+A Python-powered 2D game engine for creating roguelike games, built with C++ and SDL3.
 
 * Core roguelike logic from libtcod: field of view, pathfinding
 * Animate sprites with multiple frames. Smooth transitions for positions, sizes, zoom, and camera
@@ -23,11 +23,11 @@ names its file, which you can open, copy and change. Crypt of Sokoban, the game 
 with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
-Python, libtcod, SFML and libFLAC; the rest comes from the system. To start the engine:
+Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. To start the engine:
 
 ```bash
-sudo apt install libopenal1 libvorbisfile3 libvorbisenc2 libfreetype6 libx11-6 \
-    libxrandr2 libxcursor1 libudev1 libopengl0 libgl1
+sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
+    libfreetype6 libasound2t64
 ```
 
 Some of Python's standard-library modules (sqlite3, ssl, readline, curses, dbm.gnu, uuid,
@@ -38,9 +38,20 @@ sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 lib
     libuuid1 libbz2-1.0 liblzma5 libzstd1
 ```
 
+SDL loads the window-system and sound libraries when it starts rather than linking them, and
+plays through PipeWire or PulseAudio when one of them runs, else ALSA; native Wayland needs its
+own libraries. A desktop has these already; on a minimal system they are, recommended:
+
+```bash
+sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
+    libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
+```
+
 The release gate installs exactly these on clean Debian 13 and Ubuntu 24.04 containers and
 checks that every ELF in the package resolves its libraries, then runs `./mcrogueface`
-directly.
+directly: it boots the default game, plays a sound and checks that every library the engine
+loaded, those SDL opens included, came from a listed package (the recommended ones are
+installed last, and SDL must load the sound servers' libraries from them).
 
 ### Your First Game
 
@@ -139,14 +150,14 @@ make -j$(nproc)
 ```bash
 git clone <repository-url> McRogueFace
 cd McRogueFace
-make deps   # builds SFML, libtcod-headless, CPython 3.15 and libghostty-vt (needs curl, xz)
+make deps   # builds SDL3, SDL3_mixer, libtcod-headless, CPython 3.15 and libghostty-vt (needs curl, xz)
 make
 # See BUILD_FROM_SOURCE.md for complete instructions
 ```
 
 **[BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md)** - Complete build guide including:
 - System dependency installation
-- Compiling SFML, Python, and libtcod-headless from source
+- Compiling SDL3, Python and libtcod-headless from source
 - Creating `build_deps` archives for distribution
 - Troubleshooting common build issues
 
@@ -215,6 +226,7 @@ In the repository root:
 - **[ROADMAP.md](ROADMAP.md)** - Strategic vision and development phases
 - **[docs/frame-lock.md](docs/frame-lock.md)** - Threading contract for off-main-thread access via `mcrfpy.lock()`
 - **[docs/profiling.md](docs/profiling.md)** - Profiling the engine (`make profile`, callgrind, perf)
+- **[docs/shaders.md](docs/shaders.md)** - Custom fragment shaders: the dialect, uniforms, porting
 
 > **Note:** Running mcrfpy in a Python subinterpreter is unsupported in 1.x; `mcrfpy` uses multi-phase initialization and refuses to import in a subinterpreter. See [#220](https://dev.ffwf.net/forgejo/john/McRogueFace/issues/220).
 
@@ -223,10 +235,10 @@ In the repository root:
 - C++17 compiler (GCC 7+ or Clang 5+)
 - CMake 3.14+
 - Python 3.15 (embedded; built by `make deps`)
-- SFML 2.6
+- SDL 3.4 and SDL_mixer 3.2 (pinned submodules, built by `make deps`); OpenGL 3.3 or OpenGL ES 3.0 at run time
 - Zig 0.17.1, for libghostty-vt: downloaded by `make deps` on x86_64 and aarch64 Linux;
   elsewhere install it and set `ZIG=/path/to/zig`
-- Linux or Windows (macOS untested)
+- Linux, Windows or the web (Emscripten 5.0.0); macOS untested
 
 See [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for detailed compilation instructions.
 
@@ -284,5 +296,5 @@ the third-party software it is built from and ships with are in
 ## Acknowledgments
 
 - Developed for 7-Day Roguelike 2023, 2024, 2025, 2026 - here's to many more
-- Built with [SFML](https://www.sfml-dev.org/), [libtcod](https://github.com/libtcod/libtcod), [libghostty-vt](https://github.com/ghostty-org/ghostty) (Ghostty's terminal emulator core, MIT), and Python
+- Built with [SDL](https://libsdl.org/), [libtcod](https://github.com/libtcod/libtcod), [libghostty-vt](https://github.com/ghostty-org/ghostty) (Ghostty's terminal emulator core, MIT), and Python. Its shape tessellation and text layout are ported from [SFML](https://www.sfml-dev.org/) 2.6, the engine's renderer through 0.6
 - Inspired by David Churchill's COMP4300 game engine lectures

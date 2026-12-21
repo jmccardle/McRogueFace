@@ -12,8 +12,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "build" / "mcrogueface"
+from _builds import ENGINE  # the build under test (#731)
 
 PROBE = """
 import sys, sysconfig, pydoc
@@ -42,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {k: v for k, v in os.environ.items()
            if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
     env["LD_LIBRARY_PATH"] = str(pkg / "lib")
-    env["ALSOFT_DRIVERS"] = "null"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=60)
     text = r.stdout + r.stderr

@@ -46,7 +46,7 @@ if shutil.which("wine") is None:
 env = os.environ.copy()
 for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "LANGUAGE"):
     env.pop(var, None)
-env.update(WINEDEBUG="-all", ALSOFT_DRIVERS="null", LANG="C.UTF-8", LC_ALL="C.UTF-8")
+env.update(WINEDEBUG="-all", SDL_AUDIO_DRIVER="dummy", LANG="C.UTF-8", LC_ALL="C.UTF-8")
 
 
 def expect_argv(label, args, expected):

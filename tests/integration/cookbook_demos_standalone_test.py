@@ -17,7 +17,7 @@ import mcrfpy
 from cookbook import launcher as cookbook
 
 failures = []
-env = dict(os.environ, ALSOFT_DRIVERS="null")
+env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 demos = [e for e in cookbook.load_manifest() if e.kind == "demo"]
 if not demos:
     print("FAIL: the manifest lists no demos")

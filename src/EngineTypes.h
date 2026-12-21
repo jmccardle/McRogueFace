@@ -1,21 +1,20 @@
 #pragma once
 // #754, #755 S11: the engine's own value, math and input-enum types.
 //
-// Engine code says mcrf::Vector2f, mcrf::Color, mcrf::Key, ... These are engine structs, not
-// a backend's: no SFML or shim header is included here or by Common.h, and only the backend
-// converts (src/backend/sfml/Convert.h, the one place mcrf:: and sf:: values meet).
-// `make lint-bindings` fails on any sf:: name outside src/backend/sfml/ and src/platform/
-// (rule backend-leak).
+// Engine code says mcrf::Vector2f, mcrf::Color, mcrf::Key, ... These are engine structs: no
+// backend header is included here or by Common.h, and only the backend (src/backend/<name>/)
+// converts to its library's types. `make lint-bindings` fails on an SDL header outside
+// src/backend/sdl3/, and on any sf:: name or SFML header anywhere (rule backend-leak).
 //
 // Each type has the API the engine uses and no more; where it computes something (Rect::
-// contains) it computes exactly what SFML 2.6 computes, so a desktop frame is byte-identical
-// to the one drawn when these were SFML's types. Layouts are SFML's too (Vector2<T>: x, y;
-// Color: r, g, b, a bytes): render::Vertex is handed to SFML as an sf::Vertex
-// (static_asserts in Convert.h).
+// contains) it computes exactly what SFML 2.6 computed (the types were SFML's until #754), so
+// frames stayed byte-identical. Layouts are fixed (Vector2<T>: x, y; Color: r, g, b, a bytes).
 //
 // The input enums keep SFML 2.6's numeric values (Key::Unknown = -1, Key::A = 0, ...):
-// mcrfpy.Key, mcrfpy.MouseButton and api/manifest.json expose them. Convert.h asserts each
-// value against the backend's.
+// mcrfpy.Key, mcrfpy.MouseButton and api/manifest.json expose them, so they never change.
+// The static_asserts below pin them; the SDL3 backend's key table (backend/sdl3/Sdl3Keys.h)
+// lists every Key once, and tests/integration/platform_key_table_x11_test.py checks each
+// value against a real keyboard.
 //
 // Included by Common.h; include Common.h, not this file.
 // Fixed-width integers are std:: (<cstdint>), not sf::Uint8 and friends.
@@ -114,7 +113,6 @@ inline constexpr Color Color::Cyan{0, 255, 255};
 inline constexpr Color Color::Transparent{0, 0, 0, 0};
 
 // Keyboard keys, in SFML 2.6's order: Unknown is -1, then A = 0 onward, KeyCount last.
-// The X-macro is how Convert.h checks every value against the backend's enum.
 #define MCRF_KEY_LIST(key_) \
     key_(A) key_(B) key_(C) key_(D) key_(E) key_(F) key_(G) key_(H) key_(I) key_(J) key_(K) \
     key_(L) key_(M) key_(N) key_(O) key_(P) key_(Q) key_(R) key_(S) key_(T) key_(U) key_(V) \
@@ -130,7 +128,7 @@ inline constexpr Color Color::Transparent{0, 0, 0, 0};
     key_(Numpad9) key_(F1) key_(F2) key_(F3) key_(F4) key_(F5) key_(F6) key_(F7) key_(F8) \
     key_(F9) key_(F10) key_(F11) key_(F12) key_(F13) key_(F14) key_(F15) key_(Pause)
 
-// The enums are unscoped inside a struct, as SFML's are (mcrf::Key::A; an int converts
+// The enums are unscoped inside a struct, as SFML's were (mcrf::Key::A; an int converts
 // implicitly), and the structs keep Key::Left apart from MouseButton::Left.
 struct KeyboardEnum {
     enum Key : int {
@@ -148,6 +146,11 @@ struct MouseEnum {
     enum Button : int { Left, Right, Middle, XButton1, XButton2, ButtonCount };
     enum Wheel : int { VerticalWheel, HorizontalWheel };
 };
+static_assert(MouseEnum::Left == 0 && MouseEnum::Right == 1 && MouseEnum::Middle == 2 &&
+              MouseEnum::XButton1 == 3 && MouseEnum::XButton2 == 4 && MouseEnum::ButtonCount == 5,
+              "mcrf::MouseButton keeps SFML 2.6's values (mcrfpy.MouseButton's)");
+static_assert(MouseEnum::VerticalWheel == 0 && MouseEnum::HorizontalWheel == 1,
+              "mcrf::MouseWheel keeps SFML 2.6's values");
 
 using Key         = KeyboardEnum::Key;
 using MouseButton = MouseEnum::Button;

@@ -6,8 +6,7 @@
 // A backend implements it; engine code never names the backend's own window, event or
 // clipboard types.
 //
-//   * backend/sfml/SfmlPlatform.cpp -- SFML Window on the desktop; compiled against the web
-//     shim (platform/SDL2Types.h) it is SDL2.
+//   * backend/sdl3/Sdl3Platform.cpp -- SDL3 (#731), desktop and web.
 //   * backend/null/NullPlatform.cpp -- no window system: a window cannot be opened (the
 //     null build runs --headless only), no clipboard, nothing is ever pressed.
 //
@@ -48,6 +47,11 @@ struct RawEvent {
     bool horizontal = false;
     // Resized: the new size of the window.
     mcrf::Vector2u size;
+    // #731 B6: the window it happened in, as Window::id(); 0 when the backend does not say
+    // (the application is asked to quit; a key or pointer event SDL gives no window). GameEngine
+    // maps it to its window (0: the main window) and drops an event of a window it does not have.
+    // Injected events leave it 0.
+    std::uint32_t window = 0;
 };
 
 enum class WindowStyle : uint8_t {
@@ -62,20 +66,25 @@ struct WindowDesc {
     WindowStyle style = WindowStyle::Resizable;
 };
 
-// A window is also the backbuffer its frames are drawn into: render::createDevice() is given
-// the window this build's createWindow() made, and the backend reaches its own window type
-// from it (backend/sfml/SfmlWindow.h). Engine code draws through the device, never the window.
+// A window is also the backbuffer its frames are drawn into: the render device makes a surface
+// for the window this build's createWindow() made (RenderDevice::createSurface, #731 B6), and
+// the backend reaches its own window type from it (backend/sdl3/Sdl3Window.h). Engine code
+// draws through the device, never the window.
 class Window {
 public:
     virtual ~Window() = default;
 
-    // Opens the window, or re-opens it with new settings (mcrfpy.Window.resolution and
-    // .fullscreen re-create it). The object stays the same.
+    // Opens the window; on an open window, applies new settings (mcrfpy.Window.resolution and
+    // .fullscreen). The object stays the same, and so do the window's vsync, frame limit,
+    // title and cursor settings (#757): a backend that has to re-create its native window
+    // re-applies them.
     virtual void create(const WindowDesc& desc) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
     virtual bool hasFocus() const = 0;
 
+    // The style it was last created with (#757: fullscreen is this, never a size comparison).
+    virtual WindowStyle style() const = 0;
     virtual mcrf::Vector2u size() const = 0;
     virtual void setSize(mcrf::Vector2u size) = 0;
     virtual void setPosition(mcrf::Vector2i position) = 0;   // of the window on the desktop
@@ -84,12 +93,17 @@ public:
 
     virtual void setVsync(bool enabled) = 0;
     virtual void setFramerateLimit(unsigned limit) = 0;    // 0: unlimited
+    // What the window does now (#757): kept across create(). vsync() is false when the
+    // system refused it.
+    virtual bool vsync() const = 0;
+    virtual unsigned framerateLimit() const = 0;
 
     virtual void setCursorVisible(bool visible) = 0;
     virtual void setCursorGrabbed(bool grabbed) = 0;
 
-    // The next pending event; false when there is none.
-    virtual bool pollEvent(RawEvent& event) = 0;
+    // #731 B6: what this window's events carry in RawEvent::window. Not 0 while it is open, and
+    // no other open window has it; 0 while it is closed.
+    virtual std::uint32_t id() const = 0;
 };
 
 // The system clipboard. mcrf::clipboard (src/Clipboard.h) decides whether a run uses it
@@ -106,6 +120,9 @@ public:
 
 // A window that is not open yet: create() opens it.
 std::unique_ptr<Window> createWindow();
+// #731 B6: the next pending event of any open window (SDL has one queue for all of them),
+// RawEvent::window saying whose; false when there is none. On the device thread.
+bool pollEvent(RawEvent& event);
 Clipboard& clipboard();
 // The desktop's video mode size (what fullscreen uses).
 mcrf::Vector2u desktopSize();

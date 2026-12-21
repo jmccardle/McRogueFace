@@ -30,7 +30,7 @@ def check(cond, msg):
 
 real_engine = os.path.realpath(sys.executable)
 real_dir = os.path.dirname(real_engine)
-env = dict(os.environ, ALSOFT_DRIVERS="null")
+env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 # the engine's venv layout dir name, e.g. python3.15 or python3.15t
 STDLIB_DIRNAME = "python%d.%d%s" % (sys.version_info[0], sys.version_info[1],
                                     "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else "")
