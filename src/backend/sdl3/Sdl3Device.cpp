@@ -25,6 +25,15 @@
 //
 // State: every pass sets all the GL state this device relies on (establish()), so nothing is
 // saved or restored around native GL work (runNative re-establishes it afterwards).
+//
+// Surfaces (#731 B6, plan-731 9.1): one context for every surface. It is made when the first
+// surface is (createSurface), if there is a display, on that surface's window, or on a hidden
+// window of its own for an offscreen surface (Sdl3Context.h); a window's surface makes the
+// context current on its window to draw and present. Why then and not on the first draw: caps()
+// must be answerable on any thread (a Texture made under mcrfpy.lock() checks
+// max_texture_size), max_texture_size needs a context, and SDL makes windows and contexts on
+// the device thread only, so a context made later could not be waited for by a thread that does
+// not hold mcrfpy.lock() (tests/LEDGER-731.md, feat/window-object).
 
 #include "render/DeviceFactory.h"
 #include "render/RenderDevice.h"
@@ -241,28 +250,13 @@ const char* fboStatusName(GLenum s)
 
 class Sdl3Device final : public RenderDevice {
 public:
-    Sdl3Device(platform::Window* window, mcrf::Vector2u headless_size)
-        : window_(window), headless_size_(headless_size)
-    {
-        // The context is made now when there is a display, so that caps() can be answered on
-        // any thread (a texture made under mcrfpy.lock() asks for max_texture_size). With no
-        // display nothing can be drawn and nothing is made: the first need raises (#451). A
-        // failure here is kept and raised where the context is first needed, not here: a run
-        // that never draws must not fail for it.
-        if (mcrf::display_available()) {
-            try {
-                ensureContext();
-            } catch (const std::exception& e) {
-                context_error_ = e.what();
-            }
-        }
-    }
+    Sdl3Device() = default;
 
     ~Sdl3Device() override
     {
         if (!gl_) return;
         try {
-            gl_->makeCurrent(nullptr);
+            current();
         } catch (...) {
             return;   // the GL objects die with the context
         }
@@ -409,18 +403,19 @@ public:
                                bottom_up, "Sdl3Device::read");
     }
 
-    Image readBackbuffer() override
+    Image readBackbuffer(SurfaceId id) override
     {
         assertDeviceThread("readBackbuffer");
         assertNoRecordedWrite(TextureHandle{}, "Sdl3Device::readBackbuffer");   // #755 S8
-        if (window_) {
-            acquireBackbuffer();
-            const mcrf::Vector2u size = backbufferSize();
+        const SurfaceSlot& surf = surface(id, "readBackbuffer");
+        if (surf.window) {
+            acquireBackbuffer(id);
+            const mcrf::Vector2u size = backbufferSize(id);
             return readFramebuffer(0, mcrf::IntRect(0, 0, int(size.x), int(size.y)), true,
                                    "Sdl3Device::readBackbuffer");
         }
-        acquireBackbuffer();   // made here if nothing has drawn yet, as SfmlDevice::backbuffer()
-        const TextureSlot& s = slot(headless_, "readBackbuffer");
+        acquireBackbuffer(id);   // made here if nothing has drawn yet, as SfmlDevice::backbuffer()
+        const TextureSlot& s = slot(surf.offscreen, "readBackbuffer");
         return readFramebuffer(s.fbo, mcrf::IntRect(0, 0, int(s.size.x), int(s.size.y)), true,
                                "Sdl3Device::readBackbuffer");
     }
@@ -449,6 +444,56 @@ public:
         programs_.erase(it);
     }
 
+    // ---- Surfaces (#731 B6) ----------------------------------------------------------------
+
+    SurfaceId createSurface(platform::Window* window, mcrf::Vector2u offscreen_size) override
+    {
+        assertDeviceThread("createSurface");
+        SurfaceSlot s;
+        if (window) {
+            if (!platform::sdl3::sdlWindowOf(*window))
+                throw DeviceError("Sdl3Device::createSurface: the window is not open");
+            for (const auto& [sid, other] : surfaces_)
+                if (other.window == window)
+                    throw DeviceError("Sdl3Device::createSurface: the window has a surface already");
+            s.window = window;
+        } else {
+            if (offscreen_size.x == 0 || offscreen_size.y == 0)
+                throw DeviceError("Sdl3Device: an offscreen surface needs a non-zero size");
+            s.size = offscreen_size;
+        }
+        const SurfaceId id{next_surface_++};
+        surfaces_.emplace(id.id, s);
+        // The first surface makes the context, when there is a display, so that caps() can be
+        // answered on any thread (the note at the top). With no display nothing can be drawn
+        // and nothing is made: the first need raises (#451). A failure is kept and raised where
+        // the context is first needed, not here: a run that never draws must not fail for it.
+        if (!gl_ && mcrf::display_available()) {
+            try {
+                ensureContext();
+            } catch (const std::exception& e) {
+                context_error_ = e.what();
+            }
+        }
+        return id;
+    }
+
+    void destroySurface(SurfaceId id) override
+    {
+        assertDeviceThread("destroySurface");
+        auto it = surfaces_.find(id.id);
+        if (it == surfaces_.end())
+            throw DeviceError("Sdl3Device::destroySurface: no surface has id " + std::to_string(id.id));
+        SurfaceSlot s = it->second;
+        if (gl_ && s.window && s.window == home_) {
+            // The context outlives the window it was made on (Sdl3Context.h).
+            gl_->rehome();
+            home_ = nullptr;
+        }
+        surfaces_.erase(it);
+        if (s.offscreen) destroyTexture(s.offscreen);
+    }
+
     // ---- Frames --------------------------------------------------------------------------
 
     void submit(const Frame& frame) override
@@ -475,9 +520,9 @@ public:
                 glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
                 size = t.size;
             } else {
-                acquireBackbuffer();
-                glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo());
-                size = backbufferSize();
+                acquireBackbuffer(frame.surface);
+                glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo(frame.surface));
+                size = backbufferSize(frame.surface);
             }
             if (pass.clear) {
                 const mcrf::Color c = *pass.clear;
@@ -495,42 +540,51 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
-    // Never makes the context or the headless backbuffer: a size query needs no display (#451).
-    mcrf::Vector2u backbufferSize() const override
+    // Never makes the context or the offscreen backbuffer: a size query needs no display (#451).
+    mcrf::Vector2u backbufferSize(SurfaceId id) const override
     {
-        return window_ ? window_->size() : headless_size_;
+        const SurfaceSlot& s = surface(id, "backbufferSize");
+        return s.window ? s.window->size() : s.size;
     }
 
-    void acquireBackbuffer() override
+    void acquireBackbuffer(SurfaceId id) override
     {
         assertDeviceThread("acquireBackbuffer");
         ensureContext();
-        if (window_) {
-            SDL_Window* w = platform::sdl3::sdlWindowOf(*window_);
+        SurfaceSlot& s = surface(id, "acquireBackbuffer");
+        if (s.window) {
+            SDL_Window* w = platform::sdl3::sdlWindowOf(*s.window);
             if (!w) throw DeviceError("Sdl3Device: the window is not open");
             gl_->makeCurrent(w);
+            // The window's vsync is a swap interval of the context current on it (Sdl3Window.h):
+            // set once the context is first current there.
+            if (!s.vsync_applied) {
+                platform::sdl3::applyVsync(*s.window);
+                s.vsync_applied = true;
+            }
             return;
         }
         current();
-        if (!headless_) {
+        if (!s.offscreen) {
             TextureDesc d;
-            d.size = headless_size_;
+            d.size = s.size;
             d.render_target = true;
-            headless_ = createTexture(d);
+            s.offscreen = createTexture(d);
         }
     }
 
-    void present() override
+    void present(SurfaceId id) override
     {
         assertDeviceThread("present");
-        if (!window_) return;   // headless: nothing to show
+        const SurfaceSlot& s = surface(id, "present");
+        if (!s.window) return;   // offscreen: nothing to show
         // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
         // display() slept after swapping.
-        SDL_Window* w = platform::sdl3::sdlWindowOf(*window_);
+        SDL_Window* w = platform::sdl3::sdlWindowOf(*s.window);
         if (!w || !gl_) return;   // nothing was drawn
         gl_->makeCurrent(w);
         gl_->swap(w);
-        platform::sdl3::waitForFrameLimit(*window_);
+        platform::sdl3::waitForFrameLimit(*s.window);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -541,7 +595,7 @@ public:
         return slot(h, "nativeTexture").tex;
     }
 
-    void runNative(TextureHandle h, const std::function<void()>& gl_work) override
+    void runNative(SurfaceId surf, TextureHandle h, const std::function<void()>& gl_work) override
     {
         assertDeviceThread("runNative");
         ensureContext();
@@ -553,8 +607,8 @@ public:
             current();
             glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
         } else {
-            acquireBackbuffer();
-            glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo());
+            acquireBackbuffer(surf);
+            glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo(surf));
         }
         // Nothing is saved: the next pass sets everything it relies on (establish), and so does
         // this, so native code that leaves state behind cannot reach a later draw (#583).
@@ -583,6 +637,12 @@ private:
         GLint mvp_x = -1, mvp_y = -1, tex_s = -1, tex_t = -1;
         std::unordered_map<std::uint32_t, GLint> locations;   // interned uniform id -> location
     };
+    struct SurfaceSlot {
+        platform::Window* window = nullptr;   // a window's surface, or
+        mcrf::Vector2u size;                  // an offscreen one of this size,
+        TextureHandle offscreen;              // its render target, made by acquireBackbuffer
+        bool vsync_applied = false;           // a window's: its swap interval has been set
+    };
     // How one command is drawn (prepare()).
     struct Draw {
         GLint first = 0;
@@ -591,18 +651,23 @@ private:
         bool cpu_transformed = false;   // SFML's vertex cache: identity model-view
     };
 
+    // Made on the window of the first surface, when that surface is a window's, else on a
+    // hidden window of its own (Sdl3Context.h).
     void ensureContext()
     {
         if (gl_) return;
         assertDeviceThread("the GL context");
+        platform::Window* home = nullptr;
+        std::uint32_t first = 0;
+        for (const auto& [sid, s] : surfaces_)
+            if (!first || sid < first) { first = sid; home = s.window; }
         SDL_Window* on = nullptr;
-        if (window_) {
-            on = platform::sdl3::sdlWindowOf(*window_);
+        if (home) {
+            on = platform::sdl3::sdlWindowOf(*home);
             if (!on) throw DeviceError("Sdl3Device: the window is not open");
         }
         auto gl = std::make_unique<platform::sdl3::GLContext>(on);
-        // The window's vsync is a swap interval of the context current on it (Sdl3Window.h).
-        if (window_) platform::sdl3::applyVsync(*window_);
+        home_ = home;
         GLint max = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
         if (max <= 0) throw DeviceError("Sdl3Device: GL reports no maximum texture size");
@@ -640,18 +705,37 @@ private:
         }
     }
 
-    // The context, current on the window it draws to (the platform window, when there is one).
+    // The context, current on the window it was made on (home_), or on its own hidden one.
     void current()
     {
         if (!gl_) throw DeviceError("Sdl3Device: no GL context");
-        SDL_Window* w = window_ ? platform::sdl3::sdlWindowOf(*window_) : nullptr;
+        SDL_Window* w = nullptr;
+        if (home_) {
+            w = platform::sdl3::sdlWindowOf(*home_);
+            if (!w)
+                throw DeviceError("Sdl3Device: the window the GL context was made on has closed "
+                                  "without its surface being destroyed first");
+        }
         gl_->makeCurrent(w);
     }
 
-    GLuint backbufferFbo() const
+    const SurfaceSlot& surface(SurfaceId id, const char* what) const
     {
-        if (window_) return 0;
-        return slot(headless_, "backbuffer").fbo;
+        auto it = surfaces_.find(id.id);
+        if (it == surfaces_.end())
+            throw DeviceError(std::string("Sdl3Device::") + what + ": no surface has id " + std::to_string(id.id));
+        return it->second;
+    }
+    SurfaceSlot& surface(SurfaceId id, const char* what)
+    {
+        return const_cast<SurfaceSlot&>(static_cast<const Sdl3Device*>(this)->surface(id, what));
+    }
+
+    GLuint backbufferFbo(SurfaceId id) const
+    {
+        const SurfaceSlot& s = surface(id, "backbuffer");
+        if (s.window) return 0;
+        return slot(s.offscreen, "backbuffer").fbo;
     }
 
     GLuint makeGLTexture(mcrf::Vector2u size, Filter filter)
@@ -916,8 +1000,9 @@ private:
         return const_cast<TextureSlot&>(static_cast<const Sdl3Device*>(this)->slot(h, what));
     }
 
-    platform::Window* window_ = nullptr;
-    mcrf::Vector2u headless_size_;
+    std::unordered_map<std::uint32_t, SurfaceSlot> surfaces_;
+    std::uint32_t next_surface_ = 1;
+    platform::Window* home_ = nullptr;   // the window the context was made on; null: its own
     std::unique_ptr<platform::sdl3::GLContext> gl_;
     std::string context_error_;
     unsigned max_texture_size_ = 0;
@@ -928,7 +1013,6 @@ private:
     Program default_program_;
     std::unordered_map<std::uint32_t, TextureSlot> textures_;
     std::unordered_map<std::uint32_t, Program> programs_;
-    TextureHandle headless_;
     std::uint32_t next_texture_ = 1, next_shader_ = 1;
 
     // submit()'s scratch and its per-submit state cache.
@@ -941,9 +1025,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size)
+std::unique_ptr<RenderDevice> createDevice()
 {
-    return std::make_unique<Sdl3Device>(window, headless_size);
+    return std::make_unique<Sdl3Device>();
 }
 
 } // namespace mcrf::render

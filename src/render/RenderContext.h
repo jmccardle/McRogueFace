@@ -1,6 +1,7 @@
 #pragma once
-// #755: the engine side of the render interface (plan-755 §2.3). One per window, owned by
-// GameEngine (renderContext()); every UIDrawable::render(offset, RenderContext&) receives it.
+// #755: the engine side of the render interface (plan-755 §2.3). One per window (#731 B6: per
+// surface, RenderDevice::createSurface), owned by the window (GameEngine::renderContext());
+// every UIDrawable::render(offset, RenderContext&) receives it.
 //
 // MODE: DEFERRED (S8). Draws are recorded into a render::Frame (vertices copied into its
 // arena, uniforms snapshotted into it, one DrawCmd each) and the device executes the frame at
@@ -86,7 +87,11 @@ struct Stats {
 
 class RenderContext {
 public:
-    explicit RenderContext(RenderDevice& device) : device_(device) {}
+    // Draws on `device`; its backbuffer passes are `surface`'s (made by the caller, which
+    // destroys it after the context).
+    RenderContext(RenderDevice& device, SurfaceId surface) : device_(device), surface_(surface) {
+        frame_.surface = surface;
+    }
     ~RenderContext();
     RenderContext(const RenderContext&) = delete;
     RenderContext& operator=(const RenderContext&) = delete;
@@ -161,7 +166,7 @@ public:
     // first, else its contents are kept. The target must stay alive until the scope closes.
     [[nodiscard]] PassScope beginPass(const Target& target, std::optional<mcrf::Color> clear,
                                       const View& view);
-    // The same on the device's backbuffer (the window, or the headless offscreen buffer).
+    // The same on this context's surface's backbuffer (its window, or the offscreen buffer).
     [[nodiscard]] PassScope beginBackbufferPass(std::optional<mcrf::Color> clear, const View& view);
     // The current pass's target, drawn in another view until the scope closes (the opacity
     // group's composite, in pixels, inside a pass in the game view).
@@ -191,6 +196,7 @@ public:
     Image read(TextureHandle target, mcrf::IntRect region);
 
     RenderDevice& device() { return device_; }
+    SurfaceId surface() const { return surface_; }
     Stats stats() const { return stats_; }
     void resetStats() { stats_ = {}; }
     // Targets in the transient pool, lent or free (tests and diagnostics).
@@ -224,6 +230,7 @@ private:
     void noteShader(ShaderHandle s);
 
     RenderDevice& device_;
+    SurfaceId surface_;
     std::vector<PassState> passes_;
     std::vector<std::size_t> pass_base_;              // transforms_.size() as each pass opened
     std::vector<Affine2D> transforms_{Affine2D{}};   // [0] is identity, never popped; each

@@ -109,8 +109,7 @@ sf::View toSfView(const View& v, mcrf::Vector2u size) {
 
 } // namespace
 
-SfmlDevice::SfmlDevice(sf::RenderWindow* window, mcrf::Vector2u headless_size)
-    : window_(window), headless_size_(headless_size) {}
+SfmlDevice::SfmlDevice() = default;
 
 
 SfmlDevice::~SfmlDevice() = default;
@@ -229,10 +228,10 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
     return out;
 }
 
-Image SfmlDevice::readBackbuffer() {
+Image SfmlDevice::readBackbuffer(SurfaceId surf) {
     assertDeviceThread("readBackbuffer");
     assertNoRecordedWrite(TextureHandle{}, "SfmlDevice::readBackbuffer");   // #755 S8
-    sf::RenderTarget& bb = backbuffer();
+    sf::RenderTarget& bb = backbuffer(surf, "readBackbuffer");
     if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
         rt->display();   // what has been drawn so far
         const sf::Image img = rt->getTexture().copyToImage();
@@ -255,20 +254,55 @@ Image SfmlDevice::readBackbuffer() {
 #endif
 }
 
-sf::RenderTarget& SfmlDevice::backbuffer() {
-    if (window_) return *window_;
-    if (!headless_) {
-        auto rt = std::make_unique<sf::RenderTexture>();
-        if (!rt->create(headless_size_.x, headless_size_.y))
-            throw DeviceError("SfmlDevice: could not create the " + std::to_string(headless_size_.x) + "x" +
-                              std::to_string(headless_size_.y) + " headless backbuffer");
-        headless_ = std::move(rt);
+// ---- Surfaces (#731 B6) ---------------------------------------------------------------------
+
+SurfaceId SfmlDevice::createSurface(platform::Window* window, mcrf::Vector2u offscreen_size) {
+    assertDeviceThread("createSurface");
+    SurfaceSlot s;
+    if (window) {
+        for (const auto& [id, other] : surfaces_)
+            if (other.window)
+                throw DeviceError("SfmlDevice: the SFML backend presents on one window; a second "
+                                  "window is the SDL3 backend's (#732)");
+        s.window = &platform::sfml::renderWindowOf(*window);
+    } else {
+        if (offscreen_size.x == 0 || offscreen_size.y == 0)
+            throw DeviceError("SfmlDevice: an offscreen surface needs a non-zero size");
+        s.size = offscreen_size;
     }
-    return *headless_;
+    const SurfaceId id{next_surface_++};
+    surfaces_.emplace(id.id, std::move(s));
+    return id;
 }
 
-sf::RenderTarget& SfmlDevice::targetOf(TextureHandle h, const char* what) {
-    if (!h) return backbuffer();
+void SfmlDevice::destroySurface(SurfaceId id) {
+    assertDeviceThread("destroySurface");
+    if (surfaces_.erase(id.id) == 0)
+        throw DeviceError("SfmlDevice::destroySurface: no surface has id " + std::to_string(id.id));
+}
+
+const SfmlDevice::SurfaceSlot& SfmlDevice::surface(SurfaceId id, const char* what) const {
+    auto it = surfaces_.find(id.id);
+    if (it == surfaces_.end())
+        throw DeviceError(std::string("SfmlDevice::") + what + ": no surface has id " + std::to_string(id.id));
+    return it->second;
+}
+
+sf::RenderTarget& SfmlDevice::backbuffer(SurfaceId id, const char* what) {
+    SurfaceSlot& s = surface(id, what);
+    if (s.window) return *s.window;
+    if (!s.offscreen) {
+        auto rt = std::make_unique<sf::RenderTexture>();
+        if (!rt->create(s.size.x, s.size.y))
+            throw DeviceError("SfmlDevice: could not create the " + std::to_string(s.size.x) + "x" +
+                              std::to_string(s.size.y) + " offscreen backbuffer");
+        s.offscreen = std::move(rt);
+    }
+    return *s.offscreen;
+}
+
+sf::RenderTarget& SfmlDevice::targetOf(SurfaceId surf, TextureHandle h, const char* what) {
+    if (!h) return backbuffer(surf, what);
     TextureSlot& s = slot(h, what);
     if (!s.target)
         throw DeviceError(std::string("SfmlDevice::") + what + ": texture " + std::to_string(h.id) +
@@ -388,7 +422,7 @@ void SfmlDevice::submit(const Frame& frame) {
     for (const Pass& pass : frame.passes) {
         if (std::size_t(pass.first_cmd) + pass.cmd_count > frame.cmds.size())
             throw DeviceError("SfmlDevice::submit: a pass names commands outside the frame");
-        sf::RenderTarget& t = targetOf(pass.target, "submit");
+        sf::RenderTarget& t = targetOf(frame.surface, pass.target, "submit");
         auto* rt = pass.target ? dynamic_cast<sf::RenderTexture*>(&t) : nullptr;
         // Clear first, then the view: on the web shim clear() is what binds a render texture's
         // framebuffer and resets its view; a pass that keeps the contents binds without clearing.
@@ -415,20 +449,22 @@ void SfmlDevice::submit(const Frame& frame) {
     }
 }
 
-// Never creates the headless backbuffer: a size query needs no display (#451).
-mcrf::Vector2u SfmlDevice::backbufferSize() const {
-    return window_ ? fromSf(window_->getSize()) : headless_size_;
+// Never creates the offscreen backbuffer: a size query needs no display (#451).
+mcrf::Vector2u SfmlDevice::backbufferSize(SurfaceId id) const {
+    const SurfaceSlot& s = surface(id, "backbufferSize");
+    return s.window ? fromSf(s.window->getSize()) : s.size;
 }
 
-void SfmlDevice::acquireBackbuffer() {
+void SfmlDevice::acquireBackbuffer(SurfaceId id) {
     assertDeviceThread("acquireBackbuffer");
-    (void)backbuffer();   // throws DeviceError when the headless one cannot be made
+    (void)backbuffer(id, "acquireBackbuffer");   // throws DeviceError when the offscreen one cannot be made
 }
 
-void SfmlDevice::present() {
+void SfmlDevice::present(SurfaceId id) {
     assertDeviceThread("present");
-    if (window_) { window_->display(); return; }
-    if (headless_) headless_->display();   // a headless run that never drew has none
+    SurfaceSlot& s = surface(id, "present");
+    if (s.window) { s.window->display(); return; }
+    if (s.offscreen) s.offscreen->display();   // an offscreen surface nothing drew on has none
 }
 
 // ---- The composite slot -------------------------------------------------------------------
@@ -438,9 +474,9 @@ unsigned SfmlDevice::nativeTexture(TextureHandle h) {
     return slot(h, "nativeTexture").sampled().getNativeHandle();
 }
 
-void SfmlDevice::runNative(TextureHandle h, const std::function<void()>& gl_work) {
+void SfmlDevice::runNative(SurfaceId surf, TextureHandle h, const std::function<void()>& gl_work) {
     assertDeviceThread("runNative");
-    sf::RenderTarget& target = targetOf(h, "runNative");
+    sf::RenderTarget& target = targetOf(surf, h, "runNative");
 #if defined(MCRF_SDL2)
     // The shim keeps no GL state cache of its own: there is nothing to save or reset.
     (void)target;
@@ -471,9 +507,8 @@ namespace mcrf::render {
 
 // render/DeviceFactory.h: what this backend provides (as platform/Platform.h's createWindow()).
 // Desktop: SFML. Web: the same backend over the SDL2 shim (plan-755 §4, option A).
-std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size) {
-    return std::make_unique<SfmlDevice>(window ? &platform::sfml::renderWindowOf(*window) : nullptr,
-                                        headless_size);
+std::unique_ptr<RenderDevice> createDevice() {
+    return std::make_unique<SfmlDevice>();
 }
 
 } // namespace mcrf::render

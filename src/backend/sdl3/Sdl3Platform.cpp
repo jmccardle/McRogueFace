@@ -36,11 +36,13 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace mcrf::platform {
 
@@ -107,9 +109,31 @@ bool buttonFrom(Uint8 sdl_button, mcrf::MouseButton& out)
     }
 }
 
+class Sdl3Window;
+// #731 B6: SDL has one event queue for every window. The free pollEvent() reads it and finds the
+// window an event names among these (device thread only, as windows are); what one SDL event
+// becomes beyond the first RawEvent (the rest of a multi-code-point text, the second axis of a
+// diagonal scroll) waits in pendingEvents().
+std::vector<Sdl3Window*>& liveWindows()
+{
+    static std::vector<Sdl3Window*> windows;
+    return windows;
+}
+std::deque<RawEvent>& pendingEvents()
+{
+    static std::deque<RawEvent> pending;
+    return pending;
+}
+
 class Sdl3Window final : public Window {
 public:
-    ~Sdl3Window() override { close(); }
+    Sdl3Window() { liveWindows().push_back(this); }
+    ~Sdl3Window() override
+    {
+        close();
+        auto& all = liveWindows();
+        all.erase(std::remove(all.begin(), all.end(), this), all.end());
+    }
 
     void create(const WindowDesc& desc) override
     {
@@ -148,8 +172,11 @@ public:
         SDL_StopTextInput(window_);
         SDL_DestroyWindow(window_);
         window_ = nullptr;
+        auto& pending = pendingEvents();
+        pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                     [this](const RawEvent& e) { return e.window == id_; }),
+                      pending.end());
         id_ = 0;
-        pending_.clear();
         sdl3::quitVideo();
     }
 
@@ -209,19 +236,21 @@ public:
         SDL_SetWindowMouseGrab(open("setCursorGrabbed"), grabbed);
     }
 
-    bool pollEvent(RawEvent& event) override
+    std::uint32_t id() const override { return window_ ? std::uint32_t(id_) : 0; }
+
+    // -- for pollEvent() --
+
+    bool isOurs(SDL_WindowID id) const { return window_ && id == id_; }
+    // The size a Resized reports (size()).
+    void noteSize(mcrf::Vector2u s) { size_ = s; }
+
+    // Window coordinates to pixels (Platform.h: positions are pixels). 1 unless the window has
+    // a pixel density above 1, which B never asks for (plan-731 section 7.1).
+    mcrf::Vector2i pixels(float x, float y) const
     {
-        if (!window_) return false;
-        if (!pending_.empty()) {
-            event = pending_.front();
-            pending_.pop_front();
-            return true;
-        }
-        SDL_Event e;
-        while (SDL_PollEvent(&e)) {
-            if (translate(e, event)) return true;
-        }
-        return false;
+        const float d = SDL_GetWindowPixelDensity(window_);
+        const float k = d > 0.f ? d : 1.f;
+        return mcrf::Vector2i(int(x * k), int(y * k));   // truncated, as SFML's integers are
     }
 
     // -- for the device (Sdl3Window.h) --
@@ -311,105 +340,12 @@ private:
         size_ = pixelSize();
     }
 
-    // Window coordinates to pixels (Platform.h: positions are pixels). 1 unless the window has
-    // a pixel density above 1, which B never asks for (plan-731 section 7.1).
-    mcrf::Vector2i pixels(float x, float y) const
-    {
-        const float d = SDL_GetWindowPixelDensity(window_);
-        const float k = d > 0.f ? d : 1.f;
-        return mcrf::Vector2i(int(x * k), int(y * k));   // truncated, as SFML's integers are
-    }
-
-    bool ours(SDL_WindowID id) const { return id == id_; }
 
     mcrf::Vector2u pixelSize() const
     {
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(window_, &w, &h);
         return {unsigned(w), unsigned(h)};
-    }
-
-    // SDL event -> RawEvent(s). false for the events the engine has no use for.
-    bool translate(const SDL_Event& in, RawEvent& out)
-    {
-        out = RawEvent{};
-        using T = RawEvent::Type;
-        switch (in.type) {
-            case SDL_EVENT_QUIT:
-                out.type = T::Closed;
-                return true;
-            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                if (!ours(in.window.windowID)) return false;
-                out.type = T::Closed;
-                return true;
-            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-                if (!ours(in.window.windowID)) return false;
-                out.type = T::Resized;
-                out.size = mcrf::Vector2u(unsigned(in.window.data1), unsigned(in.window.data2));
-                size_ = out.size;
-                return true;
-            case SDL_EVENT_WINDOW_FOCUS_GAINED:
-            case SDL_EVENT_WINDOW_FOCUS_LOST:
-                if (!ours(in.window.windowID)) return false;
-                out.type = in.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? T::FocusGained : T::FocusLost;
-                return true;
-            case SDL_EVENT_WINDOW_MOUSE_ENTER:
-            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-                if (!ours(in.window.windowID)) return false;
-                out.type = in.type == SDL_EVENT_WINDOW_MOUSE_ENTER ? T::MouseEntered : T::MouseLeft;
-                return true;
-            case SDL_EVENT_KEY_DOWN:
-            case SDL_EVENT_KEY_UP:
-                out.type = in.type == SDL_EVENT_KEY_DOWN ? T::KeyPressed : T::KeyReleased;
-                out.key = sdl3::keyFromSdl(in.key.key);
-                out.mods = modsFrom(in.key.mod);
-                return true;
-            case SDL_EVENT_TEXT_INPUT: {
-                const std::string text = in.text.text ? in.text.text : "";
-                bool first = true;
-                for (size_t i = 0; i < text.size();) {
-                    RawEvent t;
-                    t.type = T::TextEntered;
-                    t.codepoint = mcrf::utf8::next_codepoint(text, i);
-                    if (first) out = t;
-                    else pending_.push_back(t);
-                    first = false;
-                }
-                return !first;
-            }
-            case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            case SDL_EVENT_MOUSE_BUTTON_UP:
-                if (!buttonFrom(in.button.button, out.button)) return false;
-                out.type = in.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? T::MouseButtonPressed
-                                                                  : T::MouseButtonReleased;
-                out.pos = pixels(in.button.x, in.button.y);
-                return true;
-            case SDL_EVENT_MOUSE_MOTION:
-                out.type = T::MouseMoved;
-                out.pos = pixels(in.motion.x, in.motion.y);
-                return true;
-            case SDL_EVENT_MOUSE_WHEEL: {
-                const float k = in.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
-                const float dy = in.wheel.y * k, dx = in.wheel.x * k;
-                if (dy == 0.f && dx == 0.f) return false;
-                RawEvent w;
-                w.type = T::MouseWheelScrolled;
-                w.pos = pixels(in.wheel.mouse_x, in.wheel.mouse_y);
-                if (dy != 0.f) {
-                    out = w;
-                    out.delta = dy;
-                }
-                if (dx != 0.f) {
-                    w.horizontal = true;
-                    w.delta = dx;
-                    if (dy != 0.f) pending_.push_back(w);
-                    else out = w;
-                }
-                return true;
-            }
-            default:
-                return false;   // joystick, touch, IME composition, drop, display changes
-        }
     }
 
     SDL_Window* window_ = nullptr;
@@ -420,7 +356,6 @@ private:
     bool vsync_ = false;
     unsigned frame_limit_ = 0;
     Uint64 last_present_ns_ = 0;
-    std::deque<RawEvent> pending_;   // the rest of a multi-code-point text, a diagonal scroll
 };
 
 Sdl3Window& own(Window& window)
@@ -428,6 +363,127 @@ Sdl3Window& own(Window& window)
     auto* w = dynamic_cast<Sdl3Window*>(&window);
     if (!w) throw std::logic_error("not a window of the SDL3 backend");
     return *w;
+}
+
+// The open window SDL's id names, or null (0, a closed window, or one that is not the engine's:
+// the device's hidden GL carrier).
+Sdl3Window* windowFor(SDL_WindowID id)
+{
+    if (!id) return nullptr;
+    for (Sdl3Window* w : liveWindows())
+        if (w->isOurs(id)) return w;
+    return nullptr;
+}
+
+// Window coordinates to pixels for `w` (density 1 when SDL names no window of ours).
+mcrf::Vector2i pixelsIn(const Sdl3Window* w, float x, float y)
+{
+    return w ? w->pixels(x, y) : mcrf::Vector2i(int(x), int(y));
+}
+
+// SDL event -> RawEvent(s). false for the events the engine has no use for. Window events of a
+// window that is not ours are dropped; a key, text or pointer event keeps RawEvent::window 0
+// when SDL names no window of ours (GameEngine gives it to the main window).
+bool translate(const SDL_Event& in, RawEvent& out)
+{
+    out = RawEvent{};
+    using T = RawEvent::Type;
+    auto& pending = pendingEvents();
+    switch (in.type) {
+        case SDL_EVENT_QUIT:
+            out.type = T::Closed;
+            return true;
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+        case SDL_EVENT_WINDOW_MOUSE_ENTER:
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
+            Sdl3Window* w = windowFor(in.window.windowID);
+            if (!w) return false;
+            out.window = in.window.windowID;
+            switch (in.type) {
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                    out.type = T::Closed;
+                    break;
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                    out.type = T::Resized;
+                    out.size = mcrf::Vector2u(unsigned(in.window.data1), unsigned(in.window.data2));
+                    w->noteSize(out.size);
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    out.type = in.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? T::FocusGained : T::FocusLost;
+                    break;
+                default:
+                    out.type = in.type == SDL_EVENT_WINDOW_MOUSE_ENTER ? T::MouseEntered : T::MouseLeft;
+                    break;
+            }
+            return true;
+        }
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            out.type = in.type == SDL_EVENT_KEY_DOWN ? T::KeyPressed : T::KeyReleased;
+            out.key = sdl3::keyFromSdl(in.key.key);
+            out.mods = modsFrom(in.key.mod);
+            if (windowFor(in.key.windowID)) out.window = in.key.windowID;
+            return true;
+        case SDL_EVENT_TEXT_INPUT: {
+            const std::string text = in.text.text ? in.text.text : "";
+            const std::uint32_t window = windowFor(in.text.windowID) ? in.text.windowID : 0;
+            bool first = true;
+            for (size_t i = 0; i < text.size();) {
+                RawEvent t;
+                t.type = T::TextEntered;
+                t.codepoint = mcrf::utf8::next_codepoint(text, i);
+                t.window = window;
+                if (first) out = t;
+                else pending.push_back(t);
+                first = false;
+            }
+            return !first;
+        }
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            if (!buttonFrom(in.button.button, out.button)) return false;
+            const Sdl3Window* w = windowFor(in.button.windowID);
+            out.type = in.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? T::MouseButtonPressed
+                                                              : T::MouseButtonReleased;
+            out.pos = pixelsIn(w, in.button.x, in.button.y);
+            if (w) out.window = in.button.windowID;
+            return true;
+        }
+        case SDL_EVENT_MOUSE_MOTION: {
+            const Sdl3Window* w = windowFor(in.motion.windowID);
+            out.type = T::MouseMoved;
+            out.pos = pixelsIn(w, in.motion.x, in.motion.y);
+            if (w) out.window = in.motion.windowID;
+            return true;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const float k = in.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.f : 1.f;
+            const float dy = in.wheel.y * k, dx = in.wheel.x * k;
+            if (dy == 0.f && dx == 0.f) return false;
+            const Sdl3Window* w = windowFor(in.wheel.windowID);
+            RawEvent wheel;
+            wheel.type = T::MouseWheelScrolled;
+            wheel.pos = pixelsIn(w, in.wheel.mouse_x, in.wheel.mouse_y);
+            if (w) wheel.window = in.wheel.windowID;
+            if (dy != 0.f) {
+                out = wheel;
+                out.delta = dy;
+            }
+            if (dx != 0.f) {
+                wheel.horizontal = true;
+                wheel.delta = dx;
+                if (dy != 0.f) pending.push_back(wheel);
+                else out = wheel;
+            }
+            return true;
+        }
+        default:
+            return false;   // joystick, touch, IME composition, drop, display changes
+    }
 }
 
 class Sdl3Clipboard final : public Clipboard {
@@ -476,6 +532,25 @@ bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
 void sdl3::waitForFrameLimit(Window& window) { own(window).waitForFrameLimit(); }
 
 std::unique_ptr<Window> createWindow() { return std::make_unique<Sdl3Window>(); }
+
+bool pollEvent(RawEvent& event)
+{
+    // As when each window polled its own: nothing is read from SDL while no window is open.
+    bool any_open = false;
+    for (Sdl3Window* w : liveWindows()) any_open = any_open || w->isOpen();
+    if (!any_open) return false;
+    auto& pending = pendingEvents();
+    if (!pending.empty()) {
+        event = pending.front();
+        pending.pop_front();
+        return true;
+    }
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (translate(e, event)) return true;
+    }
+    return false;
+}
 
 Clipboard& clipboard()
 {

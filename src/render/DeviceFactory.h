@@ -7,13 +7,11 @@
 
 #include <memory>
 
-namespace mcrf::platform { class Window; }
-
 namespace mcrf::render {
 
-// The device presents on `window`'s backbuffer, or, with no window (--headless), on an
-// offscreen backbuffer of `headless_size` that it creates when a pass first draws into it
-// (#451: nothing here needs a display).
-std::unique_ptr<RenderDevice> createDevice(platform::Window* window, mcrf::Vector2u headless_size);
+// One device per process (#731 B6, plan-731 9.1): it draws on every window's surface
+// (RenderDevice::createSurface), so textures, shaders and glyph pages are shared by all of
+// them. Nothing here needs a display (#451).
+std::unique_ptr<RenderDevice> createDevice();
 
 } // namespace mcrf::render

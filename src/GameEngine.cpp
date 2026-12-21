@@ -246,11 +246,13 @@ GameEngine::GameEngine(const McRogueFaceConfig& cfg)
         main_input.focused = platform_window->hasFocus();   // #591: the events report changes from here on
     }
 
-    // #755: the render device owns the backbuffer: the window, or (headless) an offscreen
-    // buffer it creates on the first draw (#451), never here.
-    render_device = mcrf::render::createDevice(platform_window.get(), headless_size);
-    render_context = std::make_unique<mcrf::render::RenderContext>(*render_device);
+    // #755: the render device; #731 B6: the window's surface on it, the backbuffer its frames
+    // go to: the window, or (headless) an offscreen buffer the device creates on the first draw
+    // (#451), never here.
+    render_device = mcrf::render::createDevice();
     mcrf::render::setCurrentDevice(render_device.get());   // this thread is the device thread
+    render_surface = render_device->createSurface(platform_window.get(), headless_size);
+    render_context = std::make_unique<mcrf::render::RenderContext>(*render_device, render_surface);
 
     updateViewport();
     scene = kBootstrapSceneName;
@@ -366,6 +368,16 @@ void GameEngine::cleanup()
         McRFPy_API::game = nullptr;
     }
     
+    // #731 B6: the surface goes before its window (the SDL3 device's GL context moves off it).
+    if (render_device && render_surface) {
+        try {
+            render_device->destroySurface(render_surface);
+        } catch (const std::exception& e) {
+            std::cerr << "mcrogueface: internal error: destroying the window's render surface: "
+                      << e.what() << std::endl;
+        }
+        render_surface = {};
+    }
     if (platform_window && platform_window->isOpen()) {
         platform_window->close();
     }
@@ -775,7 +787,7 @@ void GameEngine::doFrame()
     // get_metrics() does not count it. Nothing at all while it is empty.
     if (!main_overlay.empty()) {
         auto pass = render_context->beginBackbufferPass(std::nullopt,
-                                                        main_overlay.view(render_device->backbufferSize()));
+                                                        main_overlay.view(render_device->backbufferSize(render_surface)));
         main_overlay.draw(*render_context);
     }
 
@@ -787,7 +799,7 @@ void GameEngine::doFrame()
     // #219 - Release GIL during display() to allow background threads to run
     // (#584: --screenshot never reaches the frame loop: saveStartupScreenshot())
     Py_BEGIN_ALLOW_THREADS
-    render_device->present();
+    render_device->present(render_surface);
     Py_END_ALLOW_THREADS
     renderScope.end();
 
@@ -1861,11 +1873,20 @@ bool GameEngine::filterDevInput(mcrf::WindowInput& in, const mcrf::platform::Raw
 void GameEngine::sUserInput()
 {
     mcrf::platform::RawEvent event;
-    while (platform_window && platform_window->pollEvent(event))
+    while (platform_window && mcrf::platform::pollEvent(event))
     {
-        routeEvent(event, /*injected=*/false);
+        const std::optional<mcrf::WindowId> window = windowForEvent(event.window);
+        if (!window) continue;   // a window the engine does not have (#731 B6)
+        routeEvent(event, /*injected=*/false, *window);
         if (McRFPy_API::exitPending()) return;  // #557: no more events once a handler asked to exit
     }
+}
+
+std::optional<mcrf::WindowId> GameEngine::windowForEvent(std::uint32_t platform_window_id) const
+{
+    if (platform_window_id == 0) return mcrf::WindowId{0};
+    if (platform_window && platform_window->id() == platform_window_id) return mcrf::WindowId{0};
+    return std::nullopt;
 }
 
 std::shared_ptr<std::vector<std::shared_ptr<UIDrawable>>> GameEngine::scene_ui(std::string target)

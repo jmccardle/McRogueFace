@@ -207,8 +207,8 @@ RenderContext::PassScope RenderContext::beginPass(const Target& target, std::opt
 
 RenderContext::PassScope RenderContext::beginBackbufferPass(std::optional<mcrf::Color> clear,
                                                             const View& view) {
-    device_.acquireBackbuffer();   // throws DeviceError here, not at submit
-    return open(TextureHandle{}, device_.backbufferSize(), clear, view, true);
+    device_.acquireBackbuffer(surface_);   // throws DeviceError here, not at submit
+    return open(TextureHandle{}, device_.backbufferSize(surface_), clear, view, true);
 }
 
 RenderContext::PassScope RenderContext::pushView(const View& view) {
@@ -259,7 +259,7 @@ void RenderContext::flush() {
 
 Image RenderContext::read(TextureHandle target, mcrf::IntRect region) {
     flush();
-    if (!target) return device_.readBackbuffer();
+    if (!target) return device_.readBackbuffer(surface_);
     return device_.read(target, region);
 }
 
@@ -316,7 +316,7 @@ void RenderContext::runNative(const std::function<void()>& gl_work) {
         throw DeviceError("RenderContext::runNative: this device has no native GL");
     requireTarget();
     flush();
-    device_.runNative(passes_.back().target, gl_work);
+    device_.runNative(surface_, passes_.back().target, gl_work);
 }
 
 } // namespace mcrf::render

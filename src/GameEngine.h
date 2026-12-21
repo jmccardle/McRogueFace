@@ -331,6 +331,7 @@ private:
     // by render::createDevice() (render/DeviceFactory.h) and owns the backbuffer (the window, or the headless buffer);
     // the context is what every render() draws through.
     std::unique_ptr<mcrf::render::RenderDevice> render_device;
+    mcrf::render::SurfaceId render_surface;   // #731 B6: the window's (or the headless) surface
     std::unique_ptr<mcrf::render::RenderContext> render_context;
     // #755 S5: the current scene drawn in one pass on `target` (null: the backbuffer), cleared
     // black, in `view`.
@@ -454,6 +455,9 @@ public:
     void doFrame();  // Single frame update - extracted for Emscripten callback support
     bool isRunning() const { return running; }  // Check if engine should continue running
     void sUserInput();
+    // #731 B6: the engine window a platform event happened in (RawEvent::window; 0, said by no
+    // window, is the main one), or nullopt for a window the engine does not have.
+    std::optional<mcrf::WindowId> windowForEvent(std::uint32_t platform_window_id) const;
     void cleanup(); // Clean up Python references before destruction
     bool executeStartupScripts(); // Execute --exec scripts (called once after final engine setup)
     int getFrame() { return currentFrame; }

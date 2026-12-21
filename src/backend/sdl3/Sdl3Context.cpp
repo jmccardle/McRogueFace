@@ -157,6 +157,22 @@ void GLContext::makeCurrent(SDL_Window* window)
     current_ = w;
 }
 
+void GLContext::rehome()
+{
+    if (!own_window_) {
+        applyGLAttributes(es_);   // the pixel format the context was made with
+        own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        if (!own_window_)
+            throw DeviceError(std::string("could not create the hidden window that carries the GL "
+                                          "context: ") + SDL_GetError());
+    }
+    made_on_ = own_window_;
+    if (!SDL_GL_MakeCurrent(own_window_, context_))
+        throw DeviceError(std::string("could not make the GL context current on its hidden window: ") +
+                          SDL_GetError());
+    current_ = own_window_;
+}
+
 void GLContext::swap(SDL_Window* window)
 {
     if (!SDL_GL_SwapWindow(window))

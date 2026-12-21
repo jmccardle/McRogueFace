@@ -732,7 +732,7 @@ PyObject* renderContextProbe(PyObject*, PyObject*)
         mcrf::dict_steal(out.get(), "shader_error", PyBool_FromLong(shader_error));
         // 6. no scope open: no target to draw into
         bool no_target = false;
-        R::RenderContext bare(dev);
+        R::RenderContext bare(dev, ctx.surface());   // #731 B6: a context is for a surface
         try {
             (void)bare.targetSize();
         } catch (const std::logic_error&) {

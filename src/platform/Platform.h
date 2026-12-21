@@ -49,6 +49,11 @@ struct RawEvent {
     bool horizontal = false;
     // Resized: the new size of the window.
     mcrf::Vector2u size;
+    // #731 B6: the window it happened in, as Window::id(); 0 when the backend does not say
+    // (the application is asked to quit; a key or pointer event SDL gives no window). GameEngine
+    // maps it to its window (0: the main window) and drops an event of a window it does not have.
+    // Injected events leave it 0.
+    std::uint32_t window = 0;
 };
 
 enum class WindowStyle : uint8_t {
@@ -63,9 +68,10 @@ struct WindowDesc {
     WindowStyle style = WindowStyle::Resizable;
 };
 
-// A window is also the backbuffer its frames are drawn into: render::createDevice() is given
-// the window this build's createWindow() made, and the backend reaches its own window type
-// from it (backend/sfml/SfmlWindow.h). Engine code draws through the device, never the window.
+// A window is also the backbuffer its frames are drawn into: the render device makes a surface
+// for the window this build's createWindow() made (RenderDevice::createSurface, #731 B6), and
+// the backend reaches its own window type from it (backend/sfml/SfmlWindow.h). Engine code
+// draws through the device, never the window.
 class Window {
 public:
     virtual ~Window() = default;
@@ -97,8 +103,9 @@ public:
     virtual void setCursorVisible(bool visible) = 0;
     virtual void setCursorGrabbed(bool grabbed) = 0;
 
-    // The next pending event; false when there is none.
-    virtual bool pollEvent(RawEvent& event) = 0;
+    // #731 B6: what this window's events carry in RawEvent::window. Not 0 while it is open, and
+    // no other open window has it; 0 while it is closed.
+    virtual std::uint32_t id() const = 0;
 };
 
 // The system clipboard. mcrf::clipboard (src/Clipboard.h) decides whether a run uses it
@@ -115,6 +122,9 @@ public:
 
 // A window that is not open yet: create() opens it.
 std::unique_ptr<Window> createWindow();
+// #731 B6: the next pending event of any open window (SDL has one queue for all of them),
+// RawEvent::window saying whose; false when there is none. On the device thread.
+bool pollEvent(RawEvent& event);
 Clipboard& clipboard();
 // The desktop's video mode size (what fullscreen uses).
 mcrf::Vector2u desktopSize();

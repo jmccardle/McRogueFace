@@ -8,11 +8,13 @@
 // GL 3.3 (Sdl3GL.h), so both run the same code and must draw the same pixels (Q13: the shots
 // on an ES context are byte-identical to the core run).
 //
-// Where it lives: on the platform window when there is one (windowed), else on a hidden 1x1
-// window of its own (--headless), made when the context is. Either way the context can be made
-// current on another window of the same pixel format (makeCurrent): the device does that for
-// the platform window at every acquireBackbuffer(), so a window re-created in place (#757)
-// is followed without a new context. Attributes as SFML's defaults (plan 1.2 item 6): RGBA8,
+// Where it lives: on the window of the first surface (#731 B6) when that is a window, else on a
+// hidden 1x1 window of its own (--headless), made when the context is. Either way the context
+// can be made current on another window of the same pixel format (makeCurrent): the device does
+// that for a surface's window at every acquireBackbuffer(), so a window re-created in place
+// (#757) is followed without a new context, and every window shares the one context's
+// textures and shaders. When the window it was made on goes, rehome() moves it to a hidden
+// window of its own, so the context, and everything made on it, outlives any one window. Attributes as SFML's defaults (plan 1.2 item 6): RGBA8,
 // double buffer, no depth, no stencil, no multisampling, no sRGB.
 
 #include <string>
@@ -47,6 +49,9 @@ public:
     void makeCurrent(SDL_Window* window);
     // Present `window`'s back buffer.
     void swap(SDL_Window* window);
+    // The window it was made on is about to be destroyed: carry on on a hidden window of its own
+    // (made now, unless it already lives on one), current there. Throws render::DeviceError.
+    void rehome();
 
 private:
     SDL_Window* own_window_ = nullptr;     // the hidden carrier (headless), or null
