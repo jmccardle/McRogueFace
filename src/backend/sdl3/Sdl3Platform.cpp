@@ -25,6 +25,7 @@
 #include "platform/Platform.h"
 #include "backend/sdl3/Sdl3Window.h"
 #include "backend/sdl3/Sdl3Keys.h"
+#include "backend/sdl3/Sdl3Context.h"   // applyPixelFormatAttributes
 #include "Capability.h"   // warnOnce
 #include "Display.h"      // NoDisplayError
 #include "Utf8.h"         // next_codepoint
@@ -154,6 +155,9 @@ public:
         sdl3::initVideo();
         SDL_WindowFlags flags = SDL_WINDOW_OPENGL;
         if (desc.style == WindowStyle::Resizable) flags |= SDL_WINDOW_RESIZABLE;
+        // The device's pixel format, so its GL context can be made current here and moved to its
+        // hidden window when this one goes (Sdl3Context.h).
+        sdl3::applyPixelFormatAttributes();
         window_ = SDL_CreateWindow(desc.title.c_str(), int(desc.size.x), int(desc.size.y), flags);
         if (!window_) {
             const std::string err = SDL_GetError();

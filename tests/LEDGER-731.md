@@ -53,6 +53,75 @@ pixels, mean 19.2), are the same numbers on the shim's build-playground: not the
 
 No row: no rendering code changed; no shots were taken.
 
+### chore/sdl3-default
+
+**Evidence run (plan 11.1, last bullet), on 9fa4968a, before the flip.** `DISPLAY` unset; suites
+`-j 4`; a test that failed in a suite was re-run alone with no load (directly, or through
+`run_tests.run_test` with the suite's environment), and both results are given.
+
+- Suite on build-sdl3: `make sdl3-test TEST_JOBS=4` -> 1116/1120 passed, 19 skipped. The 4
+  failures pass alone: `engine_config_test` 7.5 s, `issue_505_interpreter_flags_test` 6.2 s,
+  `issue_557_callback_sys_exit_test` 6.5 s (10 s timeouts under load), `sound_pitch_live_test`
+  3.8 s (pitch 0.5 measured 1.60 s, ratio 1.56, under load: a wall-clock audio timing check).
+- Shots: `make sdl3-shots SHOT_BASE=<shots-baseline-2dc2bad1>` -> 358 captured, core = ES
+  358/358, core = the SFML baseline 358/358.
+- Hooks suite: `make sdl3-hooks-test TEST_JOBS=4` -> 1113/1121, 5 skipped. Pass alone:
+  `music_duration_position_test`, `sound_pitch_live_test` (timing under load),
+  `issue_505_interpreter_flags_test`, `issue_505_virtual_env_ignored_test`,
+  `issue_557_callback_sys_exit_test`, `issue_730_console_callback_exception_test` (timeouts).
+  Fail by construction on any hooks build: `integration/issue_517_console_scripts_test` and
+  `integration/mcrf_project_test` package the running engine, which `package-engine` refuses for a
+  hooks build (`hooks-test` excludes only `packaging/`); not backend-related.
+- ASan: `make sdl3-asan-test TEST_JOBS=4` (new target, the `asan-test` environment on
+  build-sdl3-asan) -> 1104/1115, 11 skipped. 10 fail alone too, and the same 10 fail alone on an
+  SFML ASan build of the same tree (`make asan`, build-asan): none is SDL3's. They are
+  `cpython_openssl_floor_test` (__lib_debug's `_ssl` built against OpenSSL 3.0.20 headers),
+  `model3d_from_mesh_buffer_test` (UBSan: "null pointer passed as argument 1, which is declared to never be null", `Model3D.cpp:2133`),
+  the libX11 leak in every windowed child (`key_repeat_x11`, `platform_clipboard_x11`,
+  `text_control_chars`, `window_recreate`: 70966 bytes in 29 allocations on SFML, the known
+  `window_recreate` X11 leak), `issue_677_headless_script_return_test` (576 bytes from a daemon
+  thread), `issue_724_api_server_access/actions_test` (LSan: objects held by the API server's
+  thread, ~3 MB), `issue_730_console_callback_exception_test` (its own output contains a
+  traceback, which the runner scores as a failure). `music_duration_position_test` passes alone.
+- SFML, one last time: `make` (build/, sfml) then `run_tests.py -j 4` -> 1118/1118, 21 skipped.
+- Web: `make test-wasm-sdl3` -> build-playground-sdl3 30/30, build-wasm-game-sdl3 30/30
+  (`arc_pixels` passes on both: #756), key tests 13/13.
+- Packaging: `make package-linux-sdl3 package-windows-sdl3 package-web-sdl3`, then
+  `tools/smoke_package.py` on the three. Linux: PASS on the host, debian:13-slim and
+  ubuntu:24.04 (podman). Web: PASS. **Windows (Wine): FAIL**, every run (3 of 3): the default
+  game boots and writes its screenshot (exit 0), then prints `mcrogueface: internal error:
+  destroying window 0's render surface: could not make the GL context current on its hidden
+  window: wglMakeCurrent():`. Cause, demonstrated: `Sdl3Platform::create` makes the game window
+  without `applyGLAttributes()` (`Sdl3Context.h` says the platform calls it before every
+  `SDL_CreateWindow` with `SDL_WINDOW_OPENGL`; nothing does), so the window has SDL's default
+  pixel format; the context is made on it (B6), and at shutdown `GLContext::rehome()` makes the
+  hidden carrier with the device's attributes, a different pixel format, on which WGL refuses
+  the context. GLX does not care, so Linux never showed it. With one line,
+  `sdl3::applyGLAttributes(false)` before that `SDL_CreateWindow`, the error is gone (2 of 2) and
+  the screenshot is byte-identical. Fixed in 62678a0d (row in section 4): every OpenGL window
+  gets one pixel format; Wine smoke 3 of 3 PASS after it, shots unchanged 358/358.
+- TSan (SDL3, 62678a0d, `make sdl3-tsan-test TEST_JOBS=4`): 1106/1120, 6 skipped. 7 pass alone
+  (button, scrollview, textarea_syntax, textinput, demo_scripts_smoke, widgets_guide_recipes:
+  200-260 s of a 300 s budget alone, so load timeouts; issue_505_python_mode). The other 7 fail
+  alone the same way on the SFML TSan build (build-tsan, sfml): cpython_openssl_floor (host
+  OpenSSL headers in __lib_tsan), textarea_log (timeout alone), issue_529 (timeout alone),
+  issue_716 (runs build-asan under the TSan environment), issue_724 access and actions (thread
+  leak in CPython's do_start_joinable_thread), issue_730_console_callback_exception. No data
+  race or report in SDL3 code.
+- After the flip (40b963eb; build-*-sdl3 deleted, plain targets rebuilt): `build/` is SDL3
+  (links libSDL3/libSDL3_mixer). Suite `run_tests.py -j 4` (packaging included) -> 1120/1123,
+  16 skipped; the 3 failures (sound_pitch_live, issue_505_interpreter_flags, issue_557) pass
+  alone, as before the flip. `make test-wasm`: build-playground 30/30, build-wasm-game 30/30,
+  keys 13/13. `make package-linux package-windows package-web` + `tools/smoke_package.py`:
+  PASS (3 packages; Linux host, debian:13-slim, ubuntu:24.04; Windows under Wine; web).
+  `make sdl3-shots` on build/: core = ES = SFML baseline 2dc2bad1, 358/358. SDL3 baseline:
+  `.claude/scratch/shots-baseline-sdl3-5c9da1c0` (358; equals 2dc2bad1 but for 110, below).
+  `api/manifest.json`: no API change with the flip (the generator says "No API changes").
+
+| Shot | Pixels differing | Max channel delta | Class | Evidence | Branch / reviewer |
+|---|---|---|---|---|---|
+| `110_version_info` | 265 (bbox x 452-480, y 545-556: the one word) | 215 | C5 intended change | The snippet's caption says "Built with SDL3, libtcod, and Python" (was "SFML"). Before that edit, the flipped default build (40b963eb) gave core = ES = SFML baseline 2dc2bad1 on 358/358 | chore/sdl3-default |
+
 ### test/web-snippet-triage
 
 No row: no engine code or desktop shot changed (the oracle build-sdl3 takes, 358 shots, is
@@ -208,6 +277,13 @@ backend name in text.
 |---|---|---|---|
 | `tests/wasm/snippet_diff.py` (triage tool, not a gate) | rewritten: the web capture runs at the desktop shot's simulated time (virtual `performance.now()`, a gate on Emscripten's main loop, 16 ms per frame, `/scripts/game.py` emptied before `main()`, `automation.screenshot()` read from the in-memory FS instead of the canvas); the oracle is named (`--oracle` / `--desktop-build`), no `snippet-shots/` default; categories identical / match (max 1/255) / small (2-8) / large / web-failed / skipped; exit 1 on web-failed or an unexplained large (`KNOWN_LARGE`); `--channel-tol`/`--frac-gate` gone. `make test-wasm-diff` takes `WASM_DIFF_BUILD` / `WASM_DIFF_DESKTOP`; tests/wasm/README.md section rewritten | triage rule (John, 2026-12-21: ±1/255 is a match) | ac00975a |
 
+### chore/sdl3-default
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/regression/issue_773_backend_sibling_test.py` | the make command the "no Windows build" error names: `make windows` for an SDL3 engine (was `make windows-sdl3`) and `make windows MCRF_BACKEND=sfml` for an SFML one (was `make windows`), as `locate._make_target` now says with SDL3 the default. Every other check unchanged | default backend flipped | 40b963eb |
+| `tests/snippets/110_version_info.py` | caption text "Built with SFML, libtcod, and Python" -> "Built with SDL3, libtcod, and Python" (plan 11.3); its shot is the one C5 row in section 1 | backend name in text | this commit |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -329,3 +405,9 @@ reason it cannot be observed, demonstrated.
 | The `current_scene` setter's TypeError text changed: `current_scene must be a Scene object or scene name string` (master) is now `Window.scene / current_scene must be a Scene or a scene name (str), not <type>`, one message for both spellings | Same exception type; no test, doc or script matched the old text (grep of tests/, docs/, src/) | `tests/unit/window_scene_test.py` (same TypeError from both spellings) | feat/window-object |
 | The GL context's windows are kept by SDL_WindowID, not pointer (`Sdl3Device` `home_` and each surface's window, `GLContext` `made_on_`/`current_`), resolved when needed (`SDL_GetWindowFromID`, `sdl3::windowWithId`). SDL never reuses a window id (`SDL_GetNextObjectID`, SDL `src/SDL_utils.c:164`). A window closed or freed before its surface is a DeviceError where it used to be read after free; `~Sdl3Device` then skips its GL deletes (the context owns those objects alone, so destroying it frees them) | Only a surface whose window went first is affected, which the engine does only when `destroySurface()` failed or its constructor threw | `tests/regression/issue_731_window_gone_before_surface_test.py` | feat/window-object |
 | On the web, destroying the game window's surface no longer moves the GL context (`GLContext::rehome` throws there; `Sdl3Device::destroySurface` marks the device windowless instead). SDL 3.4.22's Emscripten driver binds every SDL window to `#canvas` (`src/video/emscripten/SDL_emscriptenvideo.c:583-587`), sizes that canvas to 1x1 when it makes one (`:602`) and refuses to make a WebGL context current on any window but its own (`SDL_emscriptenopengles.c:156-165`), so the hidden carrier window resized the page canvas and the move failed (the `internal error` above). After a quit the canvas element is 0x0 either way: SDL sizes a destroyed window's canvas to 0x0 (`SDL_emscriptenvideo.c:691-692`), which is the game window closing in `cleanup()` | Only after the game has quit; nothing draws then (`current()` raises if anything tries) | `run_wasm_tests.py::quit` | feat/window-object |
+
+### chore/sdl3-default
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| **Fixed (B9): every SDL window has the device's one pixel format.** The game window was made with SDL's default GL attributes (`Sdl3Context.h` said the platform applied the device's; it did not), the context was made on it (B6), and at quit `GLContext::rehome()` made the hidden carrier with the device's attributes: another pixel format, on which WGL refuses the context (`internal error: destroying window 0's render surface: ... wglMakeCurrent()`, every Windows quit, 3 of 3 under Wine; GLX accepts it, so Linux never showed it). `applyGLAttributes(es)` is split: `applyPixelFormatAttributes()` (reset, RGBA8, double buffer, no depth/stencil/MSAA/sRGB; the same for core and ES) runs before every `SDL_CreateWindow` with `SDL_WINDOW_OPENGL` (the platform's only create; the #757 re-create and fullscreen keep the window) and before the context's own hidden window; the version attributes are set after it, right before `SDL_GL_CreateContext`. On Linux the game window's visual is now RGBA8 with no depth buffer (was SDL's default) | Nothing draws into the window's depth buffer (the device has none, 3D renders into its own FBO) and screenshots render offscreen: shots core = ES = SFML baseline 358/358 after the fix; window, recreate, clipboard, key and B6 surface tests pass on build-sdl3, build-sdl3-hooks and build-sdl3-asan (the ASan run's only failures are the libX11 leak SFML has too) | The Windows package smoke gate (`tools/smoke_package.py` under Wine), which caught it: 3 of 3 runs pass after the fix | chore/sdl3-default |

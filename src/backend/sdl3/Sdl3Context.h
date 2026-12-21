@@ -33,11 +33,17 @@ struct SDL_GLContextState;
 
 namespace mcrf::platform::sdl3 {
 
-// Sets SDL's GL attributes for a window the context may be made current on. A window's pixel
-// format is chosen when it is created (GLX visuals), so the platform calls this before every
-// SDL_CreateWindow with SDL_WINDOW_OPENGL (join of B3/B4), and the context calls it before it
-// makes its own hidden window. es: the ES 3.0 request instead of 3.3 core.
-void applyGLAttributes(bool es);
+// Sets SDL's GL attributes that choose a window's pixel format (SDL_GL_ResetAttributes, then
+// RGBA8 (no alpha on the web), double buffer, no depth, stencil, multisampling or sRGB): the
+// same for core and ES. A window's pixel format is fixed when it is created (a GLX visual, a
+// WGL SetPixelFormat), and a context can be made current only on a window of its own pixel
+// format (WGL refuses any other: the Windows quit error #731 B9 found). So every window gets it:
+// the platform calls it right before every SDL_CreateWindow with SDL_WINDOW_OPENGL
+// (Sdl3Platform.cpp, Sdl3Window::create; an in-place re-create (#757) and fullscreen keep the
+// window), and GLContext before the hidden window it makes (constructor, rehome()). The context
+// version (profile, major/minor, flags) is not part of it: GLContext sets that after this call,
+// right before SDL_GL_CreateContext, since this call's reset clears it.
+void applyPixelFormatAttributes();
 
 class GLContext {
 public:

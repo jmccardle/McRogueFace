@@ -17,14 +17,15 @@ on:
         default: asan
 
 # Every job starts from a plain checkout: `make deps` shallow-inits the
-# submodules it needs and builds SFML, libtcod and CPython into __lib/ and libghostty-vt
+# submodules it needs and builds SDL3, SFML, libtcod and CPython into __lib/ and libghostty-vt
 # (static, built by Zig) into __lib_static/ (cached on the submodule pins + build scripts).
 # The Zig tarball and Zig's package caches (build-deps/) are cached apart, keyed on the ghostty
 # pin and the build script, and only used (restored and saved) when the deps cache above misses:
 # a warm run does no network fetches at all.
-# Tests need an X display -- the SFML build opens one even with --headless -- so `run_tests.py -j N` starts N
-# private Xvfb servers itself (no outer xvfb-run), with OpenAL's null backend
-# standing in for an audio device. Jobs run on the `ffwf-k8s` runner: a fresh
+# Tests need an X display -- the build opens one even with --headless -- so `run_tests.py -j N` starts N
+# private Xvfb servers itself (no outer xvfb-run), with SDL's dummy audio driver
+# (run_tests.py sets SDL_AUDIO_DRIVER; ALSOFT_DRIVERS is the SFML build's, until #731 B10)
+# standing in for an audio device. Every build here is the default backend, SDL3 (#731). Jobs run on the `ffwf-k8s` runner: a fresh
 # Ubuntu 24.04 container per job, 10 CPUs, no docker daemon, egress on 80/443 only.
 
 env:
@@ -57,8 +58,8 @@ env:
 
 jobs:
   # Both web builds (the shipped game build and the docs-site playground), driven in
-  # headless Chromium by tests/wasm/ -- the check for the SDL2/Emscripten backend,
-  # which the native jobs never compile. No native engine build: the web
+  # headless Chromium by tests/wasm/ -- the check for the Emscripten build of the SDL3
+  # backend (#731), which the native jobs never compile. No native engine build: the web
   # build cross-compiles its own CPython (tools/build_deps_wasm.sh).
   # Runs on every push and pull request: the playground built here is what the publish job
   # ships as a container for each branch (John, 2026-12-03; it was master + PRs only, from
@@ -176,6 +177,11 @@ jobs:
           make wasm-game
           make playground
 
+      # The licence gate on what the .wasm links (its link map against the Web rows of
+      # THIRD_PARTY_LICENSES.md), as `make package-web` runs it before packaging.
+      - name: Licence gate (the web build's link map)
+        run: python3 tools/license_notices.py build-wasm-game web-build
+
       - name: ccache statistics
         run: ccache --show-stats
 
@@ -220,159 +226,6 @@ jobs:
             build-playground/mcrogueface.wasm
             build-playground/mcrogueface.data
           if-no-files-found: error
-
-  # #731: the same web job on the SDL3 backend (build-wasm-game-sdl3, build-playground-sdl3:
-  # run_wasm_tests.py on both, the key tests on the playground, and the licence gate on the
-  # game build's link map), beside the shim's until SDL3 is the default (B9). Not yet a
-  # publish dependency: the playground image is still the shim's.
-  web-sdl3:
-    runs-on: ffwf-k8s
-    if: github.event_name != 'workflow_dispatch'
-    env:
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          pkgs="$WEB_APT_PACKAGES"
-          dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
-
-      # Computed into variables first: with `shell: bash` (-e -o pipefail) a failing
-      # input command fails the step instead of silently hashing less.
-      - name: Web dependency cache key
-        id: web-key
-        shell: bash
-        run: |
-          tree=$(git ls-tree HEAD modules/cpython modules/libtcod-headless modules/SFML modules/ghostty modules/SDL modules/SDL_mixer)
-          files=$(cat tools/build_deps_wasm.sh tools/sdl3_common.sh tools/build_python_wasm.sh tools/build_libghostty.sh /etc/os-release)
-          echo "key=$(printf '%s\n' "$tree" "$files" | sha256sum | cut -c1-16)-$EMSDK_VERSION" >> "$GITHUB_OUTPUT"
-          echo "emsdk=$EMSDK_VERSION-$(sha256sum < /etc/os-release | cut -c1-8)" >> "$GITHUB_OUTPUT"
-
-      # The ffwf-k8s image ships emsdk at ~/emsdk (and Playwright's headless Chromium);
-      # a runner without it, or with another version, restores or installs it here.
-      - name: emsdk ${{ env.EMSDK_VERSION }} in the runner image?
-        id: emsdk-image
-        shell: bash
-        run: |
-          if [ "$(cat "$HOME/emsdk/upstream/emscripten/emscripten-version.txt" 2>/dev/null)" = "\"$EMSDK_VERSION\"" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Restore emsdk
-        id: emsdk-cache
-        if: steps.emsdk-image.outputs.present != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/emsdk
-          key: emsdk-${{ steps.web-key.outputs.emsdk }}
-
-      - name: Install emsdk ${{ env.EMSDK_VERSION }}
-        if: steps.emsdk-image.outputs.present != 'true' && steps.emsdk-cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
-          "$HOME/emsdk/emsdk" install "$EMSDK_VERSION"
-          "$HOME/emsdk/emsdk" activate "$EMSDK_VERSION"
-
-      - name: Save emsdk
-        if: steps.emsdk-image.outputs.present != 'true' && steps.emsdk-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/emsdk
-          key: emsdk-${{ steps.web-key.outputs.emsdk }}
-
-      # The cached outputs live inside the submodule directories, so the submodules are
-      # cloned first: `git submodule update` refuses a non-empty directory.
-      - name: Submodules
-        run: tools/build_deps_wasm.sh --submodules-only
-
-      # Restore, build, save right after the build: a later failure keeps the deps.
-      - name: Restore the Emscripten dependency builds
-        id: wasm-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            modules/cpython/cross-build
-            modules/libtcod-headless/build-emscripten
-            __lib_wasm
-            build-deps/dl
-            build-deps/zig-global-cache
-            build-deps/zig-pkg
-          key: wasm-deps-${{ steps.web-key.outputs.key }}
-
-      - name: Build the Emscripten dependencies (CPython, libtcod, stb, libghostty-vt)
-        run: |
-          source "$HOME/emsdk/emsdk_env.sh"
-          tools/build_deps_wasm.sh
-
-      - name: Save the Emscripten dependency builds
-        if: steps.wasm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            modules/cpython/cross-build
-            modules/libtcod-headless/build-emscripten
-            __lib_wasm
-            build-deps/dl
-            build-deps/zig-global-cache
-            build-deps/zig-pkg
-          key: wasm-deps-${{ steps.web-key.outputs.key }}
-
-      - name: ccache base directory
-        run: echo "CCACHE_BASEDIR=$PWD" >> "$GITHUB_ENV"
-
-      - name: Restore ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-web-sdl3-${{ github.run_id }}
-          restore-keys: ccache-web-sdl3-
-
-      - name: Build (SDL3 web game + playground)
-        run: |
-          source "$HOME/emsdk/emsdk_env.sh"
-          make wasm-game-sdl3
-          make playground-sdl3
-
-      # The licence gate on what the SDL3 .wasm links (its link map against the Web rows of
-      # THIRD_PARTY_LICENSES.md), as `make package-web-sdl3` runs it before packaging.
-      - name: Licence gate (the SDL3 web build's link map)
-        run: python3 tools/license_notices.py build-wasm-game-sdl3 web-build
-
-      - name: ccache statistics
-        run: ccache --show-stats
-
-      - name: Save ccache
-        if: github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-web-sdl3-${{ github.run_id }}
-
-      - name: Browser test environment (Playwright + headless Chromium)
-        shell: bash
-        run: |
-          # The ffwf-k8s image carries the browser and its system libraries. If `playwright
-          # install` downloads anything (another runner, or a Playwright newer than the
-          # image's), install that browser's apt dependencies as well.
-          before=$(ls "$HOME/.cache/ms-playwright" 2>/dev/null || true)
-          make test-wasm-setup
-          if [ "$(ls "$HOME/.cache/ms-playwright" 2>/dev/null || true)" != "$before" ]; then
-            sudo .venv-wasmtest/bin/python -m playwright install-deps chromium-headless-shell
-          fi
-
-      - name: Test (headless Chromium)
-        run: make test-wasm-sdl3 JUNIT_DIR=junit
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v3
-        with:
-          name: junit-web-sdl3
-          path: junit/
-          if-no-files-found: ignore
 
   # Source-only gates: no dependency build, runs in seconds.
   lint:
@@ -516,12 +369,12 @@ jobs:
             exit 1
           fi
 
-  # #731: the SDL3 backend beside SFML until it becomes the default (B9). The suite on
-  # build-sdl3 (packaging included: tests/packaging/ packages the build under test), then the
-  # snippet shots on a GL 3.3 core and a GLES 3.0 context, which must be byte-identical, and the
-  # core shots against the SFML build's (the pixel gate, plan section 4.4). Same dependencies
-  # and cache as build-and-test: `make deps` builds SDL3 and SDL3_mixer into __lib/ too.
-  sdl3-test:
+  # #731: the pixel gate. The snippet shots of the default (SDL3) build on a GL 3.3 core and a
+  # GLES 3.0 context, which must be byte-identical, and the core shots against the SFML
+  # backend's, built beside it in build-sfml/ until #731 B10 removes SFML (then this job keeps
+  # only core = ES). build-and-test runs the suite on the same build. Same dependencies and
+  # cache as build-and-test.
+  shots:
     runs-on: ffwf-k8s
     if: github.event_name != 'workflow_dispatch'
     env:
@@ -574,15 +427,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-sdl3-${{ github.run_id }}
+          key: ccache-shots-${{ github.run_id }}
           restore-keys: |
-            ccache-sdl3-
+            ccache-shots-
             ccache-release-
 
-      - name: Build (SDL3 and SFML, Release)
+      - name: Build (SDL3, the default, and SFML, Release)
         run: |
-          make sdl3
           make linux
+          mkdir -p build-sfml
+          cd build-sfml && cmake .. -DCMAKE_BUILD_TYPE=Release -DMCRF_BACKEND=sfml && make -j"$(nproc)"
 
       - name: ccache statistics
         run: ccache --show-stats
@@ -592,27 +446,14 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-sdl3-${{ github.run_id }}
-
-      - name: Generate API docs and stubs
-        run: |
-          xvfb-run -a -s "-noreset" ./build-sdl3/mcrogueface --headless --exec tools/generate_dynamic_docs.py
-          xvfb-run -a -s "-noreset" ./build-sdl3/mcrogueface --headless --exec tools/generate_stubs_v2.py
+          key: ccache-shots-${{ github.run_id }}
 
       # The SFML build's shots are the reference the SDL3 core shots must equal.
       - name: SFML reference shots
-        run: MCRF_BUILD_DIR=$PWD/build python3 tools/generate_snippet_shots.py -j 8 --out build/shots-sfml
+        run: MCRF_BUILD_DIR=$PWD/build-sfml python3 tools/generate_snippet_shots.py -j 8 --out build-sfml/shots
 
-      - name: Run tests and shots (SDL3)
-        run: MCRF_TIMEOUT_MULTIPLIER=2 make sdl3-test TEST_JOBS=8 SHOT_JOBS=8 SHOT_BASE=build/shots-sfml JUNIT_DIR=junit
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v3
-        with:
-          name: junit-sdl3-test
-          path: junit/
-          if-no-files-found: ignore
+      - name: Shots (SDL3, core and ES, against SFML)
+        run: make sdl3-shots SHOT_JOBS=8 SHOT_BASE=build-sfml/shots
 
       - name: Test run left the tree clean
         run: |

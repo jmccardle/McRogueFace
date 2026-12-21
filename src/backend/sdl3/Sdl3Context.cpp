@@ -58,9 +58,35 @@ const char* glString(GLenum name)
     return s ? reinterpret_cast<const char*>(s) : "?";
 }
 
+// The context version asked for at SDL_GL_CreateContext. After applyPixelFormatAttributes(),
+// whose SDL_GL_ResetAttributes() would undo it.
+void applyContextAttributes(bool es)
+{
+    if (es) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+    } else {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        // Required on macOS, harmless elsewhere (plan 4.1).
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    }
+}
+
+// Both, in the only order that keeps the version: for a window the context makes itself, and
+// for the context.
+void applyAllAttributes(bool es)
+{
+    applyPixelFormatAttributes();
+    applyContextAttributes(es);
+}
+
 } // namespace
 
-void applyGLAttributes(bool es)
+void applyPixelFormatAttributes()
 {
     SDL_GL_ResetAttributes();
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
@@ -80,18 +106,6 @@ void applyGLAttributes(bool es)
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
     SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
-    if (es) {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
-    } else {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-        // Required on macOS, harmless elsewhere (plan 4.1).
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-    }
 }
 
 GLContext::GLContext(SDL_Window* window)
@@ -102,7 +116,7 @@ GLContext::GLContext(SDL_Window* window)
     try {
         SDL_Window* on = window;
         if (!on) {
-            applyGLAttributes(want == Want::ES);
+            applyAllAttributes(want == Want::ES);
             own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
             if (!own_window_)
                 throw DeviceError(std::string("could not create the hidden window that carries the GL "
@@ -113,7 +127,7 @@ GLContext::GLContext(SDL_Window* window)
 
         std::string core_error, es_error;
         auto attempt = [&](bool es, std::string& error) -> bool {
-            applyGLAttributes(es);
+            applyAllAttributes(es);
             context_ = SDL_GL_CreateContext(on);
             if (!context_) { error = SDL_GetError(); return false; }
 #if !defined(__EMSCRIPTEN__)
@@ -192,7 +206,7 @@ void GLContext::rehome()
     throw DeviceError("the web's GL context belongs to its canvas and cannot move to another window");
 #else
     if (!own_window_) {
-        applyGLAttributes(es_);   // the pixel format the context was made with
+        applyAllAttributes(es_);   // the one pixel format every window has
         own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         if (!own_window_)
             throw DeviceError(std::string("could not create the hidden window that carries the GL "

@@ -19,9 +19,8 @@
 #   BUILD_DIR          the Linux Release build: packaged, and its interpreter runs this [build]
 #   WINDOWS_BUILD_DIR  the Windows Release build [build-windows]
 #   DIST_DIR           the output directory [dist]
-# Relative paths are from the project root. The SDL3 backend's builds (#731) are packaged with
-# BUILD_DIR=build-sdl3 WINDOWS_BUILD_DIR=build-windows-sdl3 (make package-linux-sdl3 and
-# package-windows-sdl3 do that, into dist/sdl3).
+# Relative paths are from the project root. The builds have whichever backend they were
+# configured with (SDL3 by default, #731; `make linux MCRF_BACKEND=sfml` until B10 removes it).
 #
 # There is one package per platform (#435): the whole stdlib minus the exclusions in
 # runtime.py. There is no light/full split.
@@ -46,7 +45,7 @@ package() {
         windows) engine_dir="$WINDOWS_BUILD_DIR" ;;
     esac
     if [ ! -x "$ENGINE" ]; then
-        echo "[ERROR] $ENGINE not found: packaging runs on the Linux build's interpreter. Build it first ('make', or 'make sdl3' for BUILD_DIR=build-sdl3)." >&2
+        echo "[ERROR] $ENGINE not found: packaging runs on the Linux build's interpreter. Build it first ('make')." >&2
         return 1
     fi
     "$ENGINE" -m mcrf_project package-engine --engine "$engine_dir" \

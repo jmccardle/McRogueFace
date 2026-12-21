@@ -33,7 +33,7 @@ scene.children.append(info_frame)
 version = mcrfpy.__version__
 info_frame.children.append(mcrfpy.Caption(text=f"Version: {version}", pos=(150, 30)))
 info_frame.children.append(mcrfpy.Caption(text="A Python-powered roguelike engine", pos=(80, 80)))
-info_frame.children.append(mcrfpy.Caption(text="Built with SFML, libtcod, and Python", pos=(70, 120)))
+info_frame.children.append(mcrfpy.Caption(text="Built with SDL3, libtcod, and Python", pos=(70, 120)))
 
 link = mcrfpy.Caption(
     text="https://github.com/jmcb/McRogueFace",

@@ -150,10 +150,11 @@ def locate(project, platform=None, flag=None, running=None, environ=None):
                           % running.platform, platform, ENV_VAR, root))
 
 
-# The make target that builds a platform's engine of a backend, for the error that asks for
-# one: the Makefile's names, `make windows` (sfml) and `make windows-sdl3`.
+# The make command that builds a platform's engine of a backend, for the error that asks for
+# one: `make windows` builds the default backend (sdl3, #731); another is chosen with
+# MCRF_BACKEND, `make windows MCRF_BACKEND=sfml`.
 def _make_target(platform, backend):
-    return platform if backend == "sfml" else "%s-%s" % (platform, backend)
+    return platform if backend == "sdl3" else "%s MCRF_BACKEND=%s" % (platform, backend)
 
 
 def _source_tree_sibling(running, platform):

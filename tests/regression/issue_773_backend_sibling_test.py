@@ -123,15 +123,16 @@ with tempfile.TemporaryDirectory() as tmp:
     sdl3_only = Runtime(fake_linux(t2 / "build-sdl3", "sdl3"))
     fake_windows(t2 / "build-windows", "sfml")
     found, err = located(project, sdl3_only, env)
-    check(found is None and err and "sdl3" in err and "make windows-sdl3" in err
+    check(found is None and err and "sdl3" in err and "make windows`" in err
           and "build-windows: sfml" in err,
           "SDL3 engine, only an SFML Windows build: refused, naming the backend, what is there "
-          "and `make windows-sdl3`: %s" % (err or found.describe()))
+          "and `make windows` (SDL3 is the default): %s" % (err or found.describe()))
     t3 = tree(tmp / "t3")
     sfml_alone = Runtime(fake_linux(t3 / "build", "sfml"))
     found, err = located(project, sfml_alone, env)
-    check(found is None and err and "make windows`" in err and "9.9.9" not in err,
-          "no Windows build at all: refused with `make windows`, the install not used: %s"
+    check(found is None and err and "make windows MCRF_BACKEND=sfml`" in err and "9.9.9" not in err,
+          "no Windows build at all: refused with `make windows MCRF_BACKEND=sfml`, the install "
+          "not used: %s"
           % (err or found.describe()))
     fake_windows(t3 / "build-windows", "sfml")
     fake_windows(t3 / "build-windows-2", "sfml")
