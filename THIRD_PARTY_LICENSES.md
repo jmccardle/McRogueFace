@@ -21,8 +21,9 @@ libmpdec are not host libraries on any platform, CPython's own copies are compil
 
 The engine has two backends while the SDL3 one (#731) replaces SFML: a package holds one of
 them. The `sfml`, `dr-mp3`, `flac`, `ogg-vorbis` and `openal-soft` entries are in packages of
-the SFML backend only; `sdl3`, `sdl3-mixer`, `dr-libs` and `stb-vorbis` in packages of the SDL3
-backend only (desktop for now; the web package moves to SDL3 with its own build).
+the SFML backend only, and so are `sdl2` and `sdl2-mixer` (its web build runs over an SDL2
+shim); `sdl3`, `sdl3-mixer`, `dr-libs` and `stb-vorbis` are in packages of the SDL3 backend
+only, desktop and web.
 
 ## Summary
 
@@ -44,12 +45,12 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `sfml-port` | Engine code ported from SFML 2.6 (`src/render/Geometry`, `src/render/text/`), compiled into the engine | from SFML 2.6.2 | zlib/libpng | all |
 | `dr-mp3` | dr_mp3 (compiled into SFML's audio module) | 0.7.3 | public domain or MIT-0 | Linux, Windows |
 | `flac` | libFLAC | Linux: the build host's (1.5.0 on Debian 13); Windows: 1.3.1 | BSD-3-Clause | Linux, Windows |
-| `ogg-vorbis` | libogg and libvorbis | Windows: 1.3.2 / 1.3.4; web: 1.3.5 / 1.3.7 | BSD-3-Clause | Windows, web |
+| `ogg-vorbis` | libogg and libvorbis | Windows: 1.3.2 / 1.3.4; web: 1.3.5 / 1.3.7 | BSD-3-Clause | Windows, web (SFML backend) |
 | `openal-soft` | OpenAL Soft (`openal32.dll`) | 1.18.1 | LGPL-2.0-or-later | Windows |
 | `freetype` | FreeType | Windows: 2.14.3; web: 2.13.3 (Emscripten 5.0.0's port) | FreeType License (FTL) | Windows, web |
 | `libtcod` | libtcod, fork `jmccardle/libtcod-headless` | 2.2.2 plus fork commits | BSD-3-Clause | all |
-| `lodepng` | LodePNG (compiled into libtcod) | 20180611 (desktop) | zlib | all |
-| `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | all |
+| `lodepng` | LodePNG (compiled into libtcod) | 20180611 | zlib | Linux, Windows |
+| `utf8proc` | utf8proc (compiled into libtcod) | 2.11.3 | MIT, Unicode data under the Unicode License | Linux, Windows |
 | `stb` | stb_image, stb_image_write, stb_truetype (in the engine, SFML, libtcod and the web renderer) | stb_image 2.28, stb_image_write 1.16, stb_truetype 1.20 | MIT or public domain | all |
 | `zlib` | zlib (`libz.dll` on Windows) and zlib-ng (in python.org's `python315.dll`) | Windows: zlib 1.3.1.2 (libtcod's pinned copy) and zlib-ng 2.2.5; web: 1.3.1 | zlib | Windows, web |
 | `nlohmann-json` | JSON for Modern C++ | 3.12.0 | MIT | all |
@@ -59,14 +60,14 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `libghostty-vt` | libghostty-vt (Ghostty) and the code compiled into it | vt-1.0.1 plus fork commits | MIT, and the licenses listed in its section | all |
 | `mingw-w64` | MinGW-w64 runtime: the C runtime startup code in every MinGW-built binary, and `libwinpthread-1.dll` | 12.0.0 | ZPL-2.1; winpthreads MIT and BSD-3-Clause | Windows |
 | `gcc-runtime` | libstdc++ and libgcc, linked statically into the MinGW-built binaries | GCC 14 | GPL-3.0 with the GCC Runtime Library Exception | Windows |
-| `sdl3` | SDL 3, with HIDAPI, yuv2rgb and SunPro libm code compiled in | 3.4.22 | zlib; HIDAPI and yuv2rgb BSD-3-Clause; libm the SunPro notice | Linux, Windows (SDL3 backend) |
-| `sdl3-mixer` | SDL_mixer 3 (its built-in decoders only) | 3.2.6 | zlib | Linux, Windows (SDL3 backend) |
-| `dr-libs` | dr_flac and dr_mp3 (compiled into SDL_mixer 3) | dr_flac 0.13.5, dr_mp3 0.7.5 | public domain or MIT-0 | Linux, Windows (SDL3 backend) |
-| `stb-vorbis` | stb_vorbis (compiled into SDL_mixer 3) | 1.25 | MIT or public domain | Linux, Windows (SDL3 backend) |
-| `sdl2` | SDL2 (Emscripten port) | 2.32.8 | zlib | web |
-| `sdl2-mixer` | SDL2_mixer (Emscripten port, WAV and Ogg Vorbis) | 2.8.0 | zlib | web |
+| `sdl3` | SDL 3, with HIDAPI, yuv2rgb and SunPro libm code compiled in | 3.4.22 | zlib; HIDAPI and yuv2rgb BSD-3-Clause; libm the SunPro notice | Linux, Windows, web (SDL3 backend; the web build links no HIDAPI or libm code) |
+| `sdl3-mixer` | SDL_mixer 3 (its built-in decoders only) | 3.2.6 | zlib | Linux, Windows, web (SDL3 backend) |
+| `dr-libs` | dr_flac and dr_mp3 (compiled into SDL_mixer 3) | dr_flac 0.13.5, dr_mp3 0.7.5 | public domain or MIT-0 | Linux, Windows, web (SDL3 backend) |
+| `stb-vorbis` | stb_vorbis (compiled into SDL_mixer 3) | 1.25 | MIT or public domain | Linux, Windows, web (SDL3 backend) |
+| `sdl2` | SDL2 (Emscripten port) | 2.32.8 | zlib | web (SFML backend) |
+| `sdl2-mixer` | SDL2_mixer (Emscripten port, WAV and Ogg Vorbis) | 2.8.0 | zlib | web (SFML backend) |
 | `bzip2` | bzip2 (Emscripten port; on Windows in python.org's `_bz2.pyd`) | Windows: 1.0.8; web: 1.0.6 | bzip2 license (BSD-style) | Windows, web |
-| `emscripten` | Emscripten runtime: its JavaScript, musl libc, libc++, libc++abi, compiler-rt | Emscripten 5.0.0 | MIT / NCSA; musl MIT; LLVM parts Apache-2.0 WITH LLVM-exception | web |
+| `emscripten` | Emscripten runtime: its JavaScript and system libraries, musl libc, dlmalloc, libc++, libc++abi, compiler-rt | Emscripten 5.0.0 | MIT / NCSA; musl MIT; dlmalloc public domain (CC0); LLVM parts Apache-2.0 WITH LLVM-exception | web |
 | `mcrogueface-mono` | McRogueFace Mono typeface (a modified JuliaMono) | from JuliaMono 0.63.2 | SIL OFL 1.1 | all |
 | `kenney-tiny-dungeon` | Kenney's Tiny Dungeon tileset (`assets/kenney_tinydungeon.png`) | n/a | CC0-1.0 | all |
 | `splat-sound` | "Various Mushy Impacts or Wet Splats", Freesound 394872 (`assets/sfx/splat1.ogg`, an excerpt) | n/a | CC0-1.0 | all |
@@ -80,8 +81,17 @@ the packages are built with.
 
 Every shared library a package contains, by path from the package root, and its entry.
 `tests/packaging/license_notices_packaged_test.py` and `license_notices_windows_test.py` fail
-when a package ships a library this table does not cover. The web package is a single `.wasm`
-with no separate libraries.
+when a package ships a library this table does not cover.
+
+The web package is a single `.wasm`, which keeps no record of what it was linked from. Its
+**Web** rows cover what the linker put into it instead, as the web build's link map
+(`mcrogueface.linkmap`) names it: every static library member, object, Emscripten port and
+Emscripten system library, the File column a glob on the input's file name with the archive
+member in parentheses. The engine's own objects are not listed. `tools/license_notices.py
+<build> web-build` checks a web build against them; `make package-web` and `make
+package-web-sdl3` run it before they package, and `tests/packaging/license_notices_web_test.py`
+fails when a row is missing. SDL_mixer 3's decoders are listed by member, so a decoder that
+appears in a new build has to be listed (and licensed) before the build packages.
 
 | Package | File | Entry |
 |---|---|---|
@@ -106,6 +116,40 @@ with no separate libraries.
 | Windows | `libtcod.dll` | `libtcod` |
 | Windows | `libz.dll` | `zlib` |
 | Windows | `libwinpthread-1.dll` | `mingw-w64` |
+| Web | `libpython3.*.a(*)` | `cpython` |
+| Web | `Hacl_*.o` | `cpython` |
+| Web | `Lib_Memzero0.o` | `cpython` |
+| Web | `libexpat.a(*)` | `expat` |
+| Web | `libmpdec.a(*)` | `mpdecimal` |
+| Web | `libffi.a(*)` | `libffi` |
+| Web | `libsqlite3.a(*)` | `sqlite` |
+| Web | `libbz2.a(*)` | `bzip2` |
+| Web | `libz.a(*)` | `zlib` |
+| Web | `libfreetype.a(*)` | `freetype` |
+| Web | `libtcod.a(*)` | `libtcod` |
+| Web | `libghostty-vt.a(*)` | `libghostty-vt` |
+| Web | `libSDL3.a(*)` | `sdl3` |
+| Web | `libSDL3_mixer.a(SDL_mixer*.c.o)` | `sdl3-mixer` |
+| Web | `libSDL3_mixer.a(decoder_wav.c.o)` | `sdl3-mixer` |
+| Web | `libSDL3_mixer.a(decoder_raw.c.o)` | `sdl3-mixer` |
+| Web | `libSDL3_mixer.a(decoder_sinewave.c.o)` | `sdl3-mixer` |
+| Web | `libSDL3_mixer.a(decoder_drflac.c.o)` | `dr-libs` |
+| Web | `libSDL3_mixer.a(decoder_drmp3.c.o)` | `dr-libs` |
+| Web | `libSDL3_mixer.a(decoder_stb_vorbis.c.o)` | `stb-vorbis` |
+| Web | `libSDL2.a(*)` | `sdl2` |
+| Web | `libSDL2_mixer*.a(*)` | `sdl2-mixer` |
+| Web | `libogg.a(*)` | `ogg-vorbis` |
+| Web | `libvorbis.a(*)` | `ogg-vorbis` |
+| Web | `libc.a(*)` | `emscripten` |
+| Web | `libc-*.a(*)` | `emscripten` |
+| Web | `libc++*.a(*)` | `emscripten` |
+| Web | `libcompiler_rt*.a(*)` | `emscripten` |
+| Web | `libdlmalloc*.a(*)` | `emscripten` |
+| Web | `libGL*.a(*)` | `emscripten` |
+| Web | `libhtml5.a(*)` | `emscripten` |
+| Web | `libsockets.a(*)` | `emscripten` |
+| Web | `libnoexit.a(*)` | `emscripten` |
+| Web | `libstubs*.a(*)` | `emscripten` |
 
 ## Shipped assets
 
@@ -147,11 +191,18 @@ assets are the game's business.
   dr_mp3 and stb_vorbis compiled in), both MinGW builds of the submodules, in place of SFML's
   DLLs and `openal32.dll`.
 * **Web** (`McRogueFace-<version>-WASM.zip`): `mcrogueface.wasm` and `mcrogueface.js` hold the
-  engine, CPython built for Emscripten, libtcod (LodePNG, utf8proc and stb_truetype at the commits
-  its build fetches), stb_image and stb_image_write, JSON for Modern C++, RapidXML, cgltf,
-  libghostty-vt, and the Emscripten ports SDL2, SDL2_mixer, libogg, libvorbis, FreeType, zlib, bzip2 and SQLite, with
-  Emscripten's runtime. `mcrogueface.data` holds the Python standard library, the scripts and
-  the assets, the engine font and its license among them.
+  engine, CPython built for Emscripten (with its Expat, libmpdec, libffi and HACL* code),
+  libtcod's FOV, path, noise, BSP and heightmap code (the linker takes none of LodePNG, utf8proc
+  or stb_truetype into the web build), stb_image and stb_image_write, JSON for Modern C++,
+  RapidXML, cgltf, libghostty-vt, and the Emscripten ports SDL2, SDL2_mixer, libogg, libvorbis,
+  FreeType, zlib, bzip2 and SQLite, with Emscripten's runtime. `mcrogueface.data` holds the
+  Python standard library, the scripts and the assets, the engine font and its license among
+  them. The Web rows above list what the linker took, from the build's link map.
+* **Web, SDL3 backend** (the same archive, from `make package-web-sdl3`): as above, with SDL 3
+  (`libSDL3.a`; its yuv2rgb code is linked, its HIDAPI and libm code are not) and SDL_mixer 3
+  (`libSDL3_mixer.a`, with dr_flac, dr_mp3 and stb_vorbis), both built for Emscripten from the
+  submodules (`tools/build_deps_wasm.sh`) and linked statically, in place of the SDL2, SDL2_mixer,
+  libogg and libvorbis ports. FreeType, zlib, bzip2 and SQLite are still Emscripten's ports.
 
 ## Software
 
@@ -2672,7 +2723,7 @@ file, which also covers the Unicode data compiled into it:
 Sean Barrett's single-file libraries (https://github.com/nothings/stb): stb_image 2.28 and
 stb_image_write 1.16 in the engine (`src/render/stb`, the copies SFML 2.6 vendors), in SFML and
 in the web renderer, stb_truetype in libtcod (1.20, its vendored
-copy, on Linux and Windows; the commit its build fetches on the web). Each is
+copy, on Linux and Windows; the web build links none of libtcod's stb_truetype code). Each is
 offered under the choice of licenses below; McRogueFace takes them as public domain.
 
     This software is available under 2 licenses -- choose whichever you prefer.
@@ -3289,7 +3340,9 @@ choice; it requires no notice in them.
 
 SDL 3.4.22 (https://libsdl.org), built from the `modules/SDL` submodule at the tag
 `release-3.4.22` (`tools/sdl3_common.sh`): `lib/libSDL3.so.0` in a Linux package of the SDL3
-backend, `SDL3.dll` in a Windows one.
+backend, `SDL3.dll` in a Windows one, and linked statically into `mcrogueface.wasm` in a web one
+(built for Emscripten by `tools/build_deps_wasm.sh`; the HIDAPI and libm notices below apply to
+the desktop libraries, the web build links neither).
 
     Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
 
@@ -3368,7 +3421,8 @@ And math functions from FreeBSD's libm (`src/libm`), under the SunPro notice the
 SDL_mixer 3.2.6 (https://github.com/libsdl-org/SDL_mixer), built from the `modules/SDL_mixer`
 submodule at the tag `release-3.2.6` with its built-in decoders only (WAV, dr_flac, dr_mp3,
 stb_vorbis; every external codec library off, `tools/sdl3_common.sh`): `lib/libSDL3_mixer.so.0`
-in a Linux package of the SDL3 backend, `SDL3_mixer.dll` in a Windows one.
+in a Linux package of the SDL3 backend, `SDL3_mixer.dll` in a Windows one, and linked statically
+into `mcrogueface.wasm` in a web one.
 
     Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
 
@@ -3407,7 +3461,7 @@ McRogueFace takes it as public domain.
 <a id="sdl2"></a>
 ### SDL2
 
-SDL2 2.32.8 (https://libsdl.org), Emscripten's port, linked into the web build.
+SDL2 2.32.8 (https://libsdl.org), Emscripten's port, linked into the SFML backend's web build.
 
     Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
 
@@ -3431,7 +3485,7 @@ SDL2 2.32.8 (https://libsdl.org), Emscripten's port, linked into the web build.
 ### SDL2_mixer
 
 SDL2_mixer 2.8.0 (https://github.com/libsdl-org/SDL_mixer), Emscripten's port with WAV and Ogg
-Vorbis support, linked into the web build.
+Vorbis support, linked into the SFML backend's web build.
 
     Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
 
@@ -3506,9 +3560,11 @@ in `PYTHON-LICENSE.txt`.)
 The web build is compiled with Emscripten 5.0.0 (https://emscripten.org). `mcrogueface.js` and
 `mcrogueface.wasm` contain Emscripten's runtime: its JavaScript support code (MIT or
 University of Illinois/NCSA, with a portion of Node.js under MIT), its C library, based on musl
-(MIT), and LLVM's libc++, libc++abi and compiler-rt, which are under the Apache License 2.0 with
-LLVM Exceptions; the exception waives the notice requirement for compiled code, so their text
-is not reproduced. Emscripten's MIT license, the Node.js notice and musl's license:
+(MIT), its other system libraries (HTML5, GL, sockets, stubs; MIT or NCSA, as the rest of
+Emscripten), its malloc, dlmalloc 2.8.6 (Doug Lea, released to the public domain under CC0,
+which requires no notice), and LLVM's libc++, libc++abi and compiler-rt, which are under the
+Apache License 2.0 with LLVM Exceptions; the exception waives the notice requirement for compiled
+code, so their text is not reproduced. Emscripten's MIT license, the Node.js notice and musl's license:
 
     Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file.
 
