@@ -40,7 +40,7 @@
 // a pass that re-enters an outer one's target. What can still go wrong between recording and
 // submitting is a change made outside the stream, and each is handled:
 //   - a texture/shader/target released while a recorded command names it is kept alive until
-//     the submit (render/Texture.h: recorded uses, collectReleased after submit);
+//     the submit (RECORDED USES below, collectReleased after submit);
 //   - an upload into a texture a recorded command samples is a bug (debug builds abort); the
 //     glyph cache writes a new page texture instead (GlyphCache::texture);
 //   - a readback reads only submitted pixels: read() flushes first (debug builds abort a
@@ -50,6 +50,17 @@
 //   - uniform snapshots are offsets into the frame's arena, resolved by the device at submit,
 //     and the arena is cleared only after the outermost pass has been submitted.
 // Recording happens on the device thread only (debug builds abort otherwise).
+//
+// RECORDED USES (#755 S8; #731 B6: per context). Each context notes, as it records, every
+// texture and shader a command names and every target a pass writes (a surface's backbuffer
+// by its SurfaceId), and forgets them when it has submitted. A texture, target or shader
+// released on the device thread while ANY live context names it is queued, and
+// collectReleased() destroys it once none does (render/Texture.h); so one context's submit
+// never frees what another context has recorded and not yet submitted. Uploading into a
+// texture any context has recorded a use of is a bug (assertNotRecorded, called by devices;
+// the glyph cache writes a new page instead, asking recordedUse()); reading a target or a
+// surface any context has an unsubmitted pass on reads stale pixels (assertNoRecordedWrite;
+// read() submits this context first).
 //
 // TRANSIENT TARGETS. transient(size) lends a render target for the rest of the frame (until
 // the outermost pass closes, after its submit): every use gets its own, so a later use never
@@ -89,9 +100,7 @@ class RenderContext {
 public:
     // Draws on `device`; its backbuffer passes are `surface`'s (made by the caller, which
     // destroys it after the context).
-    RenderContext(RenderDevice& device, SurfaceId surface) : device_(device), surface_(surface) {
-        frame_.surface = surface;
-    }
+    RenderContext(RenderDevice& device, SurfaceId surface);
     ~RenderContext();
     RenderContext(const RenderContext&) = delete;
     RenderContext& operator=(const RenderContext&) = delete;
@@ -197,6 +206,23 @@ public:
 
     RenderDevice& device() { return device_; }
     SurfaceId surface() const { return surface_; }
+
+    // ---- Recorded uses (see the note above) ----------------------------------------------
+    // This context has recorded, and not yet submitted, a command that samples `h` / a pass
+    // that draws into `h`.
+    bool hasRecordedUse(TextureHandle h) const;
+    bool hasRecordedWrite(TextureHandle h) const;
+    // Some live context has (for objects every window shares: glyph pages, a device's checks).
+    static bool recordedUse(TextureHandle h);
+    static bool recordedUse(ShaderHandle h);
+    static bool recordedWrite(TextureHandle h);
+    static bool recordedWrite(SurfaceId s);
+    // Debug builds: abort naming `what` when some context has a recorded use of `h` (an upload
+    // into it), or an unsubmitted pass on `h` or on surface `s` (a readback of it). Release
+    // builds: nothing. Called by devices.
+    static void assertNotRecorded(TextureHandle h, const char* what);
+    static void assertNoRecordedWrite(TextureHandle h, const char* what);
+    static void assertNoRecordedWrite(SurfaceId s, const char* what);
     Stats stats() const { return stats_; }
     void resetStats() { stats_ = {}; }
     // Targets in the transient pool, lent or free (tests and diagnostics).
@@ -228,9 +254,15 @@ private:
     void endOfFrame();            // the outermost pass closed (and was submitted)
     void noteTexture(TextureHandle t);
     void noteShader(ShaderHandle s);
+    // Recorded uses: noted as commands and passes are recorded, forgotten at submit().
+    void noteRecordedUse(TextureHandle h) { detail::noteUse(uses_, h); }
+    void noteRecordedUse(ShaderHandle h) { detail::noteUse(uses_, h); }
+    void noteRecordedWrite(TextureHandle target);   // null: this context's surface
+    void noteSubmitted() { detail::clearUses(uses_); }
 
     RenderDevice& device_;
     SurfaceId surface_;
+    detail::RecordedUses uses_;                       // listed by the registry while alive
     std::vector<PassState> passes_;
     std::vector<std::size_t> pass_base_;              // transforms_.size() as each pass opened
     std::vector<Affine2D> transforms_{Affine2D{}};   // [0] is identity, never popped; each

@@ -22,7 +22,8 @@
 
 #include "render/DeviceFactory.h"
 #include "render/RenderDevice.h"
-#include "render/Texture.h"   // assertDeviceThread, assertNotRecorded
+#include "render/Texture.h"   // assertDeviceThread
+#include "render/RenderContext.h"   // RenderContext::assertNotRecorded
 
 #include <string>
 #include <unordered_map>
@@ -85,7 +86,7 @@ public:
                 std::size_t row_bytes) override
     {
         assertDeviceThread("upload");
-        assertNotRecorded(h, "upload");
+        RenderContext::assertNotRecorded(h, "upload");
         const mcrf::Vector2u s = size(h, "upload");
         if (region.left < 0 || region.top < 0 || region.width <= 0 || region.height <= 0 ||
             unsigned(region.left + region.width) > s.x || unsigned(region.top + region.height) > s.y)

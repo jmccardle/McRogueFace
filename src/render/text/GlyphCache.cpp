@@ -3,6 +3,7 @@
 // THIRD_PARTY_LICENSES.md.
 #include "render/text/GlyphCache.h"
 #include "Display.h"
+#include "render/RenderContext.h"   // RenderContext::recordedUse
 
 #include <algorithm>
 #include <cstdio>
@@ -124,9 +125,9 @@ TextureHandle GlyphCache::texture(unsigned size)
     // #755 S8: a draw recorded earlier in this frame may sample the page texture. Changing it
     // under that draw (an upload of new glyphs, or growth) would change what the draw sees, so
     // the page gets a new texture holding all its pixels; the old one stays alive until the
-    // frame is submitted (its release is queued: render/Texture.h, recorded uses), with the
+    // frame is submitted (its release is queued: RenderContext.h, RECORDED USES), with the
     // size the recorded draw's texel coordinates were made for.
-    const bool recorded = p.texture && recordedUse(p.texture.handle());
+    const bool recorded = p.texture && RenderContext::recordedUse(p.texture.handle());
     if (!p.texture || p.texture_size != size_px || (p.dirty && recorded)) {
         TextureDesc desc;
         desc.size = size_px;

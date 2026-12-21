@@ -55,7 +55,7 @@ public:
     // whole target if the pass says so (else keep its contents), set its view, then its draws
     // in order; a pass with a null target draws into frame.surface's backbuffer. Never nested.
     // A texture, shader or target a command names stays alive until submit returns
-    // (render/Texture.h: recorded uses). Errors here are internal ones: the context
+    // (render/RenderContext.h: RECORDED USES). Errors here are internal ones: the context
     // validates what a caller can get wrong when it records.
     virtual void submit(const Frame&) = 0;
     // The surface's size: its window's, or the offscreen size. Never creates anything (#451).

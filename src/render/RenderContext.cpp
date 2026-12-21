@@ -24,7 +24,67 @@ namespace {
 constexpr unsigned kTransientIdleLimit = 240;
 } // namespace
 
-RenderContext::~RenderContext() = default;
+RenderContext::RenderContext(RenderDevice& device, SurfaceId surface)
+    : device_(device), surface_(surface) {
+    frame_.surface = surface;
+    detail::attachRecordedUses(&uses_);
+}
+
+RenderContext::~RenderContext() { detail::detachRecordedUses(&uses_); }
+
+// ---- Recorded uses ------------------------------------------------------------------------
+
+void RenderContext::noteRecordedWrite(TextureHandle target) {
+    if (target) detail::noteWrite(uses_, target);
+    else detail::noteWrite(uses_, surface_);
+}
+
+bool RenderContext::hasRecordedUse(TextureHandle h) const { return detail::hasUse(uses_, h); }
+bool RenderContext::hasRecordedWrite(TextureHandle h) const { return detail::hasWrite(uses_, h); }
+bool RenderContext::recordedUse(TextureHandle h) { return detail::anyUse(h); }
+bool RenderContext::recordedUse(ShaderHandle h) { return detail::anyUse(h); }
+bool RenderContext::recordedWrite(TextureHandle h) { return detail::anyWrite(h); }
+bool RenderContext::recordedWrite(SurfaceId s) { return detail::anyWrite(s); }
+
+void RenderContext::assertNotRecorded(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedUse(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: texture %u uploaded after a recorded use in "
+                     "the same frame (#755 S8: the recorded draw would see the new texels)\n",
+                     what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
+}
+
+void RenderContext::assertNoRecordedWrite(TextureHandle h, const char* what) {
+#ifndef NDEBUG
+    if (recordedWrite(h)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: target %u read while a recorded pass has not "
+                     "drawn it yet (#755 S8: submit first, RenderContext::read)\n", what, h.id);
+        std::abort();
+    }
+#else
+    (void)h; (void)what;
+#endif
+}
+
+void RenderContext::assertNoRecordedWrite(SurfaceId s, const char* what) {
+#ifndef NDEBUG
+    if (recordedWrite(s)) {
+        std::fprintf(stderr,
+                     "mcrogueface: internal error: %s: surface %u read while a recorded pass has not "
+                     "drawn it yet (#755 S8: submit first, RenderContext::read)\n", what, s.id);
+        std::abort();
+    }
+#else
+    (void)s; (void)what;
+#endif
+}
 
 void RenderContext::draw(const Vertex* vertices, std::size_t count, TextureHandle texture,
                          Pipeline pipeline, UniformSpan uniforms) {

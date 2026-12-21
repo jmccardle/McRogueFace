@@ -1019,7 +1019,11 @@ PyObject* renderShadersProbe(PyObject*, PyObject*)
 //     the old one lives until the submit);
 //   read_in_pass: a readback inside an open pass reads the submitted target, and the open
 //     pass resumes as if nothing happened;
-//   native_flushed: runNative's work runs with nothing recorded left unsubmitted.
+//   native_flushed: runNative's work runs with nothing recorded left unsubmitted;
+//   two_contexts (#731 B6): a second context on a second offscreen surface. A texture released
+//     while only that context has recorded a draw of it survives the engine context's submit,
+//     is drawn by the second context's, and is destroyed after it; the second surface's
+//     backbuffer has what its pass drew, at its own size.
 PyObject* renderDeferredProbe(PyObject*, PyObject*)
 {
     if (!McRFPy_API::game) {
@@ -1212,7 +1216,7 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
             {
                 auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
                 ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
-                ctx.runNative([&] { flushed = !R::recordedWrite(a.handle()); });
+                ctx.runNative([&] { flushed = !ctx.hasRecordedWrite(a.handle()); });
                 ctx.draw(rect(32.f, 0.f, 64.f, 32.f, blue));
             }
             const mcrf::Image img = dev.read(a.handle(), whole);
@@ -1220,6 +1224,48 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
                              PyBool_FromLong(flushed && img.getPixel(8, 8) == green && img.getPixel(40, 8) == blue));
         } else {
             throw std::runtime_error("the device has no native GL");
+        }
+        {
+            const mcrf::Vector2u S2(48, 24);
+            const R::SurfaceId s2 = dev.createSurface(nullptr, S2);
+            bool alive_after_other = false, destroyed = false, drawn = false, backbuffer = false;
+            {
+                R::RenderContext ctx2(dev, s2);
+                R::TextureDesc d;
+                d.size = mcrf::Vector2u(2, 1);
+                R::Texture tex = R::Texture::create(d);
+                const std::uint8_t px[8] = {255, 0, 0, 255, 0, 255, 0, 255};
+                dev.upload(tex.handle(), mcrf::IntRect(0, 0, 2, 1), px, 8);
+                const R::TextureHandle h = tex.handle();
+                R::Target b = R::Target::create(WH), a = R::Target::create(WH);
+                {
+                    auto pass2 = ctx2.beginPass(b, bg, R::View::pixels(WH));
+                    auto v = rect(0.f, 0.f, 64.f, 32.f, mcrf::Color::White);
+                    for (auto& q : v) q.uv = {q.pos.x == 0.f ? 0.f : 2.f, q.pos.y == 0.f ? 0.f : 1.f};
+                    ctx2.draw(v, h);
+                    tex.reset();   // queued: ctx2 names it
+                    {   // the engine's context draws and submits a whole frame meanwhile
+                        auto pass = ctx.beginPass(a, bg, R::View::pixels(WH));
+                        ctx.draw(rect(0.f, 0.f, 32.f, 32.f, green));
+                    }
+                    (void)dev.textureSize(h);   // throws DeviceError if that submit freed it
+                    alive_after_other = true;
+                }
+                try { (void)dev.textureSize(h); } catch (const R::DeviceError&) { destroyed = true; }
+                const mcrf::Image img = dev.read(b.handle(), whole);
+                drawn = img.getPixel(8, 8) == red && img.getPixel(56, 8) == green;
+                {
+                    auto pass2 = ctx2.beginBackbufferPass(blue, R::View::pixels(S2));
+                    ctx2.draw(rect(0.f, 0.f, 24.f, 24.f, red));
+                }
+                const mcrf::Image bb = ctx2.read({}, mcrf::IntRect(0, 0, int(S2.x), int(S2.y)));
+                backbuffer = bb.size() == S2 && dev.backbufferSize(s2) == S2 &&
+                             bb.getPixel(4, 4) == red && bb.getPixel(40, 20) == blue &&
+                             !ctx2.hasTarget();
+            }
+            dev.destroySurface(s2);
+            mcrf::dict_steal(out.get(), "two_contexts",
+                             PyBool_FromLong(alive_after_other && destroyed && drawn && backbuffer));
         }
         mcrf::dict_steal(out.get(), "scope_balanced", PyBool_FromLong(!ctx.hasTarget()));
     } catch (const std::exception& e) {

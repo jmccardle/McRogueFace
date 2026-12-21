@@ -38,7 +38,8 @@
 #include "render/DeviceFactory.h"
 #include "render/RenderDevice.h"
 #include "render/ShaderDialect.h"
-#include "render/Texture.h"   // assertDeviceThread, assertNotRecorded, assertNoRecordedWrite
+#include "render/Texture.h"   // assertDeviceThread
+#include "render/RenderContext.h"   // RenderContext::assertNotRecorded, assertNoRecordedWrite
 #include "backend/sdl3/Sdl3Context.h"
 #include "backend/sdl3/Sdl3GL.h"
 #include "backend/sdl3/Sdl3Window.h"
@@ -351,7 +352,7 @@ public:
                 std::size_t row_bytes) override
     {
         assertDeviceThread("upload");
-        assertNotRecorded(h, "Sdl3Device::upload");   // #755 S8
+        RenderContext::assertNotRecorded(h, "Sdl3Device::upload");   // #755 S8
         TextureSlot& s = slot(h, "upload");
         if (s.target) throw DeviceError("Sdl3Device::upload: a render target is drawn into, not uploaded to");
         if (s.origin != Origin::TopLeft)
@@ -384,7 +385,7 @@ public:
     Image read(TextureHandle h, mcrf::IntRect region) override
     {
         assertDeviceThread("read");
-        assertNoRecordedWrite(h, "Sdl3Device::read");   // #755 S8
+        RenderContext::assertNoRecordedWrite(h, "Sdl3Device::read");   // #755 S8
         const TextureSlot& s = slot(h, "read");
         if (region.left < 0 || region.top < 0 || region.width < 0 || region.height < 0 ||
             unsigned(region.left + region.width) > s.size.x || unsigned(region.top + region.height) > s.size.y)
@@ -406,7 +407,7 @@ public:
     Image readBackbuffer(SurfaceId id) override
     {
         assertDeviceThread("readBackbuffer");
-        assertNoRecordedWrite(TextureHandle{}, "Sdl3Device::readBackbuffer");   // #755 S8
+        RenderContext::assertNoRecordedWrite(id, "Sdl3Device::readBackbuffer");   // #755 S8
         const SurfaceSlot& surf = surface(id, "readBackbuffer");
         if (surf.window) {
             acquireBackbuffer(id);

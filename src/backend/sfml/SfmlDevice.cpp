@@ -1,5 +1,6 @@
 #include "backend/sfml/SfmlDevice.h"
 #include "render/Texture.h"   // assertDeviceThread
+#include "render/RenderContext.h"   // RenderContext::assertNotRecorded, assertNoRecordedWrite
 #include "render/DeviceFactory.h"
 #include "render/ShaderDialect.h"
 #include "backend/sfml/SfmlWindow.h"   // the sf::RenderWindow behind a platform::Window
@@ -178,7 +179,7 @@ mcrf::Vector2u SfmlDevice::textureSize(TextureHandle h) const {
 void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_t* rgba,
                         std::size_t row_bytes) {
     assertDeviceThread("upload");
-    assertNotRecorded(h, "SfmlDevice::upload");   // #755 S8
+    RenderContext::assertNotRecorded(h, "SfmlDevice::upload");   // #755 S8
     TextureSlot& s = slot(h, "upload");
     if (s.target) throw DeviceError("SfmlDevice::upload: a render target is drawn into, not uploaded to");
     if (s.origin != Origin::TopLeft)
@@ -203,7 +204,7 @@ void SfmlDevice::upload(TextureHandle h, mcrf::IntRect region, const std::uint8_
 
 Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
     assertDeviceThread("read");
-    assertNoRecordedWrite(h, "SfmlDevice::read");   // #755 S8
+    RenderContext::assertNoRecordedWrite(h, "SfmlDevice::read");   // #755 S8
     const TextureSlot& s = slot(h, "read");
     const sf::Image img = s.sampled().copyToImage();
     if (s.origin == Origin::TopLeft) return toImage(img, region);
@@ -230,7 +231,7 @@ Image SfmlDevice::read(TextureHandle h, mcrf::IntRect region) {
 
 Image SfmlDevice::readBackbuffer(SurfaceId surf) {
     assertDeviceThread("readBackbuffer");
-    assertNoRecordedWrite(TextureHandle{}, "SfmlDevice::readBackbuffer");   // #755 S8
+    RenderContext::assertNoRecordedWrite(surf, "SfmlDevice::readBackbuffer");   // #755 S8
     sf::RenderTarget& bb = backbuffer(surf, "readBackbuffer");
     if (auto* rt = dynamic_cast<sf::RenderTexture*>(&bb)) {
         rt->display();   // what has been drawn so far
