@@ -39,6 +39,7 @@
 #   make wasm-sdl3    - The same for the web (full game + REPL shell) in build-emscripten-sdl3/
 #   make package-linux-sdl3   - dist/sdl3/McRogueFace-<v>-Linux.tar.gz, from build-sdl3/
 #   make package-windows-sdl3 - dist/sdl3/McRogueFace-<v>-Windows.zip, from build-windows-sdl3/
+#   make package-web-sdl3     - dist/sdl3/McRogueFace-<v>-WASM.zip, from build-wasm-game-sdl3/
 #   make playground-sdl3 / wasm-game-sdl3 - the playground / clean game web builds on SDL3
 #   make test-wasm-sdl3 - run_wasm_tests.py on both SDL3 web builds, key tests on the playground
 #
@@ -75,7 +76,7 @@
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
 .PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3 playground-sdl3 wasm-game-sdl3 test-wasm-sdl3
-.PHONY: package-linux-sdl3 package-windows-sdl3
+.PHONY: package-linux-sdl3 package-windows-sdl3 package-web-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
@@ -345,13 +346,14 @@ sdl3-shots: sdl3
 	@if [ -n "$(SHOT_BASE)" ]; then python3 tools/shot_diff.py $(SHOT_BASE) $(SDL3_SHOTS)/core; fi
 
 # #731 plan 11.1: the suite on build-sdl3, packaging included (tests/packaging/ packages the
-# build under test, and build-windows-sdl3 when it exists; the Windows tests SKIP without it),
+# build under test, and build-windows-sdl3 / build-wasm-game-sdl3 when they exist; the Windows
+# and web packaging tests SKIP without them),
 # then the shots on both GL flavours (sdl3-shots; pass SHOT_BASE=<the SFML baseline> to diff
 # against it too). sdl3-hooks-test: the suite on the hooks build, where the _mcrf_testhooks
 # tests run instead of SKIP (packaging excluded: package-engine refuses a hooks build).
 sdl3-test: sdl3
 	cd tests && MCRF_BUILD_DIR=../build-sdl3 MCRF_WINDOWS_BUILD_DIR=../build-windows-sdl3 \
-		python3 run_tests.py -j $(TEST_JOBS) $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/sdl3-test.xml)
+		MCRF_WEB_BUILD_DIR=../build-wasm-game-sdl3 python3 run_tests.py -j $(TEST_JOBS) $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/sdl3-test.xml)
 	$(MAKE) sdl3-shots SHOT_BASE=$(SHOT_BASE)
 
 sdl3-hooks-test: sdl3-hooks
@@ -607,10 +609,20 @@ package-windows-sdl3: windows-sdl3 sdl3
 	@BUILD_DIR=build-sdl3 WINDOWS_BUILD_DIR=build-windows-sdl3 DIST_DIR=dist/sdl3 ./tools/package.sh windows
 
 # The release web zip (#474): flat, index.html at the root, from the game-shell build.
-# What it contains is defined once, in mcrf_project.runtime.web_archive.
+# What it contains is defined once, in mcrf_project.runtime.web_archive. First, the licence
+# gate on what the .wasm links (the build's link map against THIRD_PARTY_LICENSES.md's Web rows):
+# a .wasm cannot be read for it afterwards, so it runs here, before the zip exists.
 package-web: linux wasm-game
+	@python3 tools/license_notices.py build-wasm-game web-build
 	@./build/mcrogueface -m mcrf_project package-web --build build-wasm-game \
 		--version "$$(tools/version.sh)" --out dist
+
+# The SDL3 backend's web zip (#731), beside the shim's until the default flips (B9): the same
+# definition and gate, from the SDL3 game-shell build, packaged by the SDL3 engine, into dist/sdl3.
+package-web-sdl3: sdl3 wasm-game-sdl3
+	@python3 tools/license_notices.py build-wasm-game-sdl3 web-build
+	@./build-sdl3/mcrogueface -m mcrf_project package-web --build build-wasm-game-sdl3 \
+		--version "$$(tools/version.sh)" --out dist/sdl3
 
 # Emscripten / WebAssembly targets
 # Requires: source ~/emsdk/emsdk_env.sh (or wherever your emsdk is installed)
