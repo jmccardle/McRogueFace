@@ -62,6 +62,7 @@ PyObject* PyWindow::instance()
         PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
         return NULL;
     }
+    // main window: mcrfpy.window
     return pyobject_for(game->mainWindow());
 }
 

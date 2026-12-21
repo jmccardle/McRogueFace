@@ -404,13 +404,23 @@ public:
     // std::logic_error for an id there is no window for.
     mcrf::EngineWindow& window(mcrf::WindowId id);
     const mcrf::EngineWindow& window(mcrf::WindowId id) const;
+    // #732 S5a: the windows in id order. Iterate by index: a callback may open a window.
+    size_t windowCount() const { return windows.size(); }
+    mcrf::EngineWindow& windowAt(size_t i) { return *windows[i]; }
+    // The window showing `scene` (a scene is shown in at most one window, plan Q7), or nullptr.
+    mcrf::EngineWindow* windowShowing(const std::string& scene);
+    mcrf::EngineWindow* windowShowing(const Scene* scene);
+    // The window whose engine overlay holds `d`, or nullptr.
+    mcrf::EngineWindow* windowWithOverlayContent(const UIDrawable& d);
     // Window 0, for the whole run (#732: never reassigned). Engine code that is per window
     // takes the window (an EngineWindow&, or the id an event carries); mainWindow() is what is
     // truly the main window's: mcrfpy.window and current_scene, --screenshot, the frame loop's
     // pacing, the profiler, the keyboard and mouse modules (#732 S5a).
+    // main window: the window the engine was made with (window 0)
     mcrf::EngineWindow& mainWindow() { return *windows.front(); }
     const mcrf::EngineWindow& mainWindow() const { return *windows.front(); }
     // The main window's current scene's name (mcrfpy.current_scene is mcrfpy.window.scene).
+    // main window: mcrfpy.current_scene
     const std::string& sceneName() const { return mainWindow().scene; }
     
     // Profiling metrics (struct defined above class)
@@ -444,12 +454,15 @@ public:
     void setPause(bool);
     // #755: the platform window, or nullptr headless. Window state (title, size, focus,
     // cursor) goes through this, never through getWindow().
+    // main window: the profiler, --screenshot and the module-level queries
     mcrf::platform::Window* platformWindow() { return mainWindow().platform.get(); }
     // #755: the context render() draws through. A render outside a frame (a snapshot, a test
     // hook) opens its own pass on it, on its own target.
+    // main window: drawing outside a window's frame (3D's helpers, captures by default)
     mcrf::render::RenderContext& renderContext() { return *mainWindow().context; }
     // The size of the main window's render target, whether or not it has been created
     // (EngineWindow::renderSize; automation.size()).
+    // main window: mcrfpy.automation's default window
     mcrf::Vector2u renderSize() const { return mainWindow().renderSize(); }
     void run();
     // #557: leave the process the way a top-level sys.exit() does, for the SystemExit a
@@ -472,6 +485,7 @@ public:
     bool isHeadless() const { return headless; }
     // #591: whether the window has keyboard focus, as the focus events last reported it
     // (mcrfpy.window.focused). Headless starts focused.
+    // main window: mcrfpy.window's focus
     bool isWindowFocused() const { return mainWindow().input.focused; }
     const McRogueFaceConfig& getConfig() const { return config; }
     void setAutoExitAfterExec(bool enabled) { config.auto_exit_after_exec = enabled; }
@@ -500,16 +514,19 @@ public:
 
     // #601: the pointer in game coordinates, as of the last mouse event (real or injected).
     // What click handlers, automation.position() and mcrfpy.Mouse.pos report.
+    // main window: mcrfpy.mouse
     mcrf::Vector2f pointerPosition() const { return mainWindow().input.pointer; }
 
     // #497: the modifiers carried by the key event handled most recently (mcrfpy.keyboard).
     // They come from the event stream, never from polling the hardware, so synthesized
     // events and queued events agree with what on_key is being told. Cleared on focus loss.
     using KeyModifiers = mcrf::Modifiers;
+    // main window: mcrfpy.keyboard
     const KeyModifiers& keyModifiers() const { return mainWindow().input.mods; }
     // #549: true when the key event noted most recently was an auto-repeat (a KeyPressed
     // for a key that is already held). The engine tracks held keys itself, from the event
     // stream, on every backend. routeEvent() updates it once per event, first.
+    // main window: mcrfpy.keyboard
     bool keyEventIsRepeat() const { return mainWindow().input.key_event_repeat; }
     // #613: is this key held for the GAME (mcrfpy.keyboard[key] / .pressed)? The key events
     // the game was given decide it: PRESSED/REPEATED set, RELEASED clears, focus loss clears
@@ -669,6 +686,7 @@ public:
     // Window property accessors: the main window's (mcrfpy.window, whose properties still read
     // window 0); #732 S5a: the overloads taking an EngineWindow& are that window's. vsync and
     // framerate_limit are the frame loop's, set on the main window.
+    // main window: mcrfpy.window's accessors (other windows take an EngineWindow&)
     const std::string& getWindowTitle() const { return mainWindow().title; }
     void setWindowTitle(const std::string& title) { setWindowTitle(mainWindow(), title); }
     void setWindowTitle(mcrf::EngineWindow& w, const std::string& title);
@@ -721,6 +739,7 @@ public:
     // mcrf::NoDisplayError without a display.
     // The main window's (automation.screenshot() without window=, --screenshot); #732 S5a: the
     // overload is `w`'s, drawn through its context into its capture target, in its view.
+    // main window: automation.screenshot() / --screenshot default
     bool captureFrame(mcrf::Image& out, bool with_overlay = false) { return captureFrame(mainWindow(), out, with_overlay); }
     bool captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay = false);
     // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have

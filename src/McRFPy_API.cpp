@@ -2573,14 +2573,10 @@ PyObject* McRFPy_API::_setScale(PyObject* self, PyObject* args) {
 }
 
 void McRFPy_API::markSceneNeedsSort() {
-    // Mark the current scene as needing a z_index sort
-    auto scene = game->currentScene();
-    if (scene && scene->ui_elements) {
-        // Cast to PyScene to access ui_elements_need_sort
-        PyScene* pyscene = dynamic_cast<PyScene*>(scene);
-        if (pyscene) {
-            pyscene->ui_elements_need_sort = true;
-        }
+    // Mark every shown scene (#732 S5a: each window's) as needing a z_index sort
+    for (size_t i = 0; i < game->windowCount(); ++i) {
+        auto* pyscene = dynamic_cast<PyScene*>(game->currentScene(game->windowAt(i)));
+        if (pyscene && pyscene->ui_elements) pyscene->ui_elements_need_sort = true;
     }
 }
 

@@ -259,10 +259,10 @@ bool requestFocus(const std::shared_ptr<UIDrawable>& d)
     if (!d) return false;
     auto* game = McRFPy_API::game;
     if (!game) return false;
-    auto& overlay = game->overlay();
-    if (overlay.contains(*d)) {
-        if (!overlay.focusable(*d)) return false;
-        overlay.setFocus(game->windowInput(0), d);
+    // #732 S5a: the overlay of the window that holds it
+    if (mcrf::EngineWindow* w = game->windowWithOverlayContent(*d)) {
+        if (!w->overlay.focusable(*d)) return false;
+        w->overlay.setFocus(w->input, d);
         return true;
     }
     auto scene = d->owningScene();

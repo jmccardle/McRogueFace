@@ -1059,7 +1059,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_DESC("Render the current state and save it to the specified file."),
          MCRF_ARGS_START
          MCRF_ARG("filename", "Path to the output image file (PNG, JPG, etc.)")
-         MCRF_ARG("window", "The window (a mcrfpy.Window) to send it to; None: the main window")
+         MCRF_ARG("window", "The window (a mcrfpy.Window) to read or capture; None: the main window")
          MCRF_RETURNS("True if the file was saved successfully, False otherwise")
          MCRF_RAISES("RuntimeError", "If the game engine or render target is not initialized")
          MCRF_NOTE("Draw, then capture: every call renders the scene as it is at that moment into an offscreen target and saves that, synchronously, wherever it is called -- inside a Timer or other callback or outside one, headless or windowed alike. A capture inside a callback includes that callback's changes so far; two calls with a change in between give two different images. It advances no simulation time and does not touch the window; the profiler overlay and the developer tools (the engine overlay) are not in it. Each call costs one render. Raises RuntimeError if called while a frame is being rendered (e.g. from a warnings hook): there is no complete frame yet.")
@@ -1070,7 +1070,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_SIG("(*, window: Window | None = None)", "Vector"),
          MCRF_DESC("Get the mouse position: where the last mouse event, injected by automation or real, put the pointer."),
          MCRF_ARGS_START
-         MCRF_ARG("window", "The window (a mcrfpy.Window) to send it to; None: the main window")
+         MCRF_ARG("window", "The window (a mcrfpy.Window) to read or capture; None: the main window")
          MCRF_RETURNS("Vector: the position in game coordinates ((0, 0) before any mouse event)")
      )},
     {"size", (PyCFunction)McRFPy_Automation::_size, METH_VARARGS | METH_KEYWORDS,
@@ -1078,7 +1078,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_SIG("(*, window: Window | None = None)", "Vector"),
          MCRF_DESC("Get the current screen (render target) size as a Vector."),
          MCRF_ARGS_START
-         MCRF_ARG("window", "The window (a mcrfpy.Window) to send it to; None: the main window")
+         MCRF_ARG("window", "The window (a mcrfpy.Window) to read or capture; None: the main window")
          MCRF_RETURNS("Vector: screen width and height in pixels")
      )},
     {"onScreen", (PyCFunction)McRFPy_Automation::_onScreen, METH_VARARGS | METH_KEYWORDS,
@@ -1089,7 +1089,7 @@ static PyMethodDef automationMethods[] = {
          MCRF_ARG("x", "X coordinate (int), when passing two separate int arguments")
          MCRF_ARG("y", "Y coordinate (int), when passing two separate int arguments")
          MCRF_ARG("pos", "Position as (x, y) tuple, [x, y] list, or Vector")
-         MCRF_ARG("window", "The window (a mcrfpy.Window) to send it to; None: the main window")
+         MCRF_ARG("window", "The window (a mcrfpy.Window) to read or capture; None: the main window")
          MCRF_RETURNS("True if the position is on screen, False otherwise")
      )},
 
