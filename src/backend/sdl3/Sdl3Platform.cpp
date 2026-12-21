@@ -56,6 +56,16 @@ void initVideo()
         // Q3: X11 before Wayland. A hint, so SDL_VIDEO_DRIVER in the environment still wins.
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
 #endif
+#if defined(__EMSCRIPTEN__)
+        // The web (#731 B7, plan section 10). The window is the page's #canvas (the shells'
+        // element, which GameEngine sizes from). Keys are read from the canvas, not from the
+        // whole page (SDL's default, "#window"): the playground's code editor and REPL
+        // (shell.html) then get their own keystrokes, and SDL never calls preventDefault() on
+        // them. The canvas takes the keyboard when it has the focus, which a click on it gives
+        // (tabindex, and the shells focus it on mousedown).
+        SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR, "#canvas");
+        SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
+#endif
         return true;
     }();
     (void)main_ready;
@@ -259,6 +269,15 @@ public:
 
     bool applyVsync()
     {
+#if defined(__EMSCRIPTEN__)
+        // The browser presents the canvas with the page, in step with the display, whatever
+        // the swap interval: there is no tearing to prevent. SDL's Emscripten driver turns a
+        // swap interval into emscripten_set_main_loop_timing() (0: setTimeout(0), as fast as
+        // the page allows), which would replace the frame pacing GameEngine sets from
+        // framerate_limit. So nothing is asked of SDL; the setting is kept and read back.
+        vsync_ = vsync_requested_;
+        return true;
+#else
         if (SDL_GL_SetSwapInterval(vsync_requested_ ? 1 : 0)) {
             vsync_ = vsync_requested_;
             return true;
@@ -268,10 +287,15 @@ public:
                                         SDL_GetError() + "); frames are not synchronised");
         vsync_ = false;
         return false;
+#endif
     }
 
     void waitForFrameLimit()
     {
+#if defined(__EMSCRIPTEN__)
+        // The browser runs the frames (GameEngine's emscripten_set_main_loop_timing is the
+        // limit, plan 7.1). Sleeping here would block the page's only thread.
+#else
         // As SFML's Window::display(): sleep out what is left of 1/limit since the last
         // present, then start counting the next frame.
         if (frame_limit_ > 0) {
@@ -281,6 +305,7 @@ public:
                 SDL_DelayPrecise(period - (now - last_present_ns_));
         }
         last_present_ns_ = SDL_GetTicksNS();
+#endif
     }
 
 private:

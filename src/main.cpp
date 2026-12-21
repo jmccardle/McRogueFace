@@ -107,7 +107,17 @@ int main(int argc, char* argv[])
 
 int run_game_engine(const McRogueFaceConfig& config)
 {
+#ifdef __EMSCRIPTEN__
+    // The browser's main loop outlives main(): GameEngine::run() hands the engine to
+    // emscripten_set_main_loop_arg(..., simulate_infinite_loop=1), which leaves main() by
+    // throwing, and every later frame calls back into it. A GameEngine on this function's stack
+    // would be freed by then: with C++ exceptions compiled in (#769), each frame of the unwind
+    // restores the stack pointer and the next calls overwrite it. The page owns the engine for
+    // its whole life, so it is never deleted (the loop calls cleanup() when the game quits).
+    GameEngine& g = *new GameEngine(config);
+#else
     GameEngine g(config);
+#endif
     // #584: --screenshot draws what scripts/game.py set up, saves it and exits; no frames.
     // (A game.py that raised has failed the run already, #581: run() exits 1 at once.)
     if (config.take_screenshot && !McRFPy_API::shouldExit()) {

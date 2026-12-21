@@ -21,13 +21,15 @@ the inherited DISPLAY is never used (a desktop session would render the suite on
 Each worker runs its tests in its own scratch directory, <project root>/.test-worker-<k>/, that
 looks like the build directory (assets, scripts, lib and the executables are symlinked in;
 everything a test writes lands in the worker's own directory) with a private TMPDIR.
-tests/packaging/ stays serial, after the parallel phase (SERIAL_DIRS): every test there runs
-tools/package.sh, which packages build/ itself and writes the shared dist/ directory.
+tests/packaging/ stays serial, after the parallel phase (SERIAL_DIRS): the tests there package
+the build under test (BUILD_DIR; MCRF_WINDOWS_BUILD_DIR for Windows), write into it and into
+the shared dist/ directory.
 With -j 1 (the default) nothing changes: tests run one at a time in BUILD_DIR on whatever
 DISPLAY the caller provides (e.g. an outer xvfb-run).
 
 Environment variables:
     MCRF_BUILD_DIR          Build directory (default: ../build)
+    MCRF_WINDOWS_BUILD_DIR  Windows build the packaging tests package (default: ../build-windows)
     MCRF_LIB_DIR            Library directory for LD_LIBRARY_PATH (default: ../__lib)
     MCRF_TIMEOUT_MULTIPLIER Multiply per-test timeout (default: 1, use 50 for valgrind)
 """
@@ -49,6 +51,12 @@ TESTS_DIR = Path(__file__).parent
 BUILD_DIR = Path(os.environ.get('MCRF_BUILD_DIR', str(TESTS_DIR.parent / "build")))
 LIB_DIR = Path(os.environ.get('MCRF_LIB_DIR', str(TESTS_DIR.parent / "__lib")))
 MCROGUEFACE = BUILD_DIR / "mcrogueface"
+# The Windows build the packaging tests package (#731: build-windows-sdl3 for the SDL3 backend).
+# Made absolute and exported, so the tests (tests/packaging/_builds.py) read the same directory.
+WINDOWS_BUILD_DIR = Path(os.environ.get('MCRF_WINDOWS_BUILD_DIR') or TESTS_DIR.parent / "build-windows").resolve()
+os.environ['MCRF_WINDOWS_BUILD_DIR'] = str(WINDOWS_BUILD_DIR)
+# Its executable as EXTERNAL_INPUTS names files: relative to the project root, never absolute.
+WINDOWS_EXE = os.path.relpath(WINDOWS_BUILD_DIR / "mcrogueface.exe", TESTS_DIR.parent.resolve())
 DEFAULT_TIMEOUT = 10  # seconds per test
 
 # Sanitizer error patterns to scan for in stderr
@@ -137,9 +145,9 @@ EXTERNAL_INPUTS = {
     "unit/test_stubs.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
     # `mcrf_project init` copies the stubs into typings/ (#513: its only fresh-clone failure)
     "integration/mcrf_project_test.py": (["stubs/mcrfpy.pyi"], _GENERATED_DOCS),
-    "packaging/network_stdlib_packaged_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
-    "packaging/issue_675_windows_dll_closure_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and llvm-readobj)"),
-    "packaging/license_notices_windows_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build"),
+    "packaging/network_stdlib_packaged_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and wine)"),
+    "packaging/issue_675_windows_dll_closure_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and llvm-readobj)"),
+    "packaging/license_notices_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_716_ubsan_handlers_from_libubsan_test.py": (["build-asan/mcrogueface"], "needs a `make asan` build"),
@@ -665,9 +673,9 @@ def main():
     #
     # Exists for the alternate-build targets (debug-test/asan-test/tsan-test/
     # valgrind-test). Those point MCRF_BUILD_DIR at build-debug/build-asan/build-tsan,
-    # but tests/packaging/ drives tools/package.sh, which packages the RELEASE build/
-    # no matter what the suite is driving -- so it is orthogonal to sanitizer coverage
-    # and would fail outright in a job that never built build/. Excluding a directory
+    # and tests/packaging/ packages the build under test, which package-engine refuses for
+    # a debug, sanitizer or hooks build (packages are made from Release builds) -- so it is
+    # orthogonal to sanitizer coverage. Excluding a directory
     # is deliberate and visible at the invocation site; it is not a test quietly
     # skipping itself, and the default run (and CI's release job) still includes
     # everything.

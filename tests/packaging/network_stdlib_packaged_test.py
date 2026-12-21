@@ -40,6 +40,7 @@ THIS_FILE = Path(__file__).resolve()
 PROJECT_ROOT = THIS_FILE.parent.parent.parent
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DIST_DIR = PROJECT_ROOT / "dist"
+from _builds import ENGINE_DIR  # noqa: E402  (the build under test, #731)
 
 SUCCESS_MARKER = "NETWORK_STDLIB_PROBE_OK"
 
@@ -179,9 +180,9 @@ def find_expected_tarball(version):
 
 def check_release_build_present():
     """
-    tools/package.sh packages PROJECT_ROOT/build -- the Release build -- no matter
-    which build directory the suite itself is being driven from. Say so plainly
-    instead of letting package.sh fail with a bare 'Linux build not found'.
+    tools/package.sh packages BUILD_DIR, which this test sets to the build under
+    test (the engine running it: build/, or build-sdl3/ for the SDL3 backend, #731).
+    Say so plainly instead of letting package.sh fail with a bare 'Linux build not found'.
 
     The alternate-build suites (make debug-test / asan-test / tsan-test /
     valgrind-test) point MCRF_BUILD_DIR at build-debug/build-asan/build-tsan and
@@ -189,14 +190,15 @@ def check_release_build_present():
     to sanitizer coverage. If you are seeing this failure from one of those, the
     exclusion was dropped.
     """
-    exe = PROJECT_ROOT / "build" / "mcrogueface"
+    exe = ENGINE_DIR / "mcrogueface"
     if not exe.is_file():
-        fail("Release build not found at %s. tools/package.sh packages build/ "
+        fail("Release build not found at %s. tools/package.sh packages BUILD_DIR "
              "specifically; run `make` from the project root first." % exe)
 
 
 def run_packaging():
-    result = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=120)
+    result = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=120,
+                 env=dict(os.environ, BUILD_DIR=str(ENGINE_DIR)))
     if result.returncode != 0:
         print("--- tools/package.sh stdout ---")
         print(result.stdout)

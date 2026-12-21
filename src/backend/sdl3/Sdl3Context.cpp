@@ -20,6 +20,19 @@ using mcrf::render::DeviceError;
 enum class Want { Either, Core, ES };
 
 // MCRF_GL: unset or empty = core then ES; "core" or "es" = that one only.
+#if defined(__EMSCRIPTEN__)
+// The web has only WebGL 2, which is OpenGL ES 3.0 (#731 B7). SDL's Emscripten driver makes a
+// WebGL 2 context for any major version 3 request whatever the profile, so a "core" attempt
+// would succeed and the device would then compile `#version 330 core` shaders, which WebGL
+// refuses: ES is the only request made here.
+Want wanted()
+{
+    const char* v = std::getenv("MCRF_GL");   // Emscripten's ENV: unset unless a page sets it
+    if (!v || !*v || std::string(v) == "es") return Want::ES;
+    throw DeviceError("MCRF_GL='" + std::string(v) + "': the web build has only OpenGL ES 3.0 "
+                      "(WebGL 2); it must be 'es' or unset");
+}
+#else
 Want wanted()
 {
     const char* v = std::getenv("MCRF_GL");
@@ -30,6 +43,7 @@ Want wanted()
     throw DeviceError("MCRF_GL='" + s + "': it must be 'core' (OpenGL 3.3 core) or 'es' "
                       "(OpenGL ES 3.0), or unset (core, else ES)");
 }
+#endif
 
 #if !defined(__EMSCRIPTEN__)
 void* loadProc(const char* name)
@@ -52,7 +66,14 @@ void applyGLAttributes(bool es)
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+#if defined(__EMSCRIPTEN__)
+    // The canvas is composited into the page: with an alpha channel (SDL asks WebGL for one
+    // when ALPHA_SIZE > 0) a pixel the engine leaves translucent would show the page behind
+    // it. A desktop window ignores its alpha, and the shim's canvas had none: neither here.
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+#else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);

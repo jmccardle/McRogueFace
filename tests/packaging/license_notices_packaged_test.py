@@ -9,8 +9,9 @@ and nothing for the bundled libFLAC, the Windows DLLs or the web build.
   2. a real Linux package (mcrf_project package-engine) has LICENSE.md and
      THIRD_PARTY_LICENSES.md at its root, byte-identical to this tree's, and every shared
      library in it (lib/, extension modules included) is covered by a shipped-libraries row
-  3. the gate has teeth: with the libFLAC row removed the check names lib/libFLAC.so.*, and
-     with the `flac` summary entry removed it names that entry
+  3. the gate has teeth: with the libtcod row removed the check names lib/libtcod.so.2 (every
+     backend's package ships libtcod), and with the `libtcod` summary entry removed it names
+     that entry
   4. assets (#717): the package's assets/ is exactly cmake/engine_assets.txt, every file in it
      has a row in the shipped-assets table, and the gate has teeth: a stray file added to the
      unpacked package is named, a removed row is named, a web loader's preload manifest is
@@ -28,8 +29,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "build" / "mcrogueface"
+from _builds import ENGINE, ROOT  # the build under test (#731)
 sys.path.insert(0, str(ROOT / "tools"))
 import license_notices as ln  # noqa: E402
 from mcrf_project.errors import ProjectError  # noqa: E402
@@ -74,17 +74,17 @@ with tempfile.TemporaryDirectory() as tmp:
           % "".join("\n    " + p for p in problems))
 
     print("3. the check fails, naming the library, when an entry is missing")
-    flac = [f for f in libs if f.startswith("lib/libFLAC.so.")]
-    check(len(flac) == 1, "the package ships one libFLAC (%s)" % flac)
-    without_row = "\n".join(l for l in doc.splitlines() if "`lib/libFLAC.so.*`" not in l)
-    check(without_row != doc, "the doc has a libFLAC row to remove")
+    tcod = [f for f in libs if f.startswith("lib/libtcod.so.")]
+    check(len(tcod) == 1, "the package ships one libtcod (%s)" % tcod)
+    without_row = "\n".join(l for l in doc.splitlines() if "`lib/libtcod.so.*`" not in l)
+    check(without_row != doc, "the doc has a libtcod row to remove")
     missed = ln.unlisted(without_row, libs, "linux")
-    check(len(missed) == 1 and flac and flac[0] in missed[0],
-          "without the libFLAC row exactly %s is reported: %s" % (flac, missed))
-    without_entry = "\n".join(l for l in doc.splitlines() if not l.startswith("| `flac` |"))
+    check(len(missed) == 1 and tcod and tcod[0] in missed[0],
+          "without the libtcod row exactly %s is reported: %s" % (tcod, missed))
+    without_entry = "\n".join(l for l in doc.splitlines() if not l.startswith("| `libtcod` |"))
     missed = ln.doc_problems(without_entry)
-    check(any("`flac`" in p and "libFLAC" in p for p in missed),
-          "without the `flac` summary entry its row is reported: %s" % missed)
+    check(any("`libtcod`" in p and "libtcod.so" in p for p in missed),
+          "without the `libtcod` summary entry its row is reported: %s" % missed)
 
     print("4. every shipped asset is listed and licensed")
     from mcrf_project import runtime

@@ -362,6 +362,112 @@ jobs:
             exit 1
           fi
 
+  # #731: the SDL3 backend beside SFML until it becomes the default (B9). The suite on
+  # build-sdl3 (packaging included: tests/packaging/ packages the build under test), then the
+  # snippet shots on a GL 3.3 core and a GLES 3.0 context, which must be byte-identical, and the
+  # core shots against the SFML build's (the pixel gate, plan section 4.4). Same dependencies
+  # and cache as build-and-test: `make deps` builds SDL3 and SDL3_mixer into __lib/ too.
+  sdl3-test:
+    runs-on: ffwf-k8s
+    if: github.event_name != 'workflow_dispatch'
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      SDL_AUDIO_DRIVER: dummy
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          pkgs="$APT_PACKAGES"
+          dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
+
+      - name: Dependency cache key
+        id: deps-key
+        run: |
+          echo "key=$(git ls-tree HEAD modules/ | cat - tools/build_deps.sh tools/sdl3_common.sh tools/build_python.sh tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "zig=$(git ls-tree HEAD modules/ghostty | cat - tools/build_libghostty.sh | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      # The deps build is build-and-test's (same key); this job only restores it, or builds
+      # it itself when that job has not saved it yet, and leaves saving to that job.
+      - name: Restore built dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            __lib
+            __lib_static
+          key: deps-release-${{ steps.deps-key.outputs.key }}
+
+      - name: Restore Zig cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-deps/dl
+            build-deps/zig-global-cache
+            build-deps/zig-pkg
+          key: zig-${{ steps.deps-key.outputs.zig }}
+
+      - name: Build dependencies
+        run: make deps
+
+      - name: ccache base directory
+        run: echo "CCACHE_BASEDIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-sdl3-${{ github.run_id }}
+          restore-keys: |
+            ccache-sdl3-
+            ccache-release-
+
+      - name: Build (SDL3 and SFML, Release)
+        run: |
+          make sdl3
+          make linux
+
+      - name: ccache statistics
+        run: ccache --show-stats
+
+      - name: Save ccache
+        if: github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-sdl3-${{ github.run_id }}
+
+      - name: Generate API docs and stubs
+        run: |
+          xvfb-run -a -s "-noreset" ./build-sdl3/mcrogueface --headless --exec tools/generate_dynamic_docs.py
+          xvfb-run -a -s "-noreset" ./build-sdl3/mcrogueface --headless --exec tools/generate_stubs_v2.py
+
+      # The SFML build's shots are the reference the SDL3 core shots must equal.
+      - name: SFML reference shots
+        run: MCRF_BUILD_DIR=$PWD/build python3 tools/generate_snippet_shots.py -j 8 --out build/shots-sfml
+
+      - name: Run tests and shots (SDL3)
+        run: MCRF_TIMEOUT_MULTIPLIER=2 make sdl3-test TEST_JOBS=8 SHOT_JOBS=8 SHOT_BASE=build/shots-sfml JUNIT_DIR=junit
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: junit-sdl3-test
+          path: junit/
+          if-no-files-found: ignore
+
+      - name: Test run left the tree clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the test suite modified tracked files:"
+            git status --porcelain
+            exit 1
+          fi
+
   debug-test:
     runs-on: ffwf-k8s
     if: github.event_name != 'workflow_dispatch'

@@ -12,8 +12,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "build" / "mcrogueface"
+from _builds import ENGINE  # the build under test (#731)
 
 PROBE = """
 import sys, sysconfig, pydoc

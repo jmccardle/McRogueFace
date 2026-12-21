@@ -6,7 +6,8 @@
 // warnOnce line, else DeviceError naming both failures. MCRF_GL=core or MCRF_GL=es forces one
 // (no second attempt); any other value is an error. The device code is the GLES 3.0 subset of
 // GL 3.3 (Sdl3GL.h), so both run the same code and must draw the same pixels (Q13: the shots
-// on an ES context are byte-identical to the core run).
+// on an ES context are byte-identical to the core run). The web build (B7) asks for ES 3.0 only,
+// which is WebGL 2 (MCRF_GL may only be "es" there), with an opaque canvas.
 //
 // Where it lives: on the window of the first surface (#731 B6) when that is a window, else on a
 // hidden 1x1 window of its own (--headless), made when the context is. Either way the context
