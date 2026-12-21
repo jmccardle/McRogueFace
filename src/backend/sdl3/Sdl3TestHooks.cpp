@@ -14,9 +14,12 @@
 #include "backend/sdl3/Sdl3GL.h"
 #include "render/RenderDevice.h"
 #include "render/Texture.h"   // currentDevice
+#include "render/DeviceFactory.h"   // window_gone: a device of its own
+#include "platform/Platform.h"
 
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -287,6 +290,60 @@ void make_unreadable(render::RenderDevice& device, render::TextureHandle target)
     if (err != GL_NO_ERROR)
         throw std::runtime_error("make_unreadable: redefining the texture failed (GL error " +
                                  std::to_string(err) + ")");
+}
+
+// A window and a device of the probe's own, the device's context made on that window (its
+// first surface), then the window freed with its surface still there. Before #731 B6's fix the
+// device kept the window by pointer and used it after it was freed (ASan: heap-use-after-free).
+WindowGoneReport window_gone()
+{
+    namespace P = mcrf::platform;
+    const auto open = [] {
+        std::unique_ptr<P::Window> w = P::createWindow();
+        P::WindowDesc d;
+        d.size = {64, 48};
+        d.title = "window_gone probe";
+        d.style = P::WindowStyle::Fixed;
+        w->create(d);
+        return w;
+    };
+    WindowGoneReport r;
+    {
+        std::unique_ptr<P::Window> win = open();
+        std::unique_ptr<R::RenderDevice> dev = R::createDevice();
+        const R::SurfaceId surf = dev->createSurface(win.get(), {});
+        (void)dev->caps();   // the context, made on win (throws if it could not be)
+        win.reset();         // freed, surface and all
+        try {
+            dev->acquireBackbuffer(surf);
+        } catch (const R::DeviceError& e) {
+            r.acquire_error = e.what();
+        }
+        R::TextureDesc td;
+        td.size = {2, 2};
+        try {
+            dev->destroyTexture(dev->createTexture(td));
+        } catch (const R::DeviceError& e) {
+            r.texture_error = e.what();
+        }
+        dev->destroySurface(surf);   // moves the context to a hidden window of its own
+        const R::TextureHandle t = dev->createTexture(td);
+        const std::uint8_t px[16] = {10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 1, 2, 3, 255};
+        dev->upload(t, mcrf::IntRect(0, 0, 2, 2), px, 8);
+        const mcrf::Image back = dev->read(t, mcrf::IntRect(0, 0, 2, 2));
+        r.recovered = std::memcmp(back.pixels(), px, sizeof px) == 0;
+        dev->destroyTexture(t);
+    }
+    {
+        std::unique_ptr<P::Window> win = open();
+        std::unique_ptr<R::RenderDevice> dev = R::createDevice();
+        dev->createSurface(win.get(), {});
+        (void)dev->caps();
+        win.reset();
+        dev.reset();   // ~Sdl3Device with its home window gone
+        r.torn_down = true;
+    }
+    return r;
 }
 
 } // namespace mcrf::testhooks::reference

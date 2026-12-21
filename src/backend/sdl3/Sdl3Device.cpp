@@ -47,6 +47,9 @@
 #include "platform/GLContext.h"   // gl::initGL in runNative (#731 B2)
 #include "Display.h"
 
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_video.h>
+
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -259,7 +262,16 @@ public:
         try {
             current();
         } catch (...) {
-            return;   // the GL objects die with the context
+            // No window can carry the context: the one it was made on was destroyed before its
+            // surface (GameEngine::cleanup() closes a window whose destroySurface() failed, and a
+            // constructor that throws after createSurface() never runs cleanup()), or on the web,
+            // where it cannot move (Sdl3Context.h). The deletes below are skipped rather than
+            // made on a new hidden window: the context shares its objects with no other, so
+            // destroying it (~GLContext) frees every texture, buffer and program it holds, and a
+            // destructor must not make windows or throw. Nothing leaks.
+            textures_.clear();
+            gl_.reset();
+            return;
         }
         for (auto& [id, t] : textures_) {
             if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
@@ -452,12 +464,15 @@ public:
         assertDeviceThread("createSurface");
         SurfaceSlot s;
         if (window) {
-            if (!platform::sdl3::sdlWindowOf(*window))
-                throw DeviceError("Sdl3Device::createSurface: the window is not open");
+            SDL_Window* w = platform::sdl3::sdlWindowOf(*window);
+            if (!w) throw DeviceError("Sdl3Device::createSurface: the window is not open");
+            s.window = SDL_GetWindowID(w);
+            if (!s.window)
+                throw DeviceError(std::string("Sdl3Device::createSurface: SDL_GetWindowID failed: ") +
+                                  SDL_GetError());
             for (const auto& [sid, other] : surfaces_)
-                if (other.window == window)
+                if (other.window == s.window)
                     throw DeviceError("Sdl3Device::createSurface: the window has a surface already");
-            s.window = window;
         } else {
             if (offscreen_size.x == 0 || offscreen_size.y == 0)
                 throw DeviceError("Sdl3Device: an offscreen surface needs a non-zero size");
@@ -485,14 +500,27 @@ public:
         auto it = surfaces_.find(id.id);
         if (it == surfaces_.end())
             throw DeviceError("Sdl3Device::destroySurface: no surface has id " + std::to_string(id.id));
-        SurfaceSlot s = it->second;
-        if (gl_ && s.window && s.window == home_) {
-            // The context outlives the window it was made on (Sdl3Context.h).
-            gl_->rehome();
-            home_ = nullptr;
-        }
+        // The slot goes, and the device forgets the window, before anything here can throw: a
+        // caller that reports the failure and closes the window anyway (GameEngine::cleanup())
+        // leaves no surface naming it, and current() no window to look for.
+        const SurfaceSlot s = it->second;
         surfaces_.erase(it);
+        const bool was_home = gl_ && s.window && s.window == home_;
+        if (was_home) home_ = 0;
         if (s.offscreen) destroyTexture(s.offscreen);
+        if (!was_home) return;
+#if defined(__EMSCRIPTEN__)
+        // The WebGL context belongs to the canvas and cannot move (Sdl3Context.h): rehome() would
+        // make a second SDL window, which is the same #canvas resized to 1x1, and then fail to
+        // make the context current on it. It stays on the canvas, where the game's window was:
+        // the device has no window left to draw on, and current() says so.
+        homeless_ = true;
+#else
+        // The context outlives the window it was made on (Sdl3Context.h). Should this throw, the
+        // context is still on the window being destroyed; current() then raises, as it is kept
+        // by id (GLContext::makeCurrent).
+        gl_->rehome();
+#endif
     }
 
     // ---- Frames --------------------------------------------------------------------------
@@ -545,7 +573,7 @@ public:
     mcrf::Vector2u backbufferSize(SurfaceId id) const override
     {
         const SurfaceSlot& s = surface(id, "backbufferSize");
-        return s.window ? s.window->size() : s.size;
+        return s.window ? platformWindow(s, "backbufferSize").size() : s.size;
     }
 
     void acquireBackbuffer(SurfaceId id) override
@@ -554,13 +582,14 @@ public:
         ensureContext();
         SurfaceSlot& s = surface(id, "acquireBackbuffer");
         if (s.window) {
-            SDL_Window* w = platform::sdl3::sdlWindowOf(*s.window);
-            if (!w) throw DeviceError("Sdl3Device: the window is not open");
+            platform::Window& pw = platformWindow(s, "acquireBackbuffer");
+            SDL_Window* w = platform::sdl3::sdlWindowOf(pw);
+            if (homeless_) current();   // raises: the context has no window (destroySurface)
             gl_->makeCurrent(w);
             // The window's vsync is a swap interval of the context current on it (Sdl3Window.h):
             // set once the context is first current there.
             if (!s.vsync_applied) {
-                platform::sdl3::applyVsync(*s.window);
+                platform::sdl3::applyVsync(pw);
                 s.vsync_applied = true;
             }
             return;
@@ -579,13 +608,15 @@ public:
         assertDeviceThread("present");
         const SurfaceSlot& s = surface(id, "present");
         if (!s.window) return;   // offscreen: nothing to show
+        if (!gl_) return;        // nothing was drawn
         // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
         // display() slept after swapping.
-        SDL_Window* w = platform::sdl3::sdlWindowOf(*s.window);
-        if (!w || !gl_) return;   // nothing was drawn
+        platform::Window& pw = platformWindow(s, "present");
+        SDL_Window* w = platform::sdl3::sdlWindowOf(pw);
+        if (homeless_) current();   // raises (destroySurface)
         gl_->makeCurrent(w);
         gl_->swap(w);
-        platform::sdl3::waitForFrameLimit(*s.window);
+        platform::sdl3::waitForFrameLimit(pw);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -639,7 +670,7 @@ private:
         std::unordered_map<std::uint32_t, GLint> locations;   // interned uniform id -> location
     };
     struct SurfaceSlot {
-        platform::Window* window = nullptr;   // a window's surface, or
+        std::uint32_t window = 0;              // a window's surface (its SDL_WindowID), or
         mcrf::Vector2u size;                  // an offscreen one of this size,
         TextureHandle offscreen;              // its render target, made by acquireBackbuffer
         bool vsync_applied = false;           // a window's: its swap interval has been set
@@ -658,17 +689,14 @@ private:
     {
         if (gl_) return;
         assertDeviceThread("the GL context");
-        platform::Window* home = nullptr;
+        const SurfaceSlot* home = nullptr;
         std::uint32_t first = 0;
         for (const auto& [sid, s] : surfaces_)
-            if (!first || sid < first) { first = sid; home = s.window; }
+            if (!first || sid < first) { first = sid; home = &s; }
         SDL_Window* on = nullptr;
-        if (home) {
-            on = platform::sdl3::sdlWindowOf(*home);
-            if (!on) throw DeviceError("Sdl3Device: the window is not open");
-        }
+        if (home && home->window) on = platform::sdl3::sdlWindowOf(platformWindow(*home, "the GL context"));
         auto gl = std::make_unique<platform::sdl3::GLContext>(on);
-        home_ = home;
+        home_ = on ? home->window : 0;
         GLint max = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max);
         if (max <= 0) throw DeviceError("Sdl3Device: GL reports no maximum texture size");
@@ -710,14 +738,28 @@ private:
     void current()
     {
         if (!gl_) throw DeviceError("Sdl3Device: no GL context");
+        if (homeless_)
+            throw DeviceError("Sdl3Device: the GL context has no window: the WebGL context belongs "
+                              "to the canvas, whose window's surface has been destroyed");
         SDL_Window* w = nullptr;
         if (home_) {
-            w = platform::sdl3::sdlWindowOf(*home_);
+            w = SDL_GetWindowFromID(home_);
             if (!w)
                 throw DeviceError("Sdl3Device: the window the GL context was made on has closed "
                                   "without its surface being destroyed first");
         }
         gl_->makeCurrent(w);
+    }
+
+    // The platform window of a window's surface, found by its SDL id: a window closed or freed
+    // without destroySurface() raises here and is never dereferenced.
+    platform::Window& platformWindow(const SurfaceSlot& s, const char* what) const
+    {
+        platform::Window* w = platform::sdl3::windowWithId(s.window);
+        if (!w)
+            throw DeviceError(std::string("Sdl3Device::") + what + ": the surface's window has closed "
+                              "without its surface being destroyed first");
+        return *w;
     }
 
     const SurfaceSlot& surface(SurfaceId id, const char* what) const
@@ -1003,7 +1045,10 @@ private:
 
     std::unordered_map<std::uint32_t, SurfaceSlot> surfaces_;
     std::uint32_t next_surface_ = 1;
-    platform::Window* home_ = nullptr;   // the window the context was made on; null: its own
+    // The SDL_WindowID of the window the context was made on; 0: its own hidden one. An id, not
+    // a pointer: the window may be destroyed before its surface (current() then raises).
+    std::uint32_t home_ = 0;
+    bool homeless_ = false;   // web: the home window's surface was destroyed (destroySurface)
     std::unique_ptr<platform::sdl3::GLContext> gl_;
     std::string context_error_;
     unsigned max_texture_size_ = 0;

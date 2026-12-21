@@ -100,20 +100,21 @@ GLContext::GLContext(SDL_Window* window)
     initVideo();   // NoDisplayError when there is no display
     video_ = true;
     try {
-        made_on_ = window;
-        if (!made_on_) {
+        SDL_Window* on = window;
+        if (!on) {
             applyGLAttributes(want == Want::ES);
             own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
             if (!own_window_)
                 throw DeviceError(std::string("could not create the hidden window that carries the GL "
                                               "context: ") + SDL_GetError());
-            made_on_ = own_window_;
+            on = own_window_;
         }
+        made_on_ = SDL_GetWindowID(on);
 
         std::string core_error, es_error;
         auto attempt = [&](bool es, std::string& error) -> bool {
             applyGLAttributes(es);
-            context_ = SDL_GL_CreateContext(made_on_);
+            context_ = SDL_GL_CreateContext(on);
             if (!context_) { error = SDL_GetError(); return false; }
 #if !defined(__EMSCRIPTEN__)
             const int loaded = es ? gladLoadGLES2Loader(loadProc) : gladLoadGLLoader(loadProc);
@@ -170,16 +171,26 @@ GLContext::~GLContext()
 
 void GLContext::makeCurrent(SDL_Window* window)
 {
-    SDL_Window* w = window ? window : made_on_;
-    if (w == current_ && SDL_GL_GetCurrentContext() == context_) return;
+    SDL_Window* w = window ? window : SDL_GetWindowFromID(made_on_);
+    if (!w)
+        throw DeviceError("the window the GL context was made on has been destroyed, and the "
+                          "context was not moved off it first");
+    const SDL_WindowID id = SDL_GetWindowID(w);
+    if (id == current_ && SDL_GL_GetCurrentContext() == context_) return;
     if (!SDL_GL_MakeCurrent(w, context_))
         throw DeviceError(std::string("could not make the GL context current on the window: ") +
                           SDL_GetError());
-    current_ = w;
+    current_ = id;
 }
 
 void GLContext::rehome()
 {
+#if defined(__EMSCRIPTEN__)
+    // The WebGL context belongs to its canvas (Sdl3Context.h): a new SDL window would be the
+    // same canvas, resized to 1x1 (Emscripten_CreateWindow), and SDL_GL_MakeCurrent refuses a
+    // context on any window but the one it was made on (Emscripten_GLES_MakeCurrent).
+    throw DeviceError("the web's GL context belongs to its canvas and cannot move to another window");
+#else
     if (!own_window_) {
         applyGLAttributes(es_);   // the pixel format the context was made with
         own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
@@ -187,11 +198,11 @@ void GLContext::rehome()
             throw DeviceError(std::string("could not create the hidden window that carries the GL "
                                           "context: ") + SDL_GetError());
     }
-    made_on_ = own_window_;
     if (!SDL_GL_MakeCurrent(own_window_, context_))
         throw DeviceError(std::string("could not make the GL context current on its hidden window: ") +
                           SDL_GetError());
-    current_ = own_window_;
+    made_on_ = current_ = SDL_GetWindowID(own_window_);
+#endif
 }
 
 void GLContext::swap(SDL_Window* window)

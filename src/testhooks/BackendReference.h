@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace mcrf::testhooks::reference {
 
@@ -40,5 +41,18 @@ mcrf::Image sprite(mcrf::Vector2u size, mcrf::Color bg, const std::uint8_t* rgba
 // thread. Throws std::runtime_error when the backend has no read that such a target can fail
 // (the SFML backend reads a texture's pixels with glGetTexImage, never through its framebuffer).
 void make_unreadable(render::RenderDevice& device, render::TextureHandle target);
+
+// #731 B6: a window's surface whose platform window is freed before the surface is destroyed,
+// as GameEngine::cleanup() does when destroySurface() fails, on a device and windows of the
+// probe's own (never the engine's; each new device makes its own GL context, and none is left
+// current afterwards). Device thread. Throws std::runtime_error when the backend has no such
+// case to test.
+struct WindowGoneReport {
+    std::string acquire_error;   // acquireBackbuffer()'s DeviceError on that surface ("": none)
+    std::string texture_error;   // createTexture()'s: the context's home window has gone
+    bool recovered = false;      // after destroySurface(), a texture uploads and reads back
+    bool torn_down = false;      // a device whose home window was freed first was destroyed
+};
+WindowGoneReport window_gone();
 
 } // namespace mcrf::testhooks::reference

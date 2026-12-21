@@ -552,6 +552,14 @@ public:
 
 SDL_Window* sdl3::sdlWindowOf(Window& window) { return own(window).sdl(); }
 
+Window* sdl3::windowWithId(std::uint32_t id)
+{
+    if (!id) return nullptr;
+    for (Sdl3Window* w : liveWindows())
+        if (w->sdl() && SDL_GetWindowID(w->sdl()) == id) return w;
+    return nullptr;
+}
+
 bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
 
 void sdl3::waitForFrameLimit(Window& window) { own(window).waitForFrameLimit(); }

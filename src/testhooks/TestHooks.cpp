@@ -837,6 +837,43 @@ PyObject* renderTargetsProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// window_gone_probe -> dict (#731 B6): a window freed before its render surface, on a device
+// and windows of the probe's own (BackendReference.h, window_gone). On a backend that has the
+// case: {"supported": True, "acquire_error": str, "texture_error": str, "recovered": bool,
+// "torn_down": bool}; the errors are "" when nothing raised. On one that does not:
+// {"supported": False, "reason": str}.
+PyObject* windowGoneProbe(PyObject*, PyObject*)
+{
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: no engine");
+        return nullptr;
+    }
+    mcrf::PyRef out(PyDict_New());
+    if (!out) return nullptr;
+    mcrf::testhooks::reference::WindowGoneReport r;
+    try {
+        r = mcrf::testhooks::reference::window_gone();
+    } catch (const mcrf::render::DeviceError& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: %s", e.what());
+        return nullptr;
+    } catch (const std::runtime_error& e) {
+        if (mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(0)) < 0 ||
+            mcrf::dict_steal(out.get(), "reason", PyUnicode_FromString(e.what())) < 0)
+            return nullptr;
+        return out.release();
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks.window_gone_probe: %s", e.what());
+        return nullptr;
+    }
+    if (mcrf::dict_steal(out.get(), "supported", PyBool_FromLong(1)) < 0 ||
+        mcrf::dict_steal(out.get(), "acquire_error", PyUnicode_FromString(r.acquire_error.c_str())) < 0 ||
+        mcrf::dict_steal(out.get(), "texture_error", PyUnicode_FromString(r.texture_error.c_str())) < 0 ||
+        mcrf::dict_steal(out.get(), "recovered", PyBool_FromLong(r.recovered)) < 0 ||
+        mcrf::dict_steal(out.get(), "torn_down", PyBool_FromLong(r.torn_down)) < 0)
+        return nullptr;
+    return out.release();
+}
+
 // read_unreadable_target_probe -> dict (#731 T5): a render target whose storage is gone (the
 // backend's make_unreadable) is read through the device. On a backend that can make one:
 // {"supported": True, "raised": bool, "error": str | None, "black": bool | None,
@@ -1318,6 +1355,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, render_shaders_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Shader handles and per-draw uniform snapshots on the engine's device (#755 S6): the dialect name, and each other entry True when the device behaved as specified."))},
     {"read_unreadable_target_probe", readUnreadableTargetProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, read_unreadable_target_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Reads a render target whose storage the backend took away (#731 T5): whether the device raised DeviceError or returned an image, and whether it still works after."))},
+    {"window_gone_probe", windowGoneProbe, METH_NOARGS,
+     MCRF_METHOD(_mcrf_testhooks, window_gone_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Frees a window before its render surface, on a device of its own (#731 B6): the errors the device raised, and whether it recovered and tore down."))},
     {"render_targets_probe", renderTargetsProbe, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, render_targets_probe, MCRF_SIG("()", "dict"), MCRF_DESC("Render targets, passes and transient targets on the engine's RenderContext (#755 S5): each entry True when the device behaved as specified."))},
     {"render_deferred_probe", renderDeferredProbe, METH_NOARGS,
