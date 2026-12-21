@@ -10,16 +10,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 # The backend (#755): what implements the render device, the window/platform layer and audio
 # (src/backend/<name>/, the only code that names a backend library).
+#   sdl3  The default (#731 B9). SDL3 + OpenGL 3.3 core / GLES 3.0 + SDL_mixer 3
+#         (src/backend/sdl3/), desktop and web, built from the modules/SDL and
+#         modules/SDL_mixer submodules (tools/build_deps*.sh).
 #   sfml  SFML 2.6 on the desktop; on the web (MCRF_SDL2) the same backend compiled over the
-#         SDL2 + OpenGL ES 2 shim (src/platform/SDL2Types.h).
-#   sdl3  SDL3 + OpenGL 3.3 core / GLES 3.0 + SDL_mixer 3 (src/backend/sdl3/, #731), desktop
-#         and web, built from the modules/SDL and modules/SDL_mixer submodules
-#         (tools/build_deps*.sh). Being built: until step B4 it draws nothing (its device
-#         refuses as the null device does).
+#         SDL2 + OpenGL ES 2 shim (src/platform/SDL2Types.h). Removed by #731 B10.
 #   null  No window system, no rasterizer, no audio device (src/backend/null/): links no SFML,
 #         GL or X11. Runs --headless only; anything that draws or reads pixels raises.
-set(MCRF_BACKEND "sfml" CACHE STRING "Render/platform/audio backend: sfml, sdl3 or null")
-set_property(CACHE MCRF_BACKEND PROPERTY STRINGS sfml sdl3 null)
+set(MCRF_BACKEND "sdl3" CACHE STRING "Render/platform/audio backend: sdl3 (default), sfml or null")
+set_property(CACHE MCRF_BACKEND PROPERTY STRINGS sdl3 sfml null)
 
 # SDL2 backend option (SDL2 + OpenGL ES 2 - for Emscripten/WebGL, Android, cross-platform)
 option(MCRF_SDL2 "Build with SDL2+OpenGL ES 2 backend instead of SFML" OFF)
@@ -54,7 +53,7 @@ endif()
 if(MCRF_BACKEND STREQUAL "sdl3")
     if(MCRF_SDL2)
         message(FATAL_ERROR "MCRF_SDL2 is the sfml backend over the SDL2 shim; it does not go "
-            "with MCRF_BACKEND=sdl3")
+            "with MCRF_BACKEND=sdl3 (the default): pass -DMCRF_BACKEND=sfml with it")
     endif()
 endif()
 if(MCRF_BACKEND STREQUAL "null")

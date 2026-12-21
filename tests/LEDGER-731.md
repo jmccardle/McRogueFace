@@ -256,6 +256,12 @@ backend name in text.
 |---|---|---|---|
 | `tests/wasm/snippet_diff.py` (triage tool, not a gate) | rewritten: the web capture runs at the desktop shot's simulated time (virtual `performance.now()`, a gate on Emscripten's main loop, 16 ms per frame, `/scripts/game.py` emptied before `main()`, `automation.screenshot()` read from the in-memory FS instead of the canvas); the oracle is named (`--oracle` / `--desktop-build`), no `snippet-shots/` default; categories identical / match (max 1/255) / small (2-8) / large / web-failed / skipped; exit 1 on web-failed or an unexplained large (`KNOWN_LARGE`); `--channel-tol`/`--frac-gate` gone. `make test-wasm-diff` takes `WASM_DIFF_BUILD` / `WASM_DIFF_DESKTOP`; tests/wasm/README.md section rewritten | triage rule (John, 2026-12-21: ±1/255 is a match) | ac00975a |
 
+### chore/sdl3-default
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/regression/issue_773_backend_sibling_test.py` | the make command the "no Windows build" error names: `make windows` for an SDL3 engine (was `make windows-sdl3`) and `make windows MCRF_BACKEND=sfml` for an SFML one (was `make windows`), as `locate._make_target` now says with SDL3 the default. Every other check unchanged | default backend flipped | the flip commit |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
