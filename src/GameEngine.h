@@ -328,13 +328,20 @@ private:
     // anything reads it, and never empty after. Declared after the device, so destroyed
     // before it: a window's context and targets name the device's objects.
     std::vector<std::unique_ptr<mcrf::EngineWindow>> windows;
-    // #755 S5: the current scene drawn in one pass on `target` (null: the backbuffer), cleared
-    // black, in `view`.
-    void drawCurrentScene(const mcrf::render::Target* target, const mcrf::render::View& view);
+    // #755 S5: the current scene of `w` drawn in one pass on `target` (null: the window's
+    // backbuffer), cleared black, in `view`, through the window's context (#732 S5a).
+    void drawCurrentScene(mcrf::EngineWindow& w, const mcrf::render::Target* target,
+                          const mcrf::render::View& view);
     // #451: a draw into the headless backbuffer needs a display. Throws mcrf::NoDisplayError.
     void requireBackbuffer() const;
     // #568: captureFrame()'s work, on the device thread.
-    bool captureOnDeviceThread(mcrf::Image& out, bool with_overlay);
+    bool captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay);
+    // #732 S5a: the parts of a frame that are per window. advanceTransition: move `w`'s scene
+    // transition on by dt and finish it when complete (doFrame, runSimFrame). renderWindow: draw
+    // `w`'s scene (or its transition), then the profiler (main window only) and its engine
+    // overlay, into its backbuffer (doFrame).
+    bool advanceTransition(mcrf::EngineWindow& w, float dt);   // true: it completed (finished)
+    void renderWindow(mcrf::EngineWindow& w);
     // #732 S5a: once per frame, after every window presented: sleep out what is left of the
     // frame limit (the main window's framerate_limit; the frame loop's). Nothing headless.
     void paceFrame();
@@ -367,12 +374,8 @@ private:
     int simulation_time = 0;           // Simulated time in milliseconds (for headless mode)
     bool simulation_clock_paused = false;  // True when simulation is paused (waiting for step())
     
-    // Scene transition state
-    SceneTransition transition;
-    
-    // Where the game view sits in a target of `target` size, as fractions (the viewport
-    // mode's letterboxing; gameViewFor() rounds it to pixels).
-    mcrf::FloatRect viewportFraction(mcrf::Vector2u target) const;
+    // (#732 S5a: the scene transition, the game view and the coordinate mappings are per
+    // window: EngineWindow::transition, gameViewFor(), windowToGameCoords(), updateViewport().)
 
     // Profiling overlay
     bool showProfilerOverlay = false;         // F3 key toggles this
@@ -382,8 +385,6 @@ private:
     // #219 - Thread synchronization for background Python threads
     FrameLock frameLock;
     std::thread::id main_thread_id;  // For detecting if lock() is called from main thread
-
-    void updateViewport();
 
     // #397 - The one timer pass, shared by doFrame() and runSimFrame(): fires every due
     // timer (catching up once per elapsed interval, see Timer::test) and drops stopped ones.
@@ -402,6 +403,11 @@ public:
     // #731 B6: window `id` (0, the main window, is the only one until #732). Throws
     // std::logic_error for an id there is no window for.
     mcrf::EngineWindow& window(mcrf::WindowId id);
+    const mcrf::EngineWindow& window(mcrf::WindowId id) const;
+    // Window 0, for the whole run (#732: never reassigned). Engine code that is per window
+    // takes the window (an EngineWindow&, or the id an event carries); mainWindow() is what is
+    // truly the main window's: mcrfpy.window and current_scene, --screenshot, the frame loop's
+    // pacing, the profiler, the keyboard and mouse modules (#732 S5a).
     mcrf::EngineWindow& mainWindow() { return *windows.front(); }
     const mcrf::EngineWindow& mainWindow() const { return *windows.front(); }
     // The main window's current scene's name (mcrfpy.current_scene is mcrfpy.window.scene).
@@ -413,7 +419,8 @@ public:
     GameEngine();
     GameEngine(const McRogueFaceConfig& cfg);
     ~GameEngine();
-    Scene* currentScene();
+    Scene* currentScene();                          // the main window's (current_scene)
+    Scene* currentScene(mcrf::EngineWindow& w);     // #732 S5a: `w`'s
     Scene* getScene(const std::string& name);  // #118: Get scene by name
     std::shared_ptr<Scene> getSceneShared(const std::string& name);  // #464: for weak links
     std::vector<std::string> getSceneNames() const;  // #136: Python's scene names, for the explorer
@@ -422,8 +429,11 @@ public:
     // #730: the explorer checks it every frame (no allocation). Python's scenes, as
     // getSceneNames(): the bootstrap scene, always registered, is not counted.
     size_t sceneCount() const { return scenes.size() - scenes.count(kBootstrapSceneName); }
+    // The main window's scene (mcrfpy.current_scene); #732 S5a: changeScene(w, ...) is `w`'s.
     void changeScene(std::string);
     void changeScene(std::string sceneName, TransitionType transitionType, float duration);
+    void changeScene(mcrf::EngineWindow& w, std::string sceneName, TransitionType transitionType,
+                     float duration);
     void createScene(std::string);
     void registerScene(const std::string& name, std::shared_ptr<Scene> scene);
     void unregisterScene(const std::string& name);
@@ -438,8 +448,9 @@ public:
     // #755: the context render() draws through. A render outside a frame (a snapshot, a test
     // hook) opens its own pass on it, on its own target.
     mcrf::render::RenderContext& renderContext() { return *mainWindow().context; }
-    // The size of the render target, whether or not it has been created.
-    mcrf::Vector2u renderSize() const;
+    // The size of the main window's render target, whether or not it has been created
+    // (EngineWindow::renderSize; automation.size()).
+    mcrf::Vector2u renderSize() const { return mainWindow().renderSize(); }
     void run();
     // #557: leave the process the way a top-level sys.exit() does, for the SystemExit a
     // callback raised in the frame that just unwound. Does not return, except in inspect mode.
@@ -527,27 +538,29 @@ public:
     bool routeOverlayKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
 
     // #590: mouse capture (the state is WindowInput::capture; routeButton dispatches). One
-    // pointer, one capture, whatever scene is current.
-    // The holder, or null when there is no capture or its holder no longer exists.
+    // pointer, one capture per window, whatever scene is current.
+    // The holder, or null when there is no capture or its holder no longer exists: the main
+    // window's, or (#732 S5a) that of the window whose input `in` is.
     std::shared_ptr<UIDrawable> mouseCaptureHolder();
+    std::shared_ptr<UIDrawable> mouseCaptureHolder(mcrf::WindowInput& in);
     // #730: the holder as Python may see it (mcrfpy.mouse.capture): null also when the engine
     // overlay holds the capture, since no overlay drawable is ever handed to Python.
     std::shared_ptr<UIDrawable> userMouseCaptureHolder();
     // A release the window never received: deliver to the holder the release of each captured
     // button in `mask`, at the last known pointer position, and end its share of the capture.
     // Run on a new press of a captured button and on focus loss (processEvent). False when a
-    // callback asked to exit (#557), so the caller stops.
-    bool releaseCapturedButtons(unsigned mask);
-    // #730 (plan 4.4, 4.5; review S9): the current scene is about to stop being current (called
-    // where `scene` changes, while the old scene is still current). Every drawable it hovers
-    // gets its exit, at the last pointer position, then the capture's holder, if it is the
-    // scene's, the release of each button it holds, then its focused drawable gets on_unfocus
-    // (the scene keeps it, PyScene::suspendFocus). The engine overlay's hover, capture and
-    // focus are untouched. The next motion enters the new scene's drawables.
-    void leaveSceneInput();
-    // #730 (plan 5): a scene has just become current (after its on_enter): its remembered
-    // focus, if still focusable, gets on_focus again.
-    void enterSceneInput();
+    // callback asked to exit (#557), so the caller stops. Of the window whose input `in` is.
+    bool releaseCapturedButtons(mcrf::WindowInput& in, unsigned mask);
+    // #730 (plan 4.4, 4.5; review S9): the current scene of `w` is about to stop being current
+    // (called where `scene` changes, while the old scene is still current). Every drawable it
+    // hovers gets its exit, at the last pointer position, then the capture's holder, if it is
+    // the scene's, the release of each button it holds, then its focused drawable gets
+    // on_unfocus (the scene keeps it, PyScene::suspendFocus). The engine overlay's hover,
+    // capture and focus are untouched. The next motion enters the new scene's drawables.
+    void leaveSceneInput(mcrf::EngineWindow& w);
+    // #730 (plan 5): a scene has just become current in `w` (after its on_enter): its
+    // remembered focus, if still focusable, gets on_focus again.
+    void enterSceneInput(mcrf::EngineWindow& w);
 
     // #730: the developer tools (console, editor, explorer) of a window, on its engine overlay
     // (src/devtools/DevTools.h). One window today (id 0).
@@ -558,7 +571,9 @@ public:
     bool devToolsEnabled() const { return dev_tools_enabled.value_or(!headless); }
     void setDevToolsEnabled(bool on);
     // #613, #730: a developer tool holds the overlay's focus, so it owns the keyboard.
+    // The main window's tools (mcrfpy.keyboard); #732 S5a: the overload is window `id`'s.
     bool devToolsOwnKeyboard() const;
+    bool devToolsOwnKeyboard(mcrf::WindowId id) const;
 
     // #496: the keys that toggle the developer overlays (console, scene explorer, profiler overlay).
     // Unknown means "no hotkey". Defaults are Grave and F4; a game that needs every key
@@ -592,13 +607,13 @@ private:
     // #730 (plan 3): pointer routing over the window's ordered roots, [overlay, current scene].
     // The roots, topmost first: the engine overlay's, then the current scene's (if it is a
     // PyScene).
-    std::vector<mcrf::InputRoot> inputStack();
+    std::vector<mcrf::InputRoot> inputStack(mcrf::EngineWindow& w);
     // A button event: to the capture's holder (#590), whichever root it is under; else to the
     // engine overlay if its Click hit path is non-empty (an unconsumed event stops there, as at
     // any root); else to the scene (PyScene::routeButton). A press checks the overlay's focus.
     void routeButton(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
     // A wheel event: the overlay's Scroll hit path if non-empty, else the scene's.
-    void routeScroll(const mcrf::InputEvent& ev);
+    void routeScroll(mcrf::WindowInput& in, const mcrf::InputEvent& ev);
     // #590: a button event for the capture's holder, wherever the pointer is: delivered with the
     // holder as target, in its root's space (`window_space` for a holder no longer under any
     // root), `over` when a click here would reach the holder itself.
@@ -613,7 +628,7 @@ private:
     // #730: once per frame (doFrame, runSimFrame), before the timers: if the engine overlay's
     // content changed under a still pointer (EngineOverlay::takeHoverDirty) and the pointer is
     // in the window, re-run the hover diff at its last position, without moves.
-    void refreshOverlayHover();
+    void refreshOverlayHover(mcrf::EngineWindow& w);
     // The pointer is over nothing: the window lost it (#363) or its focus (#367). The same
     // diff, against nothing; exits report `pos` / `pixel`.
     void clearHover(mcrf::WindowInput& in, mcrf::Vector2f pos, mcrf::Vector2f pixel);
@@ -645,37 +660,31 @@ private:
     };
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
-    void noteFocus(bool gained);
+    void noteFocus(mcrf::EngineWindow& w, bool gained);
     mcrf::Key console_key = mcrf::Key::Grave;
     mcrf::Key explorer_key = mcrf::Key::F4;
     mcrf::Key profiler_key = mcrf::Key::F3;
 public:
     
-    // Window property accessors
+    // Window property accessors: the main window's (mcrfpy.window, whose properties still read
+    // window 0); #732 S5a: the overloads taking an EngineWindow& are that window's. vsync and
+    // framerate_limit are the frame loop's, set on the main window.
     const std::string& getWindowTitle() const { return mainWindow().title; }
-    void setWindowTitle(const std::string& title);
+    void setWindowTitle(const std::string& title) { setWindowTitle(mainWindow(), title); }
+    void setWindowTitle(mcrf::EngineWindow& w, const std::string& title);
     bool getVSync() const { return mainWindow().vsync; }
     void setVSync(bool enabled);
     unsigned int getFramerateLimit() const { return mainWindow().framerate_limit; }
     void setFramerateLimit(unsigned int limit);
-    
-    // Viewport system
-    void setGameResolution(unsigned int width, unsigned int height);
+
+    // Viewport system (the view itself is EngineWindow::gameViewFor; ViewMapping.h maps it)
+    void setGameResolution(unsigned int width, unsigned int height) { setGameResolution(mainWindow(), width, height); }
+    void setGameResolution(mcrf::EngineWindow& w, unsigned int width, unsigned int height);
     mcrf::Vector2u getGameResolution() const { return mainWindow().game_resolution; }
-    void setViewportMode(ViewportMode mode);
+    void setViewportMode(ViewportMode mode) { setViewportMode(mainWindow(), mode); }
+    void setViewportMode(mcrf::EngineWindow& w, ViewportMode mode);
     ViewportMode getViewportMode() const { return mainWindow().viewport_mode; }
     std::string getViewportModeString() const;
-    mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
-    // #730: the inverse, game coordinates to window pixels (unrounded), for events automation
-    // injects in game coordinates (#601). Both are written out once (src/ViewMapping.h), from
-    // the game view and the render size, so they are exact inverses on every backend.
-    mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
-
-    // #755 S5: the game view (game resolution, letterboxed by the viewport mode) for a target
-    // of `target` size; gameView() is the one for the render size. Every frame pass, capture
-    // and coordinate mapping (ViewMapping.h) uses it.
-    mcrf::render::View gameViewFor(mcrf::Vector2u target) const;
-    mcrf::render::View gameView() const { return gameViewFor(renderSize()); }
     // #755 S5: run `work` on the render device's thread, with the GIL, and return its result.
     // On the device thread it runs at once. On another thread that holds mcrfpy.lock() while
     // the device thread waits in the lock's window, the device thread runs it and the caller
@@ -693,7 +702,9 @@ public:
     int getSimulationTime() const { return simulation_time; }
     // Render the current state (the scene, or a transition) into `target` (null: the
     // backbuffer) in `view`; zero simulation time. Device thread only.
-    void renderScene(const mcrf::render::Target* target, const mcrf::render::View& view);
+    // #732 S5a: `w`'s scene, through `w`'s context.
+    void renderScene(mcrf::EngineWindow& w, const mcrf::render::Target* target,
+                     const mcrf::render::View& view);
     // #568: THE capture every screenshot goes through. Draw, then capture: renders the
     // current state on demand into an offscreen target (headless: the device's offscreen
     // backbuffer; windowed: the window's capture_target, never the window) and reads it back into `out`
@@ -708,7 +719,10 @@ public:
     // (a warnings hook during a draw), when the device cannot read, or from a thread that is
     // neither the main thread nor a mcrfpy.lock() holder it is waiting for. Throws
     // mcrf::NoDisplayError without a display.
-    bool captureFrame(mcrf::Image& out, bool with_overlay = false);
+    // The main window's (automation.screenshot() without window=, --screenshot); #732 S5a: the
+    // overload is `w`'s, drawn through its context into its capture target, in its view.
+    bool captureFrame(mcrf::Image& out, bool with_overlay = false) { return captureFrame(mainWindow(), out, with_overlay); }
+    bool captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay = false);
     // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
     // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
     // configured path (default screenshot.png). Returns the process exit status: 0 if the
