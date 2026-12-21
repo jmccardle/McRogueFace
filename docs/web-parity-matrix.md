@@ -139,8 +139,7 @@ because there is no cross-platform behaviour to compare.
   `arc_pixels`, `layer_alpha_pixels`).
 
 The divergences between the old SFML desktop renderer and the SDL2 web layer, which #347
-catalogued, are recorded in `docs/renderer-parity-investigation.md`; neither renderer exists
-any more.
+catalogued, went with both renderers; the catalogue is in the issue.
 
 For rendering *performance*, the native profiling rig is a proxy (`docs/wasm-profiling.md`):
 the C++ source is identical on desktop and web, so algorithmic cost transfers.
