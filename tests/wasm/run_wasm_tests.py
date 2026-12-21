@@ -751,9 +751,7 @@ def _screenshot_file(page):
 #   ramp: a Frame at (300, 100) 200x100 drawing (mcrf_uv.x, mcrf_uv.y, 0): y is 1 at the top
 #         (Q6), so its top edge is green, its right edge red, its bottom-left corner black.
 # An old-dialect construct is a ValueError naming it, before compiling. (A compile error is
-# not checked here: the web build compiles without -fexceptions, so the device's ShaderError
-# escapes to JavaScript instead of becoming Shader()'s ValueError and wedges the page; desktop
-# checks the user's line numbers, tests/unit/shader_dialect_test.py.)
+# shader_pixels' check, since the web build compiles with -fexceptions, #769.)
 SHADER_SCENE_SRC = (
     "import mcrfpy\n"
     "sc = mcrfpy.Scene('shader731')\n"
@@ -812,6 +810,215 @@ def _shader_dialect(page):
     return _expect(not bad, "; ".join(bad) or "dialect shaders draw; old constructs refused by name")
 
 
+
+# #731 B7 (plan section 10): the web's shader pixel test, beyond the dialect check above. Over
+# black, at 1024x768:
+#   uniform: a Frame at (100, 100) 100x100 whose shader writes a user uniform set from Python
+#            (frame.uniforms), magenta (255, 0, 255).
+#   texture: a Sprite at (300, 100), scale 4, of a 16x16 texture that is pure green, through a
+#            shader that swizzles the texel (.gbra): green becomes red, so the texture was
+#            sampled through the user's code, not drawn around it.
+# A compile error is Shader()'s ValueError with the user's line (the device's ShaderError,
+# caught in C++: #769, the web build compiles with exceptions), and the page carries on.
+SHADER_PIXELS_SRC = (
+    "import mcrfpy\n"
+    "sc = mcrfpy.Scene('shaderpx731')\n"
+    "sc.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768), fill_color=mcrfpy.Color(0, 0, 0)))\n"
+    "u = mcrfpy.Frame(pos=(100, 100), size=(100, 100), fill_color=mcrfpy.Color(255, 255, 255))\n"
+    "u.shader = mcrfpy.Shader('uniform vec4 u_tint;\\nvoid main() { mcrf_out = u_tint; }')\n"
+    "u.uniforms['u_tint'] = (1.0, 0.0, 1.0, 1.0)\n"
+    "tex = mcrfpy.Texture.from_bytes(bytes((0, 255, 0, 255)) * 256, 16, 16, 16, 16, name='<g731>')\n"
+    "sp = mcrfpy.Sprite(pos=(300, 100), texture=tex, sprite_index=0, scale=4.0)\n"
+    "sp.shader = mcrfpy.Shader('void main() { mcrf_out = texture(mcrf_texture, mcrf_uv).gbra; }')\n"
+    "sc.children.extend([u, sp])\n"
+    "mcrfpy.current_scene = sc\n"
+)
+SHADER_COMPILE_ERROR_SRC = (
+    "import mcrfpy\n"
+    "try:\n"
+    "    mcrfpy.Shader('void main() {\\n    float a = 1.0;\\n    this is not glsl;\\n}\\n')\n"
+    "    print('compiled')\n"
+    "except ValueError as e:\n"
+    "    print('ValueError', str(e).replace(chr(10), ' | '))\n"
+)
+
+
+def t_shader_pixels(page):
+    return with_scene_viewport(page, lambda: _shader_pixels(page))
+
+
+def _shader_pixels(page):
+    out = rp(page, SHADER_PIXELS_SRC)
+    if out.strip():
+        return _expect(False, f"building the shader scene printed/raised: {out!r}")
+    img = canvas_image(page)
+    bad = []
+    for label, xy, want in (("uniform", (150, 150), (255, 0, 255)),
+                            ("texture", (332, 132), (255, 0, 0)),
+                            ("background", (250, 150), (0, 0, 0))):
+        got = img.getpixel(xy)[:3]
+        if got != want:
+            bad.append(f"{label} at {xy}: {got} != {want}")
+    err = rp(page, SHADER_COMPILE_ERROR_SRC).strip()
+    if not (err.startswith("ValueError Shader compilation failed:") and re.search(r"\b0:3\b", err)):
+        bad.append(f"a compile error is not a ValueError naming line 3: {err[:300]!r}")
+    alive = rp(page, "9 + 9").strip()
+    if alive != "18":
+        bad.append(f"the page after the compile error: '9 + 9' -> {alive!r}")
+    return _expect(not bad, "; ".join(bad) or "uniform and texture shaders draw; a compile error is a ValueError (line 3)")
+
+
+# T6 on the web (#549, plan section 10): a held key is one PRESSED, a REPEATED per auto-repeat,
+# then one RELEASED, and each repeat types its text, as on the desktop
+# (tests/integration/key_repeat_x11_test.py). Playwright's keyboard.down() on a key that is
+# already down sends a keydown with repeat set, as a held key does in a browser.
+KEY_REPEAT_SRC = (
+    "import mcrfpy\n"
+    "_kr = mcrfpy.Scene('keyrepeat731'); _kr.activate()\n"
+    "_kr_log = []\n"
+    "_kr.on_key = lambda k, a: _kr_log.append((k.name, a.name))\n"
+    "_kr.on_text = lambda t: _kr_log.append(('text', t))\n"
+)
+
+
+def t_key_repeat(page):
+    out = rp(page, KEY_REPEAT_SRC)
+    if out.strip():
+        return _expect(False, f"building the scene printed/raised: {out!r}")
+    # The canvas takes the keyboard when it has the focus (a click gives it; the playground's
+    # start overlay would take a click here, so it is focused directly).
+    page.evaluate("Module.canvas.focus()")
+    _wait_frames(page, 2)
+    rp(page, "_kr_log.clear()")
+    page.keyboard.down("KeyD")
+    for _ in range(3):
+        page.keyboard.down("KeyD")         # repeat=true
+    page.keyboard.up("KeyD")
+    _wait_frames(page, 2)
+    log = rp(page, "print(_kr_log)").strip()
+    want = str([("D", "PRESSED"), ("text", "d")] + [("D", "REPEATED"), ("text", "d")] * 3
+               + [("D", "RELEASED")])
+    return _expect(log == want, f"held D -> {log}; want {want}")
+
+
+# T2 on the web (plan 7.1, section 10): framerate_limit is the main loop's timing
+# (emscripten_set_main_loop_timing, GameEngine), not a sleep. 30 runs about 30 frames a second
+# (setTimeout(33 ms) makes it a little less); 0 runs on requestAnimationFrame, the display's rate
+# (60 in headless Chromium), so clearly faster than 30. vsync must not change either: SDL's
+# Emscripten driver turns a swap interval into the main loop's timing, which the backend must
+# not let it do.
+def _fps(page, seconds=2.0):
+    f0, t0 = _frame(page), time.monotonic()
+    page.wait_for_timeout(int(seconds * 1000))
+    return (_frame(page) - f0) / (time.monotonic() - t0)
+
+
+def t_framerate_limit(page):
+    old = rp(page, "import mcrfpy; print(mcrfpy.window.framerate_limit, mcrfpy.window.vsync)").strip()
+    if len(old.split()) != 2:
+        return _expect(False, f"reading framerate_limit and vsync printed {old!r}")
+    try:
+        rp(page, "mcrfpy.window.framerate_limit = 30")
+        limited = _fps(page)
+        rp(page, "mcrfpy.window.vsync = True")
+        limited_vsync = _fps(page)
+        rp(page, "mcrfpy.window.vsync = False\nmcrfpy.window.framerate_limit = 0")
+        raf = _fps(page)
+    finally:
+        limit, vsync = old.split()
+        rp(page, f"mcrfpy.window.framerate_limit = {limit}\nmcrfpy.window.vsync = {vsync}")
+    ok = 20 <= limited <= 33 and 20 <= limited_vsync <= 33 and raf > 1.5 * limited
+    return _expect(ok, f"framerate_limit 30: {limited:.1f} fps, with vsync {limited_vsync:.1f}; "
+                       f"0 (requestAnimationFrame): {raf:.1f} fps")
+
+
+# #731 Q8 on the web: SDL_mixer's built-in decoders (WAV, Ogg Vorbis, FLAC, MP3), where the
+# shim's SDL2_mixer had only OGG. The FLAC and MP3 are the desktop suite's own files
+# (tests/assets/audio, 0.25 s of 440 Hz mono at 22050 Hz, audio_formats_test.py), written into
+# the page's file system; the OGG is the engine's asset; the WAV (0.25 s, 16-bit mono PCM at
+# 22050 Hz) is written by the page's Python (the web stdlib has no wave module). Each must load
+# as a SoundBuffer (decoded whole), a Sound and a Music with the file's rate, channels and
+# length, and play and stop. (Python cannot read a buffer's samples, so "not silent" is not
+# checked here: the desktop's soundbuffer_format_test covers decoding.)
+AUDIO_FILES = (("flac", "tests/assets/audio/tone.flac"), ("mp3", "tests/assets/audio/tone.mp3"))
+AUDIO_DECODE_SRC = (
+    "import math, struct, mcrfpy\n"
+    "pcm = b''.join(struct.pack('<h', int(12000 * math.sin(i * 0.1254))) for i in range(5512))\n"
+    "fmt = struct.pack('<4sIHHIIHH', b'fmt ', 16, 1, 1, 22050, 44100, 2, 16)\n"
+    "with open('/tmp/a731.wav', 'wb') as f:\n"
+    "    f.write(b'RIFF' + struct.pack('<I', 4 + len(fmt) + 8 + len(pcm)) + b'WAVE' + fmt\n"
+    "            + b'data' + struct.pack('<I', len(pcm)) + pcm)\n"
+    "rows = []\n"
+    "for fmt, path in (('wav', '/tmp/a731.wav'), ('ogg', '/assets/sfx/splat1.ogg'),\n"
+    "                  ('flac', '/tmp/a731.flac'), ('mp3', '/tmp/a731.mp3')):\n"
+    "    try:\n"
+    "        b = mcrfpy.SoundBuffer(path)\n"
+    "        s = mcrfpy.Sound(path); s.play(); s.stop()\n"
+    "        m = mcrfpy.Music(path); m.play(); m.stop()\n"
+    "        rows.append((fmt, b.sample_rate, b.channels, b.duration, b.sample_count, s.duration, m.duration))\n"
+    "    except Exception as e:\n"
+    "        rows.append((fmt, type(e).__name__, str(e)))\n"
+    "print(rows)\n"
+)
+
+
+def t_audio_decode(page):
+    import base64
+    for fmt, rel in AUDIO_FILES:
+        data = base64.b64encode((REPO_ROOT / rel).read_bytes()).decode()
+        page.evaluate("([p, d]) => Module.FS.writeFile(p, Uint8Array.from(atob(d), c => c.charCodeAt(0)))",
+                      [f"/tmp/a731.{fmt}", data])
+    out = rp(page, AUDIO_DECODE_SRC).strip()
+    try:
+        import ast
+        rows = ast.literal_eval(out.splitlines()[-1])
+    except Exception:
+        return _expect(False, f"the probe printed {out[:600]!r}")
+    bad = []
+    for row in rows:
+        fmt = row[0]
+        if len(row) != 7:
+            bad.append(f"{fmt}: {row[1]}: {row[2]}")
+            continue
+        _, rate, ch, dur, count, sdur, mdur = row
+        want_dur = {"wav": 0.25, "flac": 0.25, "mp3": 0.25}.get(fmt)
+        # MP3 frames pad the stream: one frame (1152 samples at 22050 Hz) and a bit, as on desktop.
+        if want_dur is not None and (rate != 22050 or ch != 1 or abs(dur - want_dur) > 0.08):
+            bad.append(f"{fmt}: rate {rate}, channels {ch}, duration {dur} (want 22050, 1, ~{want_dur})")
+        if dur <= 0.05 or abs(count - dur * rate * ch) > ch:
+            bad.append(f"{fmt}: {count} samples for {dur} s at {rate} Hz x {ch}")
+        if abs(sdur - dur) > 0.01 or abs(mdur - dur) > 0.08:
+            bad.append(f"{fmt}: Sound {sdur} s, Music {mdur} s, SoundBuffer {dur} s")
+    return _expect(not bad and len(rows) == 4, "; ".join(bad) or f"WAV, OGG, FLAC, MP3 decode and play: {rows}")
+
+
+def t_zoomed_resize(page):
+    """#731 B7 deleted src/emscripten_pre.js, which made window.innerWidth/innerHeight/outerWidth/
+    outerHeight/pageXOffset/pageYOffset return integers and gave resize/scroll events a detail
+    of 0, because Emscripten's resize handler wrote them to the heap through checkInt32
+    (-sASSERTIONS=2) and a zoomed page made them fractional or undefined. Emscripten 5.0.0's
+    handler (libhtml5.js registerUiEventCallback) writes a constant 0 for detail, ORs the scroll
+    offsets with 0, and the rest are integers by definition (IDL long). A resize at a fractional
+    device pixel ratio (browser zoom) must raise nothing and the page must run on."""
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    old = page.viewport_size
+    cdp = page.context.new_cdp_session(page)
+    try:
+        for w, h, dpr in ((1003, 701, 1.25), (877, 655, 1.5), (1024, 768, 0.9)):
+            cdp.send("Emulation.setDeviceMetricsOverride",
+                     {"width": w, "height": h, "deviceScaleFactor": dpr, "mobile": False})
+            page.evaluate("window.dispatchEvent(new Event('resize')); window.dispatchEvent(new Event('scroll'))")
+            _wait_frames(page, 2)
+        alive = rp(page, "4 * 4").strip()
+    finally:
+        cdp.send("Emulation.clearDeviceMetricsOverride")
+        cdp.detach()
+        page.set_viewport_size(old)
+        _wait_frames(page, 2)
+    return _expect(not errors and alive == "16",
+                   f"page errors {errors}; '4 * 4' after three zoomed resizes -> {alive!r}")
+
 TESTS = [
     ("basic_eval", t_basic_eval),
     ("print_stdout", t_print_stdout),
@@ -835,6 +1042,11 @@ TESTS = [
     ("dev_console", t_dev_console),
     ("screenshot_file", t_screenshot_file),
     ("shader_dialect", t_shader_dialect),
+    ("shader_pixels", t_shader_pixels),
+    ("key_repeat", t_key_repeat),
+    ("framerate_limit", t_framerate_limit),
+    ("audio_decode", t_audio_decode),
+    ("zoomed_resize", t_zoomed_resize),
 ]
 
 
@@ -1001,6 +1213,17 @@ def wait_runtime_ready(page, timeout_ms):
         "() => Module.ccall('get_python_state', 'string', [], []) === 'OK'", timeout=timeout_ms)
 
 
+# What the SDL2 shim's web build cannot do, which the SDL3 one does (#731 plan section 10).
+# On a shim build (no Module.SDL3) a failure of one of these is reported as KNOWN with its
+# detail, not counted as a failure; a pass is a pass. The SDL3 web build gets no such allowance.
+# This table goes when B10 deletes the shim.
+SHIM_KNOWN = {
+    "framerate_limit": "the shim's vsync sets requestAnimationFrame timing, which replaces "
+                       "framerate_limit (the SDL3 web keeps the limit)",
+    "audio_decode": "SDL2_mixer in the shim decodes no FLAC or MP3, resamples WAV to 44100 Hz "
+                    "and reports a Music's duration as 0",
+}
+
 # JUnit cases of this run (--junit): (classname, name, seconds, status, detail)
 JUNIT_CASES = []
 
@@ -1046,8 +1269,10 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
             browser.close()
             return 2
 
-        print("[wasm-test] runtime ready; running tests\n")
-        passed = failed = 0
+        shim = page.evaluate("typeof Module.SDL3 === 'undefined'")
+        print(f"[wasm-test] runtime ready ({'SDL2 shim' if shim else 'SDL3'} backend); "
+              "running tests\n")
+        passed = failed = known = 0
         # First, before any test runs Python of its own: until it ends, what the page
         # prints is the default game's output and nothing else.
         tests = ([("default_game_boot", t_default_game_boot(console_errors)),
@@ -1059,6 +1284,12 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
                 ok, detail = fn(page)
             except Exception as e:  # a thrown test is a failure, not a crash
                 ok, detail = False, f"raised {type(e).__name__}: {e}"
+            if not ok and shim and name in SHIM_KNOWN:
+                detail = f"{SHIM_KNOWN[name]}; got: {detail}"
+                JUNIT_CASES.append(("wasm", name, time.time() - t0, "skip", str(detail)))
+                known += 1
+                print(f"  [KNOWN] {name}: {detail}")
+                continue
             JUNIT_CASES.append(("wasm", name, time.time() - t0, "pass" if ok else "fail",
                                 "" if ok else str(detail)))
             mark = "PASS" if ok else "FAIL"
@@ -1088,7 +1319,8 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         for c in console_errors[:40]:
             print(f"    {c[:300]}", file=sys.stderr)
 
-    print(f"\n[wasm-test] {passed} passed, {failed} failed")
+    print(f"\n[wasm-test] {passed} passed, {failed} failed"
+          + (f", {known} known shim gaps" if known else ""))
     return 0 if failed == 0 else 1
 
 
