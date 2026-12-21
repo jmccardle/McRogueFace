@@ -3,11 +3,11 @@
 // section 7.2, decision Q4).
 //
 // Keys are named by the letter on the key (SDL "key codes", which follow the keyboard layout),
-// as the SFML build has always reported them on the desktop: on a French layout the key where
+// on desktop and web alike: on a French layout the key where
 // QWERTY has Q is Key.A. mcrf::Key keeps SFML 2.6's values (they are mcrfpy.Key's and
 // api/manifest.json's); this table only says which SDL key code each one is.
 //
-// The specification is SFML 2.6 on X11 (modules/SFML src/SFML/Window/Unix/KeySymToKeyMapping.cpp,
+// The specification is SFML 2.6 on X11 (SFML 2.6.2, src/SFML/Window/Unix/KeySymToKeyMapping.cpp,
 // KeyboardImpl::getKeyFromEvent): every key below is the SDL key code of the X keysym SFML maps
 // to that Key, and the aliases are the extra keysyms SFML maps onto a Key it already has
 // (KP_Enter is Return, ISO_Level3_Shift is RAlt, KP_Delete is Period). Menu is X11's Menu

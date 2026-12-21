@@ -878,8 +878,7 @@ PyObject* windowGoneProbe(PyObject*, PyObject*)
 // backend's make_unreadable) is read through the device. On a backend that can make one:
 // {"supported": True, "raised": bool, "error": str | None, "black": bool | None,
 //  "device_ok_after": bool}. "raised" is True when read() threw DeviceError (its message in
-// "error"); otherwise "black" says whether the image it returned was all zero (the web shim's
-// old answer). "device_ok_after": a new target drawn and read afterwards has its pixels. On a
+// "error"); otherwise "black" says whether the image it returned was all zero. "device_ok_after": a new target drawn and read afterwards has its pixels. On a
 // backend that cannot: {"supported": False, "reason": str}.
 PyObject* readUnreadableTargetProbe(PyObject*, PyObject*)
 {

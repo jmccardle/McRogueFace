@@ -5,7 +5,7 @@
 
 #include <cmath>
 
-// Each function names the SFML 2.6 code it ports (modules/SFML, src/SFML/Graphics/). Keep the
+// Each function names the SFML 2.6 code it ports (SFML 2.6.2, src/SFML/Graphics/). Keep the
 // arithmetic as it is there, operation for operation: the pixels depend on the last bit.
 
 namespace mcrf::render {

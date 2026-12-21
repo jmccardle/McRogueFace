@@ -7,9 +7,9 @@
 #include <cstring>
 
 // The stb copies SFML 2.6 vendors (copied byte for byte into src/render/stb/ from SFML
-// 2.6.x extlibs/headers/stb_image, #731), with SFML's configuration (none). Static: SFML's own
-// copy is compiled into libsfml-graphics; these symbols stay in this translation unit. This
-// is the engine's only image decoder and encoder on every backend (the web shim has none).
+// 2.6.x extlibs/headers/stb_image, #731), with SFML's configuration (none). Static: these
+// symbols stay in this translation unit. This is the engine's only image decoder and encoder,
+// desktop and web.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC

@@ -37,7 +37,8 @@ out vec4 mcrf_out;                // the result
 - Names starting with `mcrf_` are reserved for the engine.
 - Write no `#version` line: the engine chooses it. The language is the **common subset of
   GLSL 3.30 and GLSL ES 3.00**; a feature only one of them has may compile on desktop and fail
-  on web with the browser's message.
+  on web with the browser's message. To check a shader against the web's GL without a
+  browser, run the desktop engine with `MCRF_GL=es` (OpenGL ES 3.0).
 - Fragment shaders only: there is no vertex stage to write.
 - A source that does not compile raises `ValueError("Shader compilation failed: <log>")` with
   the driver's log. Its line numbers are those of your source.
@@ -161,7 +162,7 @@ with no shader.
 
 ## 5. Porting a shader from 0.6 and earlier
 
-Until #731 the desktop build used SFML's GLSL 1.20 conventions and the web build another set.
+Through 0.6 the desktop build used GLSL 1.20's built-in names and the web build another set.
 Both are gone, and nothing old is translated. The old desktop names (the first six rows) are
 refused with a `ValueError` that names the first one found, its line and what to write
 instead; mentions in comments are ignored. The old web names are simply not declared any

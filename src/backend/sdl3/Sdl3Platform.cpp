@@ -1,9 +1,8 @@
 // Sdl3Platform.cpp -- platform/Platform.h over SDL3 (#731 B3, plan-731 section 7).
 //
 // The window (SDL_Window, made with SDL_WINDOW_OPENGL for the device), its events translated to
-// RawEvent, the clipboard, the desktop size and the real-time input queries. The specification
-// is what the SFML build does on the desktop (backend/sfml/SfmlPlatform.cpp and SFML 2.6's X11
-// code); where SDL3 differs it is said below.
+// RawEvent, the clipboard, the desktop size and the real-time input queries. The event contract
+// is platform/Platform.h's; the key and text behaviour below is the engine's on every platform.
 //
 //   * Keys are the letter on the key (decision Q4): the SDL key code, through the table in
 //     Sdl3Keys.h. Auto-repeats arrive as KeyPressed, and GameEngine reports them as REPEATED
@@ -545,7 +544,7 @@ public:
         // On X11, SDL asks for the selection without sending the request: until SDL next talks
         // to the server (the next frame's events), another program asking for the clipboard is
         // told there is no owner. Reading the events sends it, so the text is the system's when
-        // set() returns, as it was on the SFML build. (The device thread only, where SDL's
+        // set() returns. (The device thread only, where SDL's
         // events may be read; they stay queued for pollEvent().)
         if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
         return true;

@@ -1,6 +1,6 @@
 # McRogueFace - Development Roadmap
 
-**Version**: 0.3.4 released, master is 0.3.5-dev | **Era**: McRogueFace (2D roguelikes) -- on the road to 1.0
+**Version**: 0.6.0 released, master is 0.6.1-dev (next: 0.7.0) | **Era**: McRogueFace (2D roguelikes) -- on the road to 1.0
 
 For detailed architecture, philosophy, and decision framework, see the [Strategic Direction](https://dev.ffwf.net/forgejo/john/McRogueFace/wiki/Strategic-Direction) wiki page. For per-issue tracking, see the [issue tracker](https://dev.ffwf.net/forgejo/john/McRogueFace/issues) and the [0.3.0 release board](https://dev.ffwf.net/forgejo/john/McRogueFace/projects/8) (release notes per version: `docs/release-notes-*.md`).
 
@@ -26,6 +26,8 @@ For detailed architecture, philosophy, and decision framework, see the [Strategi
 ---
 
 ## Current State (2026-10-17)
+
+**0.7.0, in development**: one SDL3 backend for desktop and web (#731; SFML, OpenAL and the SDL2 web shim are gone), the engine's own renderer behind a device interface (#755), native developer tools (#730). Next: a second window, transparent windows and macOS (#732).
 
 **0.3.4 is released** (tag `0.3.4` = 9228230; suite 734/734, snippets 282/282; Linux, Windows and WASM packages in `dist/`), pushed to Forgejo, goblin and GitHub. The GitHub release page for 0.3.4 is published (by John, 2026-10-18, with the 26.5 MB Windows zip that matches the tag); 0.3.1-0.3.3 are not. Master is `0.3.5-dev`. Releases are cut by `make release VERSION=x.y.z` (#475); the version header is the only source of truth, the tag comes last, and the script never pushes or publishes.
 

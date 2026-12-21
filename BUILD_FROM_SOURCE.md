@@ -4,20 +4,24 @@ From a fresh clone on Debian/Ubuntu:
 
 ```bash
 git clone <repository-url> McRogueFace && cd McRogueFace
-sudo apt install build-essential cmake git rsync xvfb \
-    libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
-    libfreetype-dev libudev-dev libvorbis-dev libflac-dev libogg-dev \
-    libgl-dev libopenal-dev curl xz-utils \
-    zlib1g-dev libssl-dev libffi-dev liblzma-dev libbz2-dev libreadline-dev \
-    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev \
-    libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev \
-    libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev \
-    libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
-make deps        # SFML, SDL3, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
+# Toolchain
+sudo apt install build-essential cmake git rsync xvfb curl xz-utils
+# X11, GL and FreeType (SDL's X11 and GL drivers, the engine's text)
+sudo apt install libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+    libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libudev-dev \
+    libgl-dev libegl-dev libfreetype-dev
+# Wayland (SDL's Wayland driver)
+sudo apt install libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
+# Audio (SDL's ALSA, PulseAudio and PipeWire drivers)
+sudo apt install libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
+# CPython's optional modules
+sudo apt install zlib1g-dev libssl-dev libffi-dev liblzma-dev libbz2-dev libreadline-dev \
+    libncurses-dev libgdbm-dev libsqlite3-dev uuid-dev libzstd-dev
+make deps        # SDL3, SDL3_mixer, libtcod-headless, CPython -> __lib/; libghostty-vt -> __lib_static/  (~3-5 min, +~8 min first time)
 make             # McRogueFace -> build/mcrogueface
 ```
 
-The two lines from `zlib1g-dev` are CPython's optional-module dependencies. `build_python.sh` fails,
+The last `apt install` (from `zlib1g-dev`) is CPython's optional-module dependencies. `build_python.sh` fails,
 naming the module and its package, if any is missing (the list is
 `tools/cpython_required_modules.tsv`). The WebAssembly deps build
 (`tools/build_deps_wasm.sh`) also needs the native build-python to have `ssl`: CPython's
@@ -27,11 +31,16 @@ No submodule commands are needed: `make deps` shallow-initialises the ones it
 uses. Submodule URLs are HTTPS, so no GitHub SSH key is required (to push over
 SSH: `git config --global url."git@github.com:".pushInsteadOf "https://github.com/"`).
 
-The last four lines are SDL3's (#731: the SDL3 backend, built beside SFML from the
-`modules/SDL` and `modules/SDL_mixer` submodules). SDL loads the window-system and audio
-libraries itself at run time, so a missing header would silently leave a driver out;
-`build_deps.sh` fails instead, naming the missing package. libtcod-headless is still built
-without SDL.
+SDL 3 and SDL_mixer 3 are built from the `modules/SDL` and `modules/SDL_mixer` submodules,
+pinned to release tags (`tools/sdl3_common.sh`). SDL loads the window-system and audio libraries
+itself at run time, so a missing header would silently leave a driver out; `build_deps.sh`
+checks SDL's generated `SDL_build_config.h` for the drivers the engine promises (X11 with
+XInput2/Xcursor/Xrandr/Xfixes, Wayland, GLX/EGL, ALSA, PulseAudio, PipeWire) and fails naming
+the missing `-dev` package. (`libudev-dev` is not among the asserted ones: SDL builds its udev
+device support when the header is there; the engine uses no subsystem that needs it, and it is
+listed so the build matches the release host's.)
+SDL_mixer is built with its own decoders only (WAV, FLAC, MP3, Ogg Vorbis): no codec library is
+needed. libtcod-headless is built without SDL.
 
 ---
 
@@ -56,12 +65,12 @@ You still need `xvfb` for the tests (or use the null-backend build below for dis
 
 | Step | Detail |
 |------|--------|
-| Submodules | `git submodule update --init --depth 1` for SFML, libtcod-headless, cpython, json, RapidXML, ghostty, plus libtcod's nested `src/vendor/utf8proc` |
-| SFML 2.6 | CMake shared build → `__lib/libsfml-*.so*` |
+| Submodules | `git submodule update --init --depth 1` for SDL, SDL_mixer, libtcod-headless, cpython, json, RapidXML, ghostty, plus libtcod's nested `src/vendor/utf8proc` |
+| SDL 3.4.22 / SDL_mixer 3.2.6 | CMake shared builds in `build-deps/` (the submodules stay clean) → `__lib/libSDL3.so.0*`, `__lib/libSDL3_mixer.so.0*` (`RUNPATH=$ORIGIN`); the driver and decoder assertions above |
 | libtcod-headless 2.2.2 (`mcrf-pinned`) | `-DLIBTCOD_SDL3=OFF`, `LIBTCOD_{UTF8PROC,LODEPNG,STB}=vendored`, PIC → `__lib/libtcod.so*`. With the defaults, libtcod depends on a `libutf8proc.so.3` reachable only through a RUNPATH into its build tree; the script fails if that happens. |
 | CPython 3.15 | `tools/build_python.sh` (below) |
 | libghostty-vt 1.0.1 | `tools/build_libghostty.sh native`: `zig build -Demit-lib-vt` on `modules/ghostty` (pinned to the `emscripten-lib-vt-1.0.1` branch of `jmccardle/ghostty`: upstream `vt-1.0.1` plus the commits that make it build for Emscripten) → static `__lib_static/ghostty-vt/{include,lib}`. Linked into the executable, so nothing is added to `lib/`. See below. |
-| `deps/` | include links: `deps/{cpython,Python,libtcod,SFML}` → `modules/...` |
+| `deps/` | include links: `deps/{cpython,Python,libtcod,SDL3,SDL3_mixer}` → `modules/...` |
 
 ### libghostty-vt and Zig
 
@@ -151,14 +160,16 @@ still needs `make deps` first (the build copies the Linux CPython's stdlib), and
 
 ```bash
 make deps-windows     # tools/build_deps_windows.sh: CPython (python.org embeddable, sha256-pinned),
-                      # FreeType, SFML, libtcod (built from the submodules with MinGW) and libghostty-vt
-                      # (Zig cross-build, static) -> __lib_windows/
+                      # FreeType, SDL3 + SDL3_mixer (SDL3.dll, SDL3_mixer.dll), libtcod (built from the
+                      # submodules with MinGW) and libghostty-vt (Zig cross-build, static) -> __lib_windows/
 make windows          # MinGW-w64 cross-build (needs g++-mingw-w64-x86-64-posix, curl, unzip)
 
 source ~/emsdk/emsdk_env.sh
-tools/build_deps_wasm.sh   # libtcod, stb, libghostty-vt (Zig) and CPython for Emscripten
+tools/build_deps_wasm.sh   # SDL3 + SDL3_mixer (static, from the same submodules, not Emscripten's
+                           # ports), libtcod, libghostty-vt (Zig) and CPython for Emscripten
 make python-wasm      # tools/build_python_wasm.sh: cross-builds modules/cpython for Emscripten
 make wasm-game        # or: make wasm / make playground
+make package-web      # dist/McRogueFace-<v>-WASM.zip from build-wasm-game/
 ```
 
 The web build is pinned to **emsdk 5.0.0**, the toolchain releases are built and tested with
@@ -173,8 +184,7 @@ version from `Include/patchlevel.h`), so the DLL and headers always match.
 
 FreeType for Windows comes from `modules/freetype`, pinned to a current release (2.14.3; the
 Linux build host, Debian 13, ships 2.13.3; `FREETYPE_VERSION` in `tools/build_deps_windows.sh`
-must match the submodule). It is linked statically into `sfml-graphics-2.dll` and the engine, replacing the
-FreeType 2.5.5 in SFML's `extlibs/`, so text rasterises to the same pixels as on Linux
+must match the submodule). It is linked statically into the engine, so text rasterises to the same pixels as on Linux
 (#566, gated by `tests/regression/issue_566_windows_freetype_test.py` under Wine). The Linux
 build still uses the host's FreeType at run time; a host with a different release can hint
 differently.
@@ -184,12 +194,15 @@ differently.
 ## Running the tests
 
 ```bash
-cd tests && ALSOFT_DRIVERS=null xvfb-run -a python3 run_tests.py
+(cd tests && xvfb-run -a -s "-noreset" python3 run_tests.py)
+make test     # from the project root: the suite, then make shots
+make shots    # every snippet on an OpenGL 3.3 core and an OpenGL ES 3.0 context: byte-identical
 ```
 
-- The SFML build opens an X display even with `--headless`; `xvfb-run` provides one.
-- `ALSOFT_DRIVERS=null` gives OpenAL a null device on machines without audio;
-  without a device, sound getters return garbage and audio tests fail.
+- Drawing needs an X display even with `--headless`; `xvfb-run` provides one (or
+  `python3 run_tests.py -j N`, which starts its own Xvfb servers).
+- The runner sets `SDL_AUDIO_DRIVER=dummy`, SDL's stand-in for an audio device, so the suite
+  needs no sound card.
 - Every asset the suite loads is in git: the engine's own (`assets/`, listed in
   `cmake/engine_assets.txt`) and the test fixtures under `tests/assets/` and
   `tests/fixtures/`. A few tests need inputs that are not: docs generated by
@@ -205,7 +218,7 @@ cd tests && ALSOFT_DRIVERS=null xvfb-run -a python3 run_tests.py
 make null    # build-null/: cmake -DMCRF_BACKEND=null
 ```
 
-This links no SFML, X11, OpenGL or OpenAL and runs with `DISPLAY` unset, with
+This links no SDL, X11 or OpenGL and runs with `DISPLAY` unset, with
 `--headless` only. Python, scenes, textures, text metrics, grids, timers and
 animations work; anything that draws or reads pixels (screenshots, render
 targets, shaders, 3D drawing) and audio files raise an error saying the build
@@ -229,7 +242,7 @@ make
 mkdir -p build_deps_staging/deps
 cp -r __lib build_deps_staging/                     # includes __lib/include/pyconfig.h
 cp -r __lib_static build_deps_staging/              # libghostty-vt (static archive + headers)
-cp -rL deps/libtcod deps/Python deps/SFML build_deps_staging/deps/
+cp -rL deps/libtcod deps/Python deps/SDL3 deps/SDL3_mixer build_deps_staging/deps/
 cp -r deps/platform build_deps_staging/deps/
 (cd build_deps_staging && tar -czf ../build_deps.tar.gz __lib __lib_static deps)
 rm -rf build_deps_staging
@@ -244,7 +257,7 @@ cd build
 ./mcrogueface --version                     # Python 3.15.x (McRogueFace embedded)
 xvfb-run -a ./mcrogueface --headless -c "import mcrfpy; print('Success')"
 readelf -d mcrogueface | grep RUNPATH       # [$ORIGIN/./lib] -- relocatable
-ldd mcrogueface | grep -i sdl               # should print nothing
+ldd mcrogueface | grep -i sdl               # libSDL3_mixer.so.0 and libSDL3.so.0, both from ./lib
 ```
 
 The binary finds its bundled libraries through `$ORIGIN/lib`, so `build/`
@@ -258,8 +271,9 @@ The binary finds its bundled libraries through `$ORIGIN/lib`, so `build/`
 reachable from its remote (`git submodule status` shows the pins). A pin that
 only exists in someone's local clone cannot be fetched by anyone else.
 
-**OpenAL / FreeType / X11 not found** — install the `-dev` packages listed at
-the top, or use `tools/fetch_dev_headers.sh` + `MCRF_SYSROOT`.
+**FreeType / X11 not found, or `SDL was configured without features McRogueFace needs`** —
+install the `-dev` packages listed at the top (the SDL message names the package), or use
+`tools/fetch_dev_headers.sh` + `MCRF_SYSROOT`.
 
 **`<dir>/libpython3.15*.so.1.0 not found` at CMake time** — build that variant
 first; the message names the exact `tools/build_python.sh` command.
@@ -282,14 +296,15 @@ libz/libstdc++/libm/libgcc_s/libc with no RUNPATH.
 
 | Component | Time |
 |-----------|------|
-| `make deps` (SFML + libtcod + CPython) | ~3 minutes |
+| `make deps` (SDL3 + SDL3_mixer + libtcod + CPython) | ~3 minutes |
 | libghostty-vt (first run, incl. Zig download) | ~8 minutes |
 | McRogueFace | ~1 minute |
 | Pre-built deps archive + McRogueFace | ~1 minute |
 
 ## Runtime dependencies
 
-The executable needs these system libraries: `libz.so.1`, `libopenal.so.1`,
-`libX11.so.6`, `libXrandr.so.2`, `libfreetype.so.6`, `libGL.so.1` (plus
-`libzstd.so.1`/`libuuid.so.1` for CPython's `_zstd`/`_uuid`). Python, SFML and
-libtcod are bundled in `lib/`; libghostty-vt is linked statically.
+The executable links `libX11.so.6`, `libfreetype.so.6` and the C/C++ runtime; the bundled
+libtcod needs `libz.so.1`. SDL loads the rest at run time (X11 extensions, GL, ALSA; PipeWire,
+PulseAudio and Wayland when present). CPython's extension modules need a few more
+(`libzstd.so.1`/`libuuid.so.1` for `_zstd`/`_uuid`, ...). The package lists are in README.md.
+Python, libtcod, SDL3 and SDL3_mixer are bundled in `lib/`; libghostty-vt is linked statically.

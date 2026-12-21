@@ -2,8 +2,8 @@
 // OpenGL ES 3.0 (#731, plan section 4). It defines render::createDevice()
 // (render/DeviceFactory.h) for this build.
 //
-// The pixels are the SFML device's (backend/sfml/SfmlDevice.cpp), which drew through SFML 2.6's
-// fixed-function pipeline; Mesa runs fixed function as generated shaders, so this device writes
+// The pixels are those SFML 2.6 draws through the fixed-function pipeline (the engine's
+// renderer through 0.6); Mesa runs fixed function as generated shaders, so this device writes
 // the same arithmetic out explicitly (plan 4.3):
 //   1. Projection and viewport as sf::RenderTarget::applyCurrentView: the view's matrix as
 //      sf::View::getTransform builds it, glViewport(left, height - (top + h), w, h), the same
@@ -16,12 +16,12 @@
 //   3. Texture coordinates are texels, through SFML's texture matrix (sf::Texture::bind,
 //      Pixels): rows (1/w, 0, 0, 0) and (0, 1/h, 0, 0), or (0, -1/h, 0, 1) for a render
 //      target (bottom-up). A BottomLeft plain texture has its v turned on the CPU first
-//      (h - v), as SfmlDevice did.
+//      (h - v), so it samples as a texture SFML loaded top-down would.
 //   4. A 6-vertex quad that is the two triangles of a 4-vertex strip is drawn as that strip
-//      (SfmlDevice::drawOn), everything else as a triangle list, vertices in their order.
+//      (what SFML 2.6 draws for a quad), everything else as a triangle list, vertices in order.
 //   5. Fragment: texel times colour (GL_MODULATE); an untextured draw samples a 1x1 white
 //      texture (colour times 1.0 is exact). RGBA8 everywhere, NEAREST or LINEAR, clamp to edge.
-// Blend states as SFML's constants (SfmlDevice.cpp blendMode).
+// Blend states as SFML 2.6's sf::BlendMode constants.
 //
 // State: every pass sets all the GL state this device relies on (establish()), so nothing is
 // saved or restored around native GL work (runNative re-establishes it afterwards).
@@ -212,7 +212,7 @@ mcrf::Vector2f transformPoint(const Mat4& t, mcrf::Vector2f p)
     return {t.m[0] * p.x + t.m[4] * p.y + t.m[12], t.m[1] * p.x + t.m[5] * p.y + t.m[13]};
 }
 
-// SfmlDevice::blendMode, as glBlendFuncSeparate factors (equation: add, both).
+// The engine's blends as SFML 2.6's sf::BlendMode, as glBlendFuncSeparate factors (equation: add, both).
 struct BlendFactors { GLenum src_rgb, dst_rgb, src_a, dst_a; };
 BlendFactors blendFactors(Blend b)
 {
@@ -427,7 +427,7 @@ public:
             return readFramebuffer(0, mcrf::IntRect(0, 0, int(size.x), int(size.y)), true,
                                    "Sdl3Device::readBackbuffer");
         }
-        acquireBackbuffer(id);   // made here if nothing has drawn yet, as SfmlDevice::backbuffer()
+        acquireBackbuffer(id);   // made here if nothing has drawn yet
         const TextureSlot& s = slot(surf.offscreen, "readBackbuffer");
         return readFramebuffer(s.fbo, mcrf::IntRect(0, 0, int(s.size.x), int(s.size.y)), true,
                                "Sdl3Device::readBackbuffer");
@@ -921,7 +921,7 @@ private:
             const Vertex* v = frame.vertices.data() + cmd.first_vertex;
             Draw& d = draws_[ci];
             d.first = GLint(scratch_.size());
-            // Item 4: SfmlDevice::drawOn's test, the same.
+            // Item 4: six vertices that are the two triangles of a strip (v3 = v2, v4 = v1).
             if (!cmd.as_list && cmd.vertex_count == 6 && std::memcmp(&v[3], &v[2], sizeof(Vertex)) == 0 &&
                 std::memcmp(&v[4], &v[1], sizeof(Vertex)) == 0) {
                 scratch_.push_back(v[0]);
@@ -936,7 +936,7 @@ private:
                 d.mode = GL_TRIANGLES;
             }
             Vertex* out = scratch_.data() + d.first;
-            // Item 3: a BottomLeft plain texture's v turned about its height (SfmlDevice::drawOn).
+            // Item 3: a BottomLeft plain texture's v turned about its height.
             if (cmd.texture) {
                 const TextureSlot& t = slot(cmd.texture, "draw");
                 if (!t.target && t.origin == Origin::BottomLeft) {
@@ -998,7 +998,7 @@ private:
         glUniform4fv(prog->mvp_y, 1, y_row);
 
         // The draw's uniform snapshot, in order (a later value of a name wins). A name the
-        // snapshot leaves out keeps the program's last value, as on the SFML device.
+        // snapshot leaves out keeps the program's last value (GL's own uniform state).
         const Uniform* uniforms = frame.uniforms.data() + cmd.uniforms.first;
         for (std::uint32_t i = 0; i < cmd.uniforms.count; ++i) {
             const Uniform& u = uniforms[i];

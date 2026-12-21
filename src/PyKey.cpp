@@ -36,7 +36,7 @@ PyObject* PyKey::get_enum_member(int value) {
     return member;                        // caller owns the other ref
 }
 
-// Key entries - maps enum name to SFML value and legacy string
+// Key entries - maps enum name to its value (EngineTypes.h) and legacy string
 struct KeyEntry {
     const char* name;       // Python enum name (UPPER_SNAKE_CASE)
     int value;              // Integer value (matches mcrf::Key)
@@ -199,7 +199,9 @@ PyObject* PyKey::create_enum_class(PyObject* module) {
     code << "class Key(IntEnum):\n";
     code << "    \"\"\"Enum representing keyboard keys.\n";
     code << "    \n";
-    code << "    Values map to SFML's sf::Keyboard::Key enum.\n";
+    code << "    A key is named by the character it types in the active keyboard layout (the\n";
+    code << "    letter on the key), not by its position, on every platform. The integer values\n";
+    code << "    are stable: A = 0 through PAUSE = 100, and UNKNOWN = -1 for any other key.\n";
     code << "    \n";
     code << "    Categories:\n";
     code << "        Letters: A-Z\n";

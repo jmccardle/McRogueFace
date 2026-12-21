@@ -392,6 +392,10 @@ backend name in text.
 | `tests/integration/mcrf_project_test.py` | `package_backend` recognises SDL3 libraries only; a comment | SFML-only reference removed | c64d62b4 |
 | `tests/packaging/_builds.py, issue_675_windows_dll_closure_test.py, license_notices_web_test.py, license_notices_windows_test.py, network_stdlib_packaged_test.py, network_stdlib_packaged_windows_test.py` | docstrings and messages: no `build-*-sdl3` directories, `make windows-sdl3`, `make wasm-game-sdl3` or `package-web-sdl3`; issue_675 names SDL3.dll and SDL3_mixer.dll only | backend name in text | c64d62b4 |
 
+### docs/sdl3
+
+| `tests/benchmarks/profile_workload.py` | a comment: the PNG encoder is `stbi_zlib_compress` (no libsfml) | backend name in text | 5de36296 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
