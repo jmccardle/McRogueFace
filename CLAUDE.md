@@ -204,6 +204,7 @@ make clean-windows      # Remove Windows build artifacts
 make package-linux      # dist/McRogueFace-<v>-Linux.tar.gz
 make package-windows    # dist/McRogueFace-<v>-Windows.zip
 make package-all        # both (one package per platform, #435)
+make package-linux-sdl3 # dist/sdl3/...-Linux.tar.gz from build-sdl3/ (#731; -windows-sdl3 too)
 
 # Cleanup
 make clean-all          # Remove all builds and packages
@@ -327,8 +328,14 @@ docs, other builds and the one paid pack (`shade_sprite`, found only through the
 
 `libsfml-audio` records the libFLAC soname of its build host (`.8`, `.12`, `.14`), so the
 package ships that library: `tools/build_deps.sh` stages the host's FLAC into `__lib/` next to
-SFML, and `runtime.py` copies the one `libsfml-audio`'s DT_NEEDED names (read from the ELF,
-never written down; a missing one is a `ProjectError`). SFML is built with `RUNPATH=$ORIGIN`,
+SFML. **What `lib/` ships is the binary's DT_NEEDED closure inside the build's `lib/`** (#731,
+`Runtime.linux_libraries()`: the binary and the extension modules, transitively, read from the
+ELF, each under the name recorded; never a written list of library names), the Linux twin of
+the Windows PE-import rule, so one definition packages every backend: libFLAC ships because
+`libsfml-audio` names it, `libSDL3_mixer.so.0`/`libSDL3.so.0` because the SDL3 binary does.
+`tools/package.sh` packages `BUILD_DIR`/`WINDOWS_BUILD_DIR` (default `build`, `build-windows`)
+into `DIST_DIR`, and the packaging tests package the build under test (the running engine;
+`MCRF_WINDOWS_BUILD_DIR`, `tests/packaging/_builds.py`). SFML is built with `RUNPATH=$ORIGIN`,
 because a RUNPATH is not used for dependencies of dependencies. Only FLAC is bundled; openal,
 vorbis, ogg, X11, GL and freetype are the host's (list in README.md). OpenSSL is the host's too, so
 CPython's `_ssl`/`_hashlib` are always compiled against the floor's (Ubuntu 24.04, 3.0.13)
@@ -337,9 +344,15 @@ needs an `OPENSSL_x.y.z` symbol version above that (`--check-openssl`). The floo
 Debian 13 / Ubuntu 24.04 (glibc 2.38). `tools/smoke_package.py` runs the unpacked package in
 clean `debian:13-slim` and `ubuntu:24.04` containers (podman or docker; `--no-clean-distro` is
 a developer opt-out that `tools/release.sh` never passes). It installs ONLY the packages
-README.md documents (`ENGINE_PACKAGES` + `STDLIB_PACKAGES` in that file), requires `ldd` to
-find every dependency of the binary and of every ELF under `lib/` (extension modules
-included), and only then installs Xvfb and runs the package, directly, with no `run.sh`.
+README.md documents (`ENGINE_PACKAGES[backend]` + `STDLIB_PACKAGES` in that file; the backend is
+read from the binary's DT_NEEDED), requires `ldd` to find every dependency of the binary and of
+every ELF under `lib/` (extension modules included), and only then installs Xvfb and runs the
+package, directly, with no `run.sh`. SDL3 opens its window-system and audio libraries with
+dlopen, which `ldd` cannot see, so every container run also records what the loader initialised
+(`LD_DEBUG=files`): each library outside the package must come from a documented package,
+SDL3's `REQUIRED_LOADS` (the X11 extensions, GL and ALSA its build asserts) must be among them,
+a sound must play (SDL3: its real ALSA driver on ALSA's null PCM), and the recommended packages
+(PipeWire/PulseAudio clients, Wayland) install and their audio libraries load.
 
 **Default game boot (#704).** On every platform the gate first starts the unpacked package
 with no script argument, windowed, so it runs `scripts/game.py` as a player's launch does:
