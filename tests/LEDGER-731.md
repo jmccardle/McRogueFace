@@ -37,6 +37,15 @@ name). That is B8's closure rule (plan section 3), not fixed here. The 13 tests 
 the test hooks pass on `build-sdl3-hooks`. Shots at 77899226: `make sdl3-shots` 358/358 core = ES,
 and core = the SFML baseline 2dc2bad1 on all 358 (`071_mouse_state` is captured now); SFML 358/358.
 
+### feat/sdl3-web
+
+No row: B7 changes no desktop code (every change is under `__EMSCRIPTEN__` or in the web build's
+CMake), so the desktop shots were not re-taken. `tests/wasm/snippet_diff.py` (not a gate), web
+canvas against the SFML desktop baseline 2dc2bad1: build-playground-sdl3 291 pass, 2 diverge, 75
+skipped (74 animated or without an oracle, and `531_3d_moving_parts`, whose own wall-clock
+assertion raised on web). The two divergences, `271/272_part_02_tiles_collision` (8.83% of
+pixels, mean 19.2), are the same numbers on the shim's build-playground: not the backend's.
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -130,6 +139,16 @@ backend name in text.
 | `tests/regression/issue_601_real_pointer_mapping_test.py` | the child's window is searched with `xdotool search --onlyvisible`: the test's own engine (headless, same display) holds the SDL3 device's unmapped 1x1 "McRogueFace GL" context window (section 4), which the unfiltered search found first, so the pointer was placed relative to it (offset 511,383). The engine's mapping was right. Passes on both | test found the wrong window | a0a947bd |
 | `tests/snapshots/api_surface.golden.txt` | `Sound.pitch: Any` -> `float`: e4c84861 (B5) typed the docstring without re-baselining, so `api_surface_snapshot_test` failed on SFML and build-sdl3 alike; regenerated with `MCRF_UPDATE_API_SNAPSHOT=1`, one line changed | docstring typed | 77899226 |
 
+### feat/sdl3-web
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/wasm/run_wasm_tests.py` (`arc_pixels`) | arc D's `origin` is `(0, 0)`, not its centre `(700, 550)`: since #692 (bc7a557e) the pivot is pos + origin and an Arc's pos is its centre, so the old value turned D about (1400, 1100), off the frame, on every backend (desktop SFML and SDL3: no magenta pixel, bounds at x 1865; with `(0, 0)` 1257 px). #756 was this stale test, not the renderer. Passes on all four web builds | stale test (pre-#692 origin) | 10370c86 |
+| `tests/wasm/run_wasm_tests.py` (`shader_dialect`) | comment only: a compile error is `shader_pixels`' check now that the web compiles with `-fexceptions` (#769) | comment | 1326ff85 |
+| `tests/wasm/run_wasm_tests.py` (runner) | `SHIM_KNOWN`: on a page without `Module.SDL3` (the SDL2 shim), a failure of `framerate_limit` or `audio_decode` is printed `[KNOWN]` with its detail, JUnit `skipped`, not counted; the SDL3 build has no allowance. Deleted with the shim (B10) | backend capability reported | 1326ff85 |
+| `tests/wasm/run_wasm_key_tests.py` (`focus_loss_clears_modifiers`) | after its window `blur`, dispatches the `focus` a browser sends when the user returns. SDL3 kept the window unfocused, and an unfocused SDL3 window gets no text, so every later typing test failed on SDL3. Passes on both | test left the page in a state no user reaches | 6b15f8b5 |
+| `tests/packaging/web_package_test.py` | stand-in caches are SDL3 caches (`MCRF_BACKEND:STRING=sdl3`); a web one carries `EMSCRIPTEN:INTERNAL=1`, and the desktop one is refused naming `EMSCRIPTEN` (`web_archive` checks that now, not `MCRF_SDL2`). B8's file; the one check line plan section 10 gives B7 | packaging set | 62095210 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -171,6 +190,17 @@ backend name in text.
 | `tests/integration/framerate_limit_test.py` | T2: windowed, vsync off: `framerate_limit = 30` gives 20..33 fps over 2 s, `0` gives > 60 and > 1.8x the limited rate, `15` set on the running window gives 10..17. Passes on SFML (29.0 / 294 / 14.9) and build-sdl3 (29.9 / 426 / 15.0) | feat/sdl3-join |
 | `tests/unit/read_incomplete_target_test.py` (hooks) | T5: a render target whose texture storage the backend took away (`make_unreadable`, 0x0 storage: incomplete framebuffer) read through the device raises DeviceError naming the unreadable framebuffer, returns no image, and the device works after. On SFML the probe reports it cannot make one (glGetTexImage reads never fail that way), section 4 | feat/sdl3-join |
 
+### feat/sdl3-web
+
+| File | What it pins | Branch |
+|---|---|---|
+| `run_wasm_tests.py::shader_pixels` | a user uniform tints a Frame (magenta), a shader samples a Sprite's texture (green to red by `.gbra`), the background stays black, by canvas pixels; a compile error is `Shader()`'s `ValueError` naming line 3 (#769), and Python runs after it | feat/sdl3-web |
+| `run_wasm_tests.py::key_repeat` | T6 on the web: a key held on the focused canvas is PRESSED, REPEATED x3, RELEASED, with its text on every press and repeat. Passes on both backends | feat/sdl3-web |
+| `run_wasm_tests.py::framerate_limit` | T2 on the web: limit 30 gives 20..33 fps over 2 s, also with vsync on; limit 0 (requestAnimationFrame) > 1.5x that. SDL3: passes; shim: `[KNOWN]` (vsync 60.3 fps: the shim's vsync replaces the limit) | feat/sdl3-web |
+| `run_wasm_tests.py::audio_decode` | WAV (written by the page), OGG (engine asset), FLAC and MP3 (`tests/assets/audio`) load as SoundBuffer, Sound and Music with the file's rate, channels and length, and play and stop. SDL3: passes; shim: `[KNOWN]` (no FLAC/MP3, WAV resampled to 44100, Music duration 0) | feat/sdl3-web |
+| `run_wasm_tests.py::zoomed_resize` | fractional device-pixel ratios (1.25, 1.5, 0.9) with resize and scroll give no page error, and Python keeps running: what `emscripten_pre.js` guarded against, deleted in 25e6b39e | feat/sdl3-web |
+| `run_wasm_key_tests.py::editor_keeps_its_keys` | R7: with the playground's code editor focused, letters, Backspace and Backquote edit the code and reach neither `on_key`/`on_text` nor the developer tools; a canvas click gives the keyboard back. Passes on both backends | feat/sdl3-web |
+
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
 A difference between the backends' raw events that no engine path reads. Entered only with the
@@ -194,3 +224,13 @@ reason it cannot be observed, demonstrated.
 | SDL_mixer 3.2.6 leaks the FILE and descriptor it opened when `MIX_CreateAudioDecoder(path)` fails to probe a file; `Sdl3Audio.cpp`'s `Decoder` opens the stream itself so it can close it | Nothing: the workaround closes the stream on every path (LSan clean); tracked upstream-side as #771, cited in the code comment | LSan run of the audio tests (B5) | feat/sdl3-join |
 | A headless engine on a display holds a GL context from startup, on an unmapped 1x1 X window titled "McRogueFace GL" (B4: `Sdl3Device` makes the context at construction when a display exists, so `caps()` can be answered on any thread; plan 4.1 said "on first draw"). SFML makes its context lazily, on an unnamed window | Only X clients that list unmapped windows see it: `xdotool search` without `--onlyvisible` found it (issue_601's fix). No engine path reads it. A run with no display still makes nothing (#451) | `tests/regression/issue_601_real_pointer_mapping_test.py` (searches mapped windows only) | feat/sdl3-join |
 | `read_incomplete_target_test` (T5) cannot fail on SFML: SFML reads a texture's pixels with glGetTexImage (`sf::Texture::copyToImage`), never through its framebuffer, so its backend hook refuses to make an unreadable target and the test checks that refusal | SFML is removed in B10; the SDL3 device is the one that reads through framebuffers | `tests/unit/read_incomplete_target_test.py` | feat/sdl3-join |
+
+### feat/sdl3-web
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| Web `vsync` asks nothing of SDL (stored and read back): SDL's Emscripten driver would turn a swap interval into `emscripten_set_main_loop_timing()`, replacing GameEngine's `framerate_limit` pacing. The shim's vsync does replace it (60 fps with limit 30) | The browser presents the canvas in step with the display whatever the swap interval, so there is no tearing to see; `framerate_limit` keeps working with vsync on (SDL3) | `run_wasm_tests.py::framerate_limit` | feat/sdl3-web |
+| Web `waitForFrameLimit()` does not sleep | The main-loop timing GameEngine sets is the limit; `SDL_Delay` would busy-wait the page's only thread | `run_wasm_tests.py::framerate_limit` | feat/sdl3-web |
+| The SDL3 web canvas has no alpha channel (`SDL_GL_ALPHA_SIZE` 0; desktop asks for 8) | The shim's canvas had none either; a desktop window ignores its alpha. With one, a translucent pixel would show the page behind the canvas | the web pixel checks (`arc_pixels`, `layer_alpha_pixels`, `shader_pixels`) | feat/sdl3-web |
+| SDL3 web reads keys from `#canvas` (`SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT`), not the whole page (SDL's default) | It is seen, as intended: the game gets keys only while the canvas has the focus, which a click gives (both shells focus it on mousedown and on start) | `run_wasm_key_tests.py::editor_keeps_its_keys` | feat/sdl3-web |
+| `MCRF_GL` on the web may only be `es` or unset (the context asks for ES 3.0 only; anything else is a DeviceError) | Emscripten's environment is empty unless a page sets it; no shell does | none | feat/sdl3-web |
