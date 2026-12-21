@@ -69,45 +69,46 @@ shim cannot do: its vsync replaces `framerate_limit`, and it decodes no FLAC or 
 build (the page has no `Module.SDL3`) a failure of those two is printed as `[KNOWN]` with its
 detail and not counted (`SHIM_KNOWN`, removed with the shim); the SDL3 build has no allowance.
 
-## Cross-backend screenshot diff (#388)
+## Web-vs-desktop snippet diff (#388, #347): a triage tool
 
-`snippet_diff.py` renders the `tests/snippets/` corpus on the **web** (SDL2/WebGL)
-backend in headless Chromium, captures the canvas, and diffs each frame against
-the **desktop-headless oracle** PNG from `tools/generate_snippet_shots.py` (#381).
-A diff above threshold is a desktop↔web divergence to triage (feeds #347/#390).
+`snippet_diff.py` runs every `tests/snippets/` snippet in a web build (headless Chromium)
+at the same simulated time and state as its desktop shot, and sorts the differences. It is
+**not** a pixel gate: the desktop shots (`tools/generate_snippet_shots.py`, `shot_diff.py`)
+stay byte-exact. The oracle is always named, a directory of desktop shots or a desktop build
+to take them with; compare like with like (an SDL3 web build with an SDL3 desktop build).
 
 ```bash
 source ~/emsdk/emsdk_env.sh
-make snippet-shots     # generate desktop oracle PNGs (needs a native build)
-make playground        # build build-playground/
-make test-wasm-diff              # diff the whole corpus
-make test-wasm-diff SNIPPETS="1 6 8"   # or a subset
+make sdl3 playground-sdl3
+.venv-wasmtest/bin/python tests/wasm/snippet_diff.py \
+    --build-dir build-playground-sdl3 --desktop-build build-sdl3     # whole corpus, ~15 min
+.venv-wasmtest/bin/python tests/wasm/snippet_diff.py \
+    --build-dir build-playground-sdl3 --oracle build-sdl3/shots/core 14 124   # given shots
+make test-wasm-diff [SNIPPETS="1 6 8"] [WASM_DIFF_BUILD=...] [WASM_DIFF_DESKTOP=...]
 ```
 
-Direct invocation exposes the thresholds:
+**Deterministic capture.** The desktop shot steps the simulation clock (0.016 s per step) and
+calls `automation.screenshot()`; a windowed engine has no simulation clock (`step()` is a
+no-op) and runs timers and animations on `performance.now()`. So the harness, host-side
+only, empties `/scripts/game.py` before `main()` (a desktop `--exec` run has no default
+script), gives the page a virtual `performance.now()` and gates Emscripten's main loop
+(`MainLoop.preMainLoop`): each frame it lets through moves the virtual time on by exactly
+16 ms. Per snippet: two primer frames, `_seed.py`, the snippet, the step count
+`_screenshot.py` would use (the same `OVERRIDES`), that many frames, then
+`automation.screenshot()` read out of the in-memory file system: the same offscreen render as
+the desktop shot, never a canvas readback. Animated and timer-driven snippets are compared
+like static ones.
 
-```bash
-.venv-wasmtest/bin/python tests/wasm/snippet_diff.py 1 6 8 -v \
-    --channel-tol 40 --frac-gate 0.03
-```
+**Categories** (largest channel difference of any pixel): `identical` (0), `match` (1: John's
+rule of 2026-12-21, blend rounding between GL implementations), `small` (2-8), `large`
+(more, or a size mismatch), `web-failed` (the desktop has a shot, the web page raised, stopped
+or wrote none), `skipped` (no desktop shot; each listed with its reason).
 
-Outputs: web captures in `snippet-shots/web/`, divergence masks (white = differing
-pixel) in `snippet-shots/web-diff/`. Exit `0` = no divergences, `1` = ≥1 DIVERGE,
-`2` = harness/setup error.
-
-**Capture:** the WebGL context has no `preserveDrawingBuffer`, so an out-of-frame
-readback reads a cleared (black) buffer. The harness forces `preserveDrawingBuffer:
-true` with an `add_init_script` `getContext` shim that runs before SDL creates the
-context — a host-side capture concern, **no engine/build change**. It waits for two
-identical consecutive frames before reading, so it never grabs a mid-render frame.
-
-**Determinism boundary (Fail-Early, no silent skips):** the desktop oracle is
-captured on a *virtual* clock; the web build advances on the browser's rAF *wall
-clock*, so a frame mid-animation is not reproducible cross-backend. The harness
-diffs **static** snippets only and explicitly reports every skip — a snippet with
-no oracle (`noshot`), still-active `mcrfpy.animations`, or that raised on web.
-Deterministic animated capture (pause the main loop, step a virtual clock via
-`Module.pauseMainLoop` + `mcrfpy.step`) is a documented follow-up.
+**Exit status:** `2` setup or harness error; `1` a `web-failed` snippet, or a `large` one that
+`KNOWN_LARGE` (in the script, each entry with its demonstrated cause) does not explain; `0`
+otherwise. `small` never fails, and a `KNOWN_LARGE` entry that is no longer large is reported
+as stale. Outputs in `--out` (default `<build-dir>/snippet-diff/`): `web/`, `diff/` (the
+difference x32), `report.txt`, `report.json`; the oracle in `oracle/` with `--desktop-build`.
 
 ## Notes
 
@@ -118,5 +119,5 @@ Deterministic animated capture (pause the main loop, step a virtual clock via
   a broken shell is a failure.
 - Playwright pins a specific Chromium build; `chromium-headless-shell` is the
   smaller headless-only download and is sufficient here.
-- `test-wasm-diff` additionally needs `pillow` + `numpy` (installed by
+- `snippet_diff.py` additionally needs `pillow` + `numpy` (installed by
   `make test-wasm-setup`).
