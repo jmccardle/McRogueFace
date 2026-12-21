@@ -588,11 +588,7 @@ public:
             gl_->makeCurrent(w);
             // The window's vsync is a swap interval of the context current on it (Sdl3Window.h):
             // set once the context is first current there.
-            if (!s.vsync_applied) {
-                platform::sdl3::applyVsync(pw);
-                s.vsync_applied = true;
-                s.swap_interval = pw.vsync() ? 1 : 0;   // what the driver granted
-            }
+            if (platform::sdl3::vsyncPending(pw)) platform::sdl3::applyVsync(pw);
             return;
         }
         current();
@@ -619,13 +615,10 @@ public:
 #if !defined(__EMSCRIPTEN__)
         // (Not on the web: SDL's Emscripten driver would turn a swap interval into the main
         // loop's timing, which is framerate_limit's; Sdl3Platform.cpp's applyVsync.)
-        if (s.swap_interval != interval) {
-            // Set on the context that is current on this window: per drawable on some GLX
-            // stacks, per context on others, so it is set whenever this window's differs.
-            // A refusal keeps what the driver has (applyVsync reported the vsync one).
-            SDL_GL_SetSwapInterval(interval);
-            s.swap_interval = interval;
-        }
+        // Per drawable on some GLX stacks, per context on others: setSwapInterval calls the
+        // driver when either differs. A refusal keeps what the driver has (applyVsync reported
+        // the vsync one).
+        platform::sdl3::setSwapInterval(pw, interval);
 #endif
         gl_->swap(w);
     }
@@ -684,8 +677,6 @@ private:
         std::uint32_t window = 0;              // a window's surface (its SDL_WindowID), or
         mcrf::Vector2u size;                  // an offscreen one of this size,
         TextureHandle offscreen;              // its render target, made by acquireBackbuffer
-        bool vsync_applied = false;           // a window's: its swap interval has been set
-        int swap_interval = -1;               // #732 S5a: the interval last set for it (-1: none)
     };
     // How one command is drawn (prepare()).
     struct Draw {

@@ -16,7 +16,7 @@
 //   * Re-creating an open window (#757) reconfigures it in place: the GL context, vsync, the
 //     frame limit, the title and the cursor settings survive.
 //   * Vsync and the frame limit belong to the window. Vsync takes effect at present(), which is
-//     the device's (Sdl3Window.h: applyVsync()); the frame limit is slept out once per frame by
+//     the device's (Sdl3Window.h: applyVsync(), setSwapInterval()); the frame limit is slept out once per frame by
 //     the engine, after every window presented (waitForFrameLimit(), #732 S5a).
 //   * Linux video driver (decision Q3): X11 first (it also runs on Wayland desktops, through
 //     XWayland), native Wayland only where there is no X server, with a warning that the window
@@ -165,6 +165,8 @@ public:
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
         id_ = SDL_GetWindowID(window_);
+        swap_interval_ = -1;     // a new drawable: nothing set on it yet
+        vsync_pending_ = true;   // the device applies vsync once its context is current here
         size_ = pixelSize();
         style_ = desc.style == WindowStyle::Fullscreen ? WindowStyle::Fixed : desc.style;
         if (desc.style == WindowStyle::Fullscreen) apply(desc);
@@ -233,7 +235,11 @@ public:
     {
         vsync_requested_ = enabled;
         vsync_ = enabled;
-        if (SDL_GL_GetCurrentContext()) applyVsync();   // else the device applies it (Sdl3Window.h)
+        // #732 S5a: applied now only if the context is current on THIS window's drawable (the
+        // interval is per drawable on some stacks); else the device applies it when it next
+        // makes the context current here (Sdl3Window.h: vsyncPending()).
+        if (window_ && SDL_GL_GetCurrentContext() && SDL_GL_GetCurrentWindow() == window_) applyVsync();
+        else vsync_pending_ = true;
     }
     void setFramerateLimit(unsigned limit) override { frame_limit_ = limit; }
     bool vsync() const override { return vsync_; }
@@ -279,10 +285,12 @@ public:
         // swap interval into emscripten_set_main_loop_timing() (0: setTimeout(0), as fast as
         // the page allows), which would replace the frame pacing GameEngine sets from
         // framerate_limit. So nothing is asked of SDL; the setting is kept and read back.
+        vsync_pending_ = false;
         vsync_ = vsync_requested_;
         return true;
 #else
-        if (SDL_GL_SetSwapInterval(vsync_requested_ ? 1 : 0)) {
+        vsync_pending_ = false;
+        if (setSwapInterval(vsync_requested_ ? 1 : 0)) {
             vsync_ = vsync_requested_;
             return true;
         }
@@ -290,6 +298,10 @@ public:
             mcrf::warnOnce("vsync", std::string("the GL driver refused a swap interval of 1 (") +
                                         SDL_GetError() + "); frames are not synchronised");
         vsync_ = false;
+        // What the driver kept is taken to be 0 (no vsync), so present() does not ask again
+        // every frame.
+        swap_interval_ = 0;
+        context_swap_interval = 0;
         return false;
 #endif
     }
@@ -377,8 +389,27 @@ private:
         return {unsigned(w), unsigned(h)};
     }
 
+public:
+    // #732 S5a: THE place a swap interval is set (vsync and the device's present alike), on the
+    // context current on this window. It is per drawable on some GL stacks and per context on
+    // others, so it is set when either this drawable's or the context's last differs.
+    bool setSwapInterval(int interval)
+    {
+        if (swap_interval_ == interval && context_swap_interval == interval) return true;
+        if (!SDL_GL_SetSwapInterval(interval)) return false;   // the caller reports a refusal
+        swap_interval_ = interval;
+        context_swap_interval = interval;
+        return true;
+    }
+    bool vsyncPending() const { return vsync_pending_; }
+    // The interval last set on the one GL context (-1: none yet). The engine has one context.
+    static inline int context_swap_interval = -1;
+
+private:
     SDL_Window* window_ = nullptr;
     SDL_WindowID id_ = 0;
+    int swap_interval_ = -1;      // the interval last set on this window's drawable (-1: none)
+    bool vsync_pending_ = true;   // vsync asked for, not yet applied on this drawable
     mcrf::Vector2u size_;
     WindowStyle style_ = WindowStyle::Resizable;
     bool vsync_requested_ = false;
@@ -565,6 +596,8 @@ Window* sdl3::windowWithId(std::uint32_t id)
 }
 
 bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
+bool sdl3::vsyncPending(Window& window) { return own(window).vsyncPending(); }
+bool sdl3::setSwapInterval(Window& window, int interval) { return own(window).setSwapInterval(interval); }
 
 std::unique_ptr<Window> createWindow() { return std::make_unique<Sdl3Window>(); }
 

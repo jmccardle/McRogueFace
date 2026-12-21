@@ -30,6 +30,13 @@ Window* windowWithId(std::uint32_t id);
 // driver refuses; the window's vsync() then reads false. (The frame limit is the engine's, once
 // per frame: platform::Window::waitForFrameLimit(), #732 S5a.)
 bool applyVsync(Window& window);
+// #732 S5a: whether the window's vsync still has to be applied (applyVsync) on its drawable:
+// at first, and after a setVsync() made while the context was current on another window.
+bool vsyncPending(Window& window);
+// Set a swap interval on the context, which must be current on `window`. THE place an interval
+// is set (vsync included): it remembers the last one per drawable and for the context, and calls
+// the driver when either differs. false when the driver refuses.
+bool setSwapInterval(Window& window, int interval);
 
 // SDL is initialised lazily, one subsystem at a time, when something first needs it: a run that
 // never opens a window needs no display. Throws mcrf::NoDisplayError with SDL's message when
