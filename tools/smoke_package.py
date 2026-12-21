@@ -5,9 +5,14 @@ Each archive is unpacked into a fresh directory outside the source tree and run 
 there, so nothing resolves against the build tree:
 
   *-Linux.tar.gz     ./mcrogueface; then, in clean Debian 13 and Ubuntu 24.04
-                     containers with only CLEAN_DISTRO_PACKAGES installed, the same checks
-                     run directly (no run.sh, no LD_LIBRARY_PATH) and `ldd` finding every
-                     dependency of every ELF in the package (#525; needs podman or docker, --no-clean-distro skips it)
+                     containers with only the documented packages installed (ENGINE_PACKAGES
+                     for the package's backend, and STDLIB_PACKAGES), the same checks run
+                     directly (no run.sh, no LD_LIBRARY_PATH), `ldd` finding every dependency
+                     of every ELF in the package (#525), a sound playing on the container's
+                     audio driver, and every library the engine loaded at run time, dlopen
+                     included (SDL opens its window-system and audio libraries by name, #731),
+                     coming from a documented package (needs podman or docker,
+                     --no-clean-distro skips it)
   *-Windows.zip      wine mcrogueface.exe   (needs wine)
   *-WASM.zip         index.html at the zip root, then tests/wasm/run_wasm_tests.py in
                      headless Chromium (needs the .venv-wasmtest Playwright venv); its
@@ -47,48 +52,121 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import license_notices  # noqa: E402
+from mcrf_project import runtime  # noqa: E402  (license_notices put src/pylib on sys.path)
 WASM_VENV_PY = ROOT / ".venv-wasmtest" / "bin" / "python"
 
 # The Linux floor (#525): Debian 13 / Ubuntu 24.04 and newer (glibc >= 2.38). Every image
 # is a clean install plus exactly these packages, which README.md documents: the first list
-# is what the engine needs to start, the second what some stdlib modules need (the Python
-# extension modules under lib/Python/). The package ships everything else, libFLAC included.
+# is what the engine needs to start, per backend (the package's backend is read from the
+# libraries its binary links), the second what some stdlib modules need (the Python
+# extension modules under lib/Python/). The package ships everything else: its
+# DT_NEEDED closure (runtime.py), libFLAC included for SFML.
+#
+# SFML links its host libraries, so `ldd` proves its list. SDL3 links only libX11 and FreeType
+# and opens the rest with dlopen (X11 extensions, GL, ALSA), and runs without one it cannot
+# open (no cursors without Xcursor, say): the container run requires REQUIRED_LOADS, the
+# libraries of the drivers and features tools/sdl3_common.sh asserts SDL was built with, to
+# be loaded, and every library loaded to come from a documented package. libgl1 brings Mesa's
+# GLX driver on both distros.
 CLEAN_DISTRO_IMAGES = ("docker.io/library/debian:13-slim", "docker.io/library/ubuntu:24.04")
-ENGINE_PACKAGES = ("libopenal1 libvorbisfile3 libvorbisenc2 libfreetype6 libx11-6 libxrandr2 "
-                   "libxcursor1 libudev1 libopengl0 libgl1")
+ENGINE_PACKAGES = {
+    "sfml": ("libopenal1 libvorbisfile3 libvorbisenc2 libfreetype6 libx11-6 libxrandr2 "
+             "libxcursor1 libudev1 libopengl0 libgl1"),
+    "sdl3": ("libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 libfreetype6 "
+             "libasound2t64"),
+}
 STDLIB_PACKAGES = ("libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 libncursesw6 "
                    "libuuid1 libbz2-1.0 liblzma5 libzstd1")
+REQUIRED_LOADS = {
+    "sfml": (),
+    "sdl3": ("libX11.so.6", "libXext.so.6", "libXcursor.so.1", "libXi.so.6", "libXfixes.so.3",
+             "libXrandr.so.2", "libGL.so.1", "libasound.so.2"),
+}
+# Recommended, documented in README.md beside ENGINE_PACKAGES: the sound servers' client
+# libraries (SDL plays through PipeWire or PulseAudio when one runs, else ALSA) and native
+# Wayland (with EGL). The gate installs them after the checks above (so they are not needed to
+# pass them) and requires the audio libraries among them to load: RECOMMENDED_LOADS, the
+# libraries SDL opens for its PipeWire and PulseAudio drivers.
+RECOMMENDED_PACKAGES = {
+    "sfml": "",
+    "sdl3": ("libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 "
+             "libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1"),
+}
+RECOMMENDED_LOADS = {"sfml": (), "sdl3": ("libpipewire-0.3.so.0", "libpulse.so.0")}
+# The audio device in the container, which has no sound card or server: OpenAL's null backend
+# for SFML; for SDL3 its real ALSA driver on ALSA's null PCM (sound is consumed and dropped),
+# so libasound is loaded and a device opens, as on a machine with a card.
+CONTAINER_AUDIO = {
+    "sfml": ("ALSOFT_DRIVERS=null", ""),
+    "sdl3": ("", "printf 'pcm.!default { type null }\\n' > /root/.asoundrc"),
+}
 # Test-only, installed after the dependency check: the probe builds a Grid, which needs a
-# display (#451), so it runs under Xvfb.
+# display (#451), so it runs under Xvfb. (A library one of these brings is not documented:
+# if the engine loads it, the undocumented-library check names it.)
 TEST_PACKAGES = "xvfb libgl1-mesa-dri"
 CONTAINER_TOOLS = ("podman", "docker")
 
 # Runs inside the container, in the unpacked package (mounted read-only at /pkg). The
-# documented packages are installed first and alone, so the ldd check proves they suffice.
+# documented packages are installed first and alone, so the ldd check proves they suffice;
+# the packages that install records are the documented set the run-time check compares with.
+# Every engine run records the libraries the dynamic loader initialised (LD_DEBUG=files: the
+# DT_NEEDED ones and every dlopen), and each one outside the package must belong to one of them.
 CLEAN_DISTRO_SCRIPT = """set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null || {{ echo "APT-FAILED update"; exit 5; }}
 apt-get install -y -qq --no-install-recommends {packages} >/dev/null \\
     || {{ echo "APT-FAILED install of the documented packages"; exit 5; }}
+dpkg-query -W -f '${{Package}}\\n' | sort > /tmp/documented.txt
 cd /pkg
 missing=$(for f in mcrogueface $(find lib -type f \\( -name '*.so' -o -name '*.so.*' \\)); do ldd "$f" 2>&1 | grep 'not found' | sed "s|^|$f: |"; done)
 if [ -n "$missing" ]; then echo "DEPS-NOT-FOUND"; echo "$missing"; exit 3; fi
 echo "DEPS-OK"
 apt-get install -y -qq --no-install-recommends {test_packages} >/dev/null \\
     || {{ echo "APT-FAILED install of the test-only packages"; exit 5; }}
+{audio_setup}
 Xvfb :99 -nolisten tcp >/dev/null 2>&1 &
 for i in $(seq 100); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
 [ -e /tmp/.X11-unix/X99 ] || {{ echo "XVFB-FAILED"; exit 4; }}
+run() {{ tag=$1; shift; env DISPLAY=:99 {audio_env} LD_DEBUG=files LD_DEBUG_OUTPUT=/tmp/ld-$tag timeout 120 ./mcrogueface "$@"; }}
+loaded() {{ cat /tmp/ld-$1.* 2>/dev/null | grep -oE 'calling init: [^ ]+' | sed 's/calling init: //' | sort -u; }}
 echo "BOOT-BEGIN"
 brc=0
-DISPLAY=:99 ALSOFT_DRIVERS=null timeout 120 ./mcrogueface --screenshot /tmp/{shot} 2>&1 || brc=$?
+run boot --screenshot /tmp/{shot} 2>&1 || brc=$?
 shot=no; [ -s /tmp/{shot} ] && shot=yes
 echo "BOOT-END $brc $shot"
+echo "AUDIO-BEGIN"
+arc=0
+run audio --headless --audio-on -c "$AUDIO_PROBE" 2>&1 || arc=$?
+echo "AUDIO-END $arc"
 rc=0
-DISPLAY=:99 ALSOFT_DRIVERS=null timeout 120 ./mcrogueface --headless -c "$PROBE" || rc=$?
+run probe --headless -c "$PROBE" || rc=$?
+for lib in $(loaded boot; loaded audio; loaded probe); do
+    case "$lib" in /pkg/*) continue ;; esac
+    owner=$(dpkg -S "$(readlink -f "$lib")" 2>/dev/null || dpkg -S "$lib" 2>/dev/null || true)
+    owner=${{owner%%:*}}
+    grep -qx "${{owner:-none}}" /tmp/documented.txt || echo "UNDOCUMENTED-LIB ${{owner:-no package}} $lib"
+    echo "LOADED $(basename "$lib")"
+done | sort -u
+if [ -n "{recommended}" ]; then
+    apt-get install -y -qq --no-install-recommends {recommended} >/dev/null \\
+        || {{ echo "APT-FAILED install of the recommended packages"; exit 5; }}
+    run recommended --headless --audio-on -c "$AUDIO_PROBE" >/dev/null 2>&1 || true
+    for lib in $(loaded recommended); do echo "RECOMMENDED-LOADED $(basename "$lib")"; done
+fi
 kill %1 2>/dev/null || true
 exit $rc
 """
+
+# A sound from the package's own assets (a stb_vorbis / libvorbis decode), played on the
+# device: no "no audio device" warning, and playing once started.
+AUDIO_PROBE = (
+    "import mcrfpy, sys\n"
+    "s = mcrfpy.Sound('assets/sfx/splat1.ogg')\n"
+    "s.play()\n"
+    "print('AUDIO', s.playing, round(s.duration, 2))\n"
+    "sys.exit(0)\n"
+)
+NO_AUDIO_DEVICE = "has no audio device"
 
 PROBE = (
     "import mcrfpy, sys, ssl, socket, asyncio, selectors, sqlite3, pydoc, sysconfig, venv, ensurepip\n"
@@ -241,15 +319,44 @@ def container_tool():
          "(pass --no-clean-distro to skip, for development only)")
 
 
+def package_backend(pkg):
+    """The backend an unpacked Linux package was built with, from the libraries its binary
+    links (DT_NEEDED): libSDL3 for sdl3, libsfml for sfml."""
+    needed = runtime.elf_needed(Path(pkg) / "mcrogueface")
+    found = [b for b, prefix in (("sdl3", "libSDL3.so."), ("sfml", "libsfml-"))
+             if any(n.startswith(prefix) for n in needed)]
+    if len(found) != 1:
+        fail("%s: cannot tell the backend from the binary's libraries %s" % (pkg, needed))
+    return found[0]
+
+
+def check_container_audio(label, out):
+    """The sound probe in the container played on a device."""
+    if "AUDIO-END " not in out:
+        fail("%s: the container did not reach the audio check:\n%s" % (label, out[-1500:]))
+    body, _, end = out.split("AUDIO-BEGIN", 1)[1].rpartition("AUDIO-END ")
+    arc = int(end.split()[0])
+    line = next((l for l in body.splitlines() if l.startswith("AUDIO ")), None)
+    if arc != 0 or line is None or line.split()[1] != "True" or NO_AUDIO_DEVICE in body:
+        fail("%s: a sound did not play on the container's audio driver (exit %d):\n%s"
+             % (label, arc, body[-1500:]))
+    print("  ok: %s: a sound plays on the audio device (%s s)" % (label, line.split()[2]))
+
+
 def smoke_clean_distro(name, pkg, version):
     tool = container_tool()
-    script = CLEAN_DISTRO_SCRIPT.format(packages=ENGINE_PACKAGES + " " + STDLIB_PACKAGES,
-                                         test_packages=TEST_PACKAGES, shot=SHOT)
+    backend = package_backend(pkg)
+    audio_env, audio_setup = CONTAINER_AUDIO[backend]
+    script = CLEAN_DISTRO_SCRIPT.format(packages=ENGINE_PACKAGES[backend] + " " + STDLIB_PACKAGES,
+                                         test_packages=TEST_PACKAGES, shot=SHOT,
+                                         audio_env=audio_env, audio_setup=audio_setup,
+                                         recommended=RECOMMENDED_PACKAGES[backend])
     for image in CLEAN_DISTRO_IMAGES:
         label = "%s on %s" % (name, image.rsplit("/", 1)[-1])
         try:
             r = subprocess.run([tool, "run", "--rm", "-v", "%s:/pkg:ro" % pkg,
-                                "-e", "PROBE=" + PROBE, image, "bash", "-c", script],
+                                "-e", "PROBE=" + PROBE, "-e", "AUDIO_PROBE=" + AUDIO_PROBE,
+                                image, "bash", "-c", script],
                                capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
             fail("%s: container run exceeded 900s" % label)
@@ -263,10 +370,35 @@ def smoke_clean_distro(name, pkg, version):
         if "XVFB-FAILED" in out or "BOOT-END " not in out:
             fail("%s: the container did not reach the default-game boot (rc %d):\n%s"
                  % (label, r.returncode, out[-1500:]))
-        boot, _, end = out.split("BOOT-BEGIN", 1)[1].rpartition("BOOT-END ")
+        boot, _, end = out.split("BOOT-BEGIN", 1)[1].split("AUDIO-BEGIN", 1)[0].rpartition("BOOT-END ")
         brc, shot = end.split()[:2]
         check_default_boot(label, boot, int(brc), shot == "yes")
+        check_container_audio(label, out)
         check_probe(label, out, r.returncode, version)
+        undocumented = sorted({l.split(None, 1)[1] for l in out.splitlines()
+                               if l.startswith("UNDOCUMENTED-LIB ")})
+        if undocumented:
+            fail("%s: the engine loaded libraries no documented package (ENGINE_PACKAGES[%r], "
+                 "STDLIB_PACKAGES, README.md) installs; add their packages:\n  %s"
+                 % (label, backend, "\n  ".join(undocumented)))
+        print("  ok: %s: every library the engine loaded (DT_NEEDED and dlopen) is the package's "
+              "or a documented %s package's" % (label, backend))
+        loaded = {l.split()[1] for l in out.splitlines() if l.startswith("LOADED ")}
+        absent = [n for n in REQUIRED_LOADS[backend] if n not in loaded]
+        if absent:
+            fail("%s: with the documented packages (ENGINE_PACKAGES[%r]) installed, the engine "
+                 "did not load %s: SDL runs without them, losing a driver or feature"
+                 % (label, backend, ", ".join(absent)))
+        if REQUIRED_LOADS[backend]:
+            print("  ok: %s: SDL loaded %s" % (label, ", ".join(REQUIRED_LOADS[backend])))
+        loaded = {l.split()[1] for l in out.splitlines() if l.startswith("RECOMMENDED-LOADED ")}
+        absent = [n for n in RECOMMENDED_LOADS[backend] if n not in loaded]
+        if absent:
+            fail("%s: with the recommended packages (%s) installed, SDL did not load %s"
+                 % (label, RECOMMENDED_PACKAGES[backend], ", ".join(absent)))
+        if RECOMMENDED_PACKAGES[backend]:
+            print("  ok: %s: the recommended packages install, and %s load"
+                  % (label, ", ".join(RECOMMENDED_LOADS[backend])))
 
 
 def check_notices(pkg, platform, label):
@@ -281,7 +413,8 @@ def check_notices(pkg, platform, label):
 def smoke_linux_dir(pkg, label, version, clean_distro=True):
     """The Linux checks on an unpacked package folder."""
     check_notices(pkg, "linux", label)
-    env = dict(os.environ, ALSOFT_DRIVERS="null")
+    # No sound device on the host runs: OpenAL's (SFML) and SDL's (SDL3) null drivers.
+    env = dict(os.environ, ALSOFT_DRIVERS="null", SDL_AUDIO_DRIVER="dummy")
     boot_default_desktop(label, ["./mcrogueface"], pkg, env, timeout=120)
     check_cookbook(label, ["./mcrogueface"], pkg, env, timeout=300)
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,

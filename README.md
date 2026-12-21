@@ -38,9 +38,29 @@ sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 lib
     libuuid1 libbz2-1.0 liblzma5 libzstd1
 ```
 
+A package built with the SDL3 backend (#731: `make package-linux-sdl3`; it replaces SFML in a
+coming release) ships SDL3 and SDL3_mixer instead of SFML and libFLAC, and needs instead of the
+first list:
+
+```bash
+sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
+    libfreetype6 libasound2t64
+```
+
+SDL loads the window-system and sound libraries when it starts rather than linking them, and
+plays through PipeWire or PulseAudio when one of them runs, else ALSA; native Wayland needs its
+own libraries. A desktop has these already; on a minimal system they are, recommended:
+
+```bash
+sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
+    libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
+```
+
 The release gate installs exactly these on clean Debian 13 and Ubuntu 24.04 containers and
 checks that every ELF in the package resolves its libraries, then runs `./mcrogueface`
-directly.
+directly: it boots the default game, plays a sound and checks that every library the engine
+loaded, those SDL opens included, came from a listed package (the recommended ones are
+installed last, and SDL must load the sound servers' libraries from them).
 
 ### Your First Game
 
