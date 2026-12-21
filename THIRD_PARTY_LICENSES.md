@@ -9,13 +9,20 @@ build they contain. A game's own license is the game's business.
 
 What a package does **not** contain is not listed here: on Linux, the system libraries the
 engine uses from the host (glibc, libstdc++, OpenAL, libvorbis, libogg, FreeType, X11, OpenGL,
-zlib, and those the Python extension modules load: OpenSSL, libffi, SQLite, bzip2, xz, zstd,
-ncurses, readline, gdbm, libuuid); on Windows, the operating system's own DLLs. Their notices
+zlib; for a package of the SDL3 backend, the X11 extension libraries, OpenGL, ALSA and, when
+present, PulseAudio, PipeWire and Wayland, which SDL loads at run time; and those the Python
+extension modules load: OpenSSL, libffi, SQLite, bzip2, xz, zstd, ncurses, readline, gdbm,
+libuuid); on Windows, the operating system's own DLLs. Their notices
 come with the system. The Linux host libraries are provided by the host's distribution: their
 versions are whatever it installs, McRogueFace does not pin them, and the distribution keeps
 them patched. libFLAC is the one host library a Linux package bundles (see `flac`); Expat and
 libmpdec are not host libraries on any platform, CPython's own copies are compiled in (see
 `expat`, `mpdecimal`).
+
+The engine has two backends while the SDL3 one (#731) replaces SFML: a package holds one of
+them. The `sfml`, `dr-mp3`, `flac`, `ogg-vorbis` and `openal-soft` entries are in packages of
+the SFML backend only; `sdl3`, `sdl3-mixer`, `dr-libs` and `stb-vorbis` in packages of the SDL3
+backend only (desktop for now; the web package moves to SDL3 with its own build).
 
 ## Summary
 
@@ -52,6 +59,10 @@ The **Entry** is the stable identifier used below and in the shipped-libraries t
 | `libghostty-vt` | libghostty-vt (Ghostty) and the code compiled into it | vt-1.0.1 plus fork commits | MIT, and the licenses listed in its section | all |
 | `mingw-w64` | MinGW-w64 runtime: the C runtime startup code in every MinGW-built binary, and `libwinpthread-1.dll` | 12.0.0 | ZPL-2.1; winpthreads MIT and BSD-3-Clause | Windows |
 | `gcc-runtime` | libstdc++ and libgcc, linked statically into the MinGW-built binaries | GCC 14 | GPL-3.0 with the GCC Runtime Library Exception | Windows |
+| `sdl3` | SDL 3, with HIDAPI, yuv2rgb and SunPro libm code compiled in | 3.4.22 | zlib; HIDAPI and yuv2rgb BSD-3-Clause; libm the SunPro notice | Linux, Windows (SDL3 backend) |
+| `sdl3-mixer` | SDL_mixer 3 (its built-in decoders only) | 3.2.6 | zlib | Linux, Windows (SDL3 backend) |
+| `dr-libs` | dr_flac and dr_mp3 (compiled into SDL_mixer 3) | dr_flac 0.13.5, dr_mp3 0.7.5 | public domain or MIT-0 | Linux, Windows (SDL3 backend) |
+| `stb-vorbis` | stb_vorbis (compiled into SDL_mixer 3) | 1.25 | MIT or public domain | Linux, Windows (SDL3 backend) |
 | `sdl2` | SDL2 (Emscripten port) | 2.32.8 | zlib | web |
 | `sdl2-mixer` | SDL2_mixer (Emscripten port, WAV and Ogg Vorbis) | 2.8.0 | zlib | web |
 | `bzip2` | bzip2 (Emscripten port; on Windows in python.org's `_bz2.pyd`) | Windows: 1.0.8; web: 1.0.6 | bzip2 license (BSD-style) | Windows, web |
@@ -78,6 +89,8 @@ with no separate libraries.
 | Linux | `lib/Python/lib.linux-*/*.so` | `cpython` |
 | Linux | `lib/libsfml-*.so.*` | `sfml` |
 | Linux | `lib/libFLAC.so.*` | `flac` |
+| Linux | `lib/libSDL3.so.*` | `sdl3` |
+| Linux | `lib/libSDL3_mixer.so.*` | `sdl3-mixer` |
 | Linux | `lib/libtcod.so.*` | `libtcod` |
 | Windows | `python3*.dll` | `cpython-windows` |
 | Windows | `lib/Python/DLLs/*.pyd` | `cpython-windows` |
@@ -88,6 +101,8 @@ with no separate libraries.
 | Windows | `lib/Python/DLLs/sqlite3.dll` | `sqlite` |
 | Windows | `sfml-*-2.dll` | `sfml` |
 | Windows | `openal32.dll` | `openal-soft` |
+| Windows | `SDL3.dll` | `sdl3` |
+| Windows | `SDL3_mixer.dll` | `sdl3-mixer` |
 | Windows | `libtcod.dll` | `libtcod` |
 | Windows | `libz.dll` | `zlib` |
 | Windows | `libwinpthread-1.dll` | `mingw-w64` |
@@ -116,6 +131,10 @@ assets are the game's business.
   holds CPython, SFML (with stb_image and dr_mp3 compiled in), libtcod (with LodePNG, utf8proc
   and stb_truetype compiled in) and libFLAC, which `libsfml-audio` was linked against and which
   is copied from the build host (#525).
+* **Linux, SDL3 backend** (the same archive, from `make package-linux-sdl3`): the binary as
+  above; `lib/` holds CPython, libtcod, SDL 3 (`libSDL3.so.0`, with HIDAPI, yuv2rgb and SunPro
+  libm code compiled in) and SDL_mixer 3 (`libSDL3_mixer.so.0`, with dr_flac, dr_mp3 and
+  stb_vorbis compiled in). No SFML, OpenAL or FLAC.
 * **Windows** (`McRogueFace-<version>-Windows.zip`): built with MinGW-w64 (GCC 14), except
   python.org's CPython build, which is built with Microsoft Visual C++. `mcrogueface.exe` has
   the same code compiled in as on Linux plus FreeType 2.14.3 (built from `modules/freetype`),
@@ -123,6 +142,10 @@ assets are the game's business.
   FreeType and stb_image; `sfml-audio-2.dll` contains dr_mp3 and libFLAC 1.3.1, libvorbis
   1.3.4 and libogg 1.3.2 (the prebuilt static libraries in SFML's `extlibs/`); `libtcod.dll`
   contains LodePNG, utf8proc and stb_truetype. `openal32.dll` is SFML's prebuilt OpenAL Soft.
+* **Windows, SDL3 backend** (the same archive, from `make package-windows-sdl3`): as above, with
+  `SDL3.dll` (HIDAPI, yuv2rgb and SunPro libm code compiled in) and `SDL3_mixer.dll` (dr_flac,
+  dr_mp3 and stb_vorbis compiled in), both MinGW builds of the submodules, in place of SFML's
+  DLLs and `openal32.dll`.
 * **Web** (`McRogueFace-<version>-WASM.zip`): `mcrogueface.wasm` and `mcrogueface.js` hold the
   engine, CPython built for Emscripten, libtcod (LodePNG, utf8proc and stb_truetype at the commits
   its build fetches), stb_image and stb_image_write, JSON for Modern C++, RapidXML, cgltf,
@@ -2647,7 +2670,8 @@ file, which also covers the Unicode data compiled into it:
 ### stb
 
 Sean Barrett's single-file libraries (https://github.com/nothings/stb): stb_image 2.28 and
-stb_image_write in SFML and in the web renderer, stb_truetype in libtcod (1.20, its vendored
+stb_image_write 1.16 in the engine (`src/render/stb`, the copies SFML 2.6 vendors), in SFML and
+in the web renderer, stb_truetype in libtcod (1.20, its vendored
 copy, on Linux and Windows; the commit its build fetches on the web). Each is
 offered under the choice of licenses below; McRogueFace takes them as public domain.
 
@@ -3259,6 +3283,126 @@ libstdc++ and libgcc from GCC 14 (https://gcc.gnu.org) are linked statically int
 MinGW-built Windows binaries. They are under the GNU GPL version 3 with the GCC Runtime Library
 Exception, version 3.1, which permits distributing the resulting programs under terms of our
 choice; it requires no notice in them.
+
+<a id="sdl3"></a>
+### SDL 3
+
+SDL 3.4.22 (https://libsdl.org), built from the `modules/SDL` submodule at the tag
+`release-3.4.22` (`tools/sdl3_common.sh`): `lib/libSDL3.so.0` in a Linux package of the SDL3
+backend, `SDL3.dll` in a Windows one.
+
+    Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+
+    This software is provided 'as-is', without any express or implied
+    warranty.  In no event will the authors be held liable for any damages
+    arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose,
+    including commercial applications, and to alter it and redistribute it
+    freely, subject to the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not
+       claim that you wrote the original software. If you use this software
+       in a product, an acknowledgment in the product documentation would be
+       appreciated but is not required.
+    2. Altered source versions must be plainly marked as such, and must not be
+       misrepresented as being the original software.
+    3. This notice may not be removed or altered from any source distribution.
+
+SDL compiles in HIDAPI (`src/hidapi`, for game controllers), which its authors offer under a
+choice of the GPL 3.0, a BSD-style license or the original HIDAPI license; McRogueFace takes it
+under the original license:
+
+     HIDAPI - Multi-Platform library for
+     communication with HID devices.
+
+     Copyright 2009, Alan Ott, Signal 11 Software.
+     All Rights Reserved.
+
+     This software may be used by anyone for any reason so
+     long as the copyright notice in the source files
+     remains intact.
+
+It compiles in Adrien Descamps's yuv2rgb (`src/video/yuv2rgb`, YUV texture conversion):
+
+    Copyright (c) 2016, Adrien Descamps
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice, this
+      list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+    * Neither the name of yuv2rgb nor the names of its
+      contributors may be used to endorse or promote products derived from
+      this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+And math functions from FreeBSD's libm (`src/libm`), under the SunPro notice they carry:
+
+    Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+    Developed at SunPro, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this
+    software is freely granted, provided that this notice
+    is preserved.
+
+<a id="sdl3-mixer"></a>
+### SDL_mixer 3
+
+SDL_mixer 3.2.6 (https://github.com/libsdl-org/SDL_mixer), built from the `modules/SDL_mixer`
+submodule at the tag `release-3.2.6` with its built-in decoders only (WAV, dr_flac, dr_mp3,
+stb_vorbis; every external codec library off, `tools/sdl3_common.sh`): `lib/libSDL3_mixer.so.0`
+in a Linux package of the SDL3 backend, `SDL3_mixer.dll` in a Windows one.
+
+    Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+
+    This software is provided 'as-is', without any express or implied
+    warranty.  In no event will the authors be held liable for any damages
+    arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose,
+    including commercial applications, and to alter it and redistribute it
+    freely, subject to the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not
+       claim that you wrote the original software. If you use this software
+       in a product, an acknowledgment in the product documentation would be
+       appreciated but is not required.
+    2. Altered source versions must be plainly marked as such, and must not be
+       misrepresented as being the original software.
+    3. This notice may not be removed or altered from any source distribution.
+
+<a id="dr-libs"></a>
+### dr_flac and dr_mp3
+
+dr_flac 0.13.5 and dr_mp3 0.7.5 (https://github.com/mackron/dr_libs), the copies in SDL_mixer
+3.2.6 (`src/dr_libs`), compiled into SDL_mixer 3. Each is offered under a choice of public domain
+(the Unlicense) or MIT No Attribution, neither of which requires a notice. Copyright 2023 David
+Reid.
+
+<a id="stb-vorbis"></a>
+### stb_vorbis
+
+stb_vorbis 1.25 (https://github.com/nothings/stb), the copy in SDL_mixer 3.2.6
+(`src/stb_vorbis`), compiled into SDL_mixer 3, decodes Ogg Vorbis. It is offered under the same
+choice of the MIT license or public domain as the other stb libraries (`stb`, above);
+McRogueFace takes it as public domain.
 
 <a id="sdl2"></a>
 ### SDL2
