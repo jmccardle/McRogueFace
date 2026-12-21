@@ -37,6 +37,10 @@ name). That is B8's closure rule (plan section 3), not fixed here. The 13 tests 
 the test hooks pass on `build-sdl3-hooks`. Shots at 77899226: `make sdl3-shots` 358/358 core = ES,
 and core = the SFML baseline 2dc2bad1 on all 358 (`071_mouse_state` is captured now); SFML 358/358.
 
+### feat/sdl3-packaging
+
+No row: B8 touches no rendering code; no shots were taken.
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
@@ -130,6 +134,23 @@ backend name in text.
 | `tests/regression/issue_601_real_pointer_mapping_test.py` | the child's window is searched with `xdotool search --onlyvisible`: the test's own engine (headless, same display) holds the SDL3 device's unmapped 1x1 "McRogueFace GL" context window (section 4), which the unfiltered search found first, so the pointer was placed relative to it (offset 511,383). The engine's mapping was right. Passes on both | test found the wrong window | a0a947bd |
 | `tests/snapshots/api_surface.golden.txt` | `Sound.pitch: Any` -> `float`: e4c84861 (B5) typed the docstring without re-baselining, so `api_surface_snapshot_test` failed on SFML and build-sdl3 alike; regenerated with `MCRF_UPDATE_API_SNAPSHOT=1`, one line changed | docstring typed | 77899226 |
 
+### feat/sdl3-packaging
+
+| File | What changed | Reason class | Commit |
+|---|---|---|---|
+| `tests/packaging/issue_525_linux_closure_packaged_test.py` | check 1 (libsfml-audio's libFLAC is shipped) becomes: lib/ is exactly the binary's and extension modules' DT_NEEDED closure inside the build's lib/, walked with readelf, as real files under their recorded names (SFML's libFLAC ships as part of it); check 4 holds README.md to `ENGINE_PACKAGES` of every backend; packages the build under test. Passes on build/ and build-sdl3/ | packaging set | dfe7d0bf |
+| `tests/packaging/license_notices_packaged_test.py` | the gate's teeth use the libtcod row and the `libtcod` entry (every backend ships it) instead of libFLAC / `flac` (SFML only); packages the build under test | packaging set | 9a20f659 |
+| `tests/packaging/license_notices_windows_test.py` | the Windows build is MCRF_WINDOWS_BUILD_DIR; the teeth use the `libtcod.dll` row instead of `openal32.dll` (SFML only) | packaging set | 9a20f659 |
+| `tests/packaging/issue_675_windows_dll_closure_test.py` | the Windows build is MCRF_WINDOWS_BUILD_DIR; the fixed list of SFML DLLs and openal32.dll that must ship becomes every DLL beside the exe that the exe imports itself, plus libtcod.dll and python3.dll (the llvm-readobj oracle comparison is unchanged) | packaging set | 9a20f659 |
+| `tests/packaging/issue_498_sysconfigdata_packaged_test.py` | packages the build under test (the running engine) instead of build/ | packaging set | 9a20f659 |
+| `tests/packaging/issue_703_stale_build_scripts_test.py` | checks the build under test instead of build/ | packaging set | 9a20f659 |
+| `tests/packaging/issue_704_default_game_boot_test.py` | packages the build under test instead of build/ | packaging set | 9a20f659 |
+| `tests/packaging/network_stdlib_packaged_test.py` | runs tools/package.sh with BUILD_DIR = the build under test | packaging set | 9a20f659 |
+| `tests/packaging/network_stdlib_packaged_windows_test.py` | runs tools/package.sh with BUILD_DIR and WINDOWS_BUILD_DIR = the builds under test | packaging set | 9a20f659 |
+| `tests/packaging/venv_packaged_test.py` | runs tools/package.sh with BUILD_DIR = the build under test | packaging set | 9a20f659 |
+| `tests/packaging/web_package_test.py` | stand-in builds write `EMSCRIPTEN:INTERNAL=1` (what emcmake writes) and MCRF_BACKEND; a desktop build is refused as "not a web build" instead of naming MCRF_SDL2; new cases: an SDL3 web build is accepted, a desktop SDL3 build refused | packaging set | b77030d3 |
+| `tests/run_tests.py` | MCRF_WINDOWS_BUILD_DIR (default build-windows/), made absolute and exported; the three Windows packaging tests' EXTERNAL_INPUTS name it; comments say packaging packages the build under test | packaging set | 9a20f659 |
+
 ## 3. Tests added
 
 | File | What it pins | Branch |
@@ -171,6 +192,12 @@ backend name in text.
 | `tests/integration/framerate_limit_test.py` | T2: windowed, vsync off: `framerate_limit = 30` gives 20..33 fps over 2 s, `0` gives > 60 and > 1.8x the limited rate, `15` set on the running window gives 10..17. Passes on SFML (29.0 / 294 / 14.9) and build-sdl3 (29.9 / 426 / 15.0) | feat/sdl3-join |
 | `tests/unit/read_incomplete_target_test.py` (hooks) | T5: a render target whose texture storage the backend took away (`make_unreadable`, 0x0 storage: incomplete framebuffer) read through the device raises DeviceError naming the unreadable framebuffer, returns no image, and the device works after. On SFML the probe reports it cannot make one (glGetTexImage reads never fail that way), section 4 | feat/sdl3-join |
 
+### feat/sdl3-packaging
+
+| File | What it pins | Branch |
+|---|---|---|
+| `tests/packaging/_builds.py` | (helper, not a test) the builds the packaging tests package: the running engine's directory, and MCRF_WINDOWS_BUILD_DIR | feat/sdl3-packaging |
+
 ## 4. Behaviour that differs below the engine (no test or shot changes)
 
 A difference between the backends' raw events that no engine path reads. Entered only with the
@@ -194,3 +221,10 @@ reason it cannot be observed, demonstrated.
 | SDL_mixer 3.2.6 leaks the FILE and descriptor it opened when `MIX_CreateAudioDecoder(path)` fails to probe a file; `Sdl3Audio.cpp`'s `Decoder` opens the stream itself so it can close it | Nothing: the workaround closes the stream on every path (LSan clean); tracked upstream-side as #771, cited in the code comment | LSan run of the audio tests (B5) | feat/sdl3-join |
 | A headless engine on a display holds a GL context from startup, on an unmapped 1x1 X window titled "McRogueFace GL" (B4: `Sdl3Device` makes the context at construction when a display exists, so `caps()` can be answered on any thread; plan 4.1 said "on first draw"). SFML makes its context lazily, on an unnamed window | Only X clients that list unmapped windows see it: `xdotool search` without `--onlyvisible` found it (issue_601's fix). No engine path reads it. A run with no display still makes nothing (#451) | `tests/regression/issue_601_real_pointer_mapping_test.py` (searches mapped windows only) | feat/sdl3-join |
 | `read_incomplete_target_test` (T5) cannot fail on SFML: SFML reads a texture's pixels with glGetTexImage (`sf::Texture::copyToImage`), never through its framebuffer, so its backend hook refuses to make an unreadable target and the test checks that refusal | SFML is removed in B10; the SDL3 device is the one that reads through framebuffers | `tests/unit/read_incomplete_target_test.py` | feat/sdl3-join |
+
+### feat/sdl3-packaging
+
+| Difference | Why nothing sees it | Pinned by | Branch |
+|---|---|---|---|
+| A Linux package's lib/ holds only the DT_NEEDED closure, each library under the name recorded: the SFML package loses the short-name copies the old staging made as links (`libpython3.15.so`, `libtcod.so`, `libsfml-*.so`, `libsfml-*.so.2.6`) and ships `libsfml-*.so.2.6` as the real file instead of `.so.2.6.2` | The loader asks only for DT_NEEDED names; no test, tool or doc in the tree read the other names (grep); `issue_525` and the clean-distro `ldd` and boot pass on both backends | `tests/packaging/issue_525_linux_closure_packaged_test.py` (exactly the closure) | feat/sdl3-packaging |
+| The smoke gate's container run now also plays a sound (`--audio-on`) and records every library the loader initialised (`LD_DEBUG=files`), on both backends; for SDL3 it uses SDL's real ALSA driver on ALSA's null PCM, for SFML OpenAL's null driver as before | It is a gate, not engine behaviour. Mutation-checked on debian:13-slim with the SDL3 package: without `libxrandr2` the run fails naming `libXrandr.so.2` (Xvfb brings it: undocumented); without `libxcursor1` it fails on `REQUIRED_LOADS` (SDL runs without Xcursor); without `libasound2t64` no sound plays; without `libpulse0` among the recommended packages `libpulse.so.0` does not load | `tools/smoke_package.py` (run by `tools/release.sh` and the package workflows) | feat/sdl3-packaging |
