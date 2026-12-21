@@ -605,11 +605,14 @@ def web_archive(build, out):
     are plain files those hosts serve or ignore. Returns the zip's path.
 
     Only a game-shell web build qualifies: the dev/playground shell carries the REPL
-    code panel, which the 0.2.8 WASM zip shipped by mistake."""
+    code panel, which the 0.2.8 WASM zip shipped by mistake. A web build is one configured
+    with emcmake (CMake's EMSCRIPTEN), whichever backend it has: the SFML backend over the
+    SDL2 shim (MCRF_SDL2) or the SDL3 backend (MCRF_BACKEND=sdl3, #731)."""
     build, out = Path(build), Path(out)
     cache = _cmake_cache(build)
-    if cache.get("MCRF_SDL2", "").upper() not in ("ON", "TRUE", "1", "YES"):
-        raise ProjectError("%s is not a web build (MCRF_SDL2 is off)" % build)
+    if cache.get("EMSCRIPTEN", "") != "1":
+        raise ProjectError("%s is not a web build (not configured with emcmake: CMake's "
+                           "EMSCRIPTEN is not set)" % build)
     if cache.get("MCRF_GAME_SHELL", "").upper() not in ("ON", "TRUE", "1", "YES"):
         raise ProjectError("%s uses the dev shell, with the REPL panel (MCRF_GAME_SHELL is off); "
                            "package a game-shell build such as build-wasm-game (make wasm-game)"
