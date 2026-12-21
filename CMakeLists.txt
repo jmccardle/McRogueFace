@@ -719,8 +719,6 @@ if(EMSCRIPTEN)
         ${MCRF_ASSET_PRELOADS}
         # Use custom HTML shell - game shell (fullscreen) or playground shell (REPL)
         --shell-file=${CMAKE_SOURCE_DIR}/src/$<IF:$<BOOL:${MCRF_GAME_SHELL}>,shell_game.html,shell.html>
-        # Pre-JS to fix browser zoom causing undefined values in events
-        --pre-js=${CMAKE_SOURCE_DIR}/src/emscripten_pre.js
     )
 
     # Add SDL2 options if using SDL2 backend

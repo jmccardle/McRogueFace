@@ -646,7 +646,6 @@ The playground build (`-DMCRF_PLAYGROUND=ON`) provides:
 - `src/platform/SDL2Renderer.cpp` - its OpenGL ES 2 implementation
 - `src/backend/null/` - the null backend (no window, rasterizer or audio device)
 - `src/EmscriptenStubs.cpp` - JavaScript interop functions
-- `emscripten_pre.js` - Browser quirk fixes
 - `shell.html` - HTML template with REPL widget
 
 ## Project Architecture
