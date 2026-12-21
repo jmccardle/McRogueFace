@@ -84,8 +84,8 @@ def run_markdown(rec):
         if gv:
             L.append("### Gauntlet view")
             L.append("")
-            L.append("Old Gauntlet level = largest k with round(base x growth^k) <= N*. On the same build "
-                     "and machine it should match the old Gauntlet's own max_load step.")
+            L.append("Old Gauntlet level = largest k with round(base x growth^k) <= N*: where the retired "
+                     "Gauntlet's ramp would have stopped, for comparison with its historical records.")
             L.append("")
             L.append("Not like for like: Gauntlet 2 has no HUD, a 1280x720 window (old: 1024x768) and "
                      "ticks every 6 frames (old: a 100 ms Timer), so a level mismatch is expected where "

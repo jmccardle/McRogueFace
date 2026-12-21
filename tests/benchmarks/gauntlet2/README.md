@@ -1,6 +1,6 @@
 # Gauntlet 2
 
-Gauntlet 2 replaces the Gauntlet (`tests/benchmarks/gauntlet/`, issue #781). The idea is the
+Gauntlet 2 replaced the Gauntlet (formerly `tests/benchmarks/gauntlet/`, issue #781). The idea is the
 same: scenes get harder until the frame budget breaks. What changes is how they are measured.
 
 - Every workload is fixed: the seed, the counts and the window size (1280x720) are all set.
@@ -28,14 +28,12 @@ present.
 | `runner.py` | host python3 | CLI with `run`, `compare`, `report` and `calibrate`. Starts one engine process per job. |
 | `hostenv.py` | host | Private Xvfb, quiet-machine gate, temperatures, `glxinfo` renderer check, memory cgroup. |
 | `report.py` | host | Markdown for a run, and A/B comparison with bootstrap CIs. |
-| `bridge.py` | host | Runs the old Gauntlet and Gauntlet 2 interleaved on several builds. |
 | `engine_main.py` | engine | Entry point for one job: sets up the window, the frame hook and the harness. |
 | `harness.py` | engine | Frame recorder, measuring windows, the tier and search job runners. |
 | `alloc.py` | engine | Family A, allocation timed per operation. |
 | `scenes/` | engine | The scenes: `trials.py` (S1-S6), `churn.py` (C), `batch.py` (B), `synthetic.py` (X1). |
 | `stats.py`, `search.py` | both | Pure Python statistics and the capacity search. |
 | `safety.py` | engine | RSS reading (copied from the old Gauntlet). |
-| `bridge_old_trial.py` | engine | Runs one trial of the old Gauntlet's own code and writes its result. |
 
 The scenes use only mcrfpy API that already existed at tag 0.6.0, so the same suite runs on
 every build being compared. The engine side runs on the engine's CPython (3.15); the host
@@ -78,7 +76,7 @@ result are kept under `OUT/jobs/`.
   temperature before and after, and its CPU time: the engine's (with llvmpipe's threads), the
   Xvfb server's, and everyone else's (`/proc/stat` minus those two), as cores. A job whose
   other processes used more than the background measured at the start (10 s) plus
-  `--busy-margin` (1 core) is flagged `busy`; the bridge runs such a leg again.
+  `--busy-margin` (1 core) is flagged `busy`.
 - **llvmpipe threads.** `LP_NUM_THREADS` is pinned (`--lp-threads`, default 4, the
   i5-1135G7's physical cores) and recorded, so every build rasterises with the same thread
   count whatever Mesa would pick from the SMT siblings and the load. `0` leaves it unset.
@@ -235,8 +233,9 @@ GRID TITAN's `max_n` is reduced to the largest side whose predicted footprint fi
 chunk textures.
 
 The Gauntlet view gives the old level as the largest k with `round(base x growth^k) <= N*`,
-using each old trial's own base and growth. On the same build and machine it should land on
-the old Gauntlet's `max_load`, and the bridge checks this. The old ramp sampled P95 from a 16 ms
+using each old trial's own base and growth. On the same build and machine it landed on the
+old Gauntlet's `max_load` in the bridge (above) except where the HUD, window size or tick
+matter. The old ramp sampled P95 from a 16 ms
 timer (about one frame in four at 250 FPS), where Gauntlet 2 records every frame. Off-by-one
 levels are therefore possible where the tick burst sits near the P95 boundary.
 
@@ -275,45 +274,14 @@ the boundary: about **20 minutes**.
 `--gc-frozen` (D8 diagnostic) calls `gc.collect(); gc.freeze()` after setup and after every
 `set_count` / `set_tier`, so a window's collections see only the garbage made during it.
 
-## Bridge (old Gauntlet vs Gauntlet 2)
+## The bridge (retired)
 
-```bash
-# builds.txt: NAME=/path/to/mcrogueface lines, # comments
-python3 tests/benchmarks/gauntlet2/bridge.py --builds-file builds.txt --out <DIR> \
-    [--rounds 3] [--full] [--resolution 10] [--dry-run [--estimate-from DIR ...]] [--smoke] [--resume]
-```
-
-See the `bridge.py` docstring for the schedule. By default each build-round runs the six old
-trials, each followed by Gauntlet 2's capacity search on the same scene, then C2's search:
-the Capacity Score and the Gauntlet view. `--full` adds the fixed tiers and the C, B and A
-families. Builds rotate every round and reverse on alternate trials. A search starts warm:
-at the same build's N* from an earlier round, else at this round's old `max_load`. The old
-legs run the old Gauntlet's own code from a copy made once under `<DIR>/old_tree`, so
-`tests/benchmarks/baseline/gauntlet/` is never touched. Each Gauntlet 2 record
-`<DIR>/runs/<build>.rN.json` is a valid `runner.py compare` input.
-
-Conditions: the background CPU is measured at the start (10 s); each leg waits at most
-`--gate-wait` (30 s) for the package to cool below 80 C, then runs; a leg whose other
-processes used more than the background + `--busy-margin` (1 core) is run again
-(`--busy-retries`, 1) and every attempt is kept. `--resume` continues a stopped bridge: legs
-with a `.done.json` are read back, the old tree is verified against the schedule's digests
-(never deleted), and it refuses if `suite.toml` or the engine-side files changed. Without
-`--resume`, an existing schedule is refused.
-
-`--dry-run` prints the schedule and an estimate: measured scored legs from `--estimate-from`
-dirs where there are any, otherwise a model (startup from measured smoke legs; an old leg
-~33 s; a search probe ~5 s, measured near the budget on X1; 9 probes warm, 14 cold; 10 s of
-thermal wait a leg). For the four default builds (v060-sfml, b9-sfml, b9-sdl3,
-master-sdl3):
-
-| rounds | default (capacity) | `--full` |
-|---|---|---|
-| 2 | 104 legs, ~1.5 h | 256 legs, ~4.9 h |
-| 3 | 156 legs, ~2.2 h | 384 legs, ~7.4 h |
-
-A `--smoke` bridge (1 round, 5 builds, 65 legs) measured: old legs 1.55 s, searches 0.4 s
-(the engine's start-up and a few frames), about 1 minute of leg time; the rest was thermal
-waits.
-
-Calibrate and freeze `suite.toml` before a `--full` bridge, so its tier numbers are the ones
-used from then on. The capacity searches and the Gauntlet view do not depend on the tiers.
+Gauntlet 2 replaced the Gauntlet after one bridge run (2026-12-21). That run measured both
+benchmarks, interleaved, on 0.6.0 (SFML), 1ca1b0f7 (SFML and SDL3) and master 27a1709f
+(SDL3), 3 rounds, on-screen on an Iris Xe. Where the old Gauntlet's coarse ramp could tell
+the builds apart (ui_avalanche: 6597 on SFML, 16888 on SDL3), Gauntlet 2 agreed. The bridge
+code (`bridge.py`, `bridge_old_trial.py`) and the Gauntlet itself were removed with the
+retirement. Both are in git history at 0abd3ded, and the results are in the project's
+records. Gauntlet 2 results are not comparable with the old Gauntlet's. The Gauntlet view
+(below) is kept only to place an N* on the old ramp, for comparison with its historical
+records.

@@ -35,7 +35,6 @@
 # Profiling (see docs/profiling.md):
 #   make profile      - RelWithDebInfo + frame pointers build in build-profile/
 #   make callgrind SCRIPT=tests/benchmarks/foo.py - Callgrind a headless benchmark
-#   make gauntlet     - Windowed Gauntlet run under a memory cgroup (GAUNTLET_MEM=4G)
 #   make gauntlet2    - Gauntlet 2 (#781): every engine process on a private Xvfb in a memory
 #                       cgroup; G2_BUILD=<dir> or G2_BIN=<binary>, G2_OUT=<dir>, G2_ARGS="--smoke"
 #
@@ -67,7 +66,7 @@
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
 .PHONY: shots test
-.PHONY: profile callgrind clean-profile gauntlet gauntlet2
+.PHONY: profile callgrind clean-profile gauntlet2
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
 .PHONY: install-hooks audit-venv lint-bindings
 
@@ -354,21 +353,16 @@ callgrind: profile
 		./mcrogueface --headless --exec ../$(SCRIPT)
 	@echo "Done. Annotate with: callgrind_annotate build-profile/callgrind.out | head -60"
 
-# The Gauntlet: windowed full run, writes tests/benchmarks/baseline/gauntlet/latest.json.
-# Runs inside a memory cgroup so a runaway trial is OOM-killed instead of the desktop
-# (#469; an in-process RLIMIT_AS breaks GPU drivers). Needs systemd --user and a display.
+# Engine processes run inside a memory cgroup so a runaway scene is OOM-killed instead of the
+# desktop (#469; an in-process RLIMIT_AS breaks GPU drivers). Needs systemd --user.
 GAUNTLET_MEM ?= 4G
-gauntlet: linux
-	@cd build && systemd-run --user --scope --quiet \
-		-p MemoryMax=$(GAUNTLET_MEM) -p MemorySwapMax=0 \
-		./mcrogueface ../tests/benchmarks/gauntlet/run_gauntlet.py
 
 # Gauntlet 2 (#781): fixed workloads, frame-time distributions, capacity search, Capacity
 # Score. The runner (host python3) starts each engine process on its own Xvfb inside a
 # systemd-run scope with MemoryMax=$(GAUNTLET_MEM). No build dependency: G2_BUILD/G2_BIN may
-# name any build (the bridge builds included). Scored runs wait for a quiet machine.
+# name any build. Each job first waits (bounded) for the CPU to cool.
 # Examples: make gauntlet2 G2_ARGS="--smoke"
-#           make gauntlet2 G2_BUILD=build-sfml G2_ARGS="--search --allow-unfrozen"
+#           make gauntlet2 G2_ARGS="--search-only" (the Capacity Score alone)
 G2_BUILD ?= build
 G2_BIN ?= $(G2_BUILD)/mcrogueface
 G2_OUT ?= build-gauntlet2/$(notdir $(G2_BUILD))
