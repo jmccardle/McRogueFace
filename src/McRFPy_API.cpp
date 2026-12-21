@@ -963,7 +963,6 @@ void McRFPy_API::release_python_references()
     PyKey::release_statics();
     PyInputState::release_statics();
     PyMouseButton::release_statics();
-    PyWindow::release_instance();
     for (PyObject** cls : {&PyTransition::transition_enum_class, &PyEasing::easing_enum_class,
                            &PyFOV::fov_enum_class,
                            &PyHeuristic::heuristic_enum_class, &PyAlignment::alignment_enum_class,

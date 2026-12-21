@@ -37,7 +37,7 @@ PyObject* PySceneClass::wrapper_for(const Scene* scene)
 // one on_enter, as if activated without a transition. Call after self->scene exists.
 static void take_scene_name(PySceneObject* self, const std::string& name, GameEngine* game)
 {
-    const bool was_current = (game->scene == name);
+    const bool was_current = (game->sceneName() == name);
     PySceneObject* old_scene = nullptr;
     auto it = python_scenes.find(name);
     if (it != python_scenes.end() && it->second != self) {
@@ -52,7 +52,7 @@ static void take_scene_name(PySceneObject* self, const std::string& name, GameEn
         Py_INCREF(self);  // python_scenes holds a reference
     }
     if (was_current) {
-        game->scene = name;
+        game->mainWindow().scene = name;
         if (old_scene && !McRFPy_API::exitPending()) PySceneClass::call_on_enter(self);
     }
     Py_XDECREF(old_scene);
@@ -369,7 +369,7 @@ PyObject* PySceneClass::get_active(PySceneObject* self, void* closure)
         Py_RETURN_FALSE;
     }
 
-    return PyBool_FromLong(game->scene == self->name);
+    return PyBool_FromLong(game->sceneName() == self->name);
 }
 
 // #118: Scene position getter
@@ -782,8 +782,8 @@ void McRFPy_API::updatePythonScenes(float dt)
     if (!game) return;
     
     // Only update the active scene
-    if (python_scenes.count(game->scene) > 0) {
-        PySceneClass::call_update(python_scenes[game->scene], dt);
+    if (python_scenes.count(game->sceneName()) > 0) {
+        PySceneClass::call_update(python_scenes[game->sceneName()], dt);
     }
 }
 
@@ -794,8 +794,8 @@ void McRFPy_API::triggerResize(mcrf::Vector2u new_size)
     if (!game) return;
 
     // Only notify the active scene
-    if (python_scenes.count(game->scene) > 0) {
-        PySceneClass::call_on_resize(python_scenes[game->scene], new_size);
+    if (python_scenes.count(game->sceneName()) > 0) {
+        PySceneClass::call_on_resize(python_scenes[game->sceneName()], new_size);
     }
 }
 
@@ -803,16 +803,16 @@ void McRFPy_API::triggerResize(mcrf::Vector2u new_size)
 mcrf::InputResult McRFPy_API::triggerKeyEvent(const mcrf::InputEvent& ev)
 {
     GameEngine* game = McRFPy_API::game;
-    if (!game || python_scenes.count(game->scene) == 0) return mcrf::InputResult::Pass;
-    return PySceneClass::call_on_key(python_scenes[game->scene], ev);
+    if (!game || python_scenes.count(game->sceneName()) == 0) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_key(python_scenes[game->sceneName()], ev);
 }
 
 // #495: subclass on_text(self, text) for the active scene (#730: its result is returned)
 mcrf::InputResult McRFPy_API::triggerTextEvent(const std::string& utf8)
 {
     GameEngine* game = McRFPy_API::game;
-    if (!game || python_scenes.count(game->scene) == 0) return mcrf::InputResult::Pass;
-    return PySceneClass::call_on_text(python_scenes[game->scene], utf8);
+    if (!game || python_scenes.count(game->sceneName()) == 0) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_text(python_scenes[game->sceneName()], utf8);
 }
 
 // #151: Get the current scene as a Python Scene object
@@ -823,7 +823,7 @@ PyObject* McRFPy_API::api_get_current_scene()
         Py_RETURN_NONE;
     }
 
-    const std::string& current_name = game->scene;
+    const std::string& current_name = game->sceneName();
     if (python_scenes.count(current_name) > 0) {
         PyObject* scene_obj = (PyObject*)python_scenes[current_name];
         Py_INCREF(scene_obj);
