@@ -66,9 +66,14 @@ class Xvfb:
         return False
 
 
+# The desktop display is refused unless a caller opts in explicitly (--allow-desktop): the
+# on-screen gpu profile is a deliberate choice, never a default.
+ALLOW_DESKTOP = False
+
+
 def check_display(display):
-    if display in (":0", ":0.0"):
-        raise LegError("refusing DISPLAY=:0 (the desktop); use Xvfb or another display")
+    if display in (":0", ":0.0") and not ALLOW_DESKTOP:
+        raise LegError("refusing DISPLAY=:0 (the desktop) without --allow-desktop; use Xvfb or another display")
 
 
 # ---------------------------------------------------------------- machine state

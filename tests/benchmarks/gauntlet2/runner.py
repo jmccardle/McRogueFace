@@ -464,7 +464,8 @@ def add_leg_opts(p):
     p.add_argument("--scenes", default=None, help="comma-separated scene ids (default: every scored scene)")
     p.add_argument("--smoke", action="store_true", help="tiny counts, ~30 frames: checks the suite runs")
     p.add_argument("--profile", default="llvmpipe", choices=("llvmpipe", "gpu"))
-    p.add_argument("--display", default=None, help="use this X display instead of a private Xvfb (never :0)")
+    p.add_argument("--display", default=None, help="use this X display instead of a private Xvfb (:0 needs --allow-desktop)")
+    p.add_argument("--allow-desktop", action="store_true", help="permit --display :0 (on-screen runs)")
     p.add_argument("--mem", default=os.environ.get("GAUNTLET_MEM", "4G"), help="memory cgroup MemoryMax")
     p.add_argument("--no-cgroup", action="store_true", help="no memory cgroup (no backstop!)")
     p.add_argument("--rss-mb", type=float, default=3000, help="in-process RSS ceiling (capacity probes refuse above)")
@@ -509,6 +510,7 @@ def main(argv=None):
     rp = sub.add_parser("report")
     rp.add_argument("run")
     args = ap.parse_args(argv)
+    hostenv.ALLOW_DESKTOP = getattr(args, "allow_desktop", False)
     if getattr(args, "label", 1) is None:
         d = os.path.dirname(os.path.abspath(args.bin))
         args.label = "%s/%s" % (os.path.basename(os.path.dirname(d)), os.path.basename(d))

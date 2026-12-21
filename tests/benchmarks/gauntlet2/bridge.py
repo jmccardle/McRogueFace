@@ -152,14 +152,21 @@ def run_old_leg(binary, leg, tree, work, opts, smoke):
         env["LP_NUM_THREADS"] = str(opts["lp_threads"])
     if smoke:
         env["G2_OLD_SMOKE"] = "1"
-    with hostenv.Xvfb() as x:
-        rec["gl"] = hostenv.gl_info(x.display)
-        hostenv.check_renderer(rec["gl"], None, "llvmpipe")
+    def go(display, xv=None):
+        rec["gl"] = hostenv.gl_info(display)
+        hostenv.check_renderer(rec["gl"], None, opts.get("profile", "llvmpipe"))
         t0 = time.monotonic()
-        rc, cpu = hostenv.run_engine(binary, OLD_SHIM, x.display, env, 1800, opts.get("mem"),
-                                     os.path.join(work, name + ".log"), xvfb=x)
+        rc, cpu = hostenv.run_engine(binary, OLD_SHIM, display, env, 1800, opts.get("mem"),
+                                     os.path.join(work, name + ".log"), xvfb=xv)
         rec["wall_s"] = round(time.monotonic() - t0, 1)
         rec["cpu"] = cpu
+        return rc
+
+    if opts.get("display"):
+        rc = go(opts["display"])
+    else:
+        with hostenv.Xvfb() as x:
+            rc = go(x.display, x)
     rec["after"] = hostenv.conditions()
     rec["rc"] = rc
     rec["busy"] = runner.busy_leg(rec, opts)
@@ -254,7 +261,7 @@ def estimate(legs, measured, smoke_times, doc, gate_s=None):
     return total, gate, from_meas
 
 
-def summarize(out, builds, legs_done, errors):
+def summarize(out, builds, legs_done, errors, profile="llvmpipe", display=None):
     old = {}
     g2 = {}
     for leg, res in legs_done:
@@ -266,7 +273,9 @@ def summarize(out, builds, legs_done, errors):
                 g2.setdefault(b, {}).setdefault(c["id"], []).append(c)
     rows = []
     L = ["# Bridge: old Gauntlet vs Gauntlet 2 (#781)", "",
-         "Profile llvmpipe (Xvfb, CPU rasterised). Gauntlet 2 timing: submit + present.",
+         ("Profile llvmpipe (Xvfb, CPU rasterised)." if profile == "llvmpipe" else
+          "Profile %s (on-screen, display %s)." % (profile, display)) +
+         " Gauntlet 2 timing: submit + present.",
          "Old max_load: the old ramp's last passing load, per round. G2 level: the old ramp step "
          "that Gauntlet 2's N* falls on (largest k with round(base x growth^k) <= N*).", "",
          "**Not like for like, so `match` is a sanity check, not a pass/fail:** the old Gauntlet "
@@ -369,7 +378,14 @@ def main(argv=None):
                          "background measured at the start (default 1)")
     ap.add_argument("--busy-retries", type=int, default=1, help="re-runs of a contaminated leg")
     ap.add_argument("--suite", default=runner.SUITE_PATH)
+    ap.add_argument("--display", default=None,
+                    help="run every leg on this X display instead of a private Xvfb")
+    ap.add_argument("--profile", default="llvmpipe", choices=("llvmpipe", "gpu"),
+                    help="renderer the legs must get (checked per leg with glxinfo -B)")
+    ap.add_argument("--allow-desktop", action="store_true",
+                    help="permit --display :0 (on-screen runs on the user's desktop)")
     args = ap.parse_args(argv)
+    hostenv.ALLOW_DESKTOP = args.allow_desktop
 
     out = os.path.abspath(args.out)
     sched_path = os.path.join(out, "schedule.json")
@@ -422,16 +438,18 @@ def main(argv=None):
         facts = {n: hostenv.build_facts(p) for n, p in builds.items()}
         with open(sched_path, "w") as f:
             json.dump({"builds": builds, "order": order, "build_facts": facts, "rounds": args.rounds,
-                       "smoke": smoke, "full": args.full, "resolution": resolution, "legs": legs,
+                       "smoke": smoke, "full": args.full, "profile": args.profile, "display": args.display, "resolution": resolution, "legs": legs,
                        "old_tree_sha256": digests, "suite": runner.suite_header(doc),
                        "machine": hostenv.machine()}, f, indent=1)
     elif sched["suite"]["engine_files_hash"] != runner.engine_files_hash() \
             or sched["suite"]["suite_hash"] != doc["_hash"]:
         raise SystemExit("resume: suite.toml or the engine-side files changed since this bridge started")
+    if sched is not None and (sched.get("profile", "llvmpipe") != args.profile or sched.get("display") != args.display):
+        raise SystemExit("resume: --profile/--display differ from the ones this bridge started with")
     opts = {"gate": True, "max_load": args.max_load, "max_temp": args.max_temp,
             "gate_wait": 5 if smoke else args.gate_wait, "mem": None if args.no_cgroup else args.mem,
-            "display": None, "profile": "llvmpipe", "rss_ceiling_mb": 3000,
-            "lp_threads": args.lp_threads or None}
+            "display": args.display, "profile": args.profile, "rss_ceiling_mb": 3000,
+            "lp_threads": (args.lp_threads or None) if args.profile == "llvmpipe" else None}
     bg, opts["busy_cores"] = runner.busy_threshold(args.busy_margin)
     with open(os.path.join(out, "background-%d.json" % int(time.time())), "w") as f:
         json.dump({"background_cores": bg, "busy_cores": opts["busy_cores"]}, f)
@@ -494,7 +512,7 @@ def main(argv=None):
         rec["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         with open(os.path.join(out, "runs", "%s.r%d.json" % (b, r)), "w") as f:
             json.dump(rec, f, indent=1)
-    summarize(out, order, done, errors)
+    summarize(out, order, done, errors, args.profile, args.display)
     print("[bridge] %d legs (%d read back) in %.1f min; results under %s" % (
         len(done), resumed, (time.monotonic() - t_start) / 60, out))
     return 1 if errors else 0
