@@ -306,14 +306,32 @@ class Project:
             if shutil.which(tool) is None:
                 raise ProjectError("%s not found: activate emsdk first (source ~/emsdk/emsdk_env.sh)"
                                    % tool)
+        # The web build has the engine's backend (#773): an SDL3 engine makes an SDL3 web
+        # build. Read from the engine's own build, never assumed.
+        backend = engine.backend
+        if backend not in WEB_BACKEND_FLAGS:
+            raise ProjectError("%s is a %s-backend build, which has no web build; run this "
+                               "with an engine of the %s backend" % (engine.dir, backend,
+                                                                     " or ".join(WEB_BACKEND_FLAGS)))
         build = self.dir / "build-web"
-        log("building for the web in %s" % build)
+        log("building for the web (the %s backend, as %s) in %s" % (backend, engine.dir, build))
         _check_call(["emcmake", "cmake", "-S", str(root), "-B", str(build),
-                     "-DMCRF_SDL2=ON", "-DMCRF_GAME_SHELL=ON",
+                     "-DMCRF_BACKEND=%s" % backend] + WEB_BACKEND_FLAGS[backend] +
+                    ["-DMCRF_GAME_SHELL=ON",
                      "-DMCRF_ASSETS_DIR=%s" % self.assets, "-DMCRF_SCRIPTS_DIR=%s" % self.scripts])
+        configured = rt.cmake_cache(build).get("MCRF_BACKEND")
+        if configured != backend:
+            raise ProjectError("%s was configured with the %s backend, not %s"
+                               % (build, configured, backend))
         _check_call(["emmake", "make", "-C", str(build), "-j%d" % (jobs or os.cpu_count() or 1)])
 
         return rt.web_archive(build, Path(out_dir) / ("%s-%s-Web.zip" % (self.name, self.version)))
+
+
+# How each backend's web build is configured, beside -DMCRF_BACKEND=<it>. The sfml backend
+# reaches the web only over the SDL2 shim (MCRF_SDL2), which goes with it in #731 B10; the
+# shim's switch is set either way, so a build-web/ configured for one backend switches cleanly.
+WEB_BACKEND_FLAGS = {"sfml": ["-DMCRF_SDL2=ON"], "sdl3": ["-DMCRF_SDL2=OFF"]}
 
 
 def _check_call(cmd):

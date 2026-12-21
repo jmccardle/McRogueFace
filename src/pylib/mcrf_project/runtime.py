@@ -256,6 +256,18 @@ class Runtime:
         return self.dir == Path(sys.executable).resolve().parent
 
     @property
+    def backend(self):
+        """The backend this build was configured with (#731, #773): MCRF_BACKEND in its CMake
+        cache (sfml, sdl3 or null), read, never assumed. Only a build has one: an extracted
+        package has no CMakeCache.txt, and asking it is an error."""
+        cache = cmake_cache(self.dir)
+        backend = cache.get("MCRF_BACKEND")
+        if not backend:
+            raise ProjectError("%s's CMakeCache.txt has no MCRF_BACKEND: it was configured before "
+                               "backends could be chosen; configure it again (make)" % self.dir)
+        return backend
+
+    @property
     def source_root(self):
         """The engine source tree this was built in, or None for a release package."""
         root = self.dir.parent
@@ -585,7 +597,7 @@ WEB_RUNTIME = ("mcrogueface.js", "mcrogueface.wasm", "mcrogueface.data")
 WEB_PAGE = "mcrogueface.html"
 
 
-def _cmake_cache(build):
+def cmake_cache(build):
     cache = Path(build) / "CMakeCache.txt"
     if not cache.is_file():
         raise ProjectError("%s is not a CMake build directory (no CMakeCache.txt)" % build)
@@ -609,7 +621,7 @@ def web_archive(build, out):
     with emcmake (CMake's EMSCRIPTEN), whichever backend it has: the SFML backend over the
     SDL2 shim (MCRF_SDL2) or the SDL3 backend (MCRF_BACKEND=sdl3, #731)."""
     build, out = Path(build), Path(out)
-    cache = _cmake_cache(build)
+    cache = cmake_cache(build)
     if cache.get("EMSCRIPTEN", "") != "1":
         raise ProjectError("%s is not a web build (not configured with emcmake: CMake's "
                            "EMSCRIPTEN is not set)" % build)
