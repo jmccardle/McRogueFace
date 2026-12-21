@@ -23,3 +23,7 @@ Edits to existing tests, each with its reason.
   `game_resolution`) got their type in their docstrings.
 - `tests/run_tests.py`: `SLOW_TESTS` budgets for the three new windowed tests (about 1 s alone
   each; they start several engines or a window manager).
+- `tests/packaging/issue_525_linux_closure_packaged_test.py`: `libX11.so.6` removed from
+  `HOST_PROVIDED`. The engine no longer links it (the display probe asks SDL, `Sdl3X11.cpp` uses
+  `SDL_LoadObject`), so a DT_NEEDED on it anywhere in the package is now a failure: the gate is
+  stricter, not looser.
