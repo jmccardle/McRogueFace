@@ -57,6 +57,9 @@ public:
     static PyObject* get_on_unfocus(PyWindowObject* self, void* closure);
     static int set_on_unfocus(PyWindowObject* self, PyObject* value, void* closure);
     static PyObject* get_focused(PyWindowObject* self, void* closure);
+    // #731 B6: the window's scene (mcrfpy.current_scene is the main window's)
+    static PyObject* get_scene(PyWindowObject* self, void* closure);
+    static int set_scene(PyWindowObject* self, PyObject* value, void* closure);
     // #591: run `window`'s on_focus (gained) or on_unfocus (lost), if set. Called by
     // GameEngine when the window's focus changes; errors go through
     // mcrf::print_callback_error (#569).
@@ -85,12 +88,20 @@ namespace mcrfpydef {
         },
         .tp_repr = (reprfunc)PyWindow::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT,
-        .tp_doc = PyDoc_STR("Window singleton for accessing and modifying the game window properties"),
+        .tp_doc = PyDoc_STR(
+            "Window()\n\n"
+            "A window of the game: its scene, size, title, scaling and focus. mcrfpy.window (or "
+            "Window.get()) is the main window, the only one in this version: Window() raises "
+            "RuntimeError (#732).\n\n"
+            "Properties:\n"
+            "    scene (Scene | None): the scene the window shows; mcrfpy.current_scene is "
+            "mcrfpy.window.scene.\n"),
         .tp_weaklistoffset = offsetof(PyWindowObject, weakreflist),
         .tp_methods = nullptr,  // Set in McRFPy_API.cpp after definition
         .tp_getset = nullptr,   // Set in McRFPy_API.cpp after definition
         .tp_new = [](PyTypeObject* type, PyObject* args, PyObject* kwds) -> PyObject* {
-            PyErr_SetString(PyExc_TypeError, "Cannot instantiate Window. Use Window.get() to access the singleton.");
+            // #731 B6: a window is opened by the engine; a second one is #732.
+            PyErr_SetString(PyExc_RuntimeError, "a second window is not available in this version (#732)");
             return NULL;
         }
     };

@@ -192,9 +192,12 @@ static PyObject* mcrfpy_sync_storage(PyObject* self, PyObject* args)
 // common idiom in the engine (`mcrfpy.current_scene = ...`) appeared in no generated
 // documentation at all. Descriptors are introspectable and carry their own docstrings.
 
+// #731 B6: mcrfpy.current_scene is mcrfpy.window.scene, through the same getter and setter.
 static PyObject* mcrfpy_get_current_scene(PyObject* self, void* closure)
 {
-    return McRFPy_API::api_get_current_scene();
+    mcrf::PyRef window(PyWindow::instance());
+    if (!window) return NULL;
+    return PyWindow::get_scene((PyWindowObject*)window.get(), nullptr);
 }
 
 static int mcrfpy_set_current_scene(PyObject* self, PyObject* value, void* closure)
@@ -203,7 +206,9 @@ static int mcrfpy_set_current_scene(PyObject* self, PyObject* value, void* closu
         PyErr_SetString(PyExc_AttributeError, "cannot delete 'current_scene'");
         return -1;
     }
-    return McRFPy_API::api_set_current_scene(value);
+    mcrf::PyRef window(PyWindow::instance());
+    if (!window) return -1;
+    return PyWindow::set_scene((PyWindowObject*)window.get(), value, nullptr);
 }
 
 static PyObject* mcrfpy_get_scenes(PyObject* self, void* closure)
@@ -350,8 +355,8 @@ static int mcrfpy_set_default_texture(PyObject* self, PyObject* value, void* clo
 static PyGetSetDef mcrfpy_module_getset[] = {
     {"current_scene", mcrfpy_get_current_scene, mcrfpy_set_current_scene,
      MCRF_PROPERTY(current_scene,
-         "The active scene (Scene). Assign a Scene object, or a scene name as a string, "
-         "to switch scenes."
+         "The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. "
+         "Assign a Scene object, or a scene name as a string, to switch scenes."
      ), NULL},
     {"scenes", mcrfpy_get_scenes, NULL,
      MCRF_PROPERTY(scenes,

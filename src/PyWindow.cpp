@@ -7,6 +7,7 @@
 #include "McRFPy_Doc.h"
 #include "Common.h"
 #include "platform/Platform.h"  // #755: the window is the platform backend's
+#include "PySceneObject.h"      // #731 B6: Window.scene
 #include <cstring>
 
 // The platform window of a windowed engine (callers have checked isHeadless()).
@@ -642,8 +643,28 @@ void PyWindow::call_focus_callback(mcrf::EngineWindow& window, bool gained)
     if (!r) mcrf::print_callback_error(gained ? "Window.on_focus" : "Window.on_unfocus");
 }
 
+// #731 B6: Window.scene. mcrfpy.current_scene calls these two on the main window.
+PyObject* PyWindow::get_scene(PyWindowObject* self, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    return PySceneClass::scene_of(*w);
+}
+
+int PyWindow::set_scene(PyWindowObject* self, PyObject* value, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return -1;
+    return PySceneClass::set_scene_of(*w, value);
+}
+
 // Property definitions
 PyGetSetDef PyWindow::getsetters[] = {
+    {"scene", (getter)get_scene, (setter)set_scene,
+     MCRF_PROPERTY(scene, "The scene this window shows (Scene | None). None until a Python Scene "
+         "is shown. Assign a Scene object, or a registered scene's name as a string, to switch to it "
+         "with the default transition (mcrfpy.default_transition). mcrfpy.current_scene is "
+         "mcrfpy.window.scene, and Scene.activate() shows the scene in this, the main, window."), NULL},
     {"resolution", (getter)get_resolution, (setter)set_resolution,
      MCRF_PROPERTY(resolution, "Window resolution as (width, height) tuple. Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
     {"fullscreen", (getter)get_fullscreen, (setter)set_fullscreen,
@@ -697,9 +718,9 @@ PyMethodDef PyWindow::methods[] = {
     {"get", (PyCFunction)PyWindow::get, METH_VARARGS | METH_CLASS,
      MCRF_METHOD(Window, get,
          MCRF_SIG("()", "Window"),
-         MCRF_DESC("Get the Window singleton instance."),
-         MCRF_RETURNS("Window: The global window object")
-         MCRF_NOTE("This is a class method. Call as Window.get(). There is only one window instance per application.")
+         MCRF_DESC("Get the main window (mcrfpy.window)."),
+         MCRF_RETURNS("Window: The main window")
+         MCRF_NOTE("This is a class method. Call as Window.get(). The main window is the only one in this version.")
      )},
     {"center", (PyCFunction)PyWindow::center, METH_NOARGS,
      MCRF_METHOD(Window, center,

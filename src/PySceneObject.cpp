@@ -718,7 +718,7 @@ PyMethodDef PySceneClass::methods[] = {
          MCRF_ARG("transition", "Transition type (mcrfpy.Transition enum). Defaults to mcrfpy.default_transition")
          MCRF_ARG("duration", "Transition duration in seconds. Defaults to mcrfpy.default_transition_duration")
          MCRF_RETURNS("None")
-         MCRF_NOTE("Deactivates the current scene and activates this one. Lifecycle callbacks (on_exit, on_enter) are triggered.")
+         MCRF_NOTE("Shows this scene in the main window (mcrfpy.window.scene). Deactivates the current scene and activates this one. Lifecycle callbacks (on_exit, on_enter) are triggered.")
      )},
     {"realign", (PyCFunction)PySceneClass_realign, METH_NOARGS,
      MCRF_METHOD(SceneClass, realign,
@@ -815,37 +815,31 @@ mcrf::InputResult McRFPy_API::triggerTextEvent(const std::string& utf8)
     return PySceneClass::call_on_text(python_scenes[game->sceneName()], utf8);
 }
 
-// #151: Get the current scene as a Python Scene object
-PyObject* McRFPy_API::api_get_current_scene()
+// #151, #731 B6: a window's scene (Window.scene; mcrfpy.current_scene is window 0's).
+PyObject* PySceneClass::scene_of(const mcrf::EngineWindow& window)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) {
-        Py_RETURN_NONE;
-    }
-
-    const std::string& current_name = game->sceneName();
-    if (python_scenes.count(current_name) > 0) {
-        PyObject* scene_obj = (PyObject*)python_scenes[current_name];
-        Py_INCREF(scene_obj);
-        return scene_obj;
-    }
-
-    // Scene exists but wasn't created via Python Scene class
+    auto it = python_scenes.find(window.scene);
+    if (it != python_scenes.end()) return Py_NewRef((PyObject*)it->second);
+    // The bootstrap scene, or one made from C++: not one of Python's
     Py_RETURN_NONE;
 }
 
-// #151: Set the current scene from a Python Scene object
-int McRFPy_API::api_set_current_scene(PyObject* value)
+int PySceneClass::set_scene_of(mcrf::EngineWindow& window, PyObject* value)
 {
-    if (propagatePendingExit()) return -1;  // #557: nothing after an exit request
+    if (McRFPy_API::propagatePendingExit()) return -1;  // #557: nothing after an exit request
     GameEngine* game = McRFPy_API::game;
     if (!game) {
         PyErr_SetString(PyExc_RuntimeError, "No game engine");
         return -1;
     }
-
     if (!value) {
-        PyErr_SetString(PyExc_ValueError, "value is NULL");
+        PyErr_SetString(PyExc_AttributeError, "cannot delete a window's scene");
+        return -1;
+    }
+    // GameEngine::changeScene switches the main window, the only one until #732.
+    if (&window != &game->mainWindow()) {
+        PyErr_Format(PyExc_RuntimeError, "window %u cannot show a scene in this version (#732)",
+                     (unsigned)window.id);
         return -1;
     }
 
@@ -860,7 +854,8 @@ int McRFPy_API::api_set_current_scene(PyObject* value)
             PySceneObject* scene_obj = (PySceneObject*)value;
             scene_name = scene_obj->name.c_str();
         } else {
-            PyErr_SetString(PyExc_TypeError, "current_scene must be a Scene object or scene name string");
+            PyErr_Format(PyExc_TypeError, "Window.scene / current_scene must be a Scene or a "
+                         "scene name (str), not %.200s", Py_TYPE(value)->tp_name);
             return -1;
         }
     }

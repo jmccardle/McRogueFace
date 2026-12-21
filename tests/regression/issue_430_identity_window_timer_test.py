@@ -38,8 +38,8 @@ def window():
     try:
         mcrfpy.Window()
         check(False, "Window() is still not user-constructible")
-    except TypeError:
-        check(True, "Window() is still not user-constructible")
+    except RuntimeError as e:   # #731 B6: was TypeError; a second window is #732
+        check("#732" in str(e), "Window() is still not user-constructible")
 
 
 def find_timer(name):
