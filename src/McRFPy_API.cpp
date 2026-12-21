@@ -56,6 +56,7 @@
 #include "PyDrawable.h"
 #include "PyTimer.h"
 #include "PyWindow.h"
+#include "PyCapabilities.h"   // #732 S1
 #include "PySceneObject.h"
 #include "PyFOV.h"
 #include "PyTransition.h"
@@ -1108,6 +1109,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*window singleton type (#184 - type exported for isinstance checks)*/
         &PyWindowType,
 
+        /*what this build can do on this host (#732): the type of mcrfpy.capabilities*/
+        &mcrfpydef::PyCapabilitiesType,
+
         /*scene class*/
         &PySceneType,
 
@@ -1360,6 +1364,13 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     // Add window singleton (#184). The same object Window.get() returns (#430).
     mcrf::PyRef window_instance(PyWindow::instance());
     if (!window_instance || PyModule_AddObjectRef(m, "window", window_instance.get()) < 0) {
+        return NULL;
+    }
+
+    // #732 S1: what this build can do on this host
+    mcrf::PyRef capabilities_instance(PyCapabilities::create());
+    if (!capabilities_instance ||
+        PyModule_AddObjectRef(m, "capabilities", capabilities_instance.get()) < 0) {
         return NULL;
     }
 

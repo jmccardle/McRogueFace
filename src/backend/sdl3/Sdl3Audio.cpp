@@ -209,6 +209,7 @@ class Device {
     MIX_Mixer* mixer_ = nullptr;
     int users_ = 0;
     bool absent_ = false;   // no playback device: never asked again
+    std::string absent_why_;
 
     bool open()
     {
@@ -239,10 +240,29 @@ class Device {
     void absentBecause(const std::string& why)
     {
         absent_ = true;
+        absent_why_ = why;
         warnOnce("audio device", why + "; sounds play silently");
     }
 
 public:
+    // "" when the mixer is open or a playback device is there to open; else why not.
+    std::string available()
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        if (mixer_) return "";
+        if (absent_) return absent_why_;
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+            return std::string("SDL audio did not start: ") + SDL_GetError();
+        int count = 0;
+        SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+        if (ids) SDL_free(ids);
+        const char* driver = SDL_GetCurrentAudioDriver();
+        const std::string why = count > 0 ? std::string()
+            : std::string("no playback device (audio driver '") + (driver ? driver : "none") + "')";
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return why;
+    }
+
     // The mixer, counting one more user; null when there is no device (the caller makes a
     // silent object instead and does not call release()).
     MIX_Mixer* acquire()
@@ -408,6 +428,8 @@ public:
 
 class Sdl3Backend final : public Backend {
 public:
+    std::string playbackDevice() override { return device().available(); }
+
     bool probe(const std::string& path, float& out) override
     {
         if (!initialized()) return false;

@@ -40,8 +40,9 @@ namespace mcrf::platform::sdl3 {
 // format (WGL refuses any other: the Windows quit error #731 B9 found). So every window gets it:
 // the platform calls it right before every SDL_CreateWindow with SDL_WINDOW_OPENGL
 // (Sdl3Platform.cpp, Sdl3Window::create; an in-place re-create (#757) and fullscreen keep the
-// window), and GLContext before the hidden window it makes (constructor, rehome()). The context
-// version (profile, major/minor, flags) is not part of it: GLContext sets that after this call,
+// window), and GLContext before the hidden window it makes (constructor, rehome()). Both also
+// take visualWindowFlags() (Sdl3Window.h, #732 S1): on X11, every window shares the ARGB
+// visual. The context version (profile, major/minor, flags) is not part of it: GLContext sets that after this call,
 // right before SDL_GL_CreateContext, since this call's reset clears it.
 void applyPixelFormatAttributes();
 
@@ -69,6 +70,10 @@ public:
     // (made now, unless it already lives on one), current there. Throws render::DeviceError,
     // always on the web (above).
     void rehome();
+    // #732 S1: the window it was made on was re-created in place (after rehome()): live on
+    // `window`, its replacement, from now on, current there. The hidden carrier made by rehome()
+    // stays. Throws render::DeviceError.
+    void moveHome(SDL_Window* window);
 
 private:
     SDL_Window* own_window_ = nullptr;     // the hidden carrier (headless), or null

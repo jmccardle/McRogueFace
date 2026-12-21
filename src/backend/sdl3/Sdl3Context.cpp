@@ -117,7 +117,8 @@ GLContext::GLContext(SDL_Window* window)
         SDL_Window* on = window;
         if (!on) {
             applyAllAttributes(want == Want::ES);
-            own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+            own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN |
+                                                             visualWindowFlags());
             if (!own_window_)
                 throw DeviceError(std::string("could not create the hidden window that carries the GL "
                                               "context: ") + SDL_GetError());
@@ -207,7 +208,8 @@ void GLContext::rehome()
 #else
     if (!own_window_) {
         applyAllAttributes(es_);   // the one pixel format every window has
-        own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        own_window_ = SDL_CreateWindow("McRogueFace GL", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN |
+                                                             visualWindowFlags());
         if (!own_window_)
             throw DeviceError(std::string("could not create the hidden window that carries the GL "
                                           "context: ") + SDL_GetError());
@@ -217,6 +219,14 @@ void GLContext::rehome()
                           SDL_GetError());
     made_on_ = current_ = SDL_GetWindowID(own_window_);
 #endif
+}
+
+void GLContext::moveHome(SDL_Window* window)
+{
+    if (!SDL_GL_MakeCurrent(window, context_))
+        throw DeviceError(std::string("could not make the GL context current on the re-created "
+                                      "window: ") + SDL_GetError());
+    made_on_ = current_ = SDL_GetWindowID(window);
 }
 
 void GLContext::swap(SDL_Window* window)
