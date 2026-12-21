@@ -587,9 +587,12 @@ and GameEngine reports them as REPEATED (#549); one TextEntered per code point, 
 Backspace, Tab, Enter, Escape or Delete (they are keys; `tests/integration/text_control_chars_test.py`)
 and, from SDL's X11 driver, none while Ctrl or Alt is held (#770 owns chords); the wheel is positive up and right,
 and a diagonal turn is two events, vertical first; re-creating an open window reconfigures it in
-place (#757; `tests/integration/window_recreate_test.py`); vsync and the frame limit are the
-window's but take effect at present, and a swap interval the driver refuses reads back False
-with one warning. On the web, keys are read from `#canvas` (it needs the focus; the shells focus
+place (#757; `tests/integration/window_recreate_test.py`); vsync is the window's but takes
+effect at present (`RenderDevice::present(surface, interval)`: the main window swaps with the
+interval its vsync was granted, any other window would swap with 0), and a swap interval the
+driver refuses reads back False with one warning; the frame limit is slept out once per frame by
+the engine, after every window presented (`GameEngine::paceFrame` ->
+`platform::Window::waitForFrameLimit`, the main window's `framerate_limit`; #732 S5a). On the web, keys are read from `#canvas` (it needs the focus; the shells focus
 it on mousedown), `vsync` is stored only and `framerate_limit` paces
 (`run_wasm_tests.py::framerate_limit`, `run_wasm_key_tests.py::editor_keeps_its_keys`). The
 render seam: one device draws every window; a window is a **surface** on it
@@ -601,10 +604,21 @@ surface; a `RenderContext` is made for one. `Platform.h` names no backend type.
 
 **Windows (#731).** What is per window is `mcrf::EngineWindow` (`src/EngineWindow.h`): its
 platform window (null headless), surface, `RenderContext`, `WindowInput`, `EngineOverlay`,
-`DevTools`, current scene name, game resolution and scaling mode, title, vsync, frame limit and its
-Python half (the `mcrfpy.Window` serial and identity pin, the focus callbacks). `GameEngine::windows`
-holds them (one, window 0; a second window is #732); `window(id)`, `mainWindow()`, `windowInput(id)`,
-`overlay(id)`, `devTools(id)`, `renderContext()`, `platformWindow()` and `sceneName()` read it.
+`DevTools`, current scene name and scene transition, game resolution and scaling mode, the game
+view and its coordinate mappings (`renderSize()`, `gameViewFor()`, `windowToGameCoords()`,
+`gameToWindowCoords()`, `updateViewport()`), title, vsync, frame limit and its Python half (the
+`mcrfpy.Window` serial and identity pin, the focus callbacks). `GameEngine::windows` holds them
+(one, window 0; a second window is #732), found by id, never by index. **Per window (#732 S5a):**
+engine code that is per window takes the window (`EngineWindow&`, or the id an event or
+`WindowInput` carries): input routing, scene changes and transitions (`changeScene(w, ...)`),
+drawing and capture (`drawCurrentScene`, `renderScene`, `captureFrame(w, ...)`). `doFrame` runs
+the simulation once (each window's scene updated), then, for every window in id order, its
+render, profiler (main window only) and overlay passes (`renderWindow`), then every present, then
+one frame-limit sleep. `mainWindow()` is what is truly window 0's: `mcrfpy.window` and
+`current_scene`, `--screenshot`, the pacing, the profiler, `get_metrics()`, the keyboard and mouse
+modules; `window(id)`, `mainWindow()`, `windowInput(id)`, `overlay(id)`, `devTools(id)`,
+`renderContext()`, `platformWindow()` and `sceneName()` read it. Every `automation.*` function
+takes `window=` (keyword-only; None is the main window; `tests/unit/automation_window_arg_test.py`).
 `mcrfpy.Window` is an identity type (`PyWindow::pyobject_for`, pinned while the engine has the
 window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's scene, and
 `mcrfpy.current_scene` is exactly `mcrfpy.window.scene` (the module property calls the Window
