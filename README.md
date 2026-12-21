@@ -47,11 +47,23 @@ sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cu
     libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
 ```
 
+A tray icon (`mcrfpy.Tray`) needs GTK 3 and AppIndicator, which SDL loads only when a game
+makes one; without them `mcrfpy.Tray()` raises, naming these packages. Optional:
+
+```bash
+sudo apt install libgtk-3-0t64 libayatana-appindicator3-1
+```
+
+(A tray that was made may still not be shown: the desktop must host AppIndicator icons, and
+GNOME does so only with an extension such as AppIndicator Support.)
+
 The release gate installs exactly these on clean Debian 13 and Ubuntu 24.04 containers and
 checks that every ELF in the package resolves its libraries, then runs `./mcrogueface`
 directly: it boots the default game, plays a sound and checks that every library the engine
 loaded, those SDL opens included, came from a listed package (the recommended ones are
-installed last, and SDL must load the sound servers' libraries from them).
+installed last, and SDL must load the sound servers' libraries from them). Then the optional
+ones: a tray must fail without them, naming them, and work with them, loading nothing but
+their libraries and their dependencies'.
 
 ### Your First Game
 

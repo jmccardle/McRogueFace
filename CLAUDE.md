@@ -366,7 +366,13 @@ records what the loader initialised (`LD_DEBUG=files`): each library outside the
 come from a documented package, `REQUIRED_LOADS` (the X11 extensions, GL and ALSA that
 `tools/sdl3_common.sh` asserts SDL was built with) must be among them, and a sound must play
 (SDL's real ALSA driver on ALSA's null PCM); then `RECOMMENDED_PACKAGES` install and
-`RECOMMENDED_LOADS` (PipeWire, PulseAudio) must load.
+`RECOMMENDED_LOADS` (PipeWire, PulseAudio) must load. Last, the optional tier (#732 S4a, the tray): the
+tray probe (`TRAY_PROBE`, windowed) must raise naming `OPTIONAL_PACKAGES` (GTK 3, ayatana-appindicator),
+then they install, a tray must be made, used and closed, `OPTIONAL_LOADS` must load, and every
+library that run loaded must come from a documented package or the recommended and optional
+packages' apt dependency closure. SDL loads them with dlopen only when a tray is made, so they are
+never needed to start; `tools/sdl3_common.sh` (`sdl3_assert_tray`) fails an SDL configured with the
+dummy tray on Linux or Windows. The Windows gate makes and closes a tray under Wine.
 
 **Default game boot (#704).** On every platform the gate first starts the unpacked package
 with no script argument, windowed, so it runs `scripts/game.py` as a player's launch does:
