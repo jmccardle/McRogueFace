@@ -1,0 +1,16 @@
+# LeakSanitizer suppressions for the processes that load GTK for a tray icon (#732 S4a), added
+# to asan.supp by tests/integration/tray_test.py for its own windowed children only, never for
+# the rest of the suite.
+#
+# Mesa's gallium driver (Debian 13's Mesa 25, llvmpipe on Xvfb): 49 allocations of 48 bytes,
+# about 2.3 KB, still held at exit, reported with no symbols beyond the module (Mesa has no
+# frame pointers), so only the module can be matched. Seen only in a process that made a tray
+# (GTK 3 and its modules in the process), never in the same run without one, and not with
+# ASAN_OPTIONS=fast_unwind_on_malloc=0. Not engine code: the engine's own GL is Mesa's too, which
+# is why this is not in asan.supp (there it would hide an engine GL leak in every test).
+leak:libgallium
+
+# fontconfig: its configuration and font patterns, loaded by Pango when GTK lays out the tray's
+# menu items (a click), and never released (GTK has no teardown; FcFini is not called). The engine
+# does not use fontconfig at all (FreeType directly), so nothing of ours can match this.
+leak:libfontconfig.so

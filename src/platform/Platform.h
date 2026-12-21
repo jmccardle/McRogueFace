@@ -15,8 +15,10 @@
 
 #include "Common.h"
 #include "InputEvent.h"   // mcrf::Modifiers
+#include "render/Image.h"  // mcrf::Image (tray icons)
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace mcrf::platform {
@@ -115,6 +117,68 @@ public:
     virtual bool get(std::string& out, std::string* error) = 0;
     virtual bool set(const std::string& text, std::string* error) = 0;
 };
+
+// -- The tray icon (#732 S4a). --
+//
+// A tray icon with a menu: entries (plain or checkbox), separators and submenus. On the device
+// thread only (SDL: the main thread). Entries are named by a TrayEntryId, unique in the process
+// and never reused, so a click read after its tray closed names nothing the engine still has.
+// A click is not delivered to anyone directly: the backend queues it (SDL calls a tray entry's
+// callback from inside its event pump) and the engine reads the queue with pollTrayClick() after
+// its own event poll, and runs the Python callbacks from there.
+using TrayEntryId = std::uint64_t;   // 0: none (and, as a menu, a tray's top menu)
+
+enum class TrayEntryKind : uint8_t { Button, Checkbox, Submenu, Separator };
+
+// The backend's failure: what it said, and the host packages that would provide what is missing
+// (empty when no package would help). mcrfpy.Tray() raises RuntimeError with both.
+struct TrayError : std::runtime_error {
+    TrayError(const std::string& what, std::string packages_)
+        : std::runtime_error(what), packages(std::move(packages_)) {}
+    std::string packages;
+};
+
+class Tray {
+public:
+    virtual ~Tray() = default;   // removes the icon (close())
+
+    // `icon` is RGBA8, top-left first; never empty. TrayError on failure.
+    virtual void setIcon(const mcrf::Image& icon) = 0;
+    // Stored; the backend may not be able to show it (AppIndicator has no tooltips:
+    // tooltipShown() is then false).
+    virtual void setTooltip(const std::string& tooltip) = 0;
+    virtual bool tooltipShown() const = 0;
+
+    // Appends an entry to `menu` (0: the top menu; else a Submenu entry of this tray) and returns
+    // its id. `label` is ignored for a Separator. TrayError on failure.
+    virtual TrayEntryId add(TrayEntryId menu, TrayEntryKind kind, const std::string& label,
+                            bool checked) = 0;
+    // What the system menu holds now (a checkbox the user clicked is checked here before the
+    // click is read). An id this tray does not have is a std::logic_error.
+    virtual std::string label(TrayEntryId entry) const = 0;
+    virtual void setLabel(TrayEntryId entry, const std::string& label) = 0;
+    virtual bool enabled(TrayEntryId entry) const = 0;
+    virtual void setEnabled(TrayEntryId entry, bool enabled) = 0;
+    virtual bool checked(TrayEntryId entry) const = 0;   // false for a non-checkbox
+    virtual void setChecked(TrayEntryId entry, bool checked) = 0;
+    // As a user's click: a checkbox toggles, and the click is queued (tests: _mcrf_testhooks).
+    virtual void click(TrayEntryId entry) = 0;
+
+    // Removes the icon and its menu. Idempotent; nothing of it is valid afterwards.
+    virtual void close() = 0;
+    virtual bool isOpen() const = 0;
+};
+
+// Whether this build, on this system, can make a tray: false with the reason in `why` (one
+// sentence), true with `why` cleared. On Linux it loads the AppIndicator library (and GTK 3 with
+// it) to find out. It cannot tell whether the desktop shows tray icons (GNOME needs an
+// extension). Needs no window, and the device thread.
+bool trayAvailable(std::string* why);
+// A new tray icon. TrayError when the system cannot make one (trayAvailable()'s reason, or what
+// SDL said). On the device thread, with the video subsystem started (a window open).
+std::unique_ptr<Tray> createTray(const mcrf::Image& icon, const std::string& tooltip);
+// The next queued click (the entry's id), oldest first; false when there is none.
+bool pollTrayClick(TrayEntryId& entry);
 
 // -- What the backend this build links provides (backend/<name>/). --
 

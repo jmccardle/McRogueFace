@@ -12,7 +12,7 @@ Checks, with DISPLAY and WAYLAND_DISPLAY removed from the environment:
      a procedural SoundBuffer
   3. everything that draws or reads pixels raises RuntimeError naming the missing rasterizer,
      and the run goes on: automation.screenshot(), Sprite(snapshot=), a scene transition,
-     Shader(); an audio file raises (no decoder)
+     Shader(); an audio file raises (no decoder); Tray() raises (no window system, #732)
   4. whole runs that must draw fail with exit status 1 and a one-line reason, never a crash:
      no --headless (no window system), --headless --run-forever (the frame loop draws),
      --screenshot
@@ -125,6 +125,8 @@ expect_raise("a scene transition",
 expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { mcrf_out = vec4(1.0); }"),
              "no rasterizer")
 expect_raise("Sound(file)", lambda: mcrfpy.Sound("assets/sfx/splat1.ogg"), "Failed to load")
+expect_raise("Tray()", lambda: mcrfpy.Tray(icon="assets/kenney_tinydungeon.png"),
+             "null backend")   # #732 S4a: no window system, so no tray
 mcrfpy.step(0.016)   # the engine carries on
 print("PROBE OK")
 sys.exit(0)

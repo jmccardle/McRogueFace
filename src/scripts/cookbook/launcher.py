@@ -10,7 +10,7 @@ Enter (or a click) runs an entry as a script of its own, as
 `mcrogueface scripts/cookbook/recipes/NAME.py` would (its directory first on sys.path, so
 a demo finds cookbook_widgets beside it, started by the launcher or on its own). Esc comes back to the menu, whatever
 keys the entry handles itself, and everything it started is stopped: timers, animations,
-the sounds it still holds, its scenes, and the engine settings it changed.
+the sounds it still holds, its tray icons, its scenes, and the engine settings it changed.
 
     Up/Down          choose an entry          Enter/Space   run it
     Left/Right/Tab   choose a category        Esc           back (in the menu: quit)
@@ -234,6 +234,7 @@ class Session:
         self.state = EngineState()
         self.timers = list(mcrfpy.timers)
         self.scenes = list(mcrfpy.scenes)
+        self.trays = list(mcrfpy.trays)   # #732 S4a: an entry's trays are closed by back()
         self.namespace = {"__name__": "__main__", "__file__": entry.path}
         self.scene = None          # the entry's scene the bar and the Esc handler are on
         self.key_handler = None
@@ -719,6 +720,9 @@ class Launcher:
             animation.stop()
         for source in held:
             source.stop()
+        for tray in mcrfpy.trays:
+            if not _same(tray, session.trays):
+                tray.close()
         # The engine releases a stopped source at the end of a frame: look a few ticks later.
         self._audit = [session.entry.title, session.audio_before, 3]
         session.state.restore()

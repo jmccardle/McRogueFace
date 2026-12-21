@@ -53,6 +53,8 @@ EXPERIMENTAL_TYPES = frozenset({
     # declared part of the 1.0 freeze yet: it has had no downstream soak, and the
     # freeze decision belongs to a reviewer, not to the commit that introduces it.
     "VisibilityMask",
+    # Tray icon (#732 S4a): new with the desktop milestone; no downstream soak yet.
+    "Tray", "TrayEntry", "TrayMenu",
     # Terminal emulation on libghostty-vt (#550): fast-tracked toward the freeze, not in it yet.
     "TerminalLayer",
     # Particle system first slice (#107): 2D only, API still under design review.

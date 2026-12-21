@@ -25,7 +25,7 @@ const keyboard: Keyboard
 const mouse: Mouse
 const window: Window
 
-=== MODULE DYNAMIC ATTRIBUTES (12) ===
+=== MODULE DYNAMIC ATTRIBUTES (13) ===
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
 attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
@@ -38,6 +38,7 @@ attr save_dir (ro) :: Directory used for persistent save data (str, read-only). 
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
 attr theme (ro) :: The global widget theme (Theme, read-only: change its fields, or update() it from another Theme). Every widget without a theme of its own, and the engine's console, read it live.
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
+attr trays (ro) :: Tuple of the open Tray objects, oldest first (tuple, read-only).
 
 === SUBMODULES (2) ===
 submodule automation
@@ -1554,7 +1555,7 @@ submodule clipboard
   meth get :: get() -> Window
   meth screenshot :: screenshot(filename: str = None) -> bytes | None
 
-=== EXPERIMENTAL TYPES (NOT FROZEN) (19) ===
+=== EXPERIMENTAL TYPES (NOT FROZEN) (22) ===
 [AutoRuleSet]
   prop grid_size: int (ro)
   prop group_count: int (ro)
@@ -1801,6 +1802,27 @@ submodule clipboard
   meth tile_info :: tile_info(tile_id: int) -> dict | None
   meth to_texture :: to_texture() -> Texture
   meth wang_set :: wang_set(name: str) -> WangSet
+[Tray]
+  prop closed: bool (ro)
+  prop entries: tuple (ro)
+  prop icon: Texture | str (rw)
+  prop tooltip: str (rw)
+  meth add :: add(label: str, on_click: Callable[[TrayEntry], Any] | None = None, checked: bool | None = None, enabled: bool = True) -> TrayEntry
+  meth add_separator :: add_separator() -> None
+  meth add_submenu :: add_submenu(label: str, enabled: bool = True) -> TrayMenu
+  meth close :: close() -> None
+[TrayEntry]
+  prop checked: bool | None (rw)
+  prop enabled: bool (rw)
+  prop label: str (rw)
+  prop on_click: Callable | None (rw)
+[TrayMenu]
+  prop enabled: bool (rw)
+  prop entries: tuple (ro)
+  prop label: str (rw)
+  meth add :: add(label: str, on_click: Callable[[TrayEntry], Any] | None = None, checked: bool | None = None, enabled: bool = True) -> TrayEntry
+  meth add_separator :: add_separator() -> None
+  meth add_submenu :: add_submenu(label: str, enabled: bool = True) -> TrayMenu
 [Viewport3D]
   prop ambient_color: Color (rw)
   prop bg_color: Color (rw)
