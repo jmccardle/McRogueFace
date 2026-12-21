@@ -151,13 +151,14 @@ IDENTITY = (
     ("smoke flag", lambda r: bool(r.get("smoke"))),
     ("profile", lambda r: r.get("profile")),
     ("host", lambda r: (r.get("machine") or {}).get("host")),
+    ("GL renderer", lambda r: (r.get("machine") or {}).get("gl_renderer")),
 )
 
 
 def check_comparable(runs):
     """Runs compare only if they measured the same benchmark the same way: same suite.toml,
     same engine-side code (scenes, harness, stats, search, alloc, engine_main, safety), both
-    smoke or both scored, both frozen or both not, same profile, same host. Raises SystemExit."""
+    smoke or both scored, both frozen or both not, same profile, same host, same GL renderer. Raises SystemExit."""
     for what, key in IDENTITY:
         vals = {repr(key(r)) for r in runs}
         if len(vals) != 1:

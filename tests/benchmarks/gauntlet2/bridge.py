@@ -503,7 +503,7 @@ def main(argv=None):
         if leg["kind"] != "old":
             key = (b, leg["round"])
             if key not in records:
-                records[key] = runner.new_record(doc, builds[b], b, "llvmpipe", smoke)
+                records[key] = runner.new_record(doc, builds[b], b, args.profile, smoke)
             runner.absorb(records[key], res)
     os.makedirs(os.path.join(out, "runs"), exist_ok=True)
     for (b, r), rec in records.items():
