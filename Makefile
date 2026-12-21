@@ -31,6 +31,7 @@
 #   make sdl3         - Build build-sdl3/mcrogueface (-DMCRF_BACKEND=sdl3)
 #   make sdl3-hooks   - The same with the test hooks, in build-sdl3-hooks/
 #   make sdl3-asan    - The same as `make asan` (ASan + UBSan, hooks), in build-sdl3-asan/
+#   make sdl3-asan-test / sdl3-tsan-test - asan-test / tsan-test on build-sdl3-asan / build-sdl3-tsan
 #   make sdl3-shots   - Snippet shots on build-sdl3 on a GL 3.3 core and a GLES 3.0 context:
 #                       the two must be byte-identical (#731 Q13); SHOT_BASE=<dir> also diffs core
 #   make sdl3-test    - The suite on build-sdl3 (packaging too), then sdl3-shots (SHOT_BASE= too)
@@ -75,7 +76,7 @@
 .PHONY: release
 .PHONY: debug debug-test asan asan-test tsan tsan-test valgrind-test massif-test analyze clean-debug hooks hooks-test
 .PHONY: null null-test
-.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3 playground-sdl3 wasm-game-sdl3 test-wasm-sdl3
+.PHONY: sdl3 sdl3-hooks sdl3-asan sdl3-asan-test sdl3-tsan sdl3-tsan-test sdl3-shots sdl3-test sdl3-hooks-test windows-sdl3 wasm-sdl3 playground-sdl3 wasm-game-sdl3 test-wasm-sdl3
 .PHONY: package-linux-sdl3 package-windows-sdl3 package-web-sdl3
 .PHONY: profile callgrind clean-profile gauntlet
 .PHONY: test-wasm-setup test-wasm test-wasm-diff
@@ -332,6 +333,32 @@ sdl3-asan:
 		-DMCRF_TEST_HOOKS=ON -DMCRF_DEBUG_PYTHON=ON \
 		-DMCRF_SANITIZE_ADDRESS=ON -DMCRF_SANITIZE_UNDEFINED=ON && make -j$(JOBS)
 	@echo "SDL3-backend ASan build complete! Output: build-sdl3-asan/mcrogueface"
+
+# The sanitizer suites on the SDL3 backend (#731 plan 11.1): the same environment as asan-test
+# and tsan-test, on build-sdl3-asan / build-sdl3-tsan.
+sdl3-asan-test: sdl3-asan
+	cd tests && MCRF_BUILD_DIR=../build-sdl3-asan \
+		MCRF_LIB_DIR=../__lib_debug \
+		MCRF_TIMEOUT_MULTIPLIER=5 \
+		PYTHONMALLOC=malloc \
+		ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:print_summary=1:malloc_context_size=64" \
+		LSAN_OPTIONS="suppressions=$(CURDIR)/sanitizers/asan.supp" \
+		UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+		python3 run_tests.py -v -j $(TEST_JOBS) --sanitizer=asan --exclude=packaging
+
+sdl3-tsan:
+	@mkdir -p build-sdl3-tsan
+	@cd build-sdl3-tsan && cmake .. -DCMAKE_BUILD_TYPE=Debug -DMCRF_BACKEND=sdl3 \
+		-DMCRF_FREE_THREADED_PYTHON=ON -DMCRF_TEST_HOOKS=ON -DMCRF_DEBUG_PYTHON=ON \
+		-DMCRF_SANITIZE_THREAD=ON && make -j$(JOBS)
+	@echo "SDL3-backend TSan build complete! Output: build-sdl3-tsan/mcrogueface"
+
+sdl3-tsan-test: sdl3-tsan
+	cd tests && MCRF_BUILD_DIR=../build-sdl3-tsan \
+		MCRF_LIB_DIR=../__lib_tsan \
+		MCRF_TIMEOUT_MULTIPLIER=$(TSAN_TIMEOUT_MULTIPLIER) \
+		TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$(CURDIR)/sanitizers/tsan.supp" \
+		python3 run_tests.py -v -j $(TEST_JOBS) --sanitizer=tsan --exclude=packaging
 
 # #731 Q13: the device is the GLES 3.0 subset of GL 3.3, so the same shots on an ES context
 # must be byte-identical to the core run. SHOT_BASE (a directory of shots, e.g. the SFML

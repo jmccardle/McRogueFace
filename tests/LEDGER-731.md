@@ -53,6 +53,54 @@ pixels, mean 19.2), are the same numbers on the shim's build-playground: not the
 
 No row: no rendering code changed; no shots were taken.
 
+### chore/sdl3-default
+
+**Evidence run (plan 11.1, last bullet), on 9fa4968a, before the flip.** `DISPLAY` unset; suites
+`-j 4`; a test that failed in a suite was re-run alone with no load (directly, or through
+`run_tests.run_test` with the suite's environment), and both results are given.
+
+- Suite on build-sdl3: `make sdl3-test TEST_JOBS=4` -> 1116/1120 passed, 19 skipped. The 4
+  failures pass alone: `engine_config_test` 7.5 s, `issue_505_interpreter_flags_test` 6.2 s,
+  `issue_557_callback_sys_exit_test` 6.5 s (10 s timeouts under load), `sound_pitch_live_test`
+  3.8 s (pitch 0.5 measured 1.60 s, ratio 1.56, under load: a wall-clock audio timing check).
+- Shots: `make sdl3-shots SHOT_BASE=<shots-baseline-2dc2bad1>` -> 358 captured, core = ES
+  358/358, core = the SFML baseline 358/358.
+- Hooks suite: `make sdl3-hooks-test TEST_JOBS=4` -> 1113/1121, 5 skipped. Pass alone:
+  `music_duration_position_test`, `sound_pitch_live_test` (timing under load),
+  `issue_505_interpreter_flags_test`, `issue_505_virtual_env_ignored_test`,
+  `issue_557_callback_sys_exit_test`, `issue_730_console_callback_exception_test` (timeouts).
+  Fail by construction on any hooks build: `integration/issue_517_console_scripts_test` and
+  `integration/mcrf_project_test` package the running engine, which `package-engine` refuses for a
+  hooks build (`hooks-test` excludes only `packaging/`); not backend-related.
+- ASan: `make sdl3-asan-test TEST_JOBS=4` (new target, the `asan-test` environment on
+  build-sdl3-asan) -> 1104/1115, 11 skipped. 10 fail alone too, and the same 10 fail alone on an
+  SFML ASan build of the same tree (`make asan`, build-asan): none is SDL3's. They are
+  `cpython_openssl_floor_test` (__lib_debug's `_ssl` built against OpenSSL 3.0.20 headers),
+  `model3d_from_mesh_buffer_test` (UBSan: "null pointer passed as argument 1, which is declared to never be null", `Model3D.cpp:2133`),
+  the libX11 leak in every windowed child (`key_repeat_x11`, `platform_clipboard_x11`,
+  `text_control_chars`, `window_recreate`: 70966 bytes in 29 allocations on SFML, the known
+  `window_recreate` X11 leak), `issue_677_headless_script_return_test` (576 bytes from a daemon
+  thread), `issue_724_api_server_access/actions_test` (LSan: objects held by the API server's
+  thread, ~3 MB), `issue_730_console_callback_exception_test` (its own output contains a
+  traceback, which the runner scores as a failure). `music_duration_position_test` passes alone.
+- SFML, one last time: `make` (build/, sfml) then `run_tests.py -j 4` -> 1118/1118, 21 skipped.
+- Web: `make test-wasm-sdl3` -> build-playground-sdl3 30/30, build-wasm-game-sdl3 30/30
+  (`arc_pixels` passes on both: #756), key tests 13/13.
+- Packaging: `make package-linux-sdl3 package-windows-sdl3 package-web-sdl3`, then
+  `tools/smoke_package.py` on the three. Linux: PASS on the host, debian:13-slim and
+  ubuntu:24.04 (podman). Web: PASS. **Windows (Wine): FAIL**, every run (3 of 3): the default
+  game boots and writes its screenshot (exit 0), then prints `mcrogueface: internal error:
+  destroying window 0's render surface: could not make the GL context current on its hidden
+  window: wglMakeCurrent():`. Cause, demonstrated: `Sdl3Platform::create` makes the game window
+  without `applyGLAttributes()` (`Sdl3Context.h` says the platform calls it before every
+  `SDL_CreateWindow` with `SDL_WINDOW_OPENGL`; nothing does), so the window has SDL's default
+  pixel format; the context is made on it (B6), and at shutdown `GLContext::rehome()` makes the
+  hidden carrier with the device's attributes, a different pixel format, on which WGL refuses
+  the context. GLX does not care, so Linux never showed it. With one line,
+  `sdl3::applyGLAttributes(false)` before that `SDL_CreateWindow`, the error is gone (2 of 2) and
+  the screenshot is byte-identical. Not fixed here (a real failure: reported before the flip).
+- TSan: not run (the flip is held on the Windows failure; it should run on the fixed code).
+
 ## 2. Tests edited
 
 Reason classes: dialect port, env var rename, SFML-only reference removed, packaging set,
