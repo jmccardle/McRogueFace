@@ -754,7 +754,7 @@ int UIFrame::init(PyUIFrameObject* self, PyObject* args, PyObject* kwds)
     }
     
     // Set other properties
-    self->data->visible = visible;
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity);  // the setter's clamp, not a raw store (#540)
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
     self->data->clip_children = clip_children;

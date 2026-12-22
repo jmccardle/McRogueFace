@@ -498,6 +498,7 @@ public:
     void assignRotation(float degrees);
     void assignOrigin(mcrf::Vector2f o);
     void assignOpacity(float o);
+    void assignVisible(bool v);   // #739: repaints a caching/clipping ancestor
     void assignZIndex(int z);
 
     // Which shared groups a type exposes as Python attributes, and so as animation

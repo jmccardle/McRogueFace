@@ -69,7 +69,7 @@ static int PyDrawable_set_visible(PyDrawableObject* self, PyObject* value, void*
         return -1;
     }
 
-    self->data->visible = (value == Py_True);
+    self->data->assignVisible(value == Py_True);  // #739
     return 0;
 }
 

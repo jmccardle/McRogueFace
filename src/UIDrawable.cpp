@@ -496,6 +496,13 @@ void UIDrawable::assignOpacity(float o) {
     markDirty();
 }
 
+// #739: every write of `visible` comes here, so a cache_subtree / clip_children ancestor
+// re-renders without (or with) this drawable instead of re-blitting its stale image.
+void UIDrawable::assignVisible(bool v) {
+    visible = v;
+    markDirty();
+}
+
 void UIDrawable::assignZIndex(int z) {
     z_index_explicit = true;   // #552, even when z equals the current value
     if (z == z_index) return;

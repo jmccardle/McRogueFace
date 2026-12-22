@@ -178,7 +178,7 @@ void UIPanel::layout()
     if (grip_) {
         grip_->side = std::max(8.f, std::round(title_h_ * 0.6f));
         grip_->assignPosition({expanded_.x - grip_->side, expanded_.y - grip_->side});
-        grip_->visible = resizable_ && !minimized_;
+        grip_->assignVisible(resizable_ && !minimized_);
     }
     markDirty();
     if (auto* game = McRFPy_API::game) {
@@ -336,17 +336,17 @@ void UIPanel::setMinimized(bool on, bool notify)
     if (on) {
         if (content) {
             content_was_visible_ = content->visible;
-            content->visible = false;
+            content->assignVisible(false);
         }
         buttons_were_visible_.clear();
         for (const auto& b : buttons) {
             buttons_were_visible_.push_back(b->visible);
-            b->visible = false;
+            b->assignVisible(false);
         }
     } else {
-        if (content) content->visible = content_was_visible_;
+        if (content) content->assignVisible(content_was_visible_);
         for (size_t i = 0; i < buttons.size() && i < buttons_were_visible_.size(); ++i)
-            buttons[i]->visible = buttons_were_visible_[i];
+            buttons[i]->assignVisible(buttons_were_visible_[i]);
         buttons_were_visible_.clear();
     }
     layout();
@@ -397,8 +397,7 @@ void UIPanel::close()
         handled = close_hook();
     }
     if (handled || McRFPy_API::exitPending()) return;
-    visible = false;
-    markDirty();
+    assignVisible(false);
     if (auto* game = McRFPy_API::game) {
         auto& overlay = game->overlay();
         if (overlay.contains(*this)) overlay.markHoverDirty();
@@ -445,7 +444,7 @@ void UIPanel::setButtons(const std::vector<std::shared_ptr<UIButton>>& buttons)
         buttons_were_visible_.clear();
         for (const auto& b : buttons) {
             buttons_were_visible_.push_back(b->visible);
-            b->visible = false;
+            b->assignVisible(false);
         }
     }
     rebuildParts();
@@ -456,14 +455,14 @@ void UIPanel::releaseChild(UIDrawable* child)
 {
     // The caller of removeFromParent() holds `child`, so it outlives the rebuild below.
     if (auto content = content_.lock(); content && child == content.get()) {
-        if (minimized_) content->visible = content_was_visible_;
+        if (minimized_) content->assignVisible(content_was_visible_);
         content_.reset();
     }
     for (size_t i = 0; i < buttons_.size(); ++i) {
         auto b = buttons_[i].lock();
         if (b.get() != child) continue;
         if (minimized_ && i < buttons_were_visible_.size()) {
-            b->visible = buttons_were_visible_[i];
+            b->assignVisible(buttons_were_visible_[i]);
             buttons_were_visible_.erase(buttons_were_visible_.begin() + static_cast<long>(i));
         }
         buttons_.erase(buttons_.begin() + static_cast<long>(i));
@@ -499,8 +498,7 @@ void UIPanel::setPartVisible(UIDrawable& part, bool on)
             }
     }
     if (part.visible == on) return;
-    part.visible = on;
-    part.markContentDirty();
+    part.assignVisible(on);
     layout();   // the title's width depends on which buttons are shown
 }
 
@@ -1111,7 +1109,7 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     if (close_obj && !W::setCallable(d->on_close, close_obj, "on_close")) return -1;
     if (minimize_obj && !W::setCallable(d->on_minimize, minimize_obj, "on_minimize")) return -1;
     if (click && click != Py_None) d->click_register(click);
-    d->visible = visible != 0;
+    d->assignVisible(visible != 0);
     d->assignOpacity(static_cast<float>(opacity));
     d->initZIndex(z_index, args, kwds, kwlist);
     if (name) d->name = name;
