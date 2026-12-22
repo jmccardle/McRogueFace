@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Frame,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Color,Frame,Scene] verified=0.7.0-preview.1 status=ok
 # Setup Template - the basic scaffold shared by all widget patterns on this page.
 import mcrfpy
 

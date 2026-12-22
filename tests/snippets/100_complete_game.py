@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,Frame,Grid,InputState,Key,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,Frame,Grid,InputState,Key,Scene] verified=0.7.0-preview.1 status=ok
 # Complete Mini-Game - Putting it all together
 import mcrfpy
 import random

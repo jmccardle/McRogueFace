@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Entity,Grid,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Entity,Grid,Scene] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 game_scene = mcrfpy.Scene("game")

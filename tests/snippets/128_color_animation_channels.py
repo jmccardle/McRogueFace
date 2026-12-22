@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0-preview.1 status=ok
 # Color Channel Animation - Animate individual RGBA
 import mcrfpy
 

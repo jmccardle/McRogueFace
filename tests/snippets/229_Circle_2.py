@@ -1,4 +1,4 @@
-# mcrf: objects=[Circle,Color,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Circle,Color,Scene] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("circle_button_demo")

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.7.0-preview.1 status=ok
 # Effect Pulse - Pulsing highlight
 import mcrfpy
 import math

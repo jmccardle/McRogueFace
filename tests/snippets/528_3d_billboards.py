@@ -1,4 +1,4 @@
-# mcrf: objects=[Billboard,Model3D,Scene,Texture,Viewport3D] verified=0.6.0 status=ok
+# mcrf: objects=[Billboard,Model3D,Scene,Texture,Viewport3D] verified=0.7.0-preview.1 status=ok
 # Billboards - sprites from a sheet standing in a 3D scene
 import mcrfpy
 

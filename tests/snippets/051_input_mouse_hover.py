@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0-preview.1 status=ok
 # Input Mouse Hover - Enter/exit/move events
 import mcrfpy
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.6.0 status=ok
+# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.7.0-preview.1 status=ok
 # Drawing from Python - a HUD over a program's output
 import mcrfpy
 

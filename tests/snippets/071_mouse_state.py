@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Timer,Vector] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Timer,Vector] verified=0.7.0-preview.1 status=ok
 # Mouse State - Track mouse position and buttons
 import mcrfpy
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Entity3D,Model3D,Scene,Viewport3D] verified=0.6.0 status=ok
+# mcrf: objects=[Entity3D,Model3D,Scene,Viewport3D] verified=0.7.0-preview.1 status=ok
 # Entity3D children - a vehicle built from parts that move with it
 import mcrfpy
 

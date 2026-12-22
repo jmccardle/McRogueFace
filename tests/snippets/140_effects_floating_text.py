@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Scene,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Scene,Timer] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 def show_damage(scene, x, y, amount, color=(255, 50, 50)):

@@ -1,4 +1,4 @@
-# mcrf: objects=[Frame,InputState,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Frame,InputState,Scene] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 # Create scene with object reference

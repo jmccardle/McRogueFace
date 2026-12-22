@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,HeightMap,NoiseSource,Scene] verified=0.7.0-preview.1 status=ok
 """HeightMap Erosion and Terrain Generation Demo
 
 Demonstrates: rain_erosion, mid_point_displacement, smooth

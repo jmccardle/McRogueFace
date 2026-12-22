@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Sprite,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Sprite,Timer] verified=0.7.0-preview.1 status=ok
 # Animation Sprite Index - Sprite animation
 import mcrfpy
 

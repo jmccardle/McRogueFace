@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,ColorLayer,Entity,Grid,Scene,TileLayer,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Color,ColorLayer,Entity,Grid,Scene,TileLayer,Timer] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("layer-stack")

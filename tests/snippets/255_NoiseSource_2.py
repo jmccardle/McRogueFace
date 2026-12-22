@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,NoiseSource,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,NoiseSource,Scene] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 # Create terrain with multiple noise layers

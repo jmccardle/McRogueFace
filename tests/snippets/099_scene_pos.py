@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene,Vector] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene,Vector] verified=0.7.0-preview.1 status=ok
 # Scene Position - Offset all scene content
 import mcrfpy
 

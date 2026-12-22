@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Frame,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Color,Frame,Scene] verified=0.7.0-preview.1 status=ok
 # Hello Frame - The simplest UI element
 import mcrfpy
 

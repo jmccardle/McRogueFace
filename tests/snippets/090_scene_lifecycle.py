@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.7.0-preview.1 status=ok
 # Scene Lifecycle - on_enter/on_exit callbacks
 import mcrfpy
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[HeightMap,Model3D,Scene,Viewport3D] verified=0.6.0 status=ok
+# mcrf: objects=[HeightMap,Model3D,Scene,Viewport3D] verified=0.7.0-preview.1 status=ok
 # Terrain from a HeightMap - mesh, vertex colours, a walkable grid, and height queries
 import mcrfpy
 

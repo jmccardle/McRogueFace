@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Key,Scene] verified=0.7.0-preview.1 status=ok
 # Vertical Menu pattern - a list of selectable options with keyboard navigation.
 import mcrfpy
 

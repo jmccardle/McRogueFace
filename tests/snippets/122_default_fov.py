@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,FOV,Frame,Grid,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,FOV,Frame,Grid,Scene] verified=0.7.0-preview.1 status=ok
 # Default FOV - Set default algorithm
 import mcrfpy
 

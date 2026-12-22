@@ -1,4 +1,4 @@
-# mcrf: objects=[Alignment,Caption,Color,Frame,InputState,Key,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Alignment,Caption,Color,Frame,InputState,Key,Scene] verified=0.7.0-preview.1 status=ok
 # Realign - Reapply alignment after changes
 import mcrfpy
 

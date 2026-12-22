@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,InputState,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,InputState,Scene] verified=0.7.0-preview.1 status=ok
 # UI Button - Interactive button with hover
 import mcrfpy
 

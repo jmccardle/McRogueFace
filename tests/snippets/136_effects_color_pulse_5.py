@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,ColorLayer,Grid,Scene,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Color,ColorLayer,Grid,Scene,Timer] verified=0.7.0-preview.1 status=ok
 import mcrfpy
 
 def ripple_effect(grid, center_x, center_y, color, max_radius=5, duration=1.0):

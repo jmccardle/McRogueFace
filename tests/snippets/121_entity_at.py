@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,Grid,InputState,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,Grid,InputState,Scene] verified=0.7.0-preview.1 status=ok
 # Entity At - Query entity's view of grid
 import mcrfpy
 

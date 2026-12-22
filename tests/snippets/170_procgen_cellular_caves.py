@@ -1,4 +1,4 @@
-# mcrf: objects=[Entity,Grid,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Entity,Grid,Scene] verified=0.7.0-preview.1 status=ok
 # region: generate
 import mcrfpy
 import random

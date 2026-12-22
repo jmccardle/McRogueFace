@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Scene,Traversal] verified=0.6.0 status=ok
+# mcrf: objects=[BSP,Caption,Scene,Traversal] verified=0.7.0-preview.1 status=ok
 # Traversal - BSP traversal order enumeration, including string shortcuts
 import mcrfpy
 

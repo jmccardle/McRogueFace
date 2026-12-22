@@ -1,4 +1,4 @@
-# mcrf: objects=[Grid,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Grid,Scene] verified=0.7.0-preview.1 status=ok
 # Grid Tiles - Different tile types
 import mcrfpy
 

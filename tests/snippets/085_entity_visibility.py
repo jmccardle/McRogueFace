@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Entity,Grid,Scene,Timer] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Entity,Grid,Scene,Timer] verified=0.7.0-preview.1 status=ok
 # Entity Visibility - Check what entities can see
 import mcrfpy
 

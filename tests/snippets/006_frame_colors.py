@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.6.0 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0-preview.1 status=ok
 # Frame Colors - Fill and outline colors
 import mcrfpy
 

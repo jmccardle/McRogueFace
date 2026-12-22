@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Key,Scene,TerminalLayer] verified=0.6.0 status=ok
+# mcrf: objects=[Color,Grid,Key,Scene,TerminalLayer] verified=0.7.0-preview.1 status=ok
 # Hosting a program - on_output, write() and the keyboard wiring
 import mcrfpy
 
