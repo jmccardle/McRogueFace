@@ -23,6 +23,11 @@ bool noDecoder(const std::string& path)
 
 class NullPlatformBackend final : public Backend {
 public:
+    std::string playbackDevice() override
+    {
+        return "this build has no audio device (the null backend, MCRF_BACKEND=null)";
+    }
+
     bool probe(const std::string& path, float&) override { return noDecoder(path); }
     bool decode(const std::string& path, Samples&) override { return noDecoder(path); }
     std::unique_ptr<Buffer> load(const std::string& path) override

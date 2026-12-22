@@ -178,6 +178,9 @@ SLOW_TESTS = {
     "regression/issue_536_visible_chunk_range_test.py": 40,
     "regression/issue_671_mesh_layer_texture_test.py": 40,  # 4 s alone; timed out at 10 s under -j 8
     "regression/issue_737_depth_bias_test.py": 90,  # 14 s alone: 180 3D shots (5 sweeps x 18 angles x 2)
+    "integration/window_style_x11_test.py": 40,  # 1.5 s alone: 6 windowed children on a private Xvfb (#732)
+    "integration/window_style_wm_test.py": 60,   # 1 s alone: marco, picom and xlogo started and stopped (#732)
+    "integration/windows_guide_recipes_test.py": 40,  # 1 s alone: a windowed child dragged by XTEST (#732)
     "regression/issue_427_layer_edit_under_cache_test.py": 40,
     "regression/issue_446_entity_collection_dirty_test.py": 40,
     "regression/issue_539_chunk_vertex_array_test.py": 40,

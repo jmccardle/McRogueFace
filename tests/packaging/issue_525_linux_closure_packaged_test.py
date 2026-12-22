@@ -29,12 +29,13 @@ from pathlib import Path
 
 from _builds import ENGINE, ROOT  # the build under test (#731)
 
-# Provided by the host, not the package: glibc/libstdc++/libgcc, and the libraries README.md
-# lists as requirements that the binary links: libX11 (the display probe) and FreeType. SDL
-# opens the rest with dlopen, which smoke_package.py's container run proves.
+# Provided by the host, not the package: glibc/libstdc++/libgcc, and the one library README.md
+# lists as a requirement that the binary links: FreeType. No window-system library is linked
+# (#732: libX11 is not, so a DT_NEEDED on it fails here): SDL opens X11 or Wayland, GL and the
+# sound libraries with dlopen, which smoke_package.py's container run proves.
 HOST_PROVIDED = re.compile(
     r"^(ld-linux-x86-64\.so\.2|lib(c|m|dl|pthread|rt|util|stdc\+\+|gcc_s)\.so\.[0-9.]+"
-    r"|libfreetype\.so\.6|libX11\.so\.6|libz\.so\.1)$")
+    r"|libfreetype\.so\.6|libz\.so\.1)$")
 
 
 def fail(msg):

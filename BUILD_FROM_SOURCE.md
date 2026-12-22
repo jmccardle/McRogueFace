@@ -305,8 +305,8 @@ libz/libstdc++/libm/libgcc_s/libc with no RUNPATH.
 
 ## Runtime dependencies
 
-The executable links `libX11.so.6`, `libfreetype.so.6` and the C/C++ runtime; the bundled
-libtcod needs `libz.so.1`. SDL loads the rest at run time (X11 extensions, GL, ALSA; PipeWire,
-PulseAudio and Wayland when present; GTK 3 and AppIndicator when a game makes a tray icon). CPython's extension modules need a few more
+The executable links `libfreetype.so.6` and the C/C++ runtime, and no window-system library;
+the bundled libtcod needs `libz.so.1`. SDL loads the rest at run time (libX11 and its
+extensions, GL, ALSA; PipeWire, PulseAudio and Wayland when present; GTK 3 and AppIndicator when a game makes a tray icon). CPython's extension modules need a few more
 (`libzstd.so.1`/`libuuid.so.1` for `_zstd`/`_uuid`, ...). The package lists are in README.md.
 Python, libtcod, SDL3 and SDL3_mixer are bundled in `lib/`; libghostty-vt is linked statically.

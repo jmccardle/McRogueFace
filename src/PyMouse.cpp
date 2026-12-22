@@ -3,6 +3,7 @@
 #include "McRFPy_API.h"
 #include "McRFPy_Automation.h"
 #include "GameEngine.h"
+#include "Capabilities.h"   // #732 S1: desktop_pointer
 #include "McRFPy_Doc.h"
 #include "PyVector.h"
 #include "PyWrap.h"      // #590: mcrf::to_python
@@ -73,6 +74,33 @@ PyObject* PyMouse::get_y(PyObject* self, void* closure)
 {
     mcrf::Vector2i pos = getMousePosition();
     return PyLong_FromLong(pos.y);
+}
+
+// #732 S1: the pointer in desktop coordinates, which do not move with a window (dragging a
+// borderless window needs it). None headless.
+PyObject* PyMouse::get_desktop_pos(PyObject* self, void* closure)
+{
+    GameEngine* game = McRFPy_API::game;
+    if (!game || game->isHeadless()) Py_RETURN_NONE;
+    mcrf::Vector2i p;
+    // #732 S1: SDL's pointer state is the device thread's (a mcrfpy.lock() holder is answered there).
+    const bool ok = game->runOnDeviceThread("mcrfpy.mouse.desktop_pos", [&] {
+        try {
+            // An explicit request the platform cannot meet raises (native Wayland).
+            const std::string why = mcrf::capabilities::why("desktop_pointer");
+            if (!why.empty()) {
+                PyErr_SetString(PyExc_RuntimeError, why.c_str());
+                return false;
+            }
+            p = mcrf::platform::desktopPointer();
+            return true;
+        } catch (const std::exception& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            return false;
+        }
+    });
+    if (!ok) return NULL;
+    return PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", float(p.x), float(p.y));
 }
 
 PyObject* PyMouse::get_pos(PyObject* self, void* closure)
@@ -180,6 +208,12 @@ PyGetSetDef PyMouse::getsetters[] = {
      MCRF_PROPERTY(y, "Mouse Y position in game coordinates, as of the last mouse event, real or injected by automation (read-only)."), NULL},
     {"pos", (getter)PyMouse::get_pos, NULL,
      MCRF_PROPERTY(pos, "Mouse position as a Vector in game coordinates, as of the last mouse event, real or injected by automation (read-only)."), NULL},
+    {"desktop_pos", (getter)PyMouse::get_desktop_pos, NULL,
+     MCRF_PROPERTY(desktop_pos, "The pointer in desktop coordinates (Vector | None, read-only), asked of the "
+         "window system now. It does not move with a window, so it is what dragging a borderless window "
+         "needs (Window.pos is in the same coordinates). None headless. Raises RuntimeError where "
+         "mcrfpy.capabilities.desktop_pointer is False (native Wayland reports the pointer only over "
+         "the focused window); the message is its why()."), NULL},
 
     // Button state (read-only)
     {"left", (getter)PyMouse::get_left, NULL,

@@ -209,6 +209,9 @@ class Device {
     MIX_Mixer* mixer_ = nullptr;
     int users_ = 0;
     bool absent_ = false;   // no playback device: never asked again
+    std::string absent_why_;
+    bool probed_ = false;    // available() asked once (#732 S1)
+    std::string probe_why_;
 
     bool open()
     {
@@ -239,10 +242,36 @@ class Device {
     void absentBecause(const std::string& why)
     {
         absent_ = true;
+        absent_why_ = why;
         warnOnce("audio device", why + "; sounds play silently");
     }
 
 public:
+    // #732 S1 (mcrfpy.capabilities.audio_device): "" when sound is heard, else why not. Asked once
+    // (the audio subsystem is not started and stopped on every read): a playback device there
+    // to open, on a driver that has a speaker. SDL's 'dummy' and 'disk' drivers have none: the
+    // mixer opens on them and plays, but nothing is heard (the suite runs on 'dummy').
+    std::string available()
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        if (absent_) return absent_why_;
+        if (probed_) return probe_why_;
+        probed_ = true;
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+            return probe_why_ = std::string("SDL audio did not start: ") + SDL_GetError();
+        int count = 0;
+        SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+        if (ids) SDL_free(ids);
+        const char* d = SDL_GetCurrentAudioDriver();
+        const std::string driver = d ? d : "none";
+        if (driver == "dummy" || driver == "disk")
+            probe_why_ = "SDL's '" + driver + "' audio driver plays to no speaker (SDL_AUDIO_DRIVER)";
+        else if (count <= 0)
+            probe_why_ = "no playback device (audio driver '" + driver + "')";
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return probe_why_;
+    }
+
     // The mixer, counting one more user; null when there is no device (the caller makes a
     // silent object instead and does not call release()).
     MIX_Mixer* acquire()
@@ -408,6 +437,8 @@ public:
 
 class Sdl3Backend final : public Backend {
 public:
+    std::string playbackDevice() override { return device().available(); }
+
     bool probe(const std::string& path, float& out) override
     {
         if (!initialized()) return false;

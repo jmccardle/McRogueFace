@@ -17,6 +17,7 @@ public:
     static PyObject* get_x(PyObject* self, void* closure);
     static PyObject* get_y(PyObject* self, void* closure);
     static PyObject* get_pos(PyObject* self, void* closure);
+    static PyObject* get_desktop_pos(PyObject* self, void* closure);   // #732 S1
 
     // Button state getters
     static PyObject* get_left(PyObject* self, void* closure);

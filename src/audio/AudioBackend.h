@@ -86,6 +86,10 @@ public:
                                            unsigned channels, unsigned rate) = 0;
     virtual std::unique_ptr<Voice> voice(const Buffer& buffer) = 0;
     virtual std::unique_ptr<Stream> stream(const std::string& path) = 0;
+
+    // #732 S1 (mcrfpy.capabilities.audio_device): "" when a playback device is there to open,
+    // else why not. Opens no device (it may start and stop the audio subsystem to ask).
+    virtual std::string playbackDevice() = 0;
 };
 
 // The device backend this build links (defined in backend/<name>/). Constructing it

@@ -49,6 +49,11 @@ public:
 
 class NullBackend final : public Backend {
 public:
+    std::string playbackDevice() override
+    {
+        return "audio is off (--audio-off, or --headless without --audio-on)";
+    }
+
     bool probe(const std::string& path, float& seconds) override
     {
         return platform_backend().probe(path, seconds);
