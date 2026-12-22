@@ -109,8 +109,8 @@ class TransparentDemo:
             ("Clicks on the clear parts still land", 13, DIM, 168),
             ("on this window, not the one behind.", 13, DIM, 186),
             ("T: transparency      B: border", 13, TEXT, 216),
-            ("Esc: back (border and background", 13, TEXT, 234),
-            ("return with the menu)", 13, TEXT, 252),
+            ("Esc: back to the menu, which brings", 13, TEXT, 234),
+            ("the border back (run alone: quit)", 13, TEXT, 252),
         ]
         for text, size, colour, y in lines:
             card.children.append(mcrfpy.Caption(text=text, pos=(18, y), font_size=size,
