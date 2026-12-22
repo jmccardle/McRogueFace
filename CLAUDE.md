@@ -458,6 +458,9 @@ emsdk / wine / `.venv-wasmtest` / a **clean** `SITE_DIR`) -> header to VERSION -
 "Release X" -> **tag, last** -> site rebuilt pinned to the tag (left uncommitted) -> header
 to NEXT_VERSION, commit. It never pushes or publishes. Before the tag, `git checkout .`
 undoes a failed run; after it, the error says what remains.
+A pre-release (`make release VERSION=0.7.0-preview.1`, or `-rc.1`; never `-dev`) runs the same
+steps except the site, which stays on the last final release, and NEXT_VERSION defaults to the
+cycle's own `0.7.0-dev`; its manifest says `commit: null` like a release's.
 
 ### Troubleshooting
 

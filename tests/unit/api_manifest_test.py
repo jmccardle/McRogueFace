@@ -155,9 +155,16 @@ def main():
     for singleton in ("keyboard", "mouse", "window", "config"):
         if attrs.get(singleton, {}).get("type") is None:
             fail("module attribute %s is missing or has no type" % singleton)
-    if gen.version_key("0.4.1-dev") >= gen.version_key("0.4.1") or \
-       gen.version_key("0.2.8") >= gen.version_key("0.4.1-dev"):
-        fail("version_key orders versions wrongly")
+    ordered = ["0.2.8", "0.4.1-dev", "0.4.1-preview.1", "0.4.1-preview.2", "0.4.1-preview.10",
+               "0.4.1-rc.1", "0.4.1", "0.4.2-dev"]
+    if sorted(ordered, key=gen.version_key) != ordered:
+        fail("version_key orders versions wrongly: %r" % sorted(ordered, key=gen.version_key))
+    for bad in ("0.4", "0.4.1-", "0.4.1-rc..1", "0.4.1-r c"):
+        try:
+            gen.version_key(bad)
+            fail("version_key accepts %r" % bad)
+        except ValueError:
+            pass
 
     print("PASS: manifest deterministic, schema valid, %d objects / %d functions"
           % (len(manifest["objects"]), len(manifest["functions"])))

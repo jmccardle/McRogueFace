@@ -527,6 +527,7 @@ class Launcher:
             self.bar.children.append(caption)
 
         self.bar_pressed = False
+        self._bar_fit = None       # (width, entry) the bar's text was last fitted to
 
         def on_click(pos, button, action):
             # The bar consumes its own left press, which captures the mouse for it (#590,
@@ -550,6 +551,15 @@ class Launcher:
         self.bar.x, self.bar.y = 0, height - BAR_HEIGHT
         self.bar.w = width
         self.bar_hide.x = width - 8 - self.bar_hide.w
+        # A narrow game area (a small floating window, #732) has no room for the source path:
+        # the title alone, rather than text running under "F1: hide".
+        # (Runs every tick: the text is laid out again only when the width or entry changed.)
+        if self.session is not None and self._bar_fit != (width, self.session.entry):
+            self._bar_fit = (width, self.session.entry)
+            entry = self.session.entry
+            self.bar_text.text = "%s    %s" % (entry.title, entry.source)
+            if self.bar_text.x + self.bar_text.w > self.bar_hide.x - 8:
+                self.bar_text.text = entry.title
 
     # ---- running an entry --------------------------------------------------------------
 
@@ -574,6 +584,7 @@ class Launcher:
         sys.exit = self._entry_sys_exit
         mcrfpy.exit = self._entry_exit
         self.bar_text.text = "%s    %s" % (entry.title, entry.source)
+        self._bar_fit = None       # fitted to the game area by _place_bar()
         self.bar.visible = True
         # The directory of a main script is first on sys.path (#452): the entry finds its
         # siblings (a demo, cookbook_widgets) as it does when started on its own.

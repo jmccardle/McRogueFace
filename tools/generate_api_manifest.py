@@ -79,16 +79,23 @@ def parse_base_version(repo):
 
 
 def version_key(version):
-    """Sort key for an engine version: "X.Y.Z" or "X.Y.Z-dev" (X.Y.Z-dev < X.Y.Z).
+    """Sort key for an engine version: "X.Y.Z", "X.Y.Z-dev" or a pre-release "X.Y.Z-<id>"
+    such as "X.Y.Z-preview.1" or "X.Y.Z-rc.1". Any suffix sorts before X.Y.Z itself; suffixes
+    compare by their dot-separated parts as semver orders them (numbers numerically, below
+    words), so X.Y.Z-dev < X.Y.Z-preview.1 < X.Y.Z-preview.2 < X.Y.Z-rc.1 < X.Y.Z.
 
     Any other form raises ValueError: the lifecycle stamps are compared with this,
     and a stamp it cannot order is a bug in whatever wrote it.
     """
     core, sep, suffix = version.partition("-")
     parts = core.split(".")
-    if len(parts) != 3 or not all(p.isdigit() for p in parts) or (sep and suffix != "dev"):
-        raise ValueError("unrecognised version %r: expected X.Y.Z or X.Y.Z-dev" % (version,))
-    return (int(parts[0]), int(parts[1]), int(parts[2]), 0 if sep else 1)
+    ids = suffix.split(".") if sep else []
+    if len(parts) != 3 or not all(p.isdigit() for p in parts) or \
+            (sep and not all(i and i.isascii() and i.isalnum() for i in ids)):
+        raise ValueError("unrecognised version %r: expected X.Y.Z, X.Y.Z-dev or X.Y.Z-<pre-release>"
+                         % (version,))
+    pre = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in ids)
+    return (int(parts[0]), int(parts[1]), int(parts[2]), 0 if sep else 1, pre)
 
 
 def compute_version_info(repo):
@@ -98,10 +105,11 @@ def compute_version_info(repo):
     base = version
 
     # A release manifest is generated before its commit exists, so the hash would
-    # only name the parent; the tag identifies a release, so record none. A
-    # pre-release ("0.3.1-dev") keeps the hash it was built from.
+    # only name the parent; the tag identifies a release (a pre-release such as
+    # "0.7.0-preview.1" included), so record none. A development version
+    # ("0.3.1-dev") keeps the hash it was built from.
     commit = None
-    if "-" in version:
+    if version.partition("-")[2] == "dev":
         rc, out = run_git(["rev-parse", "--short", "HEAD"], repo)
         commit = out.strip() if rc == 0 else ""
 

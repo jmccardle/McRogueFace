@@ -13,6 +13,9 @@
 # an entry must put a scene on screen, survive Esc and leave nothing running.
 # How to add one: tests/snippets/CONTRIBUTING.md, "A snippet in the cookbook launcher".
 
+demo | Desktop | Transparent window | demo_transparent_window
+demo | Desktop | Tray icon | demo_tray_icon
+
 recipe | User Interface | Buttons | 072_ui_button
 recipe | User Interface | Health bar | 073_ui_health_bar
 recipe | User Interface | Tooltips | 074_ui_tooltip
