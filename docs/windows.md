@@ -66,6 +66,9 @@ A script can set up its window the same way headless and windowed.
 
 The getters read back what the window system did, not what was asked.
 
+`w.center()` centres the window in `work_area`, the usable area of the display it is on
+(needs `window_position`, like `pos`).
+
 <!-- recipe: pet_window -->
 ```python
 w = mcrfpy.window

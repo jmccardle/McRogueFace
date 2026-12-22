@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _x11_input as x
 import _x11_style as st
 
-x.need_tools("xprop", "xwininfo")
+x.need_tools("xprop", "xwininfo")   # need_tools always requires Xvfb and xdotool too
 
 SW, SH = x.SCREEN
 

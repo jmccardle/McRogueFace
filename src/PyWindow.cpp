@@ -517,6 +517,8 @@ PyObject* PyWindow::center(PyWindowObject* self, PyObject* args)
     if (!onDeviceThread("Window.center()", [&] {
             if (!require_capability("window_position")) return false;
             const mcrf::IntRect area = w->platform->workArea();
+            // size() is pixels, work_area points: equal while we never set
+            // SDL_WINDOW_HIGH_PIXEL_DENSITY; the proper fix belongs to the macOS backend.
             const mcrf::Vector2u size = w->platform->size();
             p = {area.left + (area.width - int(size.x)) / 2,
                  area.top + (area.height - int(size.y)) / 2};
