@@ -38,7 +38,7 @@ Besides the booleans, `caps.platform` (`"linux"`, `"windows"`, `"macos"`, `"web"
 `caps.backend` (`"sdl3"` or `"null"`), `caps.video_driver` (`"x11"`, `"wayland"`,
 `"windows"`, `"cocoa"`, `"emscripten"`, or `None` with no window system) and `caps.renderer`
 (the GL context, or `None` with no rasterizer) describe the run. Some capabilities are not
-built yet in this version: `window_click_through`, `multiple_windows`,
+built yet in this version: `window_click_through` (#784), `multiple_windows`,
 `global_hotkey` and `global_hotkey_release` are False with the reason "not built yet".
 
 **Threads.** The answers ask the window system, so they are given on the engine's main thread.
@@ -122,6 +122,11 @@ The compositor decides what you see. On Windows a transparent window is DWM's bl
 an empty region (per-pixel alpha; not tested automatically, as Wine has no DWM); on X11 a compositing manager
 (picom, a desktop's own) must be running, and `mcrfpy.capabilities.window_transparent` says
 whether one is.
+
+**Clicks.** Transparency is only visual: a transparent window still takes every click inside its
+rectangle, over transparent pixels too, as an opaque window does. Clicks on an empty spot reach
+your handlers (or nothing), never the application behind. Clicks that pass through to the
+desktop (`window_click_through`) are not built in this version (#784).
 
 ## Shown at the first frame
 
