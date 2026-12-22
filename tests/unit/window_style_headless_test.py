@@ -94,7 +94,9 @@ for name in BOOLS:
 for name in BOOLS[:7]:
     check(getattr(caps, name) is False, "%s is False headless" % name)
     check("headless" in caps.why(name), "why(%s) says headless: %r" % (name, caps.why(name)))
-for name in ("window_click_through", "multiple_windows", "tray", "global_hotkey",
+check(caps.tray is False and "headless" in caps.why("tray"),
+      "tray is False headless, saying so: %r" % caps.why("tray"))   # #732 S4a
+for name in ("window_click_through", "multiple_windows", "global_hotkey",
              "global_hotkey_release"):
     check("not built yet" in caps.why(name), "%s: not built yet (%r)" % (name, caps.why(name)))
 check(caps.threads is True and caps.processes is True, "threads and processes on desktop")

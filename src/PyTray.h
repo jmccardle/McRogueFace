@@ -56,11 +56,11 @@ struct TrayData {
     PyIdentityPin pin;
 };
 
-// Can this run make a tray? false with the reason (one sentence) in `why`, in this order: no
-// engine, what the build lacks (the null backend, the web), --headless, and only then (Linux)
-// the AppIndicator / GTK 3 libraries missing. The first three load nothing; the last loads the
-// libraries to find out (platform::trayAvailable). The query for mcrfpy.capabilities.tray and
-// its why() (#732 S1).
+// Can this run make a tray? false with the reason (one sentence) in `why`, in this order: what
+// the build lacks (the null backend, the web), --headless, and only then (Linux) the
+// AppIndicator / GTK 3 libraries missing. The first two load nothing; the last loads the
+// libraries to find out (platform::trayAvailable). With no engine, a windowed run's answer.
+// mcrfpy.capabilities.tray and its why() (Capabilities.cpp) read it.
 bool trayCapability(std::string* why);
 
 } // namespace mcrf

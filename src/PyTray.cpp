@@ -273,17 +273,14 @@ mcrf::TrayData::~TrayData()
 
 bool mcrf::trayCapability(std::string* why)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) {
-        if (why) *why = "no game engine is running";
-        return false;
-    }
     // The reasons that load nothing first: what the build lacks (the null backend, the web; the
     // more lasting reason), then --headless. Only a run that could have a tray loads the system's
-    // libraries to see whether they are installed (Linux: AppIndicator and GTK 3).
+    // libraries to see whether they are installed (Linux: AppIndicator and GTK 3). With no engine
+    // (mcrogueface --capabilities) the answer is a windowed run's, as for the window rows.
     if (!P::trayInBuild(why)) return false;
-    if (game->isHeadless()) {
-        if (why) *why = "this run is --headless: a tray icon needs the window system";
+    GameEngine* game = McRFPy_API::game;
+    if (game && game->isHeadless()) {
+        if (why) *why = "the run is headless (--headless): a tray icon needs the window system";
         return false;
     }
     return P::trayAvailable(why);
@@ -313,7 +310,8 @@ int PyTray::init(PyTrayObject* self, PyObject* args, PyObject* kwds)
     }
     std::string why;
     if (!mcrf::trayCapability(&why)) {
-        PyErr_Format(PyExc_RuntimeError, "Tray: %s", why.c_str());
+        // The sentence mcrfpy.capabilities.why("tray") gives (Capabilities.h).
+        PyErr_Format(PyExc_RuntimeError, "tray is not available: %s", why.c_str());
         return -1;
     }
     mcrf::Image image;

@@ -15,7 +15,9 @@ user's click does). Each child gets its own XDG_CACHE_HOME, where SDL writes the
   3. a raising on_click fails the run (exit 1, the exception and its note on stderr, #569);
   4. exit with a tray open, through sys.exit() in a callback (atexit) and through
      mcrfpy.exit() (the loop's cleanup, then _Exit): exit 0, and SDL's icon directory removed;
-  5. --headless (this process): Tray() raises RuntimeError naming --headless;
+  5. --headless (this process): Tray() raises RuntimeError naming --headless, capabilities.tray
+     is False saying so, and neither loaded GTK; windowed, capabilities.tray is True and the
+     report notes the missing Linux tooltip;
   6. the cookbook launcher's back() closes the trays an entry left open, and no others;
   7. an X error nothing traps is still fatal after a tray was made (GDK's handler, installed by
      the first tray, ignores errors on displays GDK did not open; the engine chains past it).
@@ -43,6 +45,10 @@ try:
     check(False, "Tray() under --headless raises")
 except RuntimeError as e:
     check("--headless" in str(e), "Tray() under --headless raises RuntimeError naming it: %s" % e)
+check(mcrfpy.capabilities.tray is False and "headless" in mcrfpy.capabilities.why("tray"),
+      "capabilities.tray is False headless: %r" % mcrfpy.capabilities.why("tray"))
+with open("/proc/self/maps") as maps:
+    check("libgtk-3" not in maps.read(), "neither Tray() nor the capability loaded GTK headless")
 
 if not os.path.exists("/usr/bin/Xvfb") and not __import__("shutil").which("Xvfb"):
     x.skip("needs Xvfb")
@@ -243,12 +249,17 @@ def icon_dirs(cache):
 
 with x.Display() as d:
     # Is a tray possible here at all? (the libraries are optional host packages)
-    rc, lines, err, cache = run_child(d, "log('cap', mcrfpy.Tray(icon=mcrfpy.default_texture).closed)\nsys.exit(0)\n")
+    rc, lines, err, cache = run_child(d, "caps = mcrfpy.capabilities\n"
+                                         "log('cap', caps.tray, repr(caps.why('tray')))\n"
+                                         "log('report', [l.split(None, 1)[1] for l in caps.report().splitlines() if l.split()[0] == 'tray'])\n"
+                                         "log('made', mcrfpy.Tray(icon=mcrfpy.default_texture).closed)\nsys.exit(0)\n")
     # Skip only for trayAvailable()'s "not installed" reason; any other failure is a failure.
-    missing = re.search(r"RuntimeError: Tray: (the AppIndicator library|GTK 3) is not installed \(install [^\n]*\)", err)
+    missing = re.search(r"RuntimeError: tray is not available: (the AppIndicator library|GTK 3) is not installed \(install [^\n]*\)", err)
     if rc != 0 and missing:
         x.skip("this host has no tray libraries: " + missing.group(0))
-    check(rc == 0 and lines == ["EV cap False"], "a tray can be made here (rc=%r)" % rc) or print(lines, err[-2000:])
+    check(rc == 0 and lines == ["EV cap True ''", "EV report ['yes (AppIndicator, the Linux tray, shows no tooltip)']",
+                                "EV made False"],
+          "a tray can be made here, and capabilities.tray says so (rc=%r, %r)" % (rc, lines)) or print(err[-2000:])
 
     # 1. Entries.
     rc, lines, err, cache = run_child(d, ENTRIES)

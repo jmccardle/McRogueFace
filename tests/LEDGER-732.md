@@ -42,3 +42,11 @@ Edits to existing tests, each with its reason.
   `EXPERIMENTAL_TYPES` (new with this milestone; the freeze decision is a reviewer's), and
   `tests/snapshots/api_surface.golden.txt` is re-baselined: the three types and the
   `mcrfpy.trays` module attribute are added, nothing else changed.
+- `tests/unit/window_style_headless_test.py` (S1's): `tray` left the "not built yet" list; it is
+  now checked False headless with a reason saying so (the capability is built).
+- `tests/integration/null_backend_test.py`: the probe also checks `capabilities.tray` is False
+  naming the null backend. An addition.
+- `tests/snapshots/api_surface.golden.txt`: re-baselined at the merge of milestone/desktop into
+  feat/tray. S1 merged its API (`Capabilities`, `mcrfpy.capabilities`, the Window styles,
+  `show()`/`hide()`, `work_area`, `mouse.desktop_pos`) without re-baselining, so the test failed
+  on milestone/desktop; the diff is exactly those additions.

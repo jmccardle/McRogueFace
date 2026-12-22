@@ -140,6 +140,7 @@ assert "null backend" in caps.why("rasterizer"), caps.why("rasterizer")
 for name in ("window_transparent", "window_always_on_top", "window_position"):
     assert getattr(caps, name) is False and "headless" in caps.why(name), caps.why(name)
 assert caps.threads and caps.processes
+assert caps.tray is False and "null backend" in caps.why("tray"), caps.why("tray")   # #732 S4a
 mcrfpy.window.always_on_top = True          # headless: stored, nothing raises (Q10)
 assert mcrfpy.window.always_on_top is True
 assert "rasterizer" in caps.report()
