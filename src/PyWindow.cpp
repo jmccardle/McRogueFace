@@ -505,26 +505,26 @@ int PyWindow::set_framerate_limit(PyWindowObject* self, PyObject* value, void* c
 
 PyObject* PyWindow::center(PyWindowObject* self, PyObject* args)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) {
-        PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
-        return NULL;
-    }
-    
-    if (game->isHeadless()) {
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    if (!w->platform) {
         PyErr_SetString(PyExc_RuntimeError, "Cannot center window in headless mode");
         return NULL;
     }
-    
-    auto& window = platformWindow(game);
-    auto size = window.size();
-    auto desktop = mcrf::platform::desktopSize();
-    
-    int x = (desktop.x - size.x) / 2;
-    int y = (desktop.y - size.y) / 2;
-    
-    window.setPosition(mcrf::Vector2i(x, y));
-    
+    // #788: centred on the usable area of the display the window is on (Window.work_area's
+    // source), not the primary display's whole size.
+    mcrf::Vector2i p;
+    if (!onDeviceThread("Window.center()", [&] {
+            if (!require_capability("window_position")) return false;
+            const mcrf::IntRect area = w->platform->workArea();
+            const mcrf::Vector2u size = w->platform->size();
+            p = {area.left + (area.width - int(size.x)) / 2,
+                 area.top + (area.height - int(size.y)) / 2};
+            w->platform->setPosition(p);
+            return true;
+        }))
+        return NULL;
+    w->position = p;
     Py_RETURN_NONE;
 }
 
@@ -925,9 +925,10 @@ PyMethodDef PyWindow::methods[] = {
     {"center", (PyCFunction)PyWindow::center, METH_NOARGS,
      MCRF_METHOD(Window, center,
          MCRF_SIG("()", "None"),
-         MCRF_DESC("Center the window on the screen."),
+         MCRF_DESC("Center the window in the usable area (work_area) of the display it is on."),
          MCRF_RETURNS("None")
-         MCRF_NOTE("Only works in windowed mode. Has no effect when fullscreen or in headless mode.")
+         MCRF_RAISES("RuntimeError", "headless, or the platform cannot position windows (capabilities.why('window_position'))")
+         MCRF_NOTE("Has no effect when fullscreen.")
      )},
     {"screenshot", (PyCFunction)PyWindow::screenshot, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Window, screenshot,
