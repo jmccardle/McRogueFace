@@ -54,8 +54,8 @@
 #   make package-all            - both (one package per platform, #435)
 #
 # Release:
-#   make release VERSION=x.y.z [NEXT_VERSION=x.y.z-dev]
-#     Bump, test, docs, smoke-tested packages, commit, tag, site, bump to next -dev
+#   make release VERSION=x.y.z[-<pre>] [NEXT_VERSION=x.y.z-dev]   (pre: e.g. preview.1, rc.1)
+#     Bump, test, docs, smoke-tested packages, commit, tag, site (not for a pre-release), bump to next -dev
 #     (tools/release.sh, #475). Never pushes or publishes.
 
 .PHONY: all linux windows windows-debug clean clean-windows clean-dist run
@@ -752,6 +752,6 @@ serve-playground-debug:
 # site, bump to NEXT_VERSION. See tools/release.sh. It never pushes or publishes.
 release:
 ifndef VERSION
-	$(error Usage: make release VERSION=x.y.z [NEXT_VERSION=x.y.z-dev])
+	$(error Usage: make release VERSION=x.y.z or x.y.z-<pre> [NEXT_VERSION=x.y.z-dev])
 endif
 	@SITE_DIR="$(SITE_DIR)" tools/release.sh "$(VERSION)" "$(NEXT_VERSION)"

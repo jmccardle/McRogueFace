@@ -70,5 +70,8 @@ Edits to existing tests, each with its reason.
   (`demo_transparent_window`, `demo_tray_icon`), which the test requires of every demo in the
   manifest. Headless both say why (capabilities.why); their windowed behaviour is the new
   `cookbook_desktop_demos_x11_test.py`. Nothing existing changed.
+- `tests/unit/api_manifest_test.py`: the version_key check now also orders pre-releases
+  (`X.Y.Z-dev < X.Y.Z-preview.1 < X.Y.Z-rc.1 < X.Y.Z`) and rejects malformed suffixes; the two
+  old comparisons are in the ordered list. Stricter, not looser.
 - `tests/run_tests.py`: a 40 s budget for `cookbook_desktop_demos_x11_test.py` (3 s alone; two
   windowed launchers, picom and GTK), as for the other windowed #732 tests.

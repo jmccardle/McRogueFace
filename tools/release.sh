@@ -1,5 +1,6 @@
 #!/bin/bash
 # Cut a McRogueFace release (#475):  make release VERSION=0.3.1 [NEXT_VERSION=0.3.2-dev]
+# or a pre-release:                   make release VERSION=0.7.0-preview.1 [NEXT_VERSION=0.7.0-dev]
 #
 # The version header (src/McRogueFaceVersion.h) is the only source of truth: between
 # releases master says "0.3.1-dev", the release commit says "0.3.1", and the tag is
@@ -14,8 +15,13 @@
 #              (tools/smoke_package.py, #704)
 #   6. commit  "Release VERSION": header, manifest, snippet stamps
 #   7. tag     VERSION
-#   8. site    reference + library pinned to the tag (left uncommitted for review)
+#   8. site    reference + library pinned to the tag (left uncommitted for review);
+#              skipped for a pre-release: the public site stays on the last final release
 #   9. bump    header -> NEXT_VERSION, commit
+#
+# A pre-release (x.y.z-<id>, e.g. 0.7.0-preview.1 or 0.7.0-rc.1; never -dev) is cut exactly
+# as a release (suite, docs, packages smoke-tested, commit, tag) except step 8, and NEXT_VERSION
+# defaults to x.y.z-dev: master goes back to the cycle it came from.
 #
 # The site is built at step 8, while the working tree is still the tag: after the
 # bump the manifest says NEXT_VERSION.
@@ -32,6 +38,7 @@ NEXT_VERSION="${2:-}"
 SITE_DIR="${SITE_DIR:-$ROOT/../mcrogueface.github.io}"
 HEADER=src/McRogueFaceVersion.h
 STEP="setup"
+PRERELEASE=0
 
 die() { echo "release: $*" >&2; exit 1; }
 step() { STEP="$1"; echo; echo "=== [$STEP] $2 ==="; }
@@ -40,9 +47,13 @@ on_error() {
     echo "release: FAILED in step '$STEP'." >&2
     if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
         echo "  $VERSION is committed and tagged, and its packages are in dist/." >&2
-        echo "  Finish by hand from step '$STEP': rebuild the site pinned to $VERSION" >&2
-        echo "  (tools/build_reference.py; tools/build_library.py --ref $VERSION --snippet-ref $VERSION)," >&2
-        echo "  then set the header to $NEXT_VERSION and commit \"Begin $NEXT_VERSION\"." >&2
+        if [ "$PRERELEASE" = 1 ]; then
+            echo "  Finish by hand: set the header to $NEXT_VERSION and commit \"Begin $NEXT_VERSION\"." >&2
+        else
+            echo "  Finish by hand from step '$STEP': rebuild the site pinned to $VERSION" >&2
+            echo "  (tools/build_reference.py; tools/build_library.py --ref $VERSION --snippet-ref $VERSION)," >&2
+            echo "  then set the header to $NEXT_VERSION and commit \"Begin $NEXT_VERSION\"." >&2
+        fi
     elif git log -1 --format=%s | grep -qx "Release $VERSION"; then
         echo "  'Release $VERSION' is committed but NOT tagged. Inspect it, then: git reset --hard HEAD~1" >&2
     else
@@ -59,11 +70,22 @@ set_version() {
 # A tracked-file view of the tree: submodules dirty themselves when built.
 tracked_changes() { git status --porcelain --untracked-files=no | grep -v ' modules/' || true; }
 
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-    || die "usage: make release VERSION=x.y.z [NEXT_VERSION=x.y.z-dev] (a release version has no suffix)"
+USAGE="usage: make release VERSION=x.y.z or x.y.z-<pre-release id> (e.g. 0.7.0-preview.1, 0.7.0-rc.1) [NEXT_VERSION=x.y.z-dev]"
+[[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-([0-9A-Za-z]+(\.[0-9A-Za-z]+)*))?$ ]] || die "$USAGE"
+MAJ="${BASH_REMATCH[1]}" MIN="${BASH_REMATCH[2]}" PAT="${BASH_REMATCH[3]}" SUFFIX="${BASH_REMATCH[5]}"
+CORE="$MAJ.$MIN.$PAT"
+if [ -n "$SUFFIX" ]; then
+    # -dev is what master says between releases, never a release of its own.
+    [[ "$SUFFIX" != dev && "$SUFFIX" != dev.* ]] \
+        || die "$VERSION is a development version, not a release; $USAGE"
+    PRERELEASE=1
+fi
 if [ -z "$NEXT_VERSION" ]; then
-    IFS=. read -r MAJ MIN PAT <<< "$VERSION"
-    NEXT_VERSION="$MAJ.$MIN.$((PAT + 1))-dev"
+    if [ "$PRERELEASE" = 1 ]; then
+        NEXT_VERSION="$CORE-dev"     # back to the cycle the pre-release was cut from
+    else
+        NEXT_VERSION="$MAJ.$MIN.$((PAT + 1))-dev"
+    fi
 fi
 [[ "$NEXT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+$ ]] \
     || die "NEXT_VERSION ($NEXT_VERSION) must be a pre-release version such as 0.3.2-dev"
@@ -72,7 +94,7 @@ fi
 step check "preflight for $VERSION (next: $NEXT_VERSION)"
 CURRENT="$(tools/version.sh)"
 [[ "$CURRENT" == *-dev ]] || die "the header says $CURRENT; master should say a -dev version between releases"
-[ "$CURRENT" = "$VERSION-dev" ] || echo "note: releasing $VERSION from $CURRENT"
+[ "$CURRENT" = "$CORE-dev" ] || echo "note: releasing $VERSION from $CURRENT"
 [ "$(git rev-parse --abbrev-ref HEAD)" = master ] || die "not on master"
 [ -z "$(tracked_changes)" ] || { tracked_changes >&2; die "tracked files have uncommitted changes"; }
 # assets/ is the engine's shipped asset set (#717): tracked, and listed in
@@ -81,20 +103,26 @@ CURRENT="$(tools/version.sh)"
 [ -z "$(git status --porcelain -- assets)" ] \
     || { git status --porcelain -- assets >&2; die "assets/ has untracked or changed files: track and list them (cmake/engine_assets.txt), or remove them"; }
 ! git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null || die "tag $VERSION already exists"
-BASE_REF="$(git describe --tags --abbrev=0 2>/dev/null)" || die "no previous release tag to measure the API delta from"
+# The previous FINAL release (a pre-release tag such as 0.7.0-preview.1 is never the base of
+# the site's API delta).
+BASE_REF="$(git describe --tags --abbrev=0 --exclude='*-*' 2>/dev/null)" || die "no previous release tag to measure the API delta from"
 command -v emcmake >/dev/null || die "emcmake not found: source ~/emsdk/emsdk_env.sh"
 command -v podman >/dev/null || command -v docker >/dev/null || die "podman or docker not found: they run the Linux package's clean-distro smoke test"
 command -v wine >/dev/null || die "wine not found: it runs the Windows package's smoke test"
 [ -x .venv-wasmtest/bin/python ] || die "Playwright venv missing: make test-wasm-setup"
-[ -d "$SITE_DIR" ] || die "SITE_DIR not found: $SITE_DIR"
-[ -z "$(git -C "$SITE_DIR" status --porcelain)" ] \
-    || die "the site repo ($SITE_DIR) has uncommitted changes; the release rebuilds it, so commit or discard them first"
-# #541: every marked cookbook fence must equal the engine snippet it is injected from,
-# and no page may have grown ungated python fences. Drift fails the release here, before
-# a build, not after the tag.
-[ -f "$SITE_DIR/tools/inject_snippets.py" ] || die "$SITE_DIR has no tools/inject_snippets.py (#541); update the site checkout"
-python3 "$SITE_DIR/tools/inject_snippets.py" --check --engine "$ROOT" \
-    || die "cookbook fences have drifted from tests/snippets (above): run tools/inject_snippets.py in $SITE_DIR and commit the site"
+if [ "$PRERELEASE" = 1 ]; then
+    echo "note: $VERSION is a pre-release: the docs site is not rebuilt (it stays on $BASE_REF), so SITE_DIR is not checked"
+else
+    [ -d "$SITE_DIR" ] || die "SITE_DIR not found: $SITE_DIR"
+    [ -z "$(git -C "$SITE_DIR" status --porcelain)" ] \
+        || die "the site repo ($SITE_DIR) has uncommitted changes; the release rebuilds it, so commit or discard them first"
+    # #541: every marked cookbook fence must equal the engine snippet it is injected from,
+    # and no page may have grown ungated python fences. Drift fails the release here, before
+    # a build, not after the tag.
+    [ -f "$SITE_DIR/tools/inject_snippets.py" ] || die "$SITE_DIR has no tools/inject_snippets.py (#541); update the site checkout"
+    python3 "$SITE_DIR/tools/inject_snippets.py" --check --engine "$ROOT" \
+        || die "cookbook fences have drifted from tests/snippets (above): run tools/inject_snippets.py in $SITE_DIR and commit the site"
+fi
 # Everything that renders gets a private virtual display, never the caller's (including the
 # commits: the pre-commit hook regenerates the docs, which loads the default texture): on a desktop
 # an inherited DISPLAY put every test window on the user's screen (lag, and ~1.7 s per GL
@@ -149,11 +177,15 @@ step tag "$VERSION"
 git tag "$VERSION"
 
 # --- 8. site -------------------------------------------------------------------------
-step site "rebuild $SITE_DIR pinned to $VERSION"
-(cd "$SITE_DIR" && "${WITH_DISPLAY[@]}" python3 tools/build_reference.py)
-(cd "$SITE_DIR" && "${WITH_DISPLAY[@]}" python3 tools/build_library.py --ref "$VERSION" --snippet-ref "$VERSION")
-# The working tree is the tag here, so "." is $VERSION.
-python3 tools/api_delta.py "$BASE_REF" . --site-dir "$SITE_DIR" --format md
+if [ "$PRERELEASE" = 1 ]; then
+    step site "skipped: $VERSION is a pre-release; the public docs site stays on $BASE_REF"
+else
+    step site "rebuild $SITE_DIR pinned to $VERSION"
+    (cd "$SITE_DIR" && "${WITH_DISPLAY[@]}" python3 tools/build_reference.py)
+    (cd "$SITE_DIR" && "${WITH_DISPLAY[@]}" python3 tools/build_library.py --ref "$VERSION" --snippet-ref "$VERSION")
+    # The working tree is the tag here, so "." is $VERSION.
+    python3 tools/api_delta.py "$BASE_REF" . --site-dir "$SITE_DIR" --format md
+fi
 
 # --- 9. bump -------------------------------------------------------------------------
 step next "header -> $NEXT_VERSION"
@@ -167,5 +199,10 @@ echo "=== Released $VERSION ==="
 echo "Tag:      $VERSION ($(git rev-parse --short "$VERSION"))"
 echo "Master:   $NEXT_VERSION ($(git rev-parse --short HEAD))"
 echo "Packages: ${PACKAGES[*]}"
-echo "Site:     $SITE_DIR (uncommitted; review the API delta above, then commit)"
-echo "Next:     push master and the tag, then publish the GitHub release with the packages."
+if [ "$PRERELEASE" = 1 ]; then
+    echo "Site:     not rebuilt (pre-release; it stays on $BASE_REF)"
+    echo "Next:     push master and the tag, then publish a GitHub pre-release with the packages."
+else
+    echo "Site:     $SITE_DIR (uncommitted; review the API delta above, then commit)"
+    echo "Next:     push master and the tag, then publish the GitHub release with the packages."
+fi
