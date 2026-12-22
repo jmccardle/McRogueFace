@@ -99,7 +99,10 @@ Frame with `fill_color=(20, 30, 60, 160)`, the edges of text, a sprite's clear t
 draw: every drawable, cache, opacity group, shader composite and transition already works in
 premultiplied alpha, so the window holds premultiplied RGBA, which is what compositors expect.
 Snippet 540 (`tests/snippets/540_window_transparent.py`) is a whole example; it asks with
-`try`/`except RuntimeError`, so without a compositor it prints why and stays opaque.
+`try`/`except RuntimeError`, so without a compositor it prints why and stays opaque. The cookbook
+launcher's Desktop demos (`scripts/cookbook/demos/demo_transparent_window.py`, a draggable
+floating window, and `demo_tray_icon.py`, a tray menu that drives the window) are both
+interactive versions of this page.
 
 Two things to know:
 

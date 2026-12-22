@@ -105,6 +105,61 @@ def driver(function):
     return function
 
 
+# ---- Desktop (#732) ------------------------------------------------------------------------
+# This test runs headless, where no window style and no tray is available: both demos must say
+# why, in capabilities.why()'s words, and leave the window alone. Their windowed behaviour (a
+# real transparent window over picom, a real tray menu clicked) is
+# cookbook_desktop_demos_x11_test.py's.
+
+@driver
+def demo_transparent_window(d):
+    caps = mcrfpy.capabilities
+    check(not caps.window_transparent and not caps.window_borderless,
+          "headless, the window styles are available?")
+    check(not d.floating, "the demo floats with no capability for it")
+    window = mcrfpy.window
+    equal((window.transparent, window.borderless), (False, False), "the window's styles")
+    equal(tuple(window.resolution), (1024, 768), "the window's size")
+    for name in ("window_transparent", "window_borderless"):
+        check(caps.why(name) in d.reasons.text.replace("\n", " "),
+              "the page gives why(%r): %r" % (name, d.reasons.text))
+    # T, B and R answer in the status line, and change nothing.
+    key("t")
+    check(d.status.text.startswith("T: ") and "window_transparent" in d.status.text,
+          "T says why: %r" % d.status.text)
+    key("b")
+    check(d.status.text.startswith("B: ") and "window_borderless" in d.status.text,
+          "B says why: %r" % d.status.text)
+    key("r")
+    equal(d.status.text, "Asked again: still not available (see above).", "the status after R")
+    check(not d.floating and d.cannot_root is not None, "R floated the window")
+    equal((window.transparent, window.borderless), (False, False), "the window's styles after T, B, R")
+
+
+@driver
+def demo_tray_icon(d):
+    caps = mcrfpy.capabilities
+    check(not caps.tray, "headless, a tray is available?")
+    check(d.tray is None and mcrfpy.trays == (), "the demo made a tray: %r" % (mcrfpy.trays,))
+    check(caps.why("tray") in d.why_caption.text.replace("\n", " "),
+          "the log panel gives why('tray'): %r" % d.why_caption.text)
+    # The icon is made from the engine's sprite sheet, in code.
+    equal((d.icon.sprite_width, d.icon.sprite_height), (32, 32), "the icon's size")
+    sheet = mcrfpy.default_texture
+    px, ipx = sheet.pixels(), d.icon.pixels()
+    slime = app.session.namespace["SLIME"]
+    sx, sy = (slime % sheet.sheet_width) * 16, (slime // sheet.sheet_width) * 16
+    width = sheet.sheet_width * 16
+    same = all(ipx[((y * 2) * 32 + x * 2) * 4:((y * 2) * 32 + x * 2) * 4 + 4]
+               == px[((sy + y) * width + sx + x) * 4:((sy + y) * width + sx + x) * 4 + 4]
+               for y in range(16) for x in range(16))
+    check(same, "the icon is the slime sprite, doubled")
+    # N asks again, and says so.
+    key("n")
+    equal(d.status.text, "Asked again: still no tray here.", "the status after N")
+    check(mcrfpy.trays == (), "N made a tray headless")
+
+
 # ---- Widget Library ----------------------------------------------------------------------
 
 @driver

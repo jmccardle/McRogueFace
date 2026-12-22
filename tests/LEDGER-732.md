@@ -63,3 +63,12 @@ Edits to existing tests, each with its reason.
 - `tests/snapshots/api_surface.golden.txt`, a third time in the merge of milestone/desktop (S4a,
   the tray): regenerated from the merged build (S1's, the tray's and the automation `window=`
   surface), not hand-merged. New API only.
+
+## Preview demos, feat/preview-demos (0.7.0-preview.1)
+
+- `tests/integration/cookbook_demos_test.py`: drivers for the two new Desktop demos
+  (`demo_transparent_window`, `demo_tray_icon`), which the test requires of every demo in the
+  manifest. Headless both say why (capabilities.why); their windowed behaviour is the new
+  `cookbook_desktop_demos_x11_test.py`. Nothing existing changed.
+- `tests/run_tests.py`: a 40 s budget for `cookbook_desktop_demos_x11_test.py` (3 s alone; two
+  windowed launchers, picom and GTK), as for the other windowed #732 tests.
