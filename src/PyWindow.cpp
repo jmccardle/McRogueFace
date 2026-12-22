@@ -831,7 +831,9 @@ PyGetSetDef PyWindow::getsetters[] = {
          "is only kept."), (void*)&kBorderless},
     {"transparent", (getter)get_style, (setter)set_style,
      MCRF_PROPERTY(transparent, "Whether the window may show the desktop through its pixels (bool). "
-         "Default False: an opaque window is held at full alpha and marked opaque to the compositor. "
+         "Default False: an opaque window is cleared to opaque black and marked opaque to the compositor. "
+         "True: each frame starts from (0, 0, 0, 0) and the window holds premultiplied RGBA; its "
+         "screenshots are straight alpha. "
          "On X11 it is a switch; on Windows setting it re-creates the native window in place (size, "
          "position, title and settings kept), invisibly before the first frame. True raises "
          "RuntimeError when mcrfpy.capabilities.window_transparent is False (X11 needs a compositing "

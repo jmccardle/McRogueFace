@@ -87,12 +87,41 @@ title, fullscreen, vsync, frame limit and the drawing context are kept. Before t
 that is invisible (see below); afterwards the window disappears and reappears once.
 
 **Transparency.** On X11 every McRogueFace window uses the 32-bit visual, so `transparent` is
-a switch there. An opaque window (the default) is held at full alpha and marked opaque to the
-compositor (`_NET_WM_OPAQUE_REGION`), so it costs nothing next to an ordinary window. The
+a switch there. An opaque window (the default) is cleared to opaque black and marked opaque to
+the compositor (`_NET_WM_OPAQUE_REGION`), so it costs nothing next to an ordinary window. The
 environment variable `MCRF_X11_VISUAL=default` keeps SDL's own 24-bit visual instead, for
-diagnosing a driver; transparency is then reported absent. In this version a transparent
-window still clears to opaque black: carrying the frame's alpha through to the desktop is the
-next step of #732.
+diagnosing a driver; transparency is then reported absent.
+
+A transparent window's frame starts from nothing, `(0, 0, 0, 0)`, instead of black, and the
+desktop shows through whatever the scene leaves clear or translucent: the letterbox bars, a
+Frame with `fill_color=(20, 30, 60, 160)`, the edges of text, a sprite's clear texels, a
+`Viewport3D` whose `bg_color` has alpha, a scene transition. Nothing else changes in how you
+draw: every drawable, cache, opacity group, shader composite and transition already works in
+premultiplied alpha, so the window holds premultiplied RGBA, which is what compositors expect.
+Snippet 540 (`tests/snippets/540_window_transparent.py`) is a whole example; it asks with
+`try`/`except RuntimeError`, so without a compositor it prints why and stays opaque.
+
+Two things to know:
+
+* **Screenshots hold straight alpha.** `automation.screenshot()`, `Window.screenshot()` and
+  `--screenshot` of a transparent window save the frame's alpha as the image's alpha and its
+  colour unpremultiplied, `round(255 * c / a)` (0 where `a` is 0), which is what PNG viewers
+  and image editors expect. An opaque window's screenshot is unchanged (alpha 255 everywhere).
+  Headless, `transparent` is only kept, but the frame and its screenshots follow it all the same.
+* **Changing `transparent` during a scene transition.** A transition draws both scenes once,
+  when it starts, over the clear the window had then. Made opaque mid-transition, the window shows
+  those snapshots correctly over black. Made transparent mid-transition, it shows them as drawn,
+  over black: opaque during a slide (black where the scenes were clear), partly see-through
+  during a fade, until the transition ends; the next frame is transparent.
+* **Shaders.** A shader on a `Frame` or `Sprite` is composited as premultiplied colour (see
+  `docs/shaders.md`). One that writes straight alpha, `mcrf_out = vec4(colour, 0.5)` where
+  `colour` was not multiplied by 0.5, looks right on an opaque window and too bright where it is
+  translucent on a transparent one; multiply the colour by the alpha you write.
+
+The compositor decides what you see. On Windows a transparent window is DWM's blur-behind with
+an empty region (per-pixel alpha; not tested automatically, as Wine has no DWM); on X11 a compositing manager
+(picom, a desktop's own) must be running, and `mcrfpy.capabilities.window_transparent` says
+whether one is.
 
 ## Shown at the first frame
 
@@ -182,7 +211,9 @@ desktop is checked by hand.
 | tray icon | GTK 3 and AppIndicator; no tooltip | yes | GTK 3 and AppIndicator; no tooltip | raises | raises |
 
 Tested: X11 on Xvfb, with and without marco and picom
-(`tests/integration/window_style_x11_test.py`, `window_style_wm_test.py`), headless
-(`tests/unit/window_style_headless_test.py`) and the null build. Windows: the properties under
+(`tests/integration/window_style_x11_test.py`, `window_style_wm_test.py`; a transparent
+window's pixels and picom's composite over a backdrop: `window_alpha_x11_test.py`), headless
+(`tests/unit/window_style_headless_test.py`; the frame's alpha through every drawing path:
+`tests/unit/window_alpha_test.py`) and the null build. Windows: the properties under
 Wine; real Windows and real compositors by hand. McRogueFace on Linux prefers X11 (XWayland on
 a Wayland desktop); native Wayland is used only where there is no X server.

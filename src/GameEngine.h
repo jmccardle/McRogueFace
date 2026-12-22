@@ -329,13 +329,14 @@ private:
     // before it: a window's context and targets name the device's objects.
     std::vector<std::unique_ptr<mcrf::EngineWindow>> windows;
     // #755 S5: the current scene of `w` drawn in one pass on `target` (null: the window's
-    // backbuffer), cleared black, in `view`, through the window's context (#732 S5a).
+    // backbuffer), cleared to w.clearColor() (#732 S2), in `view`, through the window's context (#732 S5a).
     void drawCurrentScene(mcrf::EngineWindow& w, const mcrf::render::Target* target,
                           const mcrf::render::View& view);
     // #451: a draw into the headless backbuffer needs a display. Throws mcrf::NoDisplayError.
     void requireBackbuffer() const;
     // #568: captureFrame()'s work, on the device thread.
-    bool captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay);
+    bool captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay,
+                               bool premultiplied);
     // #732 S5a: the parts of a frame that are per window. advanceTransition: move `w`'s scene
     // transition on by dt and finish it when complete (doFrame, runSimFrame). renderWindow: draw
     // `w`'s scene (or its transition), then the profiler (main window only) and its engine
@@ -739,9 +740,14 @@ public:
     // mcrf::NoDisplayError without a display.
     // The main window's (automation.screenshot() without window=, --screenshot); #732 S5a: the
     // overload is `w`'s, drawn through its context into its capture target, in its view.
+    // #732 S2: a transparent window's frame is premultiplied RGBA; the capture is converted to
+    // straight alpha (Image::unpremultiply), what an image file holds, unless `premultiplied`
+    // (the window_pixels test hook: the frame's own bytes). An opaque window's has alpha 255
+    // everywhere and is returned as read.
     // main window: automation.screenshot() / --screenshot default
     bool captureFrame(mcrf::Image& out, bool with_overlay = false) { return captureFrame(mainWindow(), out, with_overlay); }
-    bool captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay = false);
+    bool captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay = false,
+                      bool premultiplied = false);
     // #584: `--screenshot [path]`. Called instead of run() once the startup script(s) have
     // set the scene up: captures it with captureFrame() (no frame runs) and saves it to the
     // configured path (default screenshot.png). Returns the process exit status: 0 if the

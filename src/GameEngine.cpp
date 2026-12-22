@@ -474,7 +474,7 @@ void GameEngine::changeScene(mcrf::EngineWindow& w, std::string sceneName, Trans
             // Start transition with current game resolution
             transition.width = w.game_resolution.x;
             transition.height = w.game_resolution.y;
-            transition.start(transitionType, w.scene, sceneName, duration);
+            transition.start(transitionType, w.scene, sceneName, duration, w.transparent);
 
             // Render current scene to texture (one world unit per pixel: the game resolution)
             drawCurrentScene(w, &transition.oldScene, mcrf::render::View::pixels(transition.oldScene.size()));
@@ -522,10 +522,10 @@ void GameEngine::drawCurrentScene(mcrf::EngineWindow& w, const mcrf::render::Tar
                                   const mcrf::render::View& view) {
     mcrf::render::collectReleased();   // #755: textures and shaders released on other threads
     if (!target) requireBackbuffer();
-    // The pass clears the target black: a scene draws over nothing (an invisible scene draws
-    // nothing at all).
-    auto pass = target ? w.context->beginPass(*target, mcrf::Color::Black, view)
-                       : w.context->beginBackbufferPass(mcrf::Color::Black, view);
+    // The pass clears the target to the window's clear (#732 S2: black, or nothing for a
+    // transparent window): a scene draws over nothing (an invisible scene draws nothing at all).
+    auto pass = target ? w.context->beginPass(*target, w.clearColor(), view)
+                       : w.context->beginBackbufferPass(w.clearColor(), view);
     currentScene(w)->render(*w.context);
 }
 
@@ -883,7 +883,7 @@ void GameEngine::renderWindow(mcrf::EngineWindow& w)
         {
             // Render transition
             requireBackbuffer();
-            auto pass = w.context->beginBackbufferPass(mcrf::Color::Black, w.gameView());
+            auto pass = w.context->beginBackbufferPass(w.clearColor(), w.gameView());
             w.transition.render(*w.context);
         }
     }
@@ -2327,8 +2327,8 @@ void GameEngine::renderScene(mcrf::EngineWindow& w, const mcrf::render::Target* 
     // Handle scene transitions
     if (w.transition.type != TransitionType::None) {
         w.transition.update(0);  // Don't advance transition time, just render current state
-        auto pass = target ? w.context->beginPass(*target, mcrf::Color::Black, view)
-                           : w.context->beginBackbufferPass(mcrf::Color::Black, view);
+        auto pass = target ? w.context->beginPass(*target, w.clearColor(), view)
+                           : w.context->beginBackbufferPass(w.clearColor(), view);
         w.transition.render(*w.context);
     } else {
         // Normal scene rendering
@@ -2366,11 +2366,14 @@ int GameEngine::saveStartupScreenshot() {
 }
 
 // #568: see GameEngine.h. Draw, then capture -- the same rule in every mode and context.
-bool GameEngine::captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay) {
-    return runOnDeviceThread("screenshot", [&] { return captureOnDeviceThread(w, out, with_overlay); });
+bool GameEngine::captureFrame(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay,
+                              bool premultiplied) {
+    return runOnDeviceThread("screenshot",
+                             [&] { return captureOnDeviceThread(w, out, with_overlay, premultiplied); });
 }
 
-bool GameEngine::captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay) {
+bool GameEngine::captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, bool with_overlay,
+                                       bool premultiplied) {
     requireBackbuffer();  // raises NoDisplayError here, before any state is touched
     if (render_in_progress) {
         // From inside a render pass (a warnings hook run by a first-draw TextureWarning, in
@@ -2412,6 +2415,8 @@ bool GameEngine::captureOnDeviceThread(mcrf::EngineWindow& w, mcrf::Image& out, 
         // #755: the readback; false with a RuntimeError set when the device cannot read.
         out = w.context->read(target ? target->handle() : mcrf::render::TextureHandle{},
                                    mcrf::IntRect(0, 0, int(size.x), int(size.y)));
+        // #732 S2: a transparent window's frame is premultiplied; a screenshot is straight alpha.
+        if (w.transparent && !premultiplied) out.unpremultiply();
         return true;
     } catch (const mcrf::render::DeviceError& e) {
         PyErr_Format(PyExc_RuntimeError, "screenshot: %s", e.what());

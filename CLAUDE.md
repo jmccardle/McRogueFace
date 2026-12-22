@@ -1176,6 +1176,21 @@ and destroyed after 240 idle frames: the opacity group and the Sprite/Caption sh
 intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks build) and the
 snippet shots.
 
+**Alpha through the frame (#732 S2).** Every frame is premultiplied RGBA: the blends'
+alpha factors are `(ONE, ONE_MINUS_SRC_ALPHA)` (`Blend::Add`'s are `(ONE, ONE)`, alpha summed
+and clamped; `blendFactors`), every offscreen target is
+cleared `Transparent` and composited `Blend::Premultiplied`, 3D's FBO is premultiplied. A frame
+starts from `EngineWindow::clearColor()`: opaque black, or `(0, 0, 0, 0)` for a `transparent`
+window (the frame pass, a capture, a transition's snapshots; the letterbox bars are that clear).
+Snapshots a transition drew over a transparent clear are composited premultiplied
+(`SceneTransition::start(..., premultiplied)` records the window's `transparent` when they are
+drawn; `render()` uses it, whatever the window is by then); an opaque window's keep the straight
+draw and its bytes. A capture of a transparent window is unpremultiplied (`Image::unpremultiply`) before
+it is saved or returned; `_mcrf_testhooks.window_pixels()` returns the frame's own bytes. A new
+drawing path must keep the frame premultiplied (no channel above alpha): gates
+`tests/unit/window_alpha_test.py` (hooks build, every path), `window_alpha_x11_test.py` (the
+X window's pixels = the hook's bytes; picom's composite over a backdrop).
+
 **Deferred frames (#755).** `RenderContext` records; the device draws later. Every draw
 copies its vertices into the context's `render::Frame` (uniform spans are offsets into its
 arena, resolved by the device), and `RenderDevice::submit(frame)` runs it when the OUTERMOST pass
@@ -1551,6 +1566,7 @@ timer = mcrfpy.Timer("test", run_test, 100)
   includes that callback's changes so far; no `step()` or timer is needed before a shot. Each
   shot costs one render (none otherwise; `step()` never draws). The window, the profiler overlay
   and the developer tools (the engine overlay) are not part of it. A shot from a warnings hook during a draw raises.
+  A transparent window's shot is straight alpha (the frame's alpha, colour unpremultiplied, #732 S2).
   A `Viewport3D`'s 3D content is part of the shot, headless and windowed (#585, #606). A shot
   is a pure render: Entity3D walks and skeletal animation advance on the simulation clock with
   timers and animations (`Viewport3D::updateAll`, every frame and every `step()`, drawn or
