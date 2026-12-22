@@ -252,12 +252,13 @@ const char* fboStatusName(GLenum s)
 
 // ---- The device ---------------------------------------------------------------------------
 
-class Sdl3Device final : public RenderDevice {
+class Sdl3Device final : public RenderDevice, public platform::sdl3::NativeWindowListener {
 public:
-    Sdl3Device() = default;
+    Sdl3Device() { platform::sdl3::setNativeWindowListener(this); }
 
     ~Sdl3Device() override
     {
+        platform::sdl3::setNativeWindowListener(nullptr);
         if (!gl_) return;
         try {
             current();
@@ -304,6 +305,7 @@ public:
             c->native_gl = true;
             c->max_texture_size = max_texture_size_;
             c->shader_dialect = kShaderDialect;
+            c->renderer = gl_->description();
             caps_ = std::move(c);
         });
         return *caps_;
@@ -553,8 +555,12 @@ public:
                 glBindFramebuffer(GL_FRAMEBUFFER, backbufferFbo(frame.surface));
                 size = backbufferSize(frame.surface);
             }
+            // #732 S1: a window's backbuffer has alpha on X11's ARGB visual. An opaque window
+            // stays at alpha 1 with no mask: the engine clears it opaque (Color::Black) and every
+            // blend keeps a destination alpha of 1 (S0 measured every snippet frame). A colour
+            // mask here once made a Viewport3D's composite additive (its FBO kept alpha 0).
             if (pass.clear) {
-                const mcrf::Color c = *pass.clear;
+                const mcrf::Color& c = *pass.clear;
                 glClearColor(c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f);
                 glClear(GL_COLOR_BUFFER_BIT);
             }
@@ -588,10 +594,7 @@ public:
             gl_->makeCurrent(w);
             // The window's vsync is a swap interval of the context current on it (Sdl3Window.h):
             // set once the context is first current there.
-            if (!s.vsync_applied) {
-                platform::sdl3::applyVsync(pw);
-                s.vsync_applied = true;
-            }
+            if (platform::sdl3::vsyncPending(pw)) platform::sdl3::applyVsync(pw);
             return;
         }
         current();
@@ -603,20 +606,28 @@ public:
         }
     }
 
-    void present(SurfaceId id) override
+    void present(SurfaceId id, int interval) override
     {
         assertDeviceThread("present");
-        const SurfaceSlot& s = surface(id, "present");
+        SurfaceSlot& s = surface(id, "present");
         if (!s.window) return;   // offscreen: nothing to show
         if (!gl_) return;        // nothing was drawn
-        // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
-        // display() slept after swapping.
+        // The swap, with the interval asked for (#732 S5a). The frame limit is not slept here:
+        // the engine sleeps it out once per frame, after every window presented.
         platform::Window& pw = platformWindow(s, "present");
         SDL_Window* w = platform::sdl3::sdlWindowOf(pw);
         if (homeless_) current();   // raises (destroySurface)
         gl_->makeCurrent(w);
+#if !defined(__EMSCRIPTEN__)
+        // (Not on the web: SDL's Emscripten driver would turn a swap interval into the main
+        // loop's timing, which is framerate_limit's; Sdl3Platform.cpp's applyVsync.)
+        // Per drawable on some GLX stacks, per context on others: setSwapInterval calls the
+        // driver when either differs. A refusal keeps what the driver has (applyVsync reported
+        // the vsync one).
+        platform::sdl3::setSwapInterval(pw, interval);
+#endif
+        platform::sdl3::presenting(pw);   // #732 S1 (Q3): the first present maps the window
         gl_->swap(w);
-        platform::sdl3::waitForFrameLimit(pw);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -656,6 +667,35 @@ public:
         establish();
     }
 
+    // ---- #732 S1: a window's native window re-created in place (NativeWindowListener) -------
+
+    void nativeWindowGoing(std::uint32_t id) override
+    {
+        assertDeviceThread("nativeWindowGoing");
+        // The context leaves the window it was made on before that window is destroyed, for
+        // its hidden carrier; it moves onto the replacement (nativeWindowReplaced), so frames do
+        // not switch it between the carrier and the window.
+        if (gl_ && home_ == id) {
+            gl_->rehome();
+            home_ = 0;
+            moved_from_ = id;
+        }
+    }
+
+    void nativeWindowReplaced(std::uint32_t old_id, std::uint32_t new_id) override
+    {
+        assertDeviceThread("nativeWindowReplaced");
+        for (auto& [sid, s] : surfaces_)
+            if (s.window == old_id) s.window = new_id;   // its vsync is pending again (openNative)
+        if (gl_ && moved_from_ == old_id) {
+            moved_from_ = 0;
+            SDL_Window* w = SDL_GetWindowFromID(new_id);
+            if (!w) throw DeviceError("Sdl3Device: the re-created window does not exist");
+            gl_->moveHome(w);
+            home_ = new_id;
+        }
+    }
+
 private:
     struct TextureSlot {
         GLuint tex = 0;
@@ -673,7 +713,6 @@ private:
         std::uint32_t window = 0;              // a window's surface (its SDL_WindowID), or
         mcrf::Vector2u size;                  // an offscreen one of this size,
         TextureHandle offscreen;              // its render target, made by acquireBackbuffer
-        bool vsync_applied = false;           // a window's: its swap interval has been set
     };
     // How one command is drawn (prepare()).
     struct Draw {
@@ -1048,6 +1087,7 @@ private:
     // The SDL_WindowID of the window the context was made on; 0: its own hidden one. An id, not
     // a pointer: the window may be destroyed before its surface (current() then raises).
     std::uint32_t home_ = 0;
+    std::uint32_t moved_from_ = 0;   // #732 S1: home_ before a re-create moved the context off it
     bool homeless_ = false;   // web: the home window's surface was destroyed (destroySurface)
     std::unique_ptr<platform::sdl3::GLContext> gl_;
     std::string context_error_;

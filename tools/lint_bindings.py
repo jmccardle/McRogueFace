@@ -153,6 +153,7 @@ TYPE_CLASS = {
     "PyTextureType": "identity", "PyFontType": "identity",
     "PySoundBufferType": "identity", "PyTileSetFileType": "identity",
     "PySceneType": "identity", "PyWindowType": "identity",
+    "PyTrayType": "identity", "PyTrayEntryType": "identity", "PyTrayMenuType": "identity",  # #732 S4a
     "PyTimerType": "identity", "PySoundType": "identity", "PyMusicType": "identity",
     # entity.perspective_map is documented as a live reference
     "PyDiscreteMapType": "identity",

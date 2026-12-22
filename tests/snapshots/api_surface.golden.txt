@@ -19,13 +19,14 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (4) ===
+=== MODULE SINGLETONS / CONSTANTS (5) ===
+const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
 const mouse: Mouse
 const window: Window
 
-=== MODULE DYNAMIC ATTRIBUTES (12) ===
+=== MODULE DYNAMIC ATTRIBUTES (13) ===
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
 attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
@@ -38,6 +39,7 @@ attr save_dir (ro) :: Directory used for persistent save data (str, read-only). 
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
 attr theme (ro) :: The global widget theme (Theme, read-only: change its fields, or update() it from another Theme). Every widget without a theme of its own, and the engine's console, read it live.
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
+attr trays (ro) :: Tuple of the open Tray objects, oldest first (tuple, read-only).
 
 === SUBMODULES (2) ===
 submodule automation
@@ -264,7 +266,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (43) ===
+=== FROZEN TYPES (44) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -383,6 +385,31 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[Capabilities]
+  prop audio_device: bool (ro)
+  prop backend: str (ro)
+  prop desktop_pointer: bool (ro)
+  prop global_hotkey: bool (ro)
+  prop global_hotkey_release: bool (ro)
+  prop multiple_windows: bool (ro)
+  prop platform: str (ro)
+  prop processes: bool (ro)
+  prop rasterizer: bool (ro)
+  prop render_targets: bool (ro)
+  prop renderer: str | None (ro)
+  prop shaders: bool (ro)
+  prop threads: bool (ro)
+  prop tray: bool (ro)
+  prop video_driver: str | None (ro)
+  prop window_always_on_top: bool (ro)
+  prop window_borderless: bool (ro)
+  prop window_click_through: bool (ro)
+  prop window_position: bool (ro)
+  prop window_skip_taskbar: bool (ro)
+  prop window_transparent: bool (ro)
+  prop window_unfocusable: bool (ro)
+  meth report :: report() -> str
+  meth why :: why(name: str) -> str
 [Caption]
   prop advance: float (ro)
   prop align: Any (rw)
@@ -955,6 +982,7 @@ submodule clipboard
   meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
 [Mouse]
   prop capture: Drawable | None (ro)
+  prop desktop_pos: Vector | None (ro)
   prop grabbed: Any (rw)
   prop left: Any (ro)
   prop middle: Any (ro)
@@ -1535,26 +1563,35 @@ submodule clipboard
   meth magnitude_squared :: magnitude_squared() -> float
   meth normalize :: normalize() -> Vector
 [Window]
+  prop always_on_top: bool (rw)
+  prop borderless: bool (rw)
   prop console_key: Key (rw)
   prop explorer_key: Key (rw)
+  prop focusable: bool (rw)
   prop focused: bool (ro)
   prop framerate_limit: int (rw)
   prop fullscreen: bool (rw)
   prop game_resolution: Any (rw)
   prop on_focus: Callable | None (rw)
   prop on_unfocus: Callable | None (rw)
+  prop pos: Vector (rw)
   prop profiler_key: Key (rw)
   prop resolution: Any (rw)
   prop scaling_mode: str (rw)
   prop scene: Scene | None (rw)
+  prop skip_taskbar: bool (rw)
   prop title: str (rw)
+  prop transparent: bool (rw)
   prop visible: bool (rw)
   prop vsync: bool (rw)
+  prop work_area: Any (ro)
   meth center :: center() -> None
   meth get :: get() -> Window
+  meth hide :: hide() -> None
   meth screenshot :: screenshot(filename: str = None) -> bytes | None
+  meth show :: show() -> None
 
-=== EXPERIMENTAL TYPES (NOT FROZEN) (19) ===
+=== EXPERIMENTAL TYPES (NOT FROZEN) (22) ===
 [AutoRuleSet]
   prop grid_size: int (ro)
   prop group_count: int (ro)
@@ -1801,6 +1838,27 @@ submodule clipboard
   meth tile_info :: tile_info(tile_id: int) -> dict | None
   meth to_texture :: to_texture() -> Texture
   meth wang_set :: wang_set(name: str) -> WangSet
+[Tray]
+  prop closed: bool (ro)
+  prop entries: tuple (ro)
+  prop icon: Texture | str (rw)
+  prop tooltip: str (rw)
+  meth add :: add(label: str, on_click: Callable[[TrayEntry], Any] | None = None, checked: bool | None = None, enabled: bool = True) -> TrayEntry
+  meth add_separator :: add_separator() -> None
+  meth add_submenu :: add_submenu(label: str, enabled: bool = True) -> TrayMenu
+  meth close :: close() -> None
+[TrayEntry]
+  prop checked: bool | None (rw)
+  prop enabled: bool (rw)
+  prop label: str (rw)
+  prop on_click: Callable | None (rw)
+[TrayMenu]
+  prop enabled: bool (rw)
+  prop entries: tuple (ro)
+  prop label: str (rw)
+  meth add :: add(label: str, on_click: Callable[[TrayEntry], Any] | None = None, checked: bool | None = None, enabled: bool = True) -> TrayEntry
+  meth add_separator :: add_separator() -> None
+  meth add_submenu :: add_submenu(label: str, enabled: bool = True) -> TrayMenu
 [Viewport3D]
   prop ambient_color: Color (rw)
   prop bg_color: Color (rw)
@@ -2007,30 +2065,30 @@ submodule clipboard
   meth values :: values() -> list
 
 === AUTOMATION (PyAutoGUI-compat, snake_case-exempt) ===
-func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, interval: float = 0.0, button: str = 'left') -> None
-func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None) -> None
-func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
-func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
-func gainFocus :: gainFocus() -> None
-func hotkey :: hotkey(*keys: str) -> None
-func keyDown :: keyDown(key: str) -> None
-func keyUp :: keyUp(key: str) -> None
-func loseFocus :: loseFocus() -> None
-func middleClick :: middleClick(pos: tuple | list | Vector | None = None) -> None
-func mouseDown :: mouseDown(pos: tuple | list | Vector | None = None, button: str = 'left') -> None
-func mouseLeave :: mouseLeave() -> None
-func mouseUp :: mouseUp(pos: tuple | list | Vector | None = None, button: str = 'left') -> None
-func moveRel :: moveRel(offset: tuple | list | Vector, duration: float = 0.0) -> None
-func moveTo :: moveTo(pos: tuple | list | Vector, duration: float = 0.0) -> None
-func onScreen :: onScreen(x: int, y: int) or (pos: tuple | list | Vector) -> bool
-func position :: position() -> Vector
-func rightClick :: rightClick(pos: tuple | list | Vector | None = None) -> None
-func screenshot :: screenshot(filename: str) -> bool
-func scroll :: scroll(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False) -> None
-func size :: size() -> Vector
-func tripleClick :: tripleClick(pos: tuple | list | Vector | None = None) -> None
-func typeText :: typeText(text: str) -> None
-func typewrite :: typewrite(message: str, interval: float = 0.0) -> None
+func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, interval: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func gainFocus :: gainFocus(*, window: Window | None = None) -> None
+func hotkey :: hotkey(*keys: str, window: Window | None = None) -> None
+func keyDown :: keyDown(key: str, *, window: Window | None = None) -> None
+func keyUp :: keyUp(key: str, *, window: Window | None = None) -> None
+func loseFocus :: loseFocus(*, window: Window | None = None) -> None
+func middleClick :: middleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func mouseDown :: mouseDown(pos: tuple | list | Vector | None = None, button: str = 'left', *, window: Window | None = None) -> None
+func mouseLeave :: mouseLeave(*, window: Window | None = None) -> None
+func mouseUp :: mouseUp(pos: tuple | list | Vector | None = None, button: str = 'left', *, window: Window | None = None) -> None
+func moveRel :: moveRel(offset: tuple | list | Vector, duration: float = 0.0, *, window: Window | None = None) -> None
+func moveTo :: moveTo(pos: tuple | list | Vector, duration: float = 0.0, *, window: Window | None = None) -> None
+func onScreen :: onScreen(x: int, y: int, *, window: Window | None = None) or (pos: tuple | list | Vector, *, window: Window | None = None) -> bool
+func position :: position(*, window: Window | None = None) -> Vector
+func rightClick :: rightClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func screenshot :: screenshot(filename: str, *, window: Window | None = None) -> bool
+func scroll :: scroll(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False, *, window: Window | None = None) -> None
+func size :: size(*, window: Window | None = None) -> Vector
+func tripleClick :: tripleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func typeText :: typeText(text: str, *, window: Window | None = None) -> None
+func typewrite :: typewrite(message: str, interval: float = 0.0, *, window: Window | None = None) -> None
 
 === DELEGATION INTEGRITY (Grid instance -> GridData) ===
   delegated-resolved: 26/26

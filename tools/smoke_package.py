@@ -12,8 +12,9 @@ there, so nothing resolves against the build tree:
                      audio driver, and every library the engine loaded at run time, dlopen
                      included (SDL opens its window-system and audio libraries by name, #731),
                      coming from a documented package (needs podman or docker,
-                     --no-clean-distro skips it)
-  *-Windows.zip      wine mcrogueface.exe   (needs wine)
+                     --no-clean-distro skips it); then the optional tier: no tray without
+                     the optional packages, a working tray with them (#732)
+  *-Windows.zip      wine mcrogueface.exe   (needs wine); a tray icon made and closed
   *-WASM.zip         index.html at the zip root, then tests/wasm/run_wasm_tests.py in
                      headless Chromium (needs the .venv-wasmtest Playwright venv); its
                      first check is that the page's default game.py boots and runs frames
@@ -61,7 +62,8 @@ WASM_VENV_PY = ROOT / ".venv-wasmtest" / "bin" / "python"
 # extension modules under lib/Python/). The package ships everything else: its
 # DT_NEEDED closure (runtime.py).
 #
-# SDL3 links only libX11 and FreeType and opens the rest with dlopen (X11 extensions, GL, ALSA), and runs without one it cannot
+# The engine links FreeType and no window-system library; SDL opens the rest with dlopen (libX11
+# and its extensions, GL, ALSA; #732: libX11 too), and runs without one it cannot
 # open (no cursors without Xcursor, say): the container run requires REQUIRED_LOADS, the
 # libraries of the drivers and features tools/sdl3_common.sh asserts SDL was built with, to
 # be loaded, and every library loaded to come from a documented package. libgl1 brings Mesa's
@@ -81,6 +83,18 @@ REQUIRED_LOADS = ("libX11.so.6", "libXext.so.6", "libXcursor.so.1", "libXi.so.6"
 RECOMMENDED_PACKAGES = ("libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 "
                         "libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1")
 RECOMMENDED_LOADS = ("libpipewire-0.3.so.0", "libpulse.so.0")
+# Optional, the third list in README.md (#732 S4a): what mcrfpy.Tray needs on Linux. SDL loads
+# AppIndicator and GTK 3 with dlopen when the first tray is made, and only then. The gate first
+# requires the tray probe to raise without them, naming these packages (so nothing else installs
+# them by accident and the message tells a user what to install); then installs them, after the
+# recommended phase, and requires a tray to be made, used and closed, OPTIONAL_LOADS to load, and
+# every library that run loaded to come from a documented package (the three lists and what the
+# first list installed) or from the optional packages' own dependency closure (DEPENDS_CLOSURE;
+# GTK brings about 60). The run has SDL's dummy audio driver, so that what it loads is the tray's.
+# The probe cannot open the menu (no tray host shows it), so a library GTK loads only to lay a
+# menu out (Pango's fontconfig modules, say) is not gated.
+OPTIONAL_PACKAGES = "libgtk-3-0t64 libayatana-appindicator3-1"
+OPTIONAL_LOADS = ("libayatana-appindicator3.so.1", "libgtk-3.so.0")
 # The audio device in the container, which has no sound card or server: SDL's real ALSA
 # driver on ALSA's null PCM (sound is consumed and dropped), so libasound is loaded and a
 # device opens, as on a machine with a card.
@@ -132,14 +146,75 @@ for lib in $(loaded boot; loaded audio; loaded probe); do
     grep -qx "${{owner:-none}}" /tmp/documented.txt || echo "UNDOCUMENTED-LIB ${{owner:-no package}} $lib"
     echo "LOADED $(basename "$lib")"
 done | sort -u
+printf '%s' "$TRAY_PROBE" > /tmp/tray_probe.py
+echo "TRAY-BEFORE-BEGIN"
+run traybefore /tmp/tray_probe.py 2>&1 || echo "TRAY-RC $?"
+echo "TRAY-BEFORE-END"
 if [ -n "{recommended}" ]; then
     apt-get install -y -qq --no-install-recommends {recommended} >/dev/null \\
         || {{ echo "APT-FAILED install of the recommended packages"; exit 5; }}
     run recommended --headless --audio-on -c "$AUDIO_PROBE" >/dev/null 2>&1 || true
     for lib in $(loaded recommended); do echo "RECOMMENDED-LOADED $(basename "$lib")"; done
 fi
+apt-get install -y -qq --no-install-recommends {optional} >/dev/null \\
+    || {{ echo "APT-FAILED install of the optional packages"; exit 5; }}
+# The optional packages' own dependency closure (DEPENDS_CLOSURE), not what installing them
+# added: a dependency the test packages had already installed is theirs too.
+printf '%s' "$DEPENDS_CLOSURE" > /tmp/closure.sh
+bash /tmp/closure.sh {optional} > /tmp/closure.txt || {{ echo "CLOSURE-FAILED"; exit 5; }}
+printf '%s\\n' {recommended} {optional} | sort -u - /tmp/documented.txt /tmp/closure.txt > /tmp/allowed.txt
+echo "TRAY-AFTER-BEGIN"
+SDL_AUDIO_DRIVER=dummy run trayafter /tmp/tray_probe.py 2>&1 || echo "TRAY-RC $?"
+echo "TRAY-AFTER-END"
+for lib in $(loaded trayafter); do
+    case "$lib" in /pkg/*) continue ;; esac
+    owner=$(dpkg -S "$(readlink -f "$lib")" 2>/dev/null || dpkg -S "$lib" 2>/dev/null || true)
+    owner=${{owner%%:*}}
+    grep -qx "${{owner:-none}}" /tmp/allowed.txt || echo "OPTIONAL-UNDOCUMENTED-LIB ${{owner:-no package}} $lib"
+    echo "OPTIONAL-LOADED $(basename "$lib")"
+done | sort -u
 kill %1 2>/dev/null || true
 exit $rc
+"""
+
+# The hard dependency closure of the packages given as arguments (inside the container; bash, awk
+# and apt-cache only), one package a line. A Depends/Pre-Depends with one candidate is followed;
+# of an alternative (a | b) or a virtual package, only the candidates that are installed, which
+# are the ones satisfying it. Recommends, Suggests and the rest are not dependencies.
+DEPENDS_CLOSURE = r"""set -e
+dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' | awk '$1 == "ii" {print $2}' \
+    | sed 's/:.*//' | sort -u > /tmp/installed.txt
+seen=" "
+queue="$*"
+while [ -n "$queue" ]; do
+    next=""
+    for p in $queue; do
+        case "$seen" in *" $p "*) continue ;; esac
+        seen="$seen$p "
+        echo "$p"
+        deps=$(apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks \
+                   --no-replaces --no-enhances "$p" | awk -v installed=/tmp/installed.txt '
+            BEGIN { while ((getline l < installed) > 0) ok[l] = 1 }
+            function flush(   i) {
+                if (n == 1 && !virt) print grp[1]
+                else for (i = 1; i <= n; i++) if (grp[i] in ok) print grp[i]
+                n = 0; virt = 0
+            }
+            /^ [ |](Pre)?Depends: / {
+                if (!cont) flush()
+                cont = (substr($0, 2, 1) == "|")
+                name = $2; sub(/:.*/, "", name)
+                providers = (name ~ /^</)
+                if (providers) virt = 1; else grp[++n] = name
+                next
+            }
+            /^    [^ ]/ && providers { name = $1; sub(/:.*/, "", name); grp[++n] = name; next }
+            { providers = 0 }
+            END { flush() }')
+        next="$next $deps"
+    done
+    queue=$next
+done
 """
 
 # A sound from the package's own assets (a stb_vorbis / libvorbis decode), played on the
@@ -152,6 +227,25 @@ AUDIO_PROBE = (
     "sys.exit(0)\n"
 )
 NO_AUDIO_DEVICE = "has no audio device"
+
+# A tray icon (#732 S4a), run windowed as a main script (a tray needs the window system): made,
+# given a checkbox in a submenu, read back and closed. Without the optional packages Tray()
+# raises RuntimeError naming them: TRAY-ABSENT and the message.
+TRAY_PROBE = (
+    "import mcrfpy, sys\n"
+    "try:\n"
+    "    t = mcrfpy.Tray(icon='assets/kenney_tinydungeon.png')\n"
+    "except RuntimeError as e:\n"
+    "    print('TRAY-ABSENT', e)\n"
+    "    sys.exit(0)\n"
+    "e = t.add('Hi')\n"
+    "deep = t.add_submenu('More').add('Deep', checked=True)\n"
+    "e.label = 'Hello'\n"
+    "print('TRAY-OK', e.label, deep.checked, len(mcrfpy.trays))\n"
+    "t.close()\n"
+    "print('TRAY-CLOSED', t.closed, len(mcrfpy.trays))\n"
+    "sys.exit(0)\n"
+)
 
 PROBE = (
     "import mcrfpy, sys, ssl, socket, asyncio, selectors, sqlite3, pydoc, sysconfig, venv, ensurepip\n"
@@ -322,12 +416,15 @@ def smoke_clean_distro(name, pkg, version):
     script = CLEAN_DISTRO_SCRIPT.format(packages=ENGINE_PACKAGES + " " + STDLIB_PACKAGES,
                                          test_packages=TEST_PACKAGES, shot=SHOT,
                                          audio_setup=CONTAINER_AUDIO_SETUP,
-                                         recommended=RECOMMENDED_PACKAGES)
+                                         recommended=RECOMMENDED_PACKAGES,
+                                         optional=OPTIONAL_PACKAGES)
     for image in CLEAN_DISTRO_IMAGES:
         label = "%s on %s" % (name, image.rsplit("/", 1)[-1])
         try:
             r = subprocess.run([tool, "run", "--rm", "-v", "%s:/pkg:ro" % pkg,
                                 "-e", "PROBE=" + PROBE, "-e", "AUDIO_PROBE=" + AUDIO_PROBE,
+                                "-e", "TRAY_PROBE=" + TRAY_PROBE,
+                                "-e", "DEPENDS_CLOSURE=" + DEPENDS_CLOSURE,
                                 image, "bash", "-c", script],
                                capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
@@ -369,6 +466,55 @@ def smoke_clean_distro(name, pkg, version):
                  % (label, RECOMMENDED_PACKAGES, ", ".join(absent)))
         print("  ok: %s: the recommended packages install, and %s load"
               % (label, ", ".join(RECOMMENDED_LOADS)))
+        check_container_tray(label, out)
+
+
+def section(out, name):
+    """The text between NAME-BEGIN and NAME-END in a container's output (None if absent)."""
+    if name + "-BEGIN" not in out or name + "-END" not in out:
+        return None
+    return out.split(name + "-BEGIN", 1)[1].split(name + "-END", 1)[0]
+
+
+def check_tray_made(label, body):
+    """The tray probe made, used and closed a tray (TRAY_PROBE)."""
+    ok = next((l for l in body.splitlines() if l.startswith("TRAY-OK ")), None)
+    closed = next((l for l in body.splitlines() if l.startswith("TRAY-CLOSED ")), None)
+    if ok is None or ok.split()[1:] != ["Hello", "True", "1"] or closed is None \
+            or closed.split()[1:] != ["True", "0"] or "TRAY-RC" in body:
+        fail("%s: a tray icon could not be made, used and closed:\n%s" % (label, body[-2000:]))
+    print("  ok: %s: a tray icon is made, its menu (a submenu, a checkbox) read and written, "
+          "and closed" % label)
+
+
+def check_container_tray(label, out):
+    """The optional tier (#732 S4a): no tray without OPTIONAL_PACKAGES, and the message names
+    them; with them, a tray works and loads only documented packages' libraries."""
+    before = section(out, "TRAY-BEFORE")
+    if before is None:
+        fail("%s: the container did not reach the tray probe:\n%s" % (label, out[-1500:]))
+    line = next((l for l in before.splitlines() if l.startswith("TRAY-ABSENT ")), None)
+    if line is None or "TRAY-RC" in before or not all(p in line for p in OPTIONAL_PACKAGES.split()):
+        fail("%s: without the optional packages, Tray() must raise RuntimeError naming them (%s):\n%s"
+             % (label, OPTIONAL_PACKAGES, before[-2000:]))
+    print("  ok: %s: without the optional packages Tray() raises, naming them" % label)
+    after = section(out, "TRAY-AFTER")
+    if after is None:
+        fail("%s: the optional packages (%s) did not install, or the tray probe did not run:\n%s"
+             % (label, OPTIONAL_PACKAGES, out[-1500:]))
+    check_tray_made(label, after)
+    undocumented = sorted({l.split(None, 1)[1] for l in out.splitlines()
+                           if l.startswith("OPTIONAL-UNDOCUMENTED-LIB ")})
+    if undocumented:
+        fail("%s: the tray loaded libraries that neither a documented package nor the recommended "
+             "and optional packages' dependencies install:\n  %s" % (label, "\n  ".join(undocumented)))
+    loaded = {l.split()[1] for l in out.splitlines() if l.startswith("OPTIONAL-LOADED ")}
+    absent = [n for n in OPTIONAL_LOADS if n not in loaded]
+    if absent:
+        fail("%s: with the optional packages (%s) installed, a tray did not load %s"
+             % (label, OPTIONAL_PACKAGES, ", ".join(absent)))
+    print("  ok: %s: the optional packages install, a tray loads %s, and every library it loaded "
+          "is documented or theirs" % (label, ", ".join(OPTIONAL_LOADS)))
 
 
 def check_notices(pkg, platform, label):
@@ -422,6 +568,16 @@ def smoke_windows_dir(pkg, label, version):
     r = subprocess.run(["wine", "mcrogueface.exe", "--headless", "-c", PROBE], cwd=pkg, env=env,
                        capture_output=True, text=True, timeout=300)
     check_probe(label, r.stdout + r.stderr, r.returncode, version)
+    # #732 S4a: a tray icon is made and destroyed (Windows has its tray always).
+    probe = pkg / "smoke_tray_probe.py"
+    probe.write_text(TRAY_PROBE)
+    try:
+        r = subprocess.run(["wine", "mcrogueface.exe", probe.name], cwd=pkg, env=env,
+                           capture_output=True, text=True, timeout=300)
+    finally:
+        probe.unlink()
+    body = r.stdout + r.stderr + ("" if r.returncode == 0 else "\nTRAY-RC %d" % r.returncode)
+    check_tray_made(label, body)
 
 
 def smoke_wasm(archive, version, work):

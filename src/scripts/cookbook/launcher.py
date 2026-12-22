@@ -10,7 +10,7 @@ Enter (or a click) runs an entry as a script of its own, as
 `mcrogueface scripts/cookbook/recipes/NAME.py` would (its directory first on sys.path, so
 a demo finds cookbook_widgets beside it, started by the launcher or on its own). Esc comes back to the menu, whatever
 keys the entry handles itself, and everything it started is stopped: timers, animations,
-the sounds it still holds, its scenes, and the engine settings it changed.
+the sounds it still holds, its tray icons, its scenes, and the engine settings it changed.
 
     Up/Down          choose an entry          Enter/Space   run it
     Left/Right/Tab   choose a category        Esc           back (in the menu: quit)
@@ -151,7 +151,10 @@ class EngineState:
     # forces a decision. (Functions that change state are in MUTATORS.)
     WINDOW = ("title", "framerate_limit", "game_resolution", "scaling_mode", "vsync", "fullscreen",
               "resolution", "visible", "on_focus", "on_unfocus",
-              "console_key", "profiler_key", "explorer_key")
+              "console_key", "profiler_key", "explorer_key",
+              # #732 S1: window styles (restored in this order: transparent and skip_taskbar
+              # may re-create the native window, which keeps the others)
+              "borderless", "transparent", "always_on_top", "skip_taskbar", "focusable")
     MODULE = ("default_transition", "default_transition_duration", "default_fov",
               "default_font", "default_texture", "default_text_baseline")
     MOUSE = ("visible", "grabbed")
@@ -170,6 +173,7 @@ class EngineState:
     UNTRACKED = {
         ("mcrfpy", "current_scene"): "back() makes the menu current itself",
         ("window", "scene"): "it is mcrfpy.current_scene (#731): back() makes the menu current itself",
+        ("window", "pos"): "the person may move the window too (#732): putting it back would undo that",
     }
     # state-changing functions: (name, how restore() undoes it)
     MUTATORS = {
@@ -234,6 +238,7 @@ class Session:
         self.state = EngineState()
         self.timers = list(mcrfpy.timers)
         self.scenes = list(mcrfpy.scenes)
+        self.trays = list(mcrfpy.trays)   # #732 S4a: an entry's trays are closed by back()
         self.namespace = {"__name__": "__main__", "__file__": entry.path}
         self.scene = None          # the entry's scene the bar and the Esc handler are on
         self.key_handler = None
@@ -719,6 +724,9 @@ class Launcher:
             animation.stop()
         for source in held:
             source.stop()
+        for tray in mcrfpy.trays:
+            if not _same(tray, session.trays):
+                tray.close()
         # The engine releases a stopped source at the end of a frame: look a few ticks later.
         self._audit = [session.entry.title, session.audio_before, 3]
         session.state.restore()

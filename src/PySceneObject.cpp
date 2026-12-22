@@ -37,7 +37,10 @@ PyObject* PySceneClass::wrapper_for(const Scene* scene)
 // one on_enter, as if activated without a transition. Call after self->scene exists.
 static void take_scene_name(PySceneObject* self, const std::string& name, GameEngine* game)
 {
-    const bool was_current = (game->sceneName() == name);
+    // #732 S5a: the window showing the name, by id (unregisterScene moves it to another scene)
+    const mcrf::EngineWindow* shown = game->windowShowing(name);
+    const bool was_current = shown != nullptr;
+    const mcrf::WindowId shown_id = shown ? shown->id : 0;
     PySceneObject* old_scene = nullptr;
     auto it = python_scenes.find(name);
     if (it != python_scenes.end() && it->second != self) {
@@ -52,7 +55,7 @@ static void take_scene_name(PySceneObject* self, const std::string& name, GameEn
         Py_INCREF(self);  // python_scenes holds a reference
     }
     if (was_current) {
-        game->mainWindow().scene = name;
+        game->window(shown_id).scene = name;
         if (old_scene && !McRFPy_API::exitPending()) PySceneClass::call_on_enter(self);
     }
     Py_XDECREF(old_scene);
@@ -369,7 +372,8 @@ PyObject* PySceneClass::get_active(PySceneObject* self, void* closure)
         Py_RETURN_FALSE;
     }
 
-    return PyBool_FromLong(game->sceneName() == self->name);
+    // #732 S5a: shown in a window (any window; at most one, plan Q7)
+    return PyBool_FromLong(game->windowShowing(self->name) != nullptr);
 }
 
 // #118: Scene position getter
@@ -775,44 +779,34 @@ void McRFPy_API::triggerSceneChange(const std::string& from_scene, const std::st
     }
 }
 
-// Helper function to update Python scenes
-void McRFPy_API::updatePythonScenes(float dt)
+// #732 S5a: a window's scene's update(dt) (the engine calls it for every window's scene)
+void McRFPy_API::updatePythonScene(const std::string& scene, float dt)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) return;
-    
-    // Only update the active scene
-    if (python_scenes.count(game->sceneName()) > 0) {
-        PySceneClass::call_update(python_scenes[game->sceneName()], dt);
-    }
+    auto it = python_scenes.find(scene);
+    if (it != python_scenes.end()) PySceneClass::call_update(it->second, dt);
 }
 
-// Helper function to trigger resize events on Python scenes
-void McRFPy_API::triggerResize(mcrf::Vector2u new_size)
+// on_resize for the scene of the window that was resized
+void McRFPy_API::triggerResize(const std::string& scene, mcrf::Vector2u new_size)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game) return;
-
-    // Only notify the active scene
-    if (python_scenes.count(game->sceneName()) > 0) {
-        PySceneClass::call_on_resize(python_scenes[game->sceneName()], new_size);
-    }
+    auto it = python_scenes.find(scene);
+    if (it != python_scenes.end()) PySceneClass::call_on_resize(it->second, new_size);
 }
 
-// Key events for the active scene's subclass on_key method (#730: its result is returned)
-mcrf::InputResult McRFPy_API::triggerKeyEvent(const mcrf::InputEvent& ev)
+// Key events for the window's scene's subclass on_key method (#730: its result is returned)
+mcrf::InputResult McRFPy_API::triggerKeyEvent(const std::string& scene, const mcrf::InputEvent& ev)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game || python_scenes.count(game->sceneName()) == 0) return mcrf::InputResult::Pass;
-    return PySceneClass::call_on_key(python_scenes[game->sceneName()], ev);
+    auto it = python_scenes.find(scene);
+    if (it == python_scenes.end()) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_key(it->second, ev);
 }
 
-// #495: subclass on_text(self, text) for the active scene (#730: its result is returned)
-mcrf::InputResult McRFPy_API::triggerTextEvent(const std::string& utf8)
+// #495: subclass on_text(self, text) for the window's scene (#730: its result is returned)
+mcrf::InputResult McRFPy_API::triggerTextEvent(const std::string& scene, const std::string& utf8)
 {
-    GameEngine* game = McRFPy_API::game;
-    if (!game || python_scenes.count(game->sceneName()) == 0) return mcrf::InputResult::Pass;
-    return PySceneClass::call_on_text(python_scenes[game->sceneName()], utf8);
+    auto it = python_scenes.find(scene);
+    if (it == python_scenes.end()) return mcrf::InputResult::Pass;
+    return PySceneClass::call_on_text(it->second, utf8);
 }
 
 // #151, #731 B6: a window's scene (Window.scene; mcrfpy.current_scene is window 0's).
@@ -837,6 +831,7 @@ int PySceneClass::set_scene_of(mcrf::EngineWindow& window, PyObject* value)
         return -1;
     }
     // GameEngine::changeScene switches the main window, the only one until #732.
+    // main window: Window.scene of another window is S5b
     if (&window != &game->mainWindow()) {
         PyErr_Format(PyExc_RuntimeError, "window %u cannot show a scene in this version (#732)",
                      (unsigned)window.id);

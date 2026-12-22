@@ -23,7 +23,9 @@ names its file, which you can open, copy and change. Crypt of Sokoban, the game 
 with, is now a separate game project, packaged with the engine like any other game.
 
 The Linux package needs Debian 13 / Ubuntu 24.04 or newer (glibc 2.38+). It ships its own
-Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. To start the engine:
+Python, libtcod, SDL3 and SDL3_mixer; the rest comes from the system. The engine links only
+FreeType among these; SDL loads the X11 and GL libraries when it starts the window, so they are
+needed for a window (and for drawing headless on an X server). To start the engine:
 
 ```bash
 sudo apt install libx11-6 libxext6 libxcursor1 libxi6 libxfixes3 libxrandr2 libgl1 \
@@ -40,18 +42,34 @@ sudo apt install libsqlite3-0 libssl3t64 libffi8 libreadline8t64 libgdbm6t64 lib
 
 SDL loads the window-system and sound libraries when it starts rather than linking them, and
 plays through PipeWire or PulseAudio when one of them runs, else ALSA; native Wayland needs its
-own libraries. A desktop has these already; on a minimal system they are, recommended:
+own libraries. McRogueFace uses X11 (XWayland on a Wayland desktop) and native Wayland only where
+there is no X server; there a window cannot be placed (`Window.pos`), kept on top or made
+unfocusable, and `mcrogueface --capabilities` says so. A desktop has these already; on a minimal system they are, recommended:
 
 ```bash
 sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
     libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
 ```
 
+A tray icon (`mcrfpy.Tray`) needs GTK 3 and AppIndicator, which SDL loads only when a game
+makes one; without them `mcrfpy.Tray()` raises, naming these packages. Optional:
+
+```bash
+sudo apt install libgtk-3-0t64 libayatana-appindicator3-1
+```
+
+(A tray that was made may still not be shown: the desktop must host AppIndicator icons, and
+GNOME does so only with an extension such as AppIndicator Support.)
+
 The release gate installs exactly these on clean Debian 13 and Ubuntu 24.04 containers and
 checks that every ELF in the package resolves its libraries, then runs `./mcrogueface`
 directly: it boots the default game, plays a sound and checks that every library the engine
 loaded, those SDL opens included, came from a listed package (the recommended ones are
-installed last, and SDL must load the sound servers' libraries from them).
+installed last, and SDL must load the sound servers' libraries from them). Then the optional
+ones: a tray must fail without them, naming them, and work with them, loading nothing but
+the listed packages' libraries and the optional packages' dependencies. The gate cannot open the
+tray's menu (no tray host shows one), so a library GTK loads only to lay a menu out (Pango's
+fontconfig modules, say) is not checked.
 
 ### Your First Game
 

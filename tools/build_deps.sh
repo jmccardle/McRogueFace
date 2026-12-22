@@ -130,6 +130,7 @@ if [ "$CLEAN" -eq 1 ] || [ "$(cat "$SDL3_STAMP" 2>/dev/null)" != "$(sdl3_stamp)"
         || { tail -30 "$DB/sdl3/configure.log"; exit 1; }
     sdl3_assert_config "$DB/sdl3/include-config-release/build_config/SDL_build_config.h" linux \
         "${SDL3_FEATURES_LINUX[@]}"
+    sdl3_assert_tray "$DB/sdl3/include-config-release/build_config/SDL_build_config.h" linux
     cmake --build "$DB/sdl3" -j"$JOBS" > "$DB/sdl3/build.log" 2>&1 || { tail -30 "$DB/sdl3/build.log"; exit 1; }
     cmake --install "$DB/sdl3" > /dev/null
 

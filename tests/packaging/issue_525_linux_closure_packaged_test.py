@@ -29,12 +29,13 @@ from pathlib import Path
 
 from _builds import ENGINE, ROOT  # the build under test (#731)
 
-# Provided by the host, not the package: glibc/libstdc++/libgcc, and the libraries README.md
-# lists as requirements that the binary links: libX11 (the display probe) and FreeType. SDL
-# opens the rest with dlopen, which smoke_package.py's container run proves.
+# Provided by the host, not the package: glibc/libstdc++/libgcc, and the one library README.md
+# lists as a requirement that the binary links: FreeType. No window-system library is linked
+# (#732: libX11 is not, so a DT_NEEDED on it fails here): SDL opens X11 or Wayland, GL and the
+# sound libraries with dlopen, which smoke_package.py's container run proves.
 HOST_PROVIDED = re.compile(
     r"^(ld-linux-x86-64\.so\.2|lib(c|m|dl|pthread|rt|util|stdc\+\+|gcc_s)\.so\.[0-9.]+"
-    r"|libfreetype\.so\.6|libX11\.so\.6|libz\.so\.1)$")
+    r"|libfreetype\.so\.6|libz\.so\.1)$")
 
 
 def fail(msg):
@@ -133,7 +134,8 @@ with tempfile.TemporaryDirectory() as tmp:
 sys.path.insert(0, str(ROOT / "tools"))
 import smoke_package  # noqa: E402  (the gate's constants are the one list of host packages)
 readme = (ROOT / "README.md").read_text()
-for pkg_name in (smoke_package.ENGINE_PACKAGES + " " + smoke_package.STDLIB_PACKAGES).split():
+for pkg_name in (smoke_package.ENGINE_PACKAGES + " " + smoke_package.STDLIB_PACKAGES + " "
+                 + smoke_package.RECOMMENDED_PACKAGES + " " + smoke_package.OPTIONAL_PACKAGES).split():
     if pkg_name not in readme:
         fail("README.md does not document %s, which the clean-distro gate installs" % pkg_name)
 print("ok: README.md lists every package the clean-distro gate installs")

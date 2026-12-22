@@ -141,11 +141,12 @@ public:
 
     // Scene lifecycle management for Python Scene objects
     static void triggerSceneChange(const std::string& from_scene, const std::string& to_scene);
-    static void updatePythonScenes(float dt);
-    static void triggerResize(mcrf::Vector2u new_size);
-    // #730: the active scene's subclass on_key / on_text method; its result (truthy consumes)
-    static mcrf::InputResult triggerKeyEvent(const mcrf::InputEvent& ev);
-    static mcrf::InputResult triggerTextEvent(const std::string& utf8);  // #495
+    // #732 S5a: each names the scene (a window's): update(dt), on_resize, and the subclass
+    // on_key / on_text method, whose result is returned (#730: truthy consumes).
+    static void updatePythonScene(const std::string& scene, float dt);
+    static void triggerResize(const std::string& scene, mcrf::Vector2u new_size);
+    static mcrf::InputResult triggerKeyEvent(const std::string& scene, const mcrf::InputEvent& ev);
+    static mcrf::InputResult triggerTextEvent(const std::string& scene, const std::string& utf8);  // #495
 
     // #151: Module-level scene property accessors
     static PyObject* api_get_scenes();

@@ -12,7 +12,7 @@ Checks, with DISPLAY and WAYLAND_DISPLAY removed from the environment:
      a procedural SoundBuffer
   3. everything that draws or reads pixels raises RuntimeError naming the missing rasterizer,
      and the run goes on: automation.screenshot(), Sprite(snapshot=), a scene transition,
-     Shader(); an audio file raises (no decoder)
+     Shader(); an audio file raises (no decoder); Tray() raises (no window system, #732)
   4. whole runs that must draw fail with exit status 1 and a one-line reason, never a crash:
      no --headless (no window system), --headless --run-forever (the frame loop draws),
      --screenshot
@@ -125,7 +125,26 @@ expect_raise("a scene transition",
 expect_raise("Shader()", lambda: mcrfpy.Shader("void main() { mcrf_out = vec4(1.0); }"),
              "no rasterizer")
 expect_raise("Sound(file)", lambda: mcrfpy.Sound("assets/sfx/splat1.ogg"), "Failed to load")
+expect_raise("Tray()", lambda: mcrfpy.Tray(icon="assets/kenney_tinydungeon.png"),
+             "null backend")   # #732 S4a: no window system, so no tray
 mcrfpy.step(0.016)   # the engine carries on
+
+# #732 S1: mcrfpy.capabilities on the null build
+caps = mcrfpy.capabilities
+assert caps.backend == "null" and caps.platform == "linux", (caps.backend, caps.platform)
+assert caps.video_driver is None and caps.renderer is None, (caps.video_driver, caps.renderer)
+for name in ("rasterizer", "shaders", "render_targets", "audio_device"):
+    assert getattr(caps, name) is False, name
+    assert caps.why(name).startswith(name + " is not available: "), caps.why(name)
+assert "null backend" in caps.why("rasterizer"), caps.why("rasterizer")
+for name in ("window_transparent", "window_always_on_top", "window_position"):
+    assert getattr(caps, name) is False and "headless" in caps.why(name), caps.why(name)
+assert caps.threads and caps.processes
+assert caps.tray is False and "null backend" in caps.why("tray"), caps.why("tray")   # #732 S4a
+mcrfpy.window.always_on_top = True          # headless: stored, nothing raises (Q10)
+assert mcrfpy.window.always_on_top is True
+assert "rasterizer" in caps.report()
+print("  ok: capabilities: %s" % caps.why("rasterizer"))
 print("PROBE OK")
 sys.exit(0)
 '''.replace("NO_RASTERIZER", NO_RASTERIZER)
@@ -153,6 +172,13 @@ for name, args, needle in cases:
     if needle not in p.stderr:
         fail("%s: stderr does not say %r:\n%s" % (name, needle, p.stderr[-2000:]))
     print("  ok: %s exits 1: %s" % (name, [l for l in p.stderr.splitlines() if needle in l][0]))
+
+# #732 S1: --capabilities runs on the null build, with no window system
+p = run(["--capabilities"], timeout=30)
+if (p.returncode != 0 or not re.search(r"^  backend +null$", p.stdout, re.M)
+        or not re.search(r"^  window_borderless +no: this build has no window system", p.stdout, re.M)):
+    fail("--capabilities on the null build (exit %d):\n%s\n%s" % (p.returncode, p.stdout, p.stderr[-2000:]))
+print("  ok: --capabilities: %s" % [l.strip() for l in p.stdout.splitlines() if "window_borderless" in l][0])
 
 print("PASS")
 sys.exit(0)

@@ -10,6 +10,10 @@
 #include "Animation.h"
 #include "Timer.h"
 #include "render/RenderDevice.h"   // DeviceError
+#include "render/DeviceFactory.h"  // #732 S1: --capabilities
+#include "render/Texture.h"        // setCurrentDevice
+#include "Capabilities.h"
+#include "Audio.h"
 #include <Python.h>
 #include <iostream>
 #include <fstream>
@@ -57,6 +61,22 @@ static bool utf8_arguments(std::vector<std::string>& out)
 }
 #endif
 
+// #732 S1: --capabilities. No engine and no window: the window rows are asked of the platform as
+// a windowed run would ask them, and the render device is made (on its hidden carrier window,
+// when there is a display) so that what draws can be named.
+static int print_capabilities(const McRogueFaceConfig& config)
+{
+    mcrf::audio::configure(config.audio_enabled);
+    std::unique_ptr<mcrf::render::RenderDevice> device = mcrf::render::createDevice();
+    mcrf::render::setCurrentDevice(device.get());
+    const mcrf::render::SurfaceId surface = device->createSurface(nullptr, mcrf::Vector2u(1, 1));
+    std::cout << mcrf::capabilities::report() << std::flush;
+    device->destroySurface(surface);
+    mcrf::render::setCurrentDevice(nullptr);
+    device.reset();
+    return 0;
+}
+
 int main(int argc, char* argv[])
 {
 #ifdef _WIN32
@@ -78,6 +98,15 @@ int main(int argc, char* argv[])
     auto parse_result = parser.parse(config);
     if (parse_result.should_exit) {
         return parse_result.exit_code;
+    }
+
+    if (config.print_capabilities) {
+        try {
+            return print_capabilities(config);
+        } catch (const std::exception& e) {
+            std::cerr << "mcrogueface: --capabilities: " << e.what() << std::endl;
+            return 1;
+        }
     }
 
     // Special handling for -m module: let Python handle modules properly

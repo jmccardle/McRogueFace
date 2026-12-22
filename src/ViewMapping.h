@@ -2,7 +2,7 @@
 // #730: the mapping between window pixels and a view's coordinates, written out once so every
 // backend agrees. SFML's RenderTarget::mapPixelToCoords for an unrotated view (the game view is
 // never rotated): the view's world rectangle is spread over its pixel viewport (rounded as
-// SFML rounds a fractional one: GameEngine::gameViewFor), y down. #755 S5: the view is the
+// SFML rounds a fractional one: EngineWindow::gameViewFor), y down. #755 S5: the view is the
 // engine's render::View, the one the frame's passes draw in.
 
 #include "Common.h"
