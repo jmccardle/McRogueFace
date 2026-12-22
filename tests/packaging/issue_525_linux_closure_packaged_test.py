@@ -134,7 +134,8 @@ with tempfile.TemporaryDirectory() as tmp:
 sys.path.insert(0, str(ROOT / "tools"))
 import smoke_package  # noqa: E402  (the gate's constants are the one list of host packages)
 readme = (ROOT / "README.md").read_text()
-for pkg_name in (smoke_package.ENGINE_PACKAGES + " " + smoke_package.STDLIB_PACKAGES).split():
+for pkg_name in (smoke_package.ENGINE_PACKAGES + " " + smoke_package.STDLIB_PACKAGES + " "
+                 + smoke_package.RECOMMENDED_PACKAGES + " " + smoke_package.OPTIONAL_PACKAGES).split():
     if pkg_name not in readme:
         fail("README.md does not document %s, which the clean-distro gate installs" % pkg_name)
 print("ok: README.md lists every package the clean-distro gate installs")

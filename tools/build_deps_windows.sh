@@ -158,6 +158,7 @@ if [ "$CLEAN" -eq 1 ] || ! stamp_matches sdl3 "$SDL3_STAMP"; then
         || { tail -40 "$BUILD/sdl3-configure.err"; exit 1; }
     sdl3_assert_config "$B/include-config-release/build_config/SDL_build_config.h" windows \
         "${SDL3_FEATURES_WINDOWS[@]}"
+    sdl3_assert_tray "$B/include-config-release/build_config/SDL_build_config.h" windows
     cmake --build "$B" -j"$JOBS" > "$B/build.log" 2>&1 || { tail -40 "$B/build.log"; exit 1; }
     cmake --install "$B" > /dev/null
 

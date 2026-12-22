@@ -132,6 +132,23 @@ sdl3_assert_config() {
     echo "SDL features on $platform: ${*}"
 }
 
+# sdl3_assert_tray CONFIG_H PLATFORM: SDL's tray is the platform's, not the dummy that fails every
+# SDL_CreateTray (#732 S4a: mcrfpy.Tray). SDL falls back to the dummy silently when it builds no
+# tray backend (SDL_TRAY=OFF, or a platform it has none for); Linux's needs no -dev package (SDL
+# loads AppIndicator and GTK 3 with dlopen when a tray is made), so this catches a configure
+# change, not a missing header.
+sdl3_assert_tray() {
+    local cfg="$1" platform="$2"
+    [ -f "$cfg" ] || { echo "ERROR: $cfg not found (SDL did not configure?)" >&2; return 1; }
+    if grep -Eq "^#define SDL_TRAY_DUMMY( |\$)" "$cfg"; then
+        echo "ERROR: SDL was configured with the dummy tray on $platform (SDL_TRAY_DUMMY):" >&2
+        echo "  mcrfpy.Tray needs SDL's $platform tray; do not pass -DSDL_TRAY=OFF" >&2
+        echo "  (from $cfg)" >&2
+        return 1
+    fi
+    echo "SDL tray on $platform: the platform's (not SDL_TRAY_DUMMY)"
+}
+
 # sdl3_assert_mixer_cache CMAKECACHE: SDL_mixer was configured with exactly the built-in decoders.
 sdl3_assert_mixer_cache() {
     local cache="$1" kv k v got bad=0

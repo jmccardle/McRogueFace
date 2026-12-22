@@ -129,7 +129,7 @@ PyGetSetDef PyCapabilities::getsetters[] = {
     MCRF_CAP("desktop_pointer", "The pointer can be read in desktop coordinates (mouse.desktop_pos), wherever it is. Native Wayland reports it only over the focused window."),
     MCRF_CAP("window_click_through", "Clicks on a window's empty pixels can reach the desktop. Not built yet (#732)."),
     MCRF_CAP("multiple_windows", "More than one window. Not built yet (#732)."),
-    MCRF_CAP("tray", "A system tray icon. Not built yet (#732)."),
+    MCRF_CAP("tray", "A system tray icon (mcrfpy.Tray). False headless, on the null backend and the web, and on Linux without the GTK 3 and AppIndicator libraries. Linux (AppIndicator) shows no tooltip."),
     MCRF_CAP("global_hotkey", "A key chord heard while another program has the focus. Not built yet (#732)."),
     MCRF_CAP("global_hotkey_release", "A global hotkey's release as well as its press. Not built yet (#732)."),
     MCRF_CAP("rasterizer", "Drawing: screenshots, render targets, scene transitions. False on the null backend and with no display."),

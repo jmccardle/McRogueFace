@@ -38,7 +38,7 @@ Besides the booleans, `caps.platform` (`"linux"`, `"windows"`, `"macos"`, `"web"
 `caps.backend` (`"sdl3"` or `"null"`), `caps.video_driver` (`"x11"`, `"wayland"`,
 `"windows"`, `"cocoa"`, `"emscripten"`, or `None` with no window system) and `caps.renderer`
 (the GL context, or `None` with no rasterizer) describe the run. Some capabilities are not
-built yet in this version: `window_click_through`, `multiple_windows`, `tray`,
+built yet in this version: `window_click_through`, `multiple_windows`,
 `global_hotkey` and `global_hotkey_release` are False with the reason "not built yet".
 
 **Threads.** The answers ask the window system, so they are given on the engine's main thread.
@@ -143,6 +143,30 @@ handle.on_move = on_move
 
 Positions are SDL window coordinates: on a high-density display they are points, not pixels.
 
+## A tray icon
+
+`mcrfpy.Tray(icon=, tooltip='')` puts an icon in the system tray (the notification area on
+Windows, AppIndicator on Linux) with a menu: `tray.add(label, on_click=None, checked=None,
+enabled=True)` adds an entry and returns it (a `TrayEntry`, whose `label`, `enabled` and, for
+a checkbox (`checked=True` or `False`), `checked` can be read and written),
+`tray.add_separator()` a line, and `tray.add_submenu(label)` a `TrayMenu` with the same three
+methods. The icon is a `Texture` or an image file's path. `on_click(entry)` runs after the
+frame's input, as every input callback does; a checkbox is already toggled when it runs, and
+a callback that raises fails the run as any callback does. `tray.close()` removes the icon
+(closing it twice is fine), and every property of a closed tray raises `RuntimeError`. Open
+trays are in `mcrfpy.trays`; the engine keeps them, and their entries, until they are closed or
+the run ends, which removes the icon. The cookbook launcher closes the trays an entry leaves.
+
+Ask `caps.tray` first. It is False headless, on the null backend and the web, and on Linux
+without the GTK 3 and AppIndicator libraries (`libgtk-3-0t64` and `libayatana-appindicator3-1`
+on Debian 13 / Ubuntu 24.04: optional packages, loaded only when a game asks for a tray), and
+`Tray()` then raises `RuntimeError` with `caps.why("tray")`. AppIndicator shows no tooltip:
+on Linux `tooltip` is kept and warns once, and `caps.report()` says so on the `tray` line. On
+GNOME the desktop shows tray icons only with an AppIndicator extension, which nothing can ask.
+The tray is tested on Xvfb (`tests/integration/tray_test.py`, a hooks build: its menu is
+clicked through a test hook) and made and closed under Wine; that the icon shows on a real
+desktop is checked by hand.
+
 ## Platforms
 
 | Feature | X11 | Windows | Wayland (native) | Headless | Web |
@@ -155,6 +179,7 @@ Positions are SDL window coordinates: on a high-density display they are points,
 | position | yes | yes | raises | stored | raises |
 | `mouse.desktop_pos` | yes | yes | raises | None | raises |
 | shown at the first frame | yes | yes | yes | n/a | n/a |
+| tray icon | GTK 3 and AppIndicator; no tooltip | yes | GTK 3 and AppIndicator; no tooltip | raises | raises |
 
 Tested: X11 on Xvfb, with and without marco and picom
 (`tests/integration/window_style_x11_test.py`, `window_style_wm_test.py`), headless
