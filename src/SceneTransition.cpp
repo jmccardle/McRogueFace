@@ -16,7 +16,8 @@ static void ensureTarget(mcrf::render::Target& rt, unsigned int w, unsigned int 
     }
 }
 
-void SceneTransition::start(TransitionType t, const std::string& from, const std::string& to, float dur) {
+void SceneTransition::start(TransitionType t, const std::string& from, const std::string& to, float dur,
+                            bool premult) {
     // The targets first: a failure leaves no transition started.
     ensureTarget(oldScene, width, height, "outgoing");
     ensureTarget(newScene, width, height, "incoming");
@@ -26,6 +27,7 @@ void SceneTransition::start(TransitionType t, const std::string& from, const std
     toScene = to;
     duration = dur;
     elapsed = 0.0f;
+    premultiplied = premult;
 }
 
 void SceneTransition::update(float dt) {
@@ -33,7 +35,7 @@ void SceneTransition::update(float dt) {
     elapsed += dt;
 }
 
-void SceneTransition::render(mcrf::render::RenderContext& ctx, bool premultiplied) {
+void SceneTransition::render(mcrf::render::RenderContext& ctx) {
     if (type == TransitionType::None) return;
 
     float progress = getProgress();
@@ -48,10 +50,13 @@ void SceneTransition::render(mcrf::render::RenderContext& ctx, bool premultiplie
     newSprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(width), static_cast<int>(height)));
     const mcrf::render::TextureHandle oldTex = oldScene.handle(), newTex = newScene.handle();
 
-    // #732 S2: a transparent window's snapshots hold premultiplied colour (its scene over a
-    // (0, 0, 0, 0) clear), so they composite with Blend::Premultiplied and a fade scales colour
-    // and alpha alike, as a Frame's cache does (#562). An opaque window's snapshots have alpha 1
-    // everywhere, where the two agree; they keep the straight-alpha draw and its exact bytes.
+    // #732 S2: snapshots drawn for a transparent window hold premultiplied colour (the scene over
+    // a (0, 0, 0, 0) clear), so they composite with Blend::Premultiplied and a fade scales colour
+    // and alpha alike, as a Frame's cache does (#562), whatever the window is now. An opaque
+    // window's snapshots have alpha 1 everywhere, where the two agree; they keep the
+    // straight-alpha draw and its exact bytes (and, drawn into a window made transparent since,
+    // they stay opaque: docs/windows.md).
+    const bool premultiplied = this->premultiplied;
     mcrf::render::Pipeline pipeline;
     if (premultiplied) pipeline.blend = mcrf::render::Blend::Premultiplied;
     auto fade = [premultiplied](float k) {

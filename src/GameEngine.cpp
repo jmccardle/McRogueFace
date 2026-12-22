@@ -474,7 +474,7 @@ void GameEngine::changeScene(mcrf::EngineWindow& w, std::string sceneName, Trans
             // Start transition with current game resolution
             transition.width = w.game_resolution.x;
             transition.height = w.game_resolution.y;
-            transition.start(transitionType, w.scene, sceneName, duration);
+            transition.start(transitionType, w.scene, sceneName, duration, w.transparent);
 
             // Render current scene to texture (one world unit per pixel: the game resolution)
             drawCurrentScene(w, &transition.oldScene, mcrf::render::View::pixels(transition.oldScene.size()));
@@ -884,7 +884,7 @@ void GameEngine::renderWindow(mcrf::EngineWindow& w)
             // Render transition
             requireBackbuffer();
             auto pass = w.context->beginBackbufferPass(w.clearColor(), w.gameView());
-            w.transition.render(*w.context, w.transparent);
+            w.transition.render(*w.context);
         }
     }
     else
@@ -2329,7 +2329,7 @@ void GameEngine::renderScene(mcrf::EngineWindow& w, const mcrf::render::Target* 
         w.transition.update(0);  // Don't advance transition time, just render current state
         auto pass = target ? w.context->beginPass(*target, w.clearColor(), view)
                            : w.context->beginBackbufferPass(w.clearColor(), view);
-        w.transition.render(*w.context, w.transparent);
+        w.transition.render(*w.context);
     } else {
         // Normal scene rendering
         drawCurrentScene(w, target, view);

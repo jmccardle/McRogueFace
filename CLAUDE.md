@@ -1177,13 +1177,15 @@ intermediates use it. Gates: `tests/unit/render_targets_probe_test.py` (hooks bu
 snippet shots.
 
 **Alpha through the frame (#732 S2).** Every frame is premultiplied RGBA: the blends'
-alpha factors are `(ONE, ONE_MINUS_SRC_ALPHA)` (`blendFactors`), every offscreen target is
+alpha factors are `(ONE, ONE_MINUS_SRC_ALPHA)` (`Blend::Add`'s are `(ONE, ONE)`, alpha summed
+and clamped; `blendFactors`), every offscreen target is
 cleared `Transparent` and composited `Blend::Premultiplied`, 3D's FBO is premultiplied. A frame
 starts from `EngineWindow::clearColor()`: opaque black, or `(0, 0, 0, 0)` for a `transparent`
 window (the frame pass, a capture, a transition's snapshots; the letterbox bars are that clear).
-A transparent window's scene transition composites its snapshots premultiplied
-(`SceneTransition::render(ctx, premultiplied)`); an opaque window's keeps the straight draw and
-its bytes. A capture of a transparent window is unpremultiplied (`Image::unpremultiply`) before
+Snapshots a transition drew over a transparent clear are composited premultiplied
+(`SceneTransition::start(..., premultiplied)` records the window's `transparent` when they are
+drawn; `render()` uses it, whatever the window is by then); an opaque window's keep the straight
+draw and its bytes. A capture of a transparent window is unpremultiplied (`Image::unpremultiply`) before
 it is saved or returned; `_mcrf_testhooks.window_pixels()` returns the frame's own bytes. A new
 drawing path must keep the frame premultiplied (no channel above alpha): gates
 `tests/unit/window_alpha_test.py` (hooks build, every path), `window_alpha_x11_test.py` (the

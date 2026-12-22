@@ -579,9 +579,9 @@ PyObject* windowImage(PyObject*, PyObject* arg)
 }
 
 // window_pixels, window=None -> (width, height, bytes): #732 S2. The window's frame as the
-// window holds it: what window_image draws (the capture, then the engine overlay), read back
-// with no conversion, so a transparent window's bytes are premultiplied RGBA (a screenshot's
-// are straight alpha). Rows top to bottom.
+// capture holds it: what window_image draws (the scene re-rendered into the capture target, then
+// the engine overlay; no profiler), read back with no conversion, so a transparent window's bytes
+// are premultiplied RGBA (a screenshot's are straight alpha). Rows top to bottom.
 PyObject* windowPixels(PyObject*, PyObject* args, PyObject* kwargs)
 {
     static const char* kwlist[] = {"window", nullptr};
@@ -1381,7 +1381,7 @@ PyMethodDef methods[] = {
     {"window_image", windowImage, METH_O,
      MCRF_METHOD(_mcrf_testhooks, window_image, MCRF_SIG("(path: str)", "None"), MCRF_DESC("Save what the window shows: the captured frame with the engine overlay drawn on top."))},
     {"window_pixels", (PyCFunction)(void (*)(void))windowPixels, METH_VARARGS | METH_KEYWORDS,
-     MCRF_METHOD(_mcrf_testhooks, window_pixels, MCRF_SIG("(window: Window | None = None)", "tuple[int, int, bytes]"), MCRF_DESC("The window's frame as it holds it (the capture with the engine overlay), unconverted: a transparent window's bytes are premultiplied RGBA (#732 S2)."))},
+     MCRF_METHOD(_mcrf_testhooks, window_pixels, MCRF_SIG("(window: Window | None = None)", "tuple[int, int, bytes]"), MCRF_DESC("The window's frame as the capture holds it (re-rendered, with the engine overlay, no profiler), unconverted: a transparent window's bytes are premultiplied RGBA (#732 S2)."))},
     {"console_font_size", consoleFontSize, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_font_size, MCRF_SIG("(px: int)", "int"), MCRF_DESC("Set the developer tools' font size as the size buttons do (clamped 8..32); returns the size in effect."))},
     {"console_fault", consoleFault, METH_O,

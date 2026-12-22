@@ -140,7 +140,9 @@ which the engine composites once (#563). So:
   alpha makes the colour additive.
 - on a transparent window (#732, `docs/windows.md`) the alpha you write reaches the desktop: a
   shader that writes straight alpha (colour not multiplied by its alpha) looks right on an opaque
-  window and too bright where it is translucent on a transparent one.
+  window and too bright where it is translucent on a transparent one. Colour with alpha 0 (an
+  additive glow, `vec4(c, 0.0)`) is added by the compositor, but a screenshot, which is straight
+  alpha, saves alpha-0 pixels as `(0, 0, 0, 0)`.
 
 <!-- recipe: opacity -->
 ```python

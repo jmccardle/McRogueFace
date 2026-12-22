@@ -8,7 +8,8 @@
     and p where it is opaque (spike S0 d: read the root with raw XGetImage; xwd shows the
     uncomposited pixel);
   * transparent = False again: the window's pixels are opaque (alpha 255) and the root shows the
-    window, not the backdrop.
+    window, not the backdrop; until then, the window shows only frames drawn while transparent
+    (buffers presented late), never a mix.
 Needs the hooks build (window_pixels); SKIPs without Xvfb, xdotool, xprop, xwininfo or picom.
 """
 import ctypes
@@ -187,20 +188,32 @@ def tick(timer, runtime):
         automation.keyDown("`")
         automation.keyUp("`")
         w.transparent = False
+        # The transparent frames already drawn: until the window shows an opaque one, it may
+        # still present these (buffers drawn before the switch), and nothing else.
+        state["seen"] = {state["win"], state["now"]}
+        state["lag"] = 0
         go("opaque")
     elif s == "opaque":
         # Timer ticks are not frames (a slow tick is caught up), so wait on what the window shows.
         i = info(WIN)
         width, height = int(i["Width"]), int(i["Height"])
         ax, ay = int(i["Absolute upper-left X"]), int(i["Absolute upper-left Y"])
-        def opaque_shown():
+        if "opaque_win" not in state:
             win = grab(WIN, 0, 0, width, height)
-            state["win"] = win
-            return all(a == 255 for a in win[3::4])
-        if not until(opaque_shown, "every window pixel to have alpha 255 once opaque again"):
-            return
-        check(True, "opaque again: every window pixel has alpha 255")
-        win = state["win"]
+            if all(a == 255 for a in win[3::4]):
+                state["opaque_win"] = win
+                check(True, "opaque again: every window pixel has alpha 255 (after %d samples of "
+                            "earlier transparent frames)" % state["lag"])
+            elif win in state["seen"]:
+                state["lag"] += 1          # a buffer drawn before the switch, still presented
+                until(lambda: False, "every window pixel to have alpha 255 once opaque again")
+                return
+            else:
+                check(False, "opaque again: the window showed a frame that is neither opaque nor one "
+                             "drawn while transparent (%d pixels below 255)" % sum(a != 255 for a in win[3::4]))
+                _x.XCloseDisplay(_dpy)
+                finish()
+        win = state["opaque_win"]
         def root_shows_window():
             return all(at(grab(ROOT, ax + px, ay + py, 1, 1), 1, 0, 0)[:3] == at(win, width, px, py)[:3]
                        for px, py, _ in POINTS)

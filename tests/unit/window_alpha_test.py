@@ -11,7 +11,10 @@ the bytes premultiplied "over" gives:
   * the opacity group, a textured Sprite with alpha, sprite opacity, a Caption (white text:
     r = g = b = a on every pixel), a Viewport3D's background, a GridView over a ColorLayer,
     additive particles, and a scene transition (fade, slide) mid-way;
-  * every pixel of every case is valid premultiplied colour (no channel above alpha).
+  * every pixel of every case is valid premultiplied colour (no channel above alpha);
+  * Blend::Add over a translucent destination sums premultiplied, clamping at 255;
+  * `transparent` changed during a transition: snapshots drawn transparent composite correctly
+    on the now-opaque window; snapshots drawn opaque stay opaque until it ends (documented).
 Screenshots (automation.screenshot, Window.screenshot) of a transparent window are straight
 alpha: the PNG's alpha is the frame's alpha and its colour is round(255 * p / a). An opaque
 window's screenshot is the frame's bytes, alpha 255 everywhere, as before.
@@ -195,6 +198,23 @@ e.burst(1)
 b = frame()
 check(px(b, 40, 30) == premul((255, 0, 0, 128)), "additive particle over nothing: %r" % (px(b, 40, 30),))
 
+# Add over a translucent destination, and a sum that clamps alpha (and colour) at 255
+s = scene("add_over")
+s.children.append(mcrfpy.Frame(pos=(0, 0), size=(100, 100), fill_color=QUARTER))
+s.children.append(mcrfpy.Frame(pos=(200, 0), size=(100, 100), fill_color=HALF))
+for x0, alpha in ((40, 128), (240, 200)):
+    em = mcrfpy.ParticleEmitter(pos=(x0, 30), rate=0, lifetime=100.0, size_start=20, size_end=20,
+                                color_start=(255, 0, 0, alpha), color_end=(255, 0, 0, alpha),
+                                seed=1, blend="add")
+    s.children.append(em)
+    em.burst(1)
+b = frame()
+want = tuple(min(255, p_ + q) for p_, q in zip(premul((255, 0, 0, 128)), premul(QUARTER)))
+check(near(px(b, 40, 30), want), "Add over a translucent Frame sums premultiplied: %r ~ %r" % (px(b, 40, 30), want))
+check(px(b, 240, 30) == (255, 50, 25, 255),
+      "Add whose sum passes 255 clamps colour and alpha: %r" % (px(b, 240, 30),))
+check(invalid(b) == 0, "add over: every pixel premultiplied")
+
 # -- letterbox bars --------------------------------------------------------------------------------
 w.game_resolution = (512, 512)
 s = scene("letterbox")
@@ -233,6 +253,32 @@ check(px(b, W // 2 + 10, 10) == (10, 200, 250, 255),
       "slide after a fade: the outgoing scene is drawn whole (%r)" % (px(b, W // 2 + 10, 10),))
 check(px(b, 10, 10) == (0, 0, 0, 0), "slide: the incoming scene's empty part is nothing")
 mcrfpy.step(1.0)
+
+# -- transparent changed while a transition runs ----------------------------------------------------
+# The snapshots keep the clear they were drawn with (SceneTransition::start records it).
+# Transparent -> opaque: premultiplied snapshots composited premultiplied over the black clear,
+# which gives the snapshot's own colour (straight alpha would apply its alpha twice).
+b_scene.activate()
+mcrfpy.step(0.016)
+a_scene.activate(mcrfpy.Transition.SLIDE_LEFT, 1.0)      # trans_a (half-alpha Frame) comes in
+w.transparent = False
+mcrfpy.step(0.5)
+b = frame()
+check(px(b, W // 2 + 10, 10) == (100, 50, 25, 255),
+      "made opaque mid-slide: the snapshot's premultiplied colour over black, not (50, 25, 13): %r"
+      % (px(b, W // 2 + 10, 10),))
+check(all(a == 255 for a in b[3::4]), "made opaque mid-slide: the frame is opaque")
+mcrfpy.step(1.0)
+# Opaque -> transparent: the snapshots were drawn over black and stay as drawn (docs/windows.md)
+b_scene.activate(mcrfpy.Transition.SLIDE_LEFT, 1.0)
+w.transparent = True
+mcrfpy.step(0.5)
+b = frame()
+check(all(a == 255 for a in b[3::4]) and px(b, 500, 500) == (0, 0, 0, 255),
+      "made transparent mid-slide: the snapshots stay opaque, black where clear, until it ends "
+      "(documented): %r" % (px(b, 500, 500),))
+mcrfpy.step(1.0)
+check(px(frame(), 500, 500) == (0, 0, 0, 0), "after the transition, the window is transparent")
 
 # -- screenshots: straight alpha -----------------------------------------------------------------
 s = scene("shots")

@@ -108,6 +108,11 @@ Two things to know:
   colour unpremultiplied, `round(255 * c / a)` (0 where `a` is 0), which is what PNG viewers
   and image editors expect. An opaque window's screenshot is unchanged (alpha 255 everywhere).
   Headless, `transparent` is only kept, but the frame and its screenshots follow it all the same.
+* **Changing `transparent` during a scene transition.** A transition draws both scenes once,
+  when it starts, over the clear the window had then. Made opaque mid-transition, the window shows
+  those snapshots correctly over black. Made transparent mid-transition, it shows them as drawn,
+  over black: opaque during a slide (black where the scenes were clear), partly see-through
+  during a fade, until the transition ends; the next frame is transparent.
 * **Shaders.** A shader on a `Frame` or `Sprite` is composited as premultiplied colour (see
   `docs/shaders.md`). One that writes straight alpha, `mcrf_out = vec4(colour, 0.5)` where
   `colour` was not multiplied by 0.5, looks right on an opaque window and too bright where it is

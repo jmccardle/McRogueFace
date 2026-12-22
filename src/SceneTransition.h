@@ -37,10 +37,16 @@ public:
     SceneTransition() = default;
     
     // Throws std::runtime_error when a render target cannot be created; nothing is started.
-    void start(TransitionType t, const std::string& from, const std::string& to, float dur);
+    // `premultiplied`: the snapshots are drawn over a transparent clear (a transparent window's,
+    // #732 S2) and so hold premultiplied colour; recorded here, since the window's `transparent`
+    // may change while the transition runs and the snapshots keep the clear they were drawn with.
+    void start(TransitionType t, const std::string& from, const std::string& to, float dur,
+               bool premultiplied);
     void update(float dt);
-    // `premultiplied`: the snapshots hold premultiplied colour (a transparent window's, #732 S2).
-    void render(mcrf::render::RenderContext& ctx, bool premultiplied);
+    // Composites the snapshots as start() recorded them: premultiplied with Blend::Premultiplied
+    // (over an opaque clear that is the snapshot itself), else with the straight-alpha draw.
+    void render(mcrf::render::RenderContext& ctx);
+    bool premultiplied = false;   // what start() recorded
     bool isComplete() const { return elapsed >= duration; }
     float getProgress() const { return duration > 0 ? std::min(elapsed / duration, 1.0f) : 1.0f; }
     
