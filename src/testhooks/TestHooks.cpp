@@ -12,6 +12,7 @@
 #include "EngineOverlay.h"
 #include "GameEngine.h"
 #include "McRFPy_API.h"
+#include "McRFPy_Automation.h"   // #732 S2: windowArg
 #include "PyWrap.h"
 #include "McRFPy_Doc.h"
 #include "TerminalLayer.h"
@@ -575,6 +576,30 @@ PyObject* windowImage(PyObject*, PyObject* arg)
         return nullptr;
     }
     Py_RETURN_NONE;
+}
+
+// window_pixels, window=None -> (width, height, bytes): #732 S2. The window's frame as the
+// window holds it: what window_image draws (the capture, then the engine overlay), read back
+// with no conversion, so a transparent window's bytes are premultiplied RGBA (a screenshot's
+// are straight alpha). Rows top to bottom.
+PyObject* windowPixels(PyObject*, PyObject* args, PyObject* kwargs)
+{
+    static const char* kwlist[] = {"window", nullptr};
+    PyObject* window_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O", const_cast<char**>(kwlist), &window_obj))
+        return nullptr;
+    mcrf::WindowId id = 0;
+    if (!McRFPy_Automation::windowArg(window_obj, id)) return nullptr;
+    if (!McRFPy_API::game) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_pixels: no engine");
+        return nullptr;
+    }
+    mcrf::Image shown;
+    if (!McRFPy_API::game->captureFrame(McRFPy_API::game->window(id), shown, /*with_overlay=*/true,
+                                        /*premultiplied=*/true))
+        return nullptr;
+    return Py_BuildValue("(IIy#)", shown.size().x, shown.size().y,
+                         reinterpret_cast<const char*>(shown.pixels()), (Py_ssize_t)shown.byteSize());
 }
 
 // console_font_size, px -> int: DevTools::setFontSize(px) (what ⊖/⊕ call), the size in effect
@@ -1355,6 +1380,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, console_state, MCRF_SIG("()", "dict"), MCRF_DESC("The developer tools' state: enabled, focus, font size, live wrappers of their parts, and the console's log, input, block, prompt and history."))},
     {"window_image", windowImage, METH_O,
      MCRF_METHOD(_mcrf_testhooks, window_image, MCRF_SIG("(path: str)", "None"), MCRF_DESC("Save what the window shows: the captured frame with the engine overlay drawn on top."))},
+    {"window_pixels", (PyCFunction)(void (*)(void))windowPixels, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(_mcrf_testhooks, window_pixels, MCRF_SIG("(window: Window | None = None)", "tuple[int, int, bytes]"), MCRF_DESC("The window's frame as it holds it (the capture with the engine overlay), unconverted: a transparent window's bytes are premultiplied RGBA (#732 S2)."))},
     {"console_font_size", consoleFontSize, METH_O,
      MCRF_METHOD(_mcrf_testhooks, console_font_size, MCRF_SIG("(px: int)", "int"), MCRF_DESC("Set the developer tools' font size as the size buttons do (clamped 8..32); returns the size in effect."))},
     {"console_fault", consoleFault, METH_O,

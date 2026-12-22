@@ -91,6 +91,13 @@ struct EngineWindow {
     bool visible = true;             // shown at its first frame (Q3)
     Vector2i position{0, 0};
 
+    // #732 S2: what every frame of this window starts from (the frame pass, a capture, a
+    // transition's snapshots): opaque black, or, for a transparent window, nothing at all
+    // (0, 0, 0, 0). The letterbox bars are this clear. Every blend keeps the frame
+    // premultiplied over it (Sdl3Device.cpp's blendFactors), so a transparent window's
+    // backbuffer is premultiplied RGBA, which is what compositors expect.
+    mcrf::Color clearColor() const { return transparent ? mcrf::Color::Transparent : mcrf::Color::Black; }
+
     // Python (PyWindow.cpp). Strong references, released by releasePython() when the engine
     // releases what it holds (#468); the Window is not GC-tracked, so a cycle through a focus
     // callback is broken there, as every other engine-held reference is.

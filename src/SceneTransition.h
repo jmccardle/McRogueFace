@@ -39,7 +39,8 @@ public:
     // Throws std::runtime_error when a render target cannot be created; nothing is started.
     void start(TransitionType t, const std::string& from, const std::string& to, float dur);
     void update(float dt);
-    void render(mcrf::render::RenderContext& ctx);
+    // `premultiplied`: the snapshots hold premultiplied colour (a transparent window's, #732 S2).
+    void render(mcrf::render::RenderContext& ctx, bool premultiplied);
     bool isComplete() const { return elapsed >= duration; }
     float getProgress() const { return duration > 0 ? std::min(elapsed / duration, 1.0f) : 1.0f; }
     

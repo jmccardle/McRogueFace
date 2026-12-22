@@ -117,4 +117,16 @@ void Image::setPixel(unsigned x, unsigned y, Color c) {
     p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a;
 }
 
+void Image::unpremultiply() {
+    for (std::size_t i = 0; i + 3 < pixels_.size(); i += 4) {
+        std::uint8_t* p = &pixels_[i];
+        const unsigned a = p[3];
+        if (a == 255) continue;
+        for (int k = 0; k < 3; ++k) {
+            const unsigned c = a == 0 ? 0u : (unsigned(p[k]) * 255u + a / 2u) / a;
+            p[k] = static_cast<std::uint8_t>(c > 255u ? 255u : c);
+        }
+    }
+}
+
 } // namespace mcrf

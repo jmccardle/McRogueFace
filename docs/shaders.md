@@ -138,6 +138,9 @@ which the engine composites once (#563). So:
 - multiply by `mcrf_color` to apply `opacity`; a shader that ignores it draws at full opacity;
 - to fade inside the shader, scale all four channels (`c *= k`), not `c.a` alone: lowering only
   alpha makes the colour additive.
+- on a transparent window (#732, `docs/windows.md`) the alpha you write reaches the desktop: a
+  shader that writes straight alpha (colour not multiplied by its alpha) looks right on an opaque
+  window and too bright where it is translucent on a transparent one.
 
 <!-- recipe: opacity -->
 ```python

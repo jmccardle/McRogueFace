@@ -47,6 +47,12 @@ public:
     Color getPixel(unsigned x, unsigned y) const;
     void setPixel(unsigned x, unsigned y, Color c);
 
+    // #732 S2: premultiplied RGBA (what a transparent window's frame holds) to straight alpha,
+    // in place: c = round(255 * p / a), 0 where a is 0; alpha unchanged. A colour above its
+    // alpha (not premultiplied: a shader that wrote straight alpha into a premultiplied
+    // composite) saturates at 255. Pixels with alpha 255 are unchanged.
+    void unpremultiply();
+
     bool operator==(const Image& o) const { return size_ == o.size_ && pixels_ == o.pixels_; }
     bool operator!=(const Image& o) const { return !(*this == o); }
 

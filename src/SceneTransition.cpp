@@ -33,7 +33,7 @@ void SceneTransition::update(float dt) {
     elapsed += dt;
 }
 
-void SceneTransition::render(mcrf::render::RenderContext& ctx) {
+void SceneTransition::render(mcrf::render::RenderContext& ctx, bool premultiplied) {
     if (type == TransitionType::None) return;
 
     float progress = getProgress();
@@ -48,53 +48,59 @@ void SceneTransition::render(mcrf::render::RenderContext& ctx) {
     newSprite.setTextureRect(mcrf::IntRect(0, 0, static_cast<int>(width), static_cast<int>(height)));
     const mcrf::render::TextureHandle oldTex = oldScene.handle(), newTex = newScene.handle();
 
+    // #732 S2: a transparent window's snapshots hold premultiplied colour (its scene over a
+    // (0, 0, 0, 0) clear), so they composite with Blend::Premultiplied and a fade scales colour
+    // and alpha alike, as a Frame's cache does (#562). An opaque window's snapshots have alpha 1
+    // everywhere, where the two agree; they keep the straight-alpha draw and its exact bytes.
+    mcrf::render::Pipeline pipeline;
+    if (premultiplied) pipeline.blend = mcrf::render::Blend::Premultiplied;
+    auto fade = [premultiplied](float k) {
+        const auto a = static_cast<std::uint8_t>(255 * k);
+        return premultiplied ? mcrf::Color(a, a, a, a) : mcrf::Color(255, 255, 255, a);
+    };
+    // Slides draw both snapshots whole.
+    oldSprite.setColor(mcrf::Color::White);
+    newSprite.setColor(mcrf::Color::White);
+
     switch (type) {
         case TransitionType::Fade:
             // Fade out old scene, fade in new scene
-            oldSprite.setColor(mcrf::Color(255, 255, 255, 255 * (1.0f - easedProgress)));
-            newSprite.setColor(mcrf::Color(255, 255, 255, 255 * easedProgress));
+            oldSprite.setColor(fade(1.0f - easedProgress));
+            newSprite.setColor(fade(easedProgress));
             // In place: a slide earlier on the same transition object moved them.
             oldSprite.setPosition(0, 0);
             newSprite.setPosition(0, 0);
-            oldSprite.draw(ctx, oldTex);
-            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideLeft:
             // Old scene slides out to left, new scene slides in from right
             oldSprite.setPosition(-w * easedProgress, 0);
             newSprite.setPosition(w * (1.0f - easedProgress), 0);
-            oldSprite.draw(ctx, oldTex);
-            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideRight:
             // Old scene slides out to right, new scene slides in from left
             oldSprite.setPosition(w * easedProgress, 0);
             newSprite.setPosition(-w * (1.0f - easedProgress), 0);
-            oldSprite.draw(ctx, oldTex);
-            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideUp:
             // Old scene slides up, new scene slides in from bottom
             oldSprite.setPosition(0, -h * easedProgress);
             newSprite.setPosition(0, h * (1.0f - easedProgress));
-            oldSprite.draw(ctx, oldTex);
-            newSprite.draw(ctx, newTex);
             break;
 
         case TransitionType::SlideDown:
             // Old scene slides down, new scene slides in from top
             oldSprite.setPosition(0, h * easedProgress);
             newSprite.setPosition(0, -h * (1.0f - easedProgress));
-            oldSprite.draw(ctx, oldTex);
-            newSprite.draw(ctx, newTex);
             break;
 
         default:
-            break;
+            return;
     }
+    oldSprite.draw(ctx, oldTex, pipeline);
+    newSprite.draw(ctx, newTex, pipeline);
 }
 
 float SceneTransition::easeInOut(float t) {
