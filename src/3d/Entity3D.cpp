@@ -290,8 +290,8 @@ void Entity3D::clearOwned()
 
 void Entity3D::updateCellRegistration()
 {
-    // For now, just track the old position
-    // VoxelPoint.entities list support will be added later
+    // Track the old position. VoxelPoint.entities scans the viewport's list (#697); there is
+    // no per-cell registry to update.
     old_grid_x_ = grid_x_;
     old_grid_z_ = grid_z_;
 }
