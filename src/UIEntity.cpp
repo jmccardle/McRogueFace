@@ -1813,6 +1813,7 @@ void UIEntity::assignOpacity(float o)
 
 void UIEntity::assignVisible(bool v)
 {
+    if (v == sprite.visible) return;   // a same-value write keeps the views' caches
     sprite.visible = v;
     if (auto grid = getGrid()) grid->markCompositeDirty();
 }
