@@ -2,8 +2,10 @@
 
 How a grid decides the size of its cells, how sprites are stretched into them, and which
 combinations of sizes and scales give exact pixels. Tested by `tests/unit/grid_cell_sizes_test.py`
-(#455), `tests/regression/issue_454_view_texture_cell_size_test.py` (#454) and
-`tests/regression/issue_480_stretch_sprites_test.py` (#480).
+and `tests/unit/grid_cell_sizes_window_scale_test.py` (#455; the window scale),
+`tests/regression/issue_454_view_texture_cell_size_test.py` (#454) and
+`tests/regression/issue_480_stretch_sprites_test.py` (#480). Every code fence below runs as written
+in `tests/integration/grid_cell_sizes_guide_recipes_test.py`.
 
 ## Two cell sizes: the data's and the view's
 
@@ -50,9 +52,15 @@ overrides the data's look (intended for a minimap; filter the warning:
 
 ### Example: a minimap
 
+<!-- recipe: minimap -->
 ```python
-data = mcrfpy.GridData(grid_size=(80, 50), texture=biome)        # 16x16 sprites
+import warnings
+
+biome = mcrfpy.default_texture                      # 16x16 sprites
+high_contrast = biome.hsl_shift(0.0, 0.0, 0.25)     # the same sprites, lighter
+data = mcrfpy.GridData(grid_size=(80, 50), texture=biome)
 main = mcrfpy.GridView(grid=data, pos=(0, 0), size=(640, 480))
+warnings.simplefilter("ignore", mcrfpy.TextureWarning)   # the override is intended
 mini = mcrfpy.GridView(grid=data, pos=(660, 0),
                        view_texture=high_contrast, view_cell_size=(4, 4))
 # mini is 320x200: every cell drawn as a 4x4 square from high_contrast; the camera,
@@ -92,7 +100,22 @@ What a factor changes is whether every cell gets the same number of pixels:
 
 For clean pixels, keep every factor in the chain a whole number: sprite size → cell size →
 `zoom` → window scale. Non-square cells (8x14, 8x16 code-page-437 fonts) are fine anywhere in that
-chain.
+chain. For example, 16-pixel sprites at `zoom` 2 in a game resolution half the window's size: every
+sprite pixel is a 4x4 block on screen, and clicks still land in game pixels (32 per cell).
+
+<!-- recipe: clean_chain -->
+```python
+w = mcrfpy.window
+w.scaling_mode = "fit"
+w.game_resolution = (w.resolution[0] // 2, w.resolution[1] // 2)   # window scale x2
+grid = mcrfpy.Grid(grid_size=(16, 12), texture=mcrfpy.default_texture,
+                   pos=(0, 0), size=(512, 384))
+grid.zoom = 2                  # 16-px sprites -> 32 game pixels -> 64 window pixels
+```
+
+A non-integer factor anywhere (a `zoom` of 1.5, a window that is 2.56 times the game resolution)
+is legal: cells come out a pixel wider or taller here and there (20 and 21 pixels for 8-pixel
+cells at 2.56), and still no colour is blended.
 
 ## Changing the cell size of a live grid
 

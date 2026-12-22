@@ -1721,6 +1721,11 @@ and `tests/integration/input_guide_recipes_test.py` runs it and drives it with `
 (a fence with no marker or no driver fails); the focused-Grid wiring in `docs/terminal.md` is a
 recipe there too. The input properties' docstrings are written once, in `src/InputDocs.h`.
 
+Grid cell sizes, sprite stretching and the clean-pixel factor chain (sprite size, cell size,
+`zoom`, window scale) are `docs/grid-cell-sizes.md` (#455), under the same recipe-marker rule, run
+by `tests/integration/grid_cell_sizes_guide_recipes_test.py`; its pixel claims are
+`tests/unit/grid_cell_sizes_test.py` and, for the window scale, `grid_cell_sizes_window_scale_test.py`.
+
 The widgets (`Theme`, `Button`, `TextInput`, `TextArea`, `Panel`, `ScrollView`, `TreeView`,
 `TreeNode`, #730; C++ in `src/widgets/`, `src/Theme.h`) have a user guide, `docs/widgets.md`,
 under the same recipe-marker rule, run by `tests/integration/widgets_guide_recipes_test.py`.
