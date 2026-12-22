@@ -24,7 +24,8 @@ from _png import read_png  # noqa: E402
 TMPDIR = tempfile.mkdtemp(prefix="mcrf455w_")
 CROP = (320, 340)   # every case's grid lies inside the top-left 320x340
 
-W, H = 1024, 768   # the headless window's size
+W, H = 1024, 768   # the headless window's size: the premise of every offset below
+assert tuple(mcrfpy.window.resolution) == (W, H), tuple(mcrfpy.window.resolution)
 A, B = (230, 40, 40), (40, 40, 230)
 CW, CH = 8, 16
 failures = []
@@ -56,6 +57,10 @@ class Frame:
         Frame.n += 1
         path = os.path.join(TMPDIR, "s%d.png" % Frame.n)
         automation.screenshot(path)
+        with open(path, "rb") as f:
+            ihdr = f.read(24)[16:24]   # the PNG's IHDR: full width and height
+        size = (int.from_bytes(ihdr[:4], "big"), int.from_bytes(ihdr[4:], "big"))
+        assert size == (W, H), "the shot is the %dx%d window frame, not %r" % (W, H, size)
         self.w, _, self.ch, self.b = read_png(path, *CROP)
 
     def rgb(self, x, y):

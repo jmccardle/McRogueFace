@@ -48,7 +48,7 @@ Assigning any of them restyles everything that inherits from it on the next fram
 A view whose `view_texture` is a different object from its data's texture warns once
 (`TextureWarning`): either the same file was loaded twice (share one `Texture`), or the view
 overrides the data's look (intended for a minimap; filter the warning:
-`warnings.simplefilter("ignore", mcrfpy.TextureWarning)`).
+`warnings.filterwarnings("ignore", category=mcrfpy.TextureWarning)`).
 
 ### Example: a minimap
 
@@ -60,7 +60,7 @@ biome = mcrfpy.default_texture                      # 16x16 sprites
 high_contrast = biome.hsl_shift(0.0, 0.0, 0.25)     # the same sprites, lighter
 data = mcrfpy.GridData(grid_size=(80, 50), texture=biome)
 main = mcrfpy.GridView(grid=data, pos=(0, 0), size=(640, 480))
-warnings.simplefilter("ignore", mcrfpy.TextureWarning)   # the override is intended
+warnings.filterwarnings("ignore", category=mcrfpy.TextureWarning)   # intended override
 mini = mcrfpy.GridView(grid=data, pos=(660, 0),
                        view_texture=high_contrast, view_cell_size=(4, 4))
 # mini is 320x200: every cell drawn as a 4x4 square from high_contrast; the camera,
@@ -101,7 +101,8 @@ What a factor changes is whether every cell gets the same number of pixels:
 For clean pixels, keep every factor in the chain a whole number: sprite size → cell size →
 `zoom` → window scale. Non-square cells (8x14, 8x16 code-page-437 fonts) are fine anywhere in that
 chain. For example, 16-pixel sprites at `zoom` 2 in a game resolution half the window's size: every
-sprite pixel is a 4x4 block on screen, and clicks still land in game pixels (32 per cell).
+sprite pixel is a 4x4 block on screen, and positions in game coordinates (clicks, `on_cell_click`,
+`automation.click`) still count 32 per cell.
 
 <!-- recipe: clean_chain -->
 ```python
