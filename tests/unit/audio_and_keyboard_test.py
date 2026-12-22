@@ -9,8 +9,10 @@ def test_version():
     assert hasattr(mcrfpy, '__version__'), "mcrfpy.__version__ not found"
     version = mcrfpy.__version__
     assert isinstance(version, str), f"__version__ should be str, got {type(version)}"
-    parts = version.split('.')
-    assert len(parts) == 3, f"Version should be MAJOR.MINOR.PATCH, got {version}"
+    # MAJOR.MINOR.PATCH, optionally with a pre-release suffix: -dev, -preview.1, -rc.2 (#732).
+    import re
+    assert re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?", version), \
+        f"Version should be MAJOR.MINOR.PATCH[-prerelease], got {version}"
     print(f"  Version: {version}")
 
 def test_keyboard():

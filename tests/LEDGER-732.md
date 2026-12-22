@@ -75,3 +75,8 @@ Edits to existing tests, each with its reason.
   old comparisons are in the ordered list. Stricter, not looser.
 - `tests/run_tests.py`: a 40 s budget for `cookbook_desktop_demos_x11_test.py` (3 s alone; two
   windowed launchers, picom and GTK), as for the other windowed #732 tests.
+
+- `tests/unit/audio_and_keyboard_test.py` (release 0.7.0-preview.1): `test_version` required
+  exactly three dot-separated parts, so a pre-release version (`0.7.0-preview.1`) failed it. It
+  now accepts MAJOR.MINOR.PATCH with an optional pre-release suffix (`-dev`, `-preview.1`,
+  `-rc.2`), the forms `tools/release.sh` accepts.
