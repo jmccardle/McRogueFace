@@ -15,8 +15,9 @@
 //     diagonal scroll is two events, vertical first.
 //   * Re-creating an open window (#757) reconfigures it in place: the GL context, vsync, the
 //     frame limit, the title and the cursor settings survive.
-//   * Vsync and the frame limit belong to the window, but take effect at present(), which is
-//     the device's (Sdl3Window.h: applyVsync(), waitForFrameLimit()).
+//   * Vsync and the frame limit belong to the window. Vsync takes effect at present(), which is
+//     the device's (Sdl3Window.h: applyVsync(), setSwapInterval()); the frame limit is slept out
+//     once per frame by the engine, after every window presented (waitForFrameLimit(), #732 S5a).
 //   * Window styles (#732 S1): borderless, always on top, focusable and position are SDL setters.
 //     Skip taskbar (SDL_WINDOW_UTILITY) is creation-only in SDL, and so is transparent except
 //     under X11's ARGB visual (Sdl3X11.h), where every window already has the visual and
@@ -338,7 +339,11 @@ public:
     {
         vsync_requested_ = enabled;
         vsync_ = enabled;
-        if (SDL_GL_GetCurrentContext()) applyVsync();   // else the device applies it (Sdl3Window.h)
+        // #732 S5a: applied now only if the context is current on THIS window's drawable (the
+        // interval is per drawable on some stacks); else the device applies it when it next
+        // makes the context current here (Sdl3Window.h: vsyncPending()).
+        if (window_ && SDL_GL_GetCurrentContext() && SDL_GL_GetCurrentWindow() == window_) applyVsync();
+        else vsync_pending_ = true;
     }
     void setFramerateLimit(unsigned limit) override { frame_limit_ = limit; }
     bool vsync() const override { return vsync_; }
@@ -397,10 +402,12 @@ public:
         // swap interval into emscripten_set_main_loop_timing() (0: setTimeout(0), as fast as
         // the page allows), which would replace the frame pacing GameEngine sets from
         // framerate_limit. So nothing is asked of SDL; the setting is kept and read back.
+        vsync_pending_ = false;
         vsync_ = vsync_requested_;
         return true;
 #else
-        if (SDL_GL_SetSwapInterval(vsync_requested_ ? 1 : 0)) {
+        vsync_pending_ = false;
+        if (setSwapInterval(vsync_requested_ ? 1 : 0)) {
             vsync_ = vsync_requested_;
             return true;
         }
@@ -408,11 +415,15 @@ public:
             mcrf::warnOnce("vsync", std::string("the GL driver refused a swap interval of 1 (") +
                                         SDL_GetError() + "); frames are not synchronised");
         vsync_ = false;
+        // What the driver kept is taken to be 0 (no vsync), so present() does not ask again
+        // every frame.
+        swap_interval_ = 0;
+        context_swap_interval = 0;
         return false;
 #endif
     }
 
-    void waitForFrameLimit()
+    void waitForFrameLimit() override
     {
 #if defined(__EMSCRIPTEN__)
         // The browser runs the frames (GameEngine's emscripten_set_main_loop_timing is the
@@ -545,6 +556,8 @@ private:
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
         id_ = SDL_GetWindowID(window_);
+        swap_interval_ = -1;     // #732 S5a: a new drawable: nothing set on it yet
+        vsync_pending_ = true;   // the device applies vsync once its context is current here
         mapped_once_ = false;
         deferred_fullscreen_.reset();
         transparent_ = desc.transparent;
@@ -594,6 +607,8 @@ private:
         SDL_Window* const old_window = window_;
         const SDL_WindowID old_id = id_;
         const bool old_transparent = transparent_, old_mapped_once = mapped_once_;
+        const int old_swap_interval = swap_interval_;
+        const bool old_vsync_pending = vsync_pending_;
         const std::optional<WindowDesc> old_deferred = deferred_fullscreen_;
         const WindowStyle old_style = style_;
         const mcrf::Vector2u old_size = size_;
@@ -602,6 +617,8 @@ private:
             id_ = old_id;
             transparent_ = old_transparent;
             mapped_once_ = old_mapped_once;
+            swap_interval_ = old_swap_interval;
+            vsync_pending_ = old_vsync_pending;
             deferred_fullscreen_ = old_deferred;
             style_ = old_style;
             size_ = old_size;
@@ -661,8 +678,27 @@ private:
         return {unsigned(w), unsigned(h)};
     }
 
+public:
+    // #732 S5a: THE place a swap interval is set (vsync and the device's present alike), on the
+    // context current on this window. It is per drawable on some GL stacks and per context on
+    // others, so it is set when either this drawable's or the context's last differs.
+    bool setSwapInterval(int interval)
+    {
+        if (swap_interval_ == interval && context_swap_interval == interval) return true;
+        if (!SDL_GL_SetSwapInterval(interval)) return false;   // the caller reports a refusal
+        swap_interval_ = interval;
+        context_swap_interval = interval;
+        return true;
+    }
+    bool vsyncPending() const { return vsync_pending_; }
+    // The interval last set on the one GL context (-1: none yet). The engine has one context.
+    static inline int context_swap_interval = -1;
+
+private:
     SDL_Window* window_ = nullptr;
     SDL_WindowID id_ = 0;
+    int swap_interval_ = -1;      // the interval last set on this window's drawable (-1: none)
+    bool vsync_pending_ = true;   // vsync asked for, not yet applied on this drawable
     mcrf::Vector2u size_;
     WindowStyle style_ = WindowStyle::Resizable;
     bool vsync_requested_ = false;
@@ -857,8 +893,8 @@ Window* sdl3::windowWithId(std::uint32_t id)
 }
 
 bool sdl3::applyVsync(Window& window) { return own(window).applyVsync(); }
-
-void sdl3::waitForFrameLimit(Window& window) { own(window).waitForFrameLimit(); }
+bool sdl3::vsyncPending(Window& window) { return own(window).vsyncPending(); }
+bool sdl3::setSwapInterval(Window& window, int interval) { return own(window).setSwapInterval(interval); }
 
 void sdl3::setNativeWindowListener(NativeWindowListener* listener) { nativeListener() = listener; }
 

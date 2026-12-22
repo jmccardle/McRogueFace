@@ -594,10 +594,7 @@ public:
             gl_->makeCurrent(w);
             // The window's vsync is a swap interval of the context current on it (Sdl3Window.h):
             // set once the context is first current there.
-            if (!s.vsync_applied) {
-                platform::sdl3::applyVsync(pw);
-                s.vsync_applied = true;
-            }
+            if (platform::sdl3::vsyncPending(pw)) platform::sdl3::applyVsync(pw);
             return;
         }
         current();
@@ -609,21 +606,28 @@ public:
         }
     }
 
-    void present(SurfaceId id) override
+    void present(SurfaceId id, int interval) override
     {
         assertDeviceThread("present");
-        const SurfaceSlot& s = surface(id, "present");
+        SurfaceSlot& s = surface(id, "present");
         if (!s.window) return;   // offscreen: nothing to show
         if (!gl_) return;        // nothing was drawn
-        // The swap, then the window's frame limit (its setting, B3's: plan 7.1), as SFML's
-        // display() slept after swapping.
+        // The swap, with the interval asked for (#732 S5a). The frame limit is not slept here:
+        // the engine sleeps it out once per frame, after every window presented.
         platform::Window& pw = platformWindow(s, "present");
         SDL_Window* w = platform::sdl3::sdlWindowOf(pw);
         if (homeless_) current();   // raises (destroySurface)
         gl_->makeCurrent(w);
+#if !defined(__EMSCRIPTEN__)
+        // (Not on the web: SDL's Emscripten driver would turn a swap interval into the main
+        // loop's timing, which is framerate_limit's; Sdl3Platform.cpp's applyVsync.)
+        // Per drawable on some GLX stacks, per context on others: setSwapInterval calls the
+        // driver when either differs. A refusal keeps what the driver has (applyVsync reported
+        // the vsync one).
+        platform::sdl3::setSwapInterval(pw, interval);
+#endif
         platform::sdl3::presenting(pw);   // #732 S1 (Q3): the first present maps the window
         gl_->swap(w);
-        platform::sdl3::waitForFrameLimit(pw);
     }
 
     // ---- The composite slot (3D) ---------------------------------------------------------
@@ -682,10 +686,7 @@ public:
     {
         assertDeviceThread("nativeWindowReplaced");
         for (auto& [sid, s] : surfaces_)
-            if (s.window == old_id) {
-                s.window = new_id;
-                s.vsync_applied = false;   // a swap interval belongs to the window it was set on
-            }
+            if (s.window == old_id) s.window = new_id;   // its vsync is pending again (openNative)
         if (gl_ && moved_from_ == old_id) {
             moved_from_ = 0;
             SDL_Window* w = SDL_GetWindowFromID(new_id);
@@ -712,7 +713,6 @@ private:
         std::uint32_t window = 0;              // a window's surface (its SDL_WindowID), or
         mcrf::Vector2u size;                  // an offscreen one of this size,
         TextureHandle offscreen;              // its render target, made by acquireBackbuffer
-        bool vsync_applied = false;           // a window's: its swap interval has been set
     };
     // How one command is drawn (prepare()).
     struct Draw {

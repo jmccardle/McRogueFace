@@ -50,3 +50,16 @@ Edits to existing tests, each with its reason.
   feat/tray. S1 merged its API (`Capabilities`, `mcrfpy.capabilities`, the Window styles,
   `show()`/`hide()`, `work_area`, `mouse.desktop_pos`) without re-baselining, so the test failed
   on milestone/desktop; the diff is exactly those additions.
+
+## S5a, refactor/per-window-engine
+
+- `tests/snapshots/api_surface.golden.txt`: regenerated (`MCRF_UPDATE_API_SNAPSHOT=1`). The 24
+  `mcrfpy.automation` signatures gained `*, window: Window | None = None` (the plan's S5a API
+  change); nothing else in the surface moved. New API, no check loosened.
+- `tests/snapshots/api_surface.golden.txt`, again in the merge of milestone/desktop (S1): S1's
+  surface (`mcrfpy.capabilities` / `Capabilities`, the Window style properties, `mouse.desktop_pos`,
+  `work_area`) was not in the golden on milestone/desktop, so `api_surface_snapshot_test.py`
+  failed there; regenerated with both steps' API. New API only.
+- `tests/snapshots/api_surface.golden.txt`, a third time in the merge of milestone/desktop (S4a,
+  the tray): regenerated from the merged build (S1's, the tray's and the automation `window=`
+  surface), not hand-merged. New API only.

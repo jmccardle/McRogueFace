@@ -21,6 +21,7 @@
 #include "render/RenderContext.h"
 #include "render/Texture.h"     // render::Target
 #include "PyWrap.h"             // mcrf::PyIdentityPin
+#include "SceneTransition.h"
 
 #include <cstdint>
 #include <memory>
@@ -61,6 +62,10 @@ struct EngineWindow {
     DevTools devtools;            // #730: on the overlay (after it)
 
     std::string scene;            // the current scene's name (mcrfpy.Window.scene)
+    // #732 S5a: the window's scene transition in progress (type None when there is none):
+    // started by GameEngine::changeScene(window, ...), advanced by the frame, drawn into this
+    // window. Its snapshots are device targets, destroyed with the window, before the device.
+    SceneTransition transition;
 
     // View settings: the fixed game resolution and how it is letterboxed in the window.
     Vector2u game_resolution{1024, 768};
@@ -92,6 +97,29 @@ struct EngineWindow {
     std::uint64_t serial = 0;         // the mcrfpy.Window wrapper's identity (PyWrap.h)
     PyObject* on_focus = nullptr;     // #591, or nullptr for None
     PyObject* on_unfocus = nullptr;
+
+    // #732 S5a: the window's view, written once here and used by every frame pass, capture and
+    // coordinate mapping of this window (ViewMapping.h).
+    //
+    // The size of what the window draws into: its platform window's (in pixels), or, with
+    // none (headless), the offscreen size; whether or not the target exists yet (#451).
+    mcrf::Vector2u renderSize() const;
+    // Where the game view sits in a target of `target` size, as fractions (the viewport mode's
+    // letterboxing, computed as sf::View::setViewport was given them; gameViewFor() rounds it
+    // to pixels as SFML did).
+    mcrf::FloatRect viewportFraction(mcrf::Vector2u target) const;
+    // The game view (the game resolution, letterboxed by the viewport mode) for a target of
+    // `target` size; gameView() is the one for the render size.
+    render::View gameViewFor(mcrf::Vector2u target) const;
+    render::View gameView() const { return gameViewFor(renderSize()); }
+    // #730: one written-out mapping on every backend (ViewMapping.h): window pixels to game
+    // coordinates (SFML 2.6's mapPixelToCoords for the unrotated game view) and its exact
+    // inverse (unrounded), from the render size.
+    mcrf::Vector2f windowToGameCoords(const mcrf::Vector2f& windowPos) const;
+    mcrf::Vector2f gameToWindowCoords(const mcrf::Vector2f& gamePos) const;
+    // The window's size or its view settings changed. The views are computed per pass
+    // (gameViewFor); only the engine overlay keeps a size (it spans the window, in pixels).
+    void updateViewport();
 
     ~EngineWindow();
     // The identity pin's one choke point (#436): keep the live mcrfpy.Window wrapper alive

@@ -78,6 +78,7 @@ PyObject* PyWindow::instance()
         PyErr_SetString(PyExc_RuntimeError, "No game engine initialized");
         return NULL;
     }
+    // main window: mcrfpy.window
     return pyobject_for(game->mainWindow());
 }
 
@@ -544,8 +545,10 @@ PyObject* PyWindow::screenshot(PyWindowObject* self, PyObject* args, PyObject* k
     
     // #451: a headless render target is created on first use, which needs a display
     if (!mcrf::require_display_py("Window.screenshot()")) return NULL;
+    mcrf::EngineWindow* w = windowOf(self);   // #732 S5a: this window's frame
+    if (!w) return NULL;
     mcrf::Image screenshot;
-    if (!game->captureFrame(screenshot)) return NULL;  // #568: same rule as automation.screenshot()
+    if (!game->captureFrame(*w, screenshot)) return NULL;  // #568: same rule as automation.screenshot()
 
     // Save to file if filename provided
     if (filename) {

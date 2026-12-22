@@ -61,7 +61,7 @@ void PyScene::routeButton(const mcrf::InputEvent& ev)
             if (takesFocusByClick(*it->node)) focusable = it->node;
         setFocus(focusable);
         if (McRFPy_API::exitPending()) return;               // #557 (plan 7)
-        if (game->currentScene() != this) return;            // a focus callback left this scene
+        if (!game->windowShowing(this)) return;              // a focus callback left this scene
     }
     if (path.empty()) return;
 
@@ -123,30 +123,36 @@ void PyScene::setFocus(std::shared_ptr<UIDrawable> d)
     focus = d;
     focus_notified = false;
     const uint64_t serial = ++focus_serial;
-    if (owed) mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *old, mcrf::InputKind::FocusOut);
+    // #732 S5a: the focus events are the window's that shows this scene. A focus is owed its
+    // on_unfocus only while shown (leaving a window suspends it: suspendFocus()).
+    if (owed) {
+        if (mcrf::EngineWindow* w = game->windowShowing(this))
+            mcrf::sendFocus(w->input, mcrf::InputRoot::Space::Game, *old, mcrf::InputKind::FocusOut);
+    }
     if (McRFPy_API::exitPending() || focus_serial != serial || !d) return;   // #557; overtaken
-    if (game->currentScene() != this) return;   // remembered; resumeFocus() delivers it
+    mcrf::EngineWindow* w = game->windowShowing(this);
+    if (!w) return;   // remembered; resumeFocus() delivers it
     focus_notified = true;
-    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *d, mcrf::InputKind::FocusIn);
+    mcrf::sendFocus(w->input, mcrf::InputRoot::Space::Game, *d, mcrf::InputKind::FocusIn);
 }
 
-void PyScene::suspendFocus()
+void PyScene::suspendFocus(mcrf::WindowInput& in)
 {
     auto f = focus.lock();
     if (!f || !focus_notified) return;
     focus_notified = false;
     ++focus_serial;
-    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusOut);
+    mcrf::sendFocus(in, mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusOut);
 }
 
-void PyScene::resumeFocus()
+void PyScene::resumeFocus(mcrf::WindowInput& in)
 {
-    if (game->currentScene() != this || focus_notified) return;
+    if (game->windowShowing(this) == nullptr || focus_notified) return;
     auto f = focus.lock();
     if (!f || !focusable(*f)) return;   // removed or hidden while away: cleared lazily
     focus_notified = true;
     ++focus_serial;
-    mcrf::sendFocus(game->windowInput(0), mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusIn);
+    mcrf::sendFocus(in, mcrf::InputRoot::Space::Game, *f, mcrf::InputKind::FocusIn);
 }
 
 std::shared_ptr<UIDrawable> PyScene::validFocus()
@@ -161,7 +167,7 @@ std::shared_ptr<UIDrawable> PyScene::validFocus()
 void PyScene::routeFocusChain(const mcrf::InputEvent& ev)
 {
     auto f = validFocus();
-    if (!f || McRFPy_API::exitPending() || game->currentScene() != this) return;
+    if (!f || McRFPy_API::exitPending() || !game->windowShowing(this)) return;
     mcrf::HitPath path;   // root first: the scene's drawable down to the focused one
     for (auto n = f; n; n = n->getParent()) path.push_back({n, ev.pos});
     std::reverse(path.begin(), path.end());

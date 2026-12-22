@@ -2065,30 +2065,30 @@ submodule clipboard
   meth values :: values() -> list
 
 === AUTOMATION (PyAutoGUI-compat, snake_case-exempt) ===
-func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, interval: float = 0.0, button: str = 'left') -> None
-func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None) -> None
-func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
-func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left') -> None
-func gainFocus :: gainFocus() -> None
-func hotkey :: hotkey(*keys: str) -> None
-func keyDown :: keyDown(key: str) -> None
-func keyUp :: keyUp(key: str) -> None
-func loseFocus :: loseFocus() -> None
-func middleClick :: middleClick(pos: tuple | list | Vector | None = None) -> None
-func mouseDown :: mouseDown(pos: tuple | list | Vector | None = None, button: str = 'left') -> None
-func mouseLeave :: mouseLeave() -> None
-func mouseUp :: mouseUp(pos: tuple | list | Vector | None = None, button: str = 'left') -> None
-func moveRel :: moveRel(offset: tuple | list | Vector, duration: float = 0.0) -> None
-func moveTo :: moveTo(pos: tuple | list | Vector, duration: float = 0.0) -> None
-func onScreen :: onScreen(x: int, y: int) or (pos: tuple | list | Vector) -> bool
-func position :: position() -> Vector
-func rightClick :: rightClick(pos: tuple | list | Vector | None = None) -> None
-func screenshot :: screenshot(filename: str) -> bool
-func scroll :: scroll(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False) -> None
-func size :: size() -> Vector
-func tripleClick :: tripleClick(pos: tuple | list | Vector | None = None) -> None
-func typeText :: typeText(text: str) -> None
-func typewrite :: typewrite(message: str, interval: float = 0.0) -> None
+func click :: click(pos: tuple | list | Vector | None = None, clicks: int = 1, interval: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func doubleClick :: doubleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func dragRel :: dragRel(offset: tuple | list | Vector, duration: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func dragTo :: dragTo(pos: tuple | list | Vector, duration: float = 0.0, button: str = 'left', *, window: Window | None = None) -> None
+func gainFocus :: gainFocus(*, window: Window | None = None) -> None
+func hotkey :: hotkey(*keys: str, window: Window | None = None) -> None
+func keyDown :: keyDown(key: str, *, window: Window | None = None) -> None
+func keyUp :: keyUp(key: str, *, window: Window | None = None) -> None
+func loseFocus :: loseFocus(*, window: Window | None = None) -> None
+func middleClick :: middleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func mouseDown :: mouseDown(pos: tuple | list | Vector | None = None, button: str = 'left', *, window: Window | None = None) -> None
+func mouseLeave :: mouseLeave(*, window: Window | None = None) -> None
+func mouseUp :: mouseUp(pos: tuple | list | Vector | None = None, button: str = 'left', *, window: Window | None = None) -> None
+func moveRel :: moveRel(offset: tuple | list | Vector, duration: float = 0.0, *, window: Window | None = None) -> None
+func moveTo :: moveTo(pos: tuple | list | Vector, duration: float = 0.0, *, window: Window | None = None) -> None
+func onScreen :: onScreen(x: int, y: int, *, window: Window | None = None) or (pos: tuple | list | Vector, *, window: Window | None = None) -> bool
+func position :: position(*, window: Window | None = None) -> Vector
+func rightClick :: rightClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func screenshot :: screenshot(filename: str, *, window: Window | None = None) -> bool
+func scroll :: scroll(clicks: int, pos: tuple | list | Vector | None = None, horizontal: bool = False, *, window: Window | None = None) -> None
+func size :: size(*, window: Window | None = None) -> Vector
+func tripleClick :: tripleClick(pos: tuple | list | Vector | None = None, *, window: Window | None = None) -> None
+func typeText :: typeText(text: str, *, window: Window | None = None) -> None
+func typewrite :: typewrite(message: str, interval: float = 0.0, *, window: Window | None = None) -> None
 
 === DELEGATION INTEGRITY (Grid instance -> GridData) ===
   delegated-resolved: 26/26

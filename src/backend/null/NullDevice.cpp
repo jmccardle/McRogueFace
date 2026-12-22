@@ -130,7 +130,7 @@ public:
         return it->second;
     }
     void acquireBackbuffer(SurfaceId) override { refuse("rendering"); }
-    void present(SurfaceId) override { refuse("present"); }
+    void present(SurfaceId, int) override { refuse("present"); }
 
     unsigned nativeTexture(TextureHandle) override { refuse("a native GL texture (3D)"); }
     void runNative(SurfaceId, TextureHandle, const std::function<void()>&) override

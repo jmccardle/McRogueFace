@@ -37,17 +37,18 @@ public:
     // Move the focus to `d` (null: none). The new state first, then the old drawable's
     // FocusOut (if it was given its FocusIn), then the new one's FocusIn, unless a callback
     // moved the focus again (then that change has delivered its own) or an exit is pending.
-    // FocusIn only while this scene is current: a scene that is not remembers its focus, and
-    // resumeFocus() delivers it when the scene becomes current.
+    // FocusIn only while a window shows this scene (#732 S5a: through that window's input): a
+    // scene that is not shown remembers its focus, and resumeFocus() delivers it when it is.
     void setFocus(std::shared_ptr<UIDrawable> d);
     // The focus, after ending it (with FocusOut) if it is no longer focusable (removed, hidden,
     // destroyed: review S6). Runs Python. Null when nothing is focused.
     std::shared_ptr<UIDrawable> validFocus();
-    // The scene stops / starts being current (GameEngine::leaveSceneInput / enterSceneInput).
-    // It keeps its focus: FocusOut on leaving, FocusIn on returning if the drawable is still
-    // focusable (otherwise it is cleared lazily, with nothing more owed).
-    void suspendFocus();
-    void resumeFocus();
+    // The scene stops / starts being shown in the window whose input `in` is
+    // (GameEngine::leaveSceneInput / enterSceneInput). It keeps its focus: FocusOut on leaving,
+    // FocusIn on returning if the drawable is still focusable (otherwise it is cleared lazily,
+    // with nothing more owed).
+    void suspendFocus(mcrf::WindowInput& in);
+    void resumeFocus(mcrf::WindowInput& in);
     // A key or text event no scene handler consumed: to the focused drawable, then each of its
     // ancestors, until one consumes it (mcrf::bubble). Nothing when nothing is focused.
     void routeFocusChain(const mcrf::InputEvent& ev);

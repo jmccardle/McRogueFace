@@ -149,6 +149,11 @@ public:
     // system refused it.
     virtual bool vsync() const = 0;
     virtual unsigned framerateLimit() const = 0;
+    // #732 S5a: the frame loop's pacing, once per frame after every window has presented (the
+    // engine calls it on the main window): sleeps out what is left of 1/framerateLimit() since
+    // the previous call, as SFML's display() did after its swap. No-op at limit 0, and on the
+    // web, where the browser runs the frames.
+    virtual void waitForFrameLimit() = 0;
 
     virtual void setCursorVisible(bool visible) = 0;
     virtual void setCursorGrabbed(bool grabbed) = 0;

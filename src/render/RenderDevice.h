@@ -64,7 +64,11 @@ public:
     // #451). Throws DeviceError when it cannot be. The context calls it when a backbuffer pass
     // opens, so the failure is reported where the pass is asked for, not at submit.
     virtual void acquireBackbuffer(SurfaceId) = 0;
-    virtual void present(SurfaceId) = 0;
+    // Show the surface's backbuffer (a window's: swap; an offscreen one: nothing), with the swap
+    // interval `interval` (#732 S5a: 1 waits for the vblank, 0 does not; the engine gives the
+    // window that paces the frame its vsync and every other window 0, so N windows do not wait
+    // for N vblanks). It never sleeps for the frame limit: the engine does, once per frame.
+    virtual void present(SurfaceId, int interval) = 0;
 
     // The composite slot (3D, §2.6). Only when caps().native_gl.
     virtual unsigned nativeTexture(TextureHandle) = 0;                  // GL name, for sampling
