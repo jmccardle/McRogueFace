@@ -226,6 +226,21 @@ vvp, room = s525["vp"], s525["room"]
 check(vvp.at(3, 3).walkable and vvp.at(3, 3).height == 1.0, "room floor: walkable, height 1 (top of the floor voxels)")
 check(not vvp.at(0, 5).walkable, "room wall: not walkable")
 check(not vvp.at(11, 11).walkable, "the mound (no headroom above it): not walkable")
+# A roofed room with open sky above: the default projects the roof; reference= picks the
+# floor, for one layer or for all of them (#670, #693).
+roofed = mcrfpy.VoxelGrid((4, 8, 4), cell_size=1.0)
+slab = roofed.add_material("stone", (128, 128, 128))
+roofed.fill_box((0, 0, 0), (3, 0, 3), slab)
+roofed.fill_box((0, 4, 0), (3, 4, 3), slab)
+rvp = mcrfpy.Viewport3D(pos=(0, 0), size=(64, 64))
+rvp.set_grid_size(4, 4)
+rvp.project_voxel_to_nav(roofed, headroom=2)
+check(rvp.at(1, 1).height == 5.0, f"no reference: the roof is the floor (height {rvp.at(1, 1).height})")
+rvp.project_voxel_to_nav(roofed, headroom=2, reference=1.0)
+check(rvp.at(1, 1).walkable and rvp.at(1, 1).height == 1.0, "reference=1.0: the room's own floor")
+rvp.add_voxel_layer(roofed)
+rvp.project_all_voxels_to_nav(headroom=2, reference=rvp.at(1, 1).height)
+check(rvp.at(1, 1).height == 1.0, "project_all_voxels_to_nav(reference=): the same storey")
 room.rebuild_mesh()
 greedy = room.vertex_count
 room.greedy_meshing = False

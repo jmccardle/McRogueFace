@@ -1035,7 +1035,7 @@ void Viewport3D::projectVoxelToNav(std::shared_ptr<VoxelGrid> grid, int headroom
     }
 }
 
-void Viewport3D::projectAllVoxelsToNav(int headroom) {
+void Viewport3D::projectAllVoxelsToNav(int headroom, double reference) {
     if (navGrid_.empty()) return;
 
     // First, reset all nav cells to default state
@@ -1054,7 +1054,7 @@ void Viewport3D::projectAllVoxelsToNav(int headroom) {
 
     for (const auto& pair : sortedLayers) {
         if (pair.first) {
-            projectVoxelToNav(pair.first, headroom);
+            projectVoxelToNav(pair.first, headroom, reference);
         }
     }
 
@@ -2583,6 +2583,22 @@ static PyObject* Viewport3D_voxel_layer_count(PyViewport3DObject* self, PyObject
 // Voxel-to-Nav Projection Methods (Milestone 12)
 // =============================================================================
 
+// #670: a projection's reference, in world Y: each column's floor is its highest standing
+// surface at or below it. None is no limit (+infinity); NaN raises ValueError. Shared by
+// project_voxel_to_nav and project_all_voxels_to_nav (#693).
+static bool navReferenceFromPy(PyObject* reference_obj, double& reference) {
+    reference = std::numeric_limits<double>::infinity();
+    if (reference_obj == Py_None) return true;
+    reference = PyFloat_AsDouble(reference_obj);
+    if (reference == -1.0 && PyErr_Occurred()) return false;
+    if (std::isnan(reference)) {
+        PyErr_SetString(PyExc_ValueError,
+                        "reference must be a height (a number, or None for no limit), not NaN");
+        return false;
+    }
+    return true;
+}
+
 static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     static const char* kwlist[] = {"voxel_grid", "headroom", "reference", NULL};
     PyObject* voxel_grid_obj = nullptr;
@@ -2613,29 +2629,20 @@ static PyObject* Viewport3D_project_voxel_to_nav(PyViewport3DObject* self, PyObj
         return NULL;
     }
 
-    // #670: world Y; each column's floor is its highest standing surface at or below it.
-    double reference = std::numeric_limits<double>::infinity();
-    if (reference_obj != Py_None) {
-        reference = PyFloat_AsDouble(reference_obj);
-        if (reference == -1.0 && PyErr_Occurred()) {
-            return NULL;
-        }
-        if (std::isnan(reference)) {
-            PyErr_SetString(PyExc_ValueError,
-                            "reference must be a height (a number, or None for no limit), not NaN");
-            return NULL;
-        }
-    }
+    double reference;
+    if (!navReferenceFromPy(reference_obj, reference)) return NULL;
 
     self->data->projectVoxelToNav(vg->data, headroom, reference);
     Py_RETURN_NONE;
 }
 
 static PyObject* Viewport3D_project_all_voxels_to_nav(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
-    static const char* kwlist[] = {"headroom", NULL};
+    static const char* kwlist[] = {"headroom", "reference", NULL};
     int headroom = 2;
+    PyObject* reference_obj = Py_None;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|i", const_cast<char**>(kwlist), &headroom)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|iO", const_cast<char**>(kwlist),
+                                      &headroom, &reference_obj)) {
         return NULL;
     }
 
@@ -2644,7 +2651,10 @@ static PyObject* Viewport3D_project_all_voxels_to_nav(PyViewport3DObject* self, 
         return NULL;
     }
 
-    self->data->projectAllVoxelsToNav(headroom);
+    double reference;
+    if (!navReferenceFromPy(reference_obj, reference)) return NULL;
+
+    self->data->projectAllVoxelsToNav(headroom, reference);
     Py_RETURN_NONE;
 }
 
@@ -2982,12 +2992,15 @@ PyMethodDef Viewport3D_methods[] = {
      "        entity's foot height, passed back selects its storey. None (default):\n"
      "        no limit. NaN raises ValueError."},
     {"project_all_voxels_to_nav", (PyCFunction)mcrf::Viewport3D_project_all_voxels_to_nav, METH_VARARGS | METH_KEYWORDS,
-     "project_all_voxels_to_nav(headroom: int = 2) -> None\n\n"
+     "project_all_voxels_to_nav(headroom: int = 2, reference: float | None = None) -> None\n\n"
      "Project all voxel layers to the navigation grid.\n\n"
-     "Resets navigation grid and projects each voxel layer in z_index order.\n"
-     "Later layers (higher z_index) overwrite earlier ones.\n\n"
+     "Resets navigation grid and projects each voxel layer in z_index order, as\n"
+     "project_voxel_to_nav does one. Later layers (higher z_index) overwrite earlier ones.\n\n"
      "Args:\n"
-     "    headroom: Required air voxels above floor for walkability (default: 2)"},
+     "    headroom: Required air voxels above floor for walkability (default: 2)\n"
+     "    reference: World Y, the same for every layer: a floor qualifies when its top\n"
+     "        is <= reference, so it picks the storey to project (see\n"
+     "        project_voxel_to_nav). None (default): no limit. NaN raises ValueError."},
     {"clear_voxel_nav_region", (PyCFunction)mcrf::Viewport3D_clear_voxel_nav_region, METH_VARARGS,
      "clear_voxel_nav_region(voxel_grid: VoxelGrid, /) -> None\n\n"
      "Clear navigation cells in a voxel grid's footprint.\n\n"
