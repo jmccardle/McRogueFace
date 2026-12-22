@@ -52,6 +52,34 @@ Shader migration, from `docs/shaders.md` section 5:
 - `make test-wasm-diff` compares every snippet in a web build with the desktop shots: a triage
   tool, not a gate (`tests/wasm/README.md`).
 
+## Desktop presence (#732, first part)
+
+McRogueFace can now make desktop pets, overlays and tray utilities as well as games. Guide:
+[windows.md](windows.md).
+
+- **Window styles** on `mcrfpy.window`: `borderless`, `transparent`, `always_on_top`,
+  `skip_taskbar`, `focusable`, `pos` (desktop coordinates), `visible` / `show()` / `hide()`,
+  and the read-only `work_area`. `mcrfpy.mouse.desktop_pos` is the pointer on the desktop. The
+  getters read back what the window system did, not what was asked. A window is shown at its
+  first frame, so styles set during startup never flash.
+- **Transparent windows.** With `transparent`, the frame starts from `(0, 0, 0, 0)`, and every
+  drawing path (frames, text, sprites, grids, shaders, render targets, 3D, scene transitions)
+  keeps premultiplied alpha, so the compositor shows the desktop through it. On X11 a compositing
+  manager must run; on Windows it is DWM's per-pixel alpha. A transparent window still takes
+  every click inside its rectangle; clicks passing through to the desktop are #784. A screenshot
+  of a transparent window keeps the alpha. Opaque windows are unchanged, byte for byte.
+- **`mcrfpy.capabilities`** says what this build can do on this host, and why not:
+  `caps.window_transparent`, `caps.tray`, ..., `caps.why(name)`, `caps.report()`, and
+  `mcrogueface --capabilities` from a shell. A style or feature the host cannot provide raises
+  with that reason; nothing is faked.
+- **`mcrfpy.Tray`**: a system tray icon with a menu (entries, checkboxes, submenus, separators),
+  whose clicks run as input callbacks. On Linux it needs the optional host packages below; on
+  Linux the tray shows no tooltip.
+- **`automation.*` take `window=`**, and `Window.screenshot()` captures its own window
+  (groundwork for a second window, which is still to come).
+- The cookbook launcher (the default game) has a **Desktop** section: a transparent window and a
+  tray icon.
+
 ## Fixes
 
 - A resized or fullscreen-toggled window keeps its style, vsync and frame limit, and
@@ -59,6 +87,8 @@ Shader migration, from `docs/shaders.md` section 5:
 - `vsync` reads back False, with one warning, when the driver refuses the swap interval; it
   read back the request.
 - On the web, `vsync` no longer replaces `framerate_limit` pacing.
+- A slide transition right after a fade drew the outgoing scene with the fade's last alpha (half
+  or wholly invisible).
 
 ## Packages
 
@@ -74,6 +104,15 @@ Shader migration, from `docs/shaders.md` section 5:
   sudo apt install libpipewire-0.3-0t64 libpulse0 libwayland-client0 libwayland-cursor0 \
       libwayland-egl1 libxkbcommon0 libdecor-0-0 libegl1
   ```
+
+  Optional, only for `mcrfpy.Tray` (loaded when a game makes a tray; most desktops have them):
+
+  ```bash
+  sudo apt install libgtk-3-0t64 libayatana-appindicator3-1
+  ```
+
+  The binary no longer links libX11: SDL loads it (and Wayland where there is no X server) at
+  run time. The packages to install are unchanged.
 
   The floor is unchanged: Debian 13 / Ubuntu 24.04 (glibc 2.38).
 - **Windows** (`McRogueFace-<v>-Windows.zip`): `SDL3.dll` and `SDL3_mixer.dll`; no SFML DLLs,
