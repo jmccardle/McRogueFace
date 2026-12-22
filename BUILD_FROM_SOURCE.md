@@ -38,7 +38,9 @@ checks SDL's generated `SDL_build_config.h` for the drivers the engine promises 
 XInput2/Xcursor/Xrandr/Xfixes, Wayland, GLX/EGL, ALSA, PulseAudio, PipeWire) and fails naming
 the missing `-dev` package. (`libudev-dev` is not among the asserted ones: SDL builds its udev
 device support when the header is there; the engine uses no subsystem that needs it, and it is
-listed so the build matches the release host's.)
+listed so the build matches the release host's.) It also fails if SDL was configured with
+its dummy tray (`SDL_TRAY_DUMMY`): `mcrfpy.Tray` needs SDL's own, which needs no `-dev`
+package (it loads AppIndicator and GTK 3 when a tray is made).
 SDL_mixer is built with its own decoders only (WAV, FLAC, MP3, Ogg Vorbis): no codec library is
 needed. libtcod-headless is built without SDL.
 
@@ -305,6 +307,6 @@ libz/libstdc++/libm/libgcc_s/libc with no RUNPATH.
 
 The executable links `libfreetype.so.6` and the C/C++ runtime, and no window-system library;
 the bundled libtcod needs `libz.so.1`. SDL loads the rest at run time (libX11 and its
-extensions, GL, ALSA; PipeWire, PulseAudio and Wayland when present). CPython's extension modules need a few more
+extensions, GL, ALSA; PipeWire, PulseAudio and Wayland when present; GTK 3 and AppIndicator when a game makes a tray icon). CPython's extension modules need a few more
 (`libzstd.so.1`/`libuuid.so.1` for `_zstd`/`_uuid`, ...). The package lists are in README.md.
 Python, libtcod, SDL3 and SDL3_mixer are bundled in `lib/`; libghostty-vt is linked statically.

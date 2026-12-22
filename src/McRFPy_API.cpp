@@ -57,6 +57,7 @@
 #include "PyTimer.h"
 #include "PyWindow.h"
 #include "PyCapabilities.h"   // #732 S1
+#include "PyTray.h"     // #732 S4a
 #include "PySceneObject.h"
 #include "PyFOV.h"
 #include "PyTransition.h"
@@ -353,6 +354,8 @@ static int mcrfpy_set_default_texture(PyObject* self, PyObject* value, void* clo
     return 0;
 }
 
+static PyObject* mcrfpy_get_trays(PyObject*, void*) { return PyTray::open_trays(); }   // #732 S4a
+
 static PyGetSetDef mcrfpy_module_getset[] = {
     {"current_scene", mcrfpy_get_current_scene, mcrfpy_set_current_scene,
      MCRF_PROPERTY(current_scene,
@@ -362,6 +365,10 @@ static PyGetSetDef mcrfpy_module_getset[] = {
     {"scenes", mcrfpy_get_scenes, NULL,
      MCRF_PROPERTY(scenes,
          "Tuple of all registered Scene objects (tuple, read-only)."
+     ), NULL},
+    {"trays", mcrfpy_get_trays, NULL,
+     MCRF_PROPERTY(trays,
+         "Tuple of the open Tray objects, oldest first (tuple, read-only)."
      ), NULL},
     {"timers", mcrfpy_get_timers, NULL,
      MCRF_PROPERTY(timers,
@@ -943,6 +950,7 @@ void McRFPy_API::release_python_references()
 
     // Owners of game objects first, so what they release can still reach the statics.
     if (game) game->releasePythonReferences();
+    PyTray::closeAll();   // #732 S4a: open trays, their callbacks and icons
     PySceneClass::release_registry();
     // A children view (scene.children held in a global) shares its owner's vector, so
     // no one may report the children to the GC (#441) and a cycle through them -- a
@@ -1111,6 +1119,8 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*what this build can do on this host (#732): the type of mcrfpy.capabilities*/
         &mcrfpydef::PyCapabilitiesType,
+        /*tray icon (#732 S4a); TrayEntry/TrayMenu exported for isinstance, not constructible*/
+        &mcrfpydef::PyTrayType, &mcrfpydef::PyTrayEntryType, &mcrfpydef::PyTrayMenuType,
 
         /*scene class*/
         &PySceneType,
@@ -1201,6 +1211,13 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     PyWindowType.tp_methods = PyWindow::methods;
     PyWindowType.tp_getset = PyWindow::getsetters;
     
+    // #732 S4a: tray
+    mcrfpydef::PyTrayType.tp_methods = PyTray::methods;
+    mcrfpydef::PyTrayType.tp_getset = PyTray::getsetters;
+    mcrfpydef::PyTrayEntryType.tp_getset = PyTrayEntry::getsetters;
+    mcrfpydef::PyTrayMenuType.tp_methods = PyTrayMenu::methods;
+    mcrfpydef::PyTrayMenuType.tp_getset = PyTrayMenu::getsetters;
+
     // Set up PySceneType methods and getsetters
     PySceneType.tp_methods = PySceneClass::methods;
     PySceneType.tp_getset = PySceneClass::getsetters;

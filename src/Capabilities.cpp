@@ -4,6 +4,7 @@
 #include "GameEngine.h"
 #include "McRFPy_API.h"
 #include "McRogueFaceVersion.h"
+#include "PyTray.h"   // mcrf::trayCapability (#732 S4a)
 #include "Audio.h"
 #include "audio/AudioBackend.h"
 #include "platform/Platform.h"
@@ -53,7 +54,24 @@ constexpr const char* kNotBuilt = "not built yet (#732)";
 struct Row {
     const char* name;
     std::string (*reason)();
+    // A limit of an available capability, for report() only ("yes (<note>)"); why() stays "".
+    std::string (*note)() = nullptr;
 };
+
+std::string trayReason()
+{
+    std::string why;
+    return mcrf::trayCapability(&why) ? std::string() : why;
+}
+
+std::string trayNote()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+    return "AppIndicator, the Linux tray, shows no tooltip";
+#else
+    return "";
+#endif
+}
 
 const std::vector<Row>& rows()
 {
@@ -67,7 +85,7 @@ const std::vector<Row>& rows()
         {"desktop_pointer", [] { return windowReason(Feature::DesktopPointer); }},
         {"window_click_through", [] { return std::string(kNotBuilt); }},
         {"multiple_windows", [] { return std::string(kNotBuilt); }},
-        {"tray", [] { return std::string(kNotBuilt); }},
+        {"tray", trayReason, trayNote},
         {"global_hotkey", [] { return std::string(kNotBuilt); }},
         {"global_hotkey_release", [] { return std::string(kNotBuilt); }},
         {"rasterizer", [] { return deviceReason("rasterizer", &render::Caps::rasterizer); }},
@@ -176,7 +194,8 @@ std::string report()
     line("renderer", value(renderer()));
     for (const Row& r : rows()) {
         const std::string reason = r.reason();
-        line(r.name, reason.empty() ? "yes" : "no: " + reason);
+        const std::string note = reason.empty() && r.note ? r.note() : "";
+        line(r.name, !reason.empty() ? "no: " + reason : note.empty() ? "yes" : "yes (" + note + ")");
     }
     return out;
 }

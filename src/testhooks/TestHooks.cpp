@@ -15,6 +15,7 @@
 #include "PyWrap.h"
 #include "McRFPy_Doc.h"
 #include "TerminalLayer.h"
+#include "PyTray.h"   // #732 S4a: tray_click
 #include "UIFrame.h"
 #include "widgets/SceneTreeModel.h"
 #include "widgets/UIButton.h"
@@ -1311,7 +1312,17 @@ PyObject* renderDeferredProbe(PyObject*, PyObject*)
     return out.release();
 }
 
+// tray_click(entry): as a user's click on a tray menu entry (SDL_ClickTrayEntry, #732 S4a): a
+// checkbox toggles at once; the click is queued and its on_click runs after the next frame's input.
+PyObject* trayClick(PyObject*, PyObject* entry)
+{
+    if (!PyTrayEntry::click(entry)) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
+    {"tray_click", trayClick, METH_O,
+     MCRF_METHOD(_mcrf_testhooks, tray_click, MCRF_SIG("(entry: TrayEntry)", "None"), MCRF_DESC("Click a tray menu entry as a user would (SDL_ClickTrayEntry): a checkbox toggles now, on_click runs after the next frame's input."))},
     {"panel_open", panelOpen, METH_VARARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_open, MCRF_SIG("(x: float, y: float, w: float, h: float)", "None"), MCRF_DESC("Open a native Panel holding a TextArea on the engine overlay."))},
     {"panel_state", panelState, METH_NOARGS,

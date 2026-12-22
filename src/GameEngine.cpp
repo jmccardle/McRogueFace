@@ -26,6 +26,7 @@
 #include "ViewMapping.h"  // #730
 #include "PyWrap.h"      // #755 S5: mcrf::PyRef
 #include "UIFrame.h"     // #730: the engine overlay's root
+#include "PyTray.h"     // #732 S4a: tray clicks and close at exit
 #ifdef __EMSCRIPTEN__
 #include <emscripten/html5.h>
 #endif
@@ -362,6 +363,10 @@ void GameEngine::cleanup()
 {
     if (cleaned_up) return;
     cleaned_up = true;
+
+    // #732 S4a: tray icons go first, while the window system is up (the run may end in _Exit,
+    // which would leave the icon's files and its D-Bus registration behind).
+    PyTray::closeAll();
     
     // Clear all animations first (RAII handles invalidation)
     AnimationManager::getInstance().clear();
@@ -735,6 +740,8 @@ void GameEngine::doFrame()
 
     if (!headless) {
         sUserInput();
+        if (McRFPy_API::exitPending()) return;
+        PyTray::dispatchClicks();   // #732 S4a: clicks SDL queued during the event pump
         if (McRFPy_API::exitPending()) return;
         TerminalLayer::flushPendingKeys();   // #564: the end of this frame's input
         if (McRFPy_API::exitPending()) return;

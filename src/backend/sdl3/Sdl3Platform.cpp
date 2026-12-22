@@ -61,6 +61,11 @@ void initVideo()
 {
     static const bool main_ready = [] {
         SDL_SetMainReady();
+        // #732 S4a: the engine ends the run on a window's close request, never on SDL's quit
+        // for the last window. With a tray icon open SDL would hold that quit back until the
+        // tray goes, and destroying the last tray while every window is hidden would send one:
+        // a tray must never change when the run ends.
+        SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
         // Q3: X11 before Wayland. A hint, so SDL_VIDEO_DRIVER in the environment still wins.
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
