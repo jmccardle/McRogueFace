@@ -80,3 +80,9 @@ Edits to existing tests, each with its reason.
   exactly three dot-separated parts, so a pre-release version (`0.7.0-preview.1`) failed it. It
   now accepts MAJOR.MINOR.PATCH with an optional pre-release suffix (`-dev`, `-preview.1`,
   `-rc.2`), the forms `tools/release.sh` accepts.
+
+- `tests/run_tests.py` (release 0.7.0-preview.1): `SERIAL_TESTS` runs
+  `unit/music_duration_position_test.py` and `unit/sound_pitch_live_test.py` in the serial phase
+  (after the parallel one, as `packaging/`). They time audio playback against the wall clock on
+  SDL's dummy driver, which falls behind on a busy machine: two of three `make release` runs failed
+  them at load 7-9; each passes alone. Their checks are unchanged.

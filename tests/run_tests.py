@@ -106,6 +106,16 @@ DEMO_TIMEOUT = 60  # seconds
 # the same tests also build tarballs and probe them, which is the heaviest I/O in the suite.
 SERIAL_DIRS = ('packaging',)
 
+# Single tests that run in the serial phase too. They measure audio playback against the wall
+# clock, and SDL's dummy audio driver (the suite's, run_entry) paces itself with timer sleeps: on
+# a machine the parallel phase keeps busy its thread falls behind and the ratios fail (seen in
+# `make release` for 0.7.0-preview.1 at load 7-9; each passes alone).
+SERIAL_TESTS = ('unit/music_duration_position_test.py', 'unit/sound_pitch_live_test.py')
+
+
+def runs_serially(e):
+    return e.dir in SERIAL_DIRS or f"{e.dir}/{e.name}" in SERIAL_TESTS
+
 # Entries of BUILD_DIR that a worker's scratch directory links to. Everything else in
 # BUILD_DIR is build-system state or output a test might write to (save/,
 # test_screenshots/, *.png ...), and each worker must have its own. Executables are linked
@@ -727,7 +737,7 @@ def main():
     print(f"Build: {BUILD_DIR}")
     print(f"Testing: {', '.join(dirs_to_test)} (timeout: {effective_timeout:.0f}s)")
     if jobs > 1:
-        print(f"Jobs: {jobs} (private Xvfb each; serial afterwards: {', '.join(SERIAL_DIRS)})")
+        print(f"Jobs: {jobs} (private Xvfb each; serial afterwards: {', '.join(SERIAL_DIRS + SERIAL_TESTS)})")
     if args.shard:
         print(f"Shard: {args.shard[0]}/{args.shard[1]} ({len(entries)} tests)")
     print("=" * 60)
@@ -781,7 +791,7 @@ def main():
                 displays.append(display)
                 workdirs.append(make_worker_dir(k))
 
-            parallel = [e for e in entries if e.skip is None and e.dir not in SERIAL_DIRS]
+            parallel = [e for e in entries if e.skip is None and not runs_serially(e)]
             # Longest budgets first, so a 120 s test does not start last and set the wall time.
             work = queue.Queue()
             for e in sorted(parallel, key=lambda e: -e.timeout):
@@ -822,7 +832,7 @@ def main():
             # Serial phase: in BUILD_DIR itself, one test at a time, on worker 0's display.
             serial_env = {'DISPLAY': displays[0], **NO_INHERITED_DISPLAY}
             for e in entries:
-                if e.skip is None and e.dir in SERIAL_DIRS:
+                if e.skip is None and runs_serially(e):
                     run_entry(e, BUILD_DIR, serial_env)
             flush_ready()
         finally:
