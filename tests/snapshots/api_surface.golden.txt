@@ -1933,7 +1933,7 @@ submodule clipboard
   meth move :: move(dx, dy) or (delta) -> None
   meth orbit_camera :: orbit_camera(angle: float = 0.0, distance: float = 10.0, height: float = 5.0) -> None
   meth place_blocking :: place_blocking(grid_pos: tuple[int, int], footprint: tuple[int, int], walkable: bool = False, transparent: bool = False) -> None
-  meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom: int = 2) -> None
+  meth project_all_voxels_to_nav :: project_all_voxels_to_nav(headroom: int = 2, reference: float | None = None) -> None
   meth project_voxel_to_nav :: project_voxel_to_nav(voxel_grid: VoxelGrid, headroom: int = 2, reference: float | None = None) -> None
   meth realign :: realign() -> None
   meth remove_billboard :: remove_billboard(billboard: Billboard, /) -> None
