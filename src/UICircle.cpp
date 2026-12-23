@@ -121,7 +121,7 @@ void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     if (!visible) return;
 
     // #692: the shape holds the layout placement (centred on position); drawAffine()
-    // turns it about position + origin
+    // places it at pos - S*origin and turns it about pos
     shape.setPosition(position);
     shape.setOrigin(radius, radius);
     shape.setRotation(0);

@@ -369,6 +369,38 @@ for name, mk in (("Frame", mk_frame), ("Caption", mk_caption), ("Circle", mk_cir
             check(pixel(pt) == COL, f"{tag}: pixel at local {inside[0]} (screen {pt}) is {pixel(pt)}, not drawn")
 
 
+# ---------------------------------------------------------------------------------------------
+print("5. a Frame with an origin: its children sit at its top-left on every render path")
+# Plain, clip_children and cache_subtree must agree: the children's space starts at the
+# unrotated frame's top-left, pos - origin (here (360, 270)), never at pos (400, 300).
+PARENT_COL = (40, 60, 90)
+CHILD_COL = (250, 220, 30)
+want_px = {(x, y) for x in range(380, 410) for y in range(285, 305)}
+results = {}
+for mode in ("plain", "clip_children", "cache_subtree"):
+    clear_scene()
+    holder = mcrfpy.Frame(pos=(400, 300), size=(160, 120), fill_color=PARENT_COL)
+    holder.origin = (40, 30)
+    if mode == "clip_children":
+        holder.clip_children = True
+    elif mode == "cache_subtree":
+        holder.cache_subtree = True
+    child = mcrfpy.Frame(pos=(20, 15), size=(30, 20), fill_color=CHILD_COL)
+    holder.children.append(child)
+    scene.children.append(holder)
+    c_hits = []
+    child.on_click = lambda pos, button, action: c_hits.append(action)
+    shoot()
+    drawn = {(x, y) for x in range(340, 480) for y in range(250, 360) if pixel((x, y)) == CHILD_COL}
+    hit_in = clicked(c_hits, (395, 295))
+    hit_at_pos = clicked(c_hits, (430, 322))   # where a child drawn at pos would be
+    results[mode] = (frozenset(drawn), hit_in, hit_at_pos)
+    check(drawn == want_px, f"{mode}: child drawn at {min(drawn, default=None)}..{max(drawn, default=None)}, "
+                            f"want (380, 285)..(409, 304)")
+    check(hit_in and not hit_at_pos, f"{mode}: child click at its drawn place {hit_in}, at pos {hit_at_pos}")
+check(len(set(results.values())) == 1, f"child pixels / clicks differ between render paths: "
+      f"{ {m: (len(r[0]), r[1], r[2]) for m, r in results.items()} }")
+
 if failures:
     print(f"FAIL: {len(failures)} failure(s)")
     for msg in failures:

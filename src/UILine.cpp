@@ -128,7 +128,8 @@ void UILine::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     quad.setFillColor(render_color);
 
     // #692 (Review B2): the points stay in unrotated parent coordinates and drawAffine()
-    // turns them about pos + origin; the parent offset is applied outside the rotation.
+    // places them at pos - S*origin and turns them about pos; the parent offset is applied
+    // outside the rotation.
     quad.draw(ctx, drawAffine(offset));
 }
 

@@ -56,7 +56,7 @@ public:
 
     PyObjectsEnum derived_type() override final;
     
-    // Geometry (#692): local (0, 0) is the top-left; local units are drawn (scaled) pixels
+    // Geometry (#692): local (0, 0) is the top-left; local units are texture pixels
     mcrf::FloatRect localBounds() const override;   // texture pixels (#692: local is unscaled)
     mcrf::Vector2f localScale() const override { return sprite.getScale(); }
     mcrf::FloatRect layoutBounds() const override;

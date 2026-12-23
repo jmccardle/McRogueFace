@@ -144,7 +144,7 @@ void UIArc::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
     }
 
     // #692: the vertices stay in unrotated parent coordinates (around `center`, which is
-    // `position`); drawAffine() turns them about pos + origin.
+    // `position`); drawAffine() places them at pos - S*origin and turns them about pos.
     auto placed = ctx.push(drawAffine(offset));
     ctx.draw(vertices);
 }
