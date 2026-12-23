@@ -102,14 +102,15 @@ bool UIFrame::rendersToTexture() const
 mcrf::Vector2f UIFrame::localToChildren(mcrf::Vector2f local) const
 {
     if (rendersToTexture()) return local - childrenOffset();
-    // Plain path: children are drawn at offset + position, unrotated (open question 4).
-    return localToParentPoint(local) - position - childrenOffset();
+    // Plain path: children are drawn unrotated (open question 4), at the unrotated frame's
+    // top-left, position + anchorShift(): where the texture path puts them at rotation 0.
+    return localToParentPoint(local) - position - anchorShift() - childrenOffset();
 }
 
 mcrf::Vector2f UIFrame::childrenToLocal(mcrf::Vector2f c) const
 {
     if (rendersToTexture()) return c + childrenOffset();
-    return parentToLocal(c + childrenOffset() + position);
+    return parentToLocal(c + childrenOffset() + position + anchorShift());
 }
 
 void UIFrame::move(float dx, float dy)
@@ -283,7 +284,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // rotate with parent. Use clip_children=True or cache_subtree=True if you need
         // children to rotate with the frame.
         for (auto drawable : *children) {
-            drawable->render(offset + position + childrenOffset(), ctx);  // Use `position` as source of truth
+            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);  // #692: the unrotated top-left
         }
     }
 
@@ -342,7 +343,7 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
         auto pass = ctx.beginPass(*group, mcrf::Color::Transparent, ctx.view());
         box.draw(ctx, drawAffine(offset));
         for (auto drawable : *children) {
-            drawable->render(offset + position + childrenOffset(), ctx);
+            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);
         }
     }
 

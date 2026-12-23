@@ -1,11 +1,13 @@
 """#692 (#730 step 2): one origin convention. Drawn pixels, click hits and `bounds` agree.
 
-Every drawable has a local space whose (0, 0) is its `pos` while unrotated, and
+Every drawable has a local space (a box's (0, 0) is its top-left; a Circle's or Arc's centre, a
+Line's midpoint), and, since the #692 follow-up restored 0.6.0's anchor convention,
 
-    parent = pos + origin + R(rotation) * (local - origin)
+    parent = pos + R(rotation) * S(scale) * (local - origin)
 
-so `origin` is only the rotation pivot: with rotation 0 it has no effect at all. render(), the
-click test, the hover test and `bounds` all derive from that one transform.
+so `pos` is where the local point `origin` lands (origin in unscaled units: a Sprite's are
+texture pixels; S is a Sprite's scale, 1 for every other type). render(), the click test, the
+hover test and `bounds` all derive from that one transform.
 
 For each type (Frame, Sprite at scale 1 and 3, Caption, Circle, Arc, Line, GridView; Sprite and
 Caption also with a shader) x rotation {0, 30, 90} x origin {(0, 0), non-zero} x {scene child,
@@ -14,7 +16,7 @@ child of an offset Frame}, the scene is drawn (screenshot), then:
   * drawn pixels and click hits agree, to within 1 px of the drawn edge (Caption: every glyph
     pixel is a hit and every hit is inside `bounds`, since the hit shape is the ink box);
   * `global_bounds` is the box of the drawn pixels, to within 1 px;
-  * with rotation 0, the drawn pixels do not move when `origin` changes;
+  * with rotation 0, changing `origin` from (0, 0) moves the drawn pixels by exactly -S * origin;
   * the drawn pixels do not depend on whether the drawable is a scene child or sits at the
     same screen place inside an offset Frame.
 
@@ -121,6 +123,9 @@ TYPES = [
     ("Line", make_line, False),
     ("GridView", make_grid, False),
 ]
+
+
+SCALE = {"Sprite@3": 3, "Sprite@3+shader": 3}   # S in the formula; 1 for the rest
 
 
 def clear_scene():
@@ -244,8 +249,12 @@ for name, make, text_like in TYPES:
                   f"{name} rot={rotation:g} origin={origin}: drawn pixels differ between a scene "
                   f"child and the same place inside an offset Frame")
         if rotation == 0:
-            check(results[(ORIGINS[0], False)] == results[(ORIGINS[1], False)],
-                  f"{name} rot=0: drawn pixels move when origin changes {ORIGINS[0]} -> {ORIGINS[1]}")
+            # #692 follow-up (anchor): origin moves the unrotated drawable by -S * origin.
+            sc = SCALE.get(name, 1)
+            dx, dy = -int(ORIGINS[1][0] * sc), -int(ORIGINS[1][1] * sc)
+            check(shift(results[(ORIGINS[0], False)], dx, dy) == results[(ORIGINS[1], False)],
+                  f"{name} rot=0: origin {ORIGINS[0]} -> {ORIGINS[1]} does not move the drawn pixels by "
+                  f"exactly ({dx}, {dy})")
     print(f"   {name}: done ({len(failures)} failure(s) so far)")
 
 
@@ -278,12 +287,12 @@ check((kid.x, kid.y) == before == (45, 35),
 print("3. N5: Sprite bounds before the first draw")
 s = mcrfpy.Sprite(pos=(10, 20), texture=TEX, sprite_index=0)
 s.scale = 2.0
-s.origin = (24, 16)       # drawn pixels: the centre of the 48x32 sprite
+s.origin = (12, 8)        # texture pixels: the centre of the 24x16 texture (48x32 drawn)
 s.rotation = 90
 (sx, sy), (sw, sh) = s.bounds
-# turned a quarter about (10+24, 20+16) = (34, 36): 32 wide, 48 tall, centred there
-check(abs(sx - 18) < 0.01 and abs(sy - 12) < 0.01 and abs(sw - 32) < 0.01 and abs(sh - 48) < 0.01,
-      f"Sprite bounds before any draw: {s.bounds} != ((18, 12), (32, 48))")
+# the centre is placed at pos (10, 20) and turned a quarter: 32 wide, 48 tall, centred there
+check(abs(sx + 6) < 0.01 and abs(sy + 4) < 0.01 and abs(sw - 32) < 0.01 and abs(sh - 48) < 0.01,
+      f"Sprite bounds before any draw: {s.bounds} != ((-6, -4), (32, 48))")
 
 print("4. Viewport3D: bounds = (pos, size), clicks inside it, scene child and in a Frame")
 for nested in (False, True):
@@ -308,7 +317,8 @@ for nested in (False, True):
 print("5. #692 item 3: a Caption aligned in a Frame does not move with origin or rotation")
 # Alignment places `pos` from the layout size, so the ink box sits at pos + its own offset
 # (the glyph bearing and baseline): that is a layout question outside this test. What the
-# origin convention guarantees is that origin and rotation never move the aligned pos.
+# origin convention guarantees is that origin and rotation never move the aligned pos; origin
+# (the anchor) moves the drawn text by exactly -origin.
 clear_scene()
 holder = mcrfpy.Frame(pos=(100, 100), size=(300, 120))
 cap = mcrfpy.Caption(text="Centre me", align=mcrfpy.Alignment.CENTER)
@@ -319,7 +329,8 @@ before = (cap.x, cap.y, tuple(cap.bounds[0]), tuple(cap.bounds[1]))
 cap.origin = (10, 5)
 holder.w = 300   # realigns children
 after = (cap.x, cap.y, tuple(cap.bounds[0]), tuple(cap.bounds[1]))
-check(after == before, f"aligned Caption moved when origin changed: {before} -> {after}")
+want = (before[0], before[1], (before[2][0] - 10, before[2][1] - 5), before[3])
+check(after == want, f"aligned Caption with origin (10, 5): {before} -> {after}, want {want}")
 cap.rotation = 45
 holder.w = 300
 check((cap.x, cap.y) == before[:2], f"aligned Caption pos moved when rotated: {before[:2]} -> {(cap.x, cap.y)}")

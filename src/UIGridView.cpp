@@ -681,8 +681,8 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 // #563: composite the premultiplied raster once, at the view's opacity -- colour and alpha alike,
 // which a shader receives as gl_Color = (o, o, o, o). (Before #563 a view's opacity was never
 // applied: the output sprite was always drawn at full opacity.)
-// #692: `output` holds the layout placement (the box's top-left); drawAffine() turns it
-// about pos + origin.
+// #692: `output` holds the layout placement (the box's top-left at pos); drawAffine() places
+// it at pos - S*origin and turns it about pos.
 void UIGridView::drawOutput(mcrf::render::RenderContext& ctx, mcrf::Vector2f offset)
 {
     const auto o = static_cast<std::uint8_t>(255 * opacity);

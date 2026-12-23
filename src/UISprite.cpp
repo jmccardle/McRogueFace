@@ -88,7 +88,7 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
     sprite.setColor(color);
 
     // #692: `sprite` holds the layout placement (position and scale, never origin or
-    // rotation); drawAffine() adds the rotation about the origin.
+    // rotation); drawAffine() moves it by -scale * origin and turns it about position.
     sprite.setOrigin(0, 0);
     sprite.setRotation(0);
 
@@ -139,9 +139,14 @@ void UISprite::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx, c
         mcrf::render::Pipeline p;
         p.shader = shader->program.handle();
         p.blend = mcrf::render::Blend::Premultiplied;
-        result_sprite.draw(ctx, intermediate->handle(),
-                           mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset) * localToParent(),
-                           p, values);
+        // The intermediate holds drawn (scaled) pixels, so it is placed without the scale:
+        // translate(offset + position) * R * translate(-scale * origin).
+        mcrf::render::Affine2D placed = mcrf::render::Affine2D{} * mcrf::render::Affine2D::translate(offset)
+                                        * mcrf::render::Affine2D::translate(position);
+        if (rotation != 0.0f) placed = placed * mcrf::render::Affine2D::rotate(rotation);
+        const mcrf::Vector2f shift = anchorShift();
+        if (shift.x != 0.0f || shift.y != 0.0f) placed = placed * mcrf::render::Affine2D::translate(shift);
+        result_sprite.draw(ctx, intermediate->handle(), placed, p, values);
     } else {
         // Standard rendering path (no shader)
         sprite.draw(ctx, handle, drawAffine(offset));
@@ -227,18 +232,20 @@ PyObjectsEnum UISprite::derived_type()
     return PyObjectsEnum::UISPRITE;
 }
 
+// #692: a Sprite's local space is its texture pixels; localScale() (its scale) takes them to
+// drawn pixels, about the origin.
 mcrf::FloatRect UISprite::localBounds() const
 {
     const mcrf::FloatRect lb = sprite.getLocalBounds();
-    const mcrf::Vector2f s = sprite.getScale();
-    return mcrf::FloatRect(0.f, 0.f, lb.width * s.x, lb.height * s.y);
+    return mcrf::FloatRect(0.f, 0.f, lb.width, lb.height);
 }
 
-// The unrotated box at pos. Computed, not read from `sprite`, so it never depends on a draw.
+// The drawn size at pos. Computed, not read from `sprite`, so it never depends on a draw.
 mcrf::FloatRect UISprite::layoutBounds() const
 {
-    const mcrf::FloatRect lb = localBounds();
-    return mcrf::FloatRect(position.x, position.y, lb.width, lb.height);
+    const mcrf::FloatRect lb = sprite.getLocalBounds();
+    const mcrf::Vector2f s = sprite.getScale();
+    return mcrf::FloatRect(position.x, position.y, lb.width * s.x, lb.height * s.y);
 }
 
 void UISprite::move(float dx, float dy)

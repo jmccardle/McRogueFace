@@ -1065,37 +1065,42 @@ void UIDrawable::removeFromParent() {
     updatePyIdentityPin();
 }
 
-// #692: the one origin convention (UIDrawable.h). origin is only the pivot, so an
-// unrotated drawable is a plain translation whatever its origin.
-// #755: combined step for step as sf::Transform's translate/rotate combine (the matrix is
-// bit-identical to the sf::Transform this used to return).
+// #692: the one origin convention (UIDrawable.h): position + R * S * (local - origin).
+// #755: combined step for step as sf::Transform's translate/rotate/scale combine; with
+// origin (0, 0) and scale 1 the matrix is bit-identical to the sf::Transform this used to return.
 mcrf::render::Affine2D UIDrawable::localToParent() const {
     using mcrf::render::Affine2D;
     Affine2D t = Affine2D{} * Affine2D::translate(position);
-    if (rotation != 0.0f) {
-        t = t * Affine2D::translate(origin);
-        t = t * Affine2D::rotate(rotation);
-        t = t * Affine2D::translate(-origin);
-    }
+    if (rotation != 0.0f) t = t * Affine2D::rotate(rotation);
+    const mcrf::Vector2f s = localScale();
+    if (s.x != 1.0f || s.y != 1.0f) t = t * Affine2D::scale(s);
+    if (origin.x != 0.0f || origin.y != 0.0f) t = t * Affine2D::translate(-origin);
     return t;
 }
 
 // The point versions do their own arithmetic: hit-testing and bounds need nothing from a
 // renderer (they work in the null backend, which has none).
 mcrf::Vector2f UIDrawable::localToParentPoint(mcrf::Vector2f l) const {
-    if (rotation == 0.0f) return position + l;
+    const mcrf::Vector2f s = localScale();
+    const mcrf::Vector2f d((l.x - origin.x) * s.x, (l.y - origin.y) * s.y);
+    if (rotation == 0.0f) return position + d;
     const double rad = rotation * 3.14159265358979323846 / 180.0;
-    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
-    const mcrf::Vector2f d = l - origin;
-    return position + origin + mcrf::Vector2f(c * d.x - s * d.y, s * d.x + c * d.y);
+    const float c = static_cast<float>(std::cos(rad)), sn = static_cast<float>(std::sin(rad));
+    return position + mcrf::Vector2f(c * d.x - sn * d.y, sn * d.x + c * d.y);
 }
 
+// The inverse. A zero scale has none: the drawable covers no area, and every point maps to
+// a non-finite local point, which no hit shape contains.
 mcrf::Vector2f UIDrawable::parentToLocal(mcrf::Vector2f p) const {
-    if (rotation == 0.0f) return p - position;
-    const double rad = rotation * 3.14159265358979323846 / 180.0;
-    const float c = static_cast<float>(std::cos(rad)), s = static_cast<float>(std::sin(rad));
-    const mcrf::Vector2f d = p - position - origin;   // R^-1 = R(-rotation)
-    return origin + mcrf::Vector2f(c * d.x + s * d.y, -s * d.x + c * d.y);
+    mcrf::Vector2f d = p - position;
+    if (rotation != 0.0f) {
+        const double rad = rotation * 3.14159265358979323846 / 180.0;
+        const float c = static_cast<float>(std::cos(rad)), sn = static_cast<float>(std::sin(rad));
+        d = mcrf::Vector2f(c * d.x + sn * d.y, -sn * d.x + c * d.y);   // R^-1 = R(-rotation)
+    }
+    const mcrf::Vector2f s = localScale();
+    if (s.x != 1.0f || s.y != 1.0f) d = mcrf::Vector2f(d.x / s.x, d.y / s.y);
+    return origin + d;
 }
 
 mcrf::FloatRect UIDrawable::boundsOfLocalPoints(const mcrf::Vector2f* pts, size_t n) const {
@@ -1120,11 +1125,12 @@ mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {
     using mcrf::render::Affine2D;
     Affine2D t = Affine2D{} * Affine2D::translate(offset);
     if (rotation != 0.0f) {
-        const mcrf::Vector2f pivot = position + origin;
-        t = t * Affine2D::translate(pivot);
+        t = t * Affine2D::translate(position);
         t = t * Affine2D::rotate(rotation);
-        t = t * Affine2D::translate(-pivot);
+        t = t * Affine2D::translate(-position);
     }
+    const mcrf::Vector2f shift = anchorShift();
+    if (shift.x != 0.0f || shift.y != 0.0f) t = t * Affine2D::translate(shift);
     return t;
 }
 

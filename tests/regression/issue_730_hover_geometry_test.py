@@ -39,8 +39,8 @@ def hooks(d, name, log):
 # (300 - x, 300 - y), so the box is still (200..300, 200..300) but its children are mirrored.
 s = fresh("h730_rotated_clip")
 log = []
-box = mcrfpy.Frame(pos=(200, 200), size=(100, 100), clip_children=True)
-box.origin = (50, 50)
+box = mcrfpy.Frame(pos=(250, 250), size=(100, 100), clip_children=True)
+box.origin = (50, 50)   # #692: pos places the origin, the centre: the box is 200..300
 box.rotation = 180
 inner = mcrfpy.Frame(pos=(10, 10), size=(20, 20)); hooks(inner, "inner", log)
 over = mcrfpy.Frame(pos=(90, 50), size=(40, 20)); hooks(over, "over", log)   # overflows local x 100..130
@@ -83,11 +83,12 @@ check(log == [("exit", "tip"), ("exit", "panel")], f"overflow: exits, deepest fi
 # Nested under an offset, rotated parent with an origin: a Circle's disc, not its box.
 s = fresh("h730_nested_shape")
 log = []
-holder = mcrfpy.Frame(pos=(300, 300), size=(200, 200))
-holder.origin = (100, 100)
+holder = mcrfpy.Frame(pos=(400, 400), size=(200, 200))
+holder.origin = (100, 100)    # #692: pos places the origin, the centre: the box is 300..500
 holder.rotation = 90
 dot = mcrfpy.Circle(radius=20, center=(50, 100)); hooks(dot, "dot", log)
-holder.children.append(dot)   # plain Frame: children are drawn unrotated, at holder.pos + local
+# plain Frame: children are drawn unrotated, at the unrotated box's top-left (300, 300) + local
+holder.children.append(dot)
 s.children.append(holder)
 automation.moveTo((350, 400))
 check(log == [("enter", "dot")], f"nested circle: entered at its centre (got {log})")
