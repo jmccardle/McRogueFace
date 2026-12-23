@@ -171,6 +171,7 @@ public:
     void assignCell(mcrf::Vector2i cell);
     bool cellPixelSize(mcrf::Vector2f& out) const;  // false when not on a grid
     void assignOpacity(float o);
+    void assignVisible(bool v);   // #739: repaints the grid's views and their caching ancestors
     void assignSpriteOffset(mcrf::Vector2f px);
 
     // Property system for animations. Every name is a readable attribute, in that

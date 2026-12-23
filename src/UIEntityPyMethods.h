@@ -22,7 +22,7 @@ static int UIEntity_set_visible(PyUIEntityObject* self, PyObject* value, void* c
     }
     const int truth_ = PyObject_IsTrue(value);
     if (truth_ < 0) return -1;
-    self->data->sprite.visible = truth_ != 0;
+    self->data->assignVisible(truth_ != 0);  // #739
     return 0;
 }
 

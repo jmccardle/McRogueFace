@@ -684,7 +684,7 @@ int UIParticleEmitter::init(PyUIParticleEmitterObject* self, PyObject* args, PyO
     }
 
     self->data->emitting = (emitting_val != 0);
-    self->data->visible = (visible != 0);
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity_val);
     self->data->initZIndex(z_index, args, kwds, kwlist);
     if (name) self->data->name = name;

@@ -1126,7 +1126,7 @@ bool apply_common(UITextArea* d, const DrawableArgs& k, PyObject* pos_obj, PyObj
         }
         d->click_register(k.click);
     }
-    d->visible = k.visible != 0;
+    d->assignVisible(k.visible != 0);
     d->assignOpacity(static_cast<float>(k.opacity));
     d->initZIndex(k.z_index, args, kwds, kwlist);
     if (k.name) d->name = k.name;

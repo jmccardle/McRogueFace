@@ -2006,7 +2006,7 @@ int Viewport3D::init(PyViewport3DObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Common properties
-    self->data->visible = visible;
+    self->data->assignVisible(visible != 0);
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
     if (name) {
         self->data->name = name;

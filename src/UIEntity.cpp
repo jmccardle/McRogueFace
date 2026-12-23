@@ -391,7 +391,7 @@ int UIEntity::init(PyUIEntityObject* self, PyObject* args, PyObject* kwds) {
     }
 
     // Set other properties (delegate to sprite)
-    self->data->sprite.visible = visible;
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity);  // the setter's clamp, not a raw store (#540)
     if (name) {
         self->data->sprite.name = std::string(name);
@@ -1808,6 +1808,13 @@ bool UIEntity::cellPixelSize(mcrf::Vector2f& out) const
 void UIEntity::assignOpacity(float o)
 {
     sprite.opacity = std::clamp(o, 0.0f, 1.0f);
+    if (auto grid = getGrid()) grid->markCompositeDirty();
+}
+
+void UIEntity::assignVisible(bool v)
+{
+    if (v == sprite.visible) return;   // a same-value write keeps the views' caches
+    sprite.visible = v;
     if (auto grid = getGrid()) grid->markCompositeDirty();
 }
 

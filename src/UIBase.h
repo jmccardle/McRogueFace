@@ -272,7 +272,7 @@ static int UIDrawable_set_visible(T* self, PyObject* value, void* closure)
     }
     const int truth_ = PyObject_IsTrue(value);
     if (truth_ < 0) return -1;
-    self->data->visible = truth_ != 0;
+    self->data->assignVisible(truth_ != 0);  // #739: invalidates caching ancestors
     return 0;
 }
 

@@ -455,7 +455,7 @@ int UICircle::init(PyUICircleObject* self, PyObject* args, PyObject* kwds) {
         self->data->click_register(click_obj);
     }
 
-    self->data->visible = (visible != 0);
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity_val);  // the setter's clamp (#540)
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
 

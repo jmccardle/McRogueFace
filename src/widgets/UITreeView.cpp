@@ -1325,7 +1325,7 @@ int UITreeView::init(PyUITreeViewObject* self, PyObject* args, PyObject* kwds)
     for (const auto& cb : cbs)
         if (cb.obj && !W::setCallable(*cb.slot, cb.obj, cb.name)) return -1;
     if (click && click != Py_None) d->click_register(click);
-    d->visible = visible != 0;
+    d->assignVisible(visible != 0);
     d->assignOpacity(static_cast<float>(opacity));
     d->initZIndex(z_index, args, kwds, kwlist);
     if (name) d->name = name;

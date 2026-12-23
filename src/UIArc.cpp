@@ -539,7 +539,7 @@ int UIArc::init(PyUIArcObject* self, PyObject* args, PyObject* kwds) {
         self->data->click_register(click_handler);
     }
 
-    self->data->visible = (visible != 0);
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity);  // the setter's clamp, not a raw store (#540)
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
 

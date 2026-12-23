@@ -1196,7 +1196,7 @@ int UIGridView::init(PyUIGridViewObject* self, PyObject* args, PyObject* kwds)
     self->data->position = mcrf::Vector2f(x, y);
     self->data->box.setPosition(self->data->position);
     self->data->box.setSize(mcrf::Vector2f(w, h));
-    self->data->visible = visible;
+    self->data->assignVisible(visible != 0);
     self->data->assignOpacity(opacity);  // the setter's clamp, not a raw store (#540)
     self->data->initZIndex(z_index, args, kwds, kwlist);  // #552
     if (name) self->data->UIDrawable::name = std::string(name);

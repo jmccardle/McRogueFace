@@ -310,8 +310,7 @@ bool SceneTreeModel::setChecked(TreeKey key, bool checked)
     if (UIPanel* panel = panelOf(*d)) {
         panel->setPartVisible(*d, checked);
     } else if (d->visible != checked) {
-        d->visible = checked;
-        d->markContentDirty();
+        d->assignVisible(checked);
     }
     ++generation_;   // the row changed: views re-read it
     return true;

@@ -695,7 +695,7 @@ int UIButton::init(PyUIButtonObject* self, PyObject* args, PyObject* kwds)
         }
         d->click_register(click);
     }
-    d->visible = visible != 0;
+    d->assignVisible(visible != 0);
     d->assignOpacity(static_cast<float>(opacity));
     d->initZIndex(z_index, args, kwds, kwlist);
     if (name) d->name = name;

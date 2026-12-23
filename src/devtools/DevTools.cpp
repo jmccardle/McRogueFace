@@ -78,7 +78,7 @@ bool DevTools::showConsole(bool focus)
         console_->position = {0.f, 0.f};
     }
     if (!consoleVisible()) {
-        console_->visible = true;   // (a hidden console is out of the overlay; visible stays true)
+        console_->assignVisible(true);   // (a hidden console is out of the overlay; visible stays true)
         overlay_.add(console_);
         console_->drain();
     }
