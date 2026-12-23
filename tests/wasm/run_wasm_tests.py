@@ -312,8 +312,8 @@ def with_scene_viewport(page, fn):
 #      (250, 550), r 60, 0..270, opaque (50, 200, 100): tests the parent's offset.
 #   D  scene child, centre (700, 550), r 80, 0..90, rotation 90 about its own centre,
 #      opaque (220, 40, 200): rotation turns a point at angle t to t + 90, so it
-#      sweeps 90..180 (lower left). Its own centre is origin (0, 0): since #692 the pivot
-#      is pos + origin, and an Arc's pos is its centre. (This check set origin = centre,
+#      sweeps 90..180 (lower left). Its own centre is origin (0, 0): since #692 origin is
+#      local (the anchor pos places), and an Arc's local (0, 0) is its centre. (This check set origin = centre,
 #      the pre-#692 convention, which pivots about (1400, 1100) and puts D off-screen on
 #      every backend: #756.)
 ARC_SCENE_SRC = (

@@ -152,12 +152,12 @@ check(presses() == [("view", P)], f"off the map: the view's on_click only (got {
 
 # --- rotated grid --------------------------------------------------------------------------------
 reset()
-grid = make_grid()
+grid = make_grid(pos=(132, 132))    # #692: pos places the origin, the view's centre (100..164 unrotated)
 grid.on_cell_click = cell_handler(ret=True)
 grid.origin = (32, 32)
 grid.rotation = 90
 scene.children.append(grid)
-# local L -> parent = pos + origin + R(L - origin); R(90) maps (x, y) to (-y, x) (y down).
+# local L -> parent = pos + R(L - origin); R(90) maps (x, y) to (-y, x) (y down).
 # Cell (0, 0) centre L = (8, 8): L - origin = (-24, -24) -> (24, -24) -> (156, 108).
 # Cell (3, 0) centre L = (56, 8): (24, -24) -> (24, 24) -> (156, 156).
 automation.click((156, 108))

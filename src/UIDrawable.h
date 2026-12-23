@@ -276,7 +276,8 @@ public:
     // Rotation in degrees (clockwise around origin)
     float rotation = 0.0f;
 
-    // Transform origin point (relative to position, pivot for rotation/scale)
+    // The anchor (#692): the local point (unscaled units) that `position` places, and that
+    // rotation and scale turn and grow the drawable about.
     mcrf::Vector2f origin;
 
     // Whether to rotate visually with parent Grid's camera_rotation
@@ -447,13 +448,22 @@ public:
     bool visible = true;      // #87 - visibility flag
     float opacity = 1.0f;     // #88 - opacity (0.0 = transparent, 1.0 = opaque)
     
-    // Geometry (#692, #730). ONE convention for every drawable: a local space whose (0, 0) is
-    // `position` while unrotated (top-left; a Circle's or Arc's centre, a Line's midpoint), and
-    //     parent = position + origin + R(rotation) * (local - origin)
-    // `origin` is a point in local space, in drawn pixels, and only the rotation pivot: with
-    // rotation 0 it has no effect. render(), the click and hover tests and `bounds` all derive
-    // from localToParent(); no type keeps transform code of its own.
+    // Geometry (#692, #730). ONE convention for every drawable, SFML's (and 0.6.0's) anchor:
+    //     parent = position + R(rotation) * S(localScale()) * (local - origin)
+    // `origin` is a point in local space, in unscaled units (a Sprite's are texture pixels):
+    // `position` is where it lands, and rotation and scale turn and grow the drawable about it.
+    // Local (0, 0) is the top-left of a box (a Circle's or Arc's centre, a Line's midpoint), so
+    // with origin (0, 0) `position` is that point. render(), the click and hover tests and
+    // `bounds` all derive from localToParent(); no type keeps transform code of its own.
     mcrf::render::Affine2D localToParent() const;
+    // S in the formula above: how many drawn pixels one local unit is. Only a Sprite scales.
+    virtual mcrf::Vector2f localScale() const { return {1.f, 1.f}; }
+    // Where the unrotated drawable's local (0, 0) lies relative to `position`, in parent
+    // pixels: -S * origin. Geometry kept in layout coordinates is drawn shifted by it.
+    mcrf::Vector2f anchorShift() const {
+        const mcrf::Vector2f s = localScale();
+        return mcrf::Vector2f(-s.x * origin.x, -s.y * origin.y);
+    }
     mcrf::Vector2f localToParentPoint(mcrf::Vector2f local) const;   // localToParent() applied to one point
     mcrf::Vector2f parentToLocal(mcrf::Vector2f p) const;             // its inverse
     // The axis-aligned parent-space box of local points (the corners of a shape, its extremes).
@@ -462,8 +472,8 @@ public:
     virtual mcrf::FloatRect localBounds() const = 0;
     // The hit shape, in local space (default: localBounds()).
     virtual bool containsLocal(mcrf::Vector2f local) const { return localBounds().contains(local); }
-    // The size API (#89, Review B1): the unrotated box in parent space, independent of origin
-    // and rotation. w / h / size, alignment, animation and grid_size read it.
+    // The size API (#89, Review B1): the box at `position` with the drawn size, independent of
+    // origin and rotation. w / h / size, alignment, animation and grid_size read it.
     virtual mcrf::FloatRect layoutBounds() const = 0;
     // The axis-aligned box of what is drawn, in parent space: `bounds`. The default transforms
     // localBounds(); shapes that are not boxes (Circle, Arc, Line) give their exact box.
@@ -473,11 +483,12 @@ public:
     virtual mcrf::Vector2f localToChildren(mcrf::Vector2f local) const { return local; }
     virtual mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const { return c; }   // its exact inverse
     virtual bool clipsChildren() const { return false; }
-    // The draw transform for geometry kept in unrotated parent (layout) coordinates -- the
-    // shape / sprite / text / vertex positions each type stores, which never carry origin or
-    // rotation: translate(offset) * localToParent() * translate(-position). #755: combined
-    // step for step as the sf::Transform it replaces (drawTransform, gone in S4) was, so the
-    // matrix is the same to the last bit.
+    // The draw transform for geometry kept in layout coordinates -- the shape / sprite / text /
+    // vertex positions each type stores: position + S * local, never carrying origin or
+    // rotation. It is translate(offset) * localToParent() * S^-1 * translate(-position), built
+    // without the inverse: translate(offset) * [rotate about position] * translate(anchorShift()).
+    // #755: with origin (0, 0) it is combined step for step as the sf::Transform it replaced
+    // (drawTransform, gone in S4) was, so the matrix is the same to the last bit.
     mcrf::render::Affine2D drawAffine(mcrf::Vector2f offset) const;
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset

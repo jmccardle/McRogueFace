@@ -1694,8 +1694,9 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 # FIRST; the view's on_click runs only if it returned falsy. The wheel never reaches it.
 # on_cell_enter/on_cell_exit receive only (cell_pos: Vector); hovered_cell is already updated.
 
-# Origin (#692): parent = pos + origin + R(rotation)·(local - origin). origin is only the
-# rotation pivot (rotation 0: it moves nothing), in drawn pixels (Sprite: scaled pixels).
+# Origin (#692): parent = pos + R(rotation)·S·(local - origin), S = a Sprite's scale (else 1).
+# origin is the anchor (0.6's convention): pos places it, rotation and scale turn and grow
+# about it. In local unscaled units (Sprite: texture pixels); (0, 0): pos is the top-left.
 ```
 
 ## Development Best Practices

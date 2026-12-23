@@ -182,7 +182,7 @@ static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
     {"to_local", (PyCFunction)UIDrawable_to_local<PyObjectType>, METH_O, \
      MCRF_METHOD(Drawable, to_local, \
          MCRF_SIG("(pos: Vector)", "Vector"), \
-         MCRF_DESC("The point pos, in game coordinates (as on_click receives it), in this drawable's own local space: (0, 0) is its pos while unrotated."), \
+         MCRF_DESC("The point pos, in game coordinates (as on_click receives it), in this drawable's own local space: origin is at its pos, (0, 0) is its top-left (a Sprite's local units are texture pixels)."), \
          MCRF_ARGS_START \
          MCRF_ARG("pos", "A point in game coordinates: (x, y) or Vector") \
          MCRF_RETURNS("Vector: the same point in local coordinates") \
@@ -439,15 +439,16 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
 #define UIDRAWABLE_ROTATION_GETSETTERS(type_enum) \
     {"rotation", (getter)UIDrawable::get_rotation, (setter)UIDrawable::set_rotation, \
      MCRF_PROPERTY(rotation, \
-         "Rotation angle in degrees (float), clockwise about pos + origin: a local point p is drawn at " \
-         "pos + origin + R(rotation)(p - origin). Rendering, clicks, hover, the wheel and bounds all follow it. Animatable." \
+         "Rotation angle in degrees (float), clockwise about pos, where origin is placed: a local point p is drawn at " \
+         "pos + R(rotation)(S(p - origin)), S a Sprite's scale (1 for every other type). Rendering, clicks, hover, " \
+         "the wheel and bounds all follow it. Animatable." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
-         "Rotation pivot (Vector), in local drawn pixels from pos (a Sprite's are scaled pixels, like w and h). " \
-         "pos is the unrotated top-left (a Circle's or Arc's centre, a Line's midpoint), and origin only says what " \
-         "the drawable turns about: with rotation 0 it moves nothing. Default (0,0) is pos; " \
-         "set to (w/2, h/2) to rotate around the center." \
+         "Anchor point (Vector), in local unscaled units: the point of the drawable that pos places, and that " \
+         "rotation and scale turn and grow it about. Local (0, 0) is the top-left (a Circle's or Arc's centre, " \
+         "a Line's midpoint); a Sprite's origin is in texture pixels. Default (0, 0): pos is the top-left. " \
+         "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place." \
          MCRF_INPUT_GUIDE \
      ), (void*)type_enum}, \
     {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \

@@ -99,6 +99,7 @@ s = fresh("h730_cells_rotated")
 log = []
 g = make_grid(log)
 g.origin = (40, 40)
+g.pos = (140, 140)  # #692: pos places the origin (the view's centre), so the view stays at 100..180
 g.rotation = 180   # local (x, y) is drawn at (180 - x, 180 - y)
 clicked = []
 g.on_cell_click = lambda c, b, st: clicked.append(cell(c))

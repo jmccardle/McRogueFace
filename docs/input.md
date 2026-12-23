@@ -437,22 +437,24 @@ while the tools are enabled; `mcrfpy.set_dev_console(False)` disables them and f
 
 ## 8. Rotation and origin
 
-Every drawable has one local space. `pos` is its unrotated top-left (a Circle's or Arc's centre,
-a Line's midpoint), and a point `p` of the drawable is drawn at
+Every drawable has one local space: a box's `(0, 0)` is its top-left (a Circle's or Arc's
+centre, a Line's midpoint). `origin` is a point in that space, the drawable's anchor, and a
+point `p` of the drawable is drawn at
 
-    pos + origin + R(rotation) · (p - origin)
+    pos + R(rotation) · S · (p - origin)
 
-so `origin` is only the pivot of `rotation`: with `rotation == 0` it moves nothing. `origin` is
-in the drawable's drawn pixels; a Sprite's are scaled pixels, like its `w` and `h`. Drawing,
-clicks, hover, the wheel and `bounds` all use this one transform, so a drawable is hit exactly
-where it is drawn.
+so `pos` is where `origin` lands, and `rotation` and a Sprite's `scale` (S; 1 for every other
+type) turn and grow the drawable about it. `origin` is in local, unscaled units: a Sprite's are
+texture pixels. With the default `origin` (0, 0), `pos` is the top-left. Drawing, clicks, hover,
+the wheel and `bounds` all use this one transform, so a drawable is hit exactly where it is
+drawn. This is the convention McRogueFace 0.6 drew with (SFML's).
 
 <!-- recipe: rotate -->
 ```python
 scene = mcrfpy.Scene("cards")
-card = mcrfpy.Frame(pos=(100, 100), size=(80, 40), fill_color=(220, 220, 220))
-card.origin = (40, 20)           # its centre, in its own pixels
-card.rotation = 90               # turns in place; pos stays the unrotated top-left
+card = mcrfpy.Frame(pos=(140, 120), size=(80, 40), fill_color=(220, 220, 220))
+card.origin = (40, 20)           # its centre, in its own pixels: pos places the centre
+card.rotation = 90               # turns in place, about pos
 scene.children.append(card)
 mcrfpy.current_scene = scene
 hits = []
@@ -486,9 +488,9 @@ are tested that way (`tests/integration/input_guide_recipes_test.py`).
 | `automation.scroll(+n, horizontal=True)` turned the wheel left | It turns it right, as `on_scroll`'s `delta.x > 0` |
 | `TerminalLayer.scroll(rows)` scrolled the history | `term.scroll_history(rows)`; `term.scroll(pos, delta, mods=None)` reports the wheel to the program |
 | `term.mouse(pos, MouseButton.SCROLL_*)` | `term.scroll(pos, delta)` |
-| `origin` moved a Frame, Sprite or Caption so the origin point landed on `pos` | `origin` is only the pivot: `pos -= origin` once, or delete the compensation |
-| `Sprite.origin` in texture pixels | In drawn pixels: multiply by `scale` |
-| A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `pos + origin` |
+| An Arc's or a Grid's `origin` was only its rotation pivot (it did not move `pos`'s point) | It is the anchor, as for every other drawable: `pos` places `origin`. Add `origin` to `pos` to keep it where it was |
+| A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `origin`, which sits at `pos` |
+| A Frame's children (no `clip_children`/`cache_subtree`) sat at `pos`, not at the frame's top-left, when it had an `origin` | At the unrotated frame's top-left, where `clip_children` puts them too |
 | `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
 | `global_position` / `global_bounds` added up the parents' positions | They use the hit test's transform (rotation, a ScrollView's scroll, a Grid's camera, `scene.pos`); `to_local` / `to_global` convert any point |
 | Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |

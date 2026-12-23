@@ -497,8 +497,8 @@ PyGetSetDef UICaption::getsetters[] = {
     {"baseline_y", (getter)UICaption::get_baseline_y, NULL,
      MCRF_PROPERTY(baseline_y,
          "Y of the first line's baseline where the text starts, in parent coordinates "
-         "(float, read-only): y + ascent for TOP, y for BASELINE, y + font_size for EM_TOP "
-         "(rotated with the text about pos + origin). Raises like ascent."
+         "(float, read-only): y + ascent for TOP, y for BASELINE, y + font_size for EM_TOP, with "
+         "origin (0, 0); origin and rotation move it with the text (pos places origin). Raises like ascent."
      ), NULL},
     {"baseline", (getter)UICaption::get_baseline, (setter)UICaption::set_baseline,
      MCRF_PROPERTY(baseline,

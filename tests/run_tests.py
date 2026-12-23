@@ -204,6 +204,7 @@ SLOW_TESTS = {
     "unit/terrain_chunk_cull_parity_test.py": 90,  # ~250 3D screenshots: 25 s alone on software GL
     "unit/model3d_draw_state_leak_pixel_test.py": 40,  # ~70 3D screenshots: 6.5 s alone
     "regression/issue_692_bounds_hit_draw_test.py": 120,  # ~every drawable x rotation x origin with screenshots: 28 s alone
+    "regression/issue_692_origin_anchor_test.py": 40,  # ~50 screenshots decoded in Python: 10 s alone
     # Debug build (x3): 10-24 s in passing CI runs, so the 30 s budget timed both out
     # when other runs shared the cluster (CI runs 91, 95, 2026-12-04).
     "regression/issue_421_frame_pointer_test.py": 40,
