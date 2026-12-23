@@ -311,7 +311,9 @@ public:
 
     /// Project all voxel layers to the navigation grid
     /// @param headroom Required air voxels above floor for walkability
-    void projectAllVoxelsToNav(int headroom = 2);
+    /// @param reference World Y, as projectVoxelToNav's: the same storey limit for every layer (#693)
+    void projectAllVoxelsToNav(int headroom = 2,
+                               double reference = std::numeric_limits<double>::infinity());
 
     /// Clear nav cells in a voxel grid's footprint (before re-projection)
     /// @param grid The voxel grid whose footprint to clear

@@ -441,10 +441,16 @@ Voxels draw in their material's colour, lit like everything else. A material's `
 flag means "do not hide the faces next to it" (meshing) and "lets sight through" (navigation):
 the voxel itself is still drawn opaque.
 
-`project_voxel_to_nav(grid, headroom)` derives the navigation grid from voxels: for each
-column, the top solid voxel with air above it is the floor (`height` = its top), walkable
-when at least `headroom` voxels of air are above it, and its `cost` is the floor material's
-`path_cost` (0: impassable). A column is marked not `transparent` only if an opaque voxel sits
+`project_voxel_to_nav(grid, headroom, reference=None)` derives the navigation grid from
+voxels: a column's floor is its highest standing voxel, a solid voxel with at least
+`headroom` voxels of air above it (the grid's top counts as no air), whose top is at or below
+`reference`. A column with a floor is walkable, its `height` is the floor's top and its `cost`
+the floor material's `path_cost` (0: impassable); a column without one is not walkable.
+`reference` is a world Y (the grid's offset included, as cell heights are) and picks the
+storey: with the default, None (no limit), a room with open sky above its roof projects the
+roof, so pass a height at or above the storey's floor and below the next one up (a cell's
+`height`, or an entity's foot height, passed back selects its storey). One navigation grid
+holds one storey at a time: project again with another `reference` to walk upstairs. A column is marked not `transparent` only if an opaque voxel sits
 at eye level, `headroom` voxels above a floor (or the grid's top layer, if that is lower). For a
 walkable column that floor is its own, where an entity stands, so a raised walkway or a plateau
 (rim included) is see-through; for a column with no standing room on top, it is the lowest
@@ -452,12 +458,15 @@ floor among the column and its eight neighbours. A floor, a knee-high step or a 
 sight through; a wall or pillar rising from the floor, without standing room on top, does not.
 Sight is one value per column, the same for every viewer: a wall low enough to stand on is a
 walkway, and does not block a viewer on the ground beside it either.
-`project_all_voxels_to_nav(headroom)` does every voxel layer in `z_index` order.
+Sight is judged per storey too: every floor is taken under the same `reference`.
+`project_all_voxels_to_nav(headroom, reference=None)` does every voxel layer in `z_index`
+order, with one `reference` for all of them.
 
 <!-- snippet: 525_3d_voxels region=nav -->
 ```python
-# Walkability from the voxels: each column's top solid voxel is the floor, walkable when
-# `headroom` voxels of air are above it.
+# Walkability from the voxels: a column's floor is its highest solid voxel with `headroom`
+# voxels of air above it. This room has no roof; for one that has, pass reference= (a world
+# height at or above the floor, below the roof) or the roof is projected as the floor.
 vp.set_grid_size(16, 16)
 vp.project_voxel_to_nav(room, headroom=2)
 ```
@@ -1139,8 +1148,9 @@ not surprised.
 - **A Dijkstra distance is a sum of whole hundredths,** each step's cost truncated (as
   libtcod does): fine costs such as 0.015 round down, and a very long path over costs near
   1e6 can overflow the field's 32-bit hundredths.
-- **`project_voxel_to_nav` takes a column's topmost floor:** a room with a ceiling projects the
-  ceiling as its floor.
+- **One storey per projection:** the navigation grid holds one floor per column, so a
+  building's storeys are walked one at a time (`reference=`), and a path never climbs from one
+  to the next.
 - **`apply_threshold` does nothing** when the heightmap's size differs from the grid's; it
   does not raise.
 - **`screen_to_world` returns None for a hit whose x, y and z are all negative,** and it only

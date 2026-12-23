@@ -31,8 +31,9 @@ vp.add_voxel_layer(room)
 # endregion
 
 # region: nav
-# Walkability from the voxels: each column's top solid voxel is the floor, walkable when
-# `headroom` voxels of air are above it.
+# Walkability from the voxels: a column's floor is its highest solid voxel with `headroom`
+# voxels of air above it. This room has no roof; for one that has, pass reference= (a world
+# height at or above the floor, below the roof) or the roof is projected as the floor.
 vp.set_grid_size(16, 16)
 vp.project_voxel_to_nav(room, headroom=2)
 # endregion
