@@ -2,6 +2,7 @@
 
 #include "VoxelPoint.h"
 #include "Viewport3D.h"
+#include "Entity3D.h"
 #include "PyWrap.h"
 #include "UIGridPathfinding.h"
 #include <cstdio>
@@ -188,9 +189,30 @@ PyObject* VoxelPoint::get_grid_pos(PyVoxelPointObject* self, void* closure)
 
 PyObject* VoxelPoint::get_entities(PyVoxelPointObject* self, void* closure)
 {
-    // TODO: Implement when Entity3D is created
-    // For now, return an empty list
-    return PyList_New(0);
+    // #697: the viewport's entities whose cell is this one, as GridPoint.entities. Only roots
+    // are in the viewport's list and on the grid (a child has no cell). A linear scan: the 3D
+    // viewport keeps no spatial index of its entities.
+    std::shared_ptr<mcrf::Viewport3D> keep;
+    VoxelPoint* data = resolve(self, keep);
+    if (!data) return NULL;
+
+    PyObject* list = PyList_New(0);
+    if (!list) return NULL;
+    auto entities = keep->getEntities();
+    if (!entities) return list;
+    // Copy the handles first: making a wrapper runs Python, which may change the list.
+    std::vector<std::shared_ptr<mcrf::Entity3D>> here;
+    for (const auto& e : *entities) {
+        if (e && e->getGridX() == self->x && e->getGridZ() == self->z) here.push_back(e);
+    }
+    for (const auto& e : here) {
+        mcrf::PyRef item(mcrf::Entity3D::pyobject_for(e));
+        if (!item || PyList_Append(list, item.get()) < 0) {
+            Py_DECREF(list);
+            return NULL;
+        }
+    }
+    return list;
 }
 
 PyObject* VoxelPoint::repr(PyVoxelPointObject* self)
@@ -231,6 +253,6 @@ PyGetSetDef VoxelPoint::getsetters[] = {
     {"grid_pos", (getter)VoxelPoint::get_grid_pos, NULL,
      "Grid coordinates (tuple[int, int], read-only) as (x, z).", NULL},
     {"entities", (getter)VoxelPoint::get_entities, NULL,
-     "Entity3D objects at this cell (list[Entity3D], read-only).", NULL},
+     "Entity3D objects whose grid_pos is this cell (list[Entity3D], read-only). Roots only: a child has no cell.", NULL},
     {NULL}  // Sentinel
 };
