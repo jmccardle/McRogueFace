@@ -38,6 +38,9 @@ drives their callbacks and checks what the guide says they do. In the examples, 
 - **Units.** World units are yours; one navigation cell is `vp.cell_size` units (default 1).
 - **Draw order inside a viewport:** mesh layers (by `z_index`, lower first), then voxel
   layers (by `z_index`), then entities, then billboards. Depth testing sorts the opaque ones.
+  Entities whose `color` has alpha below 255 are translucent: they draw after the opaque
+  entities, farthest from the camera first (by the entity's origin; ties keep tree order),
+  and write no depth, so what lies behind them shows through. Billboards do the same.
 - **Rotations** of entities, mesh instances and voxel grids follow one convention, in
   degrees: `rotation` (yaw) 0 faces +Z, and positive turns toward +X (counter-clockwise seen
   from above); `pitch` positive is nose up; `roll` positive is right side down. They apply

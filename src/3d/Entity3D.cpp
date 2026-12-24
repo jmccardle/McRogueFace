@@ -2278,7 +2278,8 @@ PyGetSetDef Entity3D::getsetters[] = {
      "Sprite index for billboard rendering (int). Animatable.", NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
-     "a model-less entity draws nothing.", NULL},
+     "a model-less entity draws nothing. Alpha below 255 is translucent: drawn after the opaque "
+     "entities, farthest from the camera first, writing no depth (#763).", NULL},
     {"unlit", (getter)Entity3D::get_unlit, (setter)Entity3D::set_unlit,
      "Draw at full brightness (bool, default False): ambient + light colour with no directional "
      "term, as billboards are, so lamps do not dim with light_dir; still fogged (#654). Applies to "
