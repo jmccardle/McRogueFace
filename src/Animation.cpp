@@ -902,6 +902,10 @@ bool AnimationManager::isPropertyAnimating(void* target, const std::string& prop
 }
 
 // #797 ---------------------------------------------------------------------
+void AnimationManager::stopClaim(void* target, const std::string& property) {
+    if (auto holder = claimHolder(PropertyKey{target, property})) holder->stopFromManager();
+}
+
 std::shared_ptr<AnimationSequence> AnimationManager::claimHolder(const PropertyKey& key) const {
     auto it = claims.find(key);
     if (it == claims.end()) return nullptr;

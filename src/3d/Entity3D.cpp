@@ -789,6 +789,14 @@ void Entity3D::currentBoneTRS(int bone, vec3& t, quat& r, vec3& s) const
 void Entity3D::stopBoneAnimations(const std::vector<std::pair<int, unsigned char>>& claims)
 {
     if (claims.empty()) return;
+    // A chain or group (#797) holding one of the components stops whole, as animate() on it
+    // with conflict_mode='replace' would stop it.
+    static const char* const comp_names[] = {"translation", "rotation", "scale"};
+    for (const auto& c : claims)
+        for (int k = 0; k < 3; ++k)
+            if (c.second & (1u << k))
+                AnimationManager::getInstance().stopClaim(
+                    this, "bone[" + std::to_string(c.first) + "]." + comp_names[k]);
     for (const auto& anim : AnimationManager::getInstance().getActiveAnimations()) {
         if (!anim || anim->isStopped() || anim->getTargetPtr() != this) continue;
         int index; unsigned char comp;

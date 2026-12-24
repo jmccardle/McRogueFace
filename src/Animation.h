@@ -279,6 +279,9 @@ public:
     void startSequence(const std::shared_ptr<AnimationSequence>& root,
                        const std::vector<std::pair<void*, std::string>>& keys);
     void releaseClaims(AnimationSequence* root);
+    // #791: stop (no callback) the running chain or group that claims (target, property),
+    // if any: a direct write that takes the property from it (Entity3D::set_bone_pose).
+    void stopClaim(void* target, const std::string& property);
     // The running roots (for mcrfpy.animation_sequences), oldest first.
     std::vector<std::shared_ptr<AnimationSequence>> runningSequences() const;
 
