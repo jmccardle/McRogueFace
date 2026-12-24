@@ -946,10 +946,10 @@ bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
     // the step yields to it.
     if (auto h = handoffs.find(key); h != handoffs.end()) {
         auto queued = h->second.lock();
-        if (queued && !queued->isStopped() && lockIt != propertyLocks.end()
-            && lockIt->second.lock() == queued)
-            return false;
-        handoffs.erase(h);
+        const bool yields = queued && !queued->isStopped() && lockIt != propertyLocks.end()
+                            && lockIt->second.lock() == queued;
+        handoffs.erase(h);   // only the first step to begin at the handover gives way
+        if (yields) return false;
     }
     // An animation on the property is replaced, as addAnimation()'s REPLACE does.
     if (lockIt != propertyLocks.end()) {

@@ -140,6 +140,29 @@ mcrfpy.step(0.25)
 equal(f.x, 50.0, "step 2 runs on the second pass: the queued animation ran once")
 equal(len(mcrfpy.animations), 0, "nothing is queued any more")
 
+# --- only the FIRST step to begin at a handover gives way, whatever the frame size -------------
+for how in ("small", "big", "complete"):
+    reset_engine()
+    f = new_frame()
+    chain = mcrfpy.AnimationChain((f, "x", 10.0, 0.5), (f, "x", 20.0, 0.5), (f, "x", 30.0, 0.5))
+    chain.start()
+    mcrfpy.step(0.25)
+    f.animate("x", 5.0, 0.25, conflict_mode="queue")
+    if how == "small":
+        mcrfpy.step(0.25)               # step 1 ends at 10; the queued one takes x; step 2 yields
+        mcrfpy.step(0.25)
+        equal(f.x, 5.0, "small steps: the queued animation ran, step 2 gave way")
+        mcrfpy.step(0.25)               # step 2's slot ends: it wrote nothing
+        equal(f.x, 5.0, "small steps: step 2 wrote nothing")
+        for _ in range(4):
+            mcrfpy.step(0.125)
+    elif how == "big":
+        mcrfpy.step(2.6)
+    else:
+        chain.complete()
+    check(not chain.running, "%s: the chain ended" % how)
+    equal(f.x, 30.0, "%s: step 3 wrote x" % how)
+
 # --- a callable animates x, the next step takes x in the same instant (#800 isStopped checks) ---
 reset_engine()
 f = new_frame()

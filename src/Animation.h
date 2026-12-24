@@ -289,7 +289,8 @@ public:
     // of `root`'s steps.
     // Returns false, claiming nothing, when a queued animation took the property from a
     // step in this same instant (releaseStep): it is next in line, so the step yields (the
-    // caller cancels it).
+    // caller cancels it). Only the first step to begin there yields; a later one in the
+    // same instant (a wide dt, complete()) claims as usual.
     bool claimStep(const std::shared_ptr<AnimationSequence>& root, AnimationSequence* owner,
                    size_t index, void* target, const std::string& property);
     // When the step held the property, the first animation queued on it (conflict_mode=
