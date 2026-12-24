@@ -624,6 +624,9 @@ void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* par
     if (!entity->isVisible()) return;
     const mat4 world = parentWorld ? (*parentWorld) * entity->getModelMatrix()
                                    : entity->getModelMatrix();
+    // The skeleton's pose (clip and bone pose, #791) before the bounds: a posed model may
+    // reach past its rest bounds. Pure: it advances nothing (#634).
+    entity->samplePose();
     const BoundingSphere bounds = entity->worldBounds(world);
     ++considered;
     if (frustum.containsSphere(bounds.center, bounds.radius)) {

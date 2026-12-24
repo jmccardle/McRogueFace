@@ -342,7 +342,13 @@ PyObject* PyAnimation::get_current_value(PyAnimationObject* self, PyObject* args
         else if constexpr (std::is_same_v<T, std::string>) {
             return PyUnicode_FromString(val.c_str());
         }
-        
+        else if constexpr (std::is_same_v<T, AnimQuat>) {  // #791
+            return Py_BuildValue("(ffff)", val.x, val.y, val.z, val.w);
+        }
+        else if constexpr (std::is_same_v<T, AnimVec3>) {
+            return Py_BuildValue("(fff)", val.x, val.y, val.z);
+        }
+
         Py_RETURN_NONE;
     }, value);
 }

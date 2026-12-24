@@ -22,6 +22,9 @@ class Model3D;
 
 } // namespace mcrf
 
+struct AnimQuat;   // Animation.h (#791)
+struct AnimVec3;
+
 // Python object struct forward declaration
 typedef struct PyEntity3DObject PyEntity3DObject;
 
@@ -128,7 +131,11 @@ public:
 
     // 3D model (if null the entity draws nothing itself; its children still draw, #655)
     std::shared_ptr<Model3D> getModel() const { return model_; }
-    void setModel(std::shared_ptr<Model3D> m) { model_ = m; }
+    /// A different model drops the bone pose (#791: its indices name the old model's bones)
+    void setModel(std::shared_ptr<Model3D> m) {
+        if (m != model_) bone_pose_.clear();
+        model_ = m;
+    }
 
     // =========================================================================
     // Viewport Integration
@@ -240,6 +247,36 @@ public:
     bool checkFloatTarget(const std::string& name, float final_value) const;
     bool checkVec2Target(const std::string&, const mcrf::Vector2f&) const { return true; }
     bool hasProperty(const std::string& name) const;
+    // #791: bone pose components, "bone[NAME].rotation" (AnimQuat) / ".translation" /
+    // ".scale" (AnimVec3). normalizeAnimProperty() rewrites NAME (a bone name or index) to
+    // the index, the one spelling the animation runs and is locked under.
+    bool normalizeAnimProperty(std::string& name) const;
+    bool getProperty(const std::string& name, AnimQuat& value) const;
+    bool getProperty(const std::string& name, AnimVec3& value) const;
+    bool setProperty(const std::string& name, const AnimQuat& value);
+    bool setProperty(const std::string& name, const AnimVec3& value);
+    bool checkVec3Target(const std::string& name, const AnimVec3& final_value) const;
+
+    // =========================================================================
+    // Bone poses (#791)
+    // =========================================================================
+    // A pose is per-entity state over the model's rest pose and any playing clip: each bone's
+    // local transform is rest, then the clip's sample, then the pose, component by component
+    // (a component the pose sets replaces the one below it). Drawing samples it, never
+    // advances it (#634).
+
+    bool hasBonePose() const { return !bone_pose_.empty(); }
+    /// Set the given components (nullptr: leave as is) of bone `bone` (a valid index).
+    void setBonePose(int bone, const vec3* t, const quat* r, const vec3* s);
+    /// Clear bone `bone`'s pose (-1: every bone's).
+    void clearBonePose(int bone);
+    /// What the pose layer holds for `bone`: a BONE_T | BONE_R | BONE_S mask (0: nothing).
+    unsigned char getBonePose(int bone, vec3& t, quat& r, vec3& s) const;
+    /// The bone's local transform now: rest, then the playing clip, then the pose.
+    void currentBoneTRS(int bone, vec3& t, quat& r, vec3& s) const;
+    /// Stop the animations of this entity that hold any of `claims` ((bone, mask) pairs):
+    /// set_bone_pose() / clear_bone_pose() on an animated component take it over.
+    void stopBoneAnimations(const std::vector<std::pair<int, unsigned char>>& claims);
 
     // =========================================================================
     // Skeletal Animation
@@ -273,8 +310,10 @@ public:
     /// Advance skeletal animation time by dt (auto-animate, loop/complete, on_anim_complete).
     void updateAnimation(float dt);
 
-    /// Compute bone matrices for the current clip at the current anim_time. Pure: changes no
-    /// time and runs no callbacks, so drawing (a screenshot included) never advances anything.
+    /// Compute bone matrices for the current clip at the current anim_time, with the bone pose
+    /// over it (#791). Pure: changes no time and runs no callbacks, so drawing (a screenshot
+    /// included) never advances anything. Called by the viewport before culling (the posed
+    /// bounds) and drawing.
     void samplePose();
 
     /// Get computed bone matrices for shader
@@ -399,6 +438,10 @@ public:
     static int set_move_speed(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_is_moving(PyEntity3DObject* self, void* closure);
     static PyObject* py_to_world(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_set_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_set_bone_poses(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_clear_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_get_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
 
     static PyMethodDef methods[];
     static PyGetSetDef getsetters[];
@@ -459,6 +502,18 @@ private:
     bool anim_loop_ = true;                 // Loop animation
     bool anim_paused_ = false;              // Pause playback
     std::vector<mat4> bone_matrices_;       // Computed bone matrices for shader
+
+    // Bone pose layer (#791): one entry per bone of model_ while any is set, else empty.
+    struct BonePose {
+        vec3 t = vec3(0, 0, 0);
+        quat r;
+        vec3 s = vec3(1, 1, 1);
+        unsigned char mask = 0;   // BONE_T | BONE_R | BONE_S
+    };
+    std::vector<BonePose> bone_pose_;
+    // Model-space bounds of the posed mesh (#791 culling): every bone matrix applied to the
+    // rest bounds' corners, with the rest bounds. Valid while bone_matrices_ is not empty.
+    vec3 posed_min_, posed_max_;
     AnimCompleteCallback on_anim_complete_; // Callback when animation ends
 
     // Auto-animate state
@@ -545,6 +600,9 @@ inline PyTypeObject PyEntity3DType = {
                         "    viewport (Viewport3D): The viewport it draws in, the root ancestor's for a child (read-only)\n"
                         "    children (EntityCollection3D): Child entities, placed relative to this one (read-only)\n"
                         "    parent (Entity3D | None): The entity whose children hold this one (read-only)\n\n"
+                        "A skinned model's bones are posed per entity: set_bone_pose(), set_bone_poses() (bulk, buffers),\n"
+                        "clear_bone_pose(), get_bone_pose(), and animate('bone[NAME].rotation', ...). Each component set\n"
+                        "replaces it over the playing clip (or the rest pose); rotations are quaternions (x, y, z, w).\n\n"
                         "A child's world_x/y/z, rotation, pitch, roll and scale are relative to its parent: its world\n"
                         "matrix is the parent's times its own T * R(yaw, pitch, roll) * S. A child is not in\n"
                         "viewport.entities and has no grid position; to_world() gives where it is."),

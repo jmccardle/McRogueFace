@@ -22,6 +22,7 @@ namespace mcrf {
 
 // Static members
 std::string Model3D::lastError_;
+bool Model3D::lastErrorIsValue_ = false;
 
 // =============================================================================
 // ModelMesh Implementation
@@ -81,6 +82,7 @@ SkinnedMesh::SkinnedMesh(SkinnedMesh&& other) noexcept
     , material_index(other.material_index)
     , is_skinned(other.is_skinned)
     , has_uvs(other.has_uvs)
+    , unlit(other.unlit)
     , pending_vertices(std::move(other.pending_vertices))
     , pending_indices(std::move(other.pending_indices))
 {
@@ -102,6 +104,7 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
         material_index = other.material_index;
         is_skinned = other.is_skinned;
         has_uvs = other.has_uvs;
+        unlit = other.unlit;
         pending_vertices = std::move(other.pending_vertices);
         pending_indices = std::move(other.pending_indices);
         other.vbo = 0;
@@ -170,82 +173,58 @@ void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& 
 // AnimationClip Implementation
 // =============================================================================
 
-void AnimationClip::sample(float time, size_t num_bones,
-                           const std::vector<mat4>& default_transforms,
-                           std::vector<mat4>& local_out) const
+void AnimationClip::sample(float time, std::vector<BoneTRS>& trs,
+                           std::vector<unsigned char>& mask) const
 {
-    // Initialize with default transforms
-    local_out.resize(num_bones);
-    for (size_t i = 0; i < num_bones && i < default_transforms.size(); i++) {
-        local_out[i] = default_transforms[i];
-    }
-
-    // Track which components have been animated per bone
-    struct BoneAnimState {
-        vec3 translation = vec3(0, 0, 0);
-        quat rotation;
-        vec3 scale = vec3(1, 1, 1);
-        bool has_translation = false;
-        bool has_rotation = false;
-        bool has_scale = false;
-    };
-    std::vector<BoneAnimState> bone_states(num_bones);
-
-    // Sample all channels
+    const int num_bones = static_cast<int>(trs.size());
     for (const auto& channel : channels) {
-        if (channel.bone_index < 0 || channel.bone_index >= static_cast<int>(num_bones)) {
-            continue;
-        }
-
-        auto& state = bone_states[channel.bone_index];
-        vec3 trans_dummy, scale_dummy;
-        quat rot_dummy;
-
-        channel.sample(time, trans_dummy, rot_dummy, scale_dummy);
-
+        if (channel.bone_index < 0 || channel.bone_index >= num_bones) continue;
+        BoneTRS& b = trs[channel.bone_index];
+        // Each channel writes only its own component; the others keep what the layer below
+        // (the rest pose) put there (#795: a missing rotation or scale used to become
+        // identity / (1, 1, 1)).
+        vec3 t = b.t, s = b.s;
+        quat r = b.r;
+        channel.sample(time, t, r, s);
         switch (channel.path) {
             case AnimationChannel::Path::Translation:
-                state.translation = trans_dummy;
-                state.has_translation = true;
-                break;
+                b.t = t; mask[channel.bone_index] |= BONE_T; break;
             case AnimationChannel::Path::Rotation:
-                state.rotation = rot_dummy;
-                state.has_rotation = true;
-                break;
+                b.r = r; mask[channel.bone_index] |= BONE_R; break;
             case AnimationChannel::Path::Scale:
-                state.scale = scale_dummy;
-                state.has_scale = true;
-                break;
+                b.s = s; mask[channel.bone_index] |= BONE_S; break;
         }
     }
+}
 
-    // Build final local transforms for animated bones
-    for (size_t i = 0; i < num_bones; i++) {
-        const auto& state = bone_states[i];
-
-        // Only rebuild if at least one component was animated
-        if (state.has_translation || state.has_rotation || state.has_scale) {
-            // Extract default values from default transform if not animated
-            // (simplified: assume default is identity or use stored values)
-            vec3 t = state.has_translation ? state.translation : vec3(0, 0, 0);
-            quat r = state.has_rotation ? state.rotation : quat();
-            vec3 s = state.has_scale ? state.scale : vec3(1, 1, 1);
-
-            // If not fully animated, try to extract from default transform
-            if (!state.has_translation || !state.has_rotation || !state.has_scale) {
-                // For now, assume default transform contains the rest pose
-                // A more complete implementation would decompose default_transforms[i]
-                if (!state.has_translation) {
-                    t = vec3(default_transforms[i].at(3, 0),
-                             default_transforms[i].at(3, 1),
-                             default_transforms[i].at(3, 2));
-                }
-            }
-
-            // Compose: T * R * S
-            local_out[i] = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
-        }
+void decomposeTRS(const mat4& m, vec3& t, quat& r, vec3& s)
+{
+    t = vec3(m.at(3, 0), m.at(3, 1), m.at(3, 2));
+    vec3 c0(m.at(0, 0), m.at(0, 1), m.at(0, 2));
+    vec3 c1(m.at(1, 0), m.at(1, 1), m.at(1, 2));
+    vec3 c2(m.at(2, 0), m.at(2, 1), m.at(2, 2));
+    s = vec3(c0.length(), c1.length(), c2.length());
+    if (c0.dot(c1.cross(c2)) < 0.0f) s.x = -s.x;
+    if (s.x != 0.0f) c0 = c0 * (1.0f / s.x);
+    if (s.y != 0.0f) c1 = c1 * (1.0f / s.y);
+    if (s.z != 0.0f) c2 = c2 * (1.0f / s.z);
+    // Rotation matrix (columns c0 c1 c2) to quaternion (Shepperd's method)
+    const float m00 = c0.x, m11 = c1.y, m22 = c2.z;
+    const float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        float k = std::sqrt(trace + 1.0f) * 2.0f;
+        r = quat((c1.z - c2.y) / k, (c2.x - c0.z) / k, (c0.y - c1.x) / k, 0.25f * k);
+    } else if (m00 > m11 && m00 > m22) {
+        float k = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        r = quat(0.25f * k, (c1.x + c0.y) / k, (c2.x + c0.z) / k, (c1.z - c2.y) / k);
+    } else if (m11 > m22) {
+        float k = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        r = quat((c1.x + c0.y) / k, 0.25f * k, (c2.y + c1.z) / k, (c2.x - c0.z) / k);
+    } else {
+        float k = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        r = quat((c2.x + c0.z) / k, (c2.y + c1.z) / k, 0.25f * k, (c0.y - c1.x) / k);
     }
+    r = r.normalized();
 }
 
 // =============================================================================
@@ -270,6 +249,7 @@ Model3D::Model3D(Model3D&& other) noexcept
     , bounds_min_(other.bounds_min_)
     , bounds_max_(other.bounds_max_)
     , has_skeleton_(other.has_skeleton_)
+    , rest_is_bind_(other.rest_is_bind_)
     , skeleton_(std::move(other.skeleton_))
     , animation_clips_(std::move(other.animation_clips_))
     , default_bone_transforms_(std::move(other.default_bone_transforms_))
@@ -287,6 +267,7 @@ Model3D& Model3D::operator=(Model3D&& other) noexcept
         bounds_min_ = other.bounds_min_;
         bounds_max_ = other.bounds_max_;
         has_skeleton_ = other.has_skeleton_;
+        rest_is_bind_ = other.rest_is_bind_;
         skeleton_ = std::move(other.skeleton_);
         animation_clips_ = std::move(other.animation_clips_);
         default_bone_transforms_ = std::move(other.default_bone_transforms_);
@@ -846,6 +827,71 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
         return fail(BuildError::Value, "unlit has " + std::to_string(in.unlit.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
 
+    // Skinning (#791, #796)
+    const size_t nb = in.bones.size();
+    const bool skinned = nb > 0 || !in.joints.empty() || !in.weights.empty();
+    if (skinned) {
+        if (nb == 0)
+            return fail(BuildError::Value, "joints and weights need bones");
+        if (in.joints.empty() || in.weights.empty())
+            return fail(BuildError::Value, "a skinned mesh needs bones, joints and weights together");
+        if (nb > static_cast<size_t>(MAX_BONES))
+            return fail(BuildError::Value, "bones has " + std::to_string(nb) +
+                        " bones; a skinned model may have at most " + std::to_string(MAX_BONES));
+        if (in.joints.size() != nv)
+            return fail(BuildError::Value, "joints has " + std::to_string(in.joints.size()) +
+                        " entries for " + std::to_string(nv) + " vertices (one per vertex)");
+        if (in.weights.size() != nv)
+            return fail(BuildError::Value, "weights has " + std::to_string(in.weights.size()) +
+                        " entries for " + std::to_string(nv) + " vertices (one per vertex)");
+        for (size_t b = 0; b < nb; ++b) {
+            const auto& bone = in.bones[b];
+            if (bone.name.empty())
+                return fail(BuildError::Value, "bones" + at(b) + " has an empty name");
+            for (size_t o = 0; o < b; ++o)
+                if (in.bones[o].name == bone.name)
+                    return fail(BuildError::Value, "bones" + at(b) + " repeats the name '" +
+                                bone.name + "' of bones" + at(o));
+            // Parents come first: a forward or self reference (and so any cycle) is refused.
+            if (bone.parent < -1 || bone.parent >= static_cast<long long>(b))
+                return fail(BuildError::Value, "bones" + at(b) + " has parent " +
+                            std::to_string(bone.parent) + "; a parent is -1 (a root) or an "
+                            "earlier bone (0.." + std::to_string(static_cast<long long>(b) - 1) + ")");
+            const vec3& t = bone.t; const vec3& s = bone.s; const quat& r = bone.r;
+            if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) ||
+                !std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) || !std::isfinite(r.w))
+                return fail(BuildError::Value, "bones" + at(b) + " has a non-finite rest transform");
+            if (s.x == 0.0f || s.y == 0.0f || s.z == 0.0f || !std::isfinite(s.x) ||
+                !std::isfinite(s.y) || !std::isfinite(s.z))
+                return fail(BuildError::Value, "bones" + at(b) + " scale factors must be finite and non-zero");
+            {
+                bool digits = true;
+                for (char ch : bone.name) digits = digits && ch >= '0' && ch <= '9';
+                if (digits)
+                    return fail(BuildError::Value, "bones" + at(b) + " is named '" + bone.name +
+                                "', only digits: bone[" + bone.name + "] would read it as an index");
+            }
+            if (!(r.lengthSquared() > 1e-12f))
+                return fail(BuildError::Value, "bones" + at(b) + " rotation is a zero quaternion");
+        }
+        for (size_t v = 0; v < nv; ++v) {
+            const float* w = &in.weights[v].x;
+            float sum = 0.0f;
+            for (int c = 0; c < 4; ++c) {
+                if (in.joints[v][c] >= nb)
+                    return fail(BuildError::Index, "joints" + at(v) + at(c) + " = " +
+                                std::to_string(in.joints[v][c]) + " names no bone (there are " +
+                                std::to_string(nb) + ")");
+                if (!std::isfinite(w[c]) || w[c] < 0.0f)
+                    return fail(BuildError::Value, "weights" + at(v) + at(c) +
+                                " must be finite and >= 0");
+                sum += w[c];
+            }
+            if (!(sum > 0.0f))
+                return fail(BuildError::Value, "weights" + at(v) + " are all zero");
+        }
+    }
+
     std::vector<vec3> givenNormals(in.normals.size());
     for (size_t i = 0; i < in.normals.size(); ++i) {
         const vec3& n = in.normals[i];
@@ -963,6 +1009,7 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
     // is None draws in its colour only, #652).
     std::vector<MeshVertex> verts[4];
     std::vector<uint32_t> idx[4];
+    std::vector<uint32_t> source[4];   // each built vertex's input vertex (skinning, #791)
     std::vector<MeshVertex> all;
     for (size_t f = 0; f < nf; ++f) {
         const auto& face = in.faces[f];
@@ -987,6 +1034,7 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
                 v.color = vec4(1, 1, 1, 1);
             v.texcoord = faceUV ? in.uvs[f][c] : vec2(0, 0);
             verts[sub].push_back(v);
+            source[sub].push_back(static_cast<uint32_t>(face[c]));
             all.push_back(v);
         }
         for (size_t c = 1; c + 1 < face.size(); ++c) {
@@ -999,11 +1047,55 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
     auto model = std::make_shared<Model3D>();
     for (int sub = 0; sub < 4; ++sub) {
         if (verts[sub].empty()) continue;
-        model->meshes_.push_back(createMesh(verts[sub], idx[sub]));
-        model->meshes_.back().unlit = (sub & 1) != 0;
-        model->meshes_.back().has_uvs = (sub & 2) != 0;
+        if (skinned) {
+            std::vector<SkinnedVertex> sv(verts[sub].size());
+            for (size_t i = 0; i < sv.size(); ++i) {
+                const MeshVertex& v = verts[sub][i];
+                const uint32_t src = source[sub][i];
+                const auto& j = in.joints[src];
+                const vec4& w = in.weights[src];
+                const float sum = w.x + w.y + w.z + w.w;
+                sv[i].position = v.position;
+                sv[i].texcoord = v.texcoord;
+                sv[i].normal = v.normal;
+                sv[i].color = v.color;
+                sv[i].bone_ids = vec4(float(j[0]), float(j[1]), float(j[2]), float(j[3]));
+                sv[i].bone_weights = vec4(w.x / sum, w.y / sum, w.z / sum, w.w / sum);
+            }
+            model->skinned_meshes_.push_back(createSkinnedMesh(sv, idx[sub]));
+            model->skinned_meshes_.back().unlit = (sub & 1) != 0;
+            model->skinned_meshes_.back().has_uvs = (sub & 2) != 0;
+        } else {
+            model->meshes_.push_back(createMesh(verts[sub], idx[sub]));
+            model->meshes_.back().unlit = (sub & 1) != 0;
+            model->meshes_.back().has_uvs = (sub & 2) != 0;
+        }
     }
     model->computeBounds(all);
+    if (skinned) {
+        // The skeleton: rest transforms as given, the bind pose = the rest pose (so the rest
+        // pose draws the vertices where they were given).
+        model->skeleton_.bones.resize(nb);
+        model->default_bone_transforms_.resize(nb);
+        for (size_t b = 0; b < nb; ++b) {
+            Bone& bone = model->skeleton_.bones[b];
+            const auto& bin = in.bones[b];
+            bone.name = bin.name;
+            bone.parent_index = static_cast<int>(bin.parent);
+            bone.rest_translation = bin.t;
+            bone.rest_rotation = bin.r.normalized();
+            bone.rest_scale = bin.s;
+            bone.local_transform = BoneTRS{bone.rest_translation, bone.rest_rotation,
+                                           bone.rest_scale}.toMatrix();
+            model->default_bone_transforms_[b] = bone.local_transform;
+            if (bone.parent_index < 0) model->skeleton_.root_bones.push_back(static_cast<int>(b));
+        }
+        std::vector<mat4> bind_global;
+        model->skeleton_.computeGlobalTransforms(model->default_bone_transforms_, bind_global);
+        for (size_t b = 0; b < nb; ++b)
+            model->skeleton_.bones[b].inverse_bind_matrix = bind_global[b].inverse();
+        model->has_skeleton_ = true;   // rest == bind by construction: rest_is_bind_ stays
+    }
     return model;
 }
 
@@ -1098,6 +1190,7 @@ std::shared_ptr<Model3D> Model3D::cone(float radius, float height, int segments,
 std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 {
     lastError_.clear();
+    lastErrorIsValue_ = false;
 
     cgltf_options options = {};
     cgltf_data* data = nullptr;
@@ -1135,6 +1228,16 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     // Check for skeleton
     model->has_skeleton_ = (data->skins_count > 0);
+    // #796: the skinning shader holds MAX_BONES matrices; a bigger skeleton would skin out
+    // of range. (Only the first skin is used, as loadSkeleton does.)
+    const size_t joint_count = model->has_skeleton_ ? data->skins[0].joints_count : 0;
+    if (joint_count > static_cast<size_t>(MAX_BONES)) {
+        lastError_ = path + ": skin has " + std::to_string(joint_count) +
+                     " joints; a skinned model may have at most " + std::to_string(MAX_BONES);
+        lastErrorIsValue_ = true;
+        cgltf_free(data);
+        return nullptr;
+    }
 
     // Track all vertices for bounds calculation
     std::vector<MeshVertex> allVertices;
@@ -1247,6 +1350,22 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
             bool isSkinned = !joints.empty() && !weights.empty() && model->has_skeleton_;
 
             if (isSkinned) {
+                // #796: every joint index must name a joint of the skin (weighted or not: the
+                // shader reads u_bones at all four)
+                for (size_t v = 0; v < joints.size(); ++v) {
+                    const float* j = &joints[v].x;
+                    for (int c = 0; c < 4; ++c) {
+                        if (j[c] >= static_cast<float>(joint_count)) {
+                            lastError_ = path + ": vertex " + std::to_string(v) + " of mesh " +
+                                std::to_string(i) + " names joint " +
+                                std::to_string(static_cast<long long>(j[c])) + ", but the skin has " +
+                                std::to_string(joint_count) + " joints";
+                            lastErrorIsValue_ = true;
+                            cgltf_free(data);
+                            return nullptr;
+                        }
+                    }
+                }
                 // Create skinned mesh with bone data
                 std::vector<SkinnedVertex> skinnedVertices;
                 skinnedVertices.reserve(vertCount);
@@ -1351,11 +1470,13 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             skeleton_.root_bones.push_back(static_cast<int>(i));
         }
 
-        // Local transform
+        // Local transform, and its components (#795)
         if (joint->has_matrix) {
             for (int j = 0; j < 16; j++) {
                 bone.local_transform.m[j] = joint->matrix[j];
             }
+            decomposeTRS(bone.local_transform, bone.rest_translation, bone.rest_rotation,
+                         bone.rest_scale);
         } else {
             // Compose from TRS
             vec3 t(0, 0, 0);
@@ -1374,6 +1495,9 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             }
 
             bone.local_transform = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
+            bone.rest_translation = t;
+            bone.rest_rotation = r;
+            bone.rest_scale = s;
         }
 
         default_bone_transforms_[i] = bone.local_transform;
@@ -1405,6 +1529,21 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     }
 
     has_skeleton_ = true;
+    computeRestIsBind();
+}
+
+void Model3D::computeRestIsBind()
+{
+    rest_is_bind_ = true;
+    std::vector<mat4> global, skin;
+    skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
+    skeleton_.computeBoneMatrices(global, skin);
+    const mat4 id = mat4::identity();
+    for (const mat4& m : skin) {
+        for (int j = 0; j < 16; j++) {
+            if (std::fabs(m.m[j] - id.m[j]) > 1e-4f) { rest_is_bind_ = false; return; }
+        }
+    }
 }
 
 // =============================================================================
@@ -1548,9 +1687,9 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     int tintOnLoc = beginTint(shader, tint);
     SurfaceState surface(shader, texture_);
 
-    // Upload bone matrices (max 64 bones)
+    // Upload bone matrices. Loading refuses a skeleton bigger than u_bones (#796).
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
-        int count = std::min(static_cast<int>(bone_matrices.size()), 64);
+        int count = std::min(static_cast<int>(bone_matrices.size()), MAX_BONES);
         glUniformMatrix4fv(bonesLoc, count, GL_FALSE, bone_matrices[0].data());
     }
 
@@ -1561,7 +1700,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : skinned_meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.has_uvs, unlit);
+        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -1611,7 +1750,8 @@ int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
         // Load from file
         obj->data = Model3D::load(path);
         if (!obj->data) {
-            PyErr_SetString(PyExc_RuntimeError, Model3D::getLastError().c_str());
+            PyErr_SetString(Model3D::lastErrorIsValue() ? PyExc_ValueError : PyExc_RuntimeError,
+                            Model3D::getLastError().c_str());
             return -1;
         }
     } else {
@@ -1798,7 +1938,9 @@ PyObject* as_items(PyObject* obj, const std::string& what, const char* expected)
 // `n` numbers from a sequence (TypeError if not numbers, ValueError if the count is wrong).
 bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& what)
 {
-    const char* expected = n == 3 ? "a sequence of 3 numbers (x, y, z)" : "a sequence of 2 numbers (u, v)";
+    const char* expected = n == 3 ? "a sequence of 3 numbers (x, y, z)"
+                         : n == 4 ? "a sequence of 4 numbers (x, y, z, w)"
+                         : "a sequence of 2 numbers (u, v)";
     mcrf::PyRef items(as_items(obj, what, expected));
     if (!items) return false;
     if (PyList_GET_SIZE(items.get()) != n) {
@@ -1920,7 +2062,7 @@ static bool is_signed_format(char fmt)
 }
 
 template <typename T>
-bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out)
+bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out, int columns = 3)
 {
     const char* want = code == 'f' ? "float32 ('f')" : "uint32 ('I')";
     Py_buffer view;
@@ -1951,9 +2093,9 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
                      "(or bytes / bytearray of it)", what, view.format ? view.format : "B", view.itemsize, want);
         return false;
     }
-    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != 3 && !raw)) {
-        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with 3 columns (it has %d "
-                     "dimension(s)%s)", what, view.ndim,
+    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != columns && !raw)) {
+        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with %d columns (it has %d "
+                     "dimension(s)%s)", what, columns, view.ndim,
                      view.ndim == 2 ? " and a different column count" : "");
         return false;
     }
@@ -1962,14 +2104,14 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
         return false;
     }
     Py_ssize_t count = raw ? view.len / 4 : view.len / view.itemsize;
-    if (raw && view.len % 4 != 0) {
-        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of 12 "
-                     "(three 4-byte values per element)", what, view.len);
+    if (raw && view.len % (4 * columns) != 0) {
+        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of %d "
+                     "(%d 4-byte values per element)", what, view.len, 4 * columns, columns);
         return false;
     }
-    if (count % 3 != 0) {
-        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of 3",
-                     what, count);
+    if (count % columns != 0) {
+        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of %d",
+                     what, count, columns);
         return false;
     }
     out.resize(count);
@@ -2033,10 +2175,56 @@ bool buffer_wanted(PyObject* obj)
 }
 }  // namespace
 
+bool read_float_groups(PyObject* obj, const char* what, int columns, std::vector<float>& out)
+{
+    if (buffer_wanted(obj) && !PyUnicode_Check(obj)) {
+        return read_buffer3(obj, what, 'f', out, columns);
+    }
+    mcrf::PyRef items(as_items(obj, what, "a sequence of number tuples or a buffer"));
+    if (!items) return false;
+    const Py_ssize_t n = PyList_GET_SIZE(items.get());
+    out.resize(static_cast<size_t>(n) * columns);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        std::string at = std::string(what) + "[" + std::to_string(i) + "]";
+        if (!parse_numbers(PyList_GET_ITEM(items.get(), i), columns, &out[i * columns], at)) return false;
+    }
+    return true;
+}
+
+bool read_index_values(PyObject* obj, const char* what, std::vector<uint32_t>& out)
+{
+    if (buffer_wanted(obj) && !PyUnicode_Check(obj)) {
+        return read_buffer3(obj, what, 'I', out, 1);
+    }
+    mcrf::PyRef items(as_items(obj, what, "a sequence of ints or a buffer"));
+    if (!items) return false;
+    const Py_ssize_t n = PyList_GET_SIZE(items.get());
+    out.resize(n);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* item = PyList_GET_ITEM(items.get(), i);
+        if (PyBool_Check(item) || !PyIndex_Check(item)) {
+            PyErr_Format(PyExc_TypeError, "%s[%zd] must be an int, not %s", what, i,
+                         Py_TYPE(item)->tp_name);
+            return false;
+        }
+        mcrf::PyRef v(PyNumber_Index(item));
+        if (!v) return false;
+        const long long x = PyLong_AsLongLong(v.get());
+        if (x == -1 && PyErr_Occurred()) return false;
+        if (x < 0 || x > static_cast<long long>(UINT32_MAX)) {
+            PyErr_Format(PyExc_IndexError, "%s[%zd] = %lld is out of range", what, i, x);
+            return false;
+        }
+        out[i] = static_cast<uint32_t>(x);
+    }
+    return true;
+}
+
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
-                                   "normals", "smooth", "unlit", "texture", "name", NULL};
+                                   "normals", "smooth", "unlit", "texture", "name",
+                                   "bones", "joints", "weights", NULL};
     PyObject* vertices_obj = nullptr;
     PyObject* faces_obj = nullptr;
     PyObject* face_colors_obj = Py_None;
@@ -2047,9 +2235,13 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     PyObject* unlit_obj = Py_None;
     PyObject* texture_obj = Py_None;
     PyObject* name_obj = nullptr;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOO", const_cast<char**>(kwlist),
+    PyObject* bones_obj = Py_None;
+    PyObject* joints_obj = Py_None;
+    PyObject* weights_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOOOOO", const_cast<char**>(kwlist),
             &vertices_obj, &faces_obj, &face_colors_obj, &vertex_colors_obj, &uvs_obj,
-            &normals_obj, &smooth_obj, &unlit_obj, &texture_obj, &name_obj)) {
+            &normals_obj, &smooth_obj, &unlit_obj, &texture_obj, &name_obj,
+            &bones_obj, &joints_obj, &weights_obj)) {
         return NULL;
     }
     const char* name = "mesh";
@@ -2233,6 +2425,146 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         }
     }
 
+    // Skinning (#791): bones, and per vertex up to 4 joint indices + weights
+    if (bones_obj != Py_None) {
+        mcrf::PyRef items(as_items(bones_obj, "bones",
+            "a sequence of (name, parent[, translation[, rotation[, scale]]])"));
+        if (!items) return NULL;
+        const Py_ssize_t n = PyList_GET_SIZE(items.get());
+        if (n == 0) {
+            PyErr_SetString(PyExc_ValueError, "bones is empty; a skeleton needs at least one bone");
+            return NULL;
+        }
+        in.bones.resize(n);
+        for (Py_ssize_t b = 0; b < n; ++b) {
+            std::string what = "bones[" + std::to_string(b) + "]";
+            PyObject* item = PyList_GET_ITEM(items.get(), b);
+            if (!PyTuple_Check(item) || PyTuple_GET_SIZE(item) < 2 || PyTuple_GET_SIZE(item) > 5) {
+                PyErr_Format(PyExc_TypeError, "%s must be a tuple (name, parent[, translation[, "
+                             "rotation[, scale]]])", what.c_str());
+                return NULL;
+            }
+            auto& bone = in.bones[b];
+            PyObject* nm = PyTuple_GET_ITEM(item, 0);
+            if (!PyUnicode_Check(nm)) {
+                PyErr_Format(PyExc_TypeError, "%s name must be a str, not %s", what.c_str(),
+                             Py_TYPE(nm)->tp_name);
+                return NULL;
+            }
+            const char* s = PyUnicode_AsUTF8(nm);
+            if (!s) return NULL;
+            bone.name = s;
+            PyObject* par = PyTuple_GET_ITEM(item, 1);
+            if (PyBool_Check(par) || !PyLong_Check(par)) {
+                PyErr_Format(PyExc_TypeError, "%s parent must be an int (-1 for a root), not %s",
+                             what.c_str(), Py_TYPE(par)->tp_name);
+                return NULL;
+            }
+            int overflow = 0;
+            bone.parent = PyLong_AsLongLongAndOverflow(par, &overflow);
+            if (overflow) bone.parent = static_cast<long long>(n);  // refused as a forward reference
+            const Py_ssize_t sz = PyTuple_GET_SIZE(item);
+            if (sz > 2 && PyTuple_GET_ITEM(item, 2) != Py_None &&
+                !parse_numbers(PyTuple_GET_ITEM(item, 2), 3, &bone.t.x, what + " translation")) return NULL;
+            if (sz > 3 && PyTuple_GET_ITEM(item, 3) != Py_None) {
+                float q[4];
+                if (!parse_numbers(PyTuple_GET_ITEM(item, 3), 4, q, what + " rotation")) return NULL;
+                bone.r = quat(q[0], q[1], q[2], q[3]);
+            }
+            if (sz > 4 && PyTuple_GET_ITEM(item, 4) != Py_None &&
+                !parse_numbers(PyTuple_GET_ITEM(item, 4), 3, &bone.s.x, what + " scale")) return NULL;
+        }
+    }
+    // joints / weights: a buffer of 4 per vertex, or per vertex a sequence of 1 to 4 (padded
+    // with joint 0 at weight 0)
+    // Joint indices stay integers (ji); weights are floats (out).
+    auto read_groups4 = [&](PyObject* obj, const char* what, bool ints,
+                            std::vector<std::array<float, 4>>& out,
+                            std::vector<std::array<uint32_t, 4>>& ji) -> bool {
+        if (buffer_wanted(obj)) {
+            std::vector<float> f;
+            std::vector<uint32_t> u;
+            if (ints ? !read_buffer3(obj, what, 'I', u, 4) : !read_buffer3(obj, what, 'f', f, 4)) return false;
+            const size_t n = (ints ? u.size() : f.size()) / 4;
+            if (ints) {
+                ji.resize(n);
+                for (size_t i = 0; i < n * 4; ++i) ji[i / 4][i % 4] = u[i];
+            } else {
+                out.resize(n);
+                for (size_t i = 0; i < n * 4; ++i) out[i / 4][i % 4] = f[i];
+            }
+            return true;
+        }
+        mcrf::PyRef items(as_items(obj, what, "a sequence (one per vertex) of 1 to 4 values, or a buffer"));
+        if (!items) return false;
+        const Py_ssize_t n = PyList_GET_SIZE(items.get());
+        if (ints) ji.assign(n, {0, 0, 0, 0});
+        else out.assign(n, {0, 0, 0, 0});
+        for (Py_ssize_t v = 0; v < n; ++v) {
+            std::string at = std::string(what) + "[" + std::to_string(v) + "]";
+            mcrf::PyRef vals(as_items(PyList_GET_ITEM(items.get(), v), at, "a sequence of 1 to 4 values"));
+            if (!vals) return false;
+            const Py_ssize_t k = PyList_GET_SIZE(vals.get());
+            if (k < 1 || k > 4) {
+                PyErr_Format(PyExc_ValueError, "%s has %zd values; give 1 to 4", at.c_str(), k);
+                return false;
+            }
+            for (Py_ssize_t c = 0; c < k; ++c) {
+                PyObject* x = PyList_GET_ITEM(vals.get(), c);
+                std::string cw = at + "[" + std::to_string(c) + "]";
+                if (ints) {
+                    if (PyBool_Check(x) || !PyIndex_Check(x)) {
+                        PyErr_Format(PyExc_TypeError, "%s must be an int, not %s", cw.c_str(),
+                                     Py_TYPE(x)->tp_name);
+                        return false;
+                    }
+                    mcrf::PyRef iv(PyNumber_Index(x));
+                    if (!iv) return false;
+                    int ov = 0;
+                    long long j = PyLong_AsLongLongAndOverflow(iv.get(), &ov);
+                    if (j == -1 && PyErr_Occurred()) return false;
+                    if (ov || j < 0 || j > 0xFFFFFFFFLL) {
+                        PyErr_Format(PyExc_IndexError, "%s = %S names no bone", cw.c_str(), iv.get());
+                        return false;
+                    }
+                    ji[v][c] = static_cast<uint32_t>(j);
+                } else if (!mcrf::to_float(x, out[v][c], cw.c_str())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    std::vector<std::array<float, 4>> unused_f, wg;
+    std::vector<std::array<uint32_t, 4>> jg, unused_u;
+    if (joints_obj != Py_None && !read_groups4(joints_obj, "joints", true, unused_f, jg)) return NULL;
+    if (weights_obj != Py_None && !read_groups4(weights_obj, "weights", false, wg, unused_u)) return NULL;
+    if (!jg.empty() && !wg.empty() && !buffer_wanted(joints_obj) && !buffer_wanted(weights_obj)) {
+        // per-vertex sequences must pair up (a short one pads with weight 0 at joint 0)
+        mcrf::PyRef ji(as_items(joints_obj, "joints", "")), wi(as_items(weights_obj, "weights", ""));
+        if (!ji || !wi) return NULL;
+        const Py_ssize_t n = std::min(PyList_GET_SIZE(ji.get()), PyList_GET_SIZE(wi.get()));
+        for (Py_ssize_t v = 0; v < n; ++v) {
+            const Py_ssize_t a = PySequence_Size(PyList_GET_ITEM(ji.get(), v));
+            const Py_ssize_t b = PySequence_Size(PyList_GET_ITEM(wi.get(), v));
+            if (a != b) {
+                PyErr_Format(PyExc_ValueError, "joints[%zd] has %zd values but weights[%zd] has %zd",
+                             v, a, v, b);
+                return NULL;
+            }
+        }
+    }
+    in.joints.resize(jg.size());
+    for (size_t v = 0; v < jg.size(); ++v)
+        in.joints[v] = jg[v];
+    in.weights.resize(wg.size());
+    for (size_t v = 0; v < wg.size(); ++v) in.weights[v] = vec4(wg[v][0], wg[v][1], wg[v][2], wg[v][3]);
+    if ((bones_obj != Py_None || joints_obj != Py_None || weights_obj != Py_None) &&
+        (bones_obj == Py_None || joints_obj == Py_None || weights_obj == Py_None)) {
+        PyErr_SetString(PyExc_ValueError, "a skinned mesh needs bones, joints and weights together");
+        return NULL;
+    }
+
     std::shared_ptr<PyTexture> texture;
     if (texture_obj != Py_None) {
         if (!PyObject_TypeCheck(texture_obj, &mcrfpydef::PyTextureType) ||
@@ -2400,8 +2732,119 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
     return list;
 }
 
+// =============================================================================
+// Bone introspection (#791)
+// =============================================================================
+
+int Model3D::resolveBone(PyObject* key) const
+{
+    const int n = static_cast<int>(skeleton_.bones.size());
+    if (PyUnicode_Check(key)) {
+        const char* name = PyUnicode_AsUTF8(key);
+        if (!name) return -1;
+        const int i = skeleton_.findUniqueBone(name);
+        if (i == -2) {
+            PyErr_Format(PyExc_ValueError,
+                "bone name %R is ambiguous: several bones of model '%s' share it; use its index",
+                key, name_.c_str());
+            return -1;
+        }
+        if (i < 0) {
+            PyErr_Format(PyExc_ValueError, "model '%s' has no bone named %R", name_.c_str(), key);
+            return -1;
+        }
+        return i;
+    }
+    if (PyIndex_Check(key) && !PyBool_Check(key)) {
+        const Py_ssize_t i = PyNumber_AsSsize_t(key, PyExc_IndexError);
+        if (i == -1 && PyErr_Occurred()) {
+            if (PyErr_ExceptionMatches(PyExc_IndexError)) {
+                PyErr_Clear();
+            } else {
+                return -1;
+            }
+        } else if (i >= 0 && i < n) {
+            return static_cast<int>(i);
+        }
+        PyErr_Format(PyExc_ValueError, "bone index %R out of range: model '%s' has %d bones",
+                     key, name_.c_str(), n);
+        return -1;
+    }
+    PyErr_Format(PyExc_TypeError, "a bone is a name (str) or an index (int), not %s",
+                 Py_TYPE(key)->tp_name);
+    return -1;
+}
+
+PyObject* Model3D::py_bone_index(PyObject* self, PyObject* arg)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!PyUnicode_Check(arg)) {
+        PyErr_Format(PyExc_TypeError, "bone_index() takes a bone name (str), not %s",
+                     Py_TYPE(arg)->tp_name);
+        return NULL;
+    }
+    const int i = obj->data->resolveBone(arg);
+    if (i < 0) return NULL;
+    return PyLong_FromLong(i);
+}
+
+PyObject* Model3D::get_bone_names(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        PyObject* s = PyUnicode_FromString(bones[i].name.c_str());
+        if (!s) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, s);
+    }
+    return t;
+}
+
+PyObject* Model3D::get_bone_parents(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        PyObject* v = PyLong_FromLong(bones[i].parent_index);
+        if (!v) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
+PyObject* Model3D::get_bone_rest(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        const Bone& b = bones[i];
+        PyObject* v = Py_BuildValue("((fff)(ffff)(fff))",
+            b.rest_translation.x, b.rest_translation.y, b.rest_translation.z,
+            b.rest_rotation.x, b.rest_rotation.y, b.rest_rotation.z, b.rest_rotation.w,
+            b.rest_scale.x, b.rest_scale.y, b.rest_scale.z);
+        if (!v) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
+    {"bone_index", (PyCFunction)py_bone_index, METH_O,
+     MCRF_METHOD(Model3D, bone_index,
+         MCRF_SIG("(name: str)", "int"),
+         MCRF_DESC("The index of the bone called name: its position in bone_names, the number "
+                   "Entity3D.set_bone_poses() and the animate() property 'bone[INDEX].rotation' take. "
+                   "It looks up names only: use it for a glTF bone whose name is all digits, which "
+                   "'bone[NAME]' would read as an index.")
+         MCRF_ARGS_START
+         MCRF_ARG("name", "A bone name, as in bone_names")
+         MCRF_RETURNS("The bone's index (int)")
+         MCRF_RAISES("ValueError", "no bone has that name, or several do (a glTF file may repeat a name: use the index)")
+     )},
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
      "cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
@@ -2430,7 +2873,9 @@ PyMethodDef Model3D::methods[] = {
                   "vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, "
                   "uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, "
                   "normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, "
-                  "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh')", "Model3D"),
+                  "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh', "
+                  "bones: Sequence[tuple[str, int] | tuple[str, int, tuple[float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] | None = None, "
+                  "joints: Sequence[Sequence[int]] | Buffer | None = None, weights: Sequence[Sequence[float]] | Buffer | None = None)", "Model3D"),
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
                    "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
@@ -2459,13 +2904,23 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("texture", "a Texture sampled (nearest) on the faces with uvs; needs uvs. The texel colour "
                              "multiplies the face/vertex colour and the per-draw tint (add_mesh color=, Entity3D.color)")
          MCRF_ARG("name", "the model's name")
+         MCRF_ARG("bones", "a skeleton, making a skinned model: per bone (name, parent[, translation[, rotation[, scale]]]), "
+                           "parent -1 for a root or an earlier bone's index, the rest transform relative to the parent "
+                           "(a name is not empty and not all digits; scale factors non-zero) "
+                           "(rotation a quaternion (x, y, z, w)). At most 64 bones, names unique. The vertices are given "
+                           "in the rest pose. Needs joints and weights")
+         MCRF_ARG("joints", "per vertex 1 to 4 bone indices (a buffer: 4 per vertex)")
+         MCRF_ARG("weights", "per vertex as many weights as joints, >= 0, not all zero; normalised to sum 1 "
+                             "(a buffer: 4 per vertex)")
          MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
                       "faces become separate submeshes (mesh_count)")
          MCRF_RAISES("TypeError", "a value of the wrong type or a buffer of the wrong format; IndexError: an index out of range; ValueError: wrong "
                      "lengths (a buffer not a multiple of 3, normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
                      "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
                      "(including a corner collinear with the first, which leaves an empty fan triangle), both "
-                     "colour arguments, or a texture without uvs. The message names the offending index")
+                     "colour arguments, or a texture without uvs. Skinning: more than 64 bones, a repeated or empty bone "
+                     "name, a parent that is not -1 or an earlier bone, bones without joints and weights (or the reverse), "
+                     "a joint index naming no bone (IndexError) or bad weights. The message names the offending index")
      )},
     {NULL}
 };
@@ -2485,6 +2940,18 @@ PyGetSetDef Model3D::getsetters[] = {
     {"mesh_count", get_mesh_count, NULL, "Number of submeshes (int, read-only)", NULL},
     {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (int, read-only)", NULL},
     {"animation_clips", get_animation_clips, NULL, "List of animation clip names (list[str], read-only)", NULL},
+    {"bone_names", get_bone_names, NULL,
+     MCRF_PROPERTY(bone_names,
+         "Bone names (tuple[str, ...], read-only), by bone index. A glTF joint with no name is "
+         "'bone_<index>'. Empty for a model without a skeleton."), NULL},
+    {"bone_parents", get_bone_parents, NULL,
+     MCRF_PROPERTY(bone_parents,
+         "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone."), NULL},
+    {"bone_rest", get_bone_rest, NULL,
+     MCRF_PROPERTY(bone_rest,
+         "Each bone's rest pose relative to its parent (tuple[tuple[tuple[float, float, float], "
+         "tuple[float, float, float, float], tuple[float, float, float]], ...], read-only), by bone index: "
+         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF."), NULL},
     {NULL}
 };
 

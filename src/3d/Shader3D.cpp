@@ -152,7 +152,7 @@ const char* PS1_SKINNED_VERTEX = R"(
 uniform mat4 u_model;
 uniform mat4 u_view;
 uniform mat4 u_projection;
-uniform mat4 u_bones[64];
+uniform mat4 u_bones[)" MCRF_STR(MCRF_MAX_BONES) R"(];
 uniform vec2 u_resolution;
 uniform bool u_enable_snap;
 uniform float u_fog_start;

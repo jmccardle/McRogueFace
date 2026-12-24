@@ -8,6 +8,8 @@
 #include "MeshLayer.h"  // For MeshVertex
 #include "Python.h"
 #include "structmember.h"
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,7 +30,28 @@ struct Bone {
     int parent_index = -1;       // -1 for root bones
     mat4 inverse_bind_matrix;    // Transforms from model space to bone space
     mat4 local_transform;        // Default local transform (rest pose)
+    // The rest pose as translation / rotation / scale (#795): set with local_transform,
+    // decomposed once if the file gave a matrix. Every component a clip (or a pose) does not
+    // set falls back to these.
+    vec3 rest_translation = vec3(0, 0, 0);
+    quat rest_rotation;
+    vec3 rest_scale = vec3(1, 1, 1);
 };
+
+/// One bone's local transform as components (#795, #791).
+struct BoneTRS {
+    vec3 t = vec3(0, 0, 0);
+    quat r;
+    vec3 s = vec3(1, 1, 1);
+    mat4 toMatrix() const { return mat4::translate(t) * r.toMatrix() * mat4::scale(s); }
+};
+
+/// Bits of BoneTRS components set by a layer above the rest pose.
+enum : unsigned char { BONE_T = 1, BONE_R = 2, BONE_S = 4 };
+
+/// Split an affine matrix (no shear) into T * R * S. A negative determinant is put in the
+/// x scale. Used for a glTF node given as a matrix.
+void decomposeTRS(const mat4& m, vec3& t, quat& r, vec3& s);
 
 // =============================================================================
 // Skeleton - Bone hierarchy for skeletal animation
@@ -44,6 +67,18 @@ struct Skeleton {
             if (bones[i].name == name) return static_cast<int>(i);
         }
         return -1;
+    }
+
+    /// #791: the one bone called `name`: -1 if none, -2 if several bones share the name (a
+    /// glTF file may repeat names; a name lookup there would be a guess).
+    int findUniqueBone(const std::string& name) const {
+        int found = -1;
+        for (size_t i = 0; i < bones.size(); i++) {
+            if (bones[i].name != name) continue;
+            if (found >= 0) return -2;
+            found = static_cast<int>(i);
+        }
+        return found;
     }
 
     /// Compute global (model-space) transforms for all bones
@@ -105,14 +140,10 @@ struct AnimationClip {
     float duration = 0.0f;
     std::vector<AnimationChannel> channels;
 
-    /// Sample the animation at a given time, producing bone local transforms
-    /// @param time Current time in the animation
-    /// @param num_bones Total number of bones (for output sizing)
-    /// @param default_transforms Default local transforms for bones without animation
-    /// @param local_out Output: interpolated local transforms for each bone
-    void sample(float time, size_t num_bones,
-                const std::vector<mat4>& default_transforms,
-                std::vector<mat4>& local_out) const;
+    /// Sample the clip at `time` into `trs` (one per bone, already holding the values below
+    /// this layer: the rest pose), setting in `mask` the components the clip animates
+    /// (BONE_T / BONE_R / BONE_S). Components it does not animate are left as they are (#795).
+    void sample(float time, std::vector<BoneTRS>& trs, std::vector<unsigned char>& mask) const;
 };
 
 // =============================================================================
@@ -141,6 +172,7 @@ struct SkinnedMesh {
     int material_index = -1;
     bool is_skinned = false;    // True if this mesh has bone weights
     bool has_uvs = false;       // Texcoords are meaningful: Model3D.texture applies (#652)
+    bool unlit = false;         // Drawn at full brightness (from_mesh unlit=, #791)
     // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
     // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
     std::vector<SkinnedVertex> pending_vertices;
@@ -213,6 +245,8 @@ public:
 
     /// Get last error message from load()
     static const std::string& getLastError() { return lastError_; }
+    /// True when load()'s failure is in the file's content (a ValueError), not in reading it
+    static bool lastErrorIsValue() { return lastErrorIsValue_; }
 
     // =========================================================================
     // Procedural Primitives
@@ -259,6 +293,18 @@ public:
         std::vector<std::vector<vec2>> uvs;  // empty, or per face one (u, v) per corner
         std::vector<bool> unlit;           // empty or one per face
         bool smooth = false;
+        // Skinning (#791): empty, or a skeleton (parents before children, at most MAX_BONES)
+        // and per vertex 4 joint indices + 4 weights (normalised to sum 1 by fromFaces).
+        struct BoneInput {
+            std::string name;
+            long long parent = -1;
+            vec3 t = vec3(0, 0, 0);
+            quat r;                         // unit length (the binding normalises)
+            vec3 s = vec3(1, 1, 1);
+        };
+        std::vector<BoneInput> bones;
+        std::vector<std::array<uint32_t, 4>> joints;   // empty or one per vertex
+        std::vector<vec4> weights;                      // empty or one per vertex
     };
 
     enum class BuildError { None, Value, Index };
@@ -288,6 +334,11 @@ public:
 
     /// Check if model has skeletal animation data
     bool hasSkeleton() const { return has_skeleton_; }
+
+    /// True if the rest pose skins every vertex where it was given (rest global x inverse
+    /// bind is the identity for every bone): then the unposed model needs no skinning to
+    /// draw or bound its rest pose (#791)
+    bool restIsBind() const { return rest_is_bind_; }
 
     /// True if any submesh has meaningful texcoords, i.e. a texture can be drawn (#652)
     bool hasUVs() const;
@@ -390,6 +441,15 @@ public:
     static PyObject* get_mesh_count(PyObject* self, void* closure);
     static PyObject* get_bone_count(PyObject* self, void* closure);
     static PyObject* get_animation_clips(PyObject* self, void* closure);
+    // Bone introspection (#791)
+    static PyObject* get_bone_names(PyObject* self, void* closure);
+    static PyObject* get_bone_parents(PyObject* self, void* closure);
+    static PyObject* get_bone_rest(PyObject* self, void* closure);
+    static PyObject* py_bone_index(PyObject* self, PyObject* arg);
+    /// Resolve a bone named or numbered by `key` (str or int) to its index; -1 with a Python
+    /// error set (ValueError: no such bone, an ambiguous name, or an index out of range;
+    /// TypeError: neither). Shared by bone_index() and Entity3D's bone poses.
+    int resolveBone(PyObject* key) const;
     static PyObject* get_texture(PyObject* self, void* closure);
     static int set_texture(PyObject* self, PyObject* value, void* closure);
 
@@ -408,6 +468,8 @@ private:
 
     // Skeletal animation data
     bool has_skeleton_ = false;
+    bool rest_is_bind_ = true;   // see restIsBind(); set by computeRestIsBind()
+    void computeRestIsBind();
     Skeleton skeleton_;
     std::vector<AnimationClip> animation_clips_;
     std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms
@@ -417,6 +479,7 @@ private:
 
     // Error handling
     static std::string lastError_;
+    static bool lastErrorIsValue_;
 
     // Helper methods
     void cleanupGPU();
@@ -438,6 +501,14 @@ private:
     void loadAnimations(void* cgltf_data);
     int findJointIndex(void* cgltf_skin, void* node);
 };
+
+/// Bulk numeric input (#621, #791): a buffer (float32 verbatim; float64 and integer formats
+/// converted by value with finite / range checks; bytes as raw float32), 1-D or 2-D with
+/// `columns` columns, or a sequence of `columns`-number sequences. `out` gets the flat values.
+/// False with a Python error naming `what` and the offending index.
+bool read_float_groups(PyObject* obj, const char* what, int columns, std::vector<float>& out);
+/// The same for indices: a buffer of an integer format (uint32 verbatim) or a sequence of ints.
+bool read_index_values(PyObject* obj, const char* what, std::vector<uint32_t>& out);
 
 } // namespace mcrf
 
@@ -476,6 +547,7 @@ inline PyTypeObject PyModel3DType = {
         "Args:\n"
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
+        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
         "        OpenGL unavailable: meshes are uploaded to the GPU when built (#585).\n\n"
         "Class Methods:\n"
@@ -484,7 +556,7 @@ inline PyTypeObject PyModel3DType = {
         "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n"
         "    cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cylinder, axis +y, centred\n"
         "    cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cone, apex +y, centred\n"
-        "    from_mesh(vertices, faces, *, face_colors=None, vertex_colors=None, uvs=None, smooth=False, unlit=None, texture=None, name='mesh') -> Model3D: Build from vertex/face data\n\n"
+        "    from_mesh(vertices, faces, *, face_colors=None, vertex_colors=None, uvs=None, smooth=False, unlit=None, texture=None, name='mesh', bones=None, joints=None, weights=None) -> Model3D: Build from vertex/face data, skinned with bones=\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"
@@ -494,6 +566,9 @@ inline PyTypeObject PyModel3DType = {
         "    mesh_count (int, read-only): Number of submeshes\n"
         "    bone_count (int, read-only): Number of bones in skeleton\n"
         "    animation_clips (list[str], read-only): List of animation clip names\n"
+        "    bone_names (tuple[str, ...], read-only): Bone names by index; bone_index(name) finds one\n"
+        "    bone_parents (tuple[int, ...], read-only): Parent index per bone, -1 for a root\n"
+        "    bone_rest (tuple, read-only): (translation, rotation (x, y, z, w), scale) per bone\n"
         "    texture (Texture | None): Texture drawn on the faces that have UVs"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {

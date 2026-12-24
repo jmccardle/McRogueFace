@@ -7,7 +7,16 @@
 #include <string>
 #include <unordered_map>
 
+// The most bones a skinned model may have (#796): the length of the skinning shader's
+// u_bones array, written into its source from this macro, and the limit the glTF loader and
+// Model3D.from_mesh check. The bone matrices of a bigger skeleton would index past the array.
+#define MCRF_MAX_BONES 64
+#define MCRF_STR_(x) #x
+#define MCRF_STR(x) MCRF_STR_(x)
+
 namespace mcrf {
+
+constexpr int MAX_BONES = MCRF_MAX_BONES;
 
 class Shader3D {
 public:
