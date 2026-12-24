@@ -687,28 +687,68 @@ void Viewport3D::renderEntities(const mat4& view, const mat4& proj) {
     cullConsidered_ = considered;
     cullCulled_ = culled;
 
-    // Render non-skeletal entities first. Entities are untextured: beginPass leaves
-    // u_has_texture off, whatever the previous frame's billboard pass set (#608).
+    // #763: opaque entities first, then translucent ones (tint alpha < 255) back to front
+    // with depth writes off, as billboards are drawn (#641). A translucent entity that wrote
+    // depth, or that drew before what lies behind it, would hide it. Opaque: every static
+    // entity, then every skinned one (one program each). Entities are untextured: beginPass
+    // leaves u_has_texture off, whatever the previous frame's billboard pass set (#608).
+    const bool skinnedOk = skinnedShader_ && skinnedShader_->isValid();
+    auto isTranslucent = [](const EntityDraw& d) { return d.entity->getColor().a < 255; };
+    auto isSkinned = [](const EntityDraw& d) {
+        auto model = d.entity->getModel();
+        return model && model->hasSkeleton();
+    };
+
     beginPass(*shader_, view, proj);
     for (const auto& d : draws) {
-        auto model = d.entity->getModel();
-        if (!model || !model->hasSkeleton()) {
+        if (!isTranslucent(d) && !isSkinned(d)) {
             d.entity->render(d.world, view, proj, shader_->getProgram());
         }
     }
     shader_->unbind();
 
-    // Then render skeletal entities with skinned shader
-    if (skinnedShader_ && skinnedShader_->isValid()) {
+    if (skinnedOk) {
         beginPass(*skinnedShader_, view, proj);
         for (const auto& d : draws) {
-            auto model = d.entity->getModel();
-            if (model && model->hasSkeleton()) {
+            if (!isTranslucent(d) && isSkinned(d)) {
                 d.entity->render(d.world, view, proj, skinnedShader_->getProgram());
             }
         }
         skinnedShader_->unbind();
     }
+
+    // Translucent: farthest from the camera first, by the entity's world origin. Sorting is
+    // per entity, not per face. stable_sort keeps tree order for equal distances, so
+    // concentric shells (water inside glass, one centre) draw in the order the tree gives.
+    const vec3 cameraPos = camera_.getPosition();
+    entityDrawOrder_.clear();
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const EntityDraw& d = draws[i];
+        if (!isTranslucent(d) || !d.entity->getModel()) continue;
+        if (isSkinned(d) && !skinnedOk) continue;  // as the opaque skinned pass
+        const vec3 origin(d.world.at(3, 0), d.world.at(3, 1), d.world.at(3, 2));
+        entityDrawOrder_.emplace_back((origin - cameraPos).lengthSquared(), i);
+    }
+    if (entityDrawOrder_.empty()) return;
+    std::stable_sort(entityDrawOrder_.begin(), entityDrawOrder_.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; });
+
+    // Blending is on for every 3D pass, "over" in the framebuffer's premultiplied
+    // convention (gl::setup3DState). Depth test stays on: opaque geometry in front hides.
+    glDepthMask(GL_FALSE);
+    Shader3D* bound = nullptr;
+    for (const auto& entry : entityDrawOrder_) {
+        const EntityDraw& d = draws[entry.second];
+        Shader3D* wanted = isSkinned(d) ? skinnedShader_.get() : shader_.get();
+        if (wanted != bound) {
+            if (bound) bound->unbind();
+            beginPass(*wanted, view, proj);  // every uniform the entity pass relies on
+            bound = wanted;
+        }
+        d.entity->render(d.world, view, proj, bound->getProgram());
+    }
+    bound->unbind();
+    glDepthMask(GL_TRUE);
 #endif
 }
 

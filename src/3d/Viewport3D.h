@@ -434,6 +434,9 @@ private:
     // #641: scratch list of (squared camera distance, billboard) reused each frame so the
     // visible billboards can draw back to front without reordering billboards_.
     std::vector<std::pair<float, Billboard*>> billboardDrawOrder_;
+    // #763: scratch list of (squared camera distance, index into the frame's entity draws)
+    // for the translucent entities, drawn back to front after the opaque ones.
+    std::vector<std::pair<float, size_t>> entityDrawOrder_;
 
     // Last frame's entity frustum-culling counts, for lastCullStats() (#656).
     size_t cullConsidered_ = 0;
