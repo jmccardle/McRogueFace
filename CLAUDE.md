@@ -696,7 +696,7 @@ When developing features that must work in WebGL:
 | Render targets / pixel scaling / text kerning | ✅ Full | ✅ Same device code (ES 3.0 subset) | desktop: snippet shots; web: `::zoomed_resize`, `::text_baseline`; triage: `tests/wasm/snippet_diff.py`, not a gate |
 | TerminalLayer / `Texture.from_font` | ✅ Full | ✅ Layer works; no PTY/processes | `run_wasm_tests.py::terminal_layer` (one small scene; the rest unverified on web) |
 | Widgets (`Button`, `TextArea`, `Panel`, `TreeView`, ...) | ✅ Full (experimental) | ⚠️ Same code; clipboard page-local | desktop: `widgets_guide_recipes_test.py` + widget unit tests; web: `run_wasm_tests.py::widgets` (Button / TextInput / TextArea draw, click, type); the rest `unverified` |
-| 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ✅ Same device code and shader source | desktop: 3D unit/regression tests + `guide_3d_*`; web `::viewport3d_pixels`; triage: snippet_diff 520-531 |
+| 3D (`Viewport3D`, models, voxels) | ✅ Full (experimental) | ✅ Same device code and shader source | desktop: 3D unit/regression tests + `guide_3d_*`; web `::viewport3d_pixels`; triage: snippet_diff 520-533 (532-533 not yet diffed on web) |
 | Frame pacing | ✅ `framerate_limit` + `vsync` | ⚠️ `framerate_limit` paces; `vsync` stored only | `framerate_limit_test.py`; web `::framerate_limit` |
 | Window styles (`borderless`, `always_on_top`, `pos`, ...) | ✅ Per platform (`mcrfpy.capabilities`) | ❌ Raise (the canvas is the page's) | `window_style_*_test.py`, `windows_guide_recipes_test.py`; web: unverified |
 | Multi-window / free-threading / numpy | ⚠️ Planned | ❌ One canvas; single-threaded | n/a (#732 / #336 / #337) |
@@ -1708,7 +1708,7 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 ## Documentation Guidelines
 
 The 3D system (`Viewport3D` and friends) has a user guide, `docs/3D_SYSTEM_GUIDE.md`, built on
-snippets 520-531 plus `tests/integration/guide_3d_testing_example_test.py`; every fence is checked
+snippets 520-533 plus `tests/integration/guide_3d_testing_example_test.py`; every fence is checked
 against its source by `tests/integration/guide_3d_sync_test.py` and its claims by
 `guide_3d_recipes_test.py`. Change a snippet and the guide together.
 
