@@ -399,8 +399,10 @@ PyMethodDef PyAnimation::methods[] = {
          MCRF_ARG("target", "The UI element to animate (Frame, Caption, Sprite, Grid, or Entity)")
          MCRF_ARG("conflict_mode", "How to handle conflicts if property is already animating: "
                   "'replace' (default) - complete existing animation and start new one; "
-                  "'queue' - wait for existing animation (or AnimationChain/AnimationGroup step) to complete, "
-                  "which behind a looping animation is never, until it is stopped; "
+                  "'queue' - wait for existing animation to complete (behind a looping one: never, until it "
+                  "is stopped); behind an AnimationChain/AnimationGroup step, wait only for that step "
+                  "and take the property when it ends, ahead of a step beginning on it in that same "
+                  "instant (that step is cancelled; its time still runs out); "
                   "'error' - raise RuntimeError if property is busy")
          MCRF_RETURNS("None")
          MCRF_RAISES("RuntimeError", "When conflict_mode='error' and property is already animating")

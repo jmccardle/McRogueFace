@@ -205,8 +205,9 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
             }
         }
     }
-    // A group runs its steps together: two of them animating the same (target, property)
-    // would both write it, the last one winning. Refused (a chain's steps take turns).
+    // A group runs its steps together: two of them animating the same (target, property),
+    // nested chains included, would cancel each other (#800). Refused, even when a nested
+    // chain's steps would not overlap in time (a chain's own steps take turns).
     if (!chain) {
         std::vector<std::vector<std::pair<void*, std::string>>> keys(n);
         for (Py_ssize_t i = 0; i < n; i++) step_keys(seq->steps[i], keys[i]);
@@ -216,7 +217,8 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
                     if (std::find(keys[j].begin(), keys[j].end(), k) != keys[j].end()) {
                         PyErr_Format(PyExc_ValueError,
                             "steps %zd and %zd of this AnimationGroup both animate '%s' of the same "
-                            "target, and a group runs its steps together", i + 1, j + 1, k.second.c_str());
+                            "target: the steps of a group run at the same time, so they would "
+                            "cancel each other", i + 1, j + 1, k.second.c_str());
                         return -1;
                     }
                 }

@@ -116,6 +116,7 @@ bool AnimationSequence::start()
         }
     }
     if (r == Adv::Done && alive(c)) finishRoot(c);
+    AnimationManager::getInstance().endInstant();
     return !c.raised;
 }
 
@@ -138,6 +139,7 @@ bool AnimationSequence::complete()
         r = advance(c, std::numeric_limits<double>::infinity(), left);
     }
     if (r == Adv::Done && alive(c)) finishRoot(c);
+    AnimationManager::getInstance().endInstant();
     return !c.raised;
 }
 
@@ -237,10 +239,15 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
             }
             // #800: claims the property for this step only, as animate() with REPLACE would:
             // an animation on it is replaced, another chain or group step holding it cancelled.
+            // A queued animation that took the property from a step in this same instant is
+            // next in line: this step yields, cancelled from the start (its time still runs).
             s.cancelled = false;
-            AnimationManager::getInstance().claimStep(c.root->shared_from_this(), this,
-                                                      static_cast<size_t>(&s - steps.data()),
-                                                      t.get(), s.property);
+            if (!AnimationManager::getInstance().claimStep(c.root->shared_from_this(), this,
+                                                           static_cast<size_t>(&s - steps.data()),
+                                                           t.get(), s.property)) {
+                s.cancelled = true;
+                return Adv::Running;
+            }
             s.claimed = true;
             s.starter(*s.anim);         // takes its start value now, as animate() does
             return Adv::Running;

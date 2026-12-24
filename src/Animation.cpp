@@ -927,12 +927,21 @@ void AnimationManager::listSequence(const std::shared_ptr<AnimationSequence>& ro
     (isUpdating ? pendingSequences : activeSequences).push_back(root);
 }
 
-void AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
+bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
                                  AnimationSequence* owner, size_t index, void* target,
                                  const std::string& property) {
     PropertyKey key{target, property};
-    // An animation on the property is replaced, as addAnimation()'s REPLACE does.
     auto lockIt = propertyLocks.find(key);
+    // A queued animation that took the property from a step in this instant is next in line:
+    // the step yields to it.
+    if (auto h = handoffs.find(key); h != handoffs.end()) {
+        auto queued = h->second.lock();
+        if (queued && !queued->isStopped() && lockIt != propertyLocks.end()
+            && lockIt->second.lock() == queued)
+            return false;
+        handoffs.erase(h);
+    }
+    // An animation on the property is replaced, as addAnimation()'s REPLACE does.
     if (lockIt != propertyLocks.end()) {
         if (auto existing = lockIt->second.lock(); existing && !existing->isStopped()) {
             if (isUpdating) {
@@ -951,14 +960,49 @@ void AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
     if (it != claims.end() && !(it->second.owner == owner && it->second.index == index))
         cancelClaim(target, property);
     claims[key] = StepClaim{root, owner, index};
+    return true;
+}
+
+bool AnimationManager::handOff(const PropertyKey& key) {
+    std::shared_ptr<Animation> next;
+    // Queued before this update (oldest first), then queued during it (no lock of their own:
+    // a 'replace' made during the update holds its lock, or was stopped).
+    for (auto it = animationQueue.begin(); it != animationQueue.end(); ++it) {
+        if (!(it->first == key) || !it->second || it->second->isStopped()
+            || !it->second->hasValidTarget()) continue;
+        next = it->second;
+        animationQueue.erase(it);
+        (isUpdating ? pendingAnimations : activeAnimations).push_back(next);
+        break;
+    }
+    if (!next) {
+        for (const auto& anim : pendingAnimations) {
+            if (!anim || anim->isStopped() || !anim->hasValidTarget()) continue;
+            if (anim->getTargetPtr() != key.target || anim->getTargetProperty() != key.property)
+                continue;
+            next = anim;
+            break;
+        }
+    }
+    if (!next) return false;
+    propertyLocks[key] = next;
+    handoffs[key] = next;
+    return true;
+}
+
+void AnimationManager::endInstant() {
+    if (!isUpdating) handoffs.clear();
 }
 
 void AnimationManager::releaseStep(AnimationSequence* owner, size_t index, void* target,
                                    const std::string& property) {
-    auto it = claims.find(PropertyKey{target, property});
-    if (it != claims.end() && it->second.owner == owner && it->second.index == index)
-        claims.erase(it);
+    PropertyKey key{target, property};
+    auto it = claims.find(key);
     owner->dropStepClaim(index);
+    if (it == claims.end() || it->second.owner != owner || it->second.index != index) return;
+    claims.erase(it);
+    // #800: an animation queued behind this step is next in line, ahead of the next step.
+    handOff(key);
 }
 
 void AnimationManager::releaseClaims(AnimationSequence* root) {
@@ -1190,6 +1234,8 @@ void AnimationManager::update(float deltaTime) {
         pendingAnimations.clear();
     }
 
+    handoffs.clear();   // #800: the instant is over
+
     // #797: chains and groups started during the update join now (a stopped one leaves)
     if (!pendingSequences.empty()) {
         auto started = std::move(pendingSequences);
@@ -1226,5 +1272,6 @@ void AnimationManager::clear(bool completeAnimations) {
         seq->listed = false;
     }
     claims.clear();
+    handoffs.clear();
     sequences.clear();
 }

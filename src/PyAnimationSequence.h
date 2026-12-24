@@ -76,7 +76,10 @@ public:
     "nothing. Another claim on a property a step holds (animate(), a set_bone_pose(), this\n" \
     "sequence's own callable) cancels only that step: it writes nothing more, its time still\n" \
     "runs out, and the rest of the chain or group runs on as planned. animate() with\n" \
-    "conflict_mode='queue' waits for the step; 'error' raises only while a step holds it.\n" \
+    "conflict_mode='queue' waits only for the step holding the property and is next in line:\n" \
+    "it takes the property when that step ends, and a step beginning on it in that same\n" \
+    "instant is cancelled instead (its time still runs out; later steps take it back as\n" \
+    "usual). conflict_mode='error' raises only while a step holds it.\n" \
     "A group refuses two steps that animate the same (target, property). A raise in a step\n" \
     "or callback stops it and is reported like any callback's (#569).\n\n" \
     "Properties:\n" \

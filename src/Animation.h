@@ -282,10 +282,18 @@ public:
     // an animation running on it is replaced, another step holding it is cancelled.
     // releaseStep() drops it if that step still holds it; releaseClaims() drops every claim
     // of `root`'s steps.
-    void claimStep(const std::shared_ptr<AnimationSequence>& root, AnimationSequence* owner,
+    // Returns false, claiming nothing, when a queued animation took the property from a
+    // step in this same instant (releaseStep): it is next in line, so the step yields (the
+    // caller cancels it).
+    bool claimStep(const std::shared_ptr<AnimationSequence>& root, AnimationSequence* owner,
                    size_t index, void* target, const std::string& property);
+    // When the step held the property, the first animation queued on it (conflict_mode=
+    // 'queue') takes it now, ahead of any step that begins in the same instant.
     void releaseStep(AnimationSequence* owner, size_t index, void* target,
                      const std::string& property);
+    // The instant is over (end of update(), of a root's start() or complete() outside it):
+    // queued animations that took a property from a step lose their precedence.
+    void endInstant();
     void releaseClaims(AnimationSequence* root);
     // #791, #800: a direct write takes (target, property) (Entity3D::set_bone_pose): the
     // chain or group step holding it, if any, is cancelled (only that step, no callback).
@@ -331,6 +339,11 @@ private:
         size_t index = 0;
     };
     std::unordered_map<PropertyKey, StepClaim, PropertyKeyHash> claims;
+    // Queued animations that took their property from a step in the current instant: a step
+    // beginning on it now yields to them (claimStep).
+    std::unordered_map<PropertyKey, std::weak_ptr<Animation>, PropertyKeyHash> handoffs;
+    // The first queued animation on `key` (not stopped) takes the property; returns whether one did.
+    bool handOff(const PropertyKey& key);
     // The running root one of whose steps holds `key` now, or null.
     std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 

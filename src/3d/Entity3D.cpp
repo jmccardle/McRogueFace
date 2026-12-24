@@ -2201,7 +2201,9 @@ PyMethodDef Entity3D::methods[] = {
      "    delta: If True, target is relative to current value\n"
      "    callback: Called with (target, property, value) when complete\n"
      "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation\n"
-     "        never runs until that one is stopped (for a chain or group it waits for the step)"},
+     "        never runs until that one is stopped; behind a chain or group step it waits only\n"
+     "        for that step and takes the property when it ends, ahead of a step beginning on\n"
+     "        it in that same instant (that step is cancelled; its time still runs out)"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
          MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),

@@ -113,6 +113,53 @@ equal(f.x, 16.0, "the step ran to its end")
 mcrfpy.step(0.25)
 equal(f.x, 100.0, "the queued animation ran after the step, behind a looping chain")
 check(loop.running, "the loop runs on")
+mcrfpy.step(0.75)                       # the delay ends at 1.5: the next pass retakes x
+mcrfpy.step(0.25)
+equal(f.x, 58.0, "the next pass retook x from where the queued animation left it")
+mcrfpy.step(0.25)
+mcrfpy.step(1.0)
+equal(f.x, 16.0, "the queued animation ran once")
+
+# --- QUEUE against back-to-back steps of a loop: next in line, the next step yields -------------
+reset_engine()
+f = new_frame()
+loop = mcrfpy.AnimationChain((f, "x", 100.0, 0.5), (f, "x", 0.0, 0.5), loop=True).start()
+mcrfpy.step(0.25)                       # x at 50 (the queued animation's start value)
+queued = f.animate("x", 20.0, 0.25, conflict_mode="queue")
+mcrfpy.step(0.25)                       # step 1 ends (x 100): the queued animation takes x
+check(loop.running and f.x == 100.0, "step 1 ran to its end, the loop runs (x=%r)" % f.x)
+equal(len(mcrfpy.animations), 1, "the queued animation runs at the first step boundary")
+mcrfpy.step(0.25)
+equal(f.x, 20.0, "the queued animation ran; step 2, which began in that instant, yielded")
+mcrfpy.step(0.25)                       # step 2's slot ends (cancelled: writes nothing)
+equal(f.x, 20.0, "the yielded step 2 wrote nothing at its end")
+mcrfpy.step(0.25)
+check(loop.running and f.x == 60.0, "the next pass retakes x (x=%r)" % f.x)
+mcrfpy.step(0.25)                       # step 1 ends; step 2 takes x normally
+mcrfpy.step(0.25)
+equal(f.x, 50.0, "step 2 runs on the second pass: the queued animation ran once")
+equal(len(mcrfpy.animations), 0, "nothing is queued any more")
+
+# --- a callable animates x, the next step takes x in the same instant (#800 isStopped checks) ---
+reset_engine()
+f = new_frame()
+chain = mcrfpy.AnimationChain((f, "y", 16.0, 0.25), lambda: f.animate("x", 64.0, 1.0),
+                              (f, "x", 32.0, 0.25), mcrfpy.delay(1.0)).start()
+mcrfpy.step(0.25)                       # the callable's animation is replaced at once
+equal(len(mcrfpy.animations), 0, "the replaced animation is not listed")
+mcrfpy.step(0.25)                       # the x step ends: x is free
+equal(f.x, 32.0, "the step took x")
+equal(len(mcrfpy.animations), 0, "the replaced animation never started after the step")
+f.animate("x", 0.0, 0.25, conflict_mode="error")   # must not raise: nothing holds x
+check(chain.running, "the chain runs on")
+
+# --- a group refuses two members (nested chains included) on one property, and says why -------
+try:
+    mcrfpy.AnimationGroup(mcrfpy.AnimationChain((f, "x", 1.0, 0.5)),
+                          mcrfpy.AnimationChain(mcrfpy.delay(1.0), (f, "x", 2.0, 0.5)))
+    check(False, "a group with x in two nested chains is refused")
+except ValueError as e:
+    check("same time" in str(e) and "cancel each other" in str(e), "the refusal says why: %s" % e)
 
 # --- the chain's own callable animating a property a later step uses ---------------------------
 reset_engine()
