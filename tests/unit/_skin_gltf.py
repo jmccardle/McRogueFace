@@ -107,6 +107,8 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
             nodes[1 + parent].setdefault("children", []).append(1 + i)
     skin = {"joints": [1 + b for b in order]}
     if ibm is not None:
+        assert joint_order is None or len(ibm) == len(order), \
+            "ibm must have one matrix per bone when joint_order is given"
         written = [ibm[b] for b in order] if len(ibm) == len(order) else ibm
         skin["inverseBindMatrices"] = acc(b"".join(struct.pack("<16f", *m) for m in written),
                                           FLOAT, "MAT4", len(written))

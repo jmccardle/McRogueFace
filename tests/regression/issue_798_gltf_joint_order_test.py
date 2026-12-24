@@ -37,7 +37,8 @@ def zrot(deg):
 
 
 IDENT = (0.0, 0.0, 0.0, 1.0)
-tmp = tempfile.mkdtemp(prefix="mcrf798_")
+_tmpdir = tempfile.TemporaryDirectory(prefix="mcrf798_")  # removed at exit
+tmp = _tmpdir.name
 
 # b0 root; b1, b2 a chain up from it; b3 a side branch off b0. The rest bends b1 so the rest
 # is not the bind (the bind matrices below are the straight chain).

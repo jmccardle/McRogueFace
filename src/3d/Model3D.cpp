@@ -1468,7 +1468,7 @@ bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<in
                 const char* name = skin->joints[i]->name;
                 lastError_ = std::string("skin joint ") + std::to_string(i) +
                              (name ? std::string(" ('") + name + "')" : std::string()) +
-                             " is in a node cycle; a skeleton's parents must form a tree";
+                             " has a node cycle among its ancestors; a skeleton's parents must form a tree";
                 return false;
             }
         }
