@@ -8,6 +8,8 @@
 #include "MeshLayer.h"  // For MeshVertex
 #include "Python.h"
 #include "structmember.h"
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -170,6 +172,7 @@ struct SkinnedMesh {
     int material_index = -1;
     bool is_skinned = false;    // True if this mesh has bone weights
     bool has_uvs = false;       // Texcoords are meaningful: Model3D.texture applies (#652)
+    bool unlit = false;         // Drawn at full brightness (from_mesh unlit=, #791)
     // CPU-side data awaiting upload: the GPU buffers are created at the first draw, on the
     // render thread with its context current (Model3D::uploadPending). Freed once uploaded.
     std::vector<SkinnedVertex> pending_vertices;
@@ -290,6 +293,18 @@ public:
         std::vector<std::vector<vec2>> uvs;  // empty, or per face one (u, v) per corner
         std::vector<bool> unlit;           // empty or one per face
         bool smooth = false;
+        // Skinning (#791): empty, or a skeleton (parents before children, at most MAX_BONES)
+        // and per vertex 4 joint indices + 4 weights (normalised to sum 1 by fromFaces).
+        struct BoneInput {
+            std::string name;
+            long long parent = -1;
+            vec3 t = vec3(0, 0, 0);
+            quat r;                         // unit length (the binding normalises)
+            vec3 s = vec3(1, 1, 1);
+        };
+        std::vector<BoneInput> bones;
+        std::vector<std::array<uint32_t, 4>> joints;   // empty or one per vertex
+        std::vector<vec4> weights;                      // empty or one per vertex
     };
 
     enum class BuildError { None, Value, Index };
@@ -534,7 +549,7 @@ inline PyTypeObject PyModel3DType = {
         "    sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Create a UV sphere\n"
         "    cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cylinder, axis +y, centred\n"
         "    cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D: Capped cone, apex +y, centred\n"
-        "    from_mesh(vertices, faces, *, face_colors=None, vertex_colors=None, uvs=None, smooth=False, unlit=None, texture=None, name='mesh') -> Model3D: Build from vertex/face data\n\n"
+        "    from_mesh(vertices, faces, *, face_colors=None, vertex_colors=None, uvs=None, smooth=False, unlit=None, texture=None, name='mesh', bones=None, joints=None, weights=None) -> Model3D: Build from vertex/face data, skinned with bones=\n\n"
         "Properties:\n"
         "    name (str, read-only): Model name\n"
         "    vertex_count (int, read-only): Total vertices across all meshes\n"
