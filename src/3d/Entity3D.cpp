@@ -799,7 +799,7 @@ bool refuseChild(PyEntity3DObject* self, const char* what)
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", "unlit", "depth_bias", NULL};
+                                   "pitch", "roll", "unlit", "depth_bias", "model", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -811,11 +811,21 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     float roll = 0.0f;
     int unlit = 0;
     PyObject* depth_bias_obj = nullptr;
+    PyObject* model_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpOO", const_cast<char**>(kwlist),
             &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
-            &unlit, &depth_bias_obj)) {
+            &unlit, &depth_bias_obj, &model_obj)) {
         return -1;
+    }
+    // #793: the model, checked as the setter checks it, before anything is changed.
+    std::shared_ptr<Model3D> model;
+    if (model_obj && model_obj != Py_None) {
+        if (!PyObject_TypeCheck(model_obj, &mcrfpydef::PyModel3DType)) {
+            PyErr_SetString(PyExc_TypeError, "model must be a Model3D or None");
+            return -1;
+        }
+        model = ((PyModel3DObject*)model_obj)->data;
     }
     float depth_bias = 0.0f;
     if (depth_bias_obj && !mcrf::to_float(depth_bias_obj, depth_bias, "depth_bias")) return -1;
@@ -850,6 +860,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     self->data->depth_bias_ = depth_bias;
 
     self->data->scale_ = scale;
+    self->data->setModel(model);
 
     // Parse color
     if (color_obj && color_obj != Py_None) {

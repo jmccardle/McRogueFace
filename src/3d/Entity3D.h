@@ -515,7 +515,7 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False, depth_bias: float = 0.0)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False, depth_bias: float = 0.0, model: Model3D | None = None)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
@@ -528,7 +528,8 @@ inline PyTypeObject PyEntity3DType = {
                         "    pitch (float): Nose-up tilt in degrees. Default: 0\n"
                         "    roll (float): Right-side-down tilt in degrees. Default: 0\n"
                         "    unlit (bool): Draw at full brightness, ignoring the light direction. Default: False\n"
-                        "    depth_bias (float): Polygon offset for decals; negative draws toward the camera. Default: 0\n\n"
+                        "    depth_bias (float): Polygon offset for decals; negative draws toward the camera. Default: 0\n"
+                        "    model (Model3D): What it draws, e.g. Model3D.cube(1.0). With none it draws nothing itself (its children still draw). Default: None\n\n"
                         "Attributes:\n"
                         "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
