@@ -102,7 +102,9 @@ public:
     // #802: a queued animation leaving the queue starts now, as an immediate one does: its
     // start value is read again from the target it was started on (a bone component: the
     // current pose; a delta: relative to that value). Main thread, inside the manager.
-    void recaptureStart();
+    // A delta's end is validated again from the new start, as animate() validated it; when
+    // it is no longer valid this returns false with the exception set (caller holds the GIL).
+    bool recaptureStart();
 
     // Complete the animation immediately (jump to final value)
     void complete();
@@ -350,6 +352,11 @@ private:
     std::unordered_map<PropertyKey, std::weak_ptr<Animation>, PropertyKeyHash> handoffs;
     // The first queued animation on `key` (not stopped) takes the property; returns whether one did.
     bool handOff(const PropertyKey& key);
+    // #802: start a queued animation from the property's current value. False when its delta
+    // end is no longer valid: it is stopped and the ValueError kept in `errors`, reported by
+    // reportStartErrors() once the caller is done with its lists.
+    bool startQueued(const std::shared_ptr<Animation>& anim, std::vector<PyObject*>& errors);
+    void reportStartErrors(std::vector<PyObject*>& errors);
     // The running root one of whose steps holds `key` now, or null.
     std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 

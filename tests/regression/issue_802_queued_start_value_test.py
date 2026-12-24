@@ -121,6 +121,29 @@ t = e2.get_bone_pose(1)[1]
 check(t is not None and all(abs(p - q) < 1e-4 for p, q in zip(t, (0.0, 1.0, 0.0))),
       "behind a plain bone animation: starts from (0, 2, 0) (%r)" % (t,))
 
+# A delta end that was valid at animate() but is not from the value the animation starts at:
+# dropped, and reported as a ValueError through the callback-error path (#569), never silently.
+reset_engine()
+e3 = mcrfpy.Entity3D(model=model)
+e3.animate("bone[1].scale", (2.0, 2.0, 2.0), 0.5)          # from the rest scale (1, 1, 1)
+bad = e3.animate("bone[1].scale", (-2.0, -2.0, -2.0), 0.5, delta=True,
+                 conflict_mode="queue")                       # 1 - 2 = -1 at animate(): valid
+err = None
+try:
+    mcrfpy.step(0.5)                                          # starts from 2: 2 - 2 = 0
+except ValueError as ex:
+    err = ex
+check(err is not None, "the invalid recaptured end is reported as a ValueError")
+if err is not None:
+    text = str(err) + " ".join(getattr(err, "__notes__", []))
+    check("bone[1].scale" in text and "0.0" in text and "queued" in text,
+          "the report names the property, the end value and the queued animation: %r" % text)
+check(bad.is_complete, "the invalid queued animation is dropped")
+mcrfpy.step(0.25)
+s3 = e3.get_bone_pose(1)[2]
+check(s3 is not None and all(abs(v - 2.0) < 1e-4 for v in s3), "the scale stays at 2 (%r)" % (s3,))
+equal(len(mcrfpy.animations), 0, "nothing runs")
+
 if failures:
     print("%d failure(s)" % len(failures))
     sys.exit(1)

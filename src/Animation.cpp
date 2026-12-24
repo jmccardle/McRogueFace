@@ -170,14 +170,65 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     }
 }
 
-void Animation::recaptureStart() {
+// #802: the end a delta animation reaches from `start`, checked by the target as animate()
+// checks it (PyAnimate.h: float, Vector2f and AnimVec3 ends). False with the error set.
+template <class Target>
+static bool checkDeltaEnd(const Target& t, const std::string& name, const AnimationValue& start,
+                          const AnimationValue& delta)
+{
+    if (const float* d = std::get_if<float>(&delta)) {
+        const float* s = std::get_if<float>(&start);
+        return !s || t.checkFloatTarget(name, *s + *d);
+    }
+    if (const mcrf::Vector2f* d = std::get_if<mcrf::Vector2f>(&delta)) {
+        const mcrf::Vector2f* s = std::get_if<mcrf::Vector2f>(&start);
+        return !s || t.checkVec2Target(name, *s + *d);
+    }
+    if constexpr (mcrf::has_get_property<Target, AnimVec3>::value) {
+        if (const AnimVec3* d = std::get_if<AnimVec3>(&delta)) {
+            const AnimVec3* s = std::get_if<AnimVec3>(&start);
+            return !s || t.checkVec3Target(name, AnimVec3{s->x + d->x, s->y + d->y, s->z + d->z});
+        }
+    }
+    return true;
+}
+
+bool Animation::recaptureStart() {
     elapsed = 0.0f;
-    if (auto target = targetWeak.lock())
-        readProperty(*target, targetProperty, targetValue, startValue);
-    else if (auto entity = entityTargetWeak.lock())
-        readProperty(*entity, targetProperty, targetValue, startValue);
-    else if (auto entity3d = entity3dTargetWeak.lock())
-        readProperty(*entity3d, targetProperty, targetValue, startValue);
+    auto restart = [this](const auto& t) {
+        readProperty(t, targetProperty, targetValue, startValue);
+        return !delta || checkDeltaEnd(t, targetProperty, startValue, targetValue);
+    };
+    if (auto target = targetWeak.lock()) return restart(*target);
+    if (auto entity = entityTargetWeak.lock()) return restart(*entity);
+    if (auto entity3d = entity3dTargetWeak.lock()) return restart(*entity3d);
+    return true;
+}
+
+bool AnimationManager::startQueued(const std::shared_ptr<Animation>& anim,
+                                   std::vector<PyObject*>& errors) {
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    const bool ok = anim->recaptureStart();
+    if (!ok) {
+        anim->stop();   // dropped: it never writes
+        PyObject* exc = PyErr_GetRaisedException();
+        if (exc) errors.push_back(exc);
+    }
+    PyGILState_Release(gstate);
+    return ok;
+}
+
+void AnimationManager::reportStartErrors(std::vector<PyObject*>& errors) {
+    if (errors.empty()) return;
+    std::vector<PyObject*> todo;
+    todo.swap(errors);
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    // As a raising callback's error (#569): deferred inside a frame, printed outside one.
+    for (PyObject* exc : todo) {
+        PyErr_SetRaisedException(exc);
+        mcrf::print_callback_error("queued Animation");
+    }
+    PyGILState_Release(gstate);
 }
 
 bool Animation::hasValidTarget() const {
@@ -983,28 +1034,36 @@ bool AnimationManager::handOff(const PropertyKey& key) {
     std::shared_ptr<Animation> next;
     // Queued before this update (oldest first), then queued during it (no lock of their own:
     // a 'replace' made during the update holds its lock, or was stopped).
-    for (auto it = animationQueue.begin(); it != animationQueue.end(); ++it) {
+    // Each starts from the value the step left (#802); one whose delta end is no longer
+    // valid is dropped (reported below) and the next in line is tried.
+    std::vector<PyObject*> errors;
+    for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
         if (!(it->first == key) || !it->second || it->second->isComplete()
-            || !it->second->hasValidTarget()) continue;
-        next = it->second;
-        animationQueue.erase(it);
+            || !it->second->hasValidTarget()) { ++it; continue; }
+        auto candidate = it->second;
+        it = animationQueue.erase(it);
+        if (!startQueued(candidate, errors)) continue;
+        next = candidate;
         (isUpdating ? pendingAnimations : activeAnimations).push_back(next);
         break;
     }
     if (!next) {
-        for (const auto& anim : pendingAnimations) {
+        for (size_t i = 0; i < pendingAnimations.size(); ++i) {
+            auto anim = pendingAnimations[i];
             if (!anim || anim->isComplete() || !anim->hasValidTarget()) continue;
             if (anim->getTargetPtr() != key.target || anim->getTargetProperty() != key.property)
                 continue;
+            if (!startQueued(anim, errors)) continue;   // stopped: the pending pass skips it
             next = anim;
             break;
         }
     }
-    if (!next) return false;
-    next->recaptureStart();   // #802: from the value the step left
-    propertyLocks[key] = next;
-    handoffs[key] = next;
-    return true;
+    if (next) {
+        propertyLocks[key] = next;
+        handoffs[key] = next;
+    }
+    reportStartErrors(errors);
+    return next != nullptr;
 }
 
 void AnimationManager::endInstant() {
@@ -1057,6 +1116,7 @@ void AnimationManager::cleanupPropertyLocks() {
 
 void AnimationManager::processQueue() {
     // Try to start queued animations whose properties are now free
+    std::vector<PyObject*> errors;
     for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
         const auto& key = it->first;
         auto& anim = it->second;
@@ -1071,10 +1131,13 @@ void AnimationManager::processQueue() {
             it = animationQueue.erase(it);
         } else if (propertyFree && anim && anim->hasValidTarget()) {
             // Property is free, start the animation: from the value it has now (#802)
-            anim->recaptureStart();
-            propertyLocks[key] = anim;
-            activeAnimations.push_back(anim);
+            auto started = anim;
+            const PropertyKey startedKey = key;   // `key` and `anim` die with the entry
             it = animationQueue.erase(it);
+            if (startQueued(started, errors)) {
+                propertyLocks[startedKey] = started;
+                activeAnimations.push_back(started);
+            }
         } else if (!anim || !anim->hasValidTarget()) {
             // Animation target was destroyed, remove from queue
             it = animationQueue.erase(it);
@@ -1082,6 +1145,7 @@ void AnimationManager::processQueue() {
             ++it;
         }
     }
+    reportStartErrors(errors);
 }
 
 void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
@@ -1221,6 +1285,7 @@ void AnimationManager::update(float deltaTime) {
 
     // Add any animations that were created during update
     if (!pendingAnimations.empty()) {
+        std::vector<PyObject*> startErrors;   // #802: reported once the list is done with
         for (auto& anim : pendingAnimations) {
             // #800: one a chain or group step replaced during this update never runs
             if (anim && !anim->isStopped() && anim->hasValidTarget()) {
@@ -1239,7 +1304,7 @@ void AnimationManager::update(float deltaTime) {
                 if (isLockHolder || propertyFree) {
                     // This animation owns the lock or property is free - add it. One without
                     // the lock was queued during the update: it starts now (#802).
-                    if (!isLockHolder) anim->recaptureStart();
+                    if (!isLockHolder && !startQueued(anim, startErrors)) continue;
                     propertyLocks[key] = anim;
                     activeAnimations.push_back(anim);
                 } else {
@@ -1249,6 +1314,7 @@ void AnimationManager::update(float deltaTime) {
             }
         }
         pendingAnimations.clear();
+        reportStartErrors(startErrors);
     }
 
     handoffs.clear();   // #800: the instant is over
