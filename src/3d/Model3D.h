@@ -28,7 +28,28 @@ struct Bone {
     int parent_index = -1;       // -1 for root bones
     mat4 inverse_bind_matrix;    // Transforms from model space to bone space
     mat4 local_transform;        // Default local transform (rest pose)
+    // The rest pose as translation / rotation / scale (#795): set with local_transform,
+    // decomposed once if the file gave a matrix. Every component a clip (or a pose) does not
+    // set falls back to these.
+    vec3 rest_translation = vec3(0, 0, 0);
+    quat rest_rotation;
+    vec3 rest_scale = vec3(1, 1, 1);
 };
+
+/// One bone's local transform as components (#795, #791).
+struct BoneTRS {
+    vec3 t = vec3(0, 0, 0);
+    quat r;
+    vec3 s = vec3(1, 1, 1);
+    mat4 toMatrix() const { return mat4::translate(t) * r.toMatrix() * mat4::scale(s); }
+};
+
+/// Bits of BoneTRS components set by a layer above the rest pose.
+enum : unsigned char { BONE_T = 1, BONE_R = 2, BONE_S = 4 };
+
+/// Split an affine matrix (no shear) into T * R * S. A negative determinant is put in the
+/// x scale. Used for a glTF node given as a matrix.
+void decomposeTRS(const mat4& m, vec3& t, quat& r, vec3& s);
 
 // =============================================================================
 // Skeleton - Bone hierarchy for skeletal animation
@@ -105,14 +126,10 @@ struct AnimationClip {
     float duration = 0.0f;
     std::vector<AnimationChannel> channels;
 
-    /// Sample the animation at a given time, producing bone local transforms
-    /// @param time Current time in the animation
-    /// @param num_bones Total number of bones (for output sizing)
-    /// @param default_transforms Default local transforms for bones without animation
-    /// @param local_out Output: interpolated local transforms for each bone
-    void sample(float time, size_t num_bones,
-                const std::vector<mat4>& default_transforms,
-                std::vector<mat4>& local_out) const;
+    /// Sample the clip at `time` into `trs` (one per bone, already holding the values below
+    /// this layer: the rest pose), setting in `mask` the components the clip animates
+    /// (BONE_T / BONE_R / BONE_S). Components it does not animate are left as they are (#795).
+    void sample(float time, std::vector<BoneTRS>& trs, std::vector<unsigned char>& mask) const;
 };
 
 // =============================================================================

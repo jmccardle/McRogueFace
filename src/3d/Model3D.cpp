@@ -170,82 +170,58 @@ void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& 
 // AnimationClip Implementation
 // =============================================================================
 
-void AnimationClip::sample(float time, size_t num_bones,
-                           const std::vector<mat4>& default_transforms,
-                           std::vector<mat4>& local_out) const
+void AnimationClip::sample(float time, std::vector<BoneTRS>& trs,
+                           std::vector<unsigned char>& mask) const
 {
-    // Initialize with default transforms
-    local_out.resize(num_bones);
-    for (size_t i = 0; i < num_bones && i < default_transforms.size(); i++) {
-        local_out[i] = default_transforms[i];
-    }
-
-    // Track which components have been animated per bone
-    struct BoneAnimState {
-        vec3 translation = vec3(0, 0, 0);
-        quat rotation;
-        vec3 scale = vec3(1, 1, 1);
-        bool has_translation = false;
-        bool has_rotation = false;
-        bool has_scale = false;
-    };
-    std::vector<BoneAnimState> bone_states(num_bones);
-
-    // Sample all channels
+    const int num_bones = static_cast<int>(trs.size());
     for (const auto& channel : channels) {
-        if (channel.bone_index < 0 || channel.bone_index >= static_cast<int>(num_bones)) {
-            continue;
-        }
-
-        auto& state = bone_states[channel.bone_index];
-        vec3 trans_dummy, scale_dummy;
-        quat rot_dummy;
-
-        channel.sample(time, trans_dummy, rot_dummy, scale_dummy);
-
+        if (channel.bone_index < 0 || channel.bone_index >= num_bones) continue;
+        BoneTRS& b = trs[channel.bone_index];
+        // Each channel writes only its own component; the others keep what the layer below
+        // (the rest pose) put there (#795: a missing rotation or scale used to become
+        // identity / (1, 1, 1)).
+        vec3 t = b.t, s = b.s;
+        quat r = b.r;
+        channel.sample(time, t, r, s);
         switch (channel.path) {
             case AnimationChannel::Path::Translation:
-                state.translation = trans_dummy;
-                state.has_translation = true;
-                break;
+                b.t = t; mask[channel.bone_index] |= BONE_T; break;
             case AnimationChannel::Path::Rotation:
-                state.rotation = rot_dummy;
-                state.has_rotation = true;
-                break;
+                b.r = r; mask[channel.bone_index] |= BONE_R; break;
             case AnimationChannel::Path::Scale:
-                state.scale = scale_dummy;
-                state.has_scale = true;
-                break;
+                b.s = s; mask[channel.bone_index] |= BONE_S; break;
         }
     }
+}
 
-    // Build final local transforms for animated bones
-    for (size_t i = 0; i < num_bones; i++) {
-        const auto& state = bone_states[i];
-
-        // Only rebuild if at least one component was animated
-        if (state.has_translation || state.has_rotation || state.has_scale) {
-            // Extract default values from default transform if not animated
-            // (simplified: assume default is identity or use stored values)
-            vec3 t = state.has_translation ? state.translation : vec3(0, 0, 0);
-            quat r = state.has_rotation ? state.rotation : quat();
-            vec3 s = state.has_scale ? state.scale : vec3(1, 1, 1);
-
-            // If not fully animated, try to extract from default transform
-            if (!state.has_translation || !state.has_rotation || !state.has_scale) {
-                // For now, assume default transform contains the rest pose
-                // A more complete implementation would decompose default_transforms[i]
-                if (!state.has_translation) {
-                    t = vec3(default_transforms[i].at(3, 0),
-                             default_transforms[i].at(3, 1),
-                             default_transforms[i].at(3, 2));
-                }
-            }
-
-            // Compose: T * R * S
-            local_out[i] = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
-        }
+void decomposeTRS(const mat4& m, vec3& t, quat& r, vec3& s)
+{
+    t = vec3(m.at(3, 0), m.at(3, 1), m.at(3, 2));
+    vec3 c0(m.at(0, 0), m.at(0, 1), m.at(0, 2));
+    vec3 c1(m.at(1, 0), m.at(1, 1), m.at(1, 2));
+    vec3 c2(m.at(2, 0), m.at(2, 1), m.at(2, 2));
+    s = vec3(c0.length(), c1.length(), c2.length());
+    if (c0.dot(c1.cross(c2)) < 0.0f) s.x = -s.x;
+    if (s.x != 0.0f) c0 = c0 * (1.0f / s.x);
+    if (s.y != 0.0f) c1 = c1 * (1.0f / s.y);
+    if (s.z != 0.0f) c2 = c2 * (1.0f / s.z);
+    // Rotation matrix (columns c0 c1 c2) to quaternion (Shepperd's method)
+    const float m00 = c0.x, m11 = c1.y, m22 = c2.z;
+    const float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        float k = std::sqrt(trace + 1.0f) * 2.0f;
+        r = quat((c1.z - c2.y) / k, (c2.x - c0.z) / k, (c0.y - c1.x) / k, 0.25f * k);
+    } else if (m00 > m11 && m00 > m22) {
+        float k = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        r = quat(0.25f * k, (c1.x + c0.y) / k, (c2.x + c0.z) / k, (c1.z - c2.y) / k);
+    } else if (m11 > m22) {
+        float k = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        r = quat((c1.x + c0.y) / k, 0.25f * k, (c2.y + c1.z) / k, (c2.x - c0.z) / k);
+    } else {
+        float k = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        r = quat((c2.x + c0.z) / k, (c2.y + c1.z) / k, 0.25f * k, (c0.y - c1.x) / k);
     }
+    r = r.normalized();
 }
 
 // =============================================================================
@@ -1351,11 +1327,13 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             skeleton_.root_bones.push_back(static_cast<int>(i));
         }
 
-        // Local transform
+        // Local transform, and its components (#795)
         if (joint->has_matrix) {
             for (int j = 0; j < 16; j++) {
                 bone.local_transform.m[j] = joint->matrix[j];
             }
+            decomposeTRS(bone.local_transform, bone.rest_translation, bone.rest_rotation,
+                         bone.rest_scale);
         } else {
             // Compose from TRS
             vec3 t(0, 0, 0);
@@ -1374,6 +1352,9 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             }
 
             bone.local_transform = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
+            bone.rest_translation = t;
+            bone.rest_rotation = r;
+            bone.rest_scale = s;
         }
 
         default_bone_transforms_[i] = bone.local_transform;

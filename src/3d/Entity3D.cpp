@@ -690,10 +690,22 @@ void Entity3D::samplePose()
     if (!clip) return;
 
     const Skeleton& skeleton = model_->getSkeleton();
-    const std::vector<mat4>& default_transforms = model_->getDefaultBoneTransforms();
+    const size_t n = skeleton.bones.size();
 
-    std::vector<mat4> local_transforms;
-    clip->sample(anim_time_, skeleton.bones.size(), default_transforms, local_transforms);
+    // Rest pose, then the clip's channels over it, component by component (#795)
+    std::vector<BoneTRS> trs(n);
+    std::vector<unsigned char> mask(n, 0);
+    for (size_t i = 0; i < n; i++) {
+        const Bone& b = skeleton.bones[i];
+        trs[i].t = b.rest_translation;
+        trs[i].r = b.rest_rotation;
+        trs[i].s = b.rest_scale;
+    }
+    clip->sample(anim_time_, trs, mask);
+    std::vector<mat4> local_transforms(n);
+    for (size_t i = 0; i < n; i++) {
+        local_transforms[i] = mask[i] ? trs[i].toMatrix() : skeleton.bones[i].local_transform;
+    }
 
     // Compute global transforms
     std::vector<mat4> global_transforms;
