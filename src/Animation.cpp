@@ -170,6 +170,16 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     }
 }
 
+void Animation::recaptureStart() {
+    elapsed = 0.0f;
+    if (auto target = targetWeak.lock())
+        readProperty(*target, targetProperty, targetValue, startValue);
+    else if (auto entity = entityTargetWeak.lock())
+        readProperty(*entity, targetProperty, targetValue, startValue);
+    else if (auto entity3d = entity3dTargetWeak.lock())
+        readProperty(*entity3d, targetProperty, targetValue, startValue);
+}
+
 bool Animation::hasValidTarget() const {
     return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired();
 }
@@ -985,6 +995,7 @@ bool AnimationManager::handOff(const PropertyKey& key) {
         }
     }
     if (!next) return false;
+    next->recaptureStart();   // #802: from the value the step left
     propertyLocks[key] = next;
     handoffs[key] = next;
     return true;
@@ -1053,7 +1064,8 @@ void AnimationManager::processQueue() {
             // #800: stopped while queued (a step took the property): it never runs
             it = animationQueue.erase(it);
         } else if (propertyFree && anim && anim->hasValidTarget()) {
-            // Property is free, start the animation
+            // Property is free, start the animation: from the value it has now (#802)
+            anim->recaptureStart();
             propertyLocks[key] = anim;
             activeAnimations.push_back(anim);
             it = animationQueue.erase(it);
@@ -1222,7 +1234,9 @@ void AnimationManager::update(float deltaTime) {
                                    lockIt->second.expired()) && !claimHolder(key);
 
                 if (isLockHolder || propertyFree) {
-                    // This animation owns the lock or property is free - add it
+                    // This animation owns the lock or property is free - add it. One without
+                    // the lock was queued during the update: it starts now (#802).
+                    if (!isLockHolder) anim->recaptureStart();
                     propertyLocks[key] = anim;
                     activeAnimations.push_back(anim);
                 } else {

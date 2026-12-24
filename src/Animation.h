@@ -99,6 +99,11 @@ public:
     // Apply this animation to a 3D entity
     void startEntity3D(std::shared_ptr<mcrf::Entity3D> target);
     
+    // #802: a queued animation leaving the queue starts now, as an immediate one does: its
+    // start value is read again from the target it was started on (a bone component: the
+    // current pose; a delta: relative to that value). Main thread, inside the manager.
+    void recaptureStart();
+
     // Complete the animation immediately (jump to final value)
     void complete();
 
