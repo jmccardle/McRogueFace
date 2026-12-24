@@ -67,6 +67,18 @@ struct Skeleton {
         return -1;
     }
 
+    /// #791: the one bone called `name`: -1 if none, -2 if several bones share the name (a
+    /// glTF file may repeat names; a name lookup there would be a guess).
+    int findUniqueBone(const std::string& name) const {
+        int found = -1;
+        for (size_t i = 0; i < bones.size(); i++) {
+            if (bones[i].name != name) continue;
+            if (found >= 0) return -2;
+            found = static_cast<int>(i);
+        }
+        return found;
+    }
+
     /// Compute global (model-space) transforms for all bones
     void computeGlobalTransforms(const std::vector<mat4>& local_transforms,
                                   std::vector<mat4>& global_out) const {
@@ -409,6 +421,15 @@ public:
     static PyObject* get_mesh_count(PyObject* self, void* closure);
     static PyObject* get_bone_count(PyObject* self, void* closure);
     static PyObject* get_animation_clips(PyObject* self, void* closure);
+    // Bone introspection (#791)
+    static PyObject* get_bone_names(PyObject* self, void* closure);
+    static PyObject* get_bone_parents(PyObject* self, void* closure);
+    static PyObject* get_bone_rest(PyObject* self, void* closure);
+    static PyObject* py_bone_index(PyObject* self, PyObject* arg);
+    /// Resolve a bone named or numbered by `key` (str or int) to its index; -1 with a Python
+    /// error set (ValueError: no such bone, an ambiguous name, or an index out of range;
+    /// TypeError: neither). Shared by bone_index() and Entity3D's bone poses.
+    int resolveBone(PyObject* key) const;
     static PyObject* get_texture(PyObject* self, void* closure);
     static int set_texture(PyObject* self, PyObject* value, void* closure);
 
@@ -515,6 +536,9 @@ inline PyTypeObject PyModel3DType = {
         "    mesh_count (int, read-only): Number of submeshes\n"
         "    bone_count (int, read-only): Number of bones in skeleton\n"
         "    animation_clips (list[str], read-only): List of animation clip names\n"
+        "    bone_names (tuple[str, ...], read-only): Bone names by index; bone_index(name) finds one\n"
+        "    bone_parents (tuple[int, ...], read-only): Parent index per bone, -1 for a root\n"
+        "    bone_rest (tuple, read-only): (translation, rotation (x, y, z, w), scale) per bone\n"
         "    texture (Texture | None): Texture drawn on the faces that have UVs"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {

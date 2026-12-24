@@ -2410,8 +2410,117 @@ PyObject* Model3D::get_animation_clips(PyObject* self, void* closure)
     return list;
 }
 
+// =============================================================================
+// Bone introspection (#791)
+// =============================================================================
+
+int Model3D::resolveBone(PyObject* key) const
+{
+    const int n = static_cast<int>(skeleton_.bones.size());
+    if (PyUnicode_Check(key)) {
+        const char* name = PyUnicode_AsUTF8(key);
+        if (!name) return -1;
+        const int i = skeleton_.findUniqueBone(name);
+        if (i == -2) {
+            PyErr_Format(PyExc_ValueError,
+                "bone name %R is ambiguous: several bones of model '%s' share it; use its index",
+                key, name_.c_str());
+            return -1;
+        }
+        if (i < 0) {
+            PyErr_Format(PyExc_ValueError, "model '%s' has no bone named %R", name_.c_str(), key);
+            return -1;
+        }
+        return i;
+    }
+    if (PyIndex_Check(key) && !PyBool_Check(key)) {
+        const Py_ssize_t i = PyNumber_AsSsize_t(key, PyExc_IndexError);
+        if (i == -1 && PyErr_Occurred()) {
+            if (PyErr_ExceptionMatches(PyExc_IndexError)) {
+                PyErr_Clear();
+            } else {
+                return -1;
+            }
+        } else if (i >= 0 && i < n) {
+            return static_cast<int>(i);
+        }
+        PyErr_Format(PyExc_ValueError, "bone index %R out of range: model '%s' has %d bones",
+                     key, name_.c_str(), n);
+        return -1;
+    }
+    PyErr_Format(PyExc_TypeError, "a bone is a name (str) or an index (int), not %s",
+                 Py_TYPE(key)->tp_name);
+    return -1;
+}
+
+PyObject* Model3D::py_bone_index(PyObject* self, PyObject* arg)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!PyUnicode_Check(arg)) {
+        PyErr_Format(PyExc_TypeError, "bone_index() takes a bone name (str), not %s",
+                     Py_TYPE(arg)->tp_name);
+        return NULL;
+    }
+    const int i = obj->data->resolveBone(arg);
+    if (i < 0) return NULL;
+    return PyLong_FromLong(i);
+}
+
+PyObject* Model3D::get_bone_names(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        PyObject* s = PyUnicode_FromString(bones[i].name.c_str());
+        if (!s) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, s);
+    }
+    return t;
+}
+
+PyObject* Model3D::get_bone_parents(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        PyObject* v = PyLong_FromLong(bones[i].parent_index);
+        if (!v) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
+PyObject* Model3D::get_bone_rest(PyObject* self, void* closure)
+{
+    const auto& bones = ((PyModel3DObject*)self)->data->skeleton_.bones;
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(bones.size()));
+    if (!t) return NULL;
+    for (size_t i = 0; i < bones.size(); i++) {
+        const Bone& b = bones[i];
+        PyObject* v = Py_BuildValue("((fff)(ffff)(fff))",
+            b.rest_translation.x, b.rest_translation.y, b.rest_translation.z,
+            b.rest_rotation.x, b.rest_rotation.y, b.rest_rotation.z, b.rest_rotation.w,
+            b.rest_scale.x, b.rest_scale.y, b.rest_scale.z);
+        if (!v) { Py_DECREF(t); return NULL; }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
 // Method and property tables
 PyMethodDef Model3D::methods[] = {
+    {"bone_index", (PyCFunction)py_bone_index, METH_O,
+     MCRF_METHOD(Model3D, bone_index,
+         MCRF_SIG("(name: str)", "int"),
+         MCRF_DESC("The index of the bone called name: its position in bone_names, the number "
+                   "Entity3D.set_bone_poses() and the animate() property 'bone[INDEX].rotation' take.")
+         MCRF_ARGS_START
+         MCRF_ARG("name", "A bone name, as in bone_names")
+         MCRF_RETURNS("The bone's index (int)")
+         MCRF_RAISES("ValueError", "no bone has that name, or several do (a glTF file may repeat a name: use the index)")
+     )},
     {"cube", (PyCFunction)py_cube, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
      "cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D\n\nCreate a cube centered at origin. color (Color, tuple or name) is baked into the vertex colour; default white.\n\nRaises:\n    RuntimeError: no display, or OpenGL unavailable (the meshes are uploaded to the GPU now)."},
     {"plane", (PyCFunction)py_plane, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
@@ -2495,6 +2604,18 @@ PyGetSetDef Model3D::getsetters[] = {
     {"mesh_count", get_mesh_count, NULL, "Number of submeshes (int, read-only)", NULL},
     {"bone_count", get_bone_count, NULL, "Number of bones in skeleton (int, read-only)", NULL},
     {"animation_clips", get_animation_clips, NULL, "List of animation clip names (list[str], read-only)", NULL},
+    {"bone_names", get_bone_names, NULL,
+     MCRF_PROPERTY(bone_names,
+         "Bone names (tuple[str, ...], read-only), by bone index. A glTF joint with no name is "
+         "'bone_<index>'. Empty for a model without a skeleton."), NULL},
+    {"bone_parents", get_bone_parents, NULL,
+     MCRF_PROPERTY(bone_parents,
+         "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone."), NULL},
+    {"bone_rest", get_bone_rest, NULL,
+     MCRF_PROPERTY(bone_rest,
+         "Each bone's rest pose relative to its parent (tuple[tuple[tuple[float, float, float], "
+         "tuple[float, float, float, float], tuple[float, float, float]], ...], read-only), by bone index: "
+         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF."), NULL},
     {NULL}
 };
 
