@@ -82,13 +82,17 @@ try:
 except ValueError as err:
     check(True, "a group naming one bone by name and index is refused (%s)" % err)
 
-# animate() by index on a component a chain holds by name stops the chain.
+# animate() by index on a component a chain's step holds by name cancels that step only (#800).
 e = entity()
 chain = mcrfpy.AnimationChain((e, "bone[b1].rotation", zrot(90), 1.0),
                               (e, "bone[b1].scale", (2.0, 2.0, 2.0), 1.0)).start()
 mcrfpy.step(0.25)
 e.animate("bone[1].rotation", zrot(-90), 1.0)
-check(not chain.running, "animate('bone[1].rotation') stops a chain holding 'bone[b1].rotation'")
+check(chain.running, "animate('bone[1].rotation') leaves a chain holding 'bone[b1].rotation' running")
+mcrfpy.step(1.25)
+check(close(e.get_bone_pose(1)[2], (1.5, 1.5, 1.5)),
+      "the cancelled step's slot ended on time and the scale step runs (%r)" % (e.get_bone_pose(1)[2],))
+chain.stop()
 
 # ... and conflict_mode='error' by index on a chain's name claim raises.
 e = entity()
@@ -102,9 +106,10 @@ chain.stop()
 
 # A chain by index replaces a running animate() by name.
 e = entity()
+before = len(mcrfpy.animations)
 old = e.animate("bone[b1].rotation", zrot(40), 1.0)
 mcrfpy.AnimationChain((e, "bone[1].rotation", zrot(90), 1.0)).start()
-check(old.is_complete and len(mcrfpy.animations) == 1,
+check(old.is_complete and len(mcrfpy.animations) == before,
       "a chain's start() by index replaced the animate() by name")
 check(close(rot(e, 1), zrot(40)), "the replaced animation jumped to its end first")
 
@@ -115,11 +120,12 @@ b = mcrfpy.AnimationChain((e, "bone[1].scale", (2.0, 2.0, 2.0), 1.0)).start()
 check(a.running and b.running, "rotation and scale of one bone are separate claims")
 a.stop(); b.stop()
 
-# set_bone_pose on a chain-held component: the chain's current step is stopped too.
+# set_bone_pose on a chain-held component: the chain's current step is cancelled (#800: only it).
 e = entity()
-chain = mcrfpy.AnimationChain((e, "bone[b1].rotation", zrot(90), 1.0)).start()
+chain = mcrfpy.AnimationChain((e, "bone[b1].rotation", zrot(90), 1.0), mcrfpy.delay(1.0)).start()
 mcrfpy.step(0.25)
 e.set_bone_pose("b1", rotation=zrot(10))
+check(chain.running, "set_bone_pose cancels the step, not the chain")
 mcrfpy.step(1.0)
 check(close(rot(e, "b1"), zrot(10)), "set_bone_pose wins over a chain step (%r)" % (rot(e, "b1"),))
 chain.stop()

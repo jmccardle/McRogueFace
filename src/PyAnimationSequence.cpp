@@ -387,8 +387,8 @@ PyMethodDef PyAnimationSequence::methods[] = {
      MCRF_METHOD(AnimationChain, start,
          MCRF_SIG("()", "AnimationChain | AnimationGroup"),
          MCRF_DESC("Start from the first step (again, if it is running: the old run ends with no "
-                   "callback). Claims every (target, property) the steps animate. Steps that take "
-                   "no time run now.")
+                   "callback). Each step claims its (target, property) only while it runs. Steps that "
+                   "take no time run now.")
          MCRF_RETURNS("self, so `AnimationChain(...).start()` keeps a reference if you want one")
          MCRF_RAISES("RuntimeError", "it is a step of another chain or group, a step's target no longer exists, or it is called from inside its own run (one of its steps); start it again from its callback instead")
          MCRF_NOTE("An exception raised by a callable step run now propagates, and the run is stopped.")

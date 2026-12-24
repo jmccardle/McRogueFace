@@ -176,21 +176,22 @@ chain = mcrfpy.AnimationChain((f, "x", 100.0, 1.0), (f, "y", 100.0, 1.0),
                               callback=lambda: log.append("claimed"))
 chain.start()
 mcrfpy.step(0.25)
-f.animate("y", 50.0, 0.5)   # claims y, which the chain has not reached yet
-check(not chain.running, "animate() on a claimed property stops the whole chain")
-x = f.x
+f.animate("y", 50.0, 0.5)   # y: the chain's step on it has not begun, so nothing holds it (#800)
+check(chain.running, "animate() on a property a later step uses leaves the chain running")
+mcrfpy.step(0.75)
+equal((f.x, f.y), (100.0, 50.0), "the chain moved x while the new animation moved y")
 mcrfpy.step(1.0)
-equal(f.x, x, "the stopped chain no longer moves x")
-equal(f.y, 50.0, "the new animation ran")
-equal(log, [], "a chain stopped by a claim does not call back")
+equal(f.y, 100.0, "the chain's y step took y when it began")
+equal(log, ["claimed"], "the chain ended and called back")
 
-# A new chain claiming one property stops the older one.
+# A newer sequence whose step takes a property cancels only the older one's step on it (#800;
+# tests/regression/issue_800_per_step_claims_test.py has the timeline).
 reset_engine()
 f = new_frame()
-old = mcrfpy.AnimationChain((f, "x", 100.0, 1.0), (f, "opacity", 0.5, 1.0)).start()
+old = mcrfpy.AnimationChain((f, "opacity", 0.5, 1.0), (f, "x", 100.0, 1.0)).start()
 new = mcrfpy.AnimationGroup((f, "opacity", 0.0, 1.0)).start()
-check(not old.running and new.running, "a later chain claiming a property stops the older one")
-equal(mcrfpy.animation_sequences, (new,), "only the newer chain is held")
+check(old.running and new.running, "a later sequence taking one property leaves the older running")
+equal(mcrfpy.animation_sequences, (old, new), "both are held")
 
 # start() replaces a running animation on a claimed property (completing it, as animate() does).
 reset_engine()

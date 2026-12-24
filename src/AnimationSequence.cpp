@@ -73,6 +73,8 @@ void AnimationSequence::resetRun()
     for (auto& s : steps) {
         s.done = false;
         s.elapsed = 0.0;
+        s.claimed = false;
+        s.cancelled = false;
         if (s.type == Step::Type::Nested) s.nested->resetRun();
     }
 }
@@ -97,9 +99,9 @@ bool AnimationSequence::start()
     resetRun();
     running = true;
     ++generation;
-    // Claims every (target, property): running animations on them are replaced, an older
-    // chain or group holding any of them stops. Then the engine holds this one.
-    AnimationManager::getInstance().startSequence(shared_from_this(), keys);
+    // The engine holds this one. Nothing is claimed here: each step claims its (target,
+    // property) when it begins and releases it when it ends (#800).
+    AnimationManager::getInstance().listSequence(shared_from_this());
     pin.sync(true, serial_number);
 
     Ctx c{this, generation, true};
@@ -227,13 +229,22 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
     s.elapsed = 0.0;
     s.done = false;
     switch (s.type) {
-        case Step::Type::Animate:
-            if (s.target.expired()) {   // as a plain animation whose target is gone: it ends
+        case Step::Type::Animate: {
+            auto t = s.target.lock();
+            if (!t) {                   // as a plain animation whose target is gone: it ends
                 c.root->stopRoot();
                 return Adv::Aborted;
             }
+            // #800: claims the property for this step only, as animate() with REPLACE would:
+            // an animation on it is replaced, another chain or group step holding it cancelled.
+            s.cancelled = false;
+            AnimationManager::getInstance().claimStep(c.root->shared_from_this(), this,
+                                                      static_cast<size_t>(&s - steps.data()),
+                                                      t.get(), s.property);
+            s.claimed = true;
             s.starter(*s.anim);         // takes its start value now, as animate() does
             return Adv::Running;
+        }
         case Step::Type::Delay:
             return Adv::Running;
         case Step::Type::Call: {
@@ -258,19 +269,22 @@ AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, double dt
     switch (s.type) {
         case Step::Type::Animate:
         case Step::Type::Delay: {
-            if (s.type == Step::Type::Animate && s.target.expired()) {
+            // A cancelled step (#800) writes nothing more: it only runs out its time.
+            const bool writes = s.type == Step::Type::Animate && !s.cancelled;
+            if (writes && s.target.expired()) {
                 c.root->stopRoot();
                 return Adv::Aborted;
             }
             const double remaining = s.duration - s.elapsed;
             if (dt >= remaining) {
-                if (s.anim) s.anim->complete();   // its end value, through its easing
+                if (writes) s.anim->complete();   // its end value, through its easing
+                if (s.type == Step::Type::Animate) releaseStep(s);
                 s.elapsed = s.duration;
                 leftover = dt - remaining;
                 return Adv::Done;
             }
             s.elapsed += dt;
-            if (s.anim) s.anim->update(static_cast<float>(dt));
+            if (writes) s.anim->update(static_cast<float>(dt));
             return Adv::Running;
         }
         case Step::Type::Call:
@@ -280,6 +294,15 @@ AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, double dt
             return s.nested->advance(c, dt, leftover);
     }
     return Adv::Running;
+}
+
+void AnimationSequence::releaseStep(Step& s)
+{
+    if (!s.claimed) return;
+    if (auto t = s.target.lock())
+        AnimationManager::getInstance().releaseStep(this, static_cast<size_t>(&s - steps.data()),
+                                                    t.get(), s.property);
+    s.claimed = false;   // a gone target's entry goes when the root stops (releaseClaims)
 }
 
 AnimationSequence::Adv AnimationSequence::finishSelf(Ctx& c)

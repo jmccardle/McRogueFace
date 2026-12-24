@@ -70,10 +70,13 @@ public:
     "        nor after stop()). Default None.\n\n" \
     "Runs on the simulation clock with no Python per step: time a step does not use carries\n" \
     "into the next, so a loop never drifts. Once started it is held by the engine until it\n" \
-    "ends or is stopped (no reference needed). start() claims every (target, property) its\n" \
-    "steps animate: animations already running on them are replaced, and a later animate(),\n" \
-    "chain or group on any of them stops this one, whole, with no callback; an animate() with\n" \
-    "conflict_mode='queue' waits for it to end instead (behind a loop: until it is stopped).\n" \
+    "ends or is stopped (no reference needed). A step claims its (target, property) only\n" \
+    "while it animates it, as animate() would: an animation running on it is replaced, as is\n" \
+    "another chain or group's step. Delays, callables and the time between steps hold\n" \
+    "nothing. Another claim on a property a step holds (animate(), a set_bone_pose(), this\n" \
+    "sequence's own callable) cancels only that step: it writes nothing more, its time still\n" \
+    "runs out, and the rest of the chain or group runs on as planned. animate() with\n" \
+    "conflict_mode='queue' waits for the step; 'error' raises only while a step holds it.\n" \
     "A group refuses two steps that animate the same (target, property). A raise in a step\n" \
     "or callback stops it and is reported like any callback's (#569).\n\n" \
     "Properties:\n" \

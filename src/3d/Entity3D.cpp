@@ -791,13 +791,13 @@ void Entity3D::currentBoneTRS(int bone, vec3& t, quat& r, vec3& s) const
 void Entity3D::stopBoneAnimations(const std::vector<std::pair<int, unsigned char>>& claims)
 {
     if (claims.empty()) return;
-    // A chain or group (#797) holding one of the components stops whole, as animate() on it
-    // with conflict_mode='replace' would stop it.
+    // A chain or group step (#797) holding one of the components is cancelled (#800: only
+    // that step), as animate() on it with conflict_mode='replace' would cancel it.
     static const char* const comp_names[] = {"translation", "rotation", "scale"};
     for (const auto& c : claims)
         for (int k = 0; k < 3; ++k)
             if (c.second & (1u << k))
-                AnimationManager::getInstance().stopClaim(
+                AnimationManager::getInstance().cancelClaim(
                     this, "bone[" + std::to_string(c.first) + "]." + comp_names[k]);
     auto& manager = AnimationManager::getInstance();
     // Active animations, and those started during this update (an animation callback's)
@@ -2111,7 +2111,7 @@ PyMethodDef Entity3D::methods[] = {
          MCRF_ARG("scale", "(sx, sy, sz), every factor finite and non-zero (negative mirrors)")
          MCRF_RAISES("ValueError", "no skeleton, an unknown bone, no component given, a wrong length, a non-finite "
                      "number, a zero quaternion or a scale factor <= 0; TypeError: a value of the wrong type")
-         MCRF_NOTE("Setting a component an animate('bone[...]...') animation holds stops that animation.")
+         MCRF_NOTE("Setting a component an animate('bone[...]...') animation holds stops that animation; an AnimationChain or AnimationGroup step that holds it is cancelled (only that step).")
      )},
     {"set_bone_poses", (PyCFunction)Entity3D::py_set_bone_poses, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, set_bone_poses,
@@ -2134,7 +2134,7 @@ PyMethodDef Entity3D::methods[] = {
      MCRF_METHOD(Entity3D, clear_bone_pose,
          MCRF_SIG("(bone: str | int | None = None)", "None"),
          MCRF_DESC("Drop one bone's pose (every component), or with no argument every bone's: the clip, "
-                   "or the rest pose, shows through again. Stops animations of the cleared components.")
+                   "or the rest pose, shows through again. Stops animations (and cancels chain or group steps) of the cleared components.")
          MCRF_ARGS_START
          MCRF_ARG("bone", "A bone name or index; None: every bone")
          MCRF_RAISES("ValueError", "an unknown bone, or a bone named on a model with no skeleton")
@@ -2200,8 +2200,8 @@ PyMethodDef Entity3D::methods[] = {
      "    easing: Easing function (Easing enum or None for linear)\n"
      "    delta: If True, target is relative to current value\n"
      "    callback: Called with (target, property, value) when complete\n"
-     "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation,\n"
-     "        AnimationChain or AnimationGroup never runs until that one is stopped"},
+     "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation\n"
+     "        never runs until that one is stopped (for a chain or group it waits for the step)"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
          MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),

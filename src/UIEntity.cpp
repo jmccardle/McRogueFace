@@ -1560,7 +1560,7 @@ PyMethodDef UIEntity_all_methods[] = {
          MCRF_ARG("delta", "If True, target is relative to current value; if False, target is absolute")
          MCRF_ARG("loop", "If True, animation repeats from start when it reaches the end (default False)")
          MCRF_ARG("callback", "Optional callable invoked when animation completes (not called for looping animations)")
-         MCRF_ARG("conflict_mode", "'replace' (default), 'queue', or 'error' if property already animating (or claimed by a running AnimationChain/AnimationGroup, which 'replace' stops). 'queue' waits for it to end; behind a looping animation, AnimationChain or AnimationGroup it never runs until that one is stopped")
+         MCRF_ARG("conflict_mode", "'replace' (default), 'queue', or 'error' if property already animating (or held by a running AnimationChain/AnimationGroup step, which 'replace' cancels: only that step). 'queue' waits for it to end (for a chain or group, its current step); behind a looping animation it never runs until that one is stopped")
          MCRF_RETURNS("Animation object for monitoring progress")
          MCRF_RAISES("ValueError", "If the name is not an animatable attribute of Entity")
          MCRF_RAISES("TypeError", "If the target is not of the attribute's type")
