@@ -230,6 +230,8 @@ public:
 
     /// Get last error message from load()
     static const std::string& getLastError() { return lastError_; }
+    /// True when load()'s failure is in the file's content (a ValueError), not in reading it
+    static bool lastErrorIsValue() { return lastErrorIsValue_; }
 
     // =========================================================================
     // Procedural Primitives
@@ -434,6 +436,7 @@ private:
 
     // Error handling
     static std::string lastError_;
+    static bool lastErrorIsValue_;
 
     // Helper methods
     void cleanupGPU();
@@ -493,6 +496,7 @@ inline PyTypeObject PyModel3DType = {
         "Args:\n"
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
+        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
         "        OpenGL unavailable: meshes are uploaded to the GPU when built (#585).\n\n"
         "Class Methods:\n"

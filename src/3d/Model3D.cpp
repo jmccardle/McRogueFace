@@ -22,6 +22,7 @@ namespace mcrf {
 
 // Static members
 std::string Model3D::lastError_;
+bool Model3D::lastErrorIsValue_ = false;
 
 // =============================================================================
 // ModelMesh Implementation
@@ -1074,6 +1075,7 @@ std::shared_ptr<Model3D> Model3D::cone(float radius, float height, int segments,
 std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 {
     lastError_.clear();
+    lastErrorIsValue_ = false;
 
     cgltf_options options = {};
     cgltf_data* data = nullptr;
@@ -1111,6 +1113,16 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     // Check for skeleton
     model->has_skeleton_ = (data->skins_count > 0);
+    // #796: the skinning shader holds MAX_BONES matrices; a bigger skeleton would skin out
+    // of range. (Only the first skin is used, as loadSkeleton does.)
+    const size_t joint_count = model->has_skeleton_ ? data->skins[0].joints_count : 0;
+    if (joint_count > static_cast<size_t>(MAX_BONES)) {
+        lastError_ = path + ": skin has " + std::to_string(joint_count) +
+                     " joints; a skinned model may have at most " + std::to_string(MAX_BONES);
+        lastErrorIsValue_ = true;
+        cgltf_free(data);
+        return nullptr;
+    }
 
     // Track all vertices for bounds calculation
     std::vector<MeshVertex> allVertices;
@@ -1223,6 +1235,22 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
             bool isSkinned = !joints.empty() && !weights.empty() && model->has_skeleton_;
 
             if (isSkinned) {
+                // #796: every joint index must name a joint of the skin (weighted or not: the
+                // shader reads u_bones at all four)
+                for (size_t v = 0; v < joints.size(); ++v) {
+                    const float* j = &joints[v].x;
+                    for (int c = 0; c < 4; ++c) {
+                        if (j[c] >= static_cast<float>(joint_count)) {
+                            lastError_ = path + ": vertex " + std::to_string(v) + " of mesh " +
+                                std::to_string(i) + " names joint " +
+                                std::to_string(static_cast<long long>(j[c])) + ", but the skin has " +
+                                std::to_string(joint_count) + " joints";
+                            lastErrorIsValue_ = true;
+                            cgltf_free(data);
+                            return nullptr;
+                        }
+                    }
+                }
                 // Create skinned mesh with bone data
                 std::vector<SkinnedVertex> skinnedVertices;
                 skinnedVertices.reserve(vertCount);
@@ -1529,9 +1557,9 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     int tintOnLoc = beginTint(shader, tint);
     SurfaceState surface(shader, texture_);
 
-    // Upload bone matrices (max 64 bones)
+    // Upload bone matrices. Loading refuses a skeleton bigger than u_bones (#796).
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
-        int count = std::min(static_cast<int>(bone_matrices.size()), 64);
+        int count = std::min(static_cast<int>(bone_matrices.size()), MAX_BONES);
         glUniformMatrix4fv(bonesLoc, count, GL_FALSE, bone_matrices[0].data());
     }
 
@@ -1592,7 +1620,8 @@ int Model3D::init(PyObject* self, PyObject* args, PyObject* kwds)
         // Load from file
         obj->data = Model3D::load(path);
         if (!obj->data) {
-            PyErr_SetString(PyExc_RuntimeError, Model3D::getLastError().c_str());
+            PyErr_SetString(Model3D::lastErrorIsValue() ? PyExc_ValueError : PyExc_RuntimeError,
+                            Model3D::getLastError().c_str());
             return -1;
         }
     } else {
