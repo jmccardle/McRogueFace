@@ -271,6 +271,8 @@ public:
 
     // Get all active animations (for mcrfpy.animations)
     const std::vector<std::shared_ptr<Animation>>& getActiveAnimations() const { return activeAnimations; }
+    // Animations started during update(), joining the active list after it (#791)
+    const std::vector<std::shared_ptr<Animation>>& getPendingAnimations() const { return pendingAnimations; }
 
     // #797: chains and groups (AnimationSequence roots). startSequence() claims every
     // (target, property) in `keys` for `root` -- an animation running on one is replaced as

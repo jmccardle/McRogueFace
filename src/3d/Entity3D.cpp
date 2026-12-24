@@ -706,8 +706,9 @@ bool Entity3D::setProperty(const std::string& name, const AnimVec3& value)
         const vec3 t(value.x, value.y, value.z);
         setBonePose(index, &t, nullptr, nullptr);
     } else {
-        // The ends are checked (checkVec3Target); an overshooting easing is kept positive.
-        const vec3 s(positiveScale(value.x), positiveScale(value.y), positiveScale(value.z));
+        // The ends are checked (checkVec3Target: non-zero). A bone scale may be negative (a
+        // mirrored rest decomposes so), so nothing is clamped on the way.
+        const vec3 s(value.x, value.y, value.z);
         setBonePose(index, nullptr, nullptr, &s);
     }
     return true;
@@ -718,8 +719,9 @@ bool Entity3D::checkVec3Target(const std::string& name, const AnimVec3& v) const
     int index; unsigned char comp;
     if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp != BONE_S)
         return true;
-    if (!(v.x > 0.0f && v.y > 0.0f && v.z > 0.0f)) {
-        PyErr_Format(PyExc_ValueError, "%s: every scale factor must be > 0, got (%R, %R, %R)",
+    if (v.x == 0.0f || v.y == 0.0f || v.z == 0.0f || !std::isfinite(v.x) || !std::isfinite(v.y) ||
+        !std::isfinite(v.z)) {
+        PyErr_Format(PyExc_ValueError, "%s: every scale factor must be finite and non-zero, got (%R, %R, %R)",
                      name.c_str(), mcrf::PyRef(PyFloat_FromDouble(v.x)).get(),
                      mcrf::PyRef(PyFloat_FromDouble(v.y)).get(), mcrf::PyRef(PyFloat_FromDouble(v.z)).get());
         return false;
@@ -797,12 +799,16 @@ void Entity3D::stopBoneAnimations(const std::vector<std::pair<int, unsigned char
             if (c.second & (1u << k))
                 AnimationManager::getInstance().stopClaim(
                     this, "bone[" + std::to_string(c.first) + "]." + comp_names[k]);
-    for (const auto& anim : AnimationManager::getInstance().getActiveAnimations()) {
-        if (!anim || anim->isStopped() || anim->getTargetPtr() != this) continue;
-        int index; unsigned char comp;
-        if (!boneIndexProperty(anim->getTargetProperty(), SIZE_MAX, index, comp)) continue;
-        for (const auto& c : claims) {
-            if (c.first == index && (c.second & comp)) { anim->stop(); break; }
+    auto& manager = AnimationManager::getInstance();
+    // Active animations, and those started during this update (an animation callback's)
+    for (const auto* list : {&manager.getActiveAnimations(), &manager.getPendingAnimations()}) {
+        for (const auto& anim : *list) {
+            if (!anim || anim->isStopped() || anim->getTargetPtr() != this) continue;
+            int index; unsigned char comp;
+            if (!boneIndexProperty(anim->getTargetProperty(), SIZE_MAX, index, comp)) continue;
+            for (const auto& c : claims) {
+                if (c.first == index && (c.second & comp)) { anim->stop(); break; }
+            }
         }
     }
 }
@@ -1899,12 +1905,27 @@ bool unitQuat(const float* c, quat& out, const std::string& what)
     return true;
 }
 
-bool positiveFactors(const float* c, const std::string& what)
+// A bone scale: every factor finite and non-zero (negative is a mirror, as glTF allows).
+bool scaleFactors(const float* c, const std::string& what)
 {
     for (int i = 0; i < 3; i++) {
-        if (!(c[i] > 0.0f)) {
-            PyErr_Format(PyExc_ValueError, "%s: every scale factor must be > 0, got %R", what.c_str(),
-                         mcrf::PyRef(PyFloat_FromDouble(c[i])).get());
+        if (c[i] == 0.0f || !std::isfinite(c[i])) {
+            PyErr_Format(PyExc_ValueError, "%s: every scale factor must be finite and non-zero, got %R",
+                         what.c_str(), mcrf::PyRef(PyFloat_FromDouble(c[i])).get());
+            return false;
+        }
+    }
+    return true;
+}
+
+// Every value of a buffer row finite (a float32 buffer is read verbatim, NaN and inf too).
+bool finiteRow(const float* c, int n, const char* what, size_t i, uint32_t bone, const Model3D* model)
+{
+    for (int k = 0; k < n; k++) {
+        if (!std::isfinite(c[k])) {
+            PyErr_Format(PyExc_ValueError, "%s[%zu] (bone %u '%s') must be finite, got %R", what, i, bone,
+                         model->getSkeleton().bones[bone].name.c_str(),
+                         mcrf::PyRef(PyFloat_FromDouble(c[k])).get());
             return false;
         }
     }
@@ -1941,7 +1962,7 @@ PyObject* Entity3D::py_set_bone_pose(PyEntity3DObject* self, PyObject* args, PyO
         t = vec3(c[0], c[1], c[2]);
     }
     if (scale_obj != Py_None) {
-        if (!parseNumbers(scale_obj, 3, c, "scale") || !positiveFactors(c, "scale")) return NULL;
+        if (!parseNumbers(scale_obj, 3, c, "scale") || !scaleFactors(c, "scale")) return NULL;
         s = vec3(c[0], c[1], c[2]);
     }
     const unsigned char claim = (rot_obj != Py_None ? BONE_R : 0) |
@@ -1998,12 +2019,19 @@ PyObject* Entity3D::py_set_bone_poses(PyEntity3DObject* self, PyObject* args, Py
         !read(scale_obj, "scales", 3, scl)) {
         return NULL;
     }
+    for (size_t i = 0; i < n; i++) {
+        if ((!rot.empty() && !finiteRow(&rot[i * 4], 4, "rotations", i, idx[i], model)) ||
+            (!trans.empty() && !finiteRow(&trans[i * 3], 3, "translations", i, idx[i], model)) ||
+            (!scl.empty() && !finiteRow(&scl[i * 3], 3, "scales", i, idx[i], model))) {
+            return NULL;
+        }
+    }
     std::vector<quat> quats(rot.empty() ? 0 : n);
     for (size_t i = 0; i < quats.size(); i++) {
         if (!unitQuat(&rot[i * 4], quats[i], "rotations[" + std::to_string(i) + "]")) return NULL;
     }
     for (size_t i = 0; i < scl.size() / 3; i++) {
-        if (!positiveFactors(&scl[i * 3], "scales[" + std::to_string(i) + "]")) return NULL;
+        if (!scaleFactors(&scl[i * 3], "scales[" + std::to_string(i) + "]")) return NULL;
     }
     const unsigned char claim = (!rot.empty() ? BONE_R : 0) | (!trans.empty() ? BONE_T : 0) |
                                 (!scl.empty() ? BONE_S : 0);
@@ -2080,7 +2108,7 @@ PyMethodDef Entity3D::methods[] = {
          MCRF_ARG("bone", "A bone name or index (Model3D.bone_names)")
          MCRF_ARG("rotation", "A quaternion (x, y, z, w), w last as in glTF; made unit length")
          MCRF_ARG("translation", "(x, y, z) in the parent bone's space")
-         MCRF_ARG("scale", "(sx, sy, sz), every factor > 0")
+         MCRF_ARG("scale", "(sx, sy, sz), every factor finite and non-zero (negative mirrors)")
          MCRF_RAISES("ValueError", "no skeleton, an unknown bone, no component given, a wrong length, a non-finite "
                      "number, a zero quaternion or a scale factor <= 0; TypeError: a value of the wrong type")
          MCRF_NOTE("Setting a component an animate('bone[...]...') animation holds stops that animation.")
@@ -2097,7 +2125,7 @@ PyMethodDef Entity3D::methods[] = {
          MCRF_ARG("indices", "Bone indices (Model3D.bone_index()): ints or an integer buffer")
          MCRF_ARG("rotations", "4 floats (x, y, z, w) per index, each made unit length")
          MCRF_ARG("translations", "3 floats per index")
-         MCRF_ARG("scales", "3 floats per index, every factor > 0")
+         MCRF_ARG("scales", "3 floats per index, every factor finite and non-zero")
          MCRF_RAISES("ValueError", "no skeleton, an index that is not a bone, no component given, a length that is "
                      "not 4 / 3 per index, a non-finite number, a zero quaternion or a scale <= 0. "
                      "Nothing is set when it raises")
@@ -2162,7 +2190,10 @@ PyMethodDef Entity3D::methods[] = {
      "        attribute's units; other names raise ValueError. A skinned model's bones too:\n"
      "        'bone[NAME].rotation' (slerp, shortest path), 'bone[NAME].translation',\n"
      "        'bone[NAME].scale' (lerp), NAME a bone name or index; they write the bone pose\n"
-     "        (set_bone_pose), and the animation's property is spelt with the index.\n"
+     "        (set_bone_pose). A NAME of digits only is always an index (a glTF bone named\n"
+     "        '12' is reached by Model3D.bone_index('12')). The animation's property, and\n"
+     "        what its callback receives, is spelt with the index: 'bone[<i>].rotation', i\n"
+     "        the bone's position in Model3D.bone_names.\n"
      "    target: Target value (float, or int for sprite_index/visible; a bone rotation is a\n"
      "        quaternion (x, y, z, w), a translation or scale (x, y, z))\n"
      "    duration: Animation duration in seconds\n"

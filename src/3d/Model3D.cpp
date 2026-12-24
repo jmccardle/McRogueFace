@@ -861,9 +861,16 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
             if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) ||
                 !std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) || !std::isfinite(r.w))
                 return fail(BuildError::Value, "bones" + at(b) + " has a non-finite rest transform");
-            if (!(s.x > 0.0f && s.y > 0.0f && s.z > 0.0f) || !std::isfinite(s.x) ||
+            if (s.x == 0.0f || s.y == 0.0f || s.z == 0.0f || !std::isfinite(s.x) ||
                 !std::isfinite(s.y) || !std::isfinite(s.z))
-                return fail(BuildError::Value, "bones" + at(b) + " scale factors must be finite and > 0");
+                return fail(BuildError::Value, "bones" + at(b) + " scale factors must be finite and non-zero");
+            {
+                bool digits = true;
+                for (char ch : bone.name) digits = digits && ch >= '0' && ch <= '9';
+                if (digits)
+                    return fail(BuildError::Value, "bones" + at(b) + " is named '" + bone.name +
+                                "', only digits: bone[" + bone.name + "] would read it as an index");
+            }
             if (!(r.lengthSquared() > 1e-12f))
                 return fail(BuildError::Value, "bones" + at(b) + " rotation is a zero quaternion");
         }
@@ -2470,21 +2477,29 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     }
     // joints / weights: a buffer of 4 per vertex, or per vertex a sequence of 1 to 4 (padded
     // with joint 0 at weight 0)
+    // Joint indices stay integers (ji); weights are floats (out).
     auto read_groups4 = [&](PyObject* obj, const char* what, bool ints,
-                            std::vector<std::array<float, 4>>& out) -> bool {
+                            std::vector<std::array<float, 4>>& out,
+                            std::vector<std::array<uint32_t, 4>>& ji) -> bool {
         if (buffer_wanted(obj)) {
             std::vector<float> f;
             std::vector<uint32_t> u;
             if (ints ? !read_buffer3(obj, what, 'I', u, 4) : !read_buffer3(obj, what, 'f', f, 4)) return false;
             const size_t n = (ints ? u.size() : f.size()) / 4;
-            out.resize(n);
-            for (size_t i = 0; i < n * 4; ++i) out[i / 4][i % 4] = ints ? float(u[i]) : f[i];
+            if (ints) {
+                ji.resize(n);
+                for (size_t i = 0; i < n * 4; ++i) ji[i / 4][i % 4] = u[i];
+            } else {
+                out.resize(n);
+                for (size_t i = 0; i < n * 4; ++i) out[i / 4][i % 4] = f[i];
+            }
             return true;
         }
         mcrf::PyRef items(as_items(obj, what, "a sequence (one per vertex) of 1 to 4 values, or a buffer"));
         if (!items) return false;
         const Py_ssize_t n = PyList_GET_SIZE(items.get());
-        out.assign(n, {0, 0, 0, 0});
+        if (ints) ji.assign(n, {0, 0, 0, 0});
+        else out.assign(n, {0, 0, 0, 0});
         for (Py_ssize_t v = 0; v < n; ++v) {
             std::string at = std::string(what) + "[" + std::to_string(v) + "]";
             mcrf::PyRef vals(as_items(PyList_GET_ITEM(items.get(), v), at, "a sequence of 1 to 4 values"));
@@ -2508,11 +2523,11 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
                     int ov = 0;
                     long long j = PyLong_AsLongLongAndOverflow(iv.get(), &ov);
                     if (j == -1 && PyErr_Occurred()) return false;
-                    if (ov || j < 0 || j > 0xFFFFFF) {
+                    if (ov || j < 0 || j > 0xFFFFFFFFLL) {
                         PyErr_Format(PyExc_IndexError, "%s = %S names no bone", cw.c_str(), iv.get());
                         return false;
                     }
-                    out[v][c] = float(j);
+                    ji[v][c] = static_cast<uint32_t>(j);
                 } else if (!mcrf::to_float(x, out[v][c], cw.c_str())) {
                     return false;
                 }
@@ -2520,9 +2535,10 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         }
         return true;
     };
-    std::vector<std::array<float, 4>> jg, wg;
-    if (joints_obj != Py_None && !read_groups4(joints_obj, "joints", true, jg)) return NULL;
-    if (weights_obj != Py_None && !read_groups4(weights_obj, "weights", false, wg)) return NULL;
+    std::vector<std::array<float, 4>> unused_f, wg;
+    std::vector<std::array<uint32_t, 4>> jg, unused_u;
+    if (joints_obj != Py_None && !read_groups4(joints_obj, "joints", true, unused_f, jg)) return NULL;
+    if (weights_obj != Py_None && !read_groups4(weights_obj, "weights", false, wg, unused_u)) return NULL;
     if (!jg.empty() && !wg.empty() && !buffer_wanted(joints_obj) && !buffer_wanted(weights_obj)) {
         // per-vertex sequences must pair up (a short one pads with weight 0 at joint 0)
         mcrf::PyRef ji(as_items(joints_obj, "joints", "")), wi(as_items(weights_obj, "weights", ""));
@@ -2540,7 +2556,7 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     }
     in.joints.resize(jg.size());
     for (size_t v = 0; v < jg.size(); ++v)
-        for (int c = 0; c < 4; ++c) in.joints[v][c] = static_cast<uint32_t>(jg[v][c]);
+        in.joints[v] = jg[v];
     in.weights.resize(wg.size());
     for (size_t v = 0; v < wg.size(); ++v) in.weights[v] = vec4(wg[v][0], wg[v][1], wg[v][2], wg[v][3]);
     if ((bones_obj != Py_None || joints_obj != Py_None || weights_obj != Py_None) &&
@@ -2821,7 +2837,9 @@ PyMethodDef Model3D::methods[] = {
      MCRF_METHOD(Model3D, bone_index,
          MCRF_SIG("(name: str)", "int"),
          MCRF_DESC("The index of the bone called name: its position in bone_names, the number "
-                   "Entity3D.set_bone_poses() and the animate() property 'bone[INDEX].rotation' take.")
+                   "Entity3D.set_bone_poses() and the animate() property 'bone[INDEX].rotation' take. "
+                   "It looks up names only: use it for a glTF bone whose name is all digits, which "
+                   "'bone[NAME]' would read as an index.")
          MCRF_ARGS_START
          MCRF_ARG("name", "A bone name, as in bone_names")
          MCRF_RETURNS("The bone's index (int)")
@@ -2888,6 +2906,7 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("name", "the model's name")
          MCRF_ARG("bones", "a skeleton, making a skinned model: per bone (name, parent[, translation[, rotation[, scale]]]), "
                            "parent -1 for a root or an earlier bone's index, the rest transform relative to the parent "
+                           "(a name is not empty and not all digits; scale factors non-zero) "
                            "(rotation a quaternion (x, y, z, w)). At most 64 bones, names unique. The vertices are given "
                            "in the rest pose. Needs joints and weights")
          MCRF_ARG("joints", "per vertex 1 to 4 bone indices (a buffer: 4 per vertex)")

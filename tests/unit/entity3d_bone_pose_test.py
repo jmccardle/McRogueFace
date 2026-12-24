@@ -179,7 +179,7 @@ check(raises(ValueError, e.set_bone_poses, [0, 1], rotations=[IDENT]), "rotation
 check(raises(ValueError, e.set_bone_poses, [0, 5], translations=[(0, 0, 0)] * 2), "an index that is no bone: ValueError")
 check(raises(ValueError, e.set_bone_poses, array.array("I", [0]), rotations=array.array("f", [0, 0, 0])),
       "a 3-float rotation buffer: ValueError")
-check(raises(ValueError, e.set_bone_poses, [0], scales=[(1, 1, -1)]), "negative bulk scale: ValueError")
+check(raises(ValueError, e.set_bone_poses, [0], scales=[(1, 1, 0)]), "a zero bulk scale factor: ValueError")
 check(raises(ValueError, e.set_bone_poses, [0]), "set_bone_poses with no component: ValueError")
 check(e.get_bone_pose(0) == (None, None, None) and e.get_bone_pose(1) == (None, None, None),
       "a refused call set nothing")
