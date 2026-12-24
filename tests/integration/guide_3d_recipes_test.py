@@ -2,7 +2,7 @@
 
 The snippet harness runs each snippet once and screenshots it; it never calls a callback
 and checks nothing the guide says about the result. This test does: it loads snippets
-520-531 with runpy, delivers real input (automation key and mouse events) to the callbacks
+520-533 with runpy, delivers real input (automation key and mouse events) to the callbacks
 they install, and checks the behaviour docs/3D_SYSTEM_GUIDE.md describes, with pixels where
 the claim is visual:
 
@@ -12,7 +12,9 @@ the claim is visual:
 - section 3: fog vs far_clip (snippet 521's settings);
 - section 4: the ground-height query equals the navigation grid's heights (522);
 - section 6: the glTF models draw, in their own vertex colours, and a clip poses the skinned
-  one by its anim_time (524);
+  one by its anim_time (524); "Bones": a skinned from_mesh tentacle bends by its pose and the
+  bulk call equals one call per bone (532); a pose holds one component over a playing clip,
+  bone[2] is the bone at index 2, and the breath is one looping chain (533);
 - section 7: the voxel room's navigation and greedy meshing (525); the vehicle turns about its
   middle and drives with the keyboard (526);
 - section 8: grid walking, free positioning, click-to-walk (527); a model-less entity draws
@@ -218,6 +220,117 @@ mcrfpy.step(0.6)                                # the 0.8 s clip is back at its 
 _, green_loop, _ = tally(Shot())
 check(len(green_loop ^ green_up) < 12,
       f"524: one whole loop later it is upright again ({len(green_loop ^ green_up)} pixels differ)")
+
+# --- section 6, "Bones": skinned from_mesh, poses, bone animation -----------------------------
+print("section 6: bones")
+import math  # noqa: E402
+
+for a in list(mcrfpy.animations):               # the earlier snippets' animations: not ours
+    a.stop()
+for q in list(mcrfpy.animation_sequences):
+    q.stop()
+
+
+def qclose(a, b, eps=1e-4):
+    return a is not None and all(abs(x - y) < eps for x, y in zip(a, b))
+
+
+s532 = snippet("532_3d_tentacle")
+tm, tent = s532["tentacle_model"], s532["tentacle"]
+check(tm.has_skeleton and tm.bone_count == 6 and tm.bone_names == tuple("seg%d" % i for i in range(6))
+      and tm.bone_parents == (-1, 0, 1, 2, 3, 4) and tm.bone_index("seg3") == 3,
+      "532: the tentacle has the six chained bones the snippet prints")
+check(tm.bone_rest[2] == ((0.0, 0.5, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0)),
+      "532: a bone's rest is its translation from the parent; rotation and scale default")
+s532["swaying"].stop()
+TBOX = (32, 32, 672, 512)
+TBG = (20, 30, 50)
+
+
+def tentacle_pixels(shot):
+    """Pixels of the tentacle's pinks: red and blue both well above green."""
+    return {(x, y) for y in range(TBOX[1], TBOX[3], 2) for x in range(TBOX[0], TBOX[2], 2)
+            if (lambda p: p[0] > p[1] + 50 and p[2] > p[1] + 30)(shot.pixel(x, y))}
+
+
+bent = tentacle_pixels(Shot())
+pose3 = tent.get_bone_pose(3)[0]
+check(qclose(pose3, (0.0, 0.0, math.sin(0.15 * math.sin(-2.7)), math.cos(0.15 * math.sin(-2.7)))),
+      f"532: sway(0) gave bone 3 its turn about Z, as (0, 0, sin(a/2), cos(a/2)) ({pose3})")
+tent.clear_bone_pose()
+straight = tentacle_pixels(Shot())
+check(all(tent.get_bone_pose(i) == (None, None, None) for i in range(6)),
+      "532: clear_bone_pose() drops every bone's pose")
+xs = lambda px: (min(p[0] for p in px), max(p[0] for p in px))  # noqa: E731
+check(len(bent) > 300 and len(straight) > 300 and xs(straight)[1] - xs(straight)[0] < xs(bent)[1] - xs(bent)[0] - 20,
+      f"532: posed, the tentacle bends (x span {xs(bent)}); cleared, it stands straight ({xs(straight)})")
+s532["sway"](1.0)
+one_by_one = mcrfpy.Entity3D(model=tm)
+for i in range(6):
+    r = s532["rotations"]
+    one_by_one.set_bone_pose(i, rotation=(r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]))
+check(all(qclose(tent.get_bone_pose(i)[0], one_by_one.get_bone_pose(i)[0]) for i in range(6)),
+      "532: set_bone_poses() with buffers is set_bone_pose() for each index")
+check(mcrfpy.Entity3D(model=tm).get_bone_pose(0) == (None, None, None),
+      "532: a pose is the entity's own; another entity with the model has none")
+s532["swaying"].start()
+before = tent.get_bone_pose(0)[0]
+for _ in range(10):
+    mcrfpy.step(0.016)
+check(not qclose(tent.get_bone_pose(0)[0], before), "532: the timer re-poses the tentacle every frame")
+s532["swaying"].stop()
+try:
+    mcrfpy.Model3D.from_mesh(s532["vertices"], s532["faces"], bones=[("12", -1)],
+                             joints=[(0,)] * len(s532["vertices"]), weights=[(1.0,)] * len(s532["vertices"]))
+    check(False, "from_mesh refuses an all-digit bone name")
+except ValueError as err:
+    check(True, f"from_mesh refuses an all-digit bone name ({err})")
+
+s533 = snippet("533_3d_bone_animation")
+turn = s533["turn"]
+check(qclose(turn("z", 90), (0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5))) and turn("x", 0) == (0.0, 0.0, 0.0, 1.0),
+      "533: turn() is (x, y, z, w), w last; turn by 0 is the identity")
+walker, nodder, breather = s533["walker"], s533["nodder"], s533["breather"]
+tip_pose = walker.get_bone_pose("tip")
+check(qclose(tip_pose[0], turn("x", -70)) and tip_pose[1] is None and tip_pose[2] is None,
+      "533: get_bone_pose returns the rotation set, None for translation and scale")
+check(walker.get_bone_pose("mid") == (None, None, None), "533: the walker's other bones have no pose")
+nod = [a for a in mcrfpy.animations if a.property == "bone[2].rotation" and a.duration == 1.5]
+check(len(nod) == 1, "533: the nodder's animate('bone[2].rotation') runs, spelt with the index")
+seqs = list(mcrfpy.animation_sequences)
+check(len(seqs) == 1 and seqs[0].loop and abs(seqs[0].duration - 2.4) < 1e-6,
+      "533: the breath is one looping chain of two 1.2 s groups, held by the engine")
+
+VB = (32, 32, 672, 512)
+
+
+def greens(shot, x0, x1):
+    return {(x, y) for y in range(VB[1], VB[3], 2) for x in range(x0, x1, 2)
+            if (lambda p: p[1] > p[0] + 45 and p[1] > p[2] + 45)(shot.pixel(x, y))}
+
+
+# Walker (screen right): the clip moves its stalk; the pose holds its tip.
+for _ in range(6):
+    mcrfpy.step(0.1)                            # 0.6 s
+check(qclose(walker.get_bone_pose("tip")[0], turn("x", -70)) and walker.anim_time > 0.5,
+      "533: while the clip plays, the tip's pose holds")
+mcrfpy.step(0.6)                                # 1.2 s: the breath's first half is over
+check(qclose(breather.get_bone_pose("mid")[2], (1.4, 1.15, 1.4), 1e-3)
+      and qclose(breather.get_bone_pose("tip")[0], turn("x", -25), 1e-3),
+      f"533: at 1.2 s the breather has breathed in ({breather.get_bone_pose('mid')[2]})")
+mcrfpy.step(0.3)                                # 1.5 s
+check(qclose(nodder.get_bone_pose("tip")[0], turn("x", 40), 1e-3),
+      "533: bone[2] and bone[tip] are one bone: the nod ended on the tip")
+walker.anim_paused = True
+posed = greens(Shot(), 400, 672)
+walker.clear_bone_pose("tip")
+unposed = greens(Shot(), 400, 672)
+check(len(posed ^ unposed) > 40 and walker.get_bone_pose("tip") == (None, None, None),
+      f"533: clearing the tip's pose lets the clip's tip show ({len(posed ^ unposed)} pixels differ)")
+mcrfpy.step(0.9)                                # 2.4 s: breathed out, and looping
+check(qclose(breather.get_bone_pose("mid")[2], (1.0, 1.0, 1.0), 2e-2) and seqs[0].running,
+      f"533: the breath goes out and starts over ({breather.get_bone_pose('mid')[2]})")
+seqs[0].stop()
 
 # --- section 7: voxels ----------------------------------------------------------------------
 print("section 7: voxels")
