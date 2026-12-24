@@ -907,11 +907,14 @@ void Entity3D::samplePose()
 {
     if (!model_ || !model_->hasSkeleton()) return;
     const AnimationClip* clip = anim_clip_.empty() ? nullptr : model_->findClip(anim_clip_);
-    if (!clip && bone_pose_.empty()) {
-        // Nothing moves the skeleton: the model draws unskinned, its bind pose (#656)
+    if (!clip && bone_pose_.empty() && model_->restIsBind()) {
+        // Nothing moves the skeleton and its rest pose is where the vertices were given:
+        // Model3D::render draws that, inside the model's bounds (#656)
         bone_matrices_.clear();
         return;
     }
+    // Otherwise the rest pose (what a pose starts from) is skinned below, and bounded by the
+    // posed bounds, even with no clip and no pose (#791: a glTF whose bind is not its rest)
 
     const Skeleton& skeleton = model_->getSkeleton();
     const size_t n = skeleton.bones.size();

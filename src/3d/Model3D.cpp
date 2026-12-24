@@ -249,6 +249,7 @@ Model3D::Model3D(Model3D&& other) noexcept
     , bounds_min_(other.bounds_min_)
     , bounds_max_(other.bounds_max_)
     , has_skeleton_(other.has_skeleton_)
+    , rest_is_bind_(other.rest_is_bind_)
     , skeleton_(std::move(other.skeleton_))
     , animation_clips_(std::move(other.animation_clips_))
     , default_bone_transforms_(std::move(other.default_bone_transforms_))
@@ -266,6 +267,7 @@ Model3D& Model3D::operator=(Model3D&& other) noexcept
         bounds_min_ = other.bounds_min_;
         bounds_max_ = other.bounds_max_;
         has_skeleton_ = other.has_skeleton_;
+        rest_is_bind_ = other.rest_is_bind_;
         skeleton_ = std::move(other.skeleton_);
         animation_clips_ = std::move(other.animation_clips_);
         default_bone_transforms_ = std::move(other.default_bone_transforms_);
@@ -1085,7 +1087,7 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
         model->skeleton_.computeGlobalTransforms(model->default_bone_transforms_, bind_global);
         for (size_t b = 0; b < nb; ++b)
             model->skeleton_.bones[b].inverse_bind_matrix = bind_global[b].inverse();
-        model->has_skeleton_ = true;
+        model->has_skeleton_ = true;   // rest == bind by construction: rest_is_bind_ stays
     }
     return model;
 }
@@ -1520,6 +1522,21 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     }
 
     has_skeleton_ = true;
+    computeRestIsBind();
+}
+
+void Model3D::computeRestIsBind()
+{
+    rest_is_bind_ = true;
+    std::vector<mat4> global, skin;
+    skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
+    skeleton_.computeBoneMatrices(global, skin);
+    const mat4 id = mat4::identity();
+    for (const mat4& m : skin) {
+        for (int j = 0; j < 16; j++) {
+            if (std::fabs(m.m[j] - id.m[j]) > 1e-4f) { rest_is_bind_ = false; return; }
+        }
+    }
 }
 
 // =============================================================================

@@ -335,6 +335,11 @@ public:
     /// Check if model has skeletal animation data
     bool hasSkeleton() const { return has_skeleton_; }
 
+    /// True if the rest pose skins every vertex where it was given (rest global x inverse
+    /// bind is the identity for every bone): then the unposed model needs no skinning to
+    /// draw or bound its rest pose (#791)
+    bool restIsBind() const { return rest_is_bind_; }
+
     /// True if any submesh has meaningful texcoords, i.e. a texture can be drawn (#652)
     bool hasUVs() const;
 
@@ -463,6 +468,8 @@ private:
 
     // Skeletal animation data
     bool has_skeleton_ = false;
+    bool rest_is_bind_ = true;   // see restIsBind(); set by computeRestIsBind()
+    void computeRestIsBind();
     Skeleton skeleton_;
     std::vector<AnimationClip> animation_clips_;
     std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms
