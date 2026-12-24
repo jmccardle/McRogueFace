@@ -14,7 +14,8 @@ the claim is visual:
 - section 6: the glTF models draw, in their own vertex colours, and a clip poses the skinned
   one by its anim_time (524); "Bones": a skinned from_mesh tentacle bends by its pose and the
   bulk call equals one call per bone (532); a pose holds one component over a playing clip,
-  bone[2] is the bone at index 2, and the breath is one looping chain (533);
+  the clip still moves the other bones, bone[2] is the bone at index 2, and the breath is one
+  looping chain (533);
 - section 7: the voxel room's navigation and greedy meshing (525); the vehicle turns about its
   middle and drives with the keyboard (526);
 - section 8: grid walking, free positioning, click-to-walk (527); a model-less entity draws
@@ -253,6 +254,8 @@ def tentacle_pixels(shot):
             if (lambda p: p[0] > p[1] + 50 and p[2] > p[1] + 30)(shot.pixel(x, y))}
 
 
+check(qclose(tent.get_bone_pose(3)[1], (0.0, 0.65, 0.0)),
+      "532: the rest recipe moved bone 3 to its rest translation plus 0.15")
 bent = tentacle_pixels(Shot())
 pose3 = tent.get_bone_pose(3)[0]
 check(qclose(pose3, (0.0, 0.0, math.sin(0.15 * math.sin(-2.7)), math.cos(0.15 * math.sin(-2.7)))),
@@ -264,6 +267,12 @@ check(all(tent.get_bone_pose(i) == (None, None, None) for i in range(6)),
 xs = lambda px: (min(p[0] for p in px), max(p[0] for p in px))  # noqa: E731
 check(len(bent) > 300 and len(straight) > 300 and xs(straight)[1] - xs(straight)[0] < xs(bent)[1] - xs(bent)[0] - 20,
       f"532: posed, the tentacle bends (x span {xs(bent)}); cleared, it stands straight ({xs(straight)})")
+tent.set_bone_pose(3, translation=(0.0, 0.1, 0.0))
+squashed = tentacle_pixels(Shot())
+top = lambda px: min(p[1] for p in px)  # noqa: E731
+check(top(squashed) > top(straight) + 20,
+      f"532: translation=(0, 0.1, 0) replaces the rest 0.5: the tentacle is shorter (top y {top(straight)} -> {top(squashed)})")
+tent.clear_bone_pose()
 s532["sway"](1.0)
 one_by_one = mcrfpy.Entity3D(model=tm)
 for i in range(6):
@@ -309,15 +318,35 @@ def greens(shot, x0, x1):
             if (lambda p: p[1] > p[0] + 45 and p[1] > p[2] + 45)(shot.pixel(x, y))}
 
 
-# Walker (screen right): the clip moves its stalk; the pose holds its tip.
+check(qclose(breather.get_bone_pose("mid")[2], (1.4, 1.15, 1.4)) and qclose(nodder.get_bone_pose(2)[0], turn("x", -40), 1e-3),
+      "533: the first frame already shows motion: the breather starts full, the nodder bent")
+
+
+def lower_greens(shot, who_x0, who_x1, y0=250):
+    """Stalk pixels below y0 (window): the lower stalk, away from the bud and the tip."""
+    return {(x, y) for y in range(y0, VB[3], 2) for x in range(who_x0, who_x1, 2)
+            if (lambda p: p[1] > p[0] + 45 and p[1] > p[2] + 45)(shot.pixel(x, y))}
+
+
+# Walker (screen right): with its tip posed, the clip still moves the rest of it. Paused at two
+# clip times, the lower stalk differs; were the clip frozen by the pose, it would not.
+walker.anim_paused = True
+walker.anim_time = 0.0
+low0 = lower_greens(Shot(), 400, 672)
+walker.anim_time = 0.2                          # the walk's far nod
+low2 = lower_greens(Shot(), 400, 672)
+check(qclose(walker.get_bone_pose("tip")[0], turn("x", -70)) and len(low0) > 100 and len(low0 ^ low2) > 60,
+      f"533: with the tip posed, the clip still moves the lower stalk ({len(low0 ^ low2)} of {len(low0)} pixels differ)")
+walker.anim_paused = False
+walker.anim_time = 0.0
 for _ in range(6):
     mcrfpy.step(0.1)                            # 0.6 s
 check(qclose(walker.get_bone_pose("tip")[0], turn("x", -70)) and walker.anim_time > 0.5,
       "533: while the clip plays, the tip's pose holds")
 mcrfpy.step(0.6)                                # 1.2 s: the breath's first half is over
-check(qclose(breather.get_bone_pose("mid")[2], (1.4, 1.15, 1.4), 1e-3)
-      and qclose(breather.get_bone_pose("tip")[0], turn("x", -25), 1e-3),
-      f"533: at 1.2 s the breather has breathed in ({breather.get_bone_pose('mid')[2]})")
+check(qclose(breather.get_bone_pose("mid")[2], (1.0, 1.0, 1.0), 1e-3)
+      and qclose(breather.get_bone_pose("tip")[0], turn("x", 0), 1e-3),
+      f"533: at 1.2 s the breather has breathed out ({breather.get_bone_pose('mid')[2]})")
 mcrfpy.step(0.3)                                # 1.5 s
 check(qclose(nodder.get_bone_pose("tip")[0], turn("x", 40), 1e-3),
       "533: bone[2] and bone[tip] are one bone: the nod ended on the tip")
@@ -327,9 +356,9 @@ walker.clear_bone_pose("tip")
 unposed = greens(Shot(), 400, 672)
 check(len(posed ^ unposed) > 40 and walker.get_bone_pose("tip") == (None, None, None),
       f"533: clearing the tip's pose lets the clip's tip show ({len(posed ^ unposed)} pixels differ)")
-mcrfpy.step(0.9)                                # 2.4 s: breathed out, and looping
-check(qclose(breather.get_bone_pose("mid")[2], (1.0, 1.0, 1.0), 2e-2) and seqs[0].running,
-      f"533: the breath goes out and starts over ({breather.get_bone_pose('mid')[2]})")
+mcrfpy.step(0.9)                                # 2.4 s: breathed in again, and looping
+check(qclose(breather.get_bone_pose("mid")[2], (1.4, 1.15, 1.4), 2e-2) and seqs[0].running,
+      f"533: the breath comes back in and starts over ({breather.get_bone_pose('mid')[2]})")
 seqs[0].stop()
 
 # --- section 7: voxels ----------------------------------------------------------------------

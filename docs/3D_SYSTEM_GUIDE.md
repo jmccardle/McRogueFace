@@ -386,6 +386,10 @@ strong nod). Both stand on y = 0 with +Y up. They are the project's own work, wr
 
 ### Bones: posing a skeleton from code
 
+A skeleton is a tree of bones: each bone has a transform relative to its parent, so turning a
+bone carries every bone below it. A skinned model's vertices each follow up to 4 bones, mixed
+by weight, so the mesh bends where the bones meet.
+
 A skinned model's skeleton is readable from Python: `bone_names` (by bone index),
 `bone_parents` (each bone's parent index, -1 for a root), `bone_rest` (each bone's rest pose
 relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. An
@@ -395,9 +399,26 @@ relative to its parent, as `(translation, rotation, scale)`) and `bone_index(nam
 turn of `a` radians about a unit axis `(ax, ay, az)` is
 `(ax * sin(a/2), ay * sin(a/2), az * sin(a/2), cos(a/2))`; the identity is `(0, 0, 0, 1)`. A
 quaternion you pass is made unit length; a zero one raises `ValueError`.
+The sprout examples below share this setup: `sprout_at(x)` stands a sample sprout side-on at
+`x`, `ease` is the easing their animations use, and `turn(axis, degrees)` makes a quaternion.
 
-<!-- snippet: 533_3d_bone_animation region=quat -->
+<!-- snippet: 533_3d_bone_animation region=setup -->
 ```python
+import math
+
+# Three sprouts, turned side-on so that a turn about the bones' X axis shows.
+sprout_model = mcrfpy.Model3D("assets/models/sprout.glb")
+ease = mcrfpy.Easing.EASE_IN_OUT
+
+
+def sprout_at(x):
+    e = mcrfpy.Entity3D(model=sprout_model)
+    vp.entities.append(e)
+    e.world_x, e.world_y, e.world_z = x, 0.0, 0.0
+    e.rotation = 90.0
+    return e
+
+
 # A rotation is a quaternion (x, y, z, w), w last as in glTF. A turn of `degrees` about an axis:
 def turn(axis, degrees):
     h = math.radians(degrees) / 2
@@ -476,6 +497,22 @@ pose does not set. `clear_bone_pose(bone)` drops one bone's pose, and `clear_bon
 every bone's. A pose is the entity's own: entities sharing a model each hold their own. It is
 kept when `anim_clip` changes, and dropped when the entity's `model` changes.
 
+**A pose replaces, it does not add.** Each component a pose sets takes the place of the rest
+value (and of the clip's): it is not an offset from it. A bone's rest translation is usually
+its distance from its parent, so on the tentacle `translation=(0, 0.1, 0)` would put bone 3
+0.1 above bone 2 instead of 0.5, and squash that segment. To move a bone from where it rests,
+start from `bone_rest`:
+
+<!-- snippet: 532_3d_tentacle region=rest -->
+```python
+# A pose REPLACES the rest value of each component it sets; it is not added to it. Bone 3
+# rests 0.5 above bone 2, so translation=(0, 0.1, 0) would put it 0.1 above bone 2 and
+# squash that segment. To move a bone from where it rests, start from bone_rest:
+(t, rotation, scale) = tentacle_model.bone_rest[3]
+tentacle.set_bone_pose(3, translation=(t[0], t[1] + 0.15, t[2]))   # bone 3 and up rise 0.15
+```
+<!-- /snippet -->
+
 For a pose that changes every frame, `set_bone_poses(indices, rotations=, translations=,
 scales=)` sets many bones in one call: `indices` are bone indices, and each component given
 has 4 (rotation) or 3 floats per index. Each may be a sequence of tuples or a C-contiguous
@@ -486,6 +523,9 @@ sets nothing. Fill the buffers in place and a frame allocates nothing;
 
 <!-- snippet: 532_3d_tentacle region=pose -->
 ```python
+import array
+import math
+
 # One call poses every bone: set_bone_poses(indices, rotations=...) takes bone indices and one
 # quaternion (x, y, z, w) per index. Here both are buffers, filled in place every frame, so a
 # frame allocates nothing; lists of tuples work too.
@@ -541,7 +581,8 @@ callback receives, is spelt with the index: `"bone[2].rotation"`.
 # bone[NAME] takes a bone's name or its index (its place in bone_names). A NAME of digits
 # only is always an index: bone[2] is "tip" here.
 nodder = sprout_at(0.0)
-nodder.animate("bone[2].rotation", turn("x", 40), 1.5, ease)
+nodder.set_bone_pose(2, rotation=turn("x", -40))         # bent one way...
+nodder.animate("bone[2].rotation", turn("x", 40), 1.5, ease)    # ...nods to the other
 print(sprout_model.bone_index("tip"))   # 2: the index of a name (also for a bone named "12")
 ```
 <!-- /snippet -->
@@ -552,17 +593,19 @@ reference kept:
 
 <!-- snippet: 533_3d_bone_animation region=breathe -->
 ```python
-# A looping breath, started once and run by the engine: breathe in (the upper stalk swells
-# while the bud lifts), breathe out, again. Each step is what animate() takes.
+# A looping breath, started once and run by the engine: it starts full (the upper stalk
+# swollen, the bud lifted), breathes out, breathes in, and again. Each step is what
+# animate() takes, and starts from wherever the bone is.
 breather = sprout_at(1.2)
-ease = mcrfpy.Easing.EASE_IN_OUT
+breather.set_bone_pose("mid", scale=(1.4, 1.15, 1.4))
+breather.set_bone_pose("tip", rotation=turn("x", -25))
 mcrfpy.AnimationChain(
-    mcrfpy.AnimationGroup(
-        (breather, "bone[mid].scale", (1.4, 1.15, 1.4), 1.2, ease),
-        (breather, "bone[tip].rotation", turn("x", -25), 1.2, ease)),
     mcrfpy.AnimationGroup(
         (breather, "bone[mid].scale", (1.0, 1.0, 1.0), 1.2, ease),
         (breather, "bone[tip].rotation", turn("x", 0), 1.2, ease)),
+    mcrfpy.AnimationGroup(
+        (breather, "bone[mid].scale", (1.4, 1.15, 1.4), 1.2, ease),
+        (breather, "bone[tip].rotation", turn("x", -25), 1.2, ease)),
     loop=True,
 ).start()
 ```
@@ -573,12 +616,16 @@ rotation, translation or scale; a name and its index are the same component). Wr
 component yourself, with `set_bone_pose`, `set_bone_poses` or `clear_bone_pose`, stops the
 `animate()` animation holding it.
 
-**Chains and groups** hold a component only while one of their own steps is animating it, so
-their delays and their other steps hold nothing. Any other claim on that component (a pose
-write, an `animate()`, another chain, or a callable step of the same chain that writes it)
-cancels only the step it collides with: a chain keeps its timing and goes on to its next step,
-and in a group the other members keep running. An `animate()` with `conflict_mode='queue'`
-waits only for the step that holds the component.
+**Chains and groups** claim a bone component only while one of their steps is animating it;
+delays, callables and the time between steps leave it free. If anything else takes that
+component while a step holds it (an `animate()` on it, `set_bone_pose()`, `set_bone_poses()`
+or `clear_bone_pose()`, or one of the chain's own callables), only that step is cancelled: it
+stops writing, its time still runs out, and the rest of the chain (later steps on the same
+bone included, and the next pass of a loop) runs on schedule. An
+`animate(..., conflict_mode='queue')` waits for the current step to end, then goes next; if
+the chain's next step on that component starts at the same moment, that step is the one
+cancelled, and the chain carries on. `conflict_mode='error'` raises only while a step holds
+the component.
 
 ---
 

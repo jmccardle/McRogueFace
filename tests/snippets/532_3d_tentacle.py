@@ -1,8 +1,5 @@
 # mcrf: objects=[Entity3D,Model3D,Scene,Timer,Viewport3D] verified=0.7.0-dev status=ok
 # Skinned models in code - a tentacle built with Model3D.from_mesh, posed every frame
-import array
-import math
-
 import mcrfpy
 
 scene = mcrfpy.Scene("demo")
@@ -64,7 +61,18 @@ vp.entities.append(tentacle)
 tentacle.world_x, tentacle.world_y, tentacle.world_z = 0.0, 0.0, 0.0
 # endregion
 
+# region: rest
+# A pose REPLACES the rest value of each component it sets; it is not added to it. Bone 3
+# rests 0.5 above bone 2, so translation=(0, 0.1, 0) would put it 0.1 above bone 2 and
+# squash that segment. To move a bone from where it rests, start from bone_rest:
+(t, rotation, scale) = tentacle_model.bone_rest[3]
+tentacle.set_bone_pose(3, translation=(t[0], t[1] + 0.15, t[2]))   # bone 3 and up rise 0.15
+# endregion
+
 # region: pose
+import array
+import math
+
 # One call poses every bone: set_bone_poses(indices, rotations=...) takes bone indices and one
 # quaternion (x, y, z, w) per index. Here both are buffers, filled in place every frame, so a
 # frame allocates nothing; lists of tuples work too.
