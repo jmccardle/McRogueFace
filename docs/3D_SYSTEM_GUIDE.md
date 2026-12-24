@@ -41,6 +41,8 @@ drives their callbacks and checks what the guide says they do. In the examples, 
   Entities whose `color` has alpha below 255 are translucent: they draw after the opaque
   entities, farthest from the camera first (by the entity's origin; ties keep tree order),
   and write no depth, so what lies behind them shows through. Billboards do the same.
+  Shells with one centre tie, so put the inner one first in the tree (water, then the glass
+  around it): seen from outside, the outer shell is nearer and must blend over the inner.
 - **Rotations** of entities, mesh instances and voxel grids follow one convention, in
   degrees: `rotation` (yaw) 0 faces +Z, and positive turns toward +X (counter-clockwise seen
   from above); `pitch` positive is nose up; `roll` positive is right side down. They apply
