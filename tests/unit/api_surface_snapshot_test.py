@@ -59,6 +59,8 @@ EXPERIMENTAL_TYPES = frozenset({
     "TerminalLayer",
     # Particle system first slice (#107): 2D only, API still under design review.
     "ParticleEmitter",
+    # Engine-native animation sequencing (#797): new, no downstream soak yet.
+    "AnimationChain", "AnimationGroup",
 })
 
 # Internal types not exported on the module but reachable through live instances.

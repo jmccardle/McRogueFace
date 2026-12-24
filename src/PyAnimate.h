@@ -10,6 +10,7 @@
 #include "Common.h"
 #include "Python.h"
 #include "Animation.h"
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -60,12 +61,27 @@ void raise_not_animatable(const char* type_name, const char* property);
 // Adds a started animation to the manager and returns its Python wrapper.
 PyObject* launch_animation(const std::shared_ptr<Animation>& animation, AnimationConflictMode conflict);
 
+// #797: an AnimationChain/AnimationGroup step is built by the target's own animate(), so it
+// takes exactly what animate() takes. While a capture is installed, animate() validates and
+// builds the Animation as usual, but instead of starting it hands it over here (with how to
+// start it on its target, held weakly) and returns None. One animate() call per capture.
+struct AnimationCapture {
+    std::shared_ptr<Animation> animation;
+    std::function<void(Animation&)> start;
+    std::weak_ptr<void> target;
+};
+AnimationCapture*& animation_capture();
+
 // The shared body of every animate(): parse, type the target from the property, build the
 // Animation, `start(animation, target)` it and launch it.
 template <class Target, class Start>
 PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
                   PyObject* args, PyObject* kwds, Start start)
 {
+    // #797: taken at entry, so an animate() that user code runs while this one converts its
+    // arguments (a __float__, a colour's __index__) is an ordinary animate().
+    AnimationCapture* capture = animation_capture();
+    animation_capture() = nullptr;
     AnimateArgs a;
     if (!parse_animate_args(args, kwds, a)) return nullptr;
     const AnimKind kind = animation_kind(*target, a.property);
@@ -90,6 +106,15 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
     }
     auto animation = std::make_shared<Animation>(a.property, value, a.duration, a.easing,
                                                  a.delta, a.loop, a.callback);
+    if (capture) {   // #797: a chain/group step
+        capture->animation = animation;
+        capture->target = std::shared_ptr<void>(target);
+        std::weak_ptr<Target> weak = target;
+        capture->start = [weak, start](Animation& anim) {
+            if (auto t = weak.lock()) start(anim, t);
+        };
+        Py_RETURN_NONE;
+    }
     start(*animation, target);
     return launch_animation(animation, a.conflict);
 }

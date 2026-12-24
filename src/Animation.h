@@ -11,6 +11,7 @@
 // Forward declarations
 class UIDrawable;
 class UIEntity;
+class AnimationSequence;  // #797
 namespace mcrf { class Entity3D; }
 
 /**
@@ -237,6 +238,16 @@ public:
     // Get all active animations (for mcrfpy.animations)
     const std::vector<std::shared_ptr<Animation>>& getActiveAnimations() const { return activeAnimations; }
 
+    // #797: chains and groups (AnimationSequence roots). startSequence() claims every
+    // (target, property) in `keys` for `root` -- an animation running on one is replaced as
+    // addAnimation()'s REPLACE does, an older root holding one is stopped (no callback) --
+    // and holds `root` until it stops. releaseClaims() drops every claim `root` holds.
+    void startSequence(const std::shared_ptr<AnimationSequence>& root,
+                       const std::vector<std::pair<void*, std::string>>& keys);
+    void releaseClaims(AnimationSequence* root);
+    // The running roots (for mcrfpy.animation_sequences), oldest first.
+    std::vector<std::shared_ptr<AnimationSequence>> runningSequences() const;
+
 private:
     AnimationManager() = default;
     std::vector<std::shared_ptr<Animation>> activeAnimations;
@@ -263,6 +274,13 @@ private:
     };
 
     std::unordered_map<PropertyKey, std::weak_ptr<Animation>, PropertyKeyHash> propertyLocks;
+
+    // #797: running chains/groups and the (target, property) pairs they claim
+    std::vector<std::shared_ptr<AnimationSequence>> activeSequences;
+    std::vector<std::shared_ptr<AnimationSequence>> pendingSequences;  // started during update
+    std::unordered_map<PropertyKey, std::weak_ptr<AnimationSequence>, PropertyKeyHash> claims;
+    // The running root that claims `key`, or null.
+    std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 
     // Queued animations waiting for property to become available
     std::vector<std::pair<PropertyKey, std::shared_ptr<Animation>>> animationQueue;

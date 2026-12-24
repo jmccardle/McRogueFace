@@ -1,5 +1,5 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0-preview.1 status=ok
-# Animation Chain - Sequential animations
+# mcrf: objects=[AnimationChain,Caption,Color,Easing,Frame,Scene] verified=0.7.0-dev status=ok
+# Animation Chain - Sequential animations, run by the engine
 import mcrfpy
 
 scene = mcrfpy.Scene("demo")
@@ -19,28 +19,27 @@ scene.children.append(frame)
 status = mcrfpy.Caption(text="Step 1: Moving right", pos=(380, 620))
 scene.children.append(status)
 
-def step2(target, prop, value):
-    status.text = "Step 2: Moving down"
-    target.fill_color = mcrfpy.Color(100, 255, 100)
-    target.animate("y", 568, 1.0, mcrfpy.Easing.EASE_IN_OUT, callback=step3)
+def say(text):
+    # A callable step: one Python call, when the chain reaches it
+    return lambda: setattr(status, "text", text)
 
-def step3(target, prop, value):
-    status.text = "Step 3: Moving left"
-    target.fill_color = mcrfpy.Color(100, 100, 255)
-    target.animate("x", 100, 1.0, mcrfpy.Easing.EASE_IN_OUT, callback=step4)
+ease = mcrfpy.Easing.EASE_IN_OUT
 
-def step4(target, prop, value):
-    status.text = "Step 4: Moving up - Complete!"
-    target.fill_color = mcrfpy.Color(255, 255, 100)
-    target.animate("y", 100, 1.0, mcrfpy.Easing.EASE_IN_OUT)
-
-def restart_animation(timer, runtime):
-    frame.x = 100
-    frame.y = 100
-    frame.fill_color = mcrfpy.Color(255, 100, 100)
-    status.text = "Step 1: Moving right"
-    frame.animate("x", 824, 1.0, mcrfpy.Easing.EASE_IN_OUT, callback=step2)
-
-# Start chain
-frame.animate("x", 824, 1.0, mcrfpy.Easing.EASE_IN_OUT, callback=step2)
-loop_timer = mcrfpy.Timer("loop", restart_animation, 9000)  # 4s animation + 5s pause
+# One fire-and-forget call: the engine runs every step, then starts over.
+# A zero-duration step sets a property instantly (no Python involved).
+mcrfpy.AnimationChain(
+    say("Step 1: Moving right"),
+    (frame, "fill_color", (255, 100, 100), 0),
+    (frame, "x", 824, 1.0, ease),
+    say("Step 2: Moving down"),
+    (frame, "fill_color", (100, 255, 100), 0),
+    (frame, "y", 568, 1.0, ease),
+    say("Step 3: Moving left"),
+    (frame, "fill_color", (100, 100, 255), 0),
+    (frame, "x", 100, 1.0, ease),
+    say("Step 4: Moving up - Complete!"),
+    (frame, "fill_color", (255, 255, 100), 0),
+    (frame, "y", 100, 1.0, ease),
+    mcrfpy.delay(5.0),   # 4s of motion + 5s pause, as before
+    loop=True,
+).start()

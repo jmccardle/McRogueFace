@@ -285,7 +285,7 @@ run("caught from step()", "step_caught", HEADLESS, 0,
 run("frame stops", "frame_stops", HEADLESS, 0, out_has=["CAUGHT second_ran=0"], tracebacks=0)
 run("advance()", "advance", HEADLESS, 0, out_has=["CAUGHT fires=1"], tracebacks=0)
 run("animation callback", "anim", HEADLESS, 0,
-    out_has=["CAUGHT anim569 notes=['raised in a Animation callback run by the engine']"], tracebacks=0)
+    out_has=["CAUGHT anim569 notes=['raised in an Animation callback run by the engine']"], tracebacks=0)
 run("scene on_key via automation", "on_key", HEADLESS, 0,
     out_has=["CAUGHT key569 after=0"], out_lacks=["STEP RETURNED"], tracebacks=0)
 run("grid entity callback via Grid.step", "grid", HEADLESS, 0,

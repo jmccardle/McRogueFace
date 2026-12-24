@@ -1621,7 +1621,8 @@ PyMethodDef Entity3D::methods[] = {
      "    easing: Easing function (Easing enum or None for linear)\n"
      "    delta: If True, target is relative to current value\n"
      "    callback: Called with (target, property, value) when complete\n"
-     "    conflict_mode: 'replace', 'queue', or 'error'"},
+     "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation,\n"
+     "        AnimationChain or AnimationGroup never runs until that one is stopped"},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
          MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),

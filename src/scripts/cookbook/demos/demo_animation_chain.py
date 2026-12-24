@@ -14,10 +14,51 @@ Interactive controls:
 import mcrfpy
 import sys
 
-from cookbook_widgets.anim_utils import (
-    AnimationChain, AnimationGroup, delay, callback,
-    fade_in, fade_out, slide_in_from_left, shake, pulse
-)
+# The engine runs chains and groups itself (#797): no Python between the steps.
+from mcrfpy import AnimationChain, AnimationGroup, delay
+
+EASE = mcrfpy.Easing.EASE_OUT
+
+
+# Helpers: each returns a chain or group (a step), to start() or to put in another one.
+# Nothing changes on the target until it starts.
+
+def fade_in(target, duration=0.3):
+    """Opacity from 0 to 1 (the zero-duration step sets the start value)."""
+    return AnimationChain((target, "opacity", 0.0, 0), (target, "opacity", 1.0, duration, EASE))
+
+
+def fade_out(target, duration=0.3):
+    """Opacity from where it is to 0."""
+    return AnimationChain((target, "opacity", 0.0, duration, EASE))
+
+
+def slide_in_from_left(target, distance=100, duration=0.3):
+    """Slide in from `distance` px to the left, ending where the target is now."""
+    x = target.x
+    return AnimationChain((target, "x", x - distance, 0), (target, "x", x, duration, EASE))
+
+
+def shake(target, intensity=5, duration=0.3):
+    """Shake left and right, ending where the target is now."""
+    x = target.x
+    step = duration / 6
+    return AnimationChain(*[(target, "x", x + dx, step, EASE) for dx in
+                            (-intensity, intensity, -intensity * 0.5, intensity * 0.5,
+                             -intensity * 0.25, 0)])
+
+
+def pulse(target, scale_factor=1.1, duration=0.2):
+    """A Frame grows around its centre, then shrinks back."""
+    x, y, w, h = target.x, target.y, target.w, target.h
+    grow_w, grow_h = w * (scale_factor - 1), h * (scale_factor - 1)
+    half = duration / 2
+    return AnimationChain(
+        AnimationGroup((target, "x", x - grow_w / 2, half, EASE), (target, "y", y - grow_h / 2, half, EASE),
+                       (target, "w", w + grow_w, half, EASE), (target, "h", h + grow_h, half, EASE)),
+        AnimationGroup((target, "x", x, half, EASE), (target, "y", y, half, EASE),
+                       (target, "w", w, half, EASE), (target, "h", h, half, EASE)),
+    )
 
 
 class AnimationDemo:
@@ -296,11 +337,11 @@ class AnimationDemo:
         self.status.text = "Running: Sequential Chain"
 
         chain = AnimationChain(
-            (self.chain_frame, "x", 200, 0.5),
+            (self.chain_frame, "x", 200, 0.5, EASE),
             delay(0.3),
-            (self.chain_frame, "y", 200, 0.5),
+            (self.chain_frame, "y", 200, 0.5, EASE),
             delay(0.3),
-            (self.chain_frame, "x", 50, 0.5),
+            (self.chain_frame, "x", 50, 0.5, EASE),
             callback=self._done('Chain complete!')
         )
         self._start('chain', chain)
@@ -310,10 +351,10 @@ class AnimationDemo:
         self.status.text = "Running: Parallel Group"
 
         group = AnimationGroup(
-            (self.group_frame, "x", 500, 1.0),
-            (self.group_frame, "w", 100, 1.0),
-            (self.group_frame, "h", 100, 1.0),
-            (self.group_frame, "fill_color", self.GROUP_END_COLOR, 1.0),
+            (self.group_frame, "x", 500, 1.0, EASE),
+            (self.group_frame, "w", 100, 1.0, EASE),
+            (self.group_frame, "h", 100, 1.0, EASE),
+            (self.group_frame, "fill_color", self.GROUP_END_COLOR, 1.0, EASE),
             callback=self._done('Group complete!')
         )
         self._start('group', group)
@@ -329,15 +370,15 @@ class AnimationDemo:
             self.callback_counter.text = f"Callbacks: {self.callback_count}"
 
         chain = AnimationChain(
-            callback(increment_counter),
-            (self.callback_frame, "x", 750, 0.3),
-            callback(increment_counter),
+            increment_counter,
+            (self.callback_frame, "x", 750, 0.3, EASE),
+            increment_counter,
             delay(0.2),
-            callback(increment_counter),
-            (self.callback_frame, "y", 200, 0.3),
-            callback(increment_counter),
-            (self.callback_frame, "x", 650, 0.3),
-            callback(increment_counter),
+            increment_counter,
+            (self.callback_frame, "y", 200, 0.3, EASE),
+            increment_counter,
+            (self.callback_frame, "x", 650, 0.3, EASE),
+            increment_counter,
             callback=lambda: setattr(self.status, 'text', f'Callback demo complete! ({self.callback_count} callbacks)')
         )
         self._start('callback', chain)
@@ -347,8 +388,8 @@ class AnimationDemo:
         self.status.text = "Running: Looping (press R to stop)"
 
         loop_chain = AnimationChain(
-            (self.loop_frame, "x", 250, 1.0),
-            (self.loop_frame, "x", 50, 1.0),
+            (self.loop_frame, "x", 250, 1.0, EASE),
+            (self.loop_frame, "x", 50, 1.0, EASE),
             loop=True
         )
         self._start('loop', loop_chain)
@@ -364,26 +405,26 @@ class AnimationDemo:
         chain = AnimationChain(
             # Phase 1: All move down together
             AnimationGroup(
-                (frame1, "y", 450, 0.5),
-                (frame2, "y", 450, 0.5),
-                (frame3, "y", 450, 0.5),
+                (frame1, "y", 450, 0.5, EASE),
+                (frame2, "y", 450, 0.5, EASE),
+                (frame3, "y", 450, 0.5, EASE),
             ),
             delay(0.3),
             # Phase 2: Spread out horizontally
             AnimationGroup(
-                (frame1, "x", 320, 0.3),
-                (frame3, "x", 520, 0.3),
+                (frame1, "x", 320, 0.3, EASE),
+                (frame3, "x", 520, 0.3, EASE),
             ),
             delay(0.3),
             # Phase 3: All return home, sideways then up
             AnimationGroup(
-                (frame1, "x", 350, 0.3),
-                (frame3, "x", 490, 0.3),
+                (frame1, "x", 350, 0.3, EASE),
+                (frame3, "x", 490, 0.3, EASE),
             ),
             AnimationGroup(
-                (frame1, "y", 330, 0.3),
-                (frame2, "y", 330, 0.3),
-                (frame3, "y", 330, 0.3),
+                (frame1, "y", 330, 0.3, EASE),
+                (frame2, "y", 330, 0.3, EASE),
+                (frame3, "y", 330, 0.3, EASE),
             ),
             callback=self._done('Combined demo complete!')
         )

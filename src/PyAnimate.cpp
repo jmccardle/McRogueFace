@@ -7,6 +7,12 @@
 
 namespace mcrf {
 
+AnimationCapture*& animation_capture()
+{
+    static AnimationCapture* slot = nullptr;   // GIL-protected
+    return slot;
+}
+
 bool parse_animate_args(PyObject* args, PyObject* kwds, AnimateArgs& out)
 {
     static const char* keywords[] = {"property", "target", "duration", "easing", "delta", "loop",
