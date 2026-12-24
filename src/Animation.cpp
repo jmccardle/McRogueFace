@@ -170,6 +170,67 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     }
 }
 
+// #802: the end a delta animation reaches from `start`, checked by the target as animate()
+// checks it (PyAnimate.h: float, Vector2f and AnimVec3 ends). False with the error set.
+template <class Target>
+static bool checkDeltaEnd(const Target& t, const std::string& name, const AnimationValue& start,
+                          const AnimationValue& delta)
+{
+    if (const float* d = std::get_if<float>(&delta)) {
+        const float* s = std::get_if<float>(&start);
+        return !s || t.checkFloatTarget(name, *s + *d);
+    }
+    if (const mcrf::Vector2f* d = std::get_if<mcrf::Vector2f>(&delta)) {
+        const mcrf::Vector2f* s = std::get_if<mcrf::Vector2f>(&start);
+        return !s || t.checkVec2Target(name, *s + *d);
+    }
+    if constexpr (mcrf::has_get_property<Target, AnimVec3>::value) {
+        if (const AnimVec3* d = std::get_if<AnimVec3>(&delta)) {
+            const AnimVec3* s = std::get_if<AnimVec3>(&start);
+            return !s || t.checkVec3Target(name, AnimVec3{s->x + d->x, s->y + d->y, s->z + d->z});
+        }
+    }
+    return true;
+}
+
+bool Animation::recaptureStart() {
+    elapsed = 0.0f;
+    auto restart = [this](const auto& t) {
+        readProperty(t, targetProperty, targetValue, startValue);
+        return !delta || checkDeltaEnd(t, targetProperty, startValue, targetValue);
+    };
+    if (auto target = targetWeak.lock()) return restart(*target);
+    if (auto entity = entityTargetWeak.lock()) return restart(*entity);
+    if (auto entity3d = entity3dTargetWeak.lock()) return restart(*entity3d);
+    return true;
+}
+
+bool AnimationManager::startQueued(const std::shared_ptr<Animation>& anim,
+                                   std::vector<PyObject*>& errors) {
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    const bool ok = anim->recaptureStart();
+    if (!ok) {
+        anim->stop();   // dropped: it never writes
+        PyObject* exc = PyErr_GetRaisedException();
+        if (exc) errors.push_back(exc);
+    }
+    PyGILState_Release(gstate);
+    return ok;
+}
+
+void AnimationManager::reportStartErrors(std::vector<PyObject*>& errors) {
+    if (errors.empty()) return;
+    std::vector<PyObject*> todo;
+    todo.swap(errors);
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    // As a raising callback's error (#569): deferred inside a frame, printed outside one.
+    for (PyObject* exc : todo) {
+        PyErr_SetRaisedException(exc);
+        mcrf::print_callback_error("queued Animation");
+    }
+    PyGILState_Release(gstate);
+}
+
 bool Animation::hasValidTarget() const {
     return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired();
 }
@@ -891,62 +952,146 @@ void* AnimationManager::getAnimationTarget(const std::shared_ptr<Animation>& ani
     return anim ? anim->getTargetPtr() : nullptr;
 }
 
+// #804: a lock is held while its animation runs: one that is complete or stopped holds
+// nothing, however many references (a Python Animation object) keep it alive.
+static bool lockHeld(const std::weak_ptr<Animation>& lock) {
+    auto anim = lock.lock();
+    return anim && !anim->isComplete();
+}
+
 bool AnimationManager::isPropertyAnimating(void* target, const std::string& property) const {
     if (!target) return false;
     PropertyKey key{target, property};
     if (claimHolder(key)) return true;   // #797: a running chain or group claims it
     auto it = propertyLocks.find(key);
     if (it == propertyLocks.end()) return false;
-    // Check if the animation is still valid
-    return !it->second.expired();
+    return lockHeld(it->second);
 }
 
-// #797 ---------------------------------------------------------------------
-void AnimationManager::stopClaim(void* target, const std::string& property) {
-    if (auto holder = claimHolder(PropertyKey{target, property})) holder->stopFromManager();
+// #797, #800 -----------------------------------------------------------------
+void AnimationManager::cancelClaim(void* target, const std::string& property) {
+    auto it = claims.find(PropertyKey{target, property});
+    if (it == claims.end()) return;
+    StepClaim held = it->second;
+    claims.erase(it);
+    auto root = held.root.lock();
+    if (root && root->isRunning() && held.owner->stepHolds(held.index))
+        held.owner->cancelStep(held.index);
 }
 
 std::shared_ptr<AnimationSequence> AnimationManager::claimHolder(const PropertyKey& key) const {
     auto it = claims.find(key);
     if (it == claims.end()) return nullptr;
-    auto holder = it->second.lock();
-    return (holder && holder->isRunning()) ? holder : nullptr;
+    auto root = it->second.root.lock();
+    if (!root || !root->isRunning() || !it->second.owner->stepHolds(it->second.index))
+        return nullptr;
+    return root;
 }
 
-void AnimationManager::startSequence(const std::shared_ptr<AnimationSequence>& root,
-                                     const std::vector<std::pair<void*, std::string>>& keys) {
-    for (const auto& [target, property] : keys) {
-        PropertyKey key{target, property};
-        // An animation on the property is replaced, as addAnimation()'s REPLACE does.
-        auto lockIt = propertyLocks.find(key);
-        if (lockIt != propertyLocks.end()) {
-            if (auto existing = lockIt->second.lock(); existing && !existing->isStopped()) {
-                if (isUpdating) {
-                    existing->stop();
-                } else {
-                    existing->complete();
-                    activeAnimations.erase(
-                        std::remove(activeAnimations.begin(), activeAnimations.end(), existing),
-                        activeAnimations.end());
-                }
+void AnimationManager::listSequence(const std::shared_ptr<AnimationSequence>& root) {
+    if (root->listed) return;
+    root->listed = true;
+    (isUpdating ? pendingSequences : activeSequences).push_back(root);
+}
+
+bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
+                                 AnimationSequence* owner, size_t index, void* target,
+                                 const std::string& property) {
+    PropertyKey key{target, property};
+    auto lockIt = propertyLocks.find(key);
+    // A queued animation that took the property from a step in this instant is next in line:
+    // the step yields to it.
+    if (auto h = handoffs.find(key); h != handoffs.end()) {
+        auto queued = h->second.lock();
+        const bool yields = queued && !queued->isComplete() && lockIt != propertyLocks.end()
+                            && lockIt->second.lock() == queued;
+        handoffs.erase(h);   // only the first step to begin at the handover gives way
+        if (yields) return false;
+    }
+    // An animation on the property is replaced, as addAnimation()'s REPLACE does.
+    if (lockIt != propertyLocks.end()) {
+        if (auto existing = lockIt->second.lock(); existing && !existing->isComplete()) {
+            if (isUpdating) {
+                existing->stop();
+            } else {
+                existing->complete();
+                activeAnimations.erase(
+                    std::remove(activeAnimations.begin(), activeAnimations.end(), existing),
+                    activeAnimations.end());
             }
-            propertyLocks.erase(lockIt);
         }
-        // An older chain or group holding it stops, whole, with no callback.
-        if (auto other = claimHolder(key); other && other != root) other->stopFromManager();
+        propertyLocks.erase(lockIt);
     }
-    for (const auto& [target, property] : keys) claims[PropertyKey{target, property}] = root;
-    if (!root->listed) {
-        root->listed = true;
-        (isUpdating ? pendingSequences : activeSequences).push_back(root);
+    // Another step holding it (of any chain or group, this one's included) is cancelled.
+    auto it = claims.find(key);
+    if (it != claims.end() && !(it->second.owner == owner && it->second.index == index))
+        cancelClaim(target, property);
+    claims[key] = StepClaim{root, owner, index};
+    return true;
+}
+
+bool AnimationManager::handOff(const PropertyKey& key) {
+    std::shared_ptr<Animation> next;
+    // Queued before this update (oldest first), then queued during it (no lock of their own:
+    // a 'replace' made during the update holds its lock, or was stopped).
+    // Each starts from the value the step left (#802); one whose delta end is no longer
+    // valid is dropped (reported below) and the next in line is tried.
+    std::vector<PyObject*> errors;
+    for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
+        if (!(it->first == key) || !it->second || it->second->isComplete()
+            || !it->second->hasValidTarget()) { ++it; continue; }
+        auto candidate = it->second;
+        it = animationQueue.erase(it);
+        if (!startQueued(candidate, errors)) continue;
+        next = candidate;
+        (isUpdating ? pendingAnimations : activeAnimations).push_back(next);
+        break;
     }
+    if (!next) {
+        for (size_t i = 0; i < pendingAnimations.size(); ++i) {
+            auto anim = pendingAnimations[i];
+            if (!anim || anim->isComplete() || !anim->hasValidTarget()) continue;
+            if (anim->getTargetPtr() != key.target || anim->getTargetProperty() != key.property)
+                continue;
+            if (!startQueued(anim, errors)) continue;   // stopped: the pending pass skips it
+            next = anim;
+            break;
+        }
+    }
+    if (next) {
+        propertyLocks[key] = next;
+        handoffs[key] = next;
+    }
+    reportStartErrors(errors);
+    return next != nullptr;
+}
+
+void AnimationManager::endInstant() {
+    if (!isUpdating) handoffs.clear();
+}
+
+void AnimationManager::releaseStep(AnimationSequence* owner, size_t index, void* target,
+                                   const std::string& property) {
+    PropertyKey key{target, property};
+    auto it = claims.find(key);
+    owner->dropStepClaim(index);
+    if (it == claims.end() || it->second.owner != owner || it->second.index != index) return;
+    claims.erase(it);
+    // #800: an animation queued behind this step is next in line, ahead of the next step.
+    handOff(key);
 }
 
 void AnimationManager::releaseClaims(AnimationSequence* root) {
     for (auto it = claims.begin(); it != claims.end(); ) {
-        auto holder = it->second.lock();
-        if (!holder || holder.get() == root) it = claims.erase(it);
-        else ++it;
+        auto holder = it->second.root.lock();
+        if (!holder) {
+            it = claims.erase(it);
+        } else if (holder.get() == root) {
+            it->second.owner->dropStepClaim(it->second.index);
+            it = claims.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 
@@ -961,7 +1106,7 @@ std::vector<std::shared_ptr<AnimationSequence>> AnimationManager::runningSequenc
 void AnimationManager::cleanupPropertyLocks() {
     // Remove expired locks
     for (auto it = propertyLocks.begin(); it != propertyLocks.end(); ) {
-        if (it->second.expired()) {
+        if (!lockHeld(it->second)) {   // #804
             it = propertyLocks.erase(it);
         } else {
             ++it;
@@ -971,20 +1116,28 @@ void AnimationManager::cleanupPropertyLocks() {
 
 void AnimationManager::processQueue() {
     // Try to start queued animations whose properties are now free
+    std::vector<PyObject*> errors;
     for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
         const auto& key = it->first;
         auto& anim = it->second;
 
         // Check if property is now free
         auto lockIt = propertyLocks.find(key);
-        bool propertyFree = ((lockIt == propertyLocks.end()) || lockIt->second.expired())
+        bool propertyFree = ((lockIt == propertyLocks.end()) || !lockHeld(lockIt->second))
                             && !claimHolder(key);   // #797
 
-        if (propertyFree && anim && anim->hasValidTarget()) {
-            // Property is free, start the animation
-            propertyLocks[key] = anim;
-            activeAnimations.push_back(anim);
+        if (anim && anim->isStopped()) {
+            // #800: stopped while queued (a step took the property): it never runs
             it = animationQueue.erase(it);
+        } else if (propertyFree && anim && anim->hasValidTarget()) {
+            // Property is free, start the animation: from the value it has now (#802)
+            auto started = anim;
+            const PropertyKey startedKey = key;   // `key` and `anim` die with the entry
+            it = animationQueue.erase(it);
+            if (startQueued(started, errors)) {
+                propertyLocks[startedKey] = started;
+                activeAnimations.push_back(started);
+            }
         } else if (!anim || !anim->hasValidTarget()) {
             // Animation target was destroyed, remove from queue
             it = animationQueue.erase(it);
@@ -992,6 +1145,7 @@ void AnimationManager::processQueue() {
             ++it;
         }
     }
+    reportStartErrors(errors);
 }
 
 void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
@@ -1004,12 +1158,12 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     std::string property = animation->getTargetProperty();
     PropertyKey key{target, property};
 
-    // #797: a running chain or group claims the property. The new animation takes it as it
-    // would from another animation; replacing stops the whole chain or group (no callback).
-    if (auto holder = claimHolder(key)) {
+    // #797, #800: a chain or group step holds the property. The new animation takes it as
+    // it would from another animation; replacing cancels only that step (no callback).
+    if (claimHolder(key)) {
         switch (conflict_mode) {
             case AnimationConflictMode::REPLACE:
-                holder->stopFromManager();
+                cancelClaim(target, property);
                 break;
             case AnimationConflictMode::QUEUE:
                 if (isUpdating) pendingAnimations.push_back(animation);
@@ -1018,8 +1172,9 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
             case AnimationConflictMode::RAISE_ERROR: {
                 PyGILState_STATE gstate = PyGILState_Ensure();
                 PyErr_Format(PyExc_RuntimeError,
-                    "Animation conflict: property '%s' is claimed by a running AnimationChain or "
-                    "AnimationGroup. Use conflict_mode='replace' to stop it or 'queue' to wait.",
+                    "Animation conflict: property '%s' is being animated by a step of a running "
+                    "AnimationChain or AnimationGroup. Use conflict_mode='replace' to cancel that "
+                    "step or 'queue' to wait for it.",
                     property.c_str());
                 PyGILState_Release(gstate);
                 return;
@@ -1031,11 +1186,8 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     auto existingIt = propertyLocks.find(key);
     // A stopped animation never writes again (#736): it is only waiting for update() to
     // sweep it, so it neither conflicts with the new one nor gets completed to its end value.
-    bool hasExisting = (existingIt != propertyLocks.end()) && !existingIt->second.expired();
-    if (hasExisting) {
-        auto holder = existingIt->second.lock();
-        if (holder && holder->isStopped()) hasExisting = false;
-    }
+    // #804: one that finished holds nothing either, even while Python keeps it.
+    bool hasExisting = (existingIt != propertyLocks.end()) && lockHeld(existingIt->second);
 
     if (hasExisting) {
         auto existingAnim = existingIt->second.lock();
@@ -1133,8 +1285,10 @@ void AnimationManager::update(float deltaTime) {
 
     // Add any animations that were created during update
     if (!pendingAnimations.empty()) {
+        std::vector<PyObject*> startErrors;   // #802: reported once the list is done with
         for (auto& anim : pendingAnimations) {
-            if (anim && anim->hasValidTarget()) {
+            // #800: one a chain or group step replaced during this update never runs
+            if (anim && !anim->isStopped() && anim->hasValidTarget()) {
                 void* target = getAnimationTarget(anim);
                 std::string property = anim->getTargetProperty();
                 PropertyKey key{target, property};
@@ -1145,10 +1299,12 @@ void AnimationManager::update(float deltaTime) {
                 bool isLockHolder = (lockIt != propertyLocks.end()) &&
                                    (lockIt->second.lock() == anim);
                 bool propertyFree = ((lockIt == propertyLocks.end()) ||
-                                   lockIt->second.expired()) && !claimHolder(key);
+                                   !lockHeld(lockIt->second)) && !claimHolder(key);
 
                 if (isLockHolder || propertyFree) {
-                    // This animation owns the lock or property is free - add it
+                    // This animation owns the lock or property is free - add it. One without
+                    // the lock was queued during the update: it starts now (#802).
+                    if (!isLockHolder && !startQueued(anim, startErrors)) continue;
                     propertyLocks[key] = anim;
                     activeAnimations.push_back(anim);
                 } else {
@@ -1158,7 +1314,10 @@ void AnimationManager::update(float deltaTime) {
             }
         }
         pendingAnimations.clear();
+        reportStartErrors(startErrors);
     }
+
+    handoffs.clear();   // #800: the instant is over
 
     // #797: chains and groups started during the update join now (a stopped one leaves)
     if (!pendingSequences.empty()) {
@@ -1196,5 +1355,6 @@ void AnimationManager::clear(bool completeAnimations) {
         seq->listed = false;
     }
     claims.clear();
+    handoffs.clear();
     sequences.clear();
 }

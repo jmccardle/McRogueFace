@@ -8,7 +8,9 @@
 //     target and property animate() takes works), a delay, a Python callable (called with
 //     no arguments), or a nested chain or group.
 // Only the outermost sequence (the root) is started, stopped and held by the engine
-// (AnimationManager), and only the root claims (target, property) pairs. A step's leftover
+// (AnimationManager). A (target, property) is claimed per step (#800): only while a step is
+// animating it, as a plain animate() would claim it. Another claim on it cancels only that
+// step, which then runs out its time writing nothing; the sequence goes on. A step's leftover
 // time carries into the next step within the same frame, so a loop never drifts.
 
 #include "Common.h"
@@ -59,6 +61,8 @@ public:
         // run state
         double elapsed = 0.0;           // time is kept in double: a wide step over tiny
         bool done = false;              // steps must still shrink (#797 review)
+        bool claimed = false;           // Animate: holds its (target, property) now (#800)
+        bool cancelled = false;         // Animate: another claim took it; writes nothing more
     };
 
     // Outcome of advancing a step or sequence by some time.
@@ -87,6 +91,14 @@ public:
     // longer exists is reported through `dead`.
     void collectKeys(std::vector<std::pair<void*, std::string>>& out, bool& dead) const;
 
+    // #800: AnimationManager's view of a step's claim (`i` indexes this sequence's steps).
+    bool stepHolds(size_t i) const { return i < steps.size() && steps[i].claimed; }
+    void dropStepClaim(size_t i) { if (i < steps.size()) steps[i].claimed = false; }
+    // Another claim took the step's property: it writes nothing more and runs out its time.
+    void cancelStep(size_t i) {
+        if (i < steps.size()) { steps[i].claimed = false; steps[i].cancelled = true; }
+    }
+
     // ---- root control (Python's start/stop/complete) ----
     // Each returns false with a Python error set when a step's callable raised (or a
     // target is gone at start); the sequence is then stopped.
@@ -107,7 +119,7 @@ public:
     int visitPython(visitproc visit, void* arg) const;
     void clearPython();
 
-    // Stop without a callback, from AnimationManager (a claim was taken, teardown).
+    // Stop without a callback, from AnimationManager (teardown).
     void stopFromManager() { stopRoot(); }
 
 private:
@@ -140,6 +152,7 @@ private:
     Adv advance(Ctx& c, double dt, double& leftover);
     Adv beginStep(Ctx& c, Step& s);
     Adv advanceStep(Ctx& c, Step& s, double dt, double& leftover);
+    void releaseStep(Step& s);     // an Animate step ended: its claim, if it still holds it
     // A Python call made (result: its new reference or null, released here): decide what
     // happens to the run. Returns Aborted or Running.
     Adv afterPython(Ctx& c, PyObject* result, const char* what);

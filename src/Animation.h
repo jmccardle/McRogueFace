@@ -99,6 +99,13 @@ public:
     // Apply this animation to a 3D entity
     void startEntity3D(std::shared_ptr<mcrf::Entity3D> target);
     
+    // #802: a queued animation leaving the queue starts now, as an immediate one does: its
+    // start value is read again from the target it was started on (a bone component: the
+    // current pose; a delta: relative to that value). Main thread, inside the manager.
+    // A delta's end is validated again from the new start, as animate() validated it; when
+    // it is no longer valid this returns false with the exception set (caller holds the GIL).
+    bool recaptureStart();
+
     // Complete the animation immediately (jump to final value)
     void complete();
 
@@ -274,16 +281,31 @@ public:
     // Animations started during update(), joining the active list after it (#791)
     const std::vector<std::shared_ptr<Animation>>& getPendingAnimations() const { return pendingAnimations; }
 
-    // #797: chains and groups (AnimationSequence roots). startSequence() claims every
-    // (target, property) in `keys` for `root` -- an animation running on one is replaced as
-    // addAnimation()'s REPLACE does, an older root holding one is stopped (no callback) --
-    // and holds `root` until it stops. releaseClaims() drops every claim `root` holds.
-    void startSequence(const std::shared_ptr<AnimationSequence>& root,
-                       const std::vector<std::pair<void*, std::string>>& keys);
+    // #797: chains and groups (AnimationSequence roots). listSequence() holds a started
+    // `root` until it stops.
+    void listSequence(const std::shared_ptr<AnimationSequence>& root);
+    // #800: claims are per step. claimStep() gives (target, property) to step `index` of
+    // `owner` (a sequence in `root`'s tree) as a plain animation with REPLACE would take it:
+    // an animation running on it is replaced, another step holding it is cancelled.
+    // releaseStep() drops it if that step still holds it; releaseClaims() drops every claim
+    // of `root`'s steps.
+    // Returns false, claiming nothing, when a queued animation took the property from a
+    // step in this same instant (releaseStep): it is next in line, so the step yields (the
+    // caller cancels it). Only the first step to begin there yields; a later one in the
+    // same instant (a wide dt, complete()) claims as usual.
+    bool claimStep(const std::shared_ptr<AnimationSequence>& root, AnimationSequence* owner,
+                   size_t index, void* target, const std::string& property);
+    // When the step held the property, the first animation queued on it (conflict_mode=
+    // 'queue') takes it now, ahead of any step that begins in the same instant.
+    void releaseStep(AnimationSequence* owner, size_t index, void* target,
+                     const std::string& property);
+    // The instant is over (end of update(), of a root's start() or complete() outside it):
+    // queued animations that took a property from a step lose their precedence.
+    void endInstant();
     void releaseClaims(AnimationSequence* root);
-    // #791: stop (no callback) the running chain or group that claims (target, property),
-    // if any: a direct write that takes the property from it (Entity3D::set_bone_pose).
-    void stopClaim(void* target, const std::string& property);
+    // #791, #800: a direct write takes (target, property) (Entity3D::set_bone_pose): the
+    // chain or group step holding it, if any, is cancelled (only that step, no callback).
+    void cancelClaim(void* target, const std::string& property);
     // The running roots (for mcrfpy.animation_sequences), oldest first.
     std::vector<std::shared_ptr<AnimationSequence>> runningSequences() const;
 
@@ -317,8 +339,25 @@ private:
     // #797: running chains/groups and the (target, property) pairs they claim
     std::vector<std::shared_ptr<AnimationSequence>> activeSequences;
     std::vector<std::shared_ptr<AnimationSequence>> pendingSequences;  // started during update
-    std::unordered_map<PropertyKey, std::weak_ptr<AnimationSequence>, PropertyKeyHash> claims;
-    // The running root that claims `key`, or null.
+    // #800: the step that holds a key: step `index` of `owner`, in the tree of `root`
+    // (`owner` lives as long as `root` does).
+    struct StepClaim {
+        std::weak_ptr<AnimationSequence> root;
+        AnimationSequence* owner = nullptr;
+        size_t index = 0;
+    };
+    std::unordered_map<PropertyKey, StepClaim, PropertyKeyHash> claims;
+    // Queued animations that took their property from a step in the current instant: a step
+    // beginning on it now yields to them (claimStep).
+    std::unordered_map<PropertyKey, std::weak_ptr<Animation>, PropertyKeyHash> handoffs;
+    // The first queued animation on `key` (not stopped) takes the property; returns whether one did.
+    bool handOff(const PropertyKey& key);
+    // #802: start a queued animation from the property's current value. False when its delta
+    // end is no longer valid: it is stopped and the ValueError kept in `errors`, reported by
+    // reportStartErrors() once the caller is done with its lists.
+    bool startQueued(const std::shared_ptr<Animation>& anim, std::vector<PyObject*>& errors);
+    void reportStartErrors(std::vector<PyObject*>& errors);
+    // The running root one of whose steps holds `key` now, or null.
     std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 
     // Queued animations waiting for property to become available
