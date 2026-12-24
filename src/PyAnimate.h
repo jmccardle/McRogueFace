@@ -16,10 +16,12 @@
 
 namespace mcrf {
 
-enum class AnimKind { None, Float, Int, Vector, Color, String };
+// Quat: a rotation (x, y, z, w); Vec3: (x, y, z) (#791, Entity3D's bone poses).
+enum class AnimKind { None, Float, Int, Vector, Color, String, Quat, Vec3 };
 
 // The type of an animatable property, or None when the object doesn't animate `name`.
-// Target needs hasProperty() and the five getProperty() overloads.
+// Target needs hasProperty() and the five getProperty() overloads; the AnimQuat / AnimVec3
+// ones are optional (has_get_property).
 template <class Target>
 AnimKind animation_kind(const Target& t, const std::string& name)
 {
@@ -32,7 +34,36 @@ AnimKind animation_kind(const Target& t, const std::string& name)
     if (t.getProperty(name, v)) return AnimKind::Vector;
     if (t.getProperty(name, c)) return AnimKind::Color;
     if (t.getProperty(name, s)) return AnimKind::String;
+    if constexpr (has_get_property<Target, AnimQuat>::value) {
+        AnimQuat q;
+        if (t.getProperty(name, q)) return AnimKind::Quat;
+    }
+    if constexpr (has_get_property<Target, AnimVec3>::value) {
+        AnimVec3 v3;
+        if (t.getProperty(name, v3)) return AnimKind::Vec3;
+    }
     return AnimKind::None;
+}
+
+// #791: a target may spell one property several ways (Entity3D: "bone[arm].rotation" and
+// "bone[3].rotation" are one claim). Its normalizeAnimProperty(name) rewrites `name` to the one
+// spelling the animation runs (and is locked) under, or returns false with a Python error
+// set. Targets without it keep the name as given.
+template <class Target, class = void>
+struct has_normalize_property : std::false_type {};
+template <class Target>
+struct has_normalize_property<Target, std::void_t<decltype(std::declval<const Target&>()
+    .normalizeAnimProperty(std::declval<std::string&>()))>> : std::true_type {};
+
+template <class Target>
+bool normalize_anim_property(const Target& t, std::string& name)
+{
+    if constexpr (has_normalize_property<Target>::value) {
+        return t.normalizeAnimProperty(name);
+    } else {
+        (void)t; (void)name;
+        return true;
+    }
 }
 
 struct AnimateArgs {
@@ -84,7 +115,9 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
     animation_capture() = nullptr;
     AnimateArgs a;
     if (!parse_animate_args(args, kwds, a)) return nullptr;
-    const AnimKind kind = animation_kind(*target, a.property);
+    std::string property = a.property;
+    if (!normalize_anim_property(*target, property)) return nullptr;
+    const AnimKind kind = animation_kind(*target, property);
     if (kind == AnimKind::None) {
         raise_not_animatable(type_name, a.property);
         return nullptr;
@@ -95,16 +128,26 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
     if (kind == AnimKind::Float) {
         float end = std::get<float>(value);
         float current = 0.0f;
-        if (a.delta && target->getProperty(a.property, current)) end += current;
-        if (!target->checkFloatTarget(a.property, end)) return nullptr;
+        if (a.delta && target->getProperty(property, current)) end += current;
+        if (!target->checkFloatTarget(property, end)) return nullptr;
     }
     if (kind == AnimKind::Vector) {
         mcrf::Vector2f end = std::get<mcrf::Vector2f>(value);
         mcrf::Vector2f current;
-        if (a.delta && target->getProperty(a.property, current)) end += current;
-        if (!target->checkVec2Target(a.property, end)) return nullptr;
+        if (a.delta && target->getProperty(property, current)) end += current;
+        if (!target->checkVec2Target(property, end)) return nullptr;
     }
-    auto animation = std::make_shared<Animation>(a.property, value, a.duration, a.easing,
+    if constexpr (has_get_property<Target, AnimVec3>::value) {
+        if (kind == AnimKind::Vec3) {
+            AnimVec3 end = std::get<AnimVec3>(value);
+            AnimVec3 current;
+            if (a.delta && target->getProperty(property, current)) {
+                end.x += current.x; end.y += current.y; end.z += current.z;
+            }
+            if (!target->checkVec3Target(property, end)) return nullptr;
+        }
+    }
+    auto animation = std::make_shared<Animation>(property, value, a.duration, a.easing,
                                                  a.delta, a.loop, a.callback);
     if (capture) {   // #797: a chain/group step
         capture->animation = animation;

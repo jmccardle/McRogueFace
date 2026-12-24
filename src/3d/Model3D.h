@@ -480,6 +480,14 @@ private:
     int findJointIndex(void* cgltf_skin, void* node);
 };
 
+/// Bulk numeric input (#621, #791): a buffer (float32 verbatim; float64 and integer formats
+/// converted by value with finite / range checks; bytes as raw float32), 1-D or 2-D with
+/// `columns` columns, or a sequence of `columns`-number sequences. `out` gets the flat values.
+/// False with a Python error naming `what` and the offending index.
+bool read_float_groups(PyObject* obj, const char* what, int columns, std::vector<float>& out);
+/// The same for indices: a buffer of an integer format (uint32 verbatim) or a sequence of ints.
+bool read_index_values(PyObject* obj, const char* what, std::vector<uint32_t>& out);
+
 } // namespace mcrf
 
 // =============================================================================

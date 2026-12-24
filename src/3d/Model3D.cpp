@@ -1808,7 +1808,9 @@ PyObject* as_items(PyObject* obj, const std::string& what, const char* expected)
 // `n` numbers from a sequence (TypeError if not numbers, ValueError if the count is wrong).
 bool parse_numbers(PyObject* obj, Py_ssize_t n, float* out, const std::string& what)
 {
-    const char* expected = n == 3 ? "a sequence of 3 numbers (x, y, z)" : "a sequence of 2 numbers (u, v)";
+    const char* expected = n == 3 ? "a sequence of 3 numbers (x, y, z)"
+                         : n == 4 ? "a sequence of 4 numbers (x, y, z, w)"
+                         : "a sequence of 2 numbers (u, v)";
     mcrf::PyRef items(as_items(obj, what, expected));
     if (!items) return false;
     if (PyList_GET_SIZE(items.get()) != n) {
@@ -1930,7 +1932,7 @@ static bool is_signed_format(char fmt)
 }
 
 template <typename T>
-bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out)
+bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& out, int columns = 3)
 {
     const char* want = code == 'f' ? "float32 ('f')" : "uint32 ('I')";
     Py_buffer view;
@@ -1961,9 +1963,9 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
                      "(or bytes / bytearray of it)", what, view.format ? view.format : "B", view.itemsize, want);
         return false;
     }
-    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != 3 && !raw)) {
-        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with 3 columns (it has %d "
-                     "dimension(s)%s)", what, view.ndim,
+    if (view.ndim > 2 || view.ndim < 1 || (view.ndim == 2 && view.shape[1] != columns && !raw)) {
+        PyErr_Format(PyExc_ValueError, "%s buffer must be 1-D, or 2-D with %d columns (it has %d "
+                     "dimension(s)%s)", what, columns, view.ndim,
                      view.ndim == 2 ? " and a different column count" : "");
         return false;
     }
@@ -1972,14 +1974,14 @@ bool read_buffer3(PyObject* obj, const char* what, char code, std::vector<T>& ou
         return false;
     }
     Py_ssize_t count = raw ? view.len / 4 : view.len / view.itemsize;
-    if (raw && view.len % 4 != 0) {
-        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of 12 "
-                     "(three 4-byte values per element)", what, view.len);
+    if (raw && view.len % (4 * columns) != 0) {
+        PyErr_Format(PyExc_ValueError, "%s byte buffer has %zd bytes; expected a multiple of %d "
+                     "(%d 4-byte values per element)", what, view.len, 4 * columns, columns);
         return false;
     }
-    if (count % 3 != 0) {
-        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of 3",
-                     what, count);
+    if (count % columns != 0) {
+        PyErr_Format(PyExc_ValueError, "%s buffer has %zd values; the length must be a multiple of %d",
+                     what, count, columns);
         return false;
     }
     out.resize(count);
@@ -2042,6 +2044,51 @@ bool buffer_wanted(PyObject* obj)
     return PyObject_CheckBuffer(obj) != 0;
 }
 }  // namespace
+
+bool read_float_groups(PyObject* obj, const char* what, int columns, std::vector<float>& out)
+{
+    if (buffer_wanted(obj) && !PyUnicode_Check(obj)) {
+        return read_buffer3(obj, what, 'f', out, columns);
+    }
+    mcrf::PyRef items(as_items(obj, what, "a sequence of number tuples or a buffer"));
+    if (!items) return false;
+    const Py_ssize_t n = PyList_GET_SIZE(items.get());
+    out.resize(static_cast<size_t>(n) * columns);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        std::string at = std::string(what) + "[" + std::to_string(i) + "]";
+        if (!parse_numbers(PyList_GET_ITEM(items.get(), i), columns, &out[i * columns], at)) return false;
+    }
+    return true;
+}
+
+bool read_index_values(PyObject* obj, const char* what, std::vector<uint32_t>& out)
+{
+    if (buffer_wanted(obj) && !PyUnicode_Check(obj)) {
+        return read_buffer3(obj, what, 'I', out, 1);
+    }
+    mcrf::PyRef items(as_items(obj, what, "a sequence of ints or a buffer"));
+    if (!items) return false;
+    const Py_ssize_t n = PyList_GET_SIZE(items.get());
+    out.resize(n);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* item = PyList_GET_ITEM(items.get(), i);
+        if (PyBool_Check(item) || !PyIndex_Check(item)) {
+            PyErr_Format(PyExc_TypeError, "%s[%zd] must be an int, not %s", what, i,
+                         Py_TYPE(item)->tp_name);
+            return false;
+        }
+        mcrf::PyRef v(PyNumber_Index(item));
+        if (!v) return false;
+        const long long x = PyLong_AsLongLong(v.get());
+        if (x == -1 && PyErr_Occurred()) return false;
+        if (x < 0 || x > static_cast<long long>(UINT32_MAX)) {
+            PyErr_Format(PyExc_IndexError, "%s[%zd] = %lld is out of range", what, i, x);
+            return false;
+        }
+        out[i] = static_cast<uint32_t>(x);
+    }
+    return true;
+}
 
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {

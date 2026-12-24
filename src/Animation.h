@@ -3,6 +3,8 @@
 #include <string>
 #include <functional>
 #include <memory>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 #include "Common.h"
@@ -32,6 +34,18 @@ namespace EasingFunctions {
 // Easing function type
 typedef std::function<float(float)> EasingFunction;
 
+// #791: a rotation as a unit quaternion (x, y, z, w), interpolated by shortest-path slerp,
+// and a 3-component vector, interpolated linearly (bone poses: "bone[NAME].rotation" /
+// ".translation" / ".scale"). Plain structs: Animation.h stays free of the 3D headers.
+struct AnimQuat {
+    float x = 0.0f, y = 0.0f, z = 0.0f, w = 1.0f;
+    bool operator==(const AnimQuat& o) const { return x == o.x && y == o.y && z == o.z && w == o.w; }
+};
+struct AnimVec3 {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool operator==(const AnimVec3& o) const { return x == o.x && y == o.y && z == o.z; }
+};
+
 // Animation target value can be various types
 typedef std::variant<
     float,                    // Single float value
@@ -39,8 +53,28 @@ typedef std::variant<
     std::vector<int>,         // List of integers (for sprite animation)
     mcrf::Color,                // Color animation
     mcrf::Vector2f,             // Vector animation
-    std::string               // String animation (for text)
+    std::string,              // String animation (for text)
+    AnimQuat,                 // Rotation, slerped (#791)
+    AnimVec3                  // 3-vector, lerped (#791)
 > AnimationValue;
+
+namespace mcrf {
+// Whether Target has getProperty(name, V&) / setProperty(name, const V&) for value type V:
+// the value types only some targets animate (AnimQuat, AnimVec3: Entity3D's bone poses).
+template <class Target, class V, class = void>
+struct has_get_property : std::false_type {};
+template <class Target, class V>
+struct has_get_property<Target, V, std::void_t<decltype(std::declval<const Target&>().getProperty(
+    std::declval<const std::string&>(), std::declval<V&>()))>> : std::true_type {};
+template <class Target, class V, class = void>
+struct has_set_property : std::false_type {};
+template <class Target, class V>
+struct has_set_property<Target, V, std::void_t<decltype(std::declval<Target&>().setProperty(
+    std::declval<const std::string&>(), std::declval<const V&>()))>> : std::true_type {};
+
+/// Shortest-path slerp of unit quaternions (a, b at t); the result is normalised.
+AnimQuat slerp(const AnimQuat& a, const AnimQuat& b, float t);
+}
 
 class Animation {
 public:

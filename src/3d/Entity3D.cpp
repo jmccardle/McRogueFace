@@ -579,12 +579,224 @@ bool Entity3D::getProperty(const std::string& name, int& value) const
     return false;
 }
 
+namespace {
+// "bone[KEY].rotation" / ".translation" / ".scale" (#791): KEY and the component's bit, or
+// false for any other name.
+bool splitBoneProperty(const std::string& name, std::string& key, unsigned char& comp)
+{
+    if (name.compare(0, 5, "bone[") != 0) return false;
+    static const struct { const char* suffix; unsigned char bit; } comps[] = {
+        {"].rotation", BONE_R}, {"].translation", BONE_T}, {"].scale", BONE_S}};
+    for (const auto& c : comps) {
+        const size_t n = std::strlen(c.suffix);
+        if (name.size() > 5 + n && name.compare(name.size() - n, n, c.suffix) == 0) {
+            key = name.substr(5, name.size() - 5 - n);
+            comp = c.bit;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool allDigits(const std::string& s)
+{
+    if (s.empty() || s.size() > 9) return false;
+    for (char ch : s) if (ch < '0' || ch > '9') return false;
+    return true;
+}
+
+// The normalised form "bone[INDEX].comp": the index (in range of `bones`) and the bit.
+bool boneIndexProperty(const std::string& name, size_t bones, int& index, unsigned char& comp)
+{
+    std::string key;
+    if (!splitBoneProperty(name, key, comp) || !allDigits(key)) return false;
+    index = std::stoi(key);
+    return index >= 0 && static_cast<size_t>(index) < bones;
+}
+}  // namespace
+
 bool Entity3D::hasProperty(const std::string& name) const
 {
+    int index; unsigned char comp;
+    if (model_ && boneIndexProperty(name, model_->getBoneCount(), index, comp)) return true;
     return name == "world_x" || name == "world_y" || name == "world_z" ||
            name == "rotation" || name == "pitch" || name == "roll" || name == "depth_bias" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
            name == "sprite_index" || name == "visible" || name == "unlit";
+}
+
+bool Entity3D::normalizeAnimProperty(std::string& name) const
+{
+    std::string key;
+    unsigned char comp;
+    if (!splitBoneProperty(name, key, comp)) return true;  // not a bone property
+    if (!model_ || !model_->hasSkeleton() || model_->getBoneCount() == 0) {
+        PyErr_Format(PyExc_ValueError,
+            "'%s': this Entity3D's model has no skeleton (bone properties need a skinned model)",
+            name.c_str());
+        return false;
+    }
+    int index;
+    if (allDigits(key)) {
+        index = std::stoi(key);
+        if (static_cast<size_t>(index) >= model_->getBoneCount()) {
+            PyErr_Format(PyExc_ValueError, "'%s': bone index %d out of range: model '%s' has %d bones",
+                         name.c_str(), index, model_->getName().c_str(),
+                         static_cast<int>(model_->getBoneCount()));
+            return false;
+        }
+    } else {
+        index = model_->getSkeleton().findUniqueBone(key);
+        if (index == -2) {
+            PyErr_Format(PyExc_ValueError,
+                "'%s': bone name '%s' is ambiguous: several bones of model '%s' share it; use its index",
+                name.c_str(), key.c_str(), model_->getName().c_str());
+            return false;
+        }
+        if (index < 0) {
+            PyErr_Format(PyExc_ValueError, "'%s': model '%s' has no bone named '%s'",
+                         name.c_str(), model_->getName().c_str(), key.c_str());
+            return false;
+        }
+    }
+    const char* suffix = comp == BONE_R ? "rotation" : comp == BONE_T ? "translation" : "scale";
+    name = "bone[" + std::to_string(index) + "]." + suffix;
+    return true;
+}
+
+bool Entity3D::getProperty(const std::string& name, AnimQuat& value) const
+{
+    int index; unsigned char comp;
+    if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp != BONE_R)
+        return false;
+    vec3 t, s; quat r;
+    currentBoneTRS(index, t, r, s);
+    value = AnimQuat{r.x, r.y, r.z, r.w};
+    return true;
+}
+
+bool Entity3D::getProperty(const std::string& name, AnimVec3& value) const
+{
+    int index; unsigned char comp;
+    if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp == BONE_R)
+        return false;
+    vec3 t, s; quat r;
+    currentBoneTRS(index, t, r, s);
+    const vec3& v = comp == BONE_T ? t : s;
+    value = AnimVec3{v.x, v.y, v.z};
+    return true;
+}
+
+bool Entity3D::setProperty(const std::string& name, const AnimQuat& value)
+{
+    int index; unsigned char comp;
+    if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp != BONE_R)
+        return false;
+    const quat r = quat(value.x, value.y, value.z, value.w).normalized();
+    setBonePose(index, nullptr, &r, nullptr);
+    return true;
+}
+
+bool Entity3D::setProperty(const std::string& name, const AnimVec3& value)
+{
+    int index; unsigned char comp;
+    if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp == BONE_R)
+        return false;
+    if (comp == BONE_T) {
+        const vec3 t(value.x, value.y, value.z);
+        setBonePose(index, &t, nullptr, nullptr);
+    } else {
+        // The ends are checked (checkVec3Target); an overshooting easing is kept positive.
+        const vec3 s(positiveScale(value.x), positiveScale(value.y), positiveScale(value.z));
+        setBonePose(index, nullptr, nullptr, &s);
+    }
+    return true;
+}
+
+bool Entity3D::checkVec3Target(const std::string& name, const AnimVec3& v) const
+{
+    int index; unsigned char comp;
+    if (!model_ || !boneIndexProperty(name, model_->getBoneCount(), index, comp) || comp != BONE_S)
+        return true;
+    if (!(v.x > 0.0f && v.y > 0.0f && v.z > 0.0f)) {
+        PyErr_Format(PyExc_ValueError, "%s: every scale factor must be > 0, got (%R, %R, %R)",
+                     name.c_str(), mcrf::PyRef(PyFloat_FromDouble(v.x)).get(),
+                     mcrf::PyRef(PyFloat_FromDouble(v.y)).get(), mcrf::PyRef(PyFloat_FromDouble(v.z)).get());
+        return false;
+    }
+    return true;
+}
+
+// =============================================================================
+// Bone poses (#791)
+// =============================================================================
+
+void Entity3D::setBonePose(int bone, const vec3* t, const quat* r, const vec3* s)
+{
+    if (!model_ || bone < 0 || static_cast<size_t>(bone) >= model_->getBoneCount()) return;
+    if (bone_pose_.size() != model_->getBoneCount()) {
+        bone_pose_.assign(model_->getBoneCount(), BonePose{});
+    }
+    BonePose& p = bone_pose_[bone];
+    if (t) { p.t = *t; p.mask |= BONE_T; }
+    if (r) { p.r = *r; p.mask |= BONE_R; }
+    if (s) { p.s = *s; p.mask |= BONE_S; }
+}
+
+void Entity3D::clearBonePose(int bone)
+{
+    if (bone < 0) {
+        bone_pose_.clear();
+        return;
+    }
+    if (static_cast<size_t>(bone) >= bone_pose_.size()) return;
+    bone_pose_[bone].mask = 0;
+    for (const auto& p : bone_pose_) if (p.mask) return;
+    bone_pose_.clear();  // nothing set any more: back to no pose
+}
+
+unsigned char Entity3D::getBonePose(int bone, vec3& t, quat& r, vec3& s) const
+{
+    if (bone < 0 || static_cast<size_t>(bone) >= bone_pose_.size()) return 0;
+    const BonePose& p = bone_pose_[bone];
+    t = p.t; r = p.r; s = p.s;
+    return p.mask;
+}
+
+void Entity3D::currentBoneTRS(int bone, vec3& t, quat& r, vec3& s) const
+{
+    const Bone& b = model_->getSkeleton().bones[bone];
+    t = b.rest_translation; r = b.rest_rotation; s = b.rest_scale;
+    if (const AnimationClip* clip = anim_clip_.empty() ? nullptr : model_->findClip(anim_clip_)) {
+        for (const auto& ch : clip->channels) {
+            if (ch.bone_index != bone) continue;
+            vec3 ct = t, cs = s; quat cr = r;
+            ch.sample(anim_time_, ct, cr, cs);
+            switch (ch.path) {
+                case AnimationChannel::Path::Translation: t = ct; break;
+                case AnimationChannel::Path::Rotation: r = cr; break;
+                case AnimationChannel::Path::Scale: s = cs; break;
+            }
+        }
+    }
+    vec3 pt, ps; quat pr;
+    const unsigned char mask = getBonePose(bone, pt, pr, ps);
+    if (mask & BONE_T) t = pt;
+    if (mask & BONE_R) r = pr;
+    if (mask & BONE_S) s = ps;
+}
+
+void Entity3D::stopBoneAnimations(const std::vector<std::pair<int, unsigned char>>& claims)
+{
+    if (claims.empty()) return;
+    for (const auto& anim : AnimationManager::getInstance().getActiveAnimations()) {
+        if (!anim || anim->isStopped() || anim->getTargetPtr() != this) continue;
+        int index; unsigned char comp;
+        if (!boneIndexProperty(anim->getTargetProperty(), SIZE_MAX, index, comp)) continue;
+        for (const auto& c : claims) {
+            if (c.first == index && (c.second & comp)) { anim->stop(); break; }
+        }
+    }
 }
 
 // =============================================================================
@@ -685,14 +897,19 @@ void Entity3D::updateAnimation(float dt)
 
 void Entity3D::samplePose()
 {
-    if (!model_ || !model_->hasSkeleton() || anim_clip_.empty()) return;
-    const AnimationClip* clip = model_->findClip(anim_clip_);
-    if (!clip) return;
+    if (!model_ || !model_->hasSkeleton()) return;
+    const AnimationClip* clip = anim_clip_.empty() ? nullptr : model_->findClip(anim_clip_);
+    if (!clip && bone_pose_.empty()) {
+        // Nothing moves the skeleton: the model draws unskinned, its bind pose (#656)
+        bone_matrices_.clear();
+        return;
+    }
 
     const Skeleton& skeleton = model_->getSkeleton();
     const size_t n = skeleton.bones.size();
 
-    // Rest pose, then the clip's channels over it, component by component (#795)
+    // Rest pose, then the clip's channels, then the pose layer, component by component
+    // (#795, #791). A bone nothing touched keeps its exact rest matrix.
     std::vector<BoneTRS> trs(n);
     std::vector<unsigned char> mask(n, 0);
     for (size_t i = 0; i < n; i++) {
@@ -701,7 +918,15 @@ void Entity3D::samplePose()
         trs[i].r = b.rest_rotation;
         trs[i].s = b.rest_scale;
     }
-    clip->sample(anim_time_, trs, mask);
+    if (clip) clip->sample(anim_time_, trs, mask);
+    for (size_t i = 0; i < n && i < bone_pose_.size(); i++) {
+        const BonePose& p = bone_pose_[i];
+        if (!p.mask) continue;
+        if (p.mask & BONE_T) trs[i].t = p.t;
+        if (p.mask & BONE_R) trs[i].r = p.r;
+        if (p.mask & BONE_S) trs[i].s = p.s;
+        mask[i] |= p.mask;
+    }
     std::vector<mat4> local_transforms(n);
     for (size_t i = 0; i < n; i++) {
         local_transforms[i] = mask[i] ? trs[i].toMatrix() : skeleton.bones[i].local_transform;
@@ -713,6 +938,25 @@ void Entity3D::samplePose()
 
     // Compute final bone matrices (global * inverse_bind)
     skeleton.computeBoneMatrices(global_transforms, bone_matrices_);
+
+    // Posed bounds (#791): a skinned vertex is a weighted average of its bones' matrices
+    // applied to it, so it lies in the hull of every bone matrix applied to the rest bounds'
+    // corners. The rest bounds stay in for unskinned submeshes.
+    auto rest = model_->getBounds();
+    posed_min_ = rest.first;
+    posed_max_ = rest.second;
+    for (const mat4& m : bone_matrices_) {
+        for (int c = 0; c < 8; c++) {
+            const vec3 corner((c & 1) ? rest.second.x : rest.first.x,
+                              (c & 2) ? rest.second.y : rest.first.y,
+                              (c & 4) ? rest.second.z : rest.first.z);
+            const vec3 p = m.transformPoint(corner);
+            posed_min_ = vec3(std::min(posed_min_.x, p.x), std::min(posed_min_.y, p.y),
+                              std::min(posed_min_.z, p.z));
+            posed_max_ = vec3(std::max(posed_max_.x, p.x), std::max(posed_max_.y, p.y),
+                              std::max(posed_max_.z, p.z));
+        }
+    }
 }
 
 int Entity3D::getAnimFrame() const
@@ -743,6 +987,10 @@ mat4 Entity3D::getModelMatrix() const
 BoundingSphere Entity3D::worldBounds(const mat4& world) const
 {
     if (model_) {
+        // A posed skeleton may reach past the rest bounds (#791): the bounds samplePose() found
+        if (model_->hasSkeleton() && !bone_matrices_.empty()) {
+            return worldBoundingSphere(world, posed_min_, posed_max_);
+        }
         auto b = model_->getBounds();
         return worldBoundingSphere(world, b.first, b.second);
     }
@@ -762,9 +1010,9 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         const mat4& model = world;
         const vec4 tint(color_.r / 255.0f, color_.g / 255.0f, color_.b / 255.0f, color_.a / 255.0f);
 
-        // The pose of the current clip at the current anim_time (#634: drawing samples the
-        // state, it never advances it). Use skinned rendering if there are bone matrices.
-        samplePose();
+        // The pose of the current clip at the current anim_time, with the bone pose over it,
+        // was sampled by the viewport before culling (#634: drawing samples the state, it
+        // never advances it; #791). Use skinned rendering if there are bone matrices.
         // #737: a decal or other coplanar layer pulls its depth toward the camera (negative)
         // by a slope-scaled offset, enabled for this model only. Nothing between the enable
         // and the disable can leave early, so the state never outlives this entity.
@@ -1586,9 +1834,282 @@ PyObject* Entity3D::get_is_moving(PyEntity3DObject* self, void* closure)
     return PyBool_FromLong(self->data->isMoving() ? 1 : 0);
 }
 
+// =============================================================================
+// Bone poses from Python (#791)
+// =============================================================================
+
+namespace {
+// The entity's model, if it has a skeleton; else ValueError naming `what`.
+Model3D* skinnedModel(PyEntity3DObject* self, const char* what)
+{
+    auto m = self->data->getModel();
+    if (!m || !m->hasSkeleton() || m->getBoneCount() == 0) {
+        PyErr_Format(PyExc_ValueError, "%s: this Entity3D's model has no skeleton", what);
+        return nullptr;
+    }
+    return m.get();
+}
+
+// n finite numbers from a tuple or list
+bool parseNumbers(PyObject* obj, int n, float* out, const char* what)
+{
+    if (!PyTuple_Check(obj) && !PyList_Check(obj)) {
+        PyErr_Format(PyExc_TypeError, "%s must be a tuple of %d numbers, not %s", what, n,
+                     Py_TYPE(obj)->tp_name);
+        return false;
+    }
+    if (PySequence_Size(obj) != n) {
+        PyErr_Format(PyExc_ValueError, "%s must have %d numbers, got %zd", what, n, PySequence_Size(obj));
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        mcrf::PyRef item(PySequence_GetItem(obj, i));
+        if (!item) return false;
+        if (!PyFloat_Check(item.get()) && !PyLong_Check(item.get()) && !PyIndex_Check(item.get())
+            && !PyNumber_Check(item.get())) {
+            PyErr_Format(PyExc_TypeError, "%s must hold numbers, not %s", what, Py_TYPE(item.get())->tp_name);
+            return false;
+        }
+        if (!mcrf::to_float(item.get(), out[i], what)) return false;
+    }
+    return true;
+}
+
+// A rotation (x, y, z, w) made unit length; a zero one has no direction.
+bool unitQuat(const float* c, quat& out, const std::string& what)
+{
+    const float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + c[3] * c[3]);
+    if (!(len > 1e-6f)) {
+        PyErr_Format(PyExc_ValueError, "%s is a zero quaternion (a rotation is (x, y, z, w), w last)",
+                     what.c_str());
+        return false;
+    }
+    out = quat(c[0] / len, c[1] / len, c[2] / len, c[3] / len);
+    return true;
+}
+
+bool positiveFactors(const float* c, const std::string& what)
+{
+    for (int i = 0; i < 3; i++) {
+        if (!(c[i] > 0.0f)) {
+            PyErr_Format(PyExc_ValueError, "%s: every scale factor must be > 0, got %R", what.c_str(),
+                         mcrf::PyRef(PyFloat_FromDouble(c[i])).get());
+            return false;
+        }
+    }
+    return true;
+}
+}  // namespace
+
+PyObject* Entity3D::py_set_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"bone", "rotation", "translation", "scale", NULL};
+    PyObject* bone_obj;
+    PyObject* rot_obj = Py_None;
+    PyObject* trans_obj = Py_None;
+    PyObject* scale_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|OOO", const_cast<char**>(kwlist),
+                                     &bone_obj, &rot_obj, &trans_obj, &scale_obj)) {
+        return NULL;
+    }
+    Model3D* model = skinnedModel(self, "set_bone_pose()");
+    if (!model) return NULL;
+    const int bone = model->resolveBone(bone_obj);
+    if (bone < 0) return NULL;
+    if (rot_obj == Py_None && trans_obj == Py_None && scale_obj == Py_None) {
+        PyErr_SetString(PyExc_ValueError, "set_bone_pose() needs rotation, translation or scale");
+        return NULL;
+    }
+    quat r; vec3 t, s;
+    float c[4];
+    if (rot_obj != Py_None) {
+        if (!parseNumbers(rot_obj, 4, c, "rotation") || !unitQuat(c, r, "rotation")) return NULL;
+    }
+    if (trans_obj != Py_None) {
+        if (!parseNumbers(trans_obj, 3, c, "translation")) return NULL;
+        t = vec3(c[0], c[1], c[2]);
+    }
+    if (scale_obj != Py_None) {
+        if (!parseNumbers(scale_obj, 3, c, "scale") || !positiveFactors(c, "scale")) return NULL;
+        s = vec3(c[0], c[1], c[2]);
+    }
+    const unsigned char claim = (rot_obj != Py_None ? BONE_R : 0) |
+                                (trans_obj != Py_None ? BONE_T : 0) |
+                                (scale_obj != Py_None ? BONE_S : 0);
+    self->data->stopBoneAnimations({{bone, claim}});
+    self->data->setBonePose(bone, trans_obj != Py_None ? &t : nullptr,
+                            rot_obj != Py_None ? &r : nullptr,
+                            scale_obj != Py_None ? &s : nullptr);
+    Py_RETURN_NONE;
+}
+
+PyObject* Entity3D::py_set_bone_poses(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"indices", "rotations", "translations", "scales", NULL};
+    PyObject* idx_obj;
+    PyObject* rot_obj = Py_None;
+    PyObject* trans_obj = Py_None;
+    PyObject* scale_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|OOO", const_cast<char**>(kwlist),
+                                     &idx_obj, &rot_obj, &trans_obj, &scale_obj)) {
+        return NULL;
+    }
+    Model3D* model = skinnedModel(self, "set_bone_poses()");
+    if (!model) return NULL;
+    if (rot_obj == Py_None && trans_obj == Py_None && scale_obj == Py_None) {
+        PyErr_SetString(PyExc_ValueError, "set_bone_poses() needs rotations, translations or scales");
+        return NULL;
+    }
+    // Everything is read and checked before the pose changes: an error sets nothing.
+    std::vector<uint32_t> idx;
+    if (!read_index_values(idx_obj, "indices", idx)) return NULL;
+    const size_t n = idx.size();
+    const size_t bones = model->getBoneCount();
+    for (size_t i = 0; i < n; i++) {
+        if (idx[i] >= bones) {
+            PyErr_Format(PyExc_ValueError, "indices[%zu] = %u is not a bone: model '%s' has %zu bones",
+                         i, idx[i], model->getName().c_str(), bones);
+            return NULL;
+        }
+    }
+    std::vector<float> rot, trans, scl;
+    auto read = [&](PyObject* obj, const char* what, int cols, std::vector<float>& out) -> bool {
+        if (obj == Py_None) return true;
+        if (!read_float_groups(obj, what, cols, out)) return false;
+        if (out.size() != n * cols) {
+            PyErr_Format(PyExc_ValueError, "%s has %zu values for %zu indices; expected %zu (%d per bone)",
+                         what, out.size(), n, n * cols, cols);
+            return false;
+        }
+        return true;
+    };
+    if (!read(rot_obj, "rotations", 4, rot) || !read(trans_obj, "translations", 3, trans) ||
+        !read(scale_obj, "scales", 3, scl)) {
+        return NULL;
+    }
+    std::vector<quat> quats(rot.empty() ? 0 : n);
+    for (size_t i = 0; i < quats.size(); i++) {
+        if (!unitQuat(&rot[i * 4], quats[i], "rotations[" + std::to_string(i) + "]")) return NULL;
+    }
+    for (size_t i = 0; i < scl.size() / 3; i++) {
+        if (!positiveFactors(&scl[i * 3], "scales[" + std::to_string(i) + "]")) return NULL;
+    }
+    const unsigned char claim = (!rot.empty() ? BONE_R : 0) | (!trans.empty() ? BONE_T : 0) |
+                                (!scl.empty() ? BONE_S : 0);
+    std::vector<std::pair<int, unsigned char>> claims(n);
+    for (size_t i = 0; i < n; i++) claims[i] = {static_cast<int>(idx[i]), claim};
+    self->data->stopBoneAnimations(claims);
+    for (size_t i = 0; i < n; i++) {
+        const vec3 t = trans.empty() ? vec3() : vec3(trans[i * 3], trans[i * 3 + 1], trans[i * 3 + 2]);
+        const vec3 s = scl.empty() ? vec3() : vec3(scl[i * 3], scl[i * 3 + 1], scl[i * 3 + 2]);
+        self->data->setBonePose(static_cast<int>(idx[i]), trans.empty() ? nullptr : &t,
+                                quats.empty() ? nullptr : &quats[i], scl.empty() ? nullptr : &s);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* Entity3D::py_clear_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"bone", NULL};
+    PyObject* bone_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", const_cast<char**>(kwlist), &bone_obj)) {
+        return NULL;
+    }
+    const unsigned char all = BONE_T | BONE_R | BONE_S;
+    if (bone_obj == Py_None) {
+        auto m = self->data->getModel();
+        std::vector<std::pair<int, unsigned char>> claims;
+        if (m) for (size_t i = 0; i < m->getBoneCount(); i++) claims.push_back({static_cast<int>(i), all});
+        self->data->stopBoneAnimations(claims);
+        self->data->clearBonePose(-1);
+        Py_RETURN_NONE;
+    }
+    Model3D* model = skinnedModel(self, "clear_bone_pose()");
+    if (!model) return NULL;
+    const int bone = model->resolveBone(bone_obj);
+    if (bone < 0) return NULL;
+    self->data->stopBoneAnimations({{bone, all}});
+    self->data->clearBonePose(bone);
+    Py_RETURN_NONE;
+}
+
+PyObject* Entity3D::py_get_bone_pose(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"bone", NULL};
+    PyObject* bone_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(kwlist), &bone_obj)) {
+        return NULL;
+    }
+    Model3D* model = skinnedModel(self, "get_bone_pose()");
+    if (!model) return NULL;
+    const int bone = model->resolveBone(bone_obj);
+    if (bone < 0) return NULL;
+    vec3 t, s; quat r;
+    const unsigned char mask = self->data->getBonePose(bone, t, r, s);
+    mcrf::PyRef rot(mask & BONE_R ? Py_BuildValue("(ffff)", r.x, r.y, r.z, r.w) : Py_NewRef(Py_None));
+    mcrf::PyRef tr(mask & BONE_T ? Py_BuildValue("(fff)", t.x, t.y, t.z) : Py_NewRef(Py_None));
+    mcrf::PyRef sc(mask & BONE_S ? Py_BuildValue("(fff)", s.x, s.y, s.z) : Py_NewRef(Py_None));
+    if (!rot || !tr || !sc) return NULL;
+    return PyTuple_Pack(3, rot.get(), tr.get(), sc.get());
+}
+
 // Method and GetSet tables
 
 PyMethodDef Entity3D::methods[] = {
+    {"set_bone_pose", (PyCFunction)Entity3D::py_set_bone_pose, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, set_bone_pose,
+         MCRF_SIG("(bone: str | int, rotation: tuple[float, float, float, float] | None = None, "
+                  "translation: tuple[float, float, float] | None = None, "
+                  "scale: tuple[float, float, float] | None = None)", "None"),
+         MCRF_DESC("Pose one bone of this entity's skinned model, relative to its parent bone. Each "
+                   "component given replaces that component of the playing clip (or of the rest pose "
+                   "with no clip); the others fall through. Held until clear_bone_pose(); entities "
+                   "sharing a model each hold their own pose.")
+         MCRF_ARGS_START
+         MCRF_ARG("bone", "A bone name or index (Model3D.bone_names)")
+         MCRF_ARG("rotation", "A quaternion (x, y, z, w), w last as in glTF; made unit length")
+         MCRF_ARG("translation", "(x, y, z) in the parent bone's space")
+         MCRF_ARG("scale", "(sx, sy, sz), every factor > 0")
+         MCRF_RAISES("ValueError", "no skeleton, an unknown bone, no component given, a wrong length, a non-finite "
+                     "number, a zero quaternion or a scale factor <= 0; TypeError: a value of the wrong type")
+         MCRF_NOTE("Setting a component an animate('bone[...]...') animation holds stops that animation.")
+     )},
+    {"set_bone_poses", (PyCFunction)Entity3D::py_set_bone_poses, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, set_bone_poses,
+         MCRF_SIG("(indices: Sequence[int] | Buffer, rotations: Sequence[tuple[float, float, float, float]] | Buffer | None = None, "
+                  "translations: Sequence[tuple[float, float, float]] | Buffer | None = None, "
+                  "scales: Sequence[tuple[float, float, float]] | Buffer | None = None)", "None"),
+         MCRF_DESC("Pose many bones in one call, cheap enough for every frame: set_bone_pose() for each "
+                   "index, with the components given. Buffers are read as Model3D.from_mesh reads them: "
+                   "float32 verbatim (float64 and integer formats converted by value), 1-D or 2-D.")
+         MCRF_ARGS_START
+         MCRF_ARG("indices", "Bone indices (Model3D.bone_index()): ints or an integer buffer")
+         MCRF_ARG("rotations", "4 floats (x, y, z, w) per index, each made unit length")
+         MCRF_ARG("translations", "3 floats per index")
+         MCRF_ARG("scales", "3 floats per index, every factor > 0")
+         MCRF_RAISES("ValueError", "no skeleton, an index that is not a bone, no component given, a length that is "
+                     "not 4 / 3 per index, a non-finite number, a zero quaternion or a scale <= 0. "
+                     "Nothing is set when it raises")
+     )},
+    {"clear_bone_pose", (PyCFunction)Entity3D::py_clear_bone_pose, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, clear_bone_pose,
+         MCRF_SIG("(bone: str | int | None = None)", "None"),
+         MCRF_DESC("Drop one bone's pose (every component), or with no argument every bone's: the clip, "
+                   "or the rest pose, shows through again. Stops animations of the cleared components.")
+         MCRF_ARGS_START
+         MCRF_ARG("bone", "A bone name or index; None: every bone")
+         MCRF_RAISES("ValueError", "an unknown bone, or a bone named on a model with no skeleton")
+     )},
+    {"get_bone_pose", (PyCFunction)Entity3D::py_get_bone_pose, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, get_bone_pose,
+         MCRF_SIG("(bone: str | int)", "tuple[tuple[float, float, float, float] | None, tuple[float, float, float] | None, tuple[float, float, float] | None]"),
+         MCRF_DESC("What this entity's pose holds for a bone: (rotation, translation, scale), None for a "
+                   "component it does not set.")
+         MCRF_ARGS_START
+         MCRF_ARG("bone", "A bone name or index")
+         MCRF_RETURNS("(rotation (x, y, z, w) | None, translation | None, scale | None)")
+         MCRF_RAISES("ValueError", "no skeleton or an unknown bone")
+     )},
     {"path_to", (PyCFunction)Entity3D::py_path_to, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, path_to,
          MCRF_SIG("(x: int, z: int)", "list"),
@@ -1627,8 +2148,12 @@ PyMethodDef Entity3D::methods[] = {
      "Args:\n"
      "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
      "        scale_x, scale_y, scale_z, sprite_index, visible. Animated in the\n"
-     "        attribute's units; other names raise ValueError.\n"
-     "    target: Target value (float, or int for sprite_index/visible)\n"
+     "        attribute's units; other names raise ValueError. A skinned model's bones too:\n"
+     "        'bone[NAME].rotation' (slerp, shortest path), 'bone[NAME].translation',\n"
+     "        'bone[NAME].scale' (lerp), NAME a bone name or index; they write the bone pose\n"
+     "        (set_bone_pose), and the animation's property is spelt with the index.\n"
+     "    target: Target value (float, or int for sprite_index/visible; a bone rotation is a\n"
+     "        quaternion (x, y, z, w), a translation or scale (x, y, z))\n"
      "    duration: Animation duration in seconds\n"
      "    easing: Easing function (Easing enum or None for linear)\n"
      "    delta: If True, target is relative to current value\n"

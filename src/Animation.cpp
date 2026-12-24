@@ -89,7 +89,7 @@ static void readProperty(const Target& t, const std::string& name, const Animati
         if constexpr (std::is_same_v<T, std::vector<int>>) {
             int value;
             if (t.getProperty(name, value)) out = value;
-        } else {
+        } else if constexpr (mcrf::has_get_property<Target, T>::value) {
             T value;
             if (t.getProperty(name, value)) out = value;
         }
@@ -101,7 +101,8 @@ static void writeProperty(Target& t, const std::string& name, const AnimationVal
 {
     std::visit([&](const auto& v) {
         using T = std::decay_t<decltype(v)>;
-        if constexpr (!std::is_same_v<T, std::vector<int>>) {  // interpolate() yields an int
+        if constexpr (!std::is_same_v<T, std::vector<int>>  // interpolate() yields an int
+                      && mcrf::has_set_property<Target, T>::value) {
             t.setProperty(name, v);
         }
     }, value);
@@ -154,24 +155,9 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     elapsed = 0.0f;
     callbackTriggered = false;
 
-    // Capture the starting value from the entity
-    std::visit([this, target](const auto& val) {
-        using T = std::decay_t<decltype(val)>;
-
-        if constexpr (std::is_same_v<T, float>) {
-            float value = 0.0f;
-            if (target->getProperty(targetProperty, value)) {
-                startValue = value;
-            }
-        }
-        else if constexpr (std::is_same_v<T, int>) {
-            int ivalue = 0;
-            if (target->getProperty(targetProperty, ivalue)) {
-                startValue = ivalue;
-            }
-        }
-        // Entity3D doesn't support other types
-    }, targetValue);
+    // Capture the starting value from the entity (float, int, and the bone poses' AnimQuat /
+    // AnimVec3, #791)
+    readProperty(*target, targetProperty, targetValue, startValue);
 
     // For zero-duration animations, apply final value immediately
     if (duration <= 0.0f) {
@@ -420,8 +406,62 @@ AnimationValue Animation::interpolate(float t) const {
             }
         }
         
+        else if constexpr (std::is_same_v<T, AnimQuat>) {
+            // #791: shortest-path slerp. delta: the target is a rotation applied after the
+            // start one, start * slerp(identity, target, t).
+            const AnimQuat* start = std::get_if<AnimQuat>(&startValue);
+            if (!start) return target;
+            if (delta) {
+                const AnimQuat d = mcrf::slerp(AnimQuat{}, target, t);
+                const AnimQuat& a = *start;
+                return AnimQuat{a.w * d.x + a.x * d.w + a.y * d.z - a.z * d.y,
+                                a.w * d.y - a.x * d.z + a.y * d.w + a.z * d.x,
+                                a.w * d.z + a.x * d.y - a.y * d.x + a.z * d.w,
+                                a.w * d.w - a.x * d.x - a.y * d.y - a.z * d.z};
+            }
+            return mcrf::slerp(*start, target, t);
+        }
+        else if constexpr (std::is_same_v<T, AnimVec3>) {
+            const AnimVec3* start = std::get_if<AnimVec3>(&startValue);
+            if (!start) return target;
+            if (delta) {
+                return AnimVec3{start->x + target.x * t, start->y + target.y * t,
+                                start->z + target.z * t};
+            }
+            return AnimVec3{start->x + (target.x - start->x) * t,
+                            start->y + (target.y - start->y) * t,
+                            start->z + (target.z - start->z) * t};
+        }
+
         return target;  // Fallback
     }, targetValue);
+}
+
+AnimQuat mcrf::slerp(const AnimQuat& a, const AnimQuat& b, float t)
+{
+    float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    AnimQuat c = b;
+    if (dot < 0.0f) {  // the other hemisphere: the same rotation the short way round
+        c = AnimQuat{-b.x, -b.y, -b.z, -b.w};
+        dot = -dot;
+    }
+    float s0, s1;
+    if (dot > 0.9995f) {  // nearly equal: lerp (normalised below)
+        s0 = 1.0f - t;
+        s1 = t;
+    } else {
+        const float theta0 = std::acos(std::min(dot, 1.0f));
+        const float sin0 = std::sin(theta0);
+        s0 = std::sin((1.0f - t) * theta0) / sin0;
+        s1 = std::sin(t * theta0) / sin0;
+    }
+    AnimQuat r{a.x * s0 + c.x * s1, a.y * s0 + c.y * s1, a.z * s0 + c.z * s1,
+               a.w * s0 + c.w * s1};
+    const float len = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+    if (len > 0.0f) {
+        r.x /= len; r.y /= len; r.z /= len; r.w /= len;
+    }
+    return r;
 }
 
 void Animation::applyValue(UIDrawable* target, const AnimationValue& value) {
@@ -433,19 +473,7 @@ void Animation::applyValue(UIEntity* entity, const AnimationValue& value) {
 }
 
 void Animation::applyValue(mcrf::Entity3D* entity, const AnimationValue& value) {
-    if (!entity) return;
-
-    std::visit([this, entity](const auto& val) {
-        using T = std::decay_t<decltype(val)>;
-
-        if constexpr (std::is_same_v<T, float>) {
-            entity->setProperty(targetProperty, val);
-        }
-        else if constexpr (std::is_same_v<T, int>) {
-            entity->setProperty(targetProperty, val);
-        }
-        // Entity3D doesn't support other types
-    }, value);
+    if (entity) writeProperty(*entity, targetProperty, value);
 }
 
 // #229 - Helper to convert UIDrawable target to Python object
@@ -491,6 +519,12 @@ static PyObject* animationValueToPython(const AnimationValue& value) {
         }
         else if constexpr (std::is_same_v<T, std::string>) {
             return PyUnicode_FromString(val.c_str());
+        }
+        else if constexpr (std::is_same_v<T, AnimQuat>) {
+            return Py_BuildValue("(ffff)", val.x, val.y, val.z, val.w);
+        }
+        else if constexpr (std::is_same_v<T, AnimVec3>) {
+            return Py_BuildValue("(fff)", val.x, val.y, val.z);
         }
 
         Py_RETURN_NONE;

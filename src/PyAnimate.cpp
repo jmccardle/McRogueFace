@@ -3,6 +3,7 @@
 #include "PyColor.h"
 #include "PyEasing.h"
 #include "PyWrap.h"
+#include <cmath>
 #include <cstring>
 
 namespace mcrf {
@@ -135,13 +136,50 @@ bool animation_target(PyObject* value, AnimKind kind, const char* property, Anim
             }
             return true;
 
+        case AnimKind::Quat:
+        case AnimKind::Vec3: {
+            // #791: a tuple or list of 4 (x, y, z, w) / 3 finite numbers. A rotation is made unit
+            // length (a zero one has no direction: ValueError).
+            if (!PyTuple_Check(value) && !PyList_Check(value)) break;
+            const Py_ssize_t want = kind == AnimKind::Quat ? 4 : 3;
+            if (PySequence_Size(value) != want) {
+                PyErr_Format(PyExc_ValueError, "animation target for '%s' must have %zd numbers, got %zd",
+                             property, want, PySequence_Size(value));
+                return false;
+            }
+            float c[4] = {0, 0, 0, 0};
+            for (Py_ssize_t i = 0; i < want; i++) {
+                PyRef item(PySequence_GetItem(value, i));
+                if (!item) return false;
+                if (!is_number(item.get())) {
+                    PyErr_Format(PyExc_TypeError,
+                        "animation target for '%s' must hold numbers, not %s", property,
+                        Py_TYPE(item.get())->tp_name);
+                    return false;
+                }
+                if (!to_float(item.get(), c[i], property)) return false;
+            }
+            if (kind == AnimKind::Vec3) {
+                out = AnimVec3{c[0], c[1], c[2]};
+                return true;
+            }
+            const float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + c[3] * c[3]);
+            if (!(len > 1e-6f)) {
+                PyErr_Format(PyExc_ValueError, "animation target for '%s' is a zero quaternion", property);
+                return false;
+            }
+            out = AnimQuat{c[0] / len, c[1] / len, c[2] / len, c[3] / len};
+            return true;
+        }
+
         case AnimKind::None:
             break;
     }
 
     static const char* const takes[] = {
         "", "a number", "an int, or a list of ints", "a Vector or (x, y)",
-        "a Color, an (r, g, b[, a]) tuple or a color string", "a str"};
+        "a Color, an (r, g, b[, a]) tuple or a color string", "a str",
+        "a quaternion (x, y, z, w) tuple", "an (x, y, z) tuple"};
     PyErr_Format(PyExc_TypeError, "animation target for '%s' must be %s, not %s",
                  property, takes[static_cast<int>(kind)], Py_TYPE(value)->tp_name);
     return false;
