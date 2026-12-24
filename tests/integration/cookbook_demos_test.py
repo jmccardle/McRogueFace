@@ -667,9 +667,11 @@ def demo_animation_chain(d):
 
     # 4: a looping chain goes on until R.
     key("4")
-    until(lambda: d.loop_frame.x == 250, 1.2, "the looping frame did not reach x=250")
+    # The engine carries a step's leftover time into the next (#797), so no frame sits
+    # exactly on a turning point: look for "nearly there".
+    until(lambda: d.loop_frame.x > 245, 1.2, "the looping frame did not reach x=250")
     until(lambda: d.loop_frame.x < 150, 0.8, "the looping frame did not turn back")
-    until(lambda: d.loop_frame.x == 50, 1.0, "the looping frame did not come back to x=50")
+    until(lambda: d.loop_frame.x < 55, 1.0, "the looping frame did not come back to x=50")
     until(lambda: d.loop_frame.x > 150, 0.8, "the loop did not start over")
     check(d.running["loop"].running, "the loop does not report running")
 
@@ -689,12 +691,13 @@ def demo_animation_chain(d):
     frame = d.helpers_frame
     until(lambda: frame.x < 752, 0.2, "shake() did not move the frame left")
     until(lambda: frame.x > 768, 0.3, "shake() did not move the frame right")
-    until(lambda: frame.w == 90 and frame.h == 90 and xy(frame) == (745, 325), 1.0,
+    centred = lambda: abs(frame.x + frame.w / 2 - 790) < 0.5 and abs(frame.y + frame.h / 2 - 370) < 0.5
+    until(lambda: frame.w > 88 and frame.h > 88 and centred(), 1.0,
           "pulse() did not grow the frame around its centre")
     until(lambda: 0 < frame.opacity < 0.9, 1.2, "fade_out() did not start fading the frame out")
     equal((xy(frame), frame.w, frame.h), ((760, 340), 60, 60), "the frame after shake() and pulse()")
     # fade_in() starts from 0 and slide_in_from_left() from 60 px to the left, together.
-    until(lambda: frame.x == 700 and frame.opacity == 0, 0.6, "fade_in() + slide_in_from_left() did not start")
+    until(lambda: frame.x < 712 and frame.opacity < 0.2, 0.6, "fade_in() + slide_in_from_left() did not start")
     until(lambda: 0.2 < frame.opacity < 1 and 710 < frame.x < 760, 0.4,
           "fade_in() and slide_in_from_left() do not run together")
     wait(0.6)

@@ -4,6 +4,7 @@
 #include "UIEntity.h"
 #include "3d/Entity3D.h"
 #include "PyAnimation.h"
+#include "AnimationSequence.h"
 #include "McRFPy_API.h"
 #include "GameEngine.h"
 #include "PythonObjectCache.h"
@@ -859,10 +860,64 @@ void* AnimationManager::getAnimationTarget(const std::shared_ptr<Animation>& ani
 bool AnimationManager::isPropertyAnimating(void* target, const std::string& property) const {
     if (!target) return false;
     PropertyKey key{target, property};
+    if (claimHolder(key)) return true;   // #797: a running chain or group claims it
     auto it = propertyLocks.find(key);
     if (it == propertyLocks.end()) return false;
     // Check if the animation is still valid
     return !it->second.expired();
+}
+
+// #797 ---------------------------------------------------------------------
+std::shared_ptr<AnimationSequence> AnimationManager::claimHolder(const PropertyKey& key) const {
+    auto it = claims.find(key);
+    if (it == claims.end()) return nullptr;
+    auto holder = it->second.lock();
+    return (holder && holder->isRunning()) ? holder : nullptr;
+}
+
+void AnimationManager::startSequence(const std::shared_ptr<AnimationSequence>& root,
+                                     const std::vector<std::pair<void*, std::string>>& keys) {
+    for (const auto& [target, property] : keys) {
+        PropertyKey key{target, property};
+        // An animation on the property is replaced, as addAnimation()'s REPLACE does.
+        auto lockIt = propertyLocks.find(key);
+        if (lockIt != propertyLocks.end()) {
+            if (auto existing = lockIt->second.lock(); existing && !existing->isStopped()) {
+                if (isUpdating) {
+                    existing->stop();
+                } else {
+                    existing->complete();
+                    activeAnimations.erase(
+                        std::remove(activeAnimations.begin(), activeAnimations.end(), existing),
+                        activeAnimations.end());
+                }
+            }
+            propertyLocks.erase(lockIt);
+        }
+        // An older chain or group holding it stops, whole, with no callback.
+        if (auto other = claimHolder(key); other && other != root) other->stopFromManager();
+    }
+    for (const auto& [target, property] : keys) claims[PropertyKey{target, property}] = root;
+    if (!root->listed) {
+        root->listed = true;
+        (isUpdating ? pendingSequences : activeSequences).push_back(root);
+    }
+}
+
+void AnimationManager::releaseClaims(AnimationSequence* root) {
+    for (auto it = claims.begin(); it != claims.end(); ) {
+        auto holder = it->second.lock();
+        if (!holder || holder.get() == root) it = claims.erase(it);
+        else ++it;
+    }
+}
+
+std::vector<std::shared_ptr<AnimationSequence>> AnimationManager::runningSequences() const {
+    std::vector<std::shared_ptr<AnimationSequence>> out;
+    for (const auto* list : {&activeSequences, &pendingSequences})
+        for (const auto& seq : *list)
+            if (seq && seq->isRunning()) out.push_back(seq);
+    return out;
 }
 
 void AnimationManager::cleanupPropertyLocks() {
@@ -884,7 +939,8 @@ void AnimationManager::processQueue() {
 
         // Check if property is now free
         auto lockIt = propertyLocks.find(key);
-        bool propertyFree = (lockIt == propertyLocks.end()) || lockIt->second.expired();
+        bool propertyFree = ((lockIt == propertyLocks.end()) || lockIt->second.expired())
+                            && !claimHolder(key);   // #797
 
         if (propertyFree && anim && anim->hasValidTarget()) {
             // Property is free, start the animation
@@ -909,6 +965,29 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     void* target = getAnimationTarget(animation);
     std::string property = animation->getTargetProperty();
     PropertyKey key{target, property};
+
+    // #797: a running chain or group claims the property. The new animation takes it as it
+    // would from another animation; replacing stops the whole chain or group (no callback).
+    if (auto holder = claimHolder(key)) {
+        switch (conflict_mode) {
+            case AnimationConflictMode::REPLACE:
+                holder->stopFromManager();
+                break;
+            case AnimationConflictMode::QUEUE:
+                if (isUpdating) pendingAnimations.push_back(animation);
+                else animationQueue.emplace_back(key, animation);
+                return;
+            case AnimationConflictMode::RAISE_ERROR: {
+                PyGILState_STATE gstate = PyGILState_Ensure();
+                PyErr_Format(PyExc_RuntimeError,
+                    "Animation conflict: property '%s' is claimed by a running AnimationChain or "
+                    "AnimationGroup. Use conflict_mode='replace' to stop it or 'queue' to wait.",
+                    property.c_str());
+                PyGILState_Release(gstate);
+                return;
+            }
+        }
+    }
 
     // Check for existing animation on this property (#120)
     auto existingIt = propertyLocks.find(key);
@@ -990,6 +1069,21 @@ void AnimationManager::update(float deltaTime) {
         activeAnimations.end()
     );
 
+    // #797: chains and groups, on the same clock. Started during this loop -> pending.
+    for (size_t i = 0; i < activeSequences.size(); ++i) {
+        if (McRFPy_API::exitPending()) break;   // #557: the frame is unwinding
+        std::shared_ptr<AnimationSequence> seq = activeSequences[i];
+        if (seq->isRunning()) seq->frameUpdate(deltaTime);
+    }
+    activeSequences.erase(
+        std::remove_if(activeSequences.begin(), activeSequences.end(),
+            [](std::shared_ptr<AnimationSequence>& seq) {
+                if (seq->isRunning()) return false;
+                seq->listed = false;
+                return true;
+            }),
+        activeSequences.end());
+
     // Clear update flag
     isUpdating = false;
 
@@ -1012,8 +1106,8 @@ void AnimationManager::update(float deltaTime) {
                 auto lockIt = propertyLocks.find(key);
                 bool isLockHolder = (lockIt != propertyLocks.end()) &&
                                    (lockIt->second.lock() == anim);
-                bool propertyFree = (lockIt == propertyLocks.end()) ||
-                                   lockIt->second.expired();
+                bool propertyFree = ((lockIt == propertyLocks.end()) ||
+                                   lockIt->second.expired()) && !claimHolder(key);
 
                 if (isLockHolder || propertyFree) {
                     // This animation owns the lock or property is free - add it
@@ -1026,6 +1120,16 @@ void AnimationManager::update(float deltaTime) {
             }
         }
         pendingAnimations.clear();
+    }
+
+    // #797: chains and groups started during the update join now (a stopped one leaves)
+    if (!pendingSequences.empty()) {
+        auto started = std::move(pendingSequences);
+        pendingSequences.clear();
+        for (auto& seq : started) {
+            if (seq->isRunning()) activeSequences.push_back(seq);
+            else seq->listed = false;
+        }
     }
 }
 
@@ -1043,4 +1147,16 @@ void AnimationManager::clear(bool completeAnimations) {
     pendingAnimations.clear();
     animationQueue.clear();
     propertyLocks.clear();
+
+    // #797: running chains and groups stop (no callback) and the engine lets them go
+    std::vector<std::shared_ptr<AnimationSequence>> sequences = std::move(activeSequences);
+    activeSequences.clear();
+    for (auto& seq : pendingSequences) sequences.push_back(seq);
+    pendingSequences.clear();
+    for (auto& seq : sequences) {
+        seq->stopFromManager();
+        seq->listed = false;
+    }
+    claims.clear();
+    sequences.clear();
 }

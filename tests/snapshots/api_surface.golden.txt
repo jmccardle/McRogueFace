@@ -2,9 +2,10 @@
 # Regenerate intentionally: MCRF_UPDATE_API_SNAPSHOT=1
 # Singleton/constant VALUES are intentionally NOT captured.
 
-=== MODULE FUNCTIONS (15) ===
+=== MODULE FUNCTIONS (16) ===
 func advance :: advance(ms: int) -> int
 func bresenham :: bresenham(start, end, include_start=True, include_end=True) -> list[tuple[int, int]]
+func delay :: delay(seconds: float) -> Delay
 func end_benchmark :: end_benchmark() -> str
 func exit :: exit() -> None
 func find :: find(name: str, scene: str = None) -> UIDrawable | None
@@ -26,7 +27,8 @@ const keyboard: Keyboard
 const mouse: Mouse
 const window: Window
 
-=== MODULE DYNAMIC ATTRIBUTES (13) ===
+=== MODULE DYNAMIC ATTRIBUTES (14) ===
+attr animation_sequences (ro) :: Tuple of the running AnimationChain and AnimationGroup objects, outermost ones only, oldest first (tuple, read-only).
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
 attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
@@ -1591,7 +1593,21 @@ submodule clipboard
   meth screenshot :: screenshot(filename: str = None) -> bytes | None
   meth show :: show() -> None
 
-=== EXPERIMENTAL TYPES (NOT FROZEN) (22) ===
+=== EXPERIMENTAL TYPES (NOT FROZEN) (24) ===
+[AnimationChain]
+  prop duration: float (ro)
+  prop loop: bool (ro)
+  prop running: bool (ro)
+  meth complete :: complete() -> None
+  meth start :: start() -> AnimationChain | AnimationGroup
+  meth stop :: stop() -> None
+[AnimationGroup]
+  prop duration: float (ro)
+  prop loop: bool (ro)
+  prop running: bool (ro)
+  meth complete :: complete() -> None
+  meth start :: start() -> AnimationChain | AnimationGroup
+  meth stop :: stop() -> None
 [AutoRuleSet]
   prop grid_size: int (ro)
   prop group_count: int (ro)

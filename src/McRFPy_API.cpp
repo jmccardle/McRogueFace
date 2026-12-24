@@ -53,6 +53,7 @@
 #include "McRFPy_Doc.h"
 #include "platform.h"
 #include "PyAnimation.h"
+#include "PyAnimationSequence.h"  // #797
 #include "PyDrawable.h"
 #include "PyTimer.h"
 #include "PyWindow.h"
@@ -228,6 +229,11 @@ static PyObject* mcrfpy_get_animations(PyObject* self, void* closure)
     return McRFPy_API::api_get_animations();
 }
 
+static PyObject* mcrfpy_get_animation_sequences(PyObject* self, void* closure)
+{
+    return PyAnimationSequence::running_sequences();   // #797
+}
+
 static PyObject* mcrfpy_get_default_fov(PyObject* self, void* closure)
 {
     return PyFOV::to_python(PyFOV::default_fov);
@@ -377,6 +383,11 @@ static PyGetSetDef mcrfpy_module_getset[] = {
     {"animations", mcrfpy_get_animations, NULL,
      MCRF_PROPERTY(animations,
          "Tuple of all currently running Animation objects (tuple, read-only)."
+     ), NULL},
+    {"animation_sequences", mcrfpy_get_animation_sequences, NULL,
+     MCRF_PROPERTY(animation_sequences,
+         "Tuple of the running AnimationChain and AnimationGroup objects, outermost ones only, "
+         "oldest first (tuple, read-only)."
      ), NULL},
     {"default_fov", mcrfpy_get_default_fov, mcrfpy_set_default_fov,
      MCRF_PROPERTY(default_fov,
@@ -712,6 +723,15 @@ static PyMethodDef mcrfpyMethods[] = {
     // real descriptors on McRFPyModuleType now, not a PEP-562 __getattr__ shim.
 
     // #219: Thread synchronization
+    {"delay", PyAnimationSequence::delay, METH_O,
+     MCRF_METHOD(mcrfpy, delay,
+         MCRF_SIG("(seconds: float)", "Delay"),
+         MCRF_DESC("A step of an AnimationChain or AnimationGroup that waits.")
+         MCRF_ARGS_START
+         MCRF_ARG("seconds", "How long to wait: finite and >= 0")
+         MCRF_RETURNS("Delay: the step")
+         MCRF_RAISES("ValueError", "seconds is negative or not finite")
+     )},
     {"lock", PyLock::lock, METH_NOARGS,
      MCRF_METHOD(mcrfpy, lock,
          MCRF_SIG("()", "_LockContext"),
@@ -950,6 +970,9 @@ void McRFPy_API::release_python_references()
 
     // Owners of game objects first, so what they release can still reach the statics.
     if (game) game->releasePythonReferences();
+    // Running animations, chains and groups (#797: their callables and callbacks), with or
+    // without an engine.
+    AnimationManager::getInstance().clear();
     PyTray::closeAll();   // #732 S4a: open trays, their callbacks and icons
     PySceneClass::release_registry();
     // A children view (scene.children held in a global) shares its owner's vector, so
@@ -1114,6 +1137,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*timer*/
         &PyTimerType,
 
+        /*engine-native animation sequencing (#797)*/
+        &mcrfpydef::PyAnimationChainType, &mcrfpydef::PyAnimationGroupType,
+
         /*window singleton type (#184 - type exported for isinstance checks)*/
         &PyWindowType,
 
@@ -1200,6 +1226,9 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         /*animation - constructed internally by drawable.animate() and returned by mcrfpy.animations,
           but not directly instantiable from Python (pre-1.0 API freeze)*/
         &PyAnimationType,
+
+        /*#797: a delay step, made by mcrfpy.delay(seconds)*/
+        &mcrfpydef::PyDelayType,
 
         nullptr};
     

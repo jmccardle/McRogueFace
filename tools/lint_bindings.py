@@ -155,6 +155,7 @@ TYPE_CLASS = {
     "PySceneType": "identity", "PyWindowType": "identity",
     "PyTrayType": "identity", "PyTrayEntryType": "identity", "PyTrayMenuType": "identity",  # #732 S4a
     "PyTimerType": "identity", "PySoundType": "identity", "PyMusicType": "identity",
+    "PyAnimationChainType": "identity", "PyAnimationGroupType": "identity",  # #797
     # entity.perspective_map is documented as a live reference
     "PyDiscreteMapType": "identity",
     # accessors onto a parent-owned record: fresh per call, no state of their own
@@ -165,6 +166,7 @@ TYPE_CLASS = {
     # values: fresh per call is correct
     "PyVectorType": "value", "PyColorType": "value",
     "PyAnimationType": "value", "PyAStarPathType": "value",
+    "PyDelayType": "value",  # #797: mcrfpy.delay(seconds), immutable
     "PyVisibilityMaskType": "value", "PyLayerEditType": "value",
     "PyUniformCollectionType": "value", "PyVoxelRegionType": "value",
     "PyBSPNodeType": "value", "PyBSPAdjacencyType": "value",

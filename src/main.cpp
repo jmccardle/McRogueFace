@@ -217,6 +217,8 @@ static std::string describe_pending_work(const GameEngine& engine)
         if (anim && !anim->isComplete() && anim->hasValidTarget())
             properties.push_back("'" + anim->getTargetProperty() + "'");
     }
+    // #797: a running chain or group keeps the run going too
+    const size_t sequences = AnimationManager::getInstance().runningSequences().size();
     auto join = [](const std::vector<std::string>& v) {
         std::string s;
         for (size_t i = 0; i < v.size(); i++) s += (i ? ", " : "") + v[i];
@@ -229,6 +231,11 @@ static std::string describe_pending_work(const GameEngine& engine)
         if (!out.empty()) out += " and ";
         out += std::to_string(properties.size()) +
                (properties.size() == 1 ? " animation (" : " animations (") + join(properties) + ")";
+    }
+    if (sequences) {
+        if (!out.empty()) out += " and ";
+        out += std::to_string(sequences) +
+               (sequences == 1 ? " animation chain or group" : " animation chains or groups");
     }
     return out;
 }

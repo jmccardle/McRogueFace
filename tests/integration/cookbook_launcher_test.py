@@ -93,6 +93,8 @@ def clean(what):
     ok &= check(app.watchdog.active, "%s: the launcher's own timer is not running" % what)
     ok &= check(len(mcrfpy.animations) == 0,
                 "%s: %d animation(s) left" % (what, len(mcrfpy.animations)))
+    ok &= check(len(mcrfpy.animation_sequences) == 0,   # #797
+                "%s: %d animation chain(s)/group(s) left" % (what, len(mcrfpy.animation_sequences)))
     scenes = sorted(s.name for s in mcrfpy.scenes)
     ok &= check(scenes == [cookbook.MENU_SCENE], "%s: scenes left registered: %s" % (what, scenes))
     # (audio is checked by cookbook_audio_test.py: this suite runs with audio off, where
@@ -332,6 +334,32 @@ with tempfile.TemporaryDirectory() as tmp:
             steps(4)
             clean(what)
             check(app.last_error is None, "%s: reported as an error: %r" % (what, app.last_error))
+
+    # #797: chains and groups the entry left running -- a loop it holds, one it forgot --
+    # are stopped by Esc, and the loop's callback is never called.
+    path = os.path.join(tmp, "chain797.py")
+    with open(path, "w") as f:
+        f.write("import mcrfpy\n"
+                "scene = mcrfpy.Scene('chain797')\n"
+                "box = mcrfpy.Frame(pos=(0, 0), size=(50, 50))\n"
+                "scene.children.append(box)\n"
+                "mcrfpy.current_scene = scene\n"
+                "ended = []\n"
+                "breathe = mcrfpy.AnimationChain((box, 'w', 80, 0.5), (box, 'w', 50, 0.5),\n"
+                "                                loop=True, callback=lambda: ended.append(1)).start()\n"
+                "mcrfpy.AnimationGroup((box, 'y', 300, 30.0), mcrfpy.delay(60)).start()\n")
+    check(app.launch(cookbook.Entry("recipe", "Bad", "Chain797", "chain797", path=path)),
+          "an entry with animation chains did not start")
+    steps(10)
+    check(len(mcrfpy.animation_sequences) == 2,
+          "the entry's chains are not running: %r" % (mcrfpy.animation_sequences,))
+    namespace = app.session.namespace
+    key("escape")
+    steps(2)
+    clean("an entry that leaves animation chains running")
+    check(not namespace["breathe"].running, "Esc left the entry's looping chain running")
+    check(namespace["ended"] == [], "the stopped chain called back")
+    del namespace
 
     # Esc while the entry holds the mouse (a drag in progress), and in the middle of the
     # entry's own scene transition.

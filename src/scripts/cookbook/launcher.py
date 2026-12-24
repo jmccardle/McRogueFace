@@ -731,6 +731,8 @@ class Launcher:
         for timer in mcrfpy.timers:
             if not _same(timer, session.timers):
                 timer.stop()
+        for sequence in mcrfpy.animation_sequences:   # chains and groups (#797)
+            sequence.stop()
         for animation in mcrfpy.animations:
             animation.stop()
         for source in held:
