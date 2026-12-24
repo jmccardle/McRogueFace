@@ -3137,7 +3137,10 @@ bool McRFPy_API::deferCallbackError(const char* what) {
         PyException_SetTraceback(exc, Py_None);
     } else if (what) {
         // PEP 678: say where it came from; the traceback alone shows only the callback.
-        mcrf::PyRef note(PyUnicode_FromFormat("raised in a %s callback run by the engine", what));
+        // "a Timer", "an AnimationChain step": the article follows the type name (#797).
+        const bool vowel = what[0] && std::strchr("AEIOUaeiou", what[0]);
+        mcrf::PyRef note(PyUnicode_FromFormat("raised in %s %s callback run by the engine",
+                                              vowel ? "an" : "a", what));
         mcrf::PyRef r(note ? PyObject_CallMethod(exc, "add_note", "O", note.get()) : nullptr);
         if (!r) PyErr_FormatUnraisable("Exception ignored while adding a note to a %s callback's exception", what);
     }

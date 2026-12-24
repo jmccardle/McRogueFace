@@ -27,20 +27,23 @@ AnimationSequence::~AnimationSequence()
     if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
 }
 
-float AnimationSequence::cycleDuration() const
+void AnimationSequence::finalize()
 {
-    float total = 0.0f;
+    cycle = 0.0;
+    pythonFree = true;
     for (const auto& s : steps) {
-        float d = 0.0f;
+        double d = 0.0;
         switch (s.type) {
             case Step::Type::Animate:
             case Step::Type::Delay:  d = s.duration; break;
-            case Step::Type::Call:   d = 0.0f; break;
-            case Step::Type::Nested: d = s.nested->cycleDuration(); break;
+            case Step::Type::Call:   d = 0.0; pythonFree = false; break;
+            case Step::Type::Nested:
+                d = s.nested->cycle;
+                if (!s.nested->pythonFree || s.nested->callback.get()) pythonFree = false;
+                break;
         }
-        total = (kind == Kind::Chain) ? total + d : std::max(total, d);
+        cycle = (kind == Kind::Chain) ? cycle + d : std::max(cycle, d);
     }
-    return total;
 }
 
 void AnimationSequence::collectKeys(std::vector<std::pair<void*, std::string>>& out, bool& dead) const
@@ -69,7 +72,7 @@ void AnimationSequence::resetRun()
     index = 0;
     for (auto& s : steps) {
         s.done = false;
-        s.elapsed = 0.0f;
+        s.elapsed = 0.0;
         if (s.type == Step::Type::Nested) s.nested->resetRun();
     }
 }
@@ -100,11 +103,15 @@ bool AnimationSequence::start()
     pin.sync(true, serial_number);
 
     Ctx c{this, generation, true};
-    Adv r = begin(c);
-    // Steps that take no time (callables, zero durations) run now, not at the next frame.
-    if (r == Adv::Running) {
-        float left = 0.0f;
-        r = advance(c, 0.0f, left);
+    Adv r;
+    {
+        RunScope scope(runDepth);
+        r = begin(c);
+        // Steps that take no time (callables, zero durations) run now, not at the next frame.
+        if (r == Adv::Running) {
+            double left = 0.0;
+            r = advance(c, 0.0, left);
+        }
     }
     if (r == Adv::Done && alive(c)) finishRoot(c);
     return !c.raised;
@@ -120,20 +127,28 @@ bool AnimationSequence::complete()
     if (!running) return true;
     Ctx c{this, generation, true};
     c.completing = true;
-    float left = 0.0f;
+    double left = 0.0;
     // Infinite time: every remaining step of this pass runs to its end, in order
     // (animations jump to their end value, callables are called); a loop ends.
-    Adv r = advance(c, std::numeric_limits<float>::infinity(), left);
+    Adv r;
+    {
+        RunScope scope(runDepth);
+        r = advance(c, std::numeric_limits<double>::infinity(), left);
+    }
     if (r == Adv::Done && alive(c)) finishRoot(c);
     return !c.raised;
 }
 
-void AnimationSequence::frameUpdate(float dt)
+void AnimationSequence::frameUpdate(double dt)
 {
     if (!running) return;
     Ctx c{this, generation, false};
-    float left = 0.0f;
-    Adv r = advance(c, dt, left);
+    double left = 0.0;
+    Adv r;
+    {
+        RunScope scope(runDepth);
+        r = advance(c, dt, left);
+    }
     if (r == Adv::Done && alive(c)) finishRoot(c);
 }
 
@@ -209,7 +224,7 @@ AnimationSequence::Adv AnimationSequence::begin(Ctx& c)
 
 AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
 {
-    s.elapsed = 0.0f;
+    s.elapsed = 0.0;
     s.done = false;
     switch (s.type) {
         case Step::Type::Animate:
@@ -238,7 +253,7 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
     return Adv::Running;
 }
 
-AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, float dt, float& leftover)
+AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, double dt, double& leftover)
 {
     switch (s.type) {
         case Step::Type::Animate:
@@ -247,7 +262,7 @@ AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, float dt,
                 c.root->stopRoot();
                 return Adv::Aborted;
             }
-            const float remaining = s.duration - s.elapsed;
+            const double remaining = s.duration - s.elapsed;
             if (dt >= remaining) {
                 if (s.anim) s.anim->complete();   // its end value, through its easing
                 s.elapsed = s.duration;
@@ -255,7 +270,7 @@ AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, float dt,
                 return Adv::Done;
             }
             s.elapsed += dt;
-            if (s.anim) s.anim->update(dt);
+            if (s.anim) s.anim->update(static_cast<float>(dt));
             return Adv::Running;
         }
         case Step::Type::Call:
@@ -280,17 +295,34 @@ AnimationSequence::Adv AnimationSequence::finishSelf(Ctx& c)
     return afterPython(c, result, kind == Kind::Chain ? "AnimationChain" : "AnimationGroup");
 }
 
-AnimationSequence::Adv AnimationSequence::advance(Ctx& c, float dt, float& leftover)
+// At the start of a new pass of a loop: skip whole passes when nothing in them calls
+// Python (they would only repeat the same values), and stop when a pass made no progress
+// (dt did not shrink: only for a pass far shorter than the precision of dt). Returns false
+// when the rest of dt is dropped.
+bool AnimationSequence::newPass(double& dt, double& passStart) const
 {
+    if (pythonFree && cycle > 0.0 && dt >= cycle) dt = std::fmod(dt, cycle);
+    if (!(dt < passStart)) return false;
+    passStart = dt;
+    return true;
+}
+
+AnimationSequence::Adv AnimationSequence::advance(Ctx& c, double dt, double& leftover)
+{
+    double passStart = std::numeric_limits<double>::infinity();
     if (kind == Kind::Chain) {
         while (true) {
-            float left = 0.0f;
+            double left = 0.0;
             Adv r = advanceStep(c, steps[index], dt, left);
             if (r != Adv::Done) return r;
             dt = left;
             if (++index >= steps.size()) {
                 if (loop && !c.completing) {
-                    index = 0;   // a positive cycle time (checked at construction) ends this loop
+                    index = 0;
+                    if (!newPass(dt, passStart)) {
+                        if (beginStep(c, steps[0]) == Adv::Aborted) return Adv::Aborted;
+                        return Adv::Running;
+                    }
                 } else {
                     if (parent) {
                         if (finishSelf(c) == Adv::Aborted) return Adv::Aborted;
@@ -309,10 +341,10 @@ AnimationSequence::Adv AnimationSequence::advance(Ctx& c, float dt, float& lefto
     // them, so what is left over is the smallest leftover of those that ended now.
     while (true) {
         bool anyRunning = false;
-        float minLeft = dt;
+        double minLeft = dt;
         for (auto& s : steps) {
             if (s.done) continue;
-            float left = 0.0f;
+            double left = 0.0;
             Adv r = advanceStep(c, s, dt, left);
             if (r == Adv::Aborted) return r;
             if (r == Adv::Running) {
@@ -325,7 +357,9 @@ AnimationSequence::Adv AnimationSequence::advance(Ctx& c, float dt, float& lefto
         if (anyRunning) return Adv::Running;
         dt = minLeft;
         if (loop && !c.completing) {
+            const bool progress = newPass(dt, passStart);
             if (begin(c) == Adv::Aborted) return Adv::Aborted;
+            if (!progress) return Adv::Running;
             continue;
         }
         if (parent) {

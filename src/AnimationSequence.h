@@ -53,12 +53,12 @@ public:
         std::function<void(Animation&)> starter;
         std::weak_ptr<void> target;
         std::string property;
-        float duration = 0.0f;          // Animate, Delay
+        double duration = 0.0;          // Animate, Delay
         PyOwned callable;               // Call
         std::shared_ptr<AnimationSequence> nested;  // Nested
         // run state
-        float elapsed = 0.0f;
-        bool done = false;
+        double elapsed = 0.0;           // time is kept in double: a wide step over tiny
+        bool done = false;              // steps must still shrink (#797 review)
     };
 
     // Outcome of advancing a step or sequence by some time.
@@ -75,7 +75,13 @@ public:
     uint64_t serial_number = 0;   // wrapper cache key
 
     // Seconds one pass takes (chain: sum, group: longest).
-    float cycleDuration() const;
+    double cycleDuration() const { return cycle; }
+    // Call once the steps (and nested parents) are set: caches the pass time, and whether a
+    // pass calls Python (a callable step, or a nested sequence's callback).
+    void finalize();
+    // True while this root is advancing its steps (start(), complete(), a frame): its own
+    // start() and complete() are refused then (stop() is the way out).
+    bool inRun() const { return runDepth > 0; }
 
     // Every (target, property) the steps animate, nested steps included. A target that no
     // longer exists is reported through `dead`.
@@ -91,7 +97,7 @@ public:
     bool isActive() const;                        // running, nested: its part is running now
 
     // Called by AnimationManager once per frame for a running root.
-    void frameUpdate(float dt);
+    void frameUpdate(double dt);
 
     // AnimationManager bookkeeping
     bool listed = false;          // in AnimationManager's active or pending list
@@ -115,6 +121,9 @@ private:
         bool completing = false;  // complete(): run every remaining step instantly
     };
 
+    double cycle = 0.0;            // finalize()
+    bool pythonFree = true;        // finalize(): no Python in a pass, so whole passes can be skipped
+    int runDepth = 0;              // root only: inside begin()/advance()
     bool running = false;          // root only
     uint64_t generation = 0;       // root only: bumped on every start/stop/finish
     bool active = false;           // this (sub)sequence has begun and not finished
@@ -128,12 +137,18 @@ private:
     bool alive(const Ctx& c) const { return c.root->running && c.root->generation == c.generation; }
 
     Adv begin(Ctx& c);
-    Adv advance(Ctx& c, float dt, float& leftover);
+    Adv advance(Ctx& c, double dt, double& leftover);
     Adv beginStep(Ctx& c, Step& s);
-    Adv advanceStep(Ctx& c, Step& s, float dt, float& leftover);
+    Adv advanceStep(Ctx& c, Step& s, double dt, double& leftover);
     // A Python call made (result: its new reference or null, released here): decide what
     // happens to the run. Returns Aborted or Running.
     Adv afterPython(Ctx& c, PyObject* result, const char* what);
+    bool newPass(double& dt, double& passStart) const;
+    struct RunScope {
+        int& depth;
+        explicit RunScope(int& d) : depth(d) { ++depth; }
+        ~RunScope() { --depth; }
+    };
     Adv finishSelf(Ctx& c);        // a nested sequence's callback
     void finishRoot(Ctx& c);
     void stopRoot();

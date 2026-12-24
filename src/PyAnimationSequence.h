@@ -72,7 +72,9 @@ public:
     "into the next, so a loop never drifts. Once started it is held by the engine until it\n" \
     "ends or is stopped (no reference needed). start() claims every (target, property) its\n" \
     "steps animate: animations already running on them are replaced, and a later animate(),\n" \
-    "chain or group on any of them stops this one, whole, with no callback. A raise in a step\n" \
+    "chain or group on any of them stops this one, whole, with no callback; an animate() with\n" \
+    "conflict_mode='queue' waits for it to end instead (behind a loop: until it is stopped).\n" \
+    "A group refuses two steps that animate the same (target, property). A raise in a step\n" \
     "or callback stops it and is reported like any callback's (#569).\n\n" \
     "Properties:\n" \
     "    running (bool, read-only): Started and not yet ended or stopped.\n" \

@@ -78,6 +78,17 @@ static bool parse_animate_step(PyObject* spec, AnimationSequence::Step& out)
     return true;
 }
 
+// Every (target, property) a step animates, nested steps included.
+static void step_keys(const AnimationSequence::Step& s, std::vector<std::pair<void*, std::string>>& out)
+{
+    bool dead = false;
+    if (s.type == AnimationSequence::Step::Type::Animate) {
+        if (auto t = s.target.lock()) out.emplace_back(t.get(), s.property);
+    } else if (s.type == AnimationSequence::Step::Type::Nested) {
+        s.nested->collectKeys(out, dead);
+    }
+}
+
 static bool parse_step(PyObject* item, AnimationSequence::Step& out)
 {
     using Type = AnimationSequence::Step::Type;
@@ -102,7 +113,7 @@ static bool parse_step(PyObject* item, AnimationSequence::Step& out)
     }
     if (PyObject_TypeCheck(item, &mcrfpydef::PyDelayType)) {
         out.type = Type::Delay;
-        out.duration = (float)((PyDelayObject*)item)->seconds;
+        out.duration = ((PyDelayObject*)item)->seconds;
         return true;
     }
     if (PyTuple_Check(item)) return parse_animate_step(item, out);
@@ -194,7 +205,26 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
             }
         }
     }
-    if (seq->loop && !(seq->cycleDuration() > 0.0f)) {
+    // A group runs its steps together: two of them animating the same (target, property)
+    // would both write it, the last one winning. Refused (a chain's steps take turns).
+    if (!chain) {
+        std::vector<std::vector<std::pair<void*, std::string>>> keys(n);
+        for (Py_ssize_t i = 0; i < n; i++) step_keys(seq->steps[i], keys[i]);
+        for (Py_ssize_t i = 0; i < n; i++) {
+            for (Py_ssize_t j = i + 1; j < n; j++) {
+                for (const auto& k : keys[i]) {
+                    if (std::find(keys[j].begin(), keys[j].end(), k) != keys[j].end()) {
+                        PyErr_Format(PyExc_ValueError,
+                            "steps %zd and %zd of this AnimationGroup both animate '%s' of the same "
+                            "target, and a group runs its steps together", i + 1, j + 1, k.second.c_str());
+                        return -1;
+                    }
+                }
+            }
+        }
+    }
+    seq->finalize();
+    if (seq->loop && !(seq->cycleDuration() > 0.0)) {
         PyErr_Format(PyExc_ValueError,
             "a looping %s needs steps that take time (one pass takes 0 seconds)", name);
         return -1;
@@ -275,6 +305,12 @@ PyObject* PyAnimationSequence::start(PyAnimationSequenceObject* self, PyObject* 
 {
     if (!ready(self, "start()")) return nullptr;
     if (McRFPy_API::propagatePendingExit()) return nullptr;   // #557
+    if (self->data->inRun()) {
+        PyErr_Format(PyExc_RuntimeError,
+            "cannot start() this %s from inside its own run (a step of it is running): "
+            "stop() it, or start it again from its callback", kind_name(*self->data));
+        return nullptr;
+    }
     std::shared_ptr<AnimationSequence> keep = self->data;
     if (!keep->start()) return nullptr;
     return Py_NewRef((PyObject*)self);
@@ -292,6 +328,12 @@ PyObject* PyAnimationSequence::complete(PyAnimationSequenceObject* self, PyObjec
 {
     if (!ready(self, "complete()")) return nullptr;
     if (McRFPy_API::propagatePendingExit()) return nullptr;   // #557
+    if (self->data->inRun()) {
+        PyErr_Format(PyExc_RuntimeError,
+            "cannot complete() this %s from inside its own run (a step of it is running): "
+            "stop() it instead", kind_name(*self->data));
+        return nullptr;
+    }
     std::shared_ptr<AnimationSequence> keep = self->data;
     if (!keep->complete()) return nullptr;
     Py_RETURN_NONE;
@@ -348,7 +390,7 @@ PyMethodDef PyAnimationSequence::methods[] = {
                    "callback). Claims every (target, property) the steps animate. Steps that take "
                    "no time run now.")
          MCRF_RETURNS("self, so `AnimationChain(...).start()` keeps a reference if you want one")
-         MCRF_RAISES("RuntimeError", "it is a step of another chain or group, or a step's target no longer exists")
+         MCRF_RAISES("RuntimeError", "it is a step of another chain or group, a step's target no longer exists, or it is called from inside its own run (one of its steps); start it again from its callback instead")
          MCRF_NOTE("An exception raised by a callable step run now propagates, and the run is stopped.")
      )},
     {"stop", (PyCFunction)stop, METH_NOARGS,
@@ -364,7 +406,7 @@ PyMethodDef PyAnimationSequence::methods[] = {
          MCRF_DESC("Run the rest of this pass at once, in order: animations jump to their end "
                    "values, callables are called; a loop ends. Then the callback is called. "
                    "Does nothing if it is not running.")
-         MCRF_RAISES("RuntimeError", "it is a step of another chain or group")
+         MCRF_RAISES("RuntimeError", "it is a step of another chain or group, or it is called from inside its own run (one of its steps)")
      )},
     {NULL}
 };
