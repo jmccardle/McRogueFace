@@ -10,6 +10,9 @@ write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=None
          of 16-float column-major matrices
   joint_override  a joint index written into every vertex instead of the box's (#796)
   matrix_nodes    write each bone's rest pose as a node "matrix" instead of T / R / S
+  joint_order     the skin's "joints" array as bone indices (default: bone order). Bones stay
+                  the nodes they are; vertex joints and the inverse bind matrices (still given
+                  per bone in `ibm`) are written in this order (#798)
 
 The file is a .gltf with its buffer in a data URI; only the standard library is used.
 """
@@ -50,7 +53,9 @@ def trs_matrix(t, r, s):
 
 
 def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=None,
-                       matrix_nodes=False):
+                       matrix_nodes=False, joint_order=None):
+    order = list(range(len(bones))) if joint_order is None else list(joint_order)
+    assert sorted(order) == list(range(len(bones))), "joint_order must permute the bones"
     pos, nrm, jnt, idx = [], [], [], []
     for center, half, joint in boxes:
         for n, corners in _box(center, half):
@@ -58,7 +63,7 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
             for c in corners:
                 pos.append(c)
                 nrm.append(n)
-                jnt.append(joint if joint_override is None else joint_override)
+                jnt.append(order.index(joint) if joint_override is None else joint_override)
             idx += [b, b + 1, b + 2, b, b + 2, b + 3]
     n = len(pos)
     views, accessors = [], []
@@ -100,10 +105,11 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
             roots.append(1 + i)
         else:
             nodes[1 + parent].setdefault("children", []).append(1 + i)
-    skin = {"joints": [1 + i for i in range(len(bones))]}
+    skin = {"joints": [1 + b for b in order]}
     if ibm is not None:
-        skin["inverseBindMatrices"] = acc(b"".join(struct.pack("<16f", *m) for m in ibm),
-                                          FLOAT, "MAT4", len(ibm))
+        written = [ibm[b] for b in order] if len(ibm) == len(order) else ibm
+        skin["inverseBindMatrices"] = acc(b"".join(struct.pack("<16f", *m) for m in written),
+                                          FLOAT, "MAT4", len(written))
 
     animations = []
     for clip_name, channels in (clips or {}).items():

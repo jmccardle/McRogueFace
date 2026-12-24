@@ -1239,6 +1239,17 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
         return nullptr;
     }
 
+    // #798: the skeleton composes bones in index order, so its bones are the skin's joints
+    // in parent-first order; bone_of_joint maps a file joint index to its bone. Everything
+    // that names a joint (vertex joints, inverse bind matrices, clip channels) is remapped.
+    std::vector<int> bone_of_joint;
+    if (model->has_skeleton_ && !jointOrder(&data->skins[0], data->nodes_count, bone_of_joint)) {
+        lastError_ = path + ": " + lastError_;
+        lastErrorIsValue_ = true;
+        cgltf_free(data);
+        return nullptr;
+    }
+
     // Track all vertices for bounds calculation
     std::vector<MeshVertex> allVertices;
 
@@ -1351,7 +1362,7 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
             if (isSkinned) {
                 // #796: every joint index must name a joint of the skin (weighted or not: the
-                // shader reads u_bones at all four)
+                // shader reads u_bones at all four); then it becomes its bone's index (#798)
                 for (size_t v = 0; v < joints.size(); ++v) {
                     const float* j = &joints[v].x;
                     for (int c = 0; c < 4; ++c) {
@@ -1365,6 +1376,10 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                             return nullptr;
                         }
                     }
+                    joints[v] = vec4(float(bone_of_joint[static_cast<size_t>(j[0])]),
+                                     float(bone_of_joint[static_cast<size_t>(j[1])]),
+                                     float(bone_of_joint[static_cast<size_t>(j[2])]),
+                                     float(bone_of_joint[static_cast<size_t>(j[3])]));
                 }
                 // Create skinned mesh with bone data
                 std::vector<SkinnedVertex> skinnedVertices;
@@ -1413,8 +1428,8 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     // Load skeleton and animations if present
     if (model->has_skeleton_) {
-        model->loadSkeleton(data);
-        model->loadAnimations(data);
+        model->loadSkeleton(data, bone_of_joint);
+        model->loadAnimations(data, bone_of_joint);
     }
 
     cgltf_free(data);
@@ -1440,7 +1455,43 @@ int Model3D::findJointIndex(void* cgltf_skin_ptr, void* node_ptr)
     return -1;
 }
 
-void Model3D::loadSkeleton(void* cgltf_data_ptr)
+bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<int>& bone_of_joint)
+{
+    cgltf_skin* skin = static_cast<cgltf_skin*>(cgltf_skin_ptr);
+    const size_t n = skin->joints_count;
+    // A node cycle (cgltf_validate is not run, so the parse does not refuse one) would make
+    // the parent walk below endless: a chain longer than the node count is a cycle.
+    for (size_t i = 0; i < n; ++i) {
+        size_t steps = 0;
+        for (const cgltf_node* p = skin->joints[i]->parent; p; p = p->parent) {
+            if (++steps > node_count) {
+                const char* name = skin->joints[i]->name;
+                lastError_ = std::string("skin joint ") + std::to_string(i) +
+                             (name ? std::string(" ('") + name + "')" : std::string()) +
+                             " is in a node cycle; a skeleton's parents must form a tree";
+                return false;
+            }
+        }
+    }
+    // A joint's parent is its node's parent when that is a joint of the skin; otherwise the
+    // joint is a root (a non-joint ancestor's transform is not part of the skeleton).
+    std::vector<int> parent(n);
+    for (size_t i = 0; i < n; ++i) parent[i] = findJointIndex(skin, skin->joints[i]->parent);
+    // Stable parent-first order: each joint in file order, after its unplaced ancestors. A
+    // file already parent-first keeps its order. (No joint cycle: the node walk refused one.)
+    bone_of_joint.assign(n, -1);
+    int next = 0;
+    std::vector<int> chain;
+    for (size_t i = 0; i < n; ++i) {
+        chain.clear();
+        for (int j = static_cast<int>(i); j >= 0 && bone_of_joint[j] < 0; j = parent[j])
+            chain.push_back(j);
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) bone_of_joint[*it] = next++;
+    }
+    return true;
+}
+
+void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     if (!data || data->skins_count == 0) {
@@ -1454,21 +1505,18 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     skeleton_.bones.resize(skin->joints_count);
     default_bone_transforms_.resize(skin->joints_count);
 
-    // Load bone hierarchy
+    // Load bone hierarchy: file joint i is bone bone_of_joint[i], parents first (#798)
     for (size_t i = 0; i < skin->joints_count; i++) {
         cgltf_node* joint = skin->joints[i];
-        Bone& bone = skeleton_.bones[i];
+        const int b = bone_of_joint[i];
+        Bone& bone = skeleton_.bones[b];
 
         // Name
         bone.name = joint->name ? joint->name : ("bone_" + std::to_string(i));
 
         // Find parent index
-        bone.parent_index = findJointIndex(skin, joint->parent);
-
-        // Track root bones
-        if (bone.parent_index < 0) {
-            skeleton_.root_bones.push_back(static_cast<int>(i));
-        }
+        const int parent_joint = findJointIndex(skin, joint->parent);
+        bone.parent_index = parent_joint < 0 ? -1 : bone_of_joint[parent_joint];
 
         // Local transform, and its components (#795)
         if (joint->has_matrix) {
@@ -1500,7 +1548,10 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             bone.rest_scale = s;
         }
 
-        default_bone_transforms_[i] = bone.local_transform;
+        default_bone_transforms_[b] = bone.local_transform;
+    }
+    for (size_t b = 0; b < skeleton_.bones.size(); b++) {
+        if (skeleton_.bones[b].parent_index < 0) skeleton_.root_bones.push_back(static_cast<int>(b));
     }
 
     // Inverse bind matrices. A skin with no accessor for them (or a short one) would
@@ -1511,8 +1562,8 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
     {
         std::vector<mat4> bind_global;
         skeleton_.computeGlobalTransforms(default_bone_transforms_, bind_global);
-        for (size_t i = 0; i < skin->joints_count; i++) {
-            skeleton_.bones[i].inverse_bind_matrix = bind_global[i].inverse();
+        for (size_t b = 0; b < skeleton_.bones.size(); b++) {
+            skeleton_.bones[b].inverse_bind_matrix = bind_global[b].inverse();
         }
     }
     if (skin->inverse_bind_matrices) {
@@ -1521,9 +1572,9 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr)
             float mat_data[16];
             cgltf_accessor_read_float(ibm, i, mat_data, 16);
 
-            // cgltf gives us column-major matrices (same as our mat4)
+            // cgltf gives us column-major matrices (same as our mat4); entry i is joint i's
             for (int j = 0; j < 16; j++) {
-                skeleton_.bones[i].inverse_bind_matrix.m[j] = mat_data[j];
+                skeleton_.bones[bone_of_joint[i]].inverse_bind_matrix.m[j] = mat_data[j];
             }
         }
     }
@@ -1550,7 +1601,7 @@ void Model3D::computeRestIsBind()
 // Animation Loading from glTF
 // =============================================================================
 
-void Model3D::loadAnimations(void* cgltf_data_ptr)
+void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     if (!data || data->skins_count == 0) return;
@@ -1571,9 +1622,9 @@ void Model3D::loadAnimations(void* cgltf_data_ptr)
             if (!sampler || !chan->target_node) continue;
 
             AnimationChannel channel;
-            channel.bone_index = findJointIndex(skin, chan->target_node);
-
-            if (channel.bone_index < 0) continue;  // Not a bone we're tracking
+            const int joint = findJointIndex(skin, chan->target_node);
+            if (joint < 0) continue;  // Not a bone we're tracking
+            channel.bone_index = bone_of_joint[joint];   // #798: the joint's bone
 
             // Determine path type
             switch (chan->target_path) {
@@ -2942,11 +2993,14 @@ PyGetSetDef Model3D::getsetters[] = {
     {"animation_clips", get_animation_clips, NULL, "List of animation clip names (list[str], read-only)", NULL},
     {"bone_names", get_bone_names, NULL,
      MCRF_PROPERTY(bone_names,
-         "Bone names (tuple[str, ...], read-only), by bone index. A glTF joint with no name is "
-         "'bone_<index>'. Empty for a model without a skeleton."), NULL},
+         "Bone names (tuple[str, ...], read-only), by bone index. Bones are parent-first: a glTF "
+         "skin that lists a child joint before its parent is reordered at load (one already "
+         "parent-first keeps its order). A glTF joint with no name is 'bone_<joint index in the "
+         "file>'. Empty for a model without a skeleton."), NULL},
     {"bone_parents", get_bone_parents, NULL,
      MCRF_PROPERTY(bone_parents,
-         "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone."), NULL},
+         "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone. "
+         "A parent always has a smaller index than its children."), NULL},
     {"bone_rest", get_bone_rest, NULL,
      MCRF_PROPERTY(bone_rest,
          "Each bone's rest pose relative to its parent (tuple[tuple[tuple[float, float, float], "

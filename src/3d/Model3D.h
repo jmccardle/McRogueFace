@@ -81,7 +81,8 @@ struct Skeleton {
         return found;
     }
 
-    /// Compute global (model-space) transforms for all bones
+    /// Compute global (model-space) transforms for all bones, in index order: every parent
+    /// is an earlier bone (from_mesh refuses otherwise; the glTF loader reorders, #798)
     void computeGlobalTransforms(const std::vector<mat4>& local_transforms,
                                   std::vector<mat4>& global_out) const {
         global_out.resize(bones.size());
@@ -497,9 +498,13 @@ private:
     void uploadPending();
 
     // glTF loading helpers
-    void loadSkeleton(void* cgltf_data);     // void* to avoid header dependency
-    void loadAnimations(void* cgltf_data);
-    int findJointIndex(void* cgltf_skin, void* node);
+    // void* to avoid header dependency. bone_of_joint: file joint index -> bone (#798)
+    void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint);
+    void loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint);
+    // #798: parent-first bone order for a skin's joints (file joint -> bone); false (and
+    // lastError_) for a node cycle. Computed once, at load.
+    static bool jointOrder(void* cgltf_skin, size_t node_count, std::vector<int>& bone_of_joint);
+    static int findJointIndex(void* cgltf_skin, void* node);
 };
 
 /// Bulk numeric input (#621, #791): a buffer (float32 verbatim; float64 and integer formats
