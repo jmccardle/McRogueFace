@@ -11,7 +11,7 @@ options, testing, performance and the limits.
 are not part of the 1.0 API freeze. They can change in a minor release.
 
 The examples come from the snippet library (`tests/snippets/520_3d_hello.py` to
-`531_3d_moving_parts.py`), where each one runs as a test; `tests/integration/guide_3d_recipes_test.py`
+`533_3d_bone_animation.py`), where each one runs as a test; `tests/integration/guide_3d_recipes_test.py`
 drives their callbacks and checks what the guide says they do. In the examples, `vp` is a
 `Viewport3D` and `scene` a `Scene`.
 
@@ -21,6 +21,7 @@ drives their callbacks and checks what the guide says they do. In the examples, 
 | point the camera, set the view distance | section 3 |
 | make ground from a height map | section 4 |
 | place models | sections 5 and 6 |
+| pose or animate a skeleton, build a skinned model in code | section 6, "Bones" |
 | build with blocks, or drive a vehicle | section 7 |
 | move characters on a grid, click to walk | section 8 |
 | build a vehicle or a crane from parts | section 8, "Moving parts" |
@@ -222,7 +223,8 @@ primitives centred on their origin, with `color` baked into their vertices (defa
 12) stand on the y axis, centred on the origin, capped, with flat-shaded sides.
 
 `Model3D.from_mesh(vertices, faces, *, face_colors, vertex_colors, uvs, normals, smooth,
-unlit, texture, name)` builds a model from your own data: `vertices` are `(x, y, z)` in the model's
+unlit, texture, name, bones, joints, weights)` builds a model from your own data (`bones`,
+`joints` and `weights` make it skinned: section 6, "Bones"): `vertices` are `(x, y, z)` in the model's
 own space (their origin is the pivot it is placed and rotated about), and each face is 3 or
 more vertex indices forming a planar, convex polygon. Counter-clockwise seen from outside is
 the front (+y up, +z forward, as everywhere here); back faces are not drawn, so a card meant to
@@ -381,6 +383,249 @@ static faceted mesh with UVs and vertex colours, and `sprout.glb`, a skinned sta
 joints (`root`, `mid`, `tip`) and the clips `idle` (2 s, a gentle sway) and `walk` (0.8 s, a
 strong nod). Both stand on y = 0 with +Y up. They are the project's own work, written by
 `tools/build_sample_models.py`; read it for a small, complete example of a skinned glTF file.
+
+### Bones: posing a skeleton from code
+
+A skeleton is a tree of bones: each bone has a transform relative to its parent, so turning a
+bone carries every bone below it. A skinned model's vertices each follow up to 4 bones, mixed
+by weight, so the mesh bends where the bones meet.
+
+A skinned model's skeleton is readable from Python: `bone_names` (by bone index),
+`bone_parents` (each bone's parent index, -1 for a root), `bone_rest` (each bone's rest pose
+relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. An
+`Entity3D` holding the model can pose any bone, and a pose works whether a clip plays or not.
+
+**Rotations are quaternions `(x, y, z, w)`, w last,** as in glTF (not `(w, x, y, z)`). A
+turn of `a` radians about a unit axis `(ax, ay, az)` is
+`(ax * sin(a/2), ay * sin(a/2), az * sin(a/2), cos(a/2))`; the identity is `(0, 0, 0, 1)`. A
+quaternion you pass is made unit length; a zero one raises `ValueError`.
+The sprout examples below share this setup: `sprout_at(x)` stands a sample sprout side-on at
+`x`, `ease` is the easing their animations use, and `turn(axis, degrees)` makes a quaternion.
+
+<!-- snippet: 533_3d_bone_animation region=setup -->
+```python
+import math
+
+# Three sprouts, turned side-on so that a turn about the bones' X axis shows.
+sprout_model = mcrfpy.Model3D("assets/models/sprout.glb")
+ease = mcrfpy.Easing.EASE_IN_OUT
+
+
+def sprout_at(x):
+    e = mcrfpy.Entity3D(model=sprout_model)
+    vp.entities.append(e)
+    e.world_x, e.world_y, e.world_z = x, 0.0, 0.0
+    e.rotation = 90.0
+    return e
+
+
+# A rotation is a quaternion (x, y, z, w), w last as in glTF. A turn of `degrees` about an axis:
+def turn(axis, degrees):
+    h = math.radians(degrees) / 2
+    x, y, z = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis]
+    return (x * math.sin(h), y * math.sin(h), z * math.sin(h), math.cos(h))
+
+
+print(sprout_model.bone_names, sprout_model.bone_parents)  # ('root', 'mid', 'tip') (-1, 0, 1)
+print(sprout_model.bone_rest[1])    # mid: ((0.0, 0.5, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+```
+<!-- /snippet -->
+
+**A skinned model built in code.** `Model3D.from_mesh(..., bones=, joints=, weights=)` makes
+the model skinned. `bones` is one `(name, parent[, translation[, rotation[, scale]]])` per
+bone: the rest pose, relative to the parent, whose index must be -1 (a root) or an earlier
+bone's. Names are unique, not empty and not all digits (see the index rule below); at most 64
+bones. The vertices are given in the rest pose. `joints` gives each vertex 1 to 4 bone
+indices and `weights` as many weights (0 or more, not all zero, normalised to sum 1). As with
+the other arrays, `joints` and `weights` may be buffers, 4 values per vertex.
+
+<!-- snippet: 532_3d_tentacle region=build -->
+```python
+# A tentacle: a square tube 3 units tall in 6 segments, on a chain of 6 bones up +Y.
+SEGMENTS = 6
+LENGTH = 0.5            # one segment, and each bone's offset from its parent
+
+# One (name, parent, translation, rotation, scale) per bone: the rest pose, relative to the
+# parent; rotation and scale may be left off (and translation). Parent -1 is a root; any other
+# parent is an earlier bone.
+bones = [("seg0", -1)] + [("seg%d" % i, i - 1, (0.0, LENGTH, 0.0)) for i in range(1, SEGMENTS)]
+
+# The vertices are given in the rest pose: a ring of 4 corners where each bone starts, and one
+# at the tip, narrowing as it goes up. A ring between two segments is shared half and half by
+# the bones on either side of it, so the tube bends smoothly at the joints.
+vertices, joints, weights = [], [], []
+for ring in range(SEGMENTS + 1):
+    y = ring * LENGTH
+    half = 0.25 * (1.0 - 0.75 * ring / SEGMENTS)
+    for x, z in ((-half, -half), (half, -half), (half, half), (-half, half)):
+        vertices.append((x, y, z))
+        if ring == 0:
+            joints.append((0,)); weights.append((1.0,))
+        elif ring == SEGMENTS:
+            joints.append((SEGMENTS - 1,)); weights.append((1.0,))
+        else:
+            joints.append((ring - 1, ring)); weights.append((0.5, 0.5))
+
+# Four sides per segment (counter-clockwise seen from outside), banded, and a cap on the tip.
+faces, colors = [], []
+for seg in range(SEGMENTS):
+    lo, hi = 4 * seg, 4 * (seg + 1)
+    for c in range(4):
+        n = (c + 1) % 4
+        faces.append((lo + c, hi + c, hi + n, lo + n))
+        colors.append((190, 80, 170) if seg % 2 == 0 else (230, 140, 200))
+tip = 4 * SEGMENTS
+faces.append((tip, tip + 3, tip + 2, tip + 1))
+colors.append((250, 200, 230))
+
+tentacle_model = mcrfpy.Model3D.from_mesh(vertices, faces, face_colors=colors, name="tentacle",
+                                          bones=bones, joints=joints, weights=weights)
+print(tentacle_model.bone_names)        # ('seg0', 'seg1', 'seg2', 'seg3', 'seg4', 'seg5')
+print(tentacle_model.bone_parents)      # (-1, 0, 1, 2, 3, 4)
+print(tentacle_model.bone_index("seg3"))    # 3
+
+tentacle = mcrfpy.Entity3D(model=tentacle_model)
+vp.entities.append(tentacle)
+tentacle.world_x, tentacle.world_y, tentacle.world_z = 0.0, 0.0, 0.0
+```
+<!-- /snippet -->
+
+**Posing.** `entity.set_bone_pose(bone, rotation=, translation=, scale=)` poses one bone
+(a name or an index), relative to its parent bone; give any of the three components.
+`get_bone_pose(bone)` returns `(rotation, translation, scale)`, `None` for a component the
+pose does not set. `clear_bone_pose(bone)` drops one bone's pose, and `clear_bone_pose()`
+every bone's. A pose is the entity's own: entities sharing a model each hold their own. It is
+kept when `anim_clip` changes, and dropped when the entity's `model` changes.
+
+**A pose replaces, it does not add.** Each component a pose sets takes the place of the rest
+value (and of the clip's): it is not an offset from it. A bone's rest translation is usually
+its distance from its parent, so on the tentacle `translation=(0, 0.1, 0)` would put bone 3
+0.1 above bone 2 instead of 0.5, and squash that segment. To move a bone from where it rests,
+start from `bone_rest`:
+
+<!-- snippet: 532_3d_tentacle region=rest -->
+```python
+# A pose REPLACES the rest value of each component it sets; it is not added to it. Bone 3
+# rests 0.5 above bone 2, so translation=(0, 0.1, 0) would put it 0.1 above bone 2 and
+# squash that segment. To move a bone from where it rests, start from bone_rest:
+(t, rotation, scale) = tentacle_model.bone_rest[3]
+tentacle.set_bone_pose(3, translation=(t[0], t[1] + 0.15, t[2]))   # bone 3 and up rise 0.15
+```
+<!-- /snippet -->
+
+For a pose that changes every frame, `set_bone_poses(indices, rotations=, translations=,
+scales=)` sets many bones in one call: `indices` are bone indices, and each component given
+has 4 (rotation) or 3 floats per index. Each may be a sequence of tuples or a C-contiguous
+buffer (`array('f')`, a numpy float32 array, 1-D or N x 4 / N x 3), which is read as it is
+(float64 and integer buffers are converted by value). If anything is wrong, it raises and
+sets nothing. Fill the buffers in place and a frame allocates nothing;
+`tests/benchmarks/bone_pose_bench.py` times a 54-bone skeleton posed this way every frame.
+
+<!-- snippet: 532_3d_tentacle region=pose -->
+```python
+import array
+import math
+
+# One call poses every bone: set_bone_poses(indices, rotations=...) takes bone indices and one
+# quaternion (x, y, z, w) per index. Here both are buffers, filled in place every frame, so a
+# frame allocates nothing; lists of tuples work too.
+indices = array.array("I", range(SEGMENTS))
+rotations = array.array("f", [0.0] * (4 * SEGMENTS))
+
+
+def sway(t):
+    """A wave running up the tentacle: each bone turns about Z, relative to its parent."""
+    for i in range(SEGMENTS):
+        angle = 0.3 * math.sin(2.0 * t - 0.9 * i)          # radians
+        rotations[4 * i + 2] = math.sin(angle / 2)          # a turn of `angle` about Z is
+        rotations[4 * i + 3] = math.cos(angle / 2)          # (0, 0, sin(a/2), cos(a/2))
+    tentacle.set_bone_poses(indices, rotations=rotations)
+
+
+sway(0.0)
+swaying = mcrfpy.Timer("sway", lambda timer, runtime: sway(runtime / 1000.0), 16)
+```
+<!-- /snippet -->
+
+**Layers, per component.** What a bone draws is its rest pose, replaced by the playing clip
+where the clip has a channel, replaced by the entity's pose where the pose sets one. Each of
+rotation, translation and scale is decided on its own: a pose that sets only a rotation leaves
+the clip's translation and scale in place, and every bone the pose does not name plays the
+clip as before. Clear the pose and the clip (or, with no clip, the rest pose) shows through.
+
+<!-- snippet: 533_3d_bone_animation region=override -->
+```python
+# A pose goes over a playing clip, one component of one bone at a time: this sprout walks,
+# but its tip's rotation is ours. The tip's translation and scale, and the other bones,
+# still come from the clip.
+walker = sprout_at(-1.2)
+walker.anim_clip = "walk"
+walker.anim_loop = True
+walker.set_bone_pose("tip", rotation=turn("x", -70))
+print(walker.get_bone_pose("tip"))      # ((-0.574, 0.0, 0.0, 0.819), None, None), rounded
+```
+<!-- /snippet -->
+
+**Animating bones.** `animate()` takes three properties per bone:
+`"bone[NAME].rotation"` (a quaternion target, slerped along the shortest path),
+`"bone[NAME].translation"` and `"bone[NAME].scale"` (`(x, y, z)` targets, interpolated
+linearly). They write the pose layer, as `set_bone_pose` would. `NAME` is a bone name or an
+index. **A `NAME` of digits only is always an index:** `bone[2]` is the third bone, even if
+some other bone is named `"2"`. A glTF file may have such names; reach those bones with
+`Model3D.bone_index("2")`, which looks up names only. `from_mesh` refuses an all-digit name,
+so a model you build has none. However it was written, the animation's property, and what its
+callback receives, is spelt with the index: `"bone[2].rotation"`.
+
+<!-- snippet: 533_3d_bone_animation region=index -->
+```python
+# bone[NAME] takes a bone's name or its index (its place in bone_names). A NAME of digits
+# only is always an index: bone[2] is "tip" here.
+nodder = sprout_at(0.0)
+nodder.set_bone_pose(2, rotation=turn("x", -40))         # bent one way...
+nodder.animate("bone[2].rotation", turn("x", 40), 1.5, ease)    # ...nods to the other
+print(sprout_model.bone_index("tip"))   # 2: the index of a name (also for a bone named "12")
+```
+<!-- /snippet -->
+
+The same properties are steps of an `mcrfpy.AnimationChain` or `mcrfpy.AnimationGroup`, so a
+looping motion is one call that the engine runs with no Python per frame, and that needs no
+reference kept:
+
+<!-- snippet: 533_3d_bone_animation region=breathe -->
+```python
+# A looping breath, started once and run by the engine: it starts full (the upper stalk
+# swollen, the bud lifted), breathes out, breathes in, and again. Each step is what
+# animate() takes, and starts from wherever the bone is.
+breather = sprout_at(1.2)
+breather.set_bone_pose("mid", scale=(1.4, 1.15, 1.4))
+breather.set_bone_pose("tip", rotation=turn("x", -25))
+mcrfpy.AnimationChain(
+    mcrfpy.AnimationGroup(
+        (breather, "bone[mid].scale", (1.0, 1.0, 1.0), 1.2, ease),
+        (breather, "bone[tip].rotation", turn("x", 0), 1.2, ease)),
+    mcrfpy.AnimationGroup(
+        (breather, "bone[mid].scale", (1.4, 1.15, 1.4), 1.2, ease),
+        (breather, "bone[tip].rotation", turn("x", -25), 1.2, ease)),
+    loop=True,
+).start()
+```
+<!-- /snippet -->
+
+**Who owns a bone component.** An animation holds the bone component it animates (one bone's
+rotation, translation or scale; a name and its index are the same component). Writing that
+component yourself, with `set_bone_pose`, `set_bone_poses` or `clear_bone_pose`, stops the
+`animate()` animation holding it.
+
+**Chains and groups** claim a bone component only while one of their steps is animating it;
+delays, callables and the time between steps leave it free. If anything else takes that
+component while a step holds it (an `animate()` on it, `set_bone_pose()`, `set_bone_poses()`
+or `clear_bone_pose()`, or one of the chain's own callables), only that step is cancelled: it
+stops writing, its time still runs out, and the rest of the chain (later steps on the same
+bone included, and the next pass of a loop) runs on schedule. An
+`animate(..., conflict_mode='queue')` waits for the current step to end, then goes next; if
+the chain's next step on that component starts at the same moment, that step is the one
+cancelled, and the chain carries on. `conflict_mode='error'` raises only while a step holds
+the component.
 
 ---
 
@@ -1120,8 +1365,8 @@ xvfb-run -a mcrogueface --headless --exec tests/snippets/520_3d_hello.py --scree
 ## 14. Platforms
 
 Desktop (Linux, Windows) is where this guide's behaviour is tested. The web build runs the same
-3D code and the same shader source on WebGL 2; snippets 520-531 are compared with the desktop
-by the snippet diff (a triage tool, not a gate), and `run_wasm_tests.py::viewport3d_pixels`
+3D code and the same shader source on WebGL 2; snippets 520-533 are compared with the desktop
+by the snippet diff (a triage tool, not a gate; 532-533 have not been diffed on web yet), and `run_wasm_tests.py::viewport3d_pixels`
 checks one scene's pixels: see `docs/web-parity-matrix.md`.
 
 ---
@@ -1162,6 +1407,7 @@ not surprised.
 - **Voxel materials** draw opaque whatever their alpha; `sprite_index` on a material is
   stored but voxels are not textured.
 - **glTF:** no node transforms, materials or textures (section 6).
+- **At most 64 bones** in a skinned model, glTF or `from_mesh`; more raise `ValueError`.
 - **Mesh instances** cannot be moved or removed one at a time (section 5).
 - **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,
   `global_bounds`, `global_position`, `hovered`, and the hover callbacks `on_enter`,
@@ -1177,8 +1423,8 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `update_visibility()`, `at()`; `animate()` |
-| `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
+| `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips`; `from_mesh()`; `bone_count`, `bone_names`, `bone_parents`, `bone_rest`, `bone_index()` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
 | `MeshInstance` | `id`, `layer`, `model`, `pos`, `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`; `remove()` |

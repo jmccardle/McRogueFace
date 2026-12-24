@@ -81,6 +81,8 @@ recipe | 3D | Entities | 527_3d_entities
 recipe | 3D | Billboards | 528_3d_billboards
 recipe | 3D | Lighting | 529_3d_lighting
 recipe | 3D | PS1 look | 530_3d_ps1_look
+recipe | 3D | Skinned tentacle | 532_3d_tentacle
+recipe | 3D | Bone animation | 533_3d_bone_animation
 
 recipe | Terminal and Audio | Terminal: hello | 510_terminal_hello
 recipe | Terminal and Audio | Terminal: a program | 512_terminal_program

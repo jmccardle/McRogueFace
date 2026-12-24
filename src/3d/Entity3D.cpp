@@ -2102,15 +2102,17 @@ PyMethodDef Entity3D::methods[] = {
                   "scale: tuple[float, float, float] | None = None)", "None"),
          MCRF_DESC("Pose one bone of this entity's skinned model, relative to its parent bone. Each "
                    "component given replaces that component of the playing clip (or of the rest pose "
-                   "with no clip); the others fall through. Held until clear_bone_pose(); entities "
-                   "sharing a model each hold their own pose.")
+                   "with no clip); the others fall through. Held until clear_bone_pose() or until entity.model is "
+                   "assigned (which drops every pose); changing anim_clip keeps it. Entities sharing a "
+                   "model each hold their own pose.")
          MCRF_ARGS_START
          MCRF_ARG("bone", "A bone name or index (Model3D.bone_names)")
          MCRF_ARG("rotation", "A quaternion (x, y, z, w), w last as in glTF; made unit length")
          MCRF_ARG("translation", "(x, y, z) in the parent bone's space")
          MCRF_ARG("scale", "(sx, sy, sz), every factor finite and non-zero (negative mirrors)")
-         MCRF_RAISES("ValueError", "no skeleton, an unknown bone, no component given, a wrong length, a non-finite "
-                     "number, a zero quaternion or a scale factor <= 0; TypeError: a value of the wrong type")
+         MCRF_RAISES("ValueError", "no skeleton, an unknown bone, no component given, a wrong length, a NaN or "
+                     "inf value, a zero quaternion or a zero scale factor (a negative one is accepted and "
+                     "mirrors); TypeError: a value of the wrong type")
          MCRF_NOTE("Setting a component an animate('bone[...]...') animation holds stops that animation; an AnimationChain or AnimationGroup step that holds it is cancelled (only that step).")
      )},
     {"set_bone_poses", (PyCFunction)Entity3D::py_set_bone_poses, METH_VARARGS | METH_KEYWORDS,
@@ -2127,7 +2129,8 @@ PyMethodDef Entity3D::methods[] = {
          MCRF_ARG("translations", "3 floats per index")
          MCRF_ARG("scales", "3 floats per index, every factor finite and non-zero")
          MCRF_RAISES("ValueError", "no skeleton, an index that is not a bone, no component given, a length that is "
-                     "not 4 / 3 per index, a non-finite number, a zero quaternion or a scale <= 0. "
+                     "not 4 / 3 per index, a NaN or inf value, a zero quaternion or a zero scale factor (a negative "
+                     "one is accepted and mirrors). "
                      "Nothing is set when it raises")
      )},
     {"clear_bone_pose", (PyCFunction)Entity3D::py_clear_bone_pose, METH_VARARGS | METH_KEYWORDS,
