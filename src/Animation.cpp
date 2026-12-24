@@ -901,14 +901,20 @@ void* AnimationManager::getAnimationTarget(const std::shared_ptr<Animation>& ani
     return anim ? anim->getTargetPtr() : nullptr;
 }
 
+// #804: a lock is held while its animation runs: one that is complete or stopped holds
+// nothing, however many references (a Python Animation object) keep it alive.
+static bool lockHeld(const std::weak_ptr<Animation>& lock) {
+    auto anim = lock.lock();
+    return anim && !anim->isComplete();
+}
+
 bool AnimationManager::isPropertyAnimating(void* target, const std::string& property) const {
     if (!target) return false;
     PropertyKey key{target, property};
     if (claimHolder(key)) return true;   // #797: a running chain or group claims it
     auto it = propertyLocks.find(key);
     if (it == propertyLocks.end()) return false;
-    // Check if the animation is still valid
-    return !it->second.expired();
+    return lockHeld(it->second);
 }
 
 // #797, #800 -----------------------------------------------------------------
@@ -946,14 +952,14 @@ bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
     // the step yields to it.
     if (auto h = handoffs.find(key); h != handoffs.end()) {
         auto queued = h->second.lock();
-        const bool yields = queued && !queued->isStopped() && lockIt != propertyLocks.end()
+        const bool yields = queued && !queued->isComplete() && lockIt != propertyLocks.end()
                             && lockIt->second.lock() == queued;
         handoffs.erase(h);   // only the first step to begin at the handover gives way
         if (yields) return false;
     }
     // An animation on the property is replaced, as addAnimation()'s REPLACE does.
     if (lockIt != propertyLocks.end()) {
-        if (auto existing = lockIt->second.lock(); existing && !existing->isStopped()) {
+        if (auto existing = lockIt->second.lock(); existing && !existing->isComplete()) {
             if (isUpdating) {
                 existing->stop();
             } else {
@@ -978,7 +984,7 @@ bool AnimationManager::handOff(const PropertyKey& key) {
     // Queued before this update (oldest first), then queued during it (no lock of their own:
     // a 'replace' made during the update holds its lock, or was stopped).
     for (auto it = animationQueue.begin(); it != animationQueue.end(); ++it) {
-        if (!(it->first == key) || !it->second || it->second->isStopped()
+        if (!(it->first == key) || !it->second || it->second->isComplete()
             || !it->second->hasValidTarget()) continue;
         next = it->second;
         animationQueue.erase(it);
@@ -987,7 +993,7 @@ bool AnimationManager::handOff(const PropertyKey& key) {
     }
     if (!next) {
         for (const auto& anim : pendingAnimations) {
-            if (!anim || anim->isStopped() || !anim->hasValidTarget()) continue;
+            if (!anim || anim->isComplete() || !anim->hasValidTarget()) continue;
             if (anim->getTargetPtr() != key.target || anim->getTargetProperty() != key.property)
                 continue;
             next = anim;
@@ -1041,7 +1047,7 @@ std::vector<std::shared_ptr<AnimationSequence>> AnimationManager::runningSequenc
 void AnimationManager::cleanupPropertyLocks() {
     // Remove expired locks
     for (auto it = propertyLocks.begin(); it != propertyLocks.end(); ) {
-        if (it->second.expired()) {
+        if (!lockHeld(it->second)) {   // #804
             it = propertyLocks.erase(it);
         } else {
             ++it;
@@ -1057,7 +1063,7 @@ void AnimationManager::processQueue() {
 
         // Check if property is now free
         auto lockIt = propertyLocks.find(key);
-        bool propertyFree = ((lockIt == propertyLocks.end()) || lockIt->second.expired())
+        bool propertyFree = ((lockIt == propertyLocks.end()) || !lockHeld(lockIt->second))
                             && !claimHolder(key);   // #797
 
         if (anim && anim->isStopped()) {
@@ -1116,11 +1122,8 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     auto existingIt = propertyLocks.find(key);
     // A stopped animation never writes again (#736): it is only waiting for update() to
     // sweep it, so it neither conflicts with the new one nor gets completed to its end value.
-    bool hasExisting = (existingIt != propertyLocks.end()) && !existingIt->second.expired();
-    if (hasExisting) {
-        auto holder = existingIt->second.lock();
-        if (holder && holder->isStopped()) hasExisting = false;
-    }
+    // #804: one that finished holds nothing either, even while Python keeps it.
+    bool hasExisting = (existingIt != propertyLocks.end()) && lockHeld(existingIt->second);
 
     if (hasExisting) {
         auto existingAnim = existingIt->second.lock();
@@ -1231,7 +1234,7 @@ void AnimationManager::update(float deltaTime) {
                 bool isLockHolder = (lockIt != propertyLocks.end()) &&
                                    (lockIt->second.lock() == anim);
                 bool propertyFree = ((lockIt == propertyLocks.end()) ||
-                                   lockIt->second.expired()) && !claimHolder(key);
+                                   !lockHeld(lockIt->second)) && !claimHolder(key);
 
                 if (isLockHolder || propertyFree) {
                     // This animation owns the lock or property is free - add it. One without
