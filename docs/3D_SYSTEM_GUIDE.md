@@ -22,6 +22,7 @@ drives their callbacks and checks what the guide says they do. In the examples, 
 | make ground from a height map | section 4 |
 | place models | sections 5 and 6 |
 | pose or animate a skeleton, build a skinned model in code | section 6, "Bones" |
+| move bones in held poses at a fixed rate (`hold=`) | section 6, "Held poses" |
 | build with blocks, or drive a vehicle | section 7 |
 | move characters on a grid, click to walk | section 8 |
 | build a vehicle or a crane from parts | section 8, "Moving parts" |
@@ -615,6 +616,20 @@ mcrfpy.AnimationChain(
 ).start()
 ```
 <!-- /snippet -->
+
+**Held poses (a pose rate).** Late-90s characters move in held poses: the bones change about
+12 times a second while the game draws at 60. Pass `hold=` (seconds) to `animate()`, to an
+`AnimationChain` or `AnimationGroup` (every step that sets none takes it, nested chains and
+groups included), or to one step as a trailing dict, `(entity, "bone[mid].scale", (1, 1, 1),
+1.2, ease, {"hold": 1/12})`. The animation then shows its value sampled only at whole multiples
+of `hold` on the engine's animation clock (the time frames have advanced animations by, from 0
+at startup), and keeps it in between: a rotation shows the slerp at that moment. So every
+animation with the same hold changes on the same frames, however long it is and whenever it
+started, and a rig of separate bone animations steps as one character. Until the first multiple
+after its start an animation shows its start value; its end value lands exactly when it ends,
+on or off the grid, and callbacks, conflict modes and step claims work as without a hold.
+`hold` must be finite and at least a microsecond (else `ValueError`); `None` is continuous.
+Under `mcrfpy.step(1/60)` a hold of `1/12` changes the pose on every fifth frame.
 
 **Who owns a bone component.** An animation holds the bone component it animates (one bone's
 rotation, translation or scale; a name and its index are the same component). Writing that
@@ -1412,6 +1427,8 @@ not surprised.
 - **Voxel materials** draw opaque whatever their alpha; `sprite_index` on a material is
   stored but voxels are not textured.
 - **glTF:** no node transforms, materials or textures (section 6).
+- **A glTF clip (`anim_clip`) plays continuously:** `hold=` (section 6, "Held poses") steps
+  `animate()` and chain or group steps, not a clip.
 - **At most 64 bones** in a skinned model, glTF or `from_mesh`; more raise `ValueError`.
 - **Mesh instances** cannot be moved or removed one at a time (section 5).
 - **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,

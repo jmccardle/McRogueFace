@@ -27,6 +27,7 @@ public:
     static PyObject* get_is_complete(PyAnimationObject* self, void* closure);
     static PyObject* get_is_delta(PyAnimationObject* self, void* closure);
     static PyObject* get_is_looping(PyAnimationObject* self, void* closure);
+    static PyObject* get_hold(PyAnimationObject* self, void* closure);   // #806
     
     // Methods
     static PyObject* start(PyAnimationObject* self, PyObject* args, PyObject* kwds);

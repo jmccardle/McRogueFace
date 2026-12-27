@@ -34,6 +34,7 @@ public:
     static PyObject* get_running(PyAnimationSequenceObject* self, void* closure);
     static PyObject* get_loop(PyAnimationSequenceObject* self, void* closure);
     static PyObject* get_duration(PyAnimationSequenceObject* self, void* closure);
+    static PyObject* get_hold(PyAnimationSequenceObject* self, void* closure);   // #806
 
     // The wrapper of a C++ sequence: the live one (a subclass stays itself), else a new one.
     static PyObject* pyobject_for(const std::shared_ptr<AnimationSequence>& seq);
@@ -55,9 +56,9 @@ public:
 
 #define MCRF_ANIMATION_SEQUENCE_DOC_TAIL \
     "Each step is one of:\n" \
-    "    (target, property, value, duration[, easing]): exactly what target.animate(property,\n" \
-    "        value, duration, easing) takes, validated when the chain or group is made; the\n" \
-    "        step takes its start value when it begins;\n" \
+    "    (target, property, value, duration[, easing][, {'hold': seconds}]): exactly what\n" \
+    "        target.animate(property, value, duration, easing, hold=...) takes, validated when\n" \
+    "        the chain or group is made; the step takes its start value when it begins;\n" \
     "    mcrfpy.delay(seconds): waits;\n" \
     "    a callable: called with no arguments when the step begins (takes no time);\n" \
     "    an AnimationChain or AnimationGroup: nested (it is then started, stopped and\n" \
@@ -67,7 +68,9 @@ public:
     "    loop (bool): Start over from the first step when the last ends. A looping chain or\n" \
     "        group needs steps that take time. Default False.\n" \
     "    callback (callable | None): Called with no arguments when it ends (never for a loop,\n" \
-    "        nor after stop()). Default None.\n\n" \
+    "        nor after stop()). Default None.\n" \
+    "    hold (float | None): Pose rate in seconds, as animate()'s hold=, for every step that\n" \
+    "        sets none (nested chains and groups pass it on). Default None: continuous.\n\n" \
     "Runs on the simulation clock with no Python per step: time a step does not use carries\n" \
     "into the next, so a loop never drifts. Once started it is held by the engine until it\n" \
     "ends or is stopped (no reference needed). A step claims its (target, property) only\n" \
@@ -85,7 +88,8 @@ public:
     "Properties:\n" \
     "    running (bool, read-only): Started and not yet ended or stopped.\n" \
     "    loop (bool, read-only): Whether it starts over.\n" \
-    "    duration (float, read-only): Seconds one pass takes.\n\n"
+    "    duration (float, read-only): Seconds one pass takes.\n" \
+    "    hold (float | None, read-only): The pose rate it gives steps that set none.\n\n"
 
 namespace mcrfpydef {
     inline PyTypeObject PyAnimationChainType = {
@@ -97,7 +101,7 @@ namespace mcrfpydef {
         .tp_repr = (reprfunc)PyAnimationSequence::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
-            "AnimationChain(*steps, loop: bool = False, callback: Callable | None = None)\n\n"
+            "AnimationChain(*steps, loop: bool = False, callback: Callable | None = None, hold: float | None = None)\n\n"
             "Runs its steps one after another, in the engine.\n\n"
             MCRF_ANIMATION_SEQUENCE_DOC_TAIL
             "Example:\n"
@@ -123,7 +127,7 @@ namespace mcrfpydef {
         .tp_repr = (reprfunc)PyAnimationSequence::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
-            "AnimationGroup(*steps, loop: bool = False, callback: Callable | None = None)\n\n"
+            "AnimationGroup(*steps, loop: bool = False, callback: Callable | None = None, hold: float | None = None)\n\n"
             "Runs its steps together, in the engine; it ends when every one has ended.\n\n"
             MCRF_ANIMATION_SEQUENCE_DOC_TAIL
             "Example:\n"

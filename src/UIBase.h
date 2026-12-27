@@ -149,7 +149,7 @@ static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
     UIDRAWABLE_METHODS_BASE, \
     {"animate", (PyCFunction)UIDrawable_animate<PyObjectType>, METH_VARARGS | METH_KEYWORDS, \
      MCRF_METHOD(Drawable, animate, \
-         MCRF_SIG("(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace')", "Animation"), \
+         MCRF_SIG("(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None)", "Animation"), \
          MCRF_DESC("Create and start an animation on this drawable's property."), \
          MCRF_ARGS_START \
          MCRF_ARG("property", "Name of the attribute to animate (e.g., 'x', 'pos', 'fill_color', 'opacity'), or one channel of a Color attribute ('fill_color.r')") \
@@ -160,9 +160,10 @@ static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
          MCRF_ARG("loop", "If True, animation repeats from start when it reaches the end (default False)") \
          MCRF_ARG("callback", "Optional callable invoked when animation completes (not called for looping animations)") \
          MCRF_ARG("conflict_mode", "'replace' (default), 'queue', or 'error' if property already animating (or held by a running AnimationChain/AnimationGroup step, which 'replace' cancels: only that step). 'queue' waits for it to end; for a chain or group step it waits only for that step and is next in line: it takes the property when the step ends, and a step beginning on it in that same instant is cancelled instead (its time still runs out, later steps take it back); behind a looping plain animation it never runs until that one is stopped") \
+         MCRF_ARG("hold", "Pose rate (#806): seconds each value is held, or None (default) for continuous. The value is sampled only at whole multiples of hold on the engine's animation clock (the time frames have advanced animations by, from 0 at startup), so animations with the same hold change on the same frames wherever they started; before the first multiple after the start it shows the start value, and the end value lands exactly at the end. Must be finite and at least one microsecond") \
          MCRF_RETURNS("Animation object for monitoring progress") \
          MCRF_RAISES("ValueError", "If the name is not an animatable attribute of this drawable") \
-         MCRF_RAISES("TypeError", "If the target is not of the attribute's type") \
+         MCRF_RAISES("TypeError", "If the target is not of the attribute's type, or hold is not a number or None") \
          MCRF_NOTE("This is a convenience method that creates an Animation, starts it, and adds it to the AnimationManager.") \
          MCRF_NOTE("A Grid camera value (zoom, size, center) whose END value is outside its limits raises ValueError; an elastic or back easing that overshoots a limit shows the limit value for those ticks, then rejoins its curve.") \
      )}, \

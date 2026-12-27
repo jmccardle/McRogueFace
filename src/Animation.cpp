@@ -113,6 +113,7 @@ void Animation::start(std::shared_ptr<UIDrawable> target) {
 
     targetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false; // Reset callback state
 
     readProperty(*target, targetProperty, targetValue, startValue);
@@ -133,6 +134,7 @@ void Animation::startEntity(std::shared_ptr<UIEntity> target) {
 
     entityTargetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false; // Reset callback state
 
     readProperty(*target, targetProperty, targetValue, startValue);
@@ -153,6 +155,7 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
 
     entity3dTargetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false;
 
     // Capture the starting value from the entity (float, int, and the bone poses' AnimQuat /
@@ -195,6 +198,7 @@ static bool checkDeltaEnd(const Target& t, const std::string& name, const Animat
 
 bool Animation::recaptureStart() {
     elapsed = 0.0f;
+    originSet = false;   // #806: it starts now
     auto restart = [this](const auto& t) {
         readProperty(t, targetProperty, targetValue, startValue);
         return !delta || checkDeltaEnd(t, targetProperty, startValue, targetValue);
@@ -316,6 +320,13 @@ bool Animation::update(float deltaTime) {
     }
 
     elapsed += deltaTime;
+    if (holdMicros > 0 && !originSet) {
+        // #806: local time 0 is `elapsed` before the clock's now (this update has already moved
+        // the clock, or, for a chain step, the step's time runs to the end of the frame).
+        originMicros = AnimationManager::getInstance().clockMicros()
+                     - std::llround(static_cast<double>(elapsed) * 1e6);
+        originSet = true;
+    }
     if (loop && duration > 0.0f) {
         while (elapsed >= duration) elapsed -= duration;
     } else {
@@ -324,6 +335,8 @@ bool Animation::update(float deltaTime) {
 
     // Calculate easing value (0.0 to 1.0)
     float t = duration > 0 ? elapsed / duration : 1.0f;
+    // #806: held, it shows the sample at the last boundary; the end lands when it ends.
+    if (holdMicros > 0 && !isComplete()) t = heldProgress();
     float easedT = easingFunc(t);
 
     // Apply to whichever target is valid
@@ -358,8 +371,29 @@ bool Animation::update(float deltaTime) {
     return !isComplete();
 }
 
+void Animation::setHold(double seconds) {
+    holdSeconds = seconds;
+    holdMicros = seconds > 0.0 ? std::llround(seconds * 1e6) : 0;
+    originSet = false;
+}
+
+float Animation::heldProgress() const {
+    if (!originSet) return 0.0f;   // not advanced since it started: its start value
+    const int64_t durationMicros = std::llround(static_cast<double>(duration) * 1e6);
+    if (durationMicros <= 0) return 1.0f;
+    const int64_t now = AnimationManager::getInstance().clockMicros();
+    // The last boundary at or before now (floor division: the clock is never negative)
+    const int64_t boundary = (now / holdMicros) * holdMicros;
+    int64_t local = boundary - originMicros;
+    if (local <= 0) return 0.0f;   // no boundary since it started: its start value
+    if (loop) local %= durationMicros;
+    else if (local > durationMicros) local = durationMicros;
+    return static_cast<float>(static_cast<double>(local) / static_cast<double>(durationMicros));
+}
+
 AnimationValue Animation::getCurrentValue() const {
     float t = duration > 0 ? elapsed / duration : 1.0f;
+    if (holdMicros > 0 && !isComplete()) t = heldProgress();   // #806: the value on show
     float easedT = easingFunc(t);
     return interpolate(easedT);
 }
@@ -1247,6 +1281,9 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
 }
 
 void AnimationManager::update(float deltaTime) {
+    // #806: the animation clock moves first, so "now" during this update is the frame's end.
+    clock_us += std::llround(static_cast<double>(deltaTime) * 1e6);
+
     // Set flag to defer new animations
     isUpdating = true;
 

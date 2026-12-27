@@ -212,6 +212,11 @@ PyObject* PyAnimation::get_is_looping(PyAnimationObject* self, void* closure) {
     return PyBool_FromLong(self->data->isLooping());
 }
 
+PyObject* PyAnimation::get_hold(PyAnimationObject* self, void* closure) {
+    if (!self->data->isHeld()) Py_RETURN_NONE;
+    return PyFloat_FromDouble(self->data->getHold());
+}
+
 // Helper to convert Python string to AnimationConflictMode
 static bool parseConflictMode(const char* mode_str, AnimationConflictMode& mode) {
     if (!mode_str || strcmp(mode_str, "replace") == 0) {
@@ -312,6 +317,13 @@ PyObject* PyAnimation::update(PyAnimationObject* self, PyObject* args) {
         return NULL;
     }
     
+    // #806: a held animation samples the engine's animation clock, which update() does not move.
+    if (self->data->isHeld()) {
+        PyErr_SetString(PyExc_RuntimeError,
+            "update() cannot drive a held animation (hold=): it samples the engine's animation "
+            "clock, which only frames (mcrfpy.step(), the game loop) advance");
+        return NULL;
+    }
     bool still_running = self->data->update(deltaTime);
     return PyBool_FromLong(still_running);
 }
@@ -387,6 +399,9 @@ PyGetSetDef PyAnimation::getsetters[] = {
      MCRF_PROPERTY(is_delta, "Whether animation uses delta mode (bool, read-only). In delta mode, the target value is added to the starting value."), NULL},
     {"is_looping", (getter)get_is_looping, NULL,
      MCRF_PROPERTY(is_looping, "Whether animation loops (bool, read-only). Looping animations repeat from the start when they reach the end."), NULL},
+    {"hold", (getter)get_hold, NULL,
+     MCRF_PROPERTY(hold, "Pose rate (float | None, read-only): the seconds each sampled value is held (animate()'s hold=), "
+                         "or None for a continuous animation."), NULL},
     {NULL}
 };
 
@@ -415,6 +430,7 @@ PyMethodDef PyAnimation::methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("delta_time", "Time elapsed since last update in seconds")
          MCRF_RETURNS("bool: True if animation is still running, False if complete")
+         MCRF_RAISES("RuntimeError", "The animation has a hold (pose rate): only frames advance it")
          MCRF_NOTE("Typically called by AnimationManager automatically. Manual calls only needed for custom animation control.")
      )},
     {"get_current_value", (PyCFunction)get_current_value, METH_NOARGS,
