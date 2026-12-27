@@ -41,13 +41,40 @@ def raises(exc, fn, *a, **k):
 
 DT = 1.0 / 64.0
 clock = 0.0
+clock_us = 0          # the engine's animation clock: the sum of each step's dt rounded to us
 
 
 def step(n=1, dt=DT):
-    global clock
+    global clock, clock_us
     for _ in range(n):
         mcrfpy.step(dt)
         clock += dt
+        clock_us += round(dt * 1e6)
+
+
+def hold_us(h):
+    return round(h * 1e6)
+
+
+def sample_us(now_us, h):
+    """The clock time a held animation shows at `now_us`: the last whole multiple of h."""
+    return now_us // hold_us(h) * hold_us(h)
+
+
+def boundary_frames(first_us, n, h, dt_us=15625):
+    """Frame numbers 1..n (frame k is at first_us + k*dt_us) whose clock crosses a multiple of h
+    that frame 0 (first_us) had not."""
+    return [k for k in range(1, n + 1)
+            if (first_us + k * dt_us) // hold_us(h) > (first_us + (k - 1) * dt_us) // hold_us(h)]
+
+
+def held_value(start_us, dur, h, now_us, v0, v1):
+    """Linear (LINEAR easing) value of a held animation: sampled at the last multiple of h,
+    never before its own start, and exactly v1 once the duration is over."""
+    if now_us - start_us >= round(dur * 1e6):
+        return v1
+    t = max(sample_us(now_us, h), start_us) - start_us
+    return v0 + (v1 - v0) * t / (dur * 1e6)
 
 
 def frame():
@@ -107,21 +134,34 @@ qa.stop()
 
 # --- every property type: int frame list, Color, Vector ---
 s = mcrfpy.Sprite(pos=(0, 0))
-start_clock = clock
+start_us = clock_us
 s.animate("sprite_index", [0, 1, 2, 3, 4], 1.0, hold=0.5)
 fr = frame()
 fr.fill_color = mcrfpy.Color(0, 0, 0, 255)
 fr.animate("fill_color", (200, 0, 0, 255), 1.0, hold=0.5)
 fr.animate("pos", (64.0, 32.0), 1.0, hold=0.5)
-idx, reds, poss = [], [], []
+idx, reds, poss, nows = [], [], [], []
 for _ in range(63):
     step()
     idx.append(s.sprite_index)
     reds.append(fr.fill_color.r)
     poss.append((fr.pos.x, fr.pos.y))
-check(len(set(idx)) <= 3, "sprite_index holds (values %r)" % sorted(set(idx)))
-check(len(set(reds)) <= 3 and len(set(poss)) <= 3,
-      "Color and Vector hold (%d, %d distinct values)" % (len(set(reds)), len(set(poss))))
+    nows.append(clock_us)
+bf = boundary_frames(start_us, 63, 0.5)
+for name, series in (("sprite_index", idx), ("Color", reds), ("Vector", poss)):
+    ch = [k for k in range(1, 63) if series[k] != series[k - 1]]       # series[k] is frame k+1
+    ch = [k + 1 for k in ch]
+    # a change happens on a boundary frame, and every boundary strictly inside the run that
+    # moves the value does change it (frame 1 is compared with the start value)
+    expect = [k for k in bf if k > 1 and series[k - 1] != series[k - 2]]
+    check(ch == expect and len(ch) >= 1, "%s changes exactly on the boundary frames %r (got %r)" % (name, bf, ch))
+exp_r = [round(200 * (max(sample_us(n_, 0.5), start_us) - start_us) / 1e6) for n_ in nows]
+check(all(abs(r - e) <= 1 for r, e in zip(reds, exp_r)), "Color value is the sample at the last boundary")
+exp_p = [(64.0 * (max(sample_us(n_, 0.5), start_us) - start_us) / 1e6,
+          32.0 * (max(sample_us(n_, 0.5), start_us) - start_us) / 1e6) for n_ in nows]
+check(all(abs(p_[0] - e[0]) < 1e-3 and abs(p_[1] - e[1]) < 1e-3 for p_, e in zip(poss, exp_p)),
+      "Vector value is the sample at the last boundary")
+check(len(set(idx)) >= 2 and idx == sorted(idx), "sprite_index steps through the list in order (%r)" % sorted(set(idx)))
 step(2)
 check(s.sprite_index == 4 and fr.fill_color.r == 200 and (fr.pos.x, fr.pos.y) == (64.0, 32.0),
       "all three land on their end values")
@@ -152,28 +192,53 @@ chain = mcrfpy.AnimationChain(
     inner,
     hold=0.125)
 check(chain.hold == 0.125 and inner.hold == 0.125, "chain.hold reads back; the nested chain inherited it")
+step(3)                               # start off the hold grid
 chain.start()
+c0 = clock_us
 xs, ys, ws = [], [], []
 for _ in range(100):
     step()
     xs.append(f.x)
     ys.append(f.y)
     ws.append(f.w)
-check(len(set(xs[:31])) <= 5, "first step (inherits 0.125): at most 5 values in 0.5 s (%d)" % len(set(xs[:31])))
-ychanges = sum(1 for i in range(33, 63) if ys[i] != ys[i - 1])
-check(ychanges <= 2, "second step (own hold 0.25): at most 2 changes in 0.5 s (%d)" % ychanges)
-wchanges = sum(1 for i in range(65, 95) if ws[i] != ws[i - 1])
-check(2 <= wchanges <= 4, "nested chain inherits 0.125: 3-4 changes in 0.5 s (%d)" % wchanges)
+# step 1 runs c0..c0+0.5 s at hold 0.125; step 2 the next 0.5 s at its own 0.25; step 3 (the
+# nested chain, inheriting 0.125) the next. Each starts the frame the last ends (whole frames).
+s1, s2, s3 = c0, c0 + 500000, c0 + 1000000
+exp_x = [held_value(s1, 0.5, 0.125, c0 + (k + 1) * 15625, 0.0, 100.0) for k in range(100)]
+exp_y = [0.0 if c0 + (k + 1) * 15625 < s2 else
+         held_value(s2, 0.5, 0.25, c0 + (k + 1) * 15625, 0.0, 100.0) for k in range(100)]
+exp_w = [10.0 if c0 + (k + 1) * 15625 < s3 else
+         held_value(s3, 0.5, 0.125, c0 + (k + 1) * 15625, 10.0, 50.0) for k in range(100)]
+exp_x = [100.0 if c0 + (k + 1) * 15625 >= s2 else v for k, v in enumerate(exp_x)]
+exp_y = [100.0 if c0 + (k + 1) * 15625 >= s3 else v for k, v in enumerate(exp_y)]
+def first_diff(got, exp):
+    return next(((k + 1, g, e) for k, (g, e) in enumerate(zip(got, exp)) if abs(g - e) > 1e-3), None)
+check(first_diff(xs, exp_x) is None, "first step (inherits 0.125): every frame is the sample (%r)" % (first_diff(xs, exp_x),))
+check(first_diff(ys, exp_y) is None, "second step (own hold 0.25): every frame is the sample (%r)" % (first_diff(ys, exp_y),))
+check(first_diff(ws, exp_w) is None, "nested chain inherits 0.125: every frame is the sample (%r)" % (first_diff(ws, exp_w),))
+ychg = [k + 1 for k in range(1, 100) if ys[k] != ys[k - 1]]
+exp_ychg = [k + 1 for k in range(1, 100) if exp_y[k] != exp_y[k - 1]]
+check(ychg == exp_ychg and len(ychg) == 2 and ychg[1] == 64, "second step changes on the 0.25 grid, then lands at its end (%r, %r)" % (ychg, exp_ychg))
+wchg = [k + 1 for k in range(1, 100) if ws[k] != ws[k - 1]]
+exp_wchg = [k + 1 for k in range(1, 100) if exp_w[k] != exp_w[k - 1]]
+check(wchg == exp_wchg and len(wchg) == 4 and wchg[1] - wchg[0] == 8 and wchg[2] - wchg[1] == 8,
+      "nested chain changes every 8 frames, then lands (%r, %r)" % (wchg, exp_wchg))
 check(f.x == 100.0 and f.y == 100.0 and f.w == 50.0, "each step ends exactly on its value")
 
 # a group passes it on too
 g = frame()
 grp = mcrfpy.AnimationGroup((g, "x", 64.0, 1.0), (g, "y", 64.0, 1.0), hold=0.25).start()
+g0 = clock_us
 gx = []
 for _ in range(63):
     step()
     gx.append((g.x, g.y))
-check(len(set(gx)) <= 5, "a group's steps hold (%d distinct)" % len(set(gx)))
+exp_g = [held_value(g0, 1.0, 0.25, g0 + (k + 1) * 15625, 0.0, 64.0) for k in range(63)]
+check(all(abs(a_[0] - e) < 1e-3 and abs(a_[1] - e) < 1e-3 for a_, e in zip(gx, exp_g)),
+      "a group's steps hold: every frame is the sample at the last 0.25 boundary")
+gchg = [k + 1 for k in range(1, 63) if gx[k] != gx[k - 1]]
+check(gchg == boundary_frames(g0, 63, 0.25)[0:0] + [k for k in boundary_frames(g0, 63, 0.25) if k > 1] and len(gchg) >= 3,
+      "a group changes on the 0.25 boundary frames (%r)" % gchg)
 step(2)
 
 # --- bone rotation with hold: the slerp sampled at the boundary ---
@@ -221,8 +286,9 @@ poses = []
 for _ in range(64):
     step()
     poses.append(e2.get_bone_pose("b1"))
-changes = sum(1 for i in range(1, 64) if poses[i] != poses[i - 1])
-check(changes <= 8, "bone chain at 8 Hz: at most 8 pose changes a second (%d)" % changes)
+pchg = [i + 1 for i in range(1, 64) if poses[i] != poses[i - 1]]
+check(pchg == [8, 16, 24, 32, 40, 48, 56, 64],
+      "bone chain at 8 Hz: the pose changes on every 8th frame, no other (%r)" % pchg)
 breath.stop()
 
 # --- 60 fps drawing, 12 Hz poses: changes every 5th frame ---
@@ -238,12 +304,77 @@ for n in range(1, 31):
     prev = f.x
 check(at == [5, 10, 15, 20, 25, 30], "1/60 frames, hold 1/12: changes on every 5th frame (%r)" % at)
 
+# --- a looping plain animation: sampled at boundaries on a loop timeline from its start ---
+step(3)
+lp = frame()
+l0 = clock_us
+la = lp.animate("x", 16.0, 0.5, hold=0.125, loop=True)
+lxs = []
+for _ in range(80):
+    step()
+    lxs.append(lp.x)
+la.stop()
+def loop_value(now):
+    local = sample_us(now, 0.125) - l0
+    if local <= 0:
+        return 0.0
+    return 16.0 * (local % 500000) / 500000
+exp_l = [loop_value(l0 + (k + 1) * 15625) for k in range(80)]
+check(first_diff(lxs, exp_l) is None, "looping hold: every frame is the sample of the loop timeline (%r)" % (first_diff(lxs, exp_l),))
+lchg = [k + 1 for k in range(1, 80) if lxs[k] != lxs[k - 1]]
+check(lchg == [5, 13, 21, 29, 37, 45, 53, 61, 69, 77], "looping hold changes every 8th frame, across the wrap (%r)" % lchg)
+
+# --- a queued held animation: the second starts when the first ends, on the same grid ---
+step(3)
+qf = frame()
+q0 = clock_us
+qf.animate("x", 16.0, 0.25, hold=0.125)
+qf.animate("x", 32.0, 0.5, hold=0.125, conflict_mode="queue")
+qxs = []
+for _ in range(60):
+    step()
+    qxs.append(qf.x)
+def queue_value(now):
+    if now - q0 < 250000:
+        return held_value(q0, 0.25, 0.125, now, 0.0, 16.0)
+    return held_value(q0 + 250000, 0.5, 0.125, now, 16.0, 32.0)
+exp_q = [queue_value(q0 + (k + 1) * 15625) for k in range(60)]
+check(first_diff(qxs, exp_q) is None, "queued held animation: every frame is the sample (%r)" % (first_diff(qxs, exp_q),))
+qchg = [k + 1 for k in range(1, 60) if qxs[k] != qxs[k - 1]]
+exp_qchg = [k + 1 for k in range(1, 60) if exp_q[k] != exp_q[k - 1]]
+check(qchg == exp_qchg and 16 in qchg and 48 in qchg and len(qchg) == 8,
+      "queued: changes on the grid, handover at frame 16, end at 48 (%r, %r)" % (qchg, exp_qchg))
+
+# --- a held sprite_index frame list: index = floor(t * (n - 1)) of the held sample ---
+step(3)
+sp = mcrfpy.Sprite(pos=(0, 0))
+p0 = clock_us
+sp.animate("sprite_index", [0, 1, 2, 3, 4, 5, 6, 7], 0.5, hold=0.125)
+sidx = []
+for _ in range(40):
+    step()
+    sidx.append(sp.sprite_index)
+def frame_index(now):
+    if now - p0 >= 500000:
+        return 7
+    t = max(sample_us(now, 0.125), p0) - p0
+    return int(t / 500000 * 7)
+exp_s = [frame_index(p0 + (k + 1) * 15625) for k in range(40)]
+check(sidx[:32] == exp_s[:32] and sidx[31] == 7, "held frame list: the index at the last boundary (%r vs %r)" % (sidx[:32], exp_s[:32]))
+schg = [k + 1 for k in range(1, 40) if sidx[k] != sidx[k - 1]]
+check(schg == [k for k in range(2, 33) if exp_s[k - 1] != exp_s[k - 2]] and len(schg) >= 3,
+      "held frame list changes only where the sampled index does (%r)" % schg)
+
 # --- validation ---
 f = frame()
 for bad in (0, 0.0, -0.1, float("nan"), float("inf"), float("-inf")):
     check(raises(ValueError, f.animate, "x", 1.0, 1.0, hold=bad), "hold=%r raises ValueError" % bad)
 check(raises(ValueError, f.animate, "x", 1.0, 1.0, hold=1e-9), "a hold under a microsecond raises")
 check(raises(TypeError, f.animate, "x", 1.0, 1.0, hold="fast"), "hold='fast' raises TypeError")
+check(raises(TypeError, f.animate, "x", 1.0, 1.0, hold=True), "hold=True raises TypeError (not 1 s)")
+check(raises(TypeError, mcrfpy.AnimationChain, (f, "x", 1.0, 1.0), hold=False), "chain hold=False raises TypeError")
+check(raises(TypeError, mcrfpy.AnimationChain, (f, "x", 1.0, 1.0, None, {"hold": True})),
+      "a step's hold=True raises TypeError")
 check(f.animate("x", 1.0, 0.1, hold=None).hold is None, "hold=None is continuous")
 check(raises(ValueError, mcrfpy.AnimationChain, (f, "x", 1.0, 1.0), hold=0), "chain hold=0 raises")
 check(raises(ValueError, mcrfpy.AnimationGroup, (f, "y", 1.0, 1.0), hold=float("nan")),
