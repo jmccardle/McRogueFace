@@ -63,6 +63,7 @@ public:
         bool done = false;              // steps must still shrink (#797 review)
         bool claimed = false;           // Animate: holds its (target, property) now (#800)
         bool cancelled = false;         // Animate: another claim took it; writes nothing more
+        bool holdSet = false;           // Animate: has a hold (#806) of its own or inherited
     };
 
     // Outcome of advancing a step or sequence by some time.
@@ -76,6 +77,12 @@ public:
     PyOwned callback;
     std::vector<Step> steps;      // fixed after construction
     AnimationSequence* parent = nullptr;  // set when nested; the parent owns this one
+    // #806: the pose rate this sequence gives its steps (0 = none of its own).
+    double hold = 0.0;
+    bool holdSet = false;         // has a hold, its own or inherited from a parent
+    // Give `seconds` to every Animate step and nested sequence that has no hold yet
+    // (nested ones pass it on). Called once the steps are set, before finalize's parent links.
+    void applyHold(double seconds);
     uint64_t serial_number = 0;   // wrapper cache key
 
     // Seconds one pass takes (chain: sum, group: longest).

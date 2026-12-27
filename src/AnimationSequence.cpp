@@ -60,6 +60,21 @@ void AnimationSequence::collectKeys(std::vector<std::pair<void*, std::string>>& 
     }
 }
 
+void AnimationSequence::applyHold(double seconds)
+{
+    if (holdSet) return;
+    hold = seconds;
+    holdSet = true;
+    for (auto& s : steps) {
+        if (s.type == Step::Type::Animate && !s.holdSet) {
+            s.anim->setHold(seconds);
+            s.holdSet = true;
+        } else if (s.type == Step::Type::Nested) {
+            s.nested->applyHold(seconds);
+        }
+    }
+}
+
 bool AnimationSequence::isActive() const
 {
     const AnimationSequence* root = rootOf();

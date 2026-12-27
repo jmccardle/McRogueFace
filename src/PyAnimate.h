@@ -75,10 +75,15 @@ struct AnimateArgs {
     bool loop = false;
     PyObject* callback = nullptr; // borrowed; nullptr for None
     AnimationConflictMode conflict = AnimationConflictMode::REPLACE;
+    double hold = 0.0;            // #806: seconds; 0 = continuous (hold=None)
 };
 
+// #806: a hold= value: None (out = 0, continuous) or a finite number of seconds, at least one
+// microsecond (the animation clock's unit). TypeError for a non-number, ValueError otherwise.
+bool parse_hold(PyObject* value, double& out);
+
 // Parses animate(property, target, duration, easing=None, delta=False, loop=False,
-// callback=None, conflict_mode='replace'). Sets a Python error and returns false on failure.
+// callback=None, conflict_mode='replace', hold=None). Sets a Python error and returns false on failure.
 bool parse_animate_args(PyObject* args, PyObject* kwds, AnimateArgs& out);
 
 // Converts `value` to a target for a property of type `kind`. Raises TypeError naming
@@ -149,6 +154,7 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
     }
     auto animation = std::make_shared<Animation>(property, value, a.duration, a.easing,
                                                  a.delta, a.loop, a.callback);
+    if (a.hold > 0.0) animation->setHold(a.hold);   // #806
     if (capture) {   // #797: a chain/group step
         capture->animation = animation;
         capture->target = std::shared_ptr<void>(target);

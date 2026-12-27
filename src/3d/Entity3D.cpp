@@ -2185,7 +2185,7 @@ PyMethodDef Entity3D::methods[] = {
      "update_visibility() -> None\n\n"
      "Recompute field of view from current position. RuntimeError on a child."},
     {"animate", (PyCFunction)Entity3D::py_animate, METH_VARARGS | METH_KEYWORDS,
-     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation\n\n"
+     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace', hold: float | None = None) -> Animation\n\n"
      "Animate a property over time.\n\n"
      "Args:\n"
      "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
@@ -2206,7 +2206,12 @@ PyMethodDef Entity3D::methods[] = {
      "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation\n"
      "        never runs until that one is stopped; behind a chain or group step it waits only\n"
      "        for that step and takes the property when it ends, ahead of a step beginning on\n"
-     "        it in that same instant (that step is cancelled; its time still runs out)"},
+     "        it in that same instant (that step is cancelled; its time still runs out)\n"
+     "    hold: Pose rate (#806): seconds each value is held, None (default) for continuous.\n"
+     "        Sampled at whole multiples of hold on the engine's animation clock, so bones\n"
+     "        animated with one hold change pose on the same frames (a bone rotation is the\n"
+     "        slerp at that moment); the end value lands exactly at the end. ValueError unless\n"
+     "        finite and at least one microsecond."},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
          MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),

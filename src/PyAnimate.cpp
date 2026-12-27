@@ -17,19 +17,22 @@ AnimationCapture*& animation_capture()
 bool parse_animate_args(PyObject* args, PyObject* kwds, AnimateArgs& out)
 {
     static const char* keywords[] = {"property", "target", "duration", "easing", "delta", "loop",
-                                     "callback", "conflict_mode", nullptr};
+                                     "callback", "conflict_mode", "hold", nullptr};
     PyObject* easing_arg = Py_None;
     int delta = 0;
     int loop = 0;
     PyObject* callback = nullptr;
     const char* conflict_mode = nullptr;
+    PyObject* hold = Py_None;
 
     double duration_d = 0.0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOd|OppOs", const_cast<char**>(keywords),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOd|OppOsO", const_cast<char**>(keywords),
                                      &out.property, &out.target, &duration_d,
-                                     &easing_arg, &delta, &loop, &callback, &conflict_mode)) {
+                                     &easing_arg, &delta, &loop, &callback, &conflict_mode,
+                                     &hold)) {
         return false;
     }
+    if (!parse_hold(hold, out.hold)) return false;
     // A duration is a finite, non-negative number of seconds: nan jumps to the end and inf never
     // progresses (#540 item 12); a negative one has no meaning.
     if (!mcrf::require_finite(duration_d, "duration")) return false;
@@ -62,6 +65,35 @@ bool parse_animate_args(PyObject* args, PyObject* kwds, AnimateArgs& out)
             return false;
         }
     }
+    return true;
+}
+
+bool parse_hold(PyObject* value, double& out)
+{
+    out = 0.0;
+    if (!value || value == Py_None) return true;
+    if (!PyFloat_Check(value) && !PyLong_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "hold must be a number of seconds or None, not %s",
+                     Py_TYPE(value)->tp_name);
+        return false;
+    }
+    const double h = PyFloat_AsDouble(value);
+    if (h == -1.0 && PyErr_Occurred()) return false;
+    if (!mcrf::require_finite(h, "hold")) return false;
+    if (!(h > 0.0)) {
+        mcrf::raise_got(PyExc_ValueError, "hold must be greater than 0 (None: continuous)", h);
+        return false;
+    }
+    // The animation clock counts whole microseconds, in 64 bits.
+    if (h > 1e12) {
+        mcrf::raise_got(PyExc_ValueError, "hold must be at most 1e12 seconds", h);
+        return false;
+    }
+    if (std::llround(h * 1e6) < 1) {
+        mcrf::raise_got(PyExc_ValueError, "hold must be at least one microsecond", h);
+        return false;
+    }
+    out = h;
     return true;
 }
 

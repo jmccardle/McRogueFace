@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <functional>
 #include <memory>
@@ -140,6 +141,16 @@ public:
     bool isDelta() const { return delta; }
     bool isLooping() const { return loop; }
 
+    // #806: a pose rate. With a hold of h seconds (> 0; 0 = continuous, the default) the
+    // animation shows its eased value sampled only at whole multiples of h on the animation
+    // clock (AnimationManager::clockMicros()), and keeps that sample in between, so animations
+    // with the same hold change on the same frames wherever they started. Before the first
+    // boundary after its start it shows its start value; its end value lands exactly at the
+    // end. The caller validates `seconds` (finite, at least one microsecond).
+    void setHold(double seconds);
+    double getHold() const { return holdSeconds; }
+    bool isHeld() const { return holdMicros > 0; }
+
     // Get raw target pointer for property locking (#120)
     void* getTargetPtr() const {
         if (auto sp = targetWeak.lock()) return sp.get();
@@ -169,6 +180,16 @@ private:
     // std::visit dispatches (interpolate() + applyValue()), which profiling
     // showed to be ~13% of the animation hot path. Set once at construction.
     bool isSimpleFloatAnim = false;
+
+    // #806: pose rate (setHold). originMicros is where local time 0 falls on the animation
+    // clock, fixed at the first update after a start (so a chain step that began part way
+    // through a frame is placed where it began).
+    double holdSeconds = 0.0;
+    int64_t holdMicros = 0;
+    bool originSet = false;
+    int64_t originMicros = 0;
+    // The progress (0..1, before easing) of the sample on show now.
+    float heldProgress() const;
     
     // Callback support
     PyObject* pythonCallback = nullptr;  // Python callback function (we own a reference)
@@ -263,6 +284,12 @@ public:
     // Update all animations
     void update(float deltaTime);
 
+    // #806: the animation clock, in whole microseconds: the sum of the frame times update()
+    // was given (each rounded to the microsecond), 0 at startup. Every frame path (doFrame,
+    // step(), advance()) advances animations through update(), so this is the one clock all
+    // animations share; a held animation's boundaries are multiples of its hold on it.
+    int64_t clockMicros() const { return clock_us; }
+
     // Clear all animations (optionally completing them first)
     void clear(bool completeAnimations = false);
 
@@ -314,6 +341,7 @@ private:
     std::vector<std::shared_ptr<Animation>> activeAnimations;
     std::vector<std::shared_ptr<Animation>> pendingAnimations; // Animations to add after update
     bool isUpdating = false; // Flag to track if we're in update loop
+    int64_t clock_us = 0;    // #806: clockMicros()
     AnimationConflictMode defaultConflictMode = AnimationConflictMode::REPLACE;
 
     // Property lock tracking for conflict detection (#120)
