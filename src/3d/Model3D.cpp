@@ -1594,7 +1594,7 @@ bool decodeImage(const cgltf_options& options, const cgltf_image& img, const std
         const char* b64 = uri.c_str() + comma + 1;
         size_t len = std::strlen(b64);
         size_t padding = 0;
-        while (len > 0 && b64[len - 1 - padding] == '=' && padding < 2) ++padding;
+        while (padding < 2 && padding < len && b64[len - 1 - padding] == '=') ++padding;
         const cgltf_size size = len / 4 * 3 - padding;
         void* bytes = nullptr;
         if (len % 4 != 0 || cgltf_load_buffer_base64(&options, size, b64, &bytes) != cgltf_result_success) {
@@ -2953,7 +2953,7 @@ PyObject* Model3D::get_material_names(PyObject* self, void* closure)
     if (!tuple) return NULL;
     for (size_t i = 0; i < mats.size(); ++i) {
         PyObject* name = PyUnicode_DecodeUTF8(mats[i].name.data(),
-                                              static_cast<Py_ssize_t>(mats[i].name.size()), "replace");
+                                              static_cast<Py_ssize_t>(mats[i].name.size()), "strict");
         if (!name) return NULL;
         PyTuple_SET_ITEM(tuple.get(), static_cast<Py_ssize_t>(i), name);
     }
@@ -3284,7 +3284,7 @@ PyGetSetDef Model3D::getsetters[] = {
     {"textures", get_textures, NULL,
      MCRF_PROPERTY(textures,
          "Each material's base colour texture (tuple[Texture | None, ...], read-only), by glTF material "
-         "index, decoded from the file's pbrMetallicRoughness.baseColorTexture (PNG or JPEG); None for a "
+         "index, decoded from the file's PBR base colour texture slot (PNG or JPEG); None for a "
          "material without one. Materials naming the same image share one Texture. The texture override "
          "does not change this."), NULL},
     {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (int, read-only)", NULL},
