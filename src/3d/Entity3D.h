@@ -130,17 +130,39 @@ public:
     // assigned; a shared model's texture changed since is reported at draw (warnOnceAbout).
     int getSpriteIndex() const { return sprite_index_; }
     void setSpriteIndex(int idx) { sprite_index_ = idx; }
-    /// #742: `index` (>= 0) names a cell of `model`'s texture; with no model only >= 0 is
-    /// checked. IndexError (out of range) / ValueError (a model with no texture) otherwise.
-    static bool checkSpriteCell(long index, const std::shared_ptr<Model3D>& model);
 
     // 3D model (if null the entity draws nothing itself; its children still draw, #655)
     std::shared_ptr<Model3D> getModel() const { return model_; }
-    /// A different model drops the bone pose (#791: its indices name the old model's bones)
+    /// A different model drops the bone pose (#791: its indices name the old model's bones).
+    /// Material cells (#811) are re-resolved against it: check them first (checkCellsFor).
     void setModel(std::shared_ptr<Model3D> m) {
         if (m != model_) bone_pose_.clear();
         model_ = m;
+        resolveMaterialCells();
     }
+
+    // Per-material sprite cells (#811). Each entry names a material by name or by index (an
+    // all-digit key is an index, as bone[NAME]); with a model, keys are canonical (the
+    // material's name when it has a unique, non-digit one, else its index) and resolved to
+    // material_cells_resolved_ (per material index of model_, -1 = none), which the draw reads.
+    struct MaterialCellEntry {
+        std::string key;
+        int cell = -1;
+        int index = -1;   // material index in model_, -1 while unresolved (no model)
+    };
+    /// #742/#811: `index` names a cell of every textured submesh's texture of `model` (the
+    /// whole-model sprite_index). IndexError / ValueError (no textured submesh).
+    static bool checkSpriteCell(long index, const std::shared_ptr<Model3D>& model);
+    /// #811: `key` (a name or decimal index) names a material of `model`: KeyError (no such
+    /// name), IndexError (index out of range), ValueError (an ambiguous name).
+    static bool resolveMaterialKey(const Model3D& model, const std::string& key, int& index);
+    /// #811: `cell` is a cell of the texture material `index`'s submeshes draw: IndexError,
+    /// or ValueError (the material has no texture or no UVs).
+    static bool checkMaterialCell(long cell, const Model3D& model, int index);
+    /// #742/#811: every cell this entity holds fits `model` (raises if not; null: true)
+    bool checkCellsFor(const std::shared_ptr<Model3D>& model) const;
+    /// The display name of material `index` of `model`, for messages
+    static std::string materialLabel(const Model3D& model, int index);
 
     // =========================================================================
     // Viewport Integration
@@ -428,6 +450,9 @@ public:
     static PyObject* get_scale_z(PyEntity3DObject* self, void* closure);
     static int set_scale_z(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_sprite_index(PyEntity3DObject* self, void* closure);
+    static PyObject* get_material_cells(PyEntity3DObject* self, void* closure);
+    static PyObject* py_set_material_cell(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* py_material_cell(PyEntity3DObject* self, PyObject* args, PyObject* kwds);
     static int set_sprite_index(PyEntity3DObject* self, PyObject* value, void* closure);
     static PyObject* get_auto_animate(PyEntity3DObject* self, void* closure);
     static int set_auto_animate(PyEntity3DObject* self, PyObject* value, void* closure);
@@ -484,6 +509,11 @@ private:
     float depth_bias_ = 0.0f;  // #737: glPolygonOffset(b, b) while this entity's model draws
     mcrf::Color color_ = mcrf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
     int sprite_index_ = -1;  // #742: -1 = no cell (None): the whole texture
+    std::vector<MaterialCellEntry> material_cells_;   // #811, see MaterialCellEntry
+    std::vector<int> material_cells_resolved_;        // #811: per material of model_, -1 none
+    void resolveMaterialCells();
+    /// #811: set (cell >= 0) or clear (-1) material `index`'s cell; model_ must be set
+    void setResolvedMaterialCell(int index, int cell);
     std::shared_ptr<Model3D> model_;  // 3D model (null = draws nothing, #655)
 
     // Viewport (weak reference to avoid cycles); set only for a root (#653)
@@ -610,6 +640,7 @@ inline PyTypeObject PyEntity3DType = {
                         "    unlit (bool): Full brightness, no directional light term (#654)\n"
                         "    depth_bias (float): Slope-scaled depth offset of this entity's model (#737)\n"
                         "    sprite_index (int | None): Cell of the model's texture drawn, a flipbook frame; None = whole texture (#742)\n"
+                        "    material_cells (dict, read-only): Per-material cells set by set_material_cell() (#811)\n"
                         "    viewport (Viewport3D): The viewport it draws in, the root ancestor's for a child (read-only)\n"
                         "    children (EntityCollection3D): Child entities, placed relative to this one (read-only)\n"
                         "    parent (Entity3D | None): The entity whose children hold this one (read-only)\n\n"

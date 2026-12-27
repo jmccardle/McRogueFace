@@ -265,6 +265,13 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
             }
             s.claimed = true;
             s.starter(*s.anim);         // takes its start value now, as animate() does
+            // #742/#811: an int step's ends were checked when the step was built; the value it
+            // starts from may have changed since (a sprite_index now None, a delta end now out
+            // of range): checked again, as a queued animation is (#802).
+            if (!s.anim->checkIntEnds()) {
+                return afterPython(c, nullptr,
+                                   kind == Kind::Chain ? "AnimationChain step" : "AnimationGroup step");
+            }
             return Adv::Running;
         }
         case Step::Type::Delay:

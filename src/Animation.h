@@ -107,6 +107,12 @@ public:
     // it is no longer valid this returns false with the exception set (caller holds the GIL).
     bool recaptureStart();
 
+    // #742/#811: an int animation's ends checked again against its target now that it starts
+    // (the start value was just read): a target's checkIntTarget() (Entity3D: sprite_index,
+    // material[i].sprite_index; a None start, a delta end out of range). False with the
+    // exception set (caller holds the GIL). Every other animation passes.
+    bool checkIntEnds() const;
+
     // Complete the animation immediately (jump to final value)
     void complete();
 

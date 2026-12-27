@@ -1,4 +1,5 @@
 #include "Animation.h"
+#include "PyAnimate.h"
 #include "PyWrap.h"
 #include "UIDrawable.h"
 #include "UIEntity.h"
@@ -196,11 +197,34 @@ static bool checkDeltaEnd(const Target& t, const std::string& name, const Animat
     return true;
 }
 
+// #742/#811: an int target value (or a frame list) checked as animate() checks it, from the
+// target's current value (Target::checkIntTarget, when it has one).
+template <class Target>
+static bool checkIntEnd(const Target& t, const std::string& name, const AnimationValue& target,
+                        bool delta)
+{
+    if constexpr (mcrf::has_check_int_target<Target>::value) {
+        if (const int* v = std::get_if<int>(&target))
+            return t.checkIntTarget(name, std::vector<int>{*v}, false, delta);
+        if (const std::vector<int>* v = std::get_if<std::vector<int>>(&target))
+            return t.checkIntTarget(name, *v, true, delta);
+    }
+    (void)t; (void)name; (void)target; (void)delta;
+    return true;
+}
+
+bool Animation::checkIntEnds() const {
+    if (auto entity3d = entity3dTargetWeak.lock())
+        return checkIntEnd(*entity3d, targetProperty, targetValue, delta);
+    return true;
+}
+
 bool Animation::recaptureStart() {
     elapsed = 0.0f;
     originSet = false;   // #806: it starts now
     auto restart = [this](const auto& t) {
         readProperty(t, targetProperty, targetValue, startValue);
+        if (!checkIntEnd(t, targetProperty, targetValue, delta)) return false;
         return !delta || checkDeltaEnd(t, targetProperty, startValue, targetValue);
     };
     if (auto target = targetWeak.lock()) return restart(*target);
@@ -568,7 +592,22 @@ void Animation::applyValue(UIEntity* entity, const AnimationValue& value) {
 }
 
 void Animation::applyValue(mcrf::Entity3D* entity, const AnimationValue& value) {
-    if (entity) writeProperty(*entity, targetProperty, value);
+    if (!entity) return;
+    // #742/#811: an int animation's ends were checked (animate(), and again when it started);
+    // an easing that overshoots (back, elastic) passes beyond them, so keep the value between
+    // them. Never against the live texture: a texture that shrank since must reach the
+    // draw-time warning, not be hidden by a clamp. A frame list only yields its own frames.
+    if (const int* v = std::get_if<int>(&value)) {
+        const int* tv = std::get_if<int>(&targetValue);
+        const int* sv = std::get_if<int>(&startValue);
+        if (tv && sv) {
+            const int end = delta ? *sv + *tv : *tv;
+            writeProperty(*entity, targetProperty,
+                          AnimationValue(std::clamp(*v, std::min(*sv, end), std::max(*sv, end))));
+            return;
+        }
+    }
+    writeProperty(*entity, targetProperty, value);
 }
 
 // #229 - Helper to convert UIDrawable target to Python object

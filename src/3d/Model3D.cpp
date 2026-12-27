@@ -8,6 +8,7 @@
 #include "PyTexture.h"
 #include "cgltf.h"
 #include "../platform/GLContext.h"
+#include "../Capability.h"
 
 #include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
 
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <map>
 
 namespace mcrf {
 
@@ -496,31 +498,36 @@ static int beginTint(unsigned int shader, const vec4* tint)
 // texture of the material its material_index names (a glTF baseColorTexture), else none. The
 // UV wrap is the material's (its texture's sampler) whichever texture is drawn: it belongs to
 // the UVs the file was authored with. A mesh with no material clamps, as before #805.
+//
+// Which part of that texture (#742, #811): the draw's DrawCells pick a sprite cell per submesh
+// (its material's cell, else the whole-model cell), counted in the texture that submesh
+// actually draws, so a body texture and a face atlas of different sprite sizes each map their
+// own cells. The cell is set per submesh and the identity mapping put back for a submesh with
+// none, so one submesh's cell never reaches the next.
 namespace {
 struct SurfaceState {
     int hasTexLoc = -1, unlitLoc = -1, wrapLoc = -1;
-    const std::shared_ptr<PyTexture>& override_;
     const Model3D& model_;
+    const DrawCells* cells_;
     unsigned int boundHandle = 0;     // the texture bound to unit 0 by this draw, 0: none yet
     UvWrap wrapS = UvWrap::Clamp, wrapT = UvWrap::Clamp;   // what u_uv_wrap holds
 
     int offLoc = -1, scaleLoc = -1, clampLoc = -1;
-    bool celled = false;          // a cell was set: end() puts the identity mapping back
+    bool mapped = false;          // a cell mapping is set: the next uncelled submesh and end()
+                                  // put the identity mapping back
 
-    // `cell` (#742): the draw's UV mapping, nullptr = the whole texture.
-    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& override_tex,
-                 const Model3D& model, const UVCell* cell = nullptr)
-        : override_(override_tex), model_(model) {
+    // `cells` (#742, #811): the draw's sprite cells, nullptr = every texture whole.
+    SurfaceState(unsigned int shader, const Model3D& model, const DrawCells* cells)
+        : model_(model), cells_(cells) {
         hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
         unlitLoc = glGetUniformLocation(shader, "u_unlit");
         wrapLoc = glGetUniformLocation(shader, "u_uv_wrap");
-        // UVs span the whole texture (0..1) unless the draw names a cell of it: set
+        // UVs span the whole texture (0..1) unless a submesh names a cell of it: set
         // explicitly rather than trusted from whatever drew before.
         offLoc = glGetUniformLocation(shader, "u_uv_offset");
         scaleLoc = glGetUniformLocation(shader, "u_uv_scale");
         clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
-        setMapping(cell ? *cell : UVCell{});
-        celled = cell != nullptr;
+        setMapping(UVCell{});
     }
 
     void setMapping(const UVCell& c) {
@@ -529,10 +536,68 @@ struct SurfaceState {
         if (clampLoc >= 0) glUniform4f(clampLoc, c.clamp.x, c.clamp.y, c.clamp.z, c.clamp.w);
     }
 
-    void apply(int material_index, bool has_uvs, bool unlit) {
+    // A cell the submesh's texture does not have: the texture in effect changed after the cell
+    // was checked (a shared model's Model3D.texture replaced). Reported once per material,
+    // cell and cell count; the submesh is not drawn (a wrong cell or the whole texture would
+    // hide the mistake). Only that submesh: the rest of the model (a body around a stale face)
+    // still draws, so the problem shows exactly where it is.
+    void reportStale(int material_index, int cell, const PyTexture* tex) const {
+        const bool own = cells_->hasMaterialCell(material_index);
         const ModelMaterial* mat = model_.materialAt(material_index);
-        PyTexture* tex = override_ ? override_.get() : (mat ? mat->texture.get() : nullptr);
+        const std::string matName = mat ? (mat->name.empty() ? "#" + std::to_string(material_index)
+                                                             : "'" + mat->name + "'")
+                                        : "(none)";
+        const int count = tex ? tex->getSpriteCount() : 0;
+        char key[160], msg[512];
+        std::snprintf(key, sizeof key, "Entity3D.cell:%s:%d:%d:%d:%d", model_.getName().c_str(),
+                      material_index, own ? 1 : 0, cell, count);
+        const std::string what = own ? "material cell " + std::to_string(cell) + " of material " + matName
+                                     : "sprite_index " + std::to_string(cell);
+        const std::string whose = model_.getTexture() ? std::string("the model's texture")
+                                                      : "the texture of material " + matName;
+        if (tex) {
+            std::snprintf(msg, sizeof msg,
+                "Entity3D %s is out of range for %s (model '%s', %d cells): the texture "
+                "changed after the cell was set; that submesh is not drawn until one of them "
+                "is fixed", what.c_str(), whose.c_str(), model_.getName().c_str(), count);
+        } else {
+            std::snprintf(msg, sizeof msg,
+                "Entity3D %s: material %s of model '%s' has no texture any more (0 cells); "
+                "that submesh is not drawn until the cell is None or it has a texture",
+                what.c_str(), matName.c_str(), model_.getName().c_str());
+        }
+        mcrf::warnOnceAbout(key, msg);
+    }
+
+    // False: do not draw this submesh (a stale cell, reported).
+    bool apply(int material_index, bool has_uvs, bool unlit) {
+        const ModelMaterial* mat = model_.materialAt(material_index);
+        PyTexture* tex = model_.textureFor(material_index);
         const bool textured = tex && has_uvs;
+        int cell = -1;
+        if (cells_ && has_uvs) {
+            cell = cells_->cellFor(material_index);
+            // A material's own cell was checked against a texture this submesh drew; losing
+            // it is stale. The whole-model cell ignores untextured submeshes (the entity
+            // checks that some submesh is textured).
+            if (cell >= 0 && !tex && cells_->hasMaterialCell(material_index)) {
+                reportStale(material_index, cell, nullptr);
+                return false;
+            }
+            if (!tex) cell = -1;
+        }
+        if (cell >= 0) {
+            UVCell c;
+            if (!UVCell::forSprite(*tex, cell, c)) {
+                reportStale(material_index, cell, tex);
+                return false;
+            }
+            setMapping(c);
+            mapped = true;
+        } else if (mapped) {
+            setMapping(UVCell{});
+            mapped = false;
+        }
         if (textured) {
             const unsigned int handle = tex->nativeTexture();   // #755: the device's GL name
             if (handle != boundHandle) {
@@ -550,6 +615,7 @@ struct SurfaceState {
         }
         if (hasTexLoc >= 0) glUniform1i(hasTexLoc, textured ? 1 : 0);
         if (unlitLoc >= 0) glUniform1f(unlitLoc, unlit ? 1.0f : 0.0f);
+        return true;
     }
 
     void end() {
@@ -561,11 +627,31 @@ struct SurfaceState {
         if (unlitLoc >= 0) glUniform1f(unlitLoc, 0.0f);
         if (wrapLoc >= 0 && (wrapS != UvWrap::Clamp || wrapT != UvWrap::Clamp))
             glUniform2f(wrapLoc, 0.0f, 0.0f);
-        if (celled) setMapping(UVCell{});
+        if (mapped) setMapping(UVCell{});
     }
 };
 }  // namespace
 #endif
+
+int Model3D::findMaterial(const std::string& name) const
+{
+    int found = -1;
+    for (size_t i = 0; i < materials_.size(); ++i) {
+        if (materials_[i].name != name) continue;
+        if (found >= 0) return -2;
+        found = static_cast<int>(i);
+    }
+    return found;
+}
+
+std::vector<std::pair<int, bool>> Model3D::surfaces() const
+{
+    std::vector<std::pair<int, bool>> out;
+    out.reserve(meshes_.size() + skinned_meshes_.size());
+    for (const auto& m : skinned_meshes_) out.emplace_back(m.material_index, m.has_uvs);
+    for (const auto& m : meshes_) out.emplace_back(m.material_index, m.has_uvs);
+    return out;
+}
 
 bool UVCell::forSprite(const PyTexture& tex, int index, UVCell& out)
 {
@@ -587,7 +673,7 @@ bool UVCell::forSprite(const PyTexture& tex, int index, UVCell& out)
 
 void Model3D::render(unsigned int shader, const mat4& model,
                      const mat4& view, const mat4& projection, const vec4* tint, bool unlit,
-                     const UVCell* cell)
+                     const DrawCells* cells)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -599,7 +685,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
         std::vector<mat4> global, rest;
         skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
         skeleton_.computeBoneMatrices(global, rest);
-        renderSkinned(shader, model, view, projection, rest, tint, unlit, cell);
+        renderSkinned(shader, model, view, projection, rest, tint, unlit, cells);
         return;
     }
 
@@ -615,13 +701,13 @@ void Model3D::render(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_, *this, cell);
+    SurfaceState surface(shader, *this, cells);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
+        if (!surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit)) continue;
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -881,6 +967,40 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
         return fail(BuildError::Value, "unlit has " + std::to_string(in.unlit.size()) + " entries for " +
                     std::to_string(nf) + " faces (one per face)");
 
+    // Materials (#811)
+    const size_t nm = in.materials.size();
+    if (nm > 0 && in.face_materials.empty() && nf > 0)
+        return fail(BuildError::Value, "materials needs face_materials: one material index per face");
+    if (nm == 0 && !in.face_materials.empty())
+        return fail(BuildError::Value, "face_materials needs materials");
+    if (!in.face_materials.empty() && in.face_materials.size() != nf)
+        return fail(BuildError::Value, "face_materials has " + std::to_string(in.face_materials.size()) +
+                    " entries for " + std::to_string(nf) + " faces (one per face)");
+    for (size_t m = 0; m < nm; ++m) {
+        const std::string& mn = in.materials[m].name;
+        if (mn.empty())
+            return fail(BuildError::Value, "materials" + at(m) + " has an empty name");
+        bool digits = true;
+        for (char ch : mn) digits = digits && ch >= '0' && ch <= '9';
+        if (digits)
+            return fail(BuildError::Value, "materials" + at(m) + " is named '" + mn +
+                        "', only digits: material[" + mn + "] would read it as an index");
+        for (size_t o = 0; o < m; ++o)
+            if (in.materials[o].name == mn)
+                return fail(BuildError::Value, "materials" + at(m) + " repeats the name '" + mn +
+                            "' of materials" + at(o));
+    }
+    for (size_t f = 0; f < in.face_materials.size(); ++f) {
+        const long long m = in.face_materials[f];
+        if (m < 0 || static_cast<unsigned long long>(m) >= nm)
+            return fail(BuildError::Index, "face_materials" + at(f) + " = " + std::to_string(m) +
+                        " names no material (there are " + std::to_string(nm) + ")");
+        const bool faceUV = !in.uvs.empty() && !in.uvs[f].empty();
+        if (in.materials[m].texture && !faceUV)
+            return fail(BuildError::Value, "faces" + at(f) + " uses material '" +
+                        in.materials[m].name + "', which has a texture, but has no uvs");
+    }
+
     // Skinning (#791, #796)
     const size_t nb = in.bones.size();
     const bool skinned = nb > 0 || !in.joints.empty() || !in.weights.empty();
@@ -1057,20 +1177,25 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
         return vec3(static_cast<float>(a.x / l), static_cast<float>(a.y / l), static_cast<float>(a.z / l));
     };
 
-    // Two submeshes at most: lit faces, unlit faces (#654). Every face corner gets its own
-    // vertex (a face's colour, UVs and flat normal are its own).
-    // Up to four submeshes: (lit, unlit #654) x (with UVs, without: a face whose uvs entry
-    // is None draws in its colour only, #652).
-    std::vector<MeshVertex> verts[4];
-    std::vector<uint32_t> idx[4];
-    std::vector<uint32_t> source[4];   // each built vertex's input vertex (skinning, #791)
+    // Submeshes by (material, lit/unlit #654, with UVs/without: a face whose uvs entry is
+    // None draws in its colour only, #652), in that key order (no materials: lit, unlit, lit
+    // textured, unlit textured, as before #811). Every face corner gets its own vertex (a
+    // face's colour, UVs and flat normal are its own).
+    struct Group {
+        std::vector<MeshVertex> verts;
+        std::vector<uint32_t> idx;
+        std::vector<uint32_t> source;   // each built vertex's input vertex (skinning, #791)
+    };
+    std::map<long long, Group> groups;   // key: (material + 1) * 4 + sub
     std::vector<MeshVertex> all;
     for (size_t f = 0; f < nf; ++f) {
         const auto& face = in.faces[f];
         const bool faceUnlit = !in.unlit.empty() && in.unlit[f];
         const bool faceUV = !in.uvs.empty() && !in.uvs[f].empty();
         const int sub = (faceUnlit ? 1 : 0) + (faceUV ? 2 : 0);
-        const uint32_t base = static_cast<uint32_t>(verts[sub].size());
+        const long long mat = in.face_materials.empty() ? -1 : in.face_materials[f];
+        Group& g = groups[(mat + 1) * 4 + sub];
+        const uint32_t base = static_cast<uint32_t>(g.verts.size());
         const vec3 flat = unit(faceNormal[f]);
         for (size_t c = 0; c < face.size(); ++c) {
             MeshVertex v;
@@ -1087,25 +1212,34 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
             else
                 v.color = vec4(1, 1, 1, 1);
             v.texcoord = faceUV ? in.uvs[f][c] : vec2(0, 0);
-            verts[sub].push_back(v);
-            source[sub].push_back(static_cast<uint32_t>(face[c]));
+            g.verts.push_back(v);
+            g.source.push_back(static_cast<uint32_t>(face[c]));
             all.push_back(v);
         }
         for (size_t c = 1; c + 1 < face.size(); ++c) {
-            idx[sub].push_back(base);
-            idx[sub].push_back(base + static_cast<uint32_t>(c));
-            idx[sub].push_back(base + static_cast<uint32_t>(c + 1));
+            g.idx.push_back(base);
+            g.idx.push_back(base + static_cast<uint32_t>(c));
+            g.idx.push_back(base + static_cast<uint32_t>(c + 1));
         }
     }
 
     auto model = std::make_shared<Model3D>();
-    for (int sub = 0; sub < 4; ++sub) {
-        if (verts[sub].empty()) continue;
+    for (const auto& mi : in.materials) {
+        ModelMaterial m;
+        m.name = mi.name;
+        m.texture = mi.texture;
+        // UVs outside 0..1 clamp, as from_mesh's texture= always has
+        m.wrap_s = m.wrap_t = UvWrap::Clamp;
+        model->materials_.push_back(std::move(m));
+    }
+    for (auto& [key, g] : groups) {
+        const int sub = static_cast<int>(key % 4);
+        const int mat = static_cast<int>(key / 4) - 1;
         if (skinned) {
-            std::vector<SkinnedVertex> sv(verts[sub].size());
+            std::vector<SkinnedVertex> sv(g.verts.size());
             for (size_t i = 0; i < sv.size(); ++i) {
-                const MeshVertex& v = verts[sub][i];
-                const uint32_t src = source[sub][i];
+                const MeshVertex& v = g.verts[i];
+                const uint32_t src = g.source[i];
                 const auto& j = in.joints[src];
                 const vec4& w = in.weights[src];
                 const float sum = w.x + w.y + w.z + w.w;
@@ -1116,13 +1250,15 @@ std::shared_ptr<Model3D> Model3D::fromFaces(const FaceMeshInput& in, BuildError&
                 sv[i].bone_ids = vec4(float(j[0]), float(j[1]), float(j[2]), float(j[3]));
                 sv[i].bone_weights = vec4(w.x / sum, w.y / sum, w.z / sum, w.w / sum);
             }
-            model->skinned_meshes_.push_back(createSkinnedMesh(sv, idx[sub]));
+            model->skinned_meshes_.push_back(createSkinnedMesh(sv, g.idx));
             model->skinned_meshes_.back().unlit = (sub & 1) != 0;
             model->skinned_meshes_.back().has_uvs = (sub & 2) != 0;
+            model->skinned_meshes_.back().material_index = mat;
         } else {
-            model->meshes_.push_back(createMesh(verts[sub], idx[sub]));
+            model->meshes_.push_back(createMesh(g.verts, g.idx));
             model->meshes_.back().unlit = (sub & 1) != 0;
             model->meshes_.back().has_uvs = (sub & 2) != 0;
+            model->meshes_.back().material_index = mat;
         }
     }
     model->computeBounds(all);
@@ -1979,7 +2115,7 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
 void Model3D::renderSkinned(unsigned int shader, const mat4& model,
                             const mat4& view, const mat4& projection,
                             const std::vector<mat4>& bone_matrices, const vec4* tint,
-                            bool unlit, const UVCell* cell)
+                            bool unlit, const DrawCells* cells)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -1997,7 +2133,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_, *this, cell);
+    SurfaceState surface(shader, *this, cells);
 
     // Upload bone matrices. Loading refuses a skeleton bigger than u_bones (#796).
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
@@ -2012,7 +2148,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : skinned_meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
+        if (!surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit)) continue;
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -2026,7 +2162,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
+        if (!surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit)) continue;
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -2536,7 +2672,8 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
                                    "normals", "smooth", "unlit", "texture", "name",
-                                   "bones", "joints", "weights", NULL};
+                                   "bones", "joints", "weights", "materials", "face_materials",
+                                   NULL};
     PyObject* vertices_obj = nullptr;
     PyObject* faces_obj = nullptr;
     PyObject* face_colors_obj = Py_None;
@@ -2550,10 +2687,12 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     PyObject* bones_obj = Py_None;
     PyObject* joints_obj = Py_None;
     PyObject* weights_obj = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOOOOO", const_cast<char**>(kwlist),
+    PyObject* materials_obj = Py_None;
+    PyObject* face_materials_obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOOOOOOOOOOO", const_cast<char**>(kwlist),
             &vertices_obj, &faces_obj, &face_colors_obj, &vertex_colors_obj, &uvs_obj,
             &normals_obj, &smooth_obj, &unlit_obj, &texture_obj, &name_obj,
-            &bones_obj, &joints_obj, &weights_obj)) {
+            &bones_obj, &joints_obj, &weights_obj, &materials_obj, &face_materials_obj)) {
         return NULL;
     }
     const char* name = "mesh";
@@ -2893,6 +3032,70 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
         texture = ((PyTextureObject*)texture_obj)->data;
     }
 
+    // Materials (#811): (name, texture or None) each, and one material index per face
+    if (materials_obj != Py_None) {
+        mcrf::PyRef items(as_items(materials_obj, "materials",
+                                   "a sequence of (name, texture or None)"));
+        if (!items) return NULL;
+        const Py_ssize_t n = PyList_GET_SIZE(items.get());
+        if (n == 0) {
+            PyErr_SetString(PyExc_ValueError, "materials is empty; give at least one (name, texture or None)");
+            return NULL;
+        }
+        in.materials.resize(n);
+        for (Py_ssize_t m = 0; m < n; ++m) {
+            PyObject* item = PyList_GET_ITEM(items.get(), m);
+            if (!PyTuple_Check(item) || PyTuple_GET_SIZE(item) != 2) {
+                PyErr_Format(PyExc_TypeError, "materials[%zd] must be a tuple (name, texture or None)", m);
+                return NULL;
+            }
+            PyObject* nm = PyTuple_GET_ITEM(item, 0);
+            if (!PyUnicode_Check(nm)) {
+                PyErr_Format(PyExc_TypeError, "materials[%zd] name must be a str, not %s", m,
+                             Py_TYPE(nm)->tp_name);
+                return NULL;
+            }
+            const char* ms = PyUnicode_AsUTF8(nm);
+            if (!ms) return NULL;
+            in.materials[m].name = ms;
+            PyObject* tx = PyTuple_GET_ITEM(item, 1);
+            if (tx != Py_None) {
+                if (!PyObject_TypeCheck(tx, &mcrfpydef::PyTextureType) || !((PyTextureObject*)tx)->data) {
+                    PyErr_Format(PyExc_TypeError, "materials[%zd] texture must be a Texture or None, not %s",
+                                 m, Py_TYPE(tx)->tp_name);
+                    return NULL;
+                }
+                in.materials[m].texture = ((PyTextureObject*)tx)->data;
+            }
+        }
+    }
+    if (face_materials_obj != Py_None) {
+        mcrf::PyRef items(as_items(face_materials_obj, "face_materials",
+                                   "a sequence of material indices, one per face"));
+        if (!items) return NULL;
+        const Py_ssize_t n = PyList_GET_SIZE(items.get());
+        if (n == 0 && !in.faces.empty()) {
+            PyErr_Format(PyExc_ValueError, "face_materials has 0 entries for %zd faces (one per face)",
+                         (Py_ssize_t)in.faces.size());
+            return NULL;
+        }
+        in.face_materials.resize(n);
+        for (Py_ssize_t f = 0; f < n; ++f) {
+            PyObject* item = PyList_GET_ITEM(items.get(), f);
+            if (PyBool_Check(item) || !PyIndex_Check(item)) {
+                PyErr_Format(PyExc_TypeError, "face_materials[%zd] must be an int, not %s", f,
+                             Py_TYPE(item)->tp_name);
+                return NULL;
+            }
+            mcrf::PyRef index(PyNumber_Index(item));
+            if (!index) return NULL;
+            int overflow = 0;
+            long long v = PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+            if (v == -1 && PyErr_Occurred()) return NULL;
+            in.face_materials[f] = overflow ? -1 : v;   // overflow: refused as out of range
+        }
+    }
+
     BuildError kind;
     std::string message;
     auto model = fromFaces(in, kind, message);
@@ -3218,7 +3421,8 @@ PyMethodDef Model3D::methods[] = {
                   "normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, "
                   "unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh', "
                   "bones: Sequence[tuple[str, int] | tuple[str, int, tuple[float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] | None = None, "
-                  "joints: Sequence[Sequence[int]] | Buffer | None = None, weights: Sequence[Sequence[float]] | Buffer | None = None)", "Model3D"),
+                  "joints: Sequence[Sequence[int]] | Buffer | None = None, weights: Sequence[Sequence[float]] | Buffer | None = None, "
+                  "materials: Sequence[tuple[str, Texture | None]] | None = None, face_materials: Sequence[int] | None = None)", "Model3D"),
          MCRF_DESC("Build a model from vertex positions and faces. The given coordinates are in the model's own "
                    "space: their origin is the pivot it is placed, rotated and scaled about. A face is 3 or more "
                    "vertex indices: a planar, convex polygon, fan-triangulated from its first corner. "
@@ -3247,6 +3451,13 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("texture", "a Texture sampled (nearest) on the faces with uvs; needs uvs. The texel colour "
                              "multiplies the face/vertex colour and the per-draw tint (add_mesh color=, Entity3D.color)")
          MCRF_ARG("name", "the model's name")
+         MCRF_ARG("materials", "named materials, (name, texture or None) each, listed by Model3D.material_names / "
+                               "textures; a name is not empty, not all digits, and unique. A material's texture is "
+                               "drawn on its faces with uvs (clamped). texture= is an override drawn over every "
+                               "material while set, as for a glTF model. Needs face_materials")
+         MCRF_ARG("face_materials", "one material index per face (0..len(materials)-1); faces of different "
+                                    "materials become different submeshes. A face of a textured material needs uvs. "
+                                    "Lets an Entity3D pick a sprite cell per material (set_material_cell)")
          MCRF_ARG("bones", "a skeleton, making a skinned model: per bone (name, parent[, translation[, rotation[, scale]]]), "
                            "parent -1 for a root or an earlier bone's index, the rest transform relative to the parent "
                            "(a name is not empty and not all digits; scale factors non-zero) "
@@ -3256,12 +3467,12 @@ PyMethodDef Model3D::methods[] = {
          MCRF_ARG("weights", "per vertex as many weights as joints, >= 0, not all zero; normalised to sum 1 "
                              "(a buffer: 4 per vertex)")
          MCRF_RETURNS("a new Model3D. Bounds cover the vertices the faces use. Lit/unlit and textured/untextured "
-                      "faces become separate submeshes (mesh_count)")
+                      "faces, and faces of different materials, become separate submeshes (mesh_count)")
          MCRF_RAISES("TypeError", "a value of the wrong type or a buffer of the wrong format; IndexError: an index out of range; ValueError: wrong "
                      "lengths (a buffer not a multiple of 3, normals not one per vertex), a zero normal, normals together with smooth=True, fewer than 3 corners, a repeated index, non-finite numbers, a zero-area, non-planar "
                      "(a corner farther than 1e-3 x the face's longest edge from its plane) or non-convex face "
                      "(including a corner collinear with the first, which leaves an empty fan triangle), both "
-                     "colour arguments, or a texture without uvs. Skinning: more than 64 bones, a repeated or empty bone "
+                     "colour arguments, or a texture without uvs; materials without face_materials (or the reverse), a face_materials length that is not one per face, an empty, all-digit or repeated material name, a face of a textured material without uvs (IndexError: a face_materials index out of range). Skinning: more than 64 bones, a repeated or empty bone "
                      "name, a parent that is not -1 or an earlier bone, bones without joints and weights (or the reverse), "
                      "a joint index naming no bone (IndexError) or bad weights. The message names the offending index")
      )},

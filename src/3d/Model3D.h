@@ -40,6 +40,29 @@ struct UVCell {
 };
 
 // =============================================================================
+// DrawCells - which sprite cell each submesh of one draw shows (#742, #811)
+// =============================================================================
+
+/// Per-draw cell selection, owned by the caller (an Entity3D) for the duration of a draw:
+/// a submesh shows its material's cell when `by_material` has one (>= 0) for its material
+/// index, otherwise the whole-model cell `whole` (>= 0), otherwise its whole texture. Cells
+/// apply to the textured submeshes (a texture in effect and UVs) only.
+struct DrawCells {
+    int whole = -1;                                   // Entity3D.sprite_index; -1: none
+    const std::vector<int>* by_material = nullptr;    // per material index; -1: none
+    /// True if `material_index` has a cell of its own
+    bool hasMaterialCell(int material_index) const {
+        return by_material && material_index >= 0 &&
+               static_cast<size_t>(material_index) < by_material->size() &&
+               (*by_material)[material_index] >= 0;
+    }
+    /// The cell a submesh of `material_index` shows, -1 for its whole texture
+    int cellFor(int material_index) const {
+        return hasMaterialCell(material_index) ? (*by_material)[material_index] : whole;
+    }
+};
+
+// =============================================================================
 // Bone - Single bone in a skeleton
 // =============================================================================
 
@@ -338,6 +361,14 @@ public:
         std::vector<BoneInput> bones;
         std::vector<std::array<uint32_t, 4>> joints;   // empty or one per vertex
         std::vector<vec4> weights;                      // empty or one per vertex
+        // Materials (#811): empty, or named materials (a texture or none) and one material
+        // index per face. Faces of different materials become different submeshes.
+        struct MaterialInput {
+            std::string name;
+            std::shared_ptr<PyTexture> texture;   // nullptr: the material has none
+        };
+        std::vector<MaterialInput> materials;
+        std::vector<long long> face_materials;          // empty, or one per face
     };
 
     enum class BuildError { None, Value, Index };
@@ -391,6 +422,18 @@ public:
         return index >= 0 && static_cast<size_t>(index) < materials_.size() ? &materials_[index] : nullptr;
     }
 
+    /// #811: the texture a submesh of `material_index` draws (with UVs): the override when
+    /// set, else the material's texture; nullptr = untextured.
+    PyTexture* textureFor(int material_index) const {
+        if (texture_) return texture_.get();
+        const ModelMaterial* mat = materialAt(material_index);
+        return mat ? mat->texture.get() : nullptr;
+    }
+    /// #811: the index of the one material named `name`; -1 if none is, -2 if several are.
+    int findMaterial(const std::string& name) const;
+    /// #811: (material_index, has_uvs) of every submesh, skinned and static
+    std::vector<std::pair<int, bool>> surfaces() const;
+
     /// Get number of submeshes (regular + skinned)
     size_t getMeshCount() const { return meshes_.size() + skinned_meshes_.size(); }
 
@@ -440,10 +483,12 @@ public:
     /// @param unlit Draw every submesh unlit (Entity3D.unlit, #654); otherwise per submesh
     /// Expects the pass defaults (Viewport3D::beginPass: untextured, lit, identity UV mapping)
     /// and leaves them so: the texture and u_unlit are set per submesh and reset afterwards.
-    /// @param cell UV mapping of this draw (#742): nullptr = the whole texture. Applies to the
-    /// submeshes the texture applies to (those with UVs); restored to identity afterwards.
+    /// @param cells Sprite cells of this draw (#742, #811): nullptr = every texture whole.
+    /// Applies per submesh to the textured ones (those with UVs and a texture in effect); a
+    /// cell the submesh's texture does not have (the texture changed after it was checked)
+    /// skips that submesh, with a warning once. The mapping is restored to identity afterwards.
     void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
-                const vec4* tint = nullptr, bool unlit = false, const UVCell* cell = nullptr);
+                const vec4* tint = nullptr, bool unlit = false, const DrawCells* cells = nullptr);
 
     /// Render with skeletal animation
     /// @param shader Shader program handle (already bound, should be skinned shader)
@@ -455,7 +500,7 @@ public:
     void renderSkinned(unsigned int shader, const mat4& model, const mat4& view,
                        const mat4& projection, const std::vector<mat4>& bone_matrices,
                        const vec4* tint = nullptr, bool unlit = false,
-                       const UVCell* cell = nullptr);
+                       const DrawCells* cells = nullptr);
 
     // =========================================================================
     // Python API
