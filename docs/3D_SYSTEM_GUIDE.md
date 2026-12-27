@@ -811,6 +811,20 @@ append entities to `vp.entities`. An entity draws its `model`, and `color` multi
 model's colours (default white). With no `model` it draws nothing: give it `Model3D.cube()`
 for a 1-unit cube.
 
+**Flipbook cells.** `sprite_index` (default `None`) picks one cell of the model's texture,
+the texture read as a sprite sheet: cells counted left to right, top to bottom, at the
+`Texture`'s sprite size, as a billboard counts them (section 9). The model's 0..1 UVs then
+span that cell instead of the whole texture, and sampling stays inside it, so neighbouring
+cells never bleed in; faces without UVs are unchanged. It is per entity: entities sharing one
+model each draw their own cell, so a face, a screen or a control panel changes frames by
+assigning or animating `sprite_index` (an int, or a frame list such as `[0, 1, 2, 1]`), with
+no model swap. `None` draws the whole texture. An index the model's texture does not have
+raises `IndexError`, and an int on an entity whose model has no texture raises `ValueError`;
+with no model the index is stored and checked when a model is assigned. `animate()` to an int
+needs a starting cell (from `None` it raises `ValueError`; a frame list needs none). If a
+shared model's `texture` is later replaced by one without that cell, the entity's model is
+not drawn, and a warning on stderr names the index and the cell count.
+
 An entity's cell is `pos` (`(x, z)`, integers). It stands in the middle of the cell, at the
 cell's `height` + 0.5 (the centre of a 1-unit model such as `Model3D.cube()`): `world_pos` is
 `((x + 0.5) * cell_size, height + 0.5, (z + 0.5) * cell_size)`.
@@ -1412,6 +1426,8 @@ not surprised.
 - **Voxel materials** draw opaque whatever their alpha; `sprite_index` on a material is
   stored but voxels are not textured.
 - **glTF:** no node transforms, materials or textures (section 6).
+- **`Entity3D.sprite_index` applies one cell to every textured submesh** of the model; a cell
+  per material is not possible yet (#811).
 - **At most 64 bones** in a skinned model, glTF or `from_mesh`; more raise `ValueError`.
 - **Mesh instances** cannot be moved or removed one at a time (section 5).
 - **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,
@@ -1428,7 +1444,7 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`, `sprite_index`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips`; `from_mesh()`; `bone_count`, `bone_names`, `bone_parents`, `bone_rest`, `bone_index()` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |

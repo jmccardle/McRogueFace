@@ -493,20 +493,30 @@ struct SurfaceState {
     unsigned int texHandle = 0;   // 0: the model has no texture
     bool bound = false;
 
-    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& tex) {
+    int offLoc = -1, scaleLoc = -1, clampLoc = -1;
+    bool celled = false;          // a cell was set: end() puts the identity mapping back
+
+    // `cell` (#742): the draw's UV mapping, nullptr = the whole texture.
+    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& tex,
+                 const UVCell* cell = nullptr) {
         hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
         unlitLoc = glGetUniformLocation(shader, "u_unlit");
         if (tex) {
             texHandle = tex->nativeTexture();   // #755: the device's GL name
-            // UVs span the whole texture (0..1, an atlas): identity mapping, whole-texture
-            // clamp. Set explicitly rather than trusted from whatever drew before.
-            int off = glGetUniformLocation(shader, "u_uv_offset");
-            int scale = glGetUniformLocation(shader, "u_uv_scale");
-            int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
-            if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
-            if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
-            if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
+            // UVs span the whole texture (0..1, an atlas) unless the draw names a cell of it:
+            // set explicitly rather than trusted from whatever drew before.
+            offLoc = glGetUniformLocation(shader, "u_uv_offset");
+            scaleLoc = glGetUniformLocation(shader, "u_uv_scale");
+            clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+            setMapping(cell ? *cell : UVCell{});
+            celled = cell != nullptr;
         }
+    }
+
+    void setMapping(const UVCell& c) {
+        if (offLoc >= 0) glUniform2f(offLoc, c.offset.x, c.offset.y);
+        if (scaleLoc >= 0) glUniform2f(scaleLoc, c.scale.x, c.scale.y);
+        if (clampLoc >= 0) glUniform4f(clampLoc, c.clamp.x, c.clamp.y, c.clamp.z, c.clamp.w);
     }
 
     void apply(bool has_uvs, bool unlit) {
@@ -527,13 +537,33 @@ struct SurfaceState {
         }
         if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
         if (unlitLoc >= 0) glUniform1f(unlitLoc, 0.0f);
+        if (celled) setMapping(UVCell{});
     }
 };
 }  // namespace
 #endif
 
+bool UVCell::forSprite(const PyTexture& tex, int index, UVCell& out)
+{
+    const int cols = tex.getSheetWidth(), count = tex.getSpriteCount();
+    if (index < 0 || cols <= 0 || count <= 0 || index >= count) return false;
+    const mcrf::Vector2u size = tex.size();
+    if (size.x == 0 || size.y == 0) return false;
+    // A cell is sprite_width x sprite_height texels; the sheet may leave a partial strip at
+    // the right or bottom, which is not a cell (Texture.sheet_width counts whole cells).
+    const float cu = static_cast<float>(tex.sprite_width) / size.x;
+    const float cv = static_cast<float>(tex.sprite_height) / size.y;
+    const float u0 = (index % cols) * cu, v0 = (index / cols) * cv;
+    const float hu = 0.5f / size.x, hv = 0.5f / size.y;
+    out.offset = vec2(u0, v0);
+    out.scale = vec2(cu, cv);
+    out.clamp = vec4(u0 + hu, v0 + hv, u0 + cu - hu, v0 + cv - hv);
+    return true;
+}
+
 void Model3D::render(unsigned int shader, const mat4& model,
-                     const mat4& view, const mat4& projection, const vec4* tint, bool unlit)
+                     const mat4& view, const mat4& projection, const vec4* tint, bool unlit,
+                     const UVCell* cell)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -545,7 +575,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
         std::vector<mat4> global, rest;
         skeleton_.computeGlobalTransforms(default_bone_transforms_, global);
         skeleton_.computeBoneMatrices(global, rest);
-        renderSkinned(shader, model, view, projection, rest, tint, unlit);
+        renderSkinned(shader, model, view, projection, rest, tint, unlit, cell);
         return;
     }
 
@@ -561,7 +591,7 @@ void Model3D::render(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_);
+    SurfaceState surface(shader, texture_, cell);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
@@ -1718,7 +1748,7 @@ SkinnedMesh Model3D::createSkinnedMesh(const std::vector<SkinnedVertex>& vertice
 void Model3D::renderSkinned(unsigned int shader, const mat4& model,
                             const mat4& view, const mat4& projection,
                             const std::vector<mat4>& bone_matrices, const vec4* tint,
-                            bool unlit)
+                            bool unlit, const UVCell* cell)
 {
 #ifdef MCRF_HAS_GL
     if (!gl::isGLReady()) return;
@@ -1736,7 +1766,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_);
+    SurfaceState surface(shader, texture_, cell);
 
     // Upload bone matrices. Loading refuses a skeleton bigger than u_bones (#796).
     if (bonesLoc >= 0 && !bone_matrices.empty()) {

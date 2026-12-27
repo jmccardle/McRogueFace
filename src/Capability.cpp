@@ -22,6 +22,15 @@ void warnOnce(std::string_view capability, std::string_view what)
               << std::endl;
 }
 
+void warnOnceAbout(std::string_view key, std::string_view message)
+{
+    {
+        std::lock_guard<std::mutex> lock(warnedMutex());
+        if (!warned().emplace(key).second) return;
+    }
+    std::cerr << "[McRogueFace] Warning: " << message << std::endl;
+}
+
 bool warnedAbout(std::string_view capability)
 {
     std::lock_guard<std::mutex> lock(warnedMutex());

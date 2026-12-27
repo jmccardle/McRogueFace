@@ -11,6 +11,8 @@
 #include "PyVector.h"
 #include "PyColor.h"
 #include "PyWrap.h"
+#include "PyTexture.h"
+#include "../Capability.h"
 #include "Animation.h"
 #include "PyAnimation.h"
 #include "PyAnimate.h"
@@ -20,6 +22,7 @@
 #include "PyPositionHelper.h"
 #include "UIGridPathfinding.h"
 #include <cstdio>
+#include <climits>
 #include <cstring>
 
 #include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
@@ -494,6 +497,75 @@ bool Entity3D::checkFloatTarget(const std::string& name, float final_value) cons
     return true;
 }
 
+bool Entity3D::checkSpriteCell(long index, const std::shared_ptr<Model3D>& model)
+{
+    if (index < 0) {
+        PyErr_Format(PyExc_IndexError, "sprite_index must be >= 0 or None, got %ld", index);
+        return false;
+    }
+    if (!model) return true;   // checked when a model is assigned
+    const auto& tex = model->getTexture();
+    if (!tex) {
+        PyErr_Format(PyExc_ValueError,
+                     "sprite_index %ld: the entity's model has no texture, so it has no cells "
+                     "(give the model a texture first, or use sprite_index = None)", index);
+        return false;
+    }
+    const int count = tex->getSpriteCount();
+    if (count <= 0) {
+        PyErr_Format(PyExc_IndexError, "sprite_index %ld is out of range: the model's texture has "
+                     "no sprite cells (did it load?)", index);
+        return false;
+    }
+    if (index >= count) {
+        PyErr_Format(PyExc_IndexError,
+                     "sprite_index %ld is out of range: the model's texture has %d cells (0..%d)",
+                     index, count, count - 1);
+        return false;
+    }
+    return true;
+}
+
+bool Entity3D::checkIntTarget(const std::string& name, const std::vector<int>& values,
+                              bool frame_list, bool delta) const
+{
+    if (name != "sprite_index") return true;
+    if (!frame_list && sprite_index_ < 0) {
+        PyErr_SetString(PyExc_ValueError,
+                        "sprite_index is None (the whole texture), so there is no cell to animate "
+                        "from: assign a starting cell first, or animate a frame list");
+        return false;
+    }
+    for (int v : values) {
+        const long end = (!frame_list && delta) ? static_cast<long>(sprite_index_) + v : v;
+        if (!checkSpriteCell(end, model_)) return false;
+    }
+    return true;
+}
+
+namespace {
+// #742: None (-> -1, no cell) or an int that names a cell of `model`'s texture.
+bool parseSpriteIndex(PyObject* value, const std::shared_ptr<Model3D>& model, int& out)
+{
+    if (value == Py_None) { out = -1; return true; }
+    if (!PyLong_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "sprite_index must be an int or None, not %.200s",
+                     Py_TYPE(value)->tp_name);
+        return false;
+    }
+    int overflow = 0;
+    const long v = PyLong_AsLongAndOverflow(value, &overflow);
+    if (v == -1 && PyErr_Occurred()) return false;
+    if (overflow || v > INT_MAX) {
+        PyErr_SetString(PyExc_IndexError, "sprite_index is out of range");
+        return false;
+    }
+    if (!Entity3D::checkSpriteCell(v, model)) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+}  // namespace
+
 namespace {
 // The ends are checked (checkFloatTarget); an easing that overshoots (back, elastic) passes
 // through values below them, so a scale is kept positive on the way.
@@ -549,7 +621,18 @@ bool Entity3D::setProperty(const std::string& name, float value)
 
 bool Entity3D::setProperty(const std::string& name, int value)
 {
-    if (name == "sprite_index") { sprite_index_ = value; return true; }
+    if (name == "sprite_index") {
+        // The ends were checked (checkIntTarget); an easing that overshoots (back, elastic)
+        // passes beyond them, so keep the value a cell of the model's texture on the way, as
+        // positiveScale keeps a scale positive. Never below 0: -1 would be None.
+        int v = value < 0 ? 0 : value;
+        if (model_ && model_->getTexture()) {
+            const int count = model_->getTexture()->getSpriteCount();
+            if (count > 0 && v >= count) v = count - 1;
+        }
+        sprite_index_ = v;
+        return true;
+    }
     if (name == "visible") { visible_ = value != 0; return true; }
     if (name == "unlit") { unlit_ = value != 0; return true; }
     return false;
@@ -1034,14 +1117,42 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         // by a slope-scaled offset, enabled for this model only. Nothing between the enable
         // and the disable can leave early, so the state never outlives this entity.
         const bool biased = depth_bias_ != 0.0f;
+        // #742: sprite_index draws one cell of the model's texture, per draw (a shared model
+        // is not touched). Assignment checked the cell, but the shared model's texture may
+        // have changed since: that is reported, once per index and cell count, and the model
+        // is not drawn (drawing the whole texture or a wrong cell would hide the mistake).
+        UVCell cell;
+        const UVCell* cellp = nullptr;
+        if (sprite_index_ >= 0) {
+            const auto& tex = model_->getTexture();
+            if (!tex || !UVCell::forSprite(*tex, sprite_index_, cell)) {
+                const int count = tex ? tex->getSpriteCount() : 0;
+                char key[64], msg[320];
+                std::snprintf(key, sizeof key, "Entity3D.sprite_index:%d/%d", sprite_index_, count);
+                if (tex) {
+                    std::snprintf(msg, sizeof msg,
+                        "Entity3D sprite_index %d is out of range for its model's texture (%d cells): "
+                        "the texture changed after sprite_index was set; the entity's model is "
+                        "not drawn until one of them is fixed", sprite_index_, count);
+                } else {
+                    std::snprintf(msg, sizeof msg,
+                        "Entity3D sprite_index %d: its model has no texture any more (0 cells); "
+                        "the entity's model is not drawn until sprite_index is None or the model "
+                        "has a texture", sprite_index_);
+                }
+                mcrf::warnOnceAbout(key, msg);
+                return;
+            }
+            cellp = &cell;
+        }
         if (biased) {
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(depth_bias_, depth_bias_);
         }
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_, cellp);
         } else {
-            model_->render(shader, model, view, proj, &tint, unlit_);
+            model_->render(shader, model, view, proj, &tint, unlit_, cellp);
         }
         if (biased) {
             glPolygonOffset(0.0f, 0.0f);
@@ -1076,7 +1187,8 @@ bool refuseChild(PyEntity3DObject* self, const char* what)
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", "unlit", "depth_bias", "model", NULL};
+                                   "pitch", "roll", "unlit", "depth_bias", "model",
+                                   "sprite_index", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -1089,10 +1201,11 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     int unlit = 0;
     PyObject* depth_bias_obj = nullptr;
     PyObject* model_obj = nullptr;
+    PyObject* sprite_index_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpOO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpOOO", const_cast<char**>(kwlist),
             &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
-            &unlit, &depth_bias_obj, &model_obj)) {
+            &unlit, &depth_bias_obj, &model_obj, &sprite_index_obj)) {
         return -1;
     }
     // #793: the model, checked as the setter checks it, before anything is changed.
@@ -1104,6 +1217,9 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
         }
         model = ((PyModel3DObject*)model_obj)->data;
     }
+    // #742: checked against the model's texture, before anything is changed.
+    int sprite_index = -1;
+    if (sprite_index_obj && !parseSpriteIndex(sprite_index_obj, model, sprite_index)) return -1;
     float depth_bias = 0.0f;
     if (depth_bias_obj && !mcrf::to_float(depth_bias_obj, depth_bias, "depth_bias")) return -1;
     if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
@@ -1138,6 +1254,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 
     self->data->scale_ = scale;
     self->data->setModel(model);
+    self->data->sprite_index_ = sprite_index;
 
     // Parse color
     if (color_obj && color_obj != Py_None) {
@@ -1333,15 +1450,16 @@ E3D_FLOAT_ACCESSOR(scale_z, scale_.z, true)
 
 PyObject* Entity3D::get_sprite_index(PyEntity3DObject* self, void*)
 {
+    if (self->data->sprite_index_ < 0) Py_RETURN_NONE;
     return PyLong_FromLong(self->data->sprite_index_);
 }
 
+
 int Entity3D::set_sprite_index(PyEntity3DObject* self, PyObject* value, void*)
 {
-    if (!PyLong_Check(value)) { PyErr_SetString(PyExc_TypeError, "sprite_index must be an int"); return -1; }
-    long v = PyLong_AsLong(value);
-    if (v == -1 && PyErr_Occurred()) return -1;
-    self->data->sprite_index_ = (int)v;
+    int idx;
+    if (!parseSpriteIndex(value, self->data->model_, idx)) return -1;
+    self->data->sprite_index_ = idx;
     return 0;
 }
 
@@ -1462,6 +1580,9 @@ int Entity3D::set_model(PyEntity3DObject* self, PyObject* value, void* closure)
     }
 
     PyModel3DObject* model_obj = (PyModel3DObject*)value;
+    // #742: the new model's texture must hold the entity's cell (as Billboard.texture does).
+    if (self->data->sprite_index_ >= 0 &&
+        !checkSpriteCell(self->data->sprite_index_, model_obj->data)) return -1;
     self->data->setModel(model_obj->data);
     return 0;
 }
@@ -2275,7 +2396,12 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"scale_z", (getter)Entity3D::get_scale_z, (setter)Entity3D::set_scale_z,
      "Z scale factor (float). Animatable.", NULL},
     {"sprite_index", (getter)Entity3D::get_sprite_index, (setter)Entity3D::set_sprite_index,
-     "Sprite index for billboard rendering (int). Animatable.", NULL},
+     "Cell of the model's texture drawn (int | None, default None). None draws the whole "
+     "texture; an int draws that sprite cell (row-major, the texture's sprite size, as "
+     "Billboard counts) on the submeshes with UVs: a flipbook face or screen. Per entity, so "
+     "entities sharing a model draw different cells. Must be a cell of the model's texture "
+     "(IndexError; ValueError if the model has no texture); with no model it is checked when "
+     "one is assigned. Animatable (an int or a frame list) (#742).", NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
      "a model-less entity draws nothing. Alpha below 255 is translucent: drawn after the opaque "

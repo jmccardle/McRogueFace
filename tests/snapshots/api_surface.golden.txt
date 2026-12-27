@@ -1659,7 +1659,7 @@ submodule clipboard
   prop scale_x: float (rw)
   prop scale_y: float (rw)
   prop scale_z: float (rw)
-  prop sprite_index: int (rw)
+  prop sprite_index: int | None (rw)
   prop unlit: bool (rw)
   prop viewport: Viewport3D | None (ro)
   prop visible: bool (rw)

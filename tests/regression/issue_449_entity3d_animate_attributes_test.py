@@ -23,7 +23,8 @@ vp.set_grid_size(16, 16)
 
 
 def make():
-    e = mcrfpy.Entity3D(pos=(2, 2), scale=1.0)
+    # sprite_index=0: None (no cell, the default, #742) is not a number to animate from
+    e = mcrfpy.Entity3D(pos=(2, 2), scale=1.0, sprite_index=0)
     vp.entities.append(e)
     return e
 
