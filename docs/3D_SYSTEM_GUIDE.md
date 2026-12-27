@@ -240,7 +240,8 @@ normalized for you), interpolated across each face, and cannot be combined with 
 (`ValueError`). `uvs` gives one `(u, v)` per corner of each face, 0..1 across the whole
 texture with `(0, 0)` its top-left pixel, or `None` for a face that stays untextured.
 `Model3D.texture` (or `texture=`) is sampled nearest; the texel colour multiplies the
-face/vertex colour and the per-draw tint. A model without UVs refuses a texture; the
+face/vertex colour and the per-draw tint. (On a glTF model it overrides the file's own
+material textures; section 6.) A model without UVs refuses a texture; the
 primitives all have UVs. `unlit` (True, or one bool per face) draws those faces at full
 brightness, as billboards are, whatever `light_dir` says: lamps, screens, glowing pickups.
 `Entity3D.unlit = True` does the same for a whole entity. Numbers may be anything with `__float__` (vertices) or `__index__`
@@ -377,11 +378,31 @@ still.world_y = 0.0
 
 A skinned model with no clip playing (no usable `anim_clip`: unset, empty, or naming no clip) draws its rest pose.
 
-**What the loader reads:** mesh vertices (position, normal, vertex colour), the skin and
-the animation clips. It does **not** apply the transforms of the file's scene nodes (other
-than skin joints), and it ignores materials and textures: a model draws in its vertex
-colours, white when it has none (tint it with `color`). A model authored Z-up, or rotated by
-its scene node, needs a `pitch` or `rotation` to stand up.
+**What the loader reads:** mesh vertices (position, normal, `TEXCOORD_0`, vertex colour), the
+skin, the animation clips, and from each material its base colour: `baseColorFactor`, which
+multiplies the vertex colour, and `baseColorTexture`, drawn on that material's meshes
+(nearest sampling, like every 3D texture). A texture may be a PNG or a JPEG, embedded in the
+`.glb`, a `data:` URI, or a file named relative to the `.gltf` (percent-encoding is decoded).
+The texture's sampler decides what UVs outside 0..1 do: `REPEAT` (glTF's default),
+`CLAMP_TO_EDGE` or `MIRRORED_REPEAT`, per axis; its filters are ignored. A material with
+`KHR_materials_unlit` draws its meshes unlit. A texture that cannot be used raises
+`RuntimeError` naming the file and the material: a missing file, an image that does not
+decode, a type other than PNG or JPEG (KTX2, WebP), a `texCoord` other than 0, a
+`KHR_texture_transform`, or a textured material on a primitive without `TEXCOORD_0`. Nothing
+falls back to white.
+
+`material_names` and `textures` list the materials by glTF index (`''` for a material with no
+name; `None` for one with no texture; materials naming one image share one `Texture`).
+Setting `Model3D.texture` overrides them: that texture is drawn on every mesh with UVs (the
+materials' factors and wraps still apply), and setting it back to `None` restores each mesh's
+own. Metallic, roughness, normal, occlusion and emissive maps, `alphaMode` and every other
+material property are ignored; a texel with alpha below 0.5 is cut out, as on every 3D
+texture.
+
+The loader does **not** apply the transforms of the file's scene nodes (other than skin
+joints). A model without materials draws in its vertex colours, white when it has none (tint
+it with `color`). A model authored Z-up, or rotated by its scene node, needs a `pitch` or
+`rotation` to stand up.
 
 The two models in this example ship with the engine, in `assets/models/`: `crystal.glb`, a
 static faceted mesh with UVs and vertex colours, and `sprout.glb`, a skinned stalk with three
@@ -1411,7 +1432,10 @@ not surprised.
 - **Billboards are not sorted by distance** (section 9) and are always square.
 - **Voxel materials** draw opaque whatever their alpha; `sprite_index` on a material is
   stored but voxels are not textured.
-- **glTF:** no node transforms, materials or textures (section 6).
+- **glTF:** no node transforms. Of materials, only the base colour (`baseColorFactor`,
+  `baseColorTexture` as PNG or JPEG through `TEXCOORD_0`, its sampler's wrap) and
+  `KHR_materials_unlit` are read; no PBR maps, `alphaMode`, `KHR_texture_transform`, KTX2 or
+  WebP (the last three raise, section 6).
 - **At most 64 bones** in a skinned model, glTF or `from_mesh`; more raise `ValueError`.
 - **Mesh instances** cannot be moved or removed one at a time (section 5).
 - **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,
@@ -1429,7 +1453,7 @@ not surprised.
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
 | `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
-| `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips`; `from_mesh()`; `bone_count`, `bone_names`, `bone_parents`, `bone_rest`, `bone_index()` |
+| `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips`; `from_mesh()`; `bone_count`, `bone_names`, `bone_parents`, `bone_rest`, `bone_index()`; `texture`, `material_names`, `textures` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
 | `MeshInstance` | `id`, `layer`, `model`, `pos`, `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`; `remove()` |
