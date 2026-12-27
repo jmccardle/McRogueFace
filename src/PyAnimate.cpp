@@ -72,7 +72,7 @@ bool parse_hold(PyObject* value, double& out)
 {
     out = 0.0;
     if (!value || value == Py_None) return true;
-    if (!PyFloat_Check(value) && !PyLong_Check(value)) {
+    if (PyBool_Check(value) || (!PyFloat_Check(value) && !PyLong_Check(value))) {
         PyErr_Format(PyExc_TypeError, "hold must be a number of seconds or None, not %s",
                      Py_TYPE(value)->tp_name);
         return false;
