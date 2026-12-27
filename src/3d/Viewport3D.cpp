@@ -928,6 +928,7 @@ void Viewport3D::beginPass(Shader3D& shader, const mat4& view, const mat4& proj)
     shader.setUniform("u_uv_offset", vec2(0.0f, 0.0f));
     shader.setUniform("u_uv_scale", vec2(1.0f, 1.0f));
     shader.setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+    shader.setUniform("u_uv_wrap", vec2(0.0f, 0.0f));   // clamp (#805)
 
     // No per-instance tint (#609); Model3D::render switches it on for a tinted draw.
     shader.setUniform("u_tint_on", 0.0f);

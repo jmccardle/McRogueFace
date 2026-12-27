@@ -97,6 +97,11 @@ uniform bool u_has_texture;
 // cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
 // cell. Default (0,0,1,1) = whole texture.
 uniform vec4 u_uv_clamp;
+// How a texture coordinate outside 0..1 samples, per axis (#805, a glTF sampler's wrapS/wrapT):
+// 0 clamp (the default, and every draw but a glTF material's), 1 repeat, 2 mirrored repeat.
+// Applied before u_uv_clamp. Done here, not with GL wrap state, because every engine texture
+// is CLAMP_TO_EDGE and one texture may be drawn with different wraps.
+uniform vec2 u_uv_wrap;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 uniform float u_affine;
@@ -124,6 +129,9 @@ void main() {
     vec4 color;
     if (u_has_texture) {
         vec2 uv = u_affine > 0.5 ? v_texcoord / v_w : v_texcoord;
+        vec2 rep = fract(uv);
+        vec2 mir = 1.0 - abs(mod(uv, 2.0) - 1.0);
+        uv = mix(uv, mix(rep, mir, step(1.5, u_uv_wrap)), step(0.5, u_uv_wrap));
         vec4 texColor = texture(u_texture, clamp(uv, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
@@ -339,6 +347,7 @@ bool Shader3D::load(const char* vertexSource, const char* fragmentSource) {
     setUniform("u_uv_offset", vec2(0.0f, 0.0f));
     setUniform("u_uv_scale", vec2(1.0f, 1.0f));
     setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+    setUniform("u_uv_wrap", vec2(0.0f, 0.0f));
     glUseProgram(static_cast<GLuint>(previous));
     return true;
 #else

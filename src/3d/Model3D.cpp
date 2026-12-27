@@ -16,6 +16,9 @@
 #include <cfloat>
 #include <cstdint>
 #include <cstring>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 
 namespace mcrf {
@@ -483,50 +486,72 @@ static int beginTint(unsigned int shader, const vec4* tint)
     return tintOnLoc;
 }
 
-// Texture and unlit state per submesh (#652, #654). A draw starts from the pass defaults
-// (Viewport3D::beginPass: u_has_texture off, u_unlit 0, identity UV mapping, no texture bound)
-// and sets, for every submesh, exactly the state that submesh needs; end() puts the defaults
-// back, so nothing leaks into the next entity, instance, terrain, voxel or billboard draw.
+// Texture and unlit state per submesh (#652, #654, #805). A draw starts from the pass defaults
+// (Viewport3D::beginPass: u_has_texture off, u_unlit 0, identity UV mapping, clamped UVs, no
+// texture bound) and sets, for every submesh, exactly the state that submesh needs; end() puts
+// the defaults back, so nothing leaks into the next entity, instance, terrain, voxel or
+// billboard draw.
+//
+// Which texture a submesh shows: the model's override (Model3D.texture) when set, else the
+// texture of the material its material_index names (a glTF baseColorTexture), else none. The
+// UV wrap is the material's (its texture's sampler) whichever texture is drawn: it belongs to
+// the UVs the file was authored with. A mesh with no material clamps, as before #805.
 namespace {
 struct SurfaceState {
-    int hasTexLoc = -1, unlitLoc = -1;
-    unsigned int texHandle = 0;   // 0: the model has no texture
-    bool bound = false;
+    int hasTexLoc = -1, unlitLoc = -1, wrapLoc = -1;
+    const std::shared_ptr<PyTexture>& override_;
+    const Model3D& model_;
+    unsigned int boundHandle = 0;     // the texture bound to unit 0 by this draw, 0: none yet
+    UvWrap wrapS = UvWrap::Clamp, wrapT = UvWrap::Clamp;   // what u_uv_wrap holds
 
-    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& tex) {
+    SurfaceState(unsigned int shader, const std::shared_ptr<PyTexture>& override_tex,
+                 const Model3D& model)
+        : override_(override_tex), model_(model) {
         hasTexLoc = glGetUniformLocation(shader, "u_has_texture");
         unlitLoc = glGetUniformLocation(shader, "u_unlit");
-        if (tex) {
-            texHandle = tex->nativeTexture();   // #755: the device's GL name
-            // UVs span the whole texture (0..1, an atlas): identity mapping, whole-texture
-            // clamp. Set explicitly rather than trusted from whatever drew before.
-            int off = glGetUniformLocation(shader, "u_uv_offset");
-            int scale = glGetUniformLocation(shader, "u_uv_scale");
-            int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
-            if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
-            if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
-            if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
-        }
+        wrapLoc = glGetUniformLocation(shader, "u_uv_wrap");
+        // UVs span the whole texture (0..1): identity mapping, whole-texture clamp. Set
+        // explicitly rather than trusted from whatever drew before.
+        int off = glGetUniformLocation(shader, "u_uv_offset");
+        int scale = glGetUniformLocation(shader, "u_uv_scale");
+        int clampLoc = glGetUniformLocation(shader, "u_uv_clamp");
+        if (off >= 0) glUniform2f(off, 0.0f, 0.0f);
+        if (scale >= 0) glUniform2f(scale, 1.0f, 1.0f);
+        if (clampLoc >= 0) glUniform4f(clampLoc, 0.0f, 0.0f, 1.0f, 1.0f);
     }
 
-    void apply(bool has_uvs, bool unlit) {
-        const bool textured = texHandle != 0 && has_uvs;
-        if (textured && !bound) {
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, texHandle);
-            bound = true;
+    void apply(int material_index, bool has_uvs, bool unlit) {
+        const ModelMaterial* mat = model_.materialAt(material_index);
+        PyTexture* tex = override_ ? override_.get() : (mat ? mat->texture.get() : nullptr);
+        const bool textured = tex && has_uvs;
+        if (textured) {
+            const unsigned int handle = tex->nativeTexture();   // #755: the device's GL name
+            if (handle != boundHandle) {
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, handle);
+                boundHandle = handle;
+            }
+            const UvWrap s = mat ? mat->wrap_s : UvWrap::Clamp;
+            const UvWrap t = mat ? mat->wrap_t : UvWrap::Clamp;
+            if ((s != wrapS || t != wrapT) && wrapLoc >= 0) {
+                glUniform2f(wrapLoc, float(int(s)), float(int(t)));
+            }
+            wrapS = s;
+            wrapT = t;
         }
         if (hasTexLoc >= 0) glUniform1i(hasTexLoc, textured ? 1 : 0);
         if (unlitLoc >= 0) glUniform1f(unlitLoc, unlit ? 1.0f : 0.0f);
     }
 
     void end() {
-        if (bound) {
+        if (boundHandle) {
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         if (hasTexLoc >= 0) glUniform1i(hasTexLoc, 0);
         if (unlitLoc >= 0) glUniform1f(unlitLoc, 0.0f);
+        if (wrapLoc >= 0 && (wrapS != UvWrap::Clamp || wrapT != UvWrap::Clamp))
+            glUniform2f(wrapLoc, 0.0f, 0.0f);
     }
 };
 }  // namespace
@@ -561,13 +586,13 @@ void Model3D::render(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_);
+    SurfaceState surface(shader, texture_, *this);
 
     // Render each mesh
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
+        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -1250,6 +1275,12 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
         return nullptr;
     }
 
+    // #805: materials first, so a texture that cannot be loaded fails the load before any mesh
+    if (!model->loadMaterials(data, path)) {
+        cgltf_free(data);
+        return nullptr;
+    }
+
     // Track all vertices for bounds calculation
     std::vector<MeshVertex> allVertices;
 
@@ -1347,6 +1378,24 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                 colors.resize(vertCount, vec4(1, 1, 1, 1));
             }
 
+            // #805: the primitive's material. baseColorFactor multiplies the vertex colour
+            // (glTF: base colour = factor x texture x COLOR_0); the texture is drawn per mesh.
+            const int materialIndex =
+                prim->material ? static_cast<int>(cgltf_material_index(data, prim->material)) : -1;
+            const bool primUnlit = prim->material && prim->material->unlit;
+            if (prim->material) {
+                const cgltf_float* f = prim->material->pbr_metallic_roughness.base_color_factor;
+                for (auto& c : colors) c = vec4(c.x * f[0], c.y * f[1], c.z * f[2], c.w * f[3]);
+                if (model->materials_[materialIndex].texture && !hasUVs) {
+                    lastError_ = path + ": material " + std::to_string(materialIndex) + " '" +
+                                 model->materials_[materialIndex].name +
+                                 "' has a baseColorTexture, but primitive " + std::to_string(j) +
+                                 " of mesh " + std::to_string(i) + " has no TEXCOORD_0 to place it";
+                    cgltf_free(data);
+                    return nullptr;
+                }
+            }
+
             // Extract indices
             std::vector<uint32_t> indices;
             if (prim->indices) {
@@ -1404,6 +1453,8 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                 }
                 model->skinned_meshes_.push_back(model->createSkinnedMesh(skinnedVertices, indices));
                 model->skinned_meshes_.back().has_uvs = hasUVs;
+                model->skinned_meshes_.back().material_index = materialIndex;
+                model->skinned_meshes_.back().unlit = primUnlit;
             } else {
                 // Interleave vertex data for regular mesh
                 std::vector<MeshVertex> vertices;
@@ -1419,6 +1470,8 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                 }
                 model->meshes_.push_back(createMesh(vertices, indices));
                 model->meshes_.back().has_uvs = hasUVs;
+                model->meshes_.back().material_index = materialIndex;
+                model->meshes_.back().unlit = primUnlit;
             }
         }
     }
@@ -1434,6 +1487,185 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     cgltf_free(data);
     return model;
+}
+
+// =============================================================================
+// Material Loading from glTF (#805)
+// =============================================================================
+
+namespace {
+
+std::string lowerExtension(const std::string& name)
+{
+    const size_t dot = name.find_last_of('.');
+    const size_t slash = name.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+    std::string ext = name.substr(dot + 1);
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
+UvWrap wrapOf(cgltf_wrap_mode mode)
+{
+    switch (mode) {
+        case cgltf_wrap_mode_clamp_to_edge: return UvWrap::Clamp;
+        case cgltf_wrap_mode_mirrored_repeat: return UvWrap::Mirror;
+        default: return UvWrap::Repeat;   // REPEAT, and glTF's default when unset
+    }
+}
+
+/// Decode one glTF image (PNG or JPEG: a bufferView, a data: URI, or a file relative to the
+/// model). On failure returns false with `error` saying why (the caller names the material).
+bool decodeImage(const cgltf_options& options, const cgltf_image& img, const std::string& path,
+                 mcrf::Image& out, std::string& source, std::string& error)
+{
+    std::string mime = img.mime_type ? img.mime_type : "";
+    std::string decodeError;
+    auto checkMime = [&](const std::string& what) {
+        if (mime == "image/png" || mime == "image/jpeg") return true;
+        error = mime.empty()
+            ? "cannot tell the type of " + what + " (PNG and JPEG only: give mimeType or a .png/.jpg name)"
+            : what + " is '" + mime + "'; only image/png and image/jpeg are supported";
+        return false;
+    };
+
+    if (img.buffer_view) {
+        source = path + " (embedded image)";
+        if (!checkMime("the embedded image")) return false;
+        const uint8_t* bytes = cgltf_buffer_view_data(img.buffer_view);
+        if (!bytes) {
+            error = "embedded image's buffer has no data";
+            return false;
+        }
+        if (!out.loadFromMemory(bytes, img.buffer_view->size, &decodeError)) {
+            error = "could not decode the embedded " + mime + " image: " + decodeError;
+            return false;
+        }
+        return true;
+    }
+    if (!img.uri) {
+        error = "image has neither a uri nor a bufferView";
+        return false;
+    }
+
+    const std::string uri = img.uri;
+    if (uri.compare(0, 5, "data:") == 0) {
+        source = path + " (data: URI image)";
+        const size_t comma = uri.find(',');
+        const std::string header = comma == std::string::npos ? "" : uri.substr(5, comma - 5);
+        const size_t semi = header.find(';');
+        if (comma == std::string::npos || semi == std::string::npos ||
+            header.substr(semi + 1) != "base64") {
+            error = "data: URI image is not base64";
+            return false;
+        }
+        if (mime.empty()) mime = header.substr(0, semi);
+        if (!checkMime("the data: URI image")) return false;
+        const char* b64 = uri.c_str() + comma + 1;
+        size_t len = std::strlen(b64);
+        size_t padding = 0;
+        while (len > 0 && b64[len - 1 - padding] == '=' && padding < 2) ++padding;
+        const cgltf_size size = len / 4 * 3 - padding;
+        void* bytes = nullptr;
+        if (len % 4 != 0 || cgltf_load_buffer_base64(&options, size, b64, &bytes) != cgltf_result_success) {
+            error = "data: URI image is not valid base64";
+            return false;
+        }
+        const bool ok = out.loadFromMemory(bytes, size, &decodeError);
+        std::free(bytes);   // cgltf_load_buffer_base64 allocates with malloc (no allocator given)
+        if (!ok) {
+            error = "could not decode the data: URI " + mime + " image: " + decodeError;
+            return false;
+        }
+        return true;
+    }
+
+    // A file, relative to the model's directory; the URI is percent-encoded
+    std::vector<char> decoded(uri.begin(), uri.end());
+    decoded.push_back('\0');
+    cgltf_decode_uri(decoded.data());
+    const std::string rel = decoded.data();
+    const size_t slash = path.find_last_of("/\\");
+    const std::string file = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + rel;
+    source = file;
+    if (mime.empty()) {
+        const std::string ext = lowerExtension(rel);
+        if (ext == "png") mime = "image/png";
+        else if (ext == "jpg" || ext == "jpeg") mime = "image/jpeg";
+    }
+    if (!checkMime("image '" + uri + "'")) return false;
+    if (FILE* f = std::fopen(file.c_str(), "rb")) {
+        std::fclose(f);
+    } else {
+        error = "image file '" + file + "' (uri '" + uri + "') cannot be opened: " + std::strerror(errno);
+        return false;
+    }
+    if (!out.loadFromFile(file, &decodeError)) {
+        error = "could not decode " + mime + " image '" + file + "': " + decodeError;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool Model3D::loadMaterials(void* cgltf_data_ptr, const std::string& path)
+{
+    cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
+    cgltf_options options = {};
+    // One texture per image, shared by the materials that name it
+    std::vector<std::shared_ptr<PyTexture>> byImage(data->images_count);
+
+    materials_.clear();
+    materials_.reserve(data->materials_count);
+    for (size_t m = 0; m < data->materials_count; ++m) {
+        const cgltf_material& mat = data->materials[m];
+        ModelMaterial out;
+        out.name = mat.name ? mat.name : "";
+        auto fail = [&](const std::string& why) {
+            lastError_ = path + ": material " + std::to_string(m) + " '" + out.name +
+                         "': baseColorTexture: " + why;
+            lastErrorIsValue_ = false;
+            return false;
+        };
+
+        const cgltf_texture_view& view = mat.pbr_metallic_roughness.base_color_texture;
+        if (mat.has_pbr_metallic_roughness && view.texture) {
+            if (view.texcoord != 0) {
+                return fail("uses TEXCOORD_" + std::to_string(view.texcoord) +
+                            "; the loader reads TEXCOORD_0 only");
+            }
+            if (view.has_transform) {
+                return fail("uses KHR_texture_transform, which the loader does not apply");
+            }
+            const cgltf_texture& tex = *view.texture;
+            if (!tex.image) {
+                return fail("its texture has no PNG or JPEG image (EXT_texture_webp, "
+                            "KHR_texture_basisu and other image extensions are not supported)");
+            }
+            const size_t imageIndex = static_cast<size_t>(tex.image - data->images);
+            if (!byImage[imageIndex]) {
+                mcrf::Image pixels;
+                std::string source, why;
+                if (!decodeImage(options, *tex.image, path, pixels, source, why)) return fail(why);
+                const auto size = pixels.size();
+                try {
+                    byImage[imageIndex] = PyTexture::fromImageOrThrow(
+                        std::move(pixels), int(size.x), int(size.y), source);
+                } catch (const std::invalid_argument& e) {
+                    return fail(e.what());
+                }
+            }
+            out.texture = byImage[imageIndex];
+            if (tex.sampler) {
+                out.wrap_s = wrapOf(tex.sampler->wrap_s);
+                out.wrap_t = wrapOf(tex.sampler->wrap_t);
+            }
+        }
+        materials_.push_back(std::move(out));
+    }
+    return true;
 }
 
 // =============================================================================
@@ -1736,7 +1968,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     uploadPending();  // first draw: create the GPU buffers (render thread, context current)
 
     int tintOnLoc = beginTint(shader, tint);
-    SurfaceState surface(shader, texture_);
+    SurfaceState surface(shader, texture_, *this);
 
     // Upload bone matrices. Loading refuses a skeleton bigger than u_bones (#796).
     if (bonesLoc >= 0 && !bone_matrices.empty()) {
@@ -1751,7 +1983,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : skinned_meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
+        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -1765,7 +1997,7 @@ void Model3D::renderSkinned(unsigned int shader, const mat4& model,
     for (const auto& mesh : meshes_) {
         if (mesh.vertex_count == 0) continue;
 
-        surface.apply(mesh.has_uvs, unlit || mesh.unlit);
+        surface.apply(mesh.material_index, mesh.has_uvs, unlit || mesh.unlit);
         glBindVertexArray(mesh.vao);
         if (mesh.index_count > 0) {
             glDrawElements(GL_TRIANGLES, mesh.index_count, GL_UNSIGNED_INT, 0);
@@ -2683,6 +2915,37 @@ int Model3D::set_texture(PyObject* self, PyObject* value, void* closure)
     return 0;
 }
 
+PyObject* Model3D::get_material_names(PyObject* self, void* closure)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!obj->data) return PyTuple_New(0);
+    const auto& mats = obj->data->materials_;
+    mcrf::PyRef tuple(PyTuple_New(static_cast<Py_ssize_t>(mats.size())));
+    if (!tuple) return NULL;
+    for (size_t i = 0; i < mats.size(); ++i) {
+        PyObject* name = PyUnicode_DecodeUTF8(mats[i].name.data(),
+                                              static_cast<Py_ssize_t>(mats[i].name.size()), "replace");
+        if (!name) return NULL;
+        PyTuple_SET_ITEM(tuple.get(), static_cast<Py_ssize_t>(i), name);
+    }
+    return tuple.release();
+}
+
+PyObject* Model3D::get_textures(PyObject* self, void* closure)
+{
+    PyModel3DObject* obj = (PyModel3DObject*)self;
+    if (!obj->data) return PyTuple_New(0);
+    const auto& mats = obj->data->materials_;
+    mcrf::PyRef tuple(PyTuple_New(static_cast<Py_ssize_t>(mats.size())));
+    if (!tuple) return NULL;
+    for (size_t i = 0; i < mats.size(); ++i) {
+        PyObject* tex = PyTexture::pyobject_for(mats[i].texture);   // None for nullptr
+        if (!tex) return NULL;
+        PyTuple_SET_ITEM(tuple.get(), static_cast<Py_ssize_t>(i), tex);
+    }
+    return tuple.release();
+}
+
 PyObject* Model3D::get_vertex_count(PyObject* self, void* closure)
 {
     PyModel3DObject* obj = (PyModel3DObject*)self;
@@ -2979,10 +3242,22 @@ PyMethodDef Model3D::methods[] = {
 PyGetSetDef Model3D::getsetters[] = {
     {"texture", get_texture, set_texture,
      MCRF_PROPERTY(texture,
-         "Texture drawn on the faces that have UVs (Texture | None). Nearest sampling; the texel colour "
-         "multiplies the vertex colour and the per-draw tint, and follows Viewport3D.enable_affine. "
+         "Override texture drawn on every face that has UVs (Texture | None). Nearest sampling; the texel "
+         "colour multiplies the vertex colour and the per-draw tint, and follows Viewport3D.enable_affine. "
          "Primitives (cube, plane, sphere, cylinder, cone) and glTF meshes with TEXCOORD_0 have UVs. "
-         "Setting a Texture on a model without UVs raises ValueError; None clears it."), NULL},
+         "While set it replaces the material textures a glTF file brought (see textures); None removes "
+         "the override, so each mesh draws its own material's texture again. None after loading. "
+         "Setting a Texture on a model without UVs raises ValueError."), NULL},
+    {"material_names", get_material_names, NULL,
+     MCRF_PROPERTY(material_names,
+         "Material names (tuple[str, ...], read-only), by glTF material index; '' for a material the "
+         "file gives no name. Empty for a model not loaded from a file."), NULL},
+    {"textures", get_textures, NULL,
+     MCRF_PROPERTY(textures,
+         "Each material's base colour texture (tuple[Texture | None, ...], read-only), by glTF material "
+         "index, decoded from the file's pbrMetallicRoughness.baseColorTexture (PNG or JPEG); None for a "
+         "material without one. Materials naming the same image share one Texture. The texture override "
+         "does not change this."), NULL},
     {"vertex_count", get_vertex_count, NULL, "Total vertex count across all meshes (int, read-only)", NULL},
     {"triangle_count", get_triangle_count, NULL, "Total triangle count across all meshes (int, read-only)", NULL},
     {"has_skeleton", get_has_skeleton, NULL, "Whether model has skeletal animation data (bool, read-only)", NULL},

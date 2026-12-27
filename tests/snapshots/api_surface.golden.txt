@@ -1709,9 +1709,11 @@ submodule clipboard
   prop bone_rest: Any (ro)
   prop bounds: Any (ro)
   prop has_skeleton: bool (ro)
+  prop material_names: Any (ro)
   prop mesh_count: int (ro)
   prop name: str (ro)
   prop texture: Texture | None (rw)
+  prop textures: Any (ro)
   prop triangle_count: int (ro)
   prop vertex_count: int (ro)
   meth bone_index :: bone_index(name: str) -> int

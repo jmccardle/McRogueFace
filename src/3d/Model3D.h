@@ -217,6 +217,20 @@ struct ModelMesh {
 };
 
 // =============================================================================
+// ModelMaterial - a glTF material as the loader keeps it (#805)
+// =============================================================================
+
+/// How a texture coordinate outside 0..1 samples, per axis (the shader's u_uv_wrap)
+enum class UvWrap : int { Clamp = 0, Repeat = 1, Mirror = 2 };
+
+struct ModelMaterial {
+    std::string name;                     // "" when the file gives none
+    std::shared_ptr<PyTexture> texture;   // baseColorTexture; nullptr = none
+    UvWrap wrap_s = UvWrap::Repeat;       // the texture's sampler (glTF default: REPEAT)
+    UvWrap wrap_t = UvWrap::Repeat;
+};
+
+// =============================================================================
 // Model3D - 3D model resource
 // =============================================================================
 
@@ -346,8 +360,18 @@ public:
 
     /// Texture drawn on the submeshes that have UVs (#652); nullptr = untextured.
     /// The binding refuses a texture for a model without UVs.
+    /// This is the override (#805): when set it is drawn on every mesh, in place of the
+    /// material textures a glTF file brought; nullptr draws each mesh's material texture.
     std::shared_ptr<PyTexture> getTexture() const { return texture_; }
     void setTexture(std::shared_ptr<PyTexture> tex) { texture_ = std::move(tex); }
+
+    /// Materials by glTF material index (#805); empty for a model not loaded from a file.
+    /// Each mesh's material_index names one of them (-1: the glTF default material).
+    const std::vector<ModelMaterial>& getMaterials() const { return materials_; }
+    /// The material a mesh's material_index names, or nullptr for -1
+    const ModelMaterial* materialAt(int index) const {
+        return index >= 0 && static_cast<size_t>(index) < materials_.size() ? &materials_[index] : nullptr;
+    }
 
     /// Get number of submeshes (regular + skinned)
     size_t getMeshCount() const { return meshes_.size() + skinned_meshes_.size(); }
@@ -453,6 +477,8 @@ public:
     int resolveBone(PyObject* key) const;
     static PyObject* get_texture(PyObject* self, void* closure);
     static int set_texture(PyObject* self, PyObject* value, void* closure);
+    static PyObject* get_material_names(PyObject* self, void* closure);
+    static PyObject* get_textures(PyObject* self, void* closure);
 
     static PyMethodDef methods[];
     static PyGetSetDef getsetters[];
@@ -476,7 +502,10 @@ private:
     std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms
 
     // Texture for the submeshes with UVs (#652). PyTexture holds no Python references.
+    // Since #805 an override: it replaces every mesh's material texture while set.
     std::shared_ptr<PyTexture> texture_;
+    // glTF materials by index (#805): name, baseColorTexture and its sampler's wrap
+    std::vector<ModelMaterial> materials_;
 
     // Error handling
     static std::string lastError_;
@@ -501,6 +530,9 @@ private:
     // void* to avoid header dependency. bone_of_joint: file joint index -> bone (#798)
     void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint);
     void loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint);
+    // #805: materials_ from the file (name, baseColorTexture decoded to a PyTexture, sampler
+    // wrap). False with lastError_ naming the file and the material on any failure.
+    bool loadMaterials(void* cgltf_data, const std::string& path);
     // #798: parent-first bone order for a skin's joints (file joint -> bone); false (and
     // lastError_) for a node cycle. Computed once, at load.
     static bool jointOrder(void* cgltf_skin, size_t node_count, std::vector<int>& bone_of_joint);
@@ -553,6 +585,8 @@ inline PyTypeObject PyModel3DType = {
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
         "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks.\n"
+        "    RuntimeError: a material texture that cannot be loaded (a missing file, an image that\n"
+        "        does not decode, a type other than PNG or JPEG); the message names the material.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
         "        OpenGL unavailable: meshes are uploaded to the GPU when built (#585).\n\n"
         "Class Methods:\n"
@@ -574,7 +608,9 @@ inline PyTypeObject PyModel3DType = {
         "    bone_names (tuple[str, ...], read-only): Bone names by index; bone_index(name) finds one\n"
         "    bone_parents (tuple[int, ...], read-only): Parent index per bone, -1 for a root\n"
         "    bone_rest (tuple, read-only): (translation, rotation (x, y, z, w), scale) per bone\n"
-        "    texture (Texture | None): Texture drawn on the faces that have UVs"
+        "    texture (Texture | None): Override texture drawn on every face with UVs; None draws the material textures\n"
+        "    material_names (tuple[str, ...], read-only): glTF material names by index ('' if unnamed)\n"
+        "    textures (tuple[Texture | None, ...], read-only): Each glTF material's base colour texture"
     ),
     .tp_traverse = [](PyObject* self, visitproc visit, void* arg) -> int {
         return 0;
