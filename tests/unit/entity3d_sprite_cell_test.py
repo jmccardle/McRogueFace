@@ -246,6 +246,38 @@ for _ in range(4):
 vals.append(e.sprite_index)
 check(vals[0] == 0 and vals[-1] == 3 and vals == sorted(vals), "int animation 0 -> 3: %s" % vals)
 
+# --- 6b. a cell under a material's wrap: the UV wraps within the cell, then maps --------
+# wrap.glb: three quads, u 0..2 across each, materials REPEAT, CLAMP_TO_EDGE, MIRRORED_REPEAT.
+# Override: a 4 x 1 texture of 2 x 1 cells, cell 0 = red|green, cell 1 = blue|yellow. With
+# sprite_index 1, each quad's quarters read the wrapped u (0..2) inside cell 1: repeat
+# B Y B Y, clamp B Y Y Y, mirror B Y Y B. Wrapping the atlas coordinate instead (the bug)
+# made repeat B Y B B.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures"))
+import tempfile  # noqa: E402
+import build_textured_models as fx  # noqa: E402
+
+WOUT = fx.build(tempfile.mkdtemp(prefix="mcrf_742w_"))
+YELLOW = (255, 255, 0)
+# Static only: wrap.glb is static, and the wrap and the cell mapping are both in the one
+# fragment shader that the skinned program shares.
+if True:
+    wm = M(os.path.join(WOUT, "wrap.glb"))
+    wm.texture = mcrfpy.Texture.from_bytes(bytes([255, 0, 0, 255, 0, 255, 0, 255,
+                                                  0, 0, 255, 255, 255, 255, 0, 255]), 4, 1, 2, 1)
+    check(wm.texture.sprite_count == 2, "override has 2 cells")
+    vp = view()
+    e = entity(vp, wm, 0.0, sprite_index=1)
+    img = shot()
+    for x0, x1, name, colours in ((-3.5, -1.5, "repeat", (BLUE, YELLOW, BLUE, YELLOW)),
+                                  (-1.0, 1.0, "clamp", (BLUE, YELLOW, YELLOW, YELLOW)),
+                                  (1.5, 3.5, "mirror", (BLUE, YELLOW, YELLOW, BLUE))):
+        got = []
+        for k in range(4):
+            wx = x0 + (x1 - x0) * (2 * k + 1) / 8.0
+            got.append(px(img, int(80 + wx * 10.39), 60))
+        check(all(near(g, c) for g, c in zip(got, colours)),
+              "%s wrap inside cell 1: %s, expected %s" % (name, got, colours))
+
 # --- 7. a shared model's texture changed under an entity: reported at draw, not drawn ------
 if os.environ.get("MCRF_742_CHILD") == "1":
     vp = view()
