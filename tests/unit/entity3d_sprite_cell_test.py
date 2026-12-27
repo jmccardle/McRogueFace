@@ -25,7 +25,12 @@ from _vp3d_pixels import make_viewport, shot, px, check  # noqa: E402
 M = mcrfpy.Model3D
 FLAT = dict(light_color=(0, 0, 0), ambient_color=(255, 255, 255))
 RED, GREEN, BLUE, WHITE = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
+CYAN, MAGENTA, YELLOW, GREY = (0, 255, 255), (255, 0, 255), (255, 255, 0), (128, 128, 128)
 CELLS = (RED, GREEN, BLUE, WHITE)   # cell 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
+# Each cell has internal structure: its left half is CELLS[i], its right half ALTS[i], so a cell
+# whose 0..1 UVs were clamped onto it rather than mapped (one colour smeared over most of the
+# quad) is told apart from a mapped one.
+ALTS = (CYAN, MAGENTA, YELLOW, GREY)
 
 
 def near(a, b, tol=10):
@@ -33,11 +38,13 @@ def near(a, b, tol=10):
 
 
 def atlas_2x2():
-    """32 x 32 texture of 16 x 16 cells: red, green / blue, white."""
+    """32 x 32 texture of 16 x 16 cells: red, green / blue, white, each with its right half
+    cyan, magenta / yellow, grey."""
     rows = []
     for y in range(32):
         for x in range(32):
-            rows.append(CELLS[(y // 16) * 2 + (x // 16)] + (255,))
+            cell = (y // 16) * 2 + (x // 16)
+            rows.append((CELLS if x % 16 < 8 else ALTS)[cell] + (255,))
     return mcrfpy.Texture.from_bytes(bytes(c for p in rows for c in p), 32, 32, 16, 16)
 
 
@@ -68,14 +75,25 @@ def entity(vp, model, x, **kw):
 
 
 LEFT, RIGHT = 54, 106
-# Sample points inside one quad relative to its centre: centre and near each corner. A cell
-# that bled (no clamp) or a wrong mapping shows another colour near an edge.
-OFFS = ((0, 0), (-8, -8), (8, -8), (-8, 8), (8, 8))
+# Sample points inside one quad relative to its centre (the quad is about 21 px wide): a column
+# just left and right of the middle and one near each edge, each at three heights. The left
+# half of the quad shows the cell's left half (CELLS[i]), the right half ALTS[i]; a cell that
+# bled (no clamp), was clamped rather than mapped, or a wrong mapping shows another colour.
+LEFT_OFFS = [(dx, dy) for dx in (-8, -3) for dy in (-8, 0, 8)]
+RIGHT_OFFS = [(dx, dy) for dx in (3, 8) for dy in (-8, 0, 8)]
 
 
-def cell_colour_everywhere(img, cx, want):
-    got = [px(img, cx + dx, 60 + dy) for dx, dy in OFFS]
-    return all(near(g, want) for g in got), got
+def cell_colour_everywhere(img, cx, cell):
+    """Cell `cell` (an index) drawn over the whole quad centred on screen x cx."""
+    got_l = [px(img, cx + dx, 60 + dy) for dx, dy in LEFT_OFFS]
+    got_r = [px(img, cx + dx, 60 + dy) for dx, dy in RIGHT_OFFS]
+    ok = all(near(g, CELLS[cell]) for g in got_l) and all(near(g, ALTS[cell]) for g in got_r)
+    return ok, (got_l, got_r)
+
+
+# The whole texture at (-6, -6), (6, -6), (-6, 6), (6, 6) from a quad's centre: u or v 0.21 is
+# the left half of the left cells, 0.79 the right half of the right cells.
+WHOLE = (RED, MAGENTA, BLUE, GREY)
 
 
 # --- 1. the default is None and draws the whole texture (compatibility) -------------------
@@ -88,8 +106,8 @@ for skinned in (False, True):
     check(e.sprite_index is None, "default sprite_index is None (skinned=%s)" % skinned)
     img = shot()
     got = [px(img, LEFT + dx, 60 + dy) for dx, dy in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
-    check(all(near(g, w) for g, w in zip(got, CELLS)),
-          "None draws the whole texture: TL red, TR green, BL blue, BR white (skinned=%s): %s"
+    check(all(near(g, w) for g, w in zip(got, WHOLE)),
+          "None draws the whole texture: TL red, TR magenta, BL blue, BR grey (skinned=%s): %s"
           % (skinned, got))
 
 # --- 2. two entities, one model, two cells (static, skinned rest pose, skinned posed) -----
@@ -104,10 +122,10 @@ for mode in ("static", "skinned", "posed"):
             for ent in (a, b):
                 ent.set_bone_pose("root", rotation=(0.0, 0.0, 0.0, 1.0))
         img = shot()
-        ok_l, got_l = cell_colour_everywhere(img, LEFT, CELLS[li])
-        ok_r, got_r = cell_colour_everywhere(img, RIGHT, CELLS[ri])
-        check(ok_l, "%s: left entity cell %d is %s everywhere: %s" % (mode, li, CELLS[li], got_l))
-        check(ok_r, "%s: right entity cell %d is %s everywhere: %s" % (mode, ri, CELLS[ri], got_r))
+        ok_l, got_l = cell_colour_everywhere(img, LEFT, li)
+        ok_r, got_r = cell_colour_everywhere(img, RIGHT, ri)
+        check(ok_l, "%s: left entity draws cell %d mapped (%s | %s): %s" % (mode, li, CELLS[li], ALTS[li], got_l))
+        check(ok_r, "%s: right entity draws cell %d mapped (%s | %s): %s" % (mode, ri, CELLS[ri], ALTS[ri], got_r))
 
 # --- 3. a cell does not leak into the next draw: a None entity after a celled one ---------
 vp = view()
@@ -116,18 +134,18 @@ entity(vp, m, -2.5, sprite_index=3)
 entity(vp, m, 2.5)
 img = shot()
 got = [px(img, RIGHT + dx, 60 + dy) for dx, dy in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
-check(all(near(g, w) for g, w in zip(got, CELLS)),
+check(all(near(g, w) for g, w in zip(got, WHOLE)),
       "the entity drawn after a celled one draws the whole texture: %s" % (got,))
-check(cell_colour_everywhere(img, LEFT, WHITE)[0], "and the celled one stays white")
+check(cell_colour_everywhere(img, LEFT, 3)[0], "and the celled one stays cell 3")
 
 # --- 4. setting back to None draws the whole texture again ---------------------------------
 vp = view()
 e = entity(vp, quad(tex), -2.5, sprite_index=1)
-check(cell_colour_everywhere(shot(), LEFT, GREEN)[0], "cell 1 green")
+check(cell_colour_everywhere(shot(), LEFT, 1)[0], "cell 1 green | magenta")
 e.sprite_index = None
 check(e.sprite_index is None, "sprite_index = None reads back None")
 img = shot()
-check(near(px(img, LEFT - 6, 54), RED) and near(px(img, LEFT + 6, 66), WHITE),
+check(near(px(img, LEFT - 6, 54), RED) and near(px(img, LEFT + 6, 66), GREY),
       "None again: whole texture")
 
 
@@ -212,7 +230,7 @@ for dt in (0.5, 1.0, 1.0, 1.0):
     mcrfpy.step(dt)
     seen.append(e.sprite_index)
     img = shot()
-    ok, got = cell_colour_everywhere(img, LEFT, CELLS[e.sprite_index])
+    ok, got = cell_colour_everywhere(img, LEFT, e.sprite_index)
     check(ok, "animated frame %r draws its cell: %s" % (e.sprite_index, got))
 check(seen == [0, 1, 2, 3], "the flipbook stepped through every cell: %s" % seen)
 
@@ -222,7 +240,7 @@ e.animate("sprite_index", 3, 3.0)
 vals = []
 for _ in range(4):
     vals.append(e.sprite_index)
-    check(cell_colour_everywhere(shot(), LEFT, CELLS[e.sprite_index])[0],
+    check(cell_colour_everywhere(shot(), LEFT, e.sprite_index)[0],
           "int animation at %r draws its cell" % e.sprite_index)
     mcrfpy.step(1.0)
 vals.append(e.sprite_index)

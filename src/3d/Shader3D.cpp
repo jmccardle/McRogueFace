@@ -180,6 +180,9 @@ uniform float u_fog_on;
 uniform float u_unlit;
 // 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
 uniform float u_affine;
+// Sprite-cell mapping, as PS1_VERTEX (#742: an Entity3D's sprite_index on a skinned model)
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -227,9 +230,9 @@ void main() {
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
 
-    // Affine as in PS1_VERTEX (no sprite-cell mapping here)
+    // Affine and the sprite-cell mapping as in PS1_VERTEX
     float uvWeight = u_affine > 0.5 ? clipPos.w : 1.0;
-    v_texcoord = a_texcoord * uvWeight;
+    v_texcoord = (u_uv_offset + a_texcoord * u_uv_scale) * uvWeight;
     v_w = uvWeight;
 
     float depth = -viewPos.z;

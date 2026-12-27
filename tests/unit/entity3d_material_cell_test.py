@@ -30,7 +30,8 @@ FLAT = dict(light_color=(0, 0, 0), ambient_color=(255, 255, 255))
 SCALE = 10.39
 RED, GREEN, BLUE, WHITE = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
 CYAN, MAGENTA, YELLOW, GREY = (0, 255, 255), (255, 0, 255), (255, 255, 0), (128, 128, 128)
-CELLS = (RED, GREEN, BLUE, WHITE)          # face atlas: cell 0 TL, 1 TR, 2 BL, 3 BR
+CELLS = (RED, GREEN, BLUE, WHITE)          # face atlas: cell 0 TL, 1 TR, 2 BL, 3 BR (left halves)
+ALTS = ((255, 128, 0), (128, 0, 255), (0, 128, 0), (0, 128, 128))   # the cells' right halves
 QUADS = (CYAN, MAGENTA, YELLOW, GREY)      # body texture quadrants (one cell)
 
 
@@ -38,17 +39,20 @@ def near(a, b, tol=10):
     return all(abs(x - y) <= tol for x, y in zip(a, b))
 
 
-def texture(colours, cell):
-    """32 x 32 texture: four 16 x 16 quadrants in `colours` order; sprite cells cell x cell."""
+def texture(colours, cell, alts=None):
+    """32 x 32 texture: four 16 x 16 quadrants in `colours` order; sprite cells cell x cell.
+    With `alts`, each quadrant's right half is alts[i] instead: a cell with internal structure,
+    so a cell clamped onto the quad instead of mapped (one colour smeared) is caught."""
     data = []
     for y in range(32):
         for x in range(32):
-            data.extend(colours[(y // 16) * 2 + (x // 16)] + (255,))
+            q = (y // 16) * 2 + (x // 16)
+            data.extend((alts if alts and x % 16 >= 8 else colours)[q] + (255,))
     return mcrfpy.Texture.from_bytes(bytes(data), 32, 32, cell, cell)
 
 
 BODY_TEX = texture(QUADS, 32)        # 1 cell
-FACE_TEX = texture(CELLS, 16)        # 4 cells
+FACE_TEX = texture(CELLS, 16, ALTS)  # 4 cells, each left | right
 BODY_ATLAS = texture(QUADS, 16)      # 4 cells (the precedence test's body)
 check(BODY_TEX.sprite_count == 1 and FACE_TEX.sprite_count == 4, "fixture textures")
 
@@ -94,12 +98,26 @@ def region(img, x0, x1):
 def quadrants(img, cx_world):
     """The four quadrant colours of a 2 x 2 quad centred on world x cx_world."""
     c = sx(cx_world)
-    return [px(img, c + dx, 60 + dy) for dx, dy in ((-5, -5), (5, -5), (-5, 5), (5, 5))]
+    return [px(img, c + dx, 60 + dy) for dx, dy in ((-7, -7), (7, -7), (-7, 7), (7, 7))]
 
 
 def solid(img, cx_world, want):
     got = quadrants(img, cx_world) + [px(img, sx(cx_world), 60)]
     return all(near(g, want) for g in got), got
+
+
+def cell(img, cx_world, i):
+    """Face cell i mapped over the whole quad: its left half on the quad's left, right on the
+    right, at several heights."""
+    c = sx(cx_world)
+    got_l = [px(img, c + dx, 60 + dy) for dx in (-8, -3) for dy in (-7, 0, 7)]
+    got_r = [px(img, c + dx, 60 + dy) for dx in (3, 8) for dy in (-7, 0, 7)]
+    ok = all(near(g, CELLS[i]) for g in got_l) and all(near(g, ALTS[i]) for g in got_r)
+    return ok, (got_l, got_r)
+
+
+# The whole face atlas at (+-7, +-7): u 0.16 is cell 0's / 2's left half, 0.84 cell 1's / 3's right
+FACE_WHOLE = (RED, ALTS[1], BLUE, ALTS[3])
 
 
 def whole(img, cx_world, colours):
@@ -118,17 +136,17 @@ for mode in ("static", "skinned", "posed"):
         e.set_bone_pose("root", rotation=(0.0, 0.0, 0.0, 1.0))
     img = shot()
     base_body = region(img, -5, -3)
-    ok, got = whole(img, -2, CELLS)
+    ok, got = whole(img, -2, FACE_WHOLE)
     check(ok, "%s: no cell: the face draws its whole atlas: %s" % (mode, got))
     ok, got = whole(img, -4, QUADS)
     check(ok, "%s: the body draws its whole texture: %s" % (mode, got))
-    for cell in (3, 0, 2, 1):
-        e.set_material_cell("face", cell)
-        check(e.material_cell("face") == cell, "material_cell reads back %d" % cell)
+    for c_ in (3, 0, 2, 1):
+        e.set_material_cell("face", c_)
+        check(e.material_cell("face") == c_, "material_cell reads back %d" % c_)
         img = shot()
-        ok, got = solid(img, -2, CELLS[cell])
-        check(ok, "%s: face cell %d is %s everywhere: %s" % (mode, cell, CELLS[cell], got))
-        check(region(img, -5, -3) == base_body, "%s: body pixels identical under face cell %d" % (mode, cell))
+        ok, got = cell(img, -2, c_)
+        check(ok, "%s: face cell %d mapped (%s | %s): %s" % (mode, c_, CELLS[c_], ALTS[c_], got))
+        check(region(img, -5, -3) == base_body, "%s: body pixels identical under face cell %d" % (mode, c_))
 
     # Two entities, one model, different face cells: each its own.
     vp = view()
@@ -140,8 +158,8 @@ for mode in ("static", "skinned", "posed"):
     a.set_material_cell("face", 1)
     b.set_material_cell(1, 2)          # by index
     img = shot()
-    check(solid(img, -2, GREEN)[0], "%s: entity A's face is cell 1 (green): %s" % (mode, solid(img, -2, GREEN)[1]))
-    check(solid(img, 4, BLUE)[0], "%s: entity B's face is cell 2 (blue): %s" % (mode, solid(img, 4, BLUE)[1]))
+    check(cell(img, -2, 1)[0], "%s: entity A's face is cell 1 (green): %s" % (mode, cell(img, -2, 1)[1]))
+    check(cell(img, 4, 2)[0], "%s: entity B's face is cell 2 (blue): %s" % (mode, cell(img, 4, 2)[1]))
     check(whole(img, -4, QUADS)[0] and whole(img, 2, QUADS)[0], "%s: both bodies whole" % mode)
     check(b.material_cell("face") == 2 and b.material_cells == {"face": 2},
           "%s: a cell set by index reads back by name: %r" % (mode, b.material_cells))
@@ -153,29 +171,29 @@ a = entity(vp, m, -3.0)
 b = entity(vp, m, 3.0)
 a.set_material_cell("face", 3)
 img = shot()
-check(solid(img, -2, WHITE)[0], "A's face white (cell 3)")
-check(whole(img, 4, CELLS)[0], "B, drawn after A, shows its whole face atlas: %s" % (whole(img, 4, CELLS)[1],))
+check(cell(img, -2, 3)[0], "A's face white (cell 3)")
+check(whole(img, 4, FACE_WHOLE)[0], "B, drawn after A, shows its whole face atlas: %s" % (whole(img, 4, FACE_WHOLE)[1],))
 a.set_material_cell("face", None)
 check(a.material_cell("face") is None and a.material_cells == {}, "None clears the cell")
-check(whole(shot(), -2, CELLS)[0], "None again: A's whole face atlas")
+check(whole(shot(), -2, FACE_WHOLE)[0], "None again: A's whole face atlas")
 
 # --- 3. precedence over the whole-model sprite_index --------------------------------------
 vp = view()
 m = model(body_tex=BODY_ATLAS)
 e = entity(vp, m, -3.0, sprite_index=2)
 img = shot()
-check(solid(img, -4, YELLOW)[0] and solid(img, -2, BLUE)[0],
+check(solid(img, -4, YELLOW)[0] and cell(img, -2, 2)[0],
       "sprite_index 2 applies to both materials, each in its own texture: body %s face %s"
-      % (solid(img, -4, YELLOW)[1], solid(img, -2, BLUE)[1]))
+      % (solid(img, -4, YELLOW)[1], cell(img, -2, 2)[1]))
 e.set_material_cell("face", 1)
 img = shot()
-check(solid(img, -2, GREEN)[0], "the face's own cell wins: %s" % (solid(img, -2, GREEN)[1],))
+check(cell(img, -2, 1)[0], "the face's own cell wins: %s" % (cell(img, -2, 1)[1],))
 check(solid(img, -4, YELLOW)[0], "the body keeps sprite_index's cell: %s" % (solid(img, -4, YELLOW)[1],))
 e.set_material_cell("face", None)
-check(solid(shot(), -2, BLUE)[0], "clearing the face's cell goes back to sprite_index's")
+check(cell(shot(), -2, 2)[0], "clearing the face's cell goes back to sprite_index's")
 e.sprite_index = None
 img = shot()
-check(whole(img, -2, CELLS)[0] and whole(img, -4, QUADS)[0], "both None: whole textures")
+check(whole(img, -2, FACE_WHOLE)[0] and whole(img, -4, QUADS)[0], "both None: whole textures")
 
 # --- 4. the whole-model sprite_index on material textures (#742 + #805) --------------------
 m = model()                          # body: 1 cell, face: 4 cells
@@ -212,7 +230,7 @@ for dt in (0.5, 1.0, 1.0, 1.0):
     mcrfpy.step(dt)
     seen.append(e.material_cell("face"))
     img = shot()
-    check(solid(img, -2, CELLS[seen[-1]])[0], "animated face frame %r draws its cell" % seen[-1])
+    check(cell(img, -2, seen[-1])[0], "animated face frame %r draws its cell" % seen[-1])
     check(whole(img, -4, QUADS)[0], "and the body stays whole")
 check(seen == [0, 1, 2, 3], "the face flipbook stepped through every cell: %s" % seen)
 
@@ -228,7 +246,7 @@ vals = []
 for _ in range(16):
     mcrfpy.step(0.1)
     vals.append(e.material_cell("face"))
-    check(solid(shot(), -2, CELLS[vals[-1]])[0], "held frame %r draws its cell" % vals[-1])
+    check(cell(shot(), -2, vals[-1])[0], "held frame %r draws its cell" % vals[-1])
 changes = [i for i in range(1, len(vals)) if vals[i] != vals[i - 1]]
 inner = changes[:-1] if changes and changes[-1] == 15 else changes
 gaps = [b_ - a_ for a_, b_ in zip(inner, inner[1:])]
@@ -340,9 +358,9 @@ vp = view()
 e = entity(vp, g, 0.0)
 e.set_material_cell("left_mat", 1)
 img = shot()
-check(solid(img, -1.75, GREEN)[0], "left_mat shows cell 1 of the override: %s" % (solid(img, -1.75, GREEN)[1],))
-rq = [px(img, sx(1.75) + dx, 60 + dy) for dx, dy in ((-7, -7), (7, -7), (-7, 7), (7, 7))]
-check(all(near(a_, b_) for a_, b_ in zip(rq, CELLS)), "right_mat draws the whole override: %s" % rq)
+check(cell(img, -1.75, 1)[0], "left_mat shows cell 1 of the override: %s" % (cell(img, -1.75, 1)[1],))
+rq = [px(img, sx(1.75) + dx, 60 + dy) for dx, dy in ((-9, -9), (9, -9), (-9, 9), (9, 9))]
+check(all(near(a_, b_) for a_, b_ in zip(rq, FACE_WHOLE)), "right_mat draws the whole override: %s" % rq)
 
 # --- 9. a stale cell at draw time: that submesh is skipped and reported, the rest draws ----
 if os.environ.get("MCRF_811_CHILD") == "1":
