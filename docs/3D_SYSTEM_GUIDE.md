@@ -253,7 +253,12 @@ a float64 or integer buffer converts by value instead, with the same finite and 
 checks as the sequence path — except that `faces` takes integer formats only, so a float
 buffer for `faces` is a `TypeError`, as is a buffer of any other format. Colours and
 `uvs` take sequences only. Bad data raises `ValueError`, `IndexError` or `TypeError` naming the
-offending index.
+offending index. `materials=[(name, texture or None), ...]` with `face_materials=` (one
+material index per face) gives the model named materials, as a glTF file would
+(`material_names`, `textures`): each material's texture is drawn on its faces with UVs
+(clamped), and faces of different materials become separate submeshes, so an entity can flip
+one material's cell (section 8). Names are unique, not empty and not all digits; a face of a
+textured material needs UVs. `texture=` stays the override drawn over every material while set.
 
 <!-- snippet: 523_3d_meshes region=primitives -->
 ```python
@@ -854,12 +859,31 @@ span that cell instead of the whole texture, and sampling stays inside it, so ne
 cells never bleed in; faces without UVs are unchanged. It is per entity: entities sharing one
 model each draw their own cell, so a face, a screen or a control panel changes frames by
 assigning or animating `sprite_index` (an int, or a frame list such as `[0, 1, 2, 1]`), with
-no model swap. `None` draws the whole texture. An index the model's texture does not have
-raises `IndexError`, and an int on an entity whose model has no texture raises `ValueError`;
-with no model the index is stored and checked when a model is assigned. `animate()` to an int
-needs a starting cell (from `None` it raises `ValueError`; a frame list needs none). If a
-shared model's `texture` is later replaced by one without that cell, the entity's model is
-not drawn, and a warning on stderr names the index and the cell count.
+no model swap. `None` draws the whole texture. A cell is counted in the texture each submesh
+actually draws (`Model3D.texture` when set, else its material's, section 6), and
+`sprite_index` applies to every textured submesh, so every one of those textures must have
+it: an index one of them lacks raises `IndexError` naming it, and an int on an entity whose
+model has no texture raises `ValueError`; with no model the index is stored and checked when a
+model is assigned. `animate()` to an int needs a starting cell (from `None` it raises
+`ValueError`; a frame list needs none). If a shared model's `texture` is later replaced by one
+without that cell, the submeshes that lost it are not drawn, and a warning on stderr names the
+index and the cell count (once).
+
+**Cells per material.** On a character, `sprite_index` would put the body into the face cell
+too. `entity.set_material_cell("face", 3)` flips only the submeshes of material `face` to cell
+3 of the texture that material draws, leaving the rest of the model alone; `None` clears it,
+and `material_cell("face")` reads it back (an int or `None`; `material_cells` is a read-only
+dict of them all). A material is named as in `Model3D.material_names`, or by index (a string
+of digits is an index, as for `bone[NAME]`). Per entity again: two heroes sharing one model
+blink independently. A material's own cell wins for that material; `sprite_index` applies to
+the materials without one. Animate it as `"material[face].sprite_index"`, an int or a frame
+list, with `hold=` for a stepped blink. An unknown name raises `KeyError`, an index or a cell
+out of range `IndexError`, and a material with no texture or no faces with UVs `ValueError`;
+with no model the cell is stored and checked when a model is assigned (a model without that
+material, or whose texture lacks the cell, is refused). A glTF texture is a single cell (its
+whole image), so a glTF material's cells come from an atlas set as `Model3D.texture`, whose
+sprite size counts them; `from_mesh(materials=[(name, texture), ...], face_materials=[...])`
+builds a model whose materials carry their own atlases (section 5).
 
 An entity's cell is `pos` (`(x, z)`, integers). It stands in the middle of the cell, at the
 cell's `height` + 0.5 (the centre of a 1-unit model such as `Model3D.cube()`): `world_pos` is
@@ -1467,8 +1491,9 @@ not surprised.
   WebP (the last three raise, section 6).
 - **A glTF clip (`anim_clip`) plays continuously:** `hold=` (section 6, "Held poses") steps
   `animate()` and chain or group steps, not a clip.
-- **`Entity3D.sprite_index` applies one cell to every textured submesh** of the model; a cell
-  per material is not possible yet (#811).
+- **A glTF material texture is one sprite cell** (its whole image): cells per material on a
+  glTF model come from a `Model3D.texture` atlas, which then covers every material
+  (section 8). `from_mesh` materials take any `Texture`.
 - **At most 64 bones** in a skinned model, glTF or `from_mesh`; more raise `ValueError`.
 - **Mesh instances** cannot be moved or removed one at a time (section 5).
 - **Some drawable properties raise `TypeError` on a `Viewport3D`:** `parent`, `bounds`,
@@ -1485,7 +1510,7 @@ not surprised.
 | Class | Main members |
 |---|---|
 | `Viewport3D` | `camera_pos`, `camera_target`, `fov`, `near_clip`, `far_clip`, `follow()`, `orbit_camera()`, `screen_to_world()`; `bg_color`, `fog_color`, `fog_near`, `fog_far`; `light_dir`, `light_color`, `ambient_color`; `render_resolution`, `enable_vertex_snap`, `enable_dither`; `terrain_stats`; `add_layer()`, `layer()`, `layers`, `remove_layer()`, `add_mesh()`, `clear_meshes()`, `build_terrain()`, `apply_terrain_colors()`; `add_voxel_layer()`, `remove_voxel_layer()`, `voxel_layer_count()`; `entities`; `add_billboard()`, `remove_billboard()`, `clear_billboards()`, `get_billboard()`, `billboard_count()`; navigation: `set_grid_size()`, `grid_size`, `cell_size`, `at()`, `apply_heightmap()`, `apply_threshold()`, `set_slope_cost()`, `place_blocking()`, `project_voxel_to_nav()`, `project_all_voxels_to_nav()`, `clear_voxel_nav_region()`, `find_path()`, `get_dijkstra_map()`, `compute_fov()`, `is_in_fov()` |
-| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`, `sprite_index`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
+| `Entity3D` | `pos`, `teleport()`, `path_to()`, `find_path()`, `follow_path()`, `clear_path()`, `move_speed`, `is_moving`; `children`, `parent`, `to_world()`, `unlit`, `depth_bias`; `world_x`, `world_y`, `world_z`, `world_pos`; `rotation`, `pitch`, `roll`, `scale`, `color`, `visible`, `model`, `sprite_index`, `set_material_cell()`, `material_cell()`, `material_cells`; `anim_clip`, `anim_loop`, `anim_speed`, `anim_paused`, `auto_animate`, `walk_clip`, `idle_clip`, `on_anim_complete`; `set_bone_pose()`, `set_bone_poses()`, `get_bone_pose()`, `clear_bone_pose()`; `update_visibility()`, `at()`; `animate()` |
 | `Model3D` | `Model3D(path)`, `cube()`, `plane()`, `sphere()`; `bounds`, `vertex_count`, `triangle_count`, `has_skeleton`, `animation_clips`; `from_mesh()`; `bone_count`, `bone_names`, `bone_parents`, `bone_rest`, `bone_index()`; `texture`, `material_names`, `textures` |
 | `VoxelGrid` | `add_material()`, `get_material()`, `set()`, `get()`, `fill*()`, `copy_region()`, `paste_region()`, `save()`, `load()`, `to_bytes()`, `from_bytes()`; `offset`, `rotation`, `pitch`, `roll`, `visible`, `greedy_meshing`, `vertex_count`, `gpu_upload_count`, `rebuild_mesh()` |
 | `MeshLayer` | `MeshLayer(name, z_index, viewport)`; `name`, `z_index`, `visible`, `vertex_count`, `mesh_count`, `chunk_size`, `culling`, `chunk_count`, `viewport`; `build_terrain()`, `apply_terrain_colors()`, `add_mesh()`, `mesh()`, `clear_meshes()` |
