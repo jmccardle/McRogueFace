@@ -270,6 +270,33 @@ check(raises(IndexError, lambda: e2.animate("material[7].sprite_index", 1, 1.0))
 check(raises(ValueError, lambda: mcrfpy.Entity3D().animate("material[face].sprite_index", 1, 1.0)) is not None,
       "a material property on a model-less entity: ValueError")
 
+# Int ends are checked again when the animation starts, and a shrunk texture is not clamped away.
+e = mcrfpy.Entity3D(model=model())
+e.set_material_cell("face", 0)
+e.animate("material[face].sprite_index", 1, 0.5)
+e.animate("material[face].sprite_index", 3, 0.5, delta=True, conflict_mode="queue")   # 0 + 3
+err = None
+try:
+    for _ in range(4):
+        mcrfpy.step(0.25)
+except IndexError as exc:
+    err = exc
+check(err is not None and e.material_cell("face") == 1,
+      "a queued delta whose end became 4 raises when it starts, writing nothing: %r" % e.material_cell("face"))
+e.set_material_cell("face", 0)
+chain = mcrfpy.AnimationChain((e, "material[face].sprite_index", 3, 0.5))
+e.set_material_cell("face", None)
+check(raises(ValueError, lambda: chain.start()) is not None, "a chain step starting from None: ValueError")
+mm = model()
+e = mcrfpy.Entity3D(model=mm)
+e.set_material_cell("face", 0)
+e.animate("material[face].sprite_index", 3, 1.0)
+mcrfpy.step(0.5)
+mm.texture = BODY_TEX                # one cell: the face's cell 3 no longer exists
+for _ in range(3):
+    mcrfpy.step(0.25)
+check(e.material_cell("face") == 3, "not clamped to the shrunk texture: %r" % e.material_cell("face"))
+
 # --- 6. errors -----------------------------------------------------------------------------
 m = model()
 e = mcrfpy.Entity3D(model=m)

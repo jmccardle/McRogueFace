@@ -539,15 +539,6 @@ int wholeCellCount(const Model3D& m)
     }
     return fewest < 0 ? 0 : fewest;
 }
-
-// A cell value kept a cell of a texture of `count` cells while an easing overshoots its ends
-// (they were checked): never below 0 (-1 would be None), never past the last cell.
-int clampCell(int v, int count)
-{
-    if (v < 0) v = 0;
-    if (count > 0 && v >= count) v = count - 1;
-    return v;
-}
 }  // namespace
 
 std::string Entity3D::materialLabel(const Model3D& model, int index)
@@ -845,17 +836,16 @@ bool Entity3D::setProperty(const std::string& name, float value)
 bool Entity3D::setProperty(const std::string& name, int value)
 {
     if (name == "sprite_index") {
-        // The ends were checked (checkIntTarget); an easing that overshoots (back, elastic)
-        // passes beyond them, so keep the value a cell of the model's texture on the way, as
-        // positiveScale keeps a scale positive. Never below 0: -1 would be None.
-        sprite_index_ = clampCell(value, model_ ? wholeCellCount(*model_) : 0);
+        // The ends were checked (checkIntTarget, at animate() and when the animation started)
+        // and Animation keeps an overshooting easing between them; nothing is clamped against
+        // the live texture here, so a texture that shrank under a running animation reaches
+        // the draw-time warning. Never below 0: -1 would be None.
+        sprite_index_ = value < 0 ? 0 : value;
         return true;
     }
     int mindex;
     if (model_ && materialIndexProperty(name, material_cells_resolved_.size(), mindex)) {
-        // #811: kept a cell of the texture that material draws, as sprite_index is
-        const PyTexture* tex = model_->textureFor(mindex);
-        setResolvedMaterialCell(mindex, clampCell(value, tex ? tex->getSpriteCount() : 0));
+        setResolvedMaterialCell(mindex, value < 0 ? 0 : value);   // #811: as sprite_index
         return true;
     }
     if (name == "visible") { visible_ = value != 0; return true; }

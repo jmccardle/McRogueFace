@@ -246,6 +246,46 @@ for _ in range(4):
 vals.append(e.sprite_index)
 check(vals[0] == 0 and vals[-1] == 3 and vals == sorted(vals), "int animation 0 -> 3: %s" % vals)
 
+# --- 6a. int ends are checked again when an animation starts; nothing hides a shrunk texture
+# (a) a chain step built while sprite_index was 0 starts after it became None: no cell to
+# interpolate from.
+e = mcrfpy.Entity3D(model=quad(tex), sprite_index=0)
+chain = mcrfpy.AnimationChain((e, "sprite_index", 3, 0.5))
+e.sprite_index = None
+check(raises(ValueError, lambda: chain.start()) is not None,
+      "a chain step starting from None: ValueError at start()")
+check(e.sprite_index is None, "and it wrote nothing")
+# (b) a queued delta animation validated as 0 + 3 starts at 1: its end (4) is out of range.
+e = mcrfpy.Entity3D(model=quad(tex), sprite_index=0)
+e.animate("sprite_index", 1, 0.5)
+e.animate("sprite_index", 3, 0.5, delta=True, conflict_mode="queue")   # 0 + 3: fine now
+err = None
+try:
+    for _ in range(4):
+        mcrfpy.step(0.25)
+except IndexError as exc:
+    err = exc
+check(err is not None, "the queued delta animation whose end became 4 raises IndexError when it starts")
+check(e.sprite_index == 1, "and never writes (not clamped to 3): %r" % e.sprite_index)
+# (c) the shared texture shrinks mid-animation: the value is not clamped to the new texture
+# (that would hide it); the draw reports it (section 7).
+m = quad(tex)
+e = mcrfpy.Entity3D(model=m, sprite_index=0)
+e.animate("sprite_index", 3, 1.0)
+mcrfpy.step(0.5)
+m.texture = mcrfpy.Texture.from_bytes(bytes([255, 255, 0, 255]) * (16 * 32), 32, 16, 16, 16)  # 2 cells
+for _ in range(3):
+    mcrfpy.step(0.25)
+check(e.sprite_index == 3, "a texture that shrank mid-animation is not hidden by a clamp: %r" % e.sprite_index)
+# An overshooting easing stays between the checked ends.
+e = mcrfpy.Entity3D(model=quad(tex), sprite_index=1)
+e.animate("sprite_index", 3, 1.0, mcrfpy.Easing.EASE_IN_OUT_BACK)
+seen = []
+for _ in range(10):
+    mcrfpy.step(0.1)
+    seen.append(e.sprite_index)
+check(all(1 <= v <= 3 for v in seen) and seen[-1] == 3, "back easing kept within 1..3: %s" % seen)
+
 # --- 6b. a cell under a material's wrap: the UV wraps within the cell, then maps --------
 # wrap.glb: three quads, u 0..2 across each, materials REPEAT, CLAMP_TO_EDGE, MIRRORED_REPEAT.
 # Override: a 4 x 1 texture of 2 x 1 cells, cell 0 = red|green, cell 1 = blue|yellow. With
