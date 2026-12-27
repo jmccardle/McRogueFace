@@ -125,9 +125,14 @@ public:
     mcrf::Color getColor() const { return color_; }
     void setColor(const mcrf::Color& c) { color_ = c; }
 
-    // Sprite index (for future texture atlas support)
+    // Sprite cell of the model's texture drawn (#742): -1 = none (the whole texture, the
+    // default; Python None). Checked against the model's texture where either side is
+    // assigned; a shared model's texture changed since is reported at draw (warnOnceAbout).
     int getSpriteIndex() const { return sprite_index_; }
     void setSpriteIndex(int idx) { sprite_index_ = idx; }
+    /// #742: `index` (>= 0) names a cell of `model`'s texture; with no model only >= 0 is
+    /// checked. IndexError (out of range) / ValueError (a model with no texture) otherwise.
+    static bool checkSpriteCell(long index, const std::shared_ptr<Model3D>& model);
 
     // 3D model (if null the entity draws nothing itself; its children still draw, #655)
     std::shared_ptr<Model3D> getModel() const { return model_; }
@@ -246,6 +251,12 @@ public:
     // Where an animation ends must be a value assigning would accept: scales > 0 (#609).
     bool checkFloatTarget(const std::string& name, float final_value) const;
     bool checkVec2Target(const std::string&, const mcrf::Vector2f&) const { return true; }
+    // #742: sprite_index's ends (or every frame of a frame list) must be cells of the model's
+    // texture, and an interpolation needs a start cell (not None).
+    // `values`: the target int, or every frame of a frame list (frame_list); `delta`: the
+    // target is added to the current value.
+    bool checkIntTarget(const std::string& name, const std::vector<int>& values, bool frame_list,
+                        bool delta) const;
     bool hasProperty(const std::string& name) const;
     // #791: bone pose components, "bone[NAME].rotation" (AnimQuat) / ".translation" /
     // ".scale" (AnimVec3). normalizeAnimProperty() rewrites NAME (a bone name or index) to
@@ -472,7 +483,7 @@ private:
     bool unlit_ = false;  // #654
     float depth_bias_ = 0.0f;  // #737: glPolygonOffset(b, b) while this entity's model draws
     mcrf::Color color_ = mcrf::Color(255, 255, 255);  // White: a model draws in its own colours (#614)
-    int sprite_index_ = 0;
+    int sprite_index_ = -1;  // #742: -1 = no cell (None): the whole texture
     std::shared_ptr<Model3D> model_;  // 3D model (null = draws nothing, #655)
 
     // Viewport (weak reference to avoid cycles); set only for a root (#653)
@@ -570,7 +581,7 @@ inline PyTypeObject PyEntity3DType = {
     },
     .tp_repr = (reprfunc)mcrf::Entity3D::repr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False, depth_bias: float = 0.0, model: Model3D | None = None)\n\n"
+    .tp_doc = PyDoc_STR("Entity3D(pos: tuple[int, int] | None = None, viewport: Viewport3D | None = None, rotation: float = 0.0, scale: float | tuple[float, float, float] | None = None, visible: bool = True, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0, unlit: bool = False, depth_bias: float = 0.0, model: Model3D | None = None, sprite_index: int | None = None)\n\n"
                         "A 3D game entity that exists on a Viewport3D's navigation grid.\n\n"
                         "Args:\n"
                         "    pos (tuple, optional): Grid position as (x, z). Default: (0, 0)\n\n"
@@ -584,7 +595,8 @@ inline PyTypeObject PyEntity3DType = {
                         "    roll (float): Right-side-down tilt in degrees. Default: 0\n"
                         "    unlit (bool): Draw at full brightness, ignoring the light direction. Default: False\n"
                         "    depth_bias (float): Polygon offset for decals; negative draws toward the camera. Default: 0\n"
-                        "    model (Model3D): What it draws, e.g. Model3D.cube(1.0). With none it draws nothing itself (its children still draw). Default: None\n\n"
+                        "    model (Model3D): What it draws, e.g. Model3D.cube(1.0). With none it draws nothing itself (its children still draw). Default: None\n"
+                        "    sprite_index (int | None): Cell of the model's texture drawn; None draws the whole texture (#742). Default: None\n\n"
                         "Attributes:\n"
                         "    pos (tuple[int, int]): Grid position (x, z) - setting triggers movement\n"
                         "    grid_pos (tuple): Same as pos (read-only)\n"
@@ -597,6 +609,7 @@ inline PyTypeObject PyEntity3DType = {
                         "    color (Color): Entity render color\n"
                         "    unlit (bool): Full brightness, no directional light term (#654)\n"
                         "    depth_bias (float): Slope-scaled depth offset of this entity's model (#737)\n"
+                        "    sprite_index (int | None): Cell of the model's texture drawn, a flipbook frame; None = whole texture (#742)\n"
                         "    viewport (Viewport3D): The viewport it draws in, the root ancestor's for a child (read-only)\n"
                         "    children (EntityCollection3D): Child entities, placed relative to this one (read-only)\n"
                         "    parent (Entity3D | None): The entity whose children hold this one (read-only)\n\n"

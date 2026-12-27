@@ -314,7 +314,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -379,7 +379,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -462,7 +462,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -508,7 +508,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -638,7 +638,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   meth add_label :: add_label(label: str) -> None
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth at :: at(x: int, y: int) -> GridPoint | None
   meth die :: die() -> None
   meth find_path :: find_path(target, diagonal_cost: float = 1.41, collide: str = None) -> AStarPath | None
@@ -699,7 +699,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -762,7 +762,7 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   prop zoom: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
@@ -853,7 +853,7 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   prop zoom: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
@@ -942,7 +942,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -1061,7 +1061,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth bring_to_front :: bring_to_front() -> None
   meth close :: close() -> None
   meth focus :: focus() -> None
@@ -1135,7 +1135,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -1219,7 +1219,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -1277,7 +1277,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth clear :: clear() -> None
   meth copy :: copy() -> bool
   meth cut :: cut() -> bool
@@ -1342,7 +1342,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth clear :: clear() -> None
   meth copy :: copy() -> bool
   meth cut :: cut() -> bool
@@ -1538,7 +1538,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth collapse :: collapse(node: TreeNode, all: bool = False) -> None
   meth expand :: expand(node: TreeNode, all: bool = False) -> bool
   meth expanded :: expanded(node: TreeNode) -> bool
@@ -1596,6 +1596,7 @@ submodule clipboard
 === EXPERIMENTAL TYPES (NOT FROZEN) (24) ===
 [AnimationChain]
   prop duration: float (ro)
+  prop hold: float | None (ro)
   prop loop: bool (ro)
   prop running: bool (ro)
   meth complete :: complete() -> None
@@ -1603,6 +1604,7 @@ submodule clipboard
   meth stop :: stop() -> None
 [AnimationGroup]
   prop duration: float (ro)
+  prop hold: float | None (ro)
   prop loop: bool (ro)
   prop running: bool (ro)
   meth complete :: complete() -> None
@@ -1659,7 +1661,7 @@ submodule clipboard
   prop scale_x: float (rw)
   prop scale_y: float (rw)
   prop scale_z: float (rw)
-  prop sprite_index: int (rw)
+  prop sprite_index: int | None (rw)
   prop unlit: bool (rw)
   prop viewport: Viewport3D | None (ro)
   prop visible: bool (rw)
@@ -1668,7 +1670,7 @@ submodule clipboard
   prop world_x: float (rw)
   prop world_y: float (rw)
   prop world_z: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace', hold: float | None = None) -> Animation
   meth at :: at(x: int, z: int) -> dict[str, bool]
   meth clear_bone_pose :: clear_bone_pose(bone: str | int | None = None) -> None
   meth clear_path :: clear_path() -> None
@@ -1763,7 +1765,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth burst :: burst(count: int) -> int
   meth clear :: clear() -> None
   meth focus :: focus() -> None
@@ -1938,7 +1940,7 @@ submodule clipboard
   meth add_layer :: add_layer(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0) -> MeshLayer
   meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
   meth add_voxel_layer :: add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_heightmap :: apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None
   meth apply_terrain_colors :: apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
   meth apply_threshold :: apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None

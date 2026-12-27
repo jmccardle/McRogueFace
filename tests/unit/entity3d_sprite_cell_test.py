@@ -1,0 +1,255 @@
+"""#742: Entity3D.sprite_index draws one cell of its model's texture (a flipbook).
+
+The model's 0..1 UVs map into the cell sprite_index names (row-major, as Billboard counts),
+clamped to it, per draw: entities sharing one Model3D each draw their own cell. None (the
+default) draws the whole texture, as every textured model did before.
+
+Camera at (0, 0, 10) looking at the origin; one world unit is about 10.4 pixels. Each entity
+is a 2 x 2 quad: the one at x = -2.5 is centred on pixel (54, 60), the one at x = +2.5 on
+(106, 60).
+
+Validation: out of range for the model's texture raises IndexError (as Billboard does); a
+model with no texture raises ValueError; no model stores the index and the model assignment
+checks it. A shared model's texture changed under an entity is reported at draw time on
+stderr (checked in a child process) and that entity's model is not drawn.
+"""
+import os
+import subprocess
+import sys
+
+import mcrfpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _vp3d_pixels import make_viewport, shot, px, check  # noqa: E402
+
+M = mcrfpy.Model3D
+FLAT = dict(light_color=(0, 0, 0), ambient_color=(255, 255, 255))
+RED, GREEN, BLUE, WHITE = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
+CELLS = (RED, GREEN, BLUE, WHITE)   # cell 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
+
+
+def near(a, b, tol=10):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+
+def atlas_2x2():
+    """32 x 32 texture of 16 x 16 cells: red, green / blue, white."""
+    rows = []
+    for y in range(32):
+        for x in range(32):
+            rows.append(CELLS[(y // 16) * 2 + (x // 16)] + (255,))
+    return mcrfpy.Texture.from_bytes(bytes(c for p in rows for c in p), 32, 32, 16, 16)
+
+
+QUAD_V = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]   # BL, BR, TR, TL
+QUAD_UV = [[(0, 1), (1, 1), (1, 0), (0, 0)]]                # image top-left at TL
+
+
+def quad(tex, skinned=False):
+    kw = dict(uvs=QUAD_UV, texture=tex)
+    if skinned:
+        kw.update(bones=[("root", -1)], joints=[(0,)] * 4, weights=[(1.0,)] * 4)
+    return M.from_mesh(QUAD_V, [(0, 1, 2, 3)], **kw)
+
+
+n = [0]
+
+
+def view():
+    n[0] += 1
+    return make_viewport("sc%d" % n[0], (0, 0, 10), (0, 0, 0), **FLAT)
+
+
+def entity(vp, model, x, **kw):
+    e = mcrfpy.Entity3D(model=model, **kw)
+    vp.entities.append(e)
+    e.world_x, e.world_y, e.world_z = x, 0.0, 0.0
+    return e
+
+
+LEFT, RIGHT = 54, 106
+# Sample points inside one quad relative to its centre: centre and near each corner. A cell
+# that bled (no clamp) or a wrong mapping shows another colour near an edge.
+OFFS = ((0, 0), (-8, -8), (8, -8), (-8, 8), (8, 8))
+
+
+def cell_colour_everywhere(img, cx, want):
+    got = [px(img, cx + dx, 60 + dy) for dx, dy in OFFS]
+    return all(near(g, want) for g in got), got
+
+
+# --- 1. the default is None and draws the whole texture (compatibility) -------------------
+tex = atlas_2x2()
+check(tex.sprite_count == 4, "test atlas has 4 cells")
+for skinned in (False, True):
+    vp = view()
+    m = quad(tex, skinned)
+    e = entity(vp, m, -2.5)
+    check(e.sprite_index is None, "default sprite_index is None (skinned=%s)" % skinned)
+    img = shot()
+    got = [px(img, LEFT + dx, 60 + dy) for dx, dy in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
+    check(all(near(g, w) for g, w in zip(got, CELLS)),
+          "None draws the whole texture: TL red, TR green, BL blue, BR white (skinned=%s): %s"
+          % (skinned, got))
+
+# --- 2. two entities, one model, two cells (static, skinned rest pose, skinned posed) -----
+for mode in ("static", "skinned", "posed"):
+    for li, ri in ((0, 3), (1, 2), (3, 0)):
+        vp = view()
+        m = quad(tex, mode != "static")
+        a = entity(vp, m, -2.5, sprite_index=li)
+        b = entity(vp, m, 2.5)
+        b.sprite_index = ri
+        if mode == "posed":
+            for ent in (a, b):
+                ent.set_bone_pose("root", rotation=(0.0, 0.0, 0.0, 1.0))
+        img = shot()
+        ok_l, got_l = cell_colour_everywhere(img, LEFT, CELLS[li])
+        ok_r, got_r = cell_colour_everywhere(img, RIGHT, CELLS[ri])
+        check(ok_l, "%s: left entity cell %d is %s everywhere: %s" % (mode, li, CELLS[li], got_l))
+        check(ok_r, "%s: right entity cell %d is %s everywhere: %s" % (mode, ri, CELLS[ri], got_r))
+
+# --- 3. a cell does not leak into the next draw: a None entity after a celled one ---------
+vp = view()
+m = quad(tex)
+entity(vp, m, -2.5, sprite_index=3)
+entity(vp, m, 2.5)
+img = shot()
+got = [px(img, RIGHT + dx, 60 + dy) for dx, dy in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
+check(all(near(g, w) for g, w in zip(got, CELLS)),
+      "the entity drawn after a celled one draws the whole texture: %s" % (got,))
+check(cell_colour_everywhere(img, LEFT, WHITE)[0], "and the celled one stays white")
+
+# --- 4. setting back to None draws the whole texture again ---------------------------------
+vp = view()
+e = entity(vp, quad(tex), -2.5, sprite_index=1)
+check(cell_colour_everywhere(shot(), LEFT, GREEN)[0], "cell 1 green")
+e.sprite_index = None
+check(e.sprite_index is None, "sprite_index = None reads back None")
+img = shot()
+check(near(px(img, LEFT - 6, 54), RED) and near(px(img, LEFT + 6, 66), WHITE),
+      "None again: whole texture")
+
+
+# --- 5. validation -------------------------------------------------------------------------
+def raises(exc, fn):
+    try:
+        fn()
+    except exc as err:
+        return str(err)
+    except Exception as err:  # noqa: BLE001
+        print("    (raised %s: %s)" % (type(err).__name__, err))
+        return None
+    return None
+
+
+def setter(obj, name, v):
+    return lambda: setattr(obj, name, v)
+
+
+m = quad(tex)
+e = mcrfpy.Entity3D(model=m)
+for bad in (4, 5, 10 ** 6):
+    msg = raises(IndexError, setter(e, "sprite_index", bad))
+    check(msg is not None and "4" in msg, "sprite_index = %d with 4 cells: IndexError (%s)" % (bad, msg))
+check(raises(IndexError, setter(e, "sprite_index", -1)) is not None, "sprite_index = -1: IndexError")
+check(raises(TypeError, setter(e, "sprite_index", 1.0)) is not None, "sprite_index = 1.0: TypeError")
+check(raises(TypeError, setter(e, "sprite_index", "1")) is not None, "sprite_index = '1': TypeError")
+check(e.sprite_index is None, "rejected assignments left sprite_index None")
+e.sprite_index = 3
+check(e.sprite_index == 3, "sprite_index = 3 (last cell) accepted")
+check(raises(IndexError, lambda: mcrfpy.Entity3D(model=m, sprite_index=4)) is not None,
+      "Entity3D(model=, sprite_index=4): IndexError")
+check(mcrfpy.Entity3D(model=m, sprite_index=None).sprite_index is None,
+      "Entity3D(sprite_index=None) is None")
+
+# A model with no texture (or no UVs: such a model refuses a texture) has no cells.
+plain = M.from_mesh(QUAD_V, [(0, 1, 2, 3)])
+e2 = mcrfpy.Entity3D(model=plain)
+msg = raises(ValueError, setter(e2, "sprite_index", 0))
+check(msg is not None and "texture" in msg, "untextured model: ValueError naming the texture (%s)" % msg)
+e2.sprite_index = None   # None is always fine
+
+# No model yet: stored, checked when a model is assigned.
+e3 = mcrfpy.Entity3D()
+e3.sprite_index = 7
+check(e3.sprite_index == 7, "no model: any index >= 0 is stored")
+check(raises(IndexError, setter(e3, "model", m)) is not None, "assigning a 4-cell model under index 7: IndexError")
+check(e3.model is None, "the rejected model was not assigned")
+check(raises(ValueError, setter(e3, "model", plain)) is not None, "assigning an untextured model under index 7: ValueError")
+e3.sprite_index = 2
+e3.model = m
+check(e3.model is not None and e3.sprite_index == 2, "a model that holds the cell is accepted")
+e3.model = None
+check(e3.sprite_index == 2, "model = None keeps the index")
+
+# animate(): ends are checked as assignment checks them; a None start cannot interpolate.
+e4 = mcrfpy.Entity3D(model=m)
+check(raises(ValueError, lambda: e4.animate("sprite_index", 3, 1.0)) is not None,
+      "animate to an int from None: ValueError (no start cell)")
+e4.sprite_index = 0
+check(raises(IndexError, lambda: e4.animate("sprite_index", 4, 1.0)) is not None,
+      "animate to 4 (4 cells): IndexError")
+e4.animate("sprite_index", 3, 1.0, delta=True)   # 0 + 3 = 3: in range
+e4.sprite_index = 2
+check(raises(IndexError, lambda: e4.animate("sprite_index", 2, 1.0, delta=True)) is not None,
+      "animate delta 2 from 2 (ends at 4): IndexError")
+check(raises(IndexError, lambda: e4.animate("sprite_index", [0, 1, 5], 1.0)) is not None,
+      "a frame list with an out-of-range frame: IndexError")
+e4.sprite_index = None
+e4.animate("sprite_index", [0, 1, 2, 3], 1.0)   # a frame list needs no start cell
+mcrfpy.step(0.01)
+check(e4.sprite_index == 0, "frame list from None starts at its first frame: %r" % e4.sprite_index)
+
+# --- 6. an animated sprite_index steps cells across step() calls ---------------------------
+vp = view()
+e = entity(vp, quad(tex, skinned=True), -2.5)
+# A frame list shows frame floor(t * (n - 1)), the last one at the end: over 3 s, frames 0, 1
+# and 2 at 0.5, 1.5 and 2.5 s, and 3 once it has finished.
+e.animate("sprite_index", [0, 1, 2, 3], 3.0)
+seen = []
+for dt in (0.5, 1.0, 1.0, 1.0):
+    mcrfpy.step(dt)
+    seen.append(e.sprite_index)
+    img = shot()
+    ok, got = cell_colour_everywhere(img, LEFT, CELLS[e.sprite_index])
+    check(ok, "animated frame %r draws its cell: %s" % (e.sprite_index, got))
+check(seen == [0, 1, 2, 3], "the flipbook stepped through every cell: %s" % seen)
+
+vp = view()
+e = entity(vp, quad(tex), -2.5, sprite_index=0)
+e.animate("sprite_index", 3, 3.0)
+vals = []
+for _ in range(4):
+    vals.append(e.sprite_index)
+    check(cell_colour_everywhere(shot(), LEFT, CELLS[e.sprite_index])[0],
+          "int animation at %r draws its cell" % e.sprite_index)
+    mcrfpy.step(1.0)
+vals.append(e.sprite_index)
+check(vals[0] == 0 and vals[-1] == 3 and vals == sorted(vals), "int animation 0 -> 3: %s" % vals)
+
+# --- 7. a shared model's texture changed under an entity: reported at draw, not drawn ------
+if os.environ.get("MCRF_742_CHILD") == "1":
+    vp = view()
+    m = quad(tex)
+    a = entity(vp, m, -2.5, sprite_index=3)
+    b = entity(vp, m, 2.5, sprite_index=0)
+    m.texture = mcrfpy.Texture.from_bytes(bytes([255, 255, 0, 255]) * (16 * 32), 32, 16, 16, 16)  # 2 cells
+    shot()
+    img = shot()   # a second draw does not report it again
+    print("LEFT=%s RIGHT=%s" % (px(img, LEFT, 60), px(img, RIGHT, 60)))
+    sys.exit(0)
+
+out = subprocess.run([sys.executable, "--headless", "--exec", os.path.abspath(__file__)],
+                     env=dict(os.environ, MCRF_742_CHILD="1"), capture_output=True, text=True,
+                     timeout=60)
+check(out.returncode == 0, "child ran (rc=%d): %s" % (out.returncode, out.stderr[-400:]))
+check("sprite_index 3" in out.stderr and "2 cells" in out.stderr,
+      "the out-of-range cell is reported on stderr: %r" % out.stderr.strip()[-300:])
+check(out.stderr.count("sprite_index 3") == 1, "reported once")
+line = [ln for ln in out.stdout.splitlines() if ln.startswith("LEFT=")]
+check(line and "LEFT=(0, 0, 0)" in line[0], "the out-of-range entity's model is not drawn: %s" % line)
+check(line and "RIGHT=(255, 255, 0)" in line[0], "the in-range entity still draws cell 0: %s" % line)
+
+print("PASS")
+sys.exit(0)

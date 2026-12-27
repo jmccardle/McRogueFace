@@ -22,6 +22,24 @@ namespace mcrf {
 class Shader3D;
 
 // =============================================================================
+// UVCell - the part of a texture one draw maps its 0..1 UVs onto (#742)
+// =============================================================================
+
+/// Per-draw UV mapping: the shader samples offset + uv * scale, clamped to `clamp`
+/// (min.xy, max.xy). The default is the whole texture. Entity3D.sprite_index passes a sprite
+/// cell for each draw, so entities sharing a model each draw their own cell.
+struct UVCell {
+    vec2 offset{0.0f, 0.0f};
+    vec2 scale{1.0f, 1.0f};
+    vec4 clamp{0.0f, 0.0f, 1.0f, 1.0f};
+
+    /// Sprite cell `index` of `tex`, counted row-major as Billboard counts (tex's sprite
+    /// width/height), sampling clamped half a texel inside the cell so nothing bleeds in from
+    /// its neighbours. False (out unchanged) if the texture has no such cell.
+    static bool forSprite(const PyTexture& tex, int index, UVCell& out);
+};
+
+// =============================================================================
 // Bone - Single bone in a skeleton
 // =============================================================================
 
@@ -422,8 +440,10 @@ public:
     /// @param unlit Draw every submesh unlit (Entity3D.unlit, #654); otherwise per submesh
     /// Expects the pass defaults (Viewport3D::beginPass: untextured, lit, identity UV mapping)
     /// and leaves them so: the texture and u_unlit are set per submesh and reset afterwards.
+    /// @param cell UV mapping of this draw (#742): nullptr = the whole texture. Applies to the
+    /// submeshes the texture applies to (those with UVs); restored to identity afterwards.
     void render(unsigned int shader, const mat4& model, const mat4& view, const mat4& projection,
-                const vec4* tint = nullptr, bool unlit = false);
+                const vec4* tint = nullptr, bool unlit = false, const UVCell* cell = nullptr);
 
     /// Render with skeletal animation
     /// @param shader Shader program handle (already bound, should be skinned shader)
@@ -434,7 +454,8 @@ public:
     /// @param tint Optional per-draw colour multiplied into every vertex colour (nullptr = none)
     void renderSkinned(unsigned int shader, const mat4& model, const mat4& view,
                        const mat4& projection, const std::vector<mat4>& bone_matrices,
-                       const vec4* tint = nullptr, bool unlit = false);
+                       const vec4* tint = nullptr, bool unlit = false,
+                       const UVCell* cell = nullptr);
 
     // =========================================================================
     // Python API

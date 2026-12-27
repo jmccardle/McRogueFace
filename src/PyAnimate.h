@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace mcrf {
 
@@ -65,6 +67,16 @@ bool normalize_anim_property(const Target& t, std::string& name)
         return true;
     }
 }
+
+// #742: a target may check where an int animation ends (or every frame of a frame list) with
+// checkIntTarget(name, values, frame_list, delta), raising and returning false if assigning
+// would refuse it. Targets without it accept any int.
+template <class Target, class = void>
+struct has_check_int_target : std::false_type {};
+template <class Target>
+struct has_check_int_target<Target, std::void_t<decltype(std::declval<const Target&>()
+    .checkIntTarget(std::declval<const std::string&>(), std::declval<const std::vector<int>&>(),
+                    false, false))>> : std::true_type {};
 
 struct AnimateArgs {
     const char* property = nullptr;
@@ -141,6 +153,14 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
         mcrf::Vector2f current;
         if (a.delta && target->getProperty(property, current)) end += current;
         if (!target->checkVec2Target(property, end)) return nullptr;
+    }
+    if constexpr (has_check_int_target<Target>::value) {
+        if (kind == AnimKind::Int) {
+            const bool frames = std::holds_alternative<std::vector<int>>(value);
+            const std::vector<int> ends = frames ? std::get<std::vector<int>>(value)
+                                                 : std::vector<int>{std::get<int>(value)};
+            if (!target->checkIntTarget(property, ends, frames, a.delta)) return nullptr;
+        }
     }
     if constexpr (has_get_property<Target, AnimVec3>::value) {
         if (kind == AnimKind::Vec3) {
