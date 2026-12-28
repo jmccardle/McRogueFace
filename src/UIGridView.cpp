@@ -591,7 +591,7 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                     child->render(pixel_pos - child->position, ctx);
                 } else {
                     auto z = ctx.push(mcrf::render::Affine2D::scale({zoom, zoom}) *
-                                      mcrf::render::Affine2D::translate({-left_spritepixels, -top_spritepixels}));
+                                      mcrf::render::Affine2D::translate({-float(left_spritepixels), -float(top_spritepixels)}));
                     child->render({0, 0}, ctx);
                 }
             }
