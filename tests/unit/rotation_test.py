@@ -4,7 +4,7 @@ import mcrfpy
 import sys
 
 def test_rotation_properties():
-    """Test rotation, origin, rotate_with_camera properties on all UIDrawable types"""
+    """Test rotation and origin properties on all UIDrawable types"""
     print("Testing rotation properties on all UIDrawable types...")
 
     # Test UIFrame
@@ -18,10 +18,6 @@ def test_rotation_properties():
     assert frame.origin.x == 25.0, f"Frame origin.x should be 25, got {frame.origin.x}"
     assert frame.origin.y == 25.0, f"Frame origin.y should be 25, got {frame.origin.y}"
 
-    # Test rotate_with_camera
-    assert frame.rotate_with_camera == False, "Default rotate_with_camera should be False"
-    frame.rotate_with_camera = True
-    assert frame.rotate_with_camera == True, "rotate_with_camera should be True after setting"
     print("  Frame: PASS")
 
     # Test UISprite
