@@ -21,7 +21,9 @@ the desktop and on the web. They are never part of your game: they are not in `s
 The key cycles: a closed tool opens with the keyboard focus; an open tool that does not have the
 focus takes it; a tool that has the focus closes. Each panel also has a close button (✕) and a
 minimize button; right-click a title bar to minimize. Drag the title bar to move a panel and the
-corner grip (◢) to resize it.
+corner grip (◢) to resize it. When the window shrinks, a panel left partly outside it is moved
+back in, and shrunk if it no longer fits (never below its title bar and one row); a tool opened
+again after the window shrank is fitted the same way.
 
 A closed tool keeps its state: the console's output and history, the editor's text, the
 explorer's expanded rows. Nothing is saved between runs.

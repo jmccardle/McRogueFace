@@ -48,6 +48,7 @@ namespace {
 struct OverlayPanel {
     std::weak_ptr<UIPanel> panel;
     std::weak_ptr<UITextArea> target;
+    int resized = 0;   // #749: resize_hook calls
 };
 OverlayPanel& overlayPanel()
 {
@@ -104,6 +105,7 @@ PyObject* panelOpen(PyObject*, PyObject* args)
         panel->setFocusTarget(target);
         overlay->add(panel);
         overlayPanel() = {panel, target};
+        panel->resize_hook = [](mcrf::Vector2f) { ++overlayPanel().resized; };   // #749
     } catch (const std::exception& e) {
         PyErr_Format(PyExc_RuntimeError, "_mcrf_testhooks: %s", e.what());
         return nullptr;
@@ -126,7 +128,9 @@ PyObject* panelState(PyObject*, PyObject*)
     bool ok = true;
     ok &= mcrf::dict_steal(d, "x", PyFloat_FromDouble(panel->position.x)) == 0;
     ok &= mcrf::dict_steal(d, "y", PyFloat_FromDouble(panel->position.y)) == 0;
+    ok &= mcrf::dict_steal(d, "w", PyFloat_FromDouble(panel->layoutBounds().width)) == 0;
     ok &= mcrf::dict_steal(d, "h", PyFloat_FromDouble(panel->layoutBounds().height)) == 0;
+    ok &= mcrf::dict_steal(d, "resized", PyLong_FromLong(overlayPanel().resized)) == 0;
     ok &= mcrf::dict_steal(d, "title_height", PyFloat_FromDouble(panel->titleHeight())) == 0;
     ok &= mcrf::dict_steal(d, "visible", PyBool_FromLong(panel->visible)) == 0;
     ok &= mcrf::dict_steal(d, "minimized", PyBool_FromLong(panel->minimized())) == 0;
@@ -151,6 +155,27 @@ PyObject* panelWrappers(PyObject*, PyObject*)
     if (auto parts = panel->inputChildren())
         for (const auto& p : *parts) n += liveWrapper(p.get());
     return PyLong_FromLong(n);
+}
+
+// #749: what a window resize does, headless: the main window's (offscreen) size changes and a
+// Resized event goes through the engine's front door (routeEvent -> updateViewport -> the
+// overlay root -> every overlay panel's re-fit).
+PyObject* windowResize(PyObject*, PyObject* args)
+{
+    unsigned w, h;
+    if (!PyArg_ParseTuple(args, "II", &w, &h)) return nullptr;
+    auto* game = McRFPy_API::game;
+    if (!game || !game->isHeadless()) {
+        PyErr_SetString(PyExc_RuntimeError, "_mcrf_testhooks.window_resize: headless only (a window is resized by its system)");
+        return nullptr;
+    }
+    game->mainWindow().offscreen_size = {w, h};
+    mcrf::platform::RawEvent ev;
+    ev.type = mcrf::platform::RawEvent::Type::Resized;
+    ev.size = {w, h};
+    game->routeEvent(ev, true);
+    if (McRFPy_API::propagatePendingExit()) return nullptr;
+    Py_RETURN_NONE;
 }
 
 PyObject* panelRemove(PyObject*, PyObject*)
@@ -1354,6 +1379,8 @@ PyMethodDef methods[] = {
      MCRF_METHOD(_mcrf_testhooks, panel_state, MCRF_SIG("()", "dict"), MCRF_DESC("The overlay panel's position, size, visibility, minimized and focus state, and its TextArea's text."))},
     {"panel_wrappers", panelWrappers, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_wrappers, MCRF_SIG("()", "int"), MCRF_DESC("How many live Python wrappers the overlay panel and its parts have."))},
+    {"window_resize", windowResize, METH_VARARGS,
+     MCRF_METHOD(_mcrf_testhooks, window_resize, MCRF_SIG("(w: int, h: int)", "None"), MCRF_DESC("Headless: resize the main window's offscreen surface and route a Resized event, as a window system's resize does."))},
     {"panel_remove", panelRemove, METH_NOARGS,
      MCRF_METHOD(_mcrf_testhooks, panel_remove, MCRF_SIG("()", "None"), MCRF_DESC("Take the overlay panel away."))},
     {"explorer_rows", explorerRows, METH_NOARGS,
