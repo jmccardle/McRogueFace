@@ -455,11 +455,13 @@ prints it): master says `X.Y.Z-dev` between releases, and nothing reads git tags
 emsdk / wine / `.venv-wasmtest` / a **clean** `SITE_DIR`) -> header to VERSION -> suite +
 `check-snippets` -> docs, manifest (`commit: null` for a release), snippet stamps + shots
 -> Linux/Windows/WASM packages, each unpacked and run by `tools/smoke_package.py` -> commit
-"Release X" -> **tag, last** -> site rebuilt pinned to the tag (left uncommitted) -> header
-to NEXT_VERSION, commit. It never pushes or publishes. Before the tag, `git checkout .`
+"Release X" -> **tag, last** -> site rebuilt pinned to the tag (left uncommitted) -> playground (#813:
+`make playground`, `make test-wasm`, `make deploy-playground` into `SITE_DIR`, uncommitted, then the
+deployed files are booted and must report `mcrfpy.__version__ == VERSION`; the page shows that
+version in its header) -> header to NEXT_VERSION, commit. It never pushes or publishes. Before the tag, `git checkout .`
 undoes a failed run; after it, the error says what remains.
 A pre-release (`make release VERSION=0.7.0-preview.1`, or `-rc.1`; never `-dev`) runs the same
-steps except the site, which stays on the last final release, and NEXT_VERSION defaults to the
+steps except the site and playground, which stay on the last final release, and NEXT_VERSION defaults to the
 cycle's own `0.7.0-dev`; its manifest says `commit: null` like a release's.
 
 ### Troubleshooting

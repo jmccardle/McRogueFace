@@ -17,13 +17,16 @@
 #   7. tag     VERSION
 #   8. site    reference + library pinned to the tag (left uncommitted for review);
 #              skipped for a pre-release: the public site stays on the last final release
+#              then the playground (#813): `make playground` from the tag, its web tests,
+#              `make deploy-playground` into SITE_DIR (uncommitted), and the DEPLOYED files
+#              booted in a browser must report mcrfpy.__version__ == VERSION
 #   9. bump    header -> NEXT_VERSION, commit
 #
 # A pre-release (x.y.z-<id>, e.g. 0.7.0-preview.1 or 0.7.0-rc.1; never -dev) is cut exactly
 # as a release (suite, docs, packages smoke-tested, commit, tag) except step 8, and NEXT_VERSION
 # defaults to x.y.z-dev: master goes back to the cycle it came from.
 #
-# The site is built at step 8, while the working tree is still the tag: after the
+# The site and the playground are built at step 8, while the working tree is still the tag: after the
 # bump the manifest says NEXT_VERSION.
 #
 # It never pushes and never publishes: those stay manual. A failure before step 7
@@ -52,6 +55,8 @@ on_error() {
         else
             echo "  Finish by hand from step '$STEP': rebuild the site pinned to $VERSION" >&2
             echo "  (tools/build_reference.py; tools/build_library.py --ref $VERSION --snippet-ref $VERSION)," >&2
+            echo "  the playground (make playground; make test-wasm; make deploy-playground SITE_DIR=$SITE_DIR;" >&2
+            echo "  the deployed $SITE_DIR/playground must boot reporting $VERSION: tests/wasm/run_wasm_tests.py --expect-version)," >&2
             echo "  then set the header to $NEXT_VERSION and commit \"Begin $NEXT_VERSION\"." >&2
         fi
     elif git log -1 --format=%s | grep -qx "Release $VERSION"; then
@@ -110,6 +115,10 @@ command -v emcmake >/dev/null || die "emcmake not found: source ~/emsdk/emsdk_en
 command -v podman >/dev/null || command -v docker >/dev/null || die "podman or docker not found: they run the Linux package's clean-distro smoke test"
 command -v wine >/dev/null || die "wine not found: it runs the Windows package's smoke test"
 [ -x .venv-wasmtest/bin/python ] || die "Playwright venv missing: make test-wasm-setup"
+if [ "$PRERELEASE" != 1 ]; then
+    # #813: a final release also rebuilds and deploys the site's playground.
+    [ -d "$SITE_DIR/playground" ] || die "$SITE_DIR/playground not found: the release deploys the playground there (#813)"
+fi
 if [ "$PRERELEASE" = 1 ]; then
     echo "note: $VERSION is a pre-release: the docs site is not rebuilt (it stays on $BASE_REF), so SITE_DIR is not checked"
 else
@@ -185,6 +194,17 @@ else
     (cd "$SITE_DIR" && "${WITH_DISPLAY[@]}" python3 tools/build_library.py --ref "$VERSION" --snippet-ref "$VERSION")
     # The working tree is the tag here, so "." is $VERSION.
     python3 tools/api_delta.py "$BASE_REF" . --site-dir "$SITE_DIR" --format md
+
+    # --- 8b. playground (#813) -------------------------------------------------------
+    # The site's /playground/ is the engine's web REPL; it was last rebuilt by hand for
+    # 0.4.0 while the site said 0.6.0. Built from the tag (the header says $VERSION), tested,
+    # deployed uncommitted beside the rest of the site, then the deployed bytes are booted and
+    # must report $VERSION (a stale build-playground/ or a failed copy fails here).
+    step playground "build, test and deploy the playground into $SITE_DIR/playground"
+    make playground
+    make test-wasm
+    make deploy-playground SITE_DIR="$SITE_DIR"
+    .venv-wasmtest/bin/python tests/wasm/run_wasm_tests.py --build-dir "$SITE_DIR/playground" --expect-version "$VERSION"
 fi
 
 # --- 9. bump -------------------------------------------------------------------------
@@ -203,6 +223,6 @@ if [ "$PRERELEASE" = 1 ]; then
     echo "Site:     not rebuilt (pre-release; it stays on $BASE_REF)"
     echo "Next:     push master and the tag, then publish a GitHub pre-release with the packages."
 else
-    echo "Site:     $SITE_DIR (uncommitted; review the API delta above, then commit)"
+    echo "Site:     $SITE_DIR (uncommitted, playground included, running $VERSION; review the API delta above, then commit)"
     echo "Next:     push master and the tag, then publish the GitHub release with the packages."
 fi

@@ -55,7 +55,7 @@
 #
 # Release:
 #   make release VERSION=x.y.z[-<pre>] [NEXT_VERSION=x.y.z-dev]   (pre: e.g. preview.1, rc.1)
-#     Bump, test, docs, smoke-tested packages, commit, tag, site (not for a pre-release), bump to next -dev
+#     Bump, test, docs, smoke-tested packages, commit, tag, site + playground (not for a pre-release), bump to next -dev
 #     (tools/release.sh, #475). Never pushes or publishes.
 
 .PHONY: all linux windows windows-debug clean clean-windows clean-dist run

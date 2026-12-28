@@ -385,6 +385,7 @@
             <div class="header-left">
                 <h1><a href="/">McRogueFace</a></h1>
                 <span class="tagline">Playground</span>
+                <span id="engineVersion" class="tagline" title="mcrfpy.__version__, read from the running engine"></span>
                 <span id="sourceIndicator" class="source-indicator hidden"></span>
             </div>
             <div id="status">Downloading...</div>
@@ -794,6 +795,11 @@
                 };
 
                 updateInterpreterStatus();
+
+                // The version this page's engine reports (#813), read from the engine, never
+                // written by hand: a stale build shows its own version here.
+                document.getElementById('engineVersion').textContent =
+                    'v' + window.runPython('import mcrfpy; print(mcrfpy.__version__)').trim();
 
                 appendToOutput('Python REPL ready. Enter code and click Run (or Ctrl+Enter).', 'success');
                 appendToOutput('Tip: Use Ctrl+Up/Down to navigate command history.', 'input');
