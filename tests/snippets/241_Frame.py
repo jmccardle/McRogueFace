@@ -7,8 +7,6 @@ mcrfpy.current_scene = scene
 # Create a styled panel
 panel = mcrfpy.Frame(pos=(100, 100), size=(200, 150))
 panel.fill_color = mcrfpy.Color(40, 40, 40, 200)
-panel.outline_color = mcrfpy.Color(100, 100, 100)
-panel.outline = 2
 
 # Add to scene
 scene.children.append(panel)

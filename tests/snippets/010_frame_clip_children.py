@@ -27,7 +27,6 @@ scene.children.append(label1)
 with_clip = mcrfpy.Frame(
     pos=(524, 200), size=(300, 300),
     fill_color=mcrfpy.Color(60, 60, 100),
-    outline=2.0, outline_color=mcrfpy.Color(150, 150, 200),
     clip_children=True
 )
 scene.children.append(with_clip)
