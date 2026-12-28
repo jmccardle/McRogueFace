@@ -4,10 +4,11 @@
 
 0.7.0 has one backend, SDL 3, for Linux, Windows and the web. The engine draws with its own
 renderer on OpenGL 3.3 core, OpenGL ES 3.0 or WebGL 2, and plays audio through SDL_mixer 3.
-SFML, OpenAL and the SDL2 web layer are gone. Pictures are unchanged: 357 of the 358
-documentation screenshots are byte for byte those of the SFML backend this one replaces, on the
-core and on the ES context; the other, `110_version_info`, differs only in its caption, which
-now names SDL3.
+SFML, OpenAL and the SDL2 web layer are gone. The backend change left pictures unchanged: 357 of
+the 358 documentation screenshots were byte for byte those of the SFML backend it replaces, on
+the core and on the ES context; the other, `110_version_info`, differs only in its caption,
+which now names SDL3. Four more differ since, on purpose: aligned Captions now sit by their
+glyph box (#792, below), in `185`-`187` and `211`.
 
 ## Breaking changes and upgrade notes
 
