@@ -70,6 +70,7 @@ public:
     bool containsLocal(mcrf::Vector2f local) const override;
     mcrf::FloatRect layoutBounds() const override;   // the square around pos
     mcrf::FloatRect drawnBounds() const override;    // the same square around the drawn centre
+    mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const override;   // #812: exact, any affine
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
 

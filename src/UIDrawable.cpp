@@ -2,6 +2,7 @@
 #include "PyAnimate.h"
 #include "PyWrap.h"
 #include <iostream>
+#include <algorithm>
 #include "UIFrame.h"
 #include "UICaption.h"
 #include "UISprite.h"
@@ -1163,27 +1164,62 @@ mcrf::Vector2f UIDrawable::get_global_position() const {
 // #138 - Global bounds (bounds in screen coordinates)
 // #668: drawnBounds() is in the PARENT's coordinates, and its origin is not always `position`
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
-// So global bounds are bounds translated by the parent chain's offset, never re-anchored at
-// global_position: unparented, global_bounds == bounds for every type.
-// #730: the corners go through the same chain as global_position (a rotated ancestor gives
-// the axis-aligned box of the transformed corners).
+// So global bounds are never re-anchored at global_position: unparented, global_bounds == bounds
+// for every type.
+// #812: when the chain above is a translation the result is bounds moved by it, its size exact
+// (decided from the chain's structure, not by comparing float corners, which rounding made
+// unreliable for a turned leaf). Otherwise it is the box of the local shape through the whole
+// chain (boundsUnder), as tight as `bounds` is.
 mcrf::FloatRect UIDrawable::get_global_bounds() const {
-    const mcrf::FloatRect b = drawnBounds();
-    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
-                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
-    mcrf::Vector2f g[4];
-    bool translation = true;   // every corner moved by the same offset: keep the size exact
-    for (int i = 0; i < 4; ++i) {
-        g[i] = parentSpaceToGlobal(corners[i]);
-        if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
+    if (parentChainIsTranslation()) {
+        const mcrf::FloatRect b = drawnBounds();
+        const mcrf::Vector2f g = parentSpaceToGlobal({b.left, b.top});
+        return mcrf::FloatRect(g.x, g.y, b.width, b.height);
     }
-    if (translation) return mcrf::FloatRect(g[0].x, g[0].y, b.width, b.height);
-    mcrf::Vector2f lo = g[0], hi = g[0];
-    for (int i = 1; i < 4; ++i) {
-        lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
-        hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
+    return boundsUnder(localToGlobalAffine());
+}
+
+bool UIDrawable::parentChainIsTranslation() const {
+    for (auto p = parent.lock(); p; p = p->parent.lock()) {
+        const mcrf::Vector2f s = p->localScale();
+        if (p->rotation != 0.0f || s.x != 1.0f || s.y != 1.0f || !p->childrenSpaceIsTranslation()) return false;
+    }
+    return true;
+}
+
+mcrf::render::Affine2D UIDrawable::localToGlobalAffine() const {
+    // Three points fix an affine map. They are taken at the local box's corner, one box size
+    // apart, so the matrix is exact where the shape is (unit steps far from the origin would
+    // turn float rounding of the global points into a scaled error over the shape).
+    const mcrf::FloatRect lb = localBounds();
+    const float s = std::max({1.0f, lb.width, lb.height});
+    const mcrf::Vector2f p0(lb.left, lb.top);
+    const mcrf::Vector2f g0 = localToGlobal(p0);
+    const mcrf::Vector2f gx = localToGlobal(p0 + mcrf::Vector2f(s, 0.f)) - g0;
+    const mcrf::Vector2f gy = localToGlobal(p0 + mcrf::Vector2f(0.f, s)) - g0;
+    mcrf::render::Affine2D m;
+    m.a = gx.x / s; m.b = gy.x / s;
+    m.c = gx.y / s; m.d = gy.y / s;
+    m.tx = g0.x - (m.a * p0.x + m.b * p0.y);
+    m.ty = g0.y - (m.c * p0.x + m.d * p0.y);
+    return m;
+}
+
+mcrf::FloatRect UIDrawable::boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n) {
+    mcrf::Vector2f lo = m.apply(pts[0]), hi = lo;
+    for (size_t i = 1; i < n; ++i) {
+        const mcrf::Vector2f p = m.apply(pts[i]);
+        lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
     }
     return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
+
+mcrf::FloatRect UIDrawable::boundsUnder(const mcrf::render::Affine2D& m) const {
+    const mcrf::FloatRect b = localBounds();
+    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    return boxOfPoints(m, corners, 4);
 }
 
 // #138 - Hit testing

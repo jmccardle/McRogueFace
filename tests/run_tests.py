@@ -190,6 +190,7 @@ SLOW_TESTS = {
     "unit/model3d_gltf_material_textures_test.py": 30,  # 1.4 s alone (builds glTF files, decodes PNG/JPEG); margin under -j 8
     "regression/issue_671_mesh_layer_texture_test.py": 40,  # 4 s alone; timed out at 10 s under -j 8
     "regression/issue_812_children_turn_test.py": 60,  # 13 s alone: 84 shots, each PNG decoded in Python
+    "regression/issue_812_global_bounds_test.py": 60,  # 13 s alone: 19 shots, 640x560 crops decoded in Python
     "regression/issue_737_depth_bias_test.py": 90,  # 14 s alone: 180 3D shots (5 sweeps x 18 angles x 2)
     "integration/window_style_x11_test.py": 40,  # 1.5 s alone: 6 windowed children on a private Xvfb (#732)
     "integration/window_style_wm_test.py": 60,   # 1 s alone: marco, picom and xlogo started and stopped (#732)

@@ -358,14 +358,16 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
          "a Frame (its box, not its outline), Sprite, Grid or Viewport3D starts at pos; a Circle is centred on pos (the outline included); " \
          "an Arc's box is its sector around pos (thickness included); " \
          "a Line's box surrounds its endpoints widened by thickness, around pos (its midpoint); " \
-         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it. " \
+         "a Caption's box is its glyphs, which start past pos by their bearing (turned, the box of its turned glyph box). A click inside the box, on the shape, hits it. " \
          "w, h and size stay the unrotated size." \
      ), (void*)type_enum}, \
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
          "Axis-aligned bounding box in screen coordinates (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is bounds taken through the same transform as global_position (an ancestor's rotation gives the box of the turned corners), " \
-         "so with no parent and the scene at (0, 0) it equals bounds." \
+         "It is the box of what is drawn, as bounds is, but through every ancestor: the drawable's own shape taken through the same transform as global_position " \
+         "(each ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera, the scene's pos), so it stays tight under turned parents " \
+         "(a Circle keeps 2r x 2r; a Line, an Arc, a Frame are their exact turned shape's box; a Caption is its turned glyph box). " \
+         "With no turned or zoomed ancestor it is bounds moved by the chain, size exact; with no parent and the scene at (0, 0) it equals bounds." \
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \

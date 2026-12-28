@@ -225,7 +225,8 @@ parent's. `drawable.to_local(pos)` turns a game point into the drawable's own sp
 its `pos` while unrotated) and `drawable.to_global(pos)` does the reverse, with exactly the
 transform the hit test uses: each ancestor's position, rotation and origin, a `ScrollView`'s
 scroll, a Grid's camera and `scene.pos`. `global_position` and `global_bounds` use the same
-transform. [widgets.md](widgets.md), section 9, has a tested example.
+transform; `global_bounds` takes the drawable's own shape through it, so under turned parents
+it is the box of what is drawn, as tight as `bounds` (#812). [widgets.md](widgets.md), section 9, has a tested example.
 
 ---
 

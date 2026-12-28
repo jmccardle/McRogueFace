@@ -72,6 +72,7 @@ public:
     bool containsLocal(mcrf::Vector2f local) const override;
     mcrf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
     mcrf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
+    mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const override;   // #812: the quad's corners
     // The quad's corners (start+perp, end+perp, end-perp, start-perp), in local space
     void localQuad(mcrf::Vector2f out[4]) const;
     void move(float dx, float dy) override;
