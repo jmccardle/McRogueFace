@@ -268,7 +268,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (44) ===
+=== FROZEN TYPES (45) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -1071,6 +1071,10 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[RenderWarning]
+  prop args: Any (rw)
+  meth add_note :: Add a note to the exception
+  meth with_traceback :: Set self.__traceback__ to tb and return self.
 [Scene]
   prop active: bool (ro)
   prop children: UICollection (ro)
