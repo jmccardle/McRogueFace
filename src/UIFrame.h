@@ -59,8 +59,9 @@ public:
     mcrf::FloatRect localBounds() const override;            // the box (outline not counted)
     bool containsLocal(mcrf::Vector2f local) const override; // the box
     mcrf::FloatRect layoutBounds() const override;            // (pos, size)
-    // #730: children are drawn into a box-sized texture that turns with the frame, or, on the
-    // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
+    // #812: children live in the frame's local space and turn with it on every path. The
+    // texture path (clip_children with children, cache_subtree, a shader) draws them into a
+    // box-sized texture, so they are clipped to the box; the plain path does not clip.
     bool rendersToTexture() const;
     mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override;
     mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const override;

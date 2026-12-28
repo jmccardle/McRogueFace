@@ -7,12 +7,15 @@ panning/zooming `Grid`. See issue #360.
 ## The short version
 
 - **`Frame.children`** are positioned **frame-local**: relative to the Frame's
-  top-left corner. A `Frame` has no camera and cannot pan its content, so
-  frame-local is effectively already screen space.
+  top-left corner, in its local space, so they turn with the Frame's `rotation`
+  about its `origin` (#812). A `Frame` has no camera and cannot pan its content, so
+  an unrotated Frame's local space is screen space moved by its position.
 - **`Grid.children`** are positioned in the grid's **pixel-world coordinates** — the
   same origin as `Entity` positions — **not** in the grid widget's on-screen pixels.
   They pan and zoom with the grid's camera (`grid.center`, `grid.zoom`), exactly like
-  entities and tiles do.
+  entities and tiles do. Grid contents are **pixel-scaled** (#812): a child's size is in
+  grid pixels, and `zoom` makes those pixels larger, so a 32x32 `Frame` child is 64x64 on
+  screen at `zoom` 2, as an entity's sprite is. Its hit area and `global_bounds` agree.
 
 This is not an inconsistency to "fix": a `Frame` genuinely has no notion of a camera,
 so there is no other coordinate space its children could reasonably use. A `Grid`
@@ -38,6 +41,12 @@ If you instead want UI that floats over the grid at a fixed screen position
 regardless of where the camera is pointed — a health bar HUD, an inventory panel, a
 modal dialog — **`Grid.children` is the wrong tool**, because those children would
 pan and zoom right along with everything else and drift off screen.
+
+Between the two: a label that follows a place in the world but keeps its on-screen size
+at any `zoom` (a name tag that must stay legible). Make it a child of the overlay Frame
+below, and set its `pos` to `overlay.to_local(marker.to_global((0, 0)))` whenever the
+camera moves, where `marker` is a `Grid` child at the place it follows: `to_global`
+takes the camera and zoom into account, and the label is not scaled.
 
 ## The overlay pattern
 

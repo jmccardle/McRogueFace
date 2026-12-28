@@ -99,18 +99,16 @@ bool UIFrame::rendersToTexture() const
     return (clip_children && !children->empty()) || cache_subtree || (shader && shader->program);
 }
 
+// #812: children live in the frame's local space on every path (plain, texture, opacity
+// group): they turn with its rotation about its origin. Only the scroll offset lies between.
 mcrf::Vector2f UIFrame::localToChildren(mcrf::Vector2f local) const
 {
-    if (rendersToTexture()) return local - childrenOffset();
-    // Plain path: children are drawn unrotated (open question 4), at the unrotated frame's
-    // top-left, position + anchorShift(): where the texture path puts them at rotation 0.
-    return localToParentPoint(local) - position - anchorShift() - childrenOffset();
+    return local - childrenOffset();
 }
 
 mcrf::Vector2f UIFrame::childrenToLocal(mcrf::Vector2f c) const
 {
-    if (rendersToTexture()) return c + childrenOffset();
-    return parentToLocal(c + childrenOffset() + position + anchorShift());
+    return c + childrenOffset();
 }
 
 void UIFrame::move(float dx, float dy)
@@ -179,6 +177,24 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // Fall back to standard rendering if texture not available (e.g., zero size)
         if (!realizeRenderTexture()) {
             use_texture = false;  // Force standard path for this render call
+        }
+    }
+
+    // #812: the texture is box-sized and a positive outline lies outside the box, so it cannot
+    // show. Warn once per process, at the first such draw (the latch is set first: a hook that
+    // raises is reported once, not on every frame).
+    if (use_texture && box.getOutlineThickness() > 0) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            if (PyErr_WarnEx(McRFPy_API::render_warning,
+                    "a Frame's outline is not drawn when clip_children (with children), "
+                    "cache_subtree or a shader renders the frame to a box-sized texture: the "
+                    "outline lies outside the box. Draw the outline on a sibling or parent "
+                    "Frame, or set outline to 0 (a negative outline draws inside the box). "
+                    "Warned once per run; filter mcrfpy.RenderWarning to silence.", 1) < 0) {
+                mcrf::print_callback_exception();
+            }
         }
     }
 
@@ -280,11 +296,11 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             children_need_sort = false;
         }
 
-        // Render children - note: in non-texture mode, children don't automatically
-        // rotate with parent. Use clip_children=True or cache_subtree=True if you need
-        // children to rotate with the frame.
+        // #812: children are drawn in the frame's local space, turned with it, exactly where
+        // the texture path puts them.
+        const auto space = enterChildSpace(offset, ctx, childrenOffset());
         for (auto drawable : *children) {
-            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);  // #692: the unrotated top-left
+            drawable->render(space.offset, ctx);
         }
     }
 
@@ -298,7 +314,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 // #563: opacity is a property of the frame AND its subtree, as on the cached path. Without a
 // cache the children were drawn at full opacity, so a frame looked different with and without
 // cache_subtree. The frame and its subtree are painted, exactly as the plain path places them
-// (same target size and view: nothing is clipped, and children do not rotate with the frame),
+// (same target size and view: nothing is clipped; children turn with the frame, #812),
 // into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
 // then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
 bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
@@ -340,10 +356,16 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
         children_need_sort = false;
     }
     {   // the box and children draw into the group, in the target's own view
+        // #812: the group is drawn in the PARENT's space, but a pass starts its transform stack
+        // at identity: carry the transform the frame was rendered under (an ancestor that
+        // turned) into the pass, then enter the children's space as the plain path does.
+        const mcrf::render::Affine2D outer = ctx.transform();
         auto pass = ctx.beginPass(*group, mcrf::Color::Transparent, ctx.view());
+        auto carried = ctx.push(outer);
         box.draw(ctx, drawAffine(offset));
+        const auto space = enterChildSpace(offset, ctx, childrenOffset());
         for (auto drawable : *children) {
-            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);
+            drawable->render(space.offset, ctx);
         }
     }
 
@@ -581,7 +603,7 @@ PyGetSetDef UIFrame::getsetters[] = {
      MCRF_PROPERTY(size, "Size of the rectangle as a Vector (w, h)."),
      (void*)PyObjectsEnum::UIFRAME},
     {"outline", (getter)UIFrame::get_float_member, (setter)UIFrame::set_float_member,
-     MCRF_PROPERTY(outline, "Thickness of the border in pixels (float)."),
+     MCRF_PROPERTY(outline, "Thickness of the border in pixels (float). The border is drawn outside the box, so a positive outline does not show when clip_children (with children), cache_subtree or a shader renders the frame to a box-sized texture; the first such draw warns once per run (mcrfpy.RenderWarning)."),
      (void*)4},
     {"fill_color", (getter)UIFrame::get_color_member, (setter)UIFrame::set_color_member,
      MCRF_PROPERTY(fill_color,
@@ -600,9 +622,11 @@ PyGetSetDef UIFrame::getsetters[] = {
          "UICollection of child drawable objects rendered on top of this frame (UICollection, "
          "read-only)."
          MCRF_NOTE(
-             "Child positions are frame-local (relative to this Frame's top-left corner). A "
-             "Frame has no camera, so it cannot pan its content -- frame-local is effectively "
-             "screen space. Contrast with Grid.children, which are positioned in the grid's "
+             "Child positions are in this frame's local space: (0, 0) is its top-left, and "
+             "children turn with its rotation about its origin, on every draw path, clicks "
+             "included (#812). To keep a drawable upright while the frame turns, make it a "
+             "sibling and place it with to_global(). A Frame has no camera, so it cannot pan "
+             "its content. Contrast with Grid.children, which are positioned in the grid's "
              "pixel-world coordinates and pan/zoom with the grid camera."
          )
      ),
@@ -627,10 +651,16 @@ PyGetSetDef UIFrame::getsetters[] = {
      MCRF_PROPERTY(grid_size, "Size in grid tile coordinates (Vector). Only meaningful when this element's parent is a Grid."),
      (void*)PyObjectsEnum::UIFRAME},
     {"clip_children", (getter)UIFrame::get_clip_children, (setter)UIFrame::set_clip_children,
-     MCRF_PROPERTY(clip_children, "Whether to clip child elements to the frame's bounds (bool). Enables render-texture mode when True."),
+     MCRF_PROPERTY(clip_children, "Whether to clip child elements to the frame's box (bool). With a child, the frame is drawn "
+                   "through a box-sized render texture: children outside the box are neither drawn nor hit, and a positive "
+                   "outline (drawn outside the box) cannot show, so drawing one issues a RenderWarning once per run. "
+                   "Children are placed and turned exactly as without it (#812)."),
      NULL},
     {"cache_subtree", (getter)UIFrame::get_cache_subtree, (setter)UIFrame::set_cache_subtree,
-     MCRF_PROPERTY(cache_subtree, "Cache the frame and all children to a render texture for performance (bool). Useful for complex static subtrees."),
+     MCRF_PROPERTY(cache_subtree, "Cache the frame and all children to a box-sized render texture for performance (bool). "
+                   "Useful for complex static subtrees. Children are placed and turned exactly as without it (#812), but "
+                   "like clip_children it clips them to the box and cannot show a positive outline (a RenderWarning, "
+                   "once per run). A shader on the frame draws the same way."),
      NULL},
     UIDRAWABLE_GETSETTERS,
     UIDRAWABLE_PARENT_GETSETTERS(PyObjectsEnum::UIFRAME),

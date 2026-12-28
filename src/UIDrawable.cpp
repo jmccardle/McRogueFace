@@ -2,6 +2,7 @@
 #include "PyAnimate.h"
 #include "PyWrap.h"
 #include <iostream>
+#include <algorithm>
 #include "UIFrame.h"
 #include "UICaption.h"
 #include "UISprite.h"
@@ -106,7 +107,6 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       position(other.position),
       rotation(other.rotation),
       origin(other.origin),
-      rotate_with_camera(other.rotate_with_camera),
       visible(other.visible),
       opacity(other.opacity),
       hovered(false),  // Don't copy hover state
@@ -133,7 +133,6 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         position = other.position;
         rotation = other.rotation;
         origin = other.origin;
-        rotate_with_camera = other.rotate_with_camera;
         visible = other.visible;
         opacity = other.opacity;
         hovered = false;  // Don't copy hover state
@@ -167,7 +166,6 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       position(other.position),
       rotation(other.rotation),
       origin(other.origin),
-      rotate_with_camera(other.rotate_with_camera),
       visible(other.visible),
       opacity(other.opacity),
       hovered(other.hovered),
@@ -198,7 +196,6 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
         position = other.position;
         rotation = other.rotation;
         origin = other.origin;
-        rotate_with_camera = other.rotate_with_camera;
         visible = other.visible;
         opacity = other.opacity;
         hovered = other.hovered;  // #140
@@ -488,6 +485,8 @@ void UIDrawable::assignRotation(float degrees) {
 
 void UIDrawable::assignOrigin(mcrf::Vector2f o) {
     origin = o;
+    // #792: alignment places the drawn box, which origin moves relative to pos: keep it there.
+    if (align_type != AlignmentType::NONE) applyAlignment();
     markDirty();
 }
 
@@ -712,32 +711,6 @@ int UIDrawable::set_origin(PyObject* self, PyObject* value, void* closure) {
     mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "origin")) return -1;
     drawable->assignOrigin(v);
-    return 0;
-}
-
-// rotate_with_camera property getter/setter
-PyObject* UIDrawable::get_rotate_with_camera(PyObject* self, void* closure) {
-    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
-    UIDrawable* drawable = extractDrawable(self, objtype);
-    if (!drawable) return NULL;
-
-    return PyBool_FromLong(drawable->rotate_with_camera);
-}
-
-int UIDrawable::set_rotate_with_camera(PyObject* self, PyObject* value, void* closure) {
-    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
-    UIDrawable* drawable = extractDrawable(self, objtype);
-    if (!drawable) return -1;
-
-    if (!PyBool_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "rotate_with_camera must be a boolean");
-        return -1;
-    }
-
-    const int truth_ = PyObject_IsTrue(value);
-    if (truth_ < 0) return -1;
-    drawable->rotate_with_camera = truth_ != 0;
-    drawable->markDirty();
     return 0;
 }
 
@@ -1142,6 +1115,21 @@ mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {
     return t;
 }
 
+UIDrawable::ChildSpace UIDrawable::enterChildSpace(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
+                                                   mcrf::Vector2f children_offset) const {
+    using mcrf::render::Affine2D;
+    ChildSpace space;
+    const mcrf::Vector2f s = localScale();
+    if (rotation == 0.0f && s.x == 1.0f && s.y == 1.0f) {
+        // A translation: the pre-#812 expression, unchanged, so the pixels are too.
+        space.offset = offset + position + anchorShift() + children_offset;
+        return space;
+    }
+    space.pushed.emplace(ctx.push(Affine2D{} * Affine2D::translate(offset) * localToParent()));
+    space.offset = children_offset;
+    return space;
+}
+
 // #730: the coordinate chain (see the header). Each level is the transform the hit test applies
 // on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
 mcrf::Vector2f UIDrawable::rootToLocal(mcrf::Vector2f p) const {
@@ -1178,27 +1166,75 @@ mcrf::Vector2f UIDrawable::get_global_position() const {
 // #138 - Global bounds (bounds in screen coordinates)
 // #668: drawnBounds() is in the PARENT's coordinates, and its origin is not always `position`
 // (a Circle's pos is its centre, a Line's its midpoint, a Caption's ink starts past its pos).
-// So global bounds are bounds translated by the parent chain's offset, never re-anchored at
-// global_position: unparented, global_bounds == bounds for every type.
-// #730: the corners go through the same chain as global_position (a rotated ancestor gives
-// the axis-aligned box of the transformed corners).
+// So global bounds are never re-anchored at global_position: unparented, global_bounds == bounds
+// for every type.
+// #812: when the chain above is a translation the result is bounds moved by it, its size exact
+// (decided from the chain's structure, not by comparing float corners, which rounding made
+// unreliable for a turned leaf). Otherwise it is the box of the local shape through the whole
+// chain (boundsUnder), as tight as `bounds` is.
 mcrf::FloatRect UIDrawable::get_global_bounds() const {
-    const mcrf::FloatRect b = drawnBounds();
-    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
-                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
-    mcrf::Vector2f g[4];
-    bool translation = true;   // every corner moved by the same offset: keep the size exact
-    for (int i = 0; i < 4; ++i) {
-        g[i] = parentSpaceToGlobal(corners[i]);
-        if (g[i] - corners[i] != g[0] - corners[0]) translation = false;
+    if (parentChainIsTranslation()) {
+        const mcrf::FloatRect b = drawnBounds();
+        const mcrf::Vector2f g = parentSpaceToGlobal({b.left, b.top});
+        return mcrf::FloatRect(g.x, g.y, b.width, b.height);
     }
-    if (translation) return mcrf::FloatRect(g[0].x, g[0].y, b.width, b.height);
-    mcrf::Vector2f lo = g[0], hi = g[0];
-    for (int i = 1; i < 4; ++i) {
-        lo.x = std::min(lo.x, g[i].x); lo.y = std::min(lo.y, g[i].y);
-        hi.x = std::max(hi.x, g[i].x); hi.y = std::max(hi.y, g[i].y);
+    return boundsUnder(localToGlobalAffine());
+}
+
+bool UIDrawable::parentChainIsTranslation() const {
+    for (auto p = parent.lock(); p; p = p->parent.lock()) {
+        const mcrf::Vector2f s = p->localScale();
+        if (p->rotation != 0.0f || s.x != 1.0f || s.y != 1.0f || !p->childrenSpaceIsTranslation()) return false;
+    }
+    return true;
+}
+
+// Three points fix an affine map. They are taken at the local box's corner, one box size
+// apart, so the matrix is exact where the shape is (unit steps far from the origin would turn
+// float rounding of the mapped points into a scaled error over the shape).
+template <typename Map>
+static mcrf::render::Affine2D sampleAffine(const mcrf::FloatRect& lb, Map map) {
+    const float s = std::max({1.0f, lb.width, lb.height});
+    const mcrf::Vector2f p0(lb.left, lb.top);
+    const mcrf::Vector2f g0 = map(p0);
+    const mcrf::Vector2f gx = map(p0 + mcrf::Vector2f(s, 0.f)) - g0;
+    const mcrf::Vector2f gy = map(p0 + mcrf::Vector2f(0.f, s)) - g0;
+    mcrf::render::Affine2D m;
+    m.a = gx.x / s; m.b = gy.x / s;
+    m.c = gx.y / s; m.d = gy.y / s;
+    m.tx = g0.x - (m.a * p0.x + m.b * p0.y);
+    m.ty = g0.y - (m.c * p0.x + m.d * p0.y);
+    return m;
+}
+
+mcrf::render::Affine2D UIDrawable::localToGlobalAffine() const {
+    return sampleAffine(localBounds(), [this](mcrf::Vector2f p) { return localToGlobal(p); });
+}
+
+mcrf::render::Affine2D UIDrawable::localToAncestorAffine(const UIDrawable* ancestor) const {
+    return sampleAffine(localBounds(), [this, ancestor](mcrf::Vector2f local) {
+        mcrf::Vector2f p = localToParentPoint(local);
+        for (auto par = parent.lock(); par && par.get() != ancestor; par = par->parent.lock())
+            p = par->localToParentPoint(par->childrenToLocal(p));
+        return p;
+    });
+}
+
+mcrf::FloatRect UIDrawable::boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n) {
+    mcrf::Vector2f lo = m.apply(pts[0]), hi = lo;
+    for (size_t i = 1; i < n; ++i) {
+        const mcrf::Vector2f p = m.apply(pts[i]);
+        lo.x = std::min(lo.x, p.x); lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x); hi.y = std::max(hi.y, p.y);
     }
     return mcrf::FloatRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+}
+
+mcrf::FloatRect UIDrawable::boundsUnder(const mcrf::render::Affine2D& m) const {
+    const mcrf::FloatRect b = localBounds();
+    const mcrf::Vector2f corners[4] = {{b.left, b.top}, {b.left + b.width, b.top},
+                                     {b.left, b.top + b.height}, {b.left + b.width, b.top + b.height}};
+    return boxOfPoints(m, corners, 4);
 }
 
 // #138 - Hit testing
@@ -2299,21 +2335,17 @@ void UIDrawable::applyAlignment() {
             return;
     }
 
-    // For most drawables, position IS the bounding box top-left corner
-    // But for Circle and Arc, position is the center, and for Line the midpoint
-    // (#426), so we need to adjust
-    float offset_x = 0.0f;
-    float offset_y = 0.0f;
+    // #792: (x, y) is where the drawn box goes, at rotation 0. That box is the layout box moved
+    // by anchorShift() (-S * origin), and it sits at a fixed offset from `position` (zero for a
+    // box; a Circle's / Arc's centre, a Line's midpoint, a Caption's glyph box -- baseline shift
+    // included, #692 item 3). So `position` = (x, y) + that offset + S * origin: an aligned
+    // drawable with an origin lands where alignment says, and rotation then turns it about
+    // origin there. Origin (0, 0) gives the pre-#792 position bit for bit (shift is -0).
+    const mcrf::Vector2f shift = anchorShift();
+    const float offset_x = position.x - self_bounds.left;
+    const float offset_y = position.y - self_bounds.top;
 
-    auto dtype = derived_type();
-    if (dtype == PyObjectsEnum::UICIRCLE || dtype == PyObjectsEnum::UIARC ||
-        dtype == PyObjectsEnum::UILINE) {
-        // offset = position - bounds.topLeft
-        offset_x = position.x - self_bounds.left;
-        offset_y = position.y - self_bounds.top;
-    }
-
-    assignPosition(mcrf::Vector2f(x + offset_x, y + offset_y));
+    assignPosition(mcrf::Vector2f(x + offset_x - shift.x, y + offset_y - shift.y));
 }
 
 void UIDrawable::setAlignment(AlignmentType align) {

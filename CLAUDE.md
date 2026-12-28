@@ -1157,8 +1157,16 @@ coordinates. 3D's raw GL runs in `ctx.runNative(...)`: the device submits first,
 re-establishes all the GL state it relies on (every pass sets its own state; nothing is saved or
 restored, #583). Text is glyph quads on a page (below). A user `Shader` is a device shader in the
 draw's `Pipeline` (below). **Transform stack:** every
-context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity;
-transforms are pushed around leaf geometry only, never around a `render()`.
+context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity.
+Leaf geometry pushes its own placement. `render(offset, ctx)` draws in its parent's space
+(#812): a container whose placement is a pure translation adds it to its children's `offset`
+(no push, so such scenes are byte-identical to before); one with a linear part (rotation,
+scale) pushes `translate(offset) * localToParent()` around its children's `render()` calls
+(`UIDrawable::enterChildSpace`; GridView children at `zoom != 1` are drawn under
+`scale(zoom) * translate(-camera)`). Since a pass starts at identity, a pass that draws
+parent-space content (the Frame's opacity group) carries `ctx.transform()` into it explicitly;
+a box-sized cache pass draws children at identity and its composite carries the placement.
+Children turn with their parent on every path; to keep one upright, it is a sibling.
 
 **Render targets and passes (#755).** Everything drawn offscreen is a `render::Target`
 (`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
@@ -1699,6 +1707,8 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 # Origin (#692): parent = pos + R(rotation)·S·(local - origin), S = a Sprite's scale (else 1).
 # origin is the anchor (0.6's convention): pos places it, rotation and scale turn and grow
 # about it. In local unscaled units (Sprite: texture pixels); (0, 0): pos is the top-left.
+# A drawable's placement applies to its children (#812): a turned Frame turns them, a Grid's
+# zoom scales them. To keep one upright, make it a sibling placed with container.to_global(p).
 ```
 
 ## Development Best Practices

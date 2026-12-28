@@ -87,13 +87,14 @@ holder = mcrfpy.Frame(pos=(400, 400), size=(200, 200))
 holder.origin = (100, 100)    # #692: pos places the origin, the centre: the box is 300..500
 holder.rotation = 90
 dot = mcrfpy.Circle(radius=20, center=(50, 100)); hooks(dot, "dot", log)
-# plain Frame: children are drawn unrotated, at the unrotated box's top-left (300, 300) + local
+# #812: children turn with their parent on every path: local (50, 100) is 50 left of the origin,
+# turned a quarter it is 50 above it, at (400, 350)
 holder.children.append(dot)
 s.children.append(holder)
-automation.moveTo((350, 400))
+automation.moveTo((400, 350))
 check(log == [("enter", "dot")], f"nested circle: entered at its centre (got {log})")
 log.clear()
-automation.moveTo((367, 383))   # inside the disc's bounding box, outside the disc
+automation.moveTo((417, 333))   # inside the disc's bounding box, outside the disc
 check(log == [("exit", "dot")], f"nested circle: the box corner is not the disc (got {log})")
 
 if failures:

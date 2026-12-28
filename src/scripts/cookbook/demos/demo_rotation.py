@@ -15,8 +15,9 @@ Rotation properties:
     - origin: (x, y) point of the element, in its own coordinates, that it turns
       around. It is also the point that `pos` places: an element with origin
       (w/2, h/2) is centered on its pos.
-    - A Frame's children turn with it when the frame has clip_children=True
-      (or cache_subtree=True): the frame is then drawn as one picture.
+    - A Frame's children live in its own coordinates, so they turn with it.
+      To keep something upright while a frame turns, make it a sibling of the
+      frame (not a child) and place it with frame.to_global(point).
 """
 import mcrfpy
 import sys
@@ -75,6 +76,9 @@ class RotationDemo:
             fill_color=mcrfpy.Color(120, 120, 120)
         )
         self.ui.append(instr)
+        # Above everything appended before it (each append goes on top), so the
+        # turning frames never cover the upright tag.
+        self.upright_tag.z_index = max(c.z_index for c in self.ui) + 10
         self._update_labels()
 
         # Start update timer for auto-rotation
@@ -99,14 +103,13 @@ class RotationDemo:
         self._centered_caption("1. Frame Rotation", x + 100, y - 30)
 
         # Rotatable frame: origin at its center, so pos is where the center goes.
-        # clip_children makes the children turn with it.
+        # Its children are in its own coordinates and turn with it.
         frame = mcrfpy.Frame(
             pos=(x + 100, y + 100),
             size=(200, 200),
             fill_color=mcrfpy.Color(80, 100, 140),
             outline_color=mcrfpy.Color(120, 150, 200),
-            outline=3,
-            clip_children=True
+            outline=3
         )
         frame.origin = (100, 100)
 
@@ -130,6 +133,19 @@ class RotationDemo:
 
         self.ui.append(frame)
         self._add_element('Frame', frame, x + 100, y + 250)
+
+        # A sibling, not a child: it stays upright, and follows the middle of the
+        # frame's top edge, wherever the turn takes it (see _place_upright_tag).
+        tag = mcrfpy.Caption(
+            text="upright",
+            pos=(0, 0),
+            font_size=12,
+            fill_color=mcrfpy.Color(255, 220, 100)
+        )
+        tag.origin = (tag.w / 2, tag.h / 2)
+        self.ui.append(tag)
+        self.rotating_frame = frame
+        self.upright_tag = tag
 
     def _create_sprite_demo(self, x, y):
         """Create rotating sprite demo."""
@@ -198,8 +214,7 @@ class RotationDemo:
             size=(400, 200),
             fill_color=mcrfpy.Color(140, 80, 100, 220),
             outline_color=mcrfpy.Color(200, 120, 150),
-            outline=3,
-            clip_children=True
+            outline=3
         )
 
         # Origin marker
@@ -297,8 +312,14 @@ class RotationDemo:
                 element.rotation = (element.rotation + self.rotation_speed * dt) % 360
             self._update_labels()
 
+    def _place_upright_tag(self):
+        """Put the upright sibling on the middle of the turned frame's top edge."""
+        p = self.rotating_frame.to_global((100, -20))
+        self.upright_tag.pos = (p.x, p.y)
+
     def _update_labels(self):
         """Update the angle display labels, and mark the selected element's."""
+        self._place_upright_tag()
         for i, ((name, element), (label, center_x)) in enumerate(zip(self.elements, self.angle_labels)):
             label.text = f"{element.rotation:.1f}\u00b0"
             label.x = center_x - label.w / 2

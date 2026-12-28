@@ -358,14 +358,16 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
          "a Frame (its box, not its outline), Sprite, Grid or Viewport3D starts at pos; a Circle is centred on pos (the outline included); " \
          "an Arc's box is its sector around pos (thickness included); " \
          "a Line's box surrounds its endpoints widened by thickness, around pos (its midpoint); " \
-         "a Caption's box is its glyphs, which start past pos by their bearing. A click inside the box, on the shape, hits it. " \
+         "a Caption's box is its glyphs, which start past pos by their bearing (turned, the box of its turned glyph box). A click inside the box, on the shape, hits it. " \
          "w, h and size stay the unrotated size." \
      ), (void*)type_enum}, \
     {"global_bounds", (getter)UIDrawable::get_global_bounds_py, NULL, \
      MCRF_PROPERTY(global_bounds, \
          "Axis-aligned bounding box in screen coordinates (tuple, read-only) as a (pos, size) pair of Vectors: (Vector(x, y), Vector(width, height)). " \
-         "It is bounds taken through the same transform as global_position (an ancestor's rotation gives the box of the turned corners), " \
-         "so with no parent and the scene at (0, 0) it equals bounds." \
+         "It is the box of what is drawn, as bounds is, but through every ancestor: the drawable's own shape taken through the same transform as global_position " \
+         "(each ancestor's position, rotation and origin, a ScrollView's scroll, a Grid's camera, the scene's pos), so it stays tight under turned parents " \
+         "(a Circle keeps 2r x 2r; a Line, an Arc, a Frame are their exact turned shape's box; a Caption is its turned glyph box). " \
+         "With no turned or zoomed ancestor it is bounds moved by the chain, size exact; with no parent and the scene at (0, 0) it equals bounds." \
      ), (void*)type_enum}, \
     {"on_enter", (getter)UIDrawable::get_on_enter, (setter)UIDrawable::set_on_enter, \
      MCRF_PROPERTY(on_enter, \
@@ -416,8 +418,11 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
     {"align", (getter)UIDrawable::get_align, (setter)UIDrawable::set_align, \
      MCRF_PROPERTY(align, \
          "Alignment relative to parent bounds (Alignment enum or None). " \
-         "When set, position is automatically calculated when parent is assigned or resized. " \
-         "Set to None to disable alignment and use manual positioning." \
+         "When set, pos is recalculated when the parent is assigned or resized, on realign(), and when " \
+         "align, a margin or origin changes. Alignment places the drawn box at rotation 0 (a Caption's glyph " \
+         "box, a Circle's or Line's extent), so pos is that box's top-left plus S * origin: an origin never moves " \
+         "an aligned drawable, and rotation turns it about origin in place. Writing pos moves it until the next " \
+         "realignment. Set to None to disable alignment and use manual positioning." \
      ), (void*)type_enum}, \
     {"margin", (getter)UIDrawable::get_margin, (setter)UIDrawable::set_margin, \
      MCRF_PROPERTY(margin, \
@@ -442,21 +447,17 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
      MCRF_PROPERTY(rotation, \
          "Rotation angle in degrees (float), clockwise about pos, where origin is placed: a local point p is drawn at " \
          "pos + R(rotation)(S(p - origin)), S a Sprite's scale (1 for every other type). Rendering, clicks, hover, " \
-         "the wheel and bounds all follow it. Animatable." \
+         "the wheel and bounds all follow it. It applies to children too: a Frame's children turn with it about " \
+         "origin (#812); to keep one upright, make it a sibling. Animatable." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
          "Anchor point (Vector), in local unscaled units: the point of the drawable that pos places, and that " \
          "rotation and scale turn and grow it about. Local (0, 0) is the top-left (a Circle's or Arc's centre, " \
          "a Line's midpoint); a Sprite's origin is in texture pixels. Default (0, 0): pos is the top-left. " \
-         "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place." \
+         "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place. A Frame's children " \
+         "stay in its local space, so they turn about origin with it." \
          MCRF_INPUT_GUIDE \
-     ), (void*)type_enum}, \
-    {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \
-     MCRF_PROPERTY(rotate_with_camera, \
-         "Whether to rotate visually with parent Grid's camera_rotation (bool). " \
-         "False (default): stay screen-aligned. True: tilt with camera. " \
-         "Only affects children of a Grid; ignored for other parents." \
      ), (void*)type_enum}
 
 // #106: Shader support - GPU-accelerated visual effects

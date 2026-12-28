@@ -9,6 +9,7 @@
 #include <cstring>
 #include <list>
 #include <memory>
+#include <optional>
 
 #include "PyCallable.h"
 #include "InputEvent.h"
@@ -57,6 +58,9 @@ inline bool isFrameKind(PyObjectsEnum t) { return t == PyObjectsEnum::UIFRAME ||
 class UIDrawable
 {
 public:
+    // Draws this drawable in its parent's space, which is ctx.transform() * translate(offset)
+    // (#812: a turned ancestor has pushed its transform; see enterChildSpace and
+    // RenderContext.h's transform-stack note).
     virtual void render(mcrf::Vector2f, mcrf::render::RenderContext&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
@@ -242,8 +246,6 @@ public:
     static int set_rotation(PyObject* self, PyObject* value, void* closure);
     static PyObject* get_origin(PyObject* self, void* closure);
     static int set_origin(PyObject* self, PyObject* value, void* closure);
-    static PyObject* get_rotate_with_camera(PyObject* self, void* closure);
-    static int set_rotate_with_camera(PyObject* self, PyObject* value, void* closure);
 
     // #221 - Grid coordinate properties (only valid when the parent is a Grid/UIGridView)
     static PyObject* get_grid_pos(PyObject* self, void* closure);
@@ -279,10 +281,6 @@ public:
     // The anchor (#692): the local point (unscaled units) that `position` places, and that
     // rotation and scale turn and grow the drawable about.
     mcrf::Vector2f origin;
-
-    // Whether to rotate visually with parent Grid's camera_rotation
-    // Only affects children of a Grid (UIGridView); ignored for other parents
-    bool rotate_with_camera = false;
 
     // Parent-child hierarchy (#122)
     std::weak_ptr<UIDrawable> parent;
@@ -482,6 +480,12 @@ public:
     // and whether they are clipped to localBounds().
     virtual mcrf::Vector2f localToChildren(mcrf::Vector2f local) const { return local; }
     virtual mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const { return c; }   // its exact inverse
+    // #812: whether localToChildren is a pure translation (true for the identity and a Frame's or
+    // ScrollView's offset). An override of localToChildren that scales or turns overrides this.
+    virtual bool childrenSpaceIsTranslation() const { return true; }
+    // Whether every link from this drawable's parent space up to game coordinates is a translation
+    // (no ancestor turned or scaled, no zoomed or turned Grid camera): global_bounds' fast path.
+    bool parentChainIsTranslation() const;
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in layout coordinates -- the shape / sprite / text /
     // vertex positions each type stores: position + S * local, never carrying origin or
@@ -491,11 +495,42 @@ public:
     // (drawTransform, gone in S4) was, so the matrix is the same to the last bit.
     mcrf::render::Affine2D drawAffine(mcrf::Vector2f offset) const;
 
+    // #812: the space this drawable's children are drawn in, given the offset it was rendered at
+    // and its children offset (a ScrollView's scroll). A drawable's placement applies to its
+    // whole subtree, so a child at children-space p is drawn at
+    // translate(offset) * localToParent() * (p + children_offset) on every path: the matrix the
+    // texture path composites its cache with. A pure translation (rotation 0, scale 1) pushes
+    // nothing and returns today's summed offset, so such a chain draws bit for bit as before;
+    // otherwise that transform is pushed on ctx until the ChildSpace is destroyed (LIFO with
+    // the caller's other scopes: keep it a local of the draw), and the offset is
+    // children_offset alone.
+    struct ChildSpace {
+        std::optional<mcrf::render::RenderContext::TransformScope> pushed;
+        mcrf::Vector2f offset;
+    };
+    ChildSpace enterChildSpace(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
+                               mcrf::Vector2f children_offset) const;
+
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
 
+    // #812: global_bounds is the axis-aligned box of what is drawn, in game coordinates: the
+    // local shape taken through the whole chain, never a box of drawnBounds()' box (under a turned
+    // ancestor that box of a box is up to twice the area). localToGlobalAffine() is localToGlobal()
+    // as one matrix (it is affine: every link -- placement, a ScrollView's scroll, a Grid's camera
+    // and zoom, the scene's pos -- is), sampled at the local box so its float error is the
+    // chain's own. boundsUnder(m) is the box of the local shape under any affine m; the default
+    // takes localBounds()' corners, and shapes that are not boxes (Circle, Arc, Line) give their
+    // exact box.
+    mcrf::render::Affine2D localToGlobalAffine() const;
+    // The same chain stopped at an ancestor: from local space into `ancestor`'s children space
+    // (ScrollView::scrollTo, #812). `ancestor` must be an ancestor of this drawable.
+    mcrf::render::Affine2D localToAncestorAffine(const UIDrawable* ancestor) const;
+    virtual mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const;
+    static mcrf::FloatRect boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n);
+
     // Hit testing (#138)
-    mcrf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
+    mcrf::FloatRect get_global_bounds() const;       // what is drawn, in screen coordinates
     bool contains_point(float x, float y) const;   // Hit test using global bounds
     
     // Called when position changes to allow derived classes to sync

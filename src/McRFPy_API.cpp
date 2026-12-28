@@ -138,6 +138,7 @@ std::shared_ptr<PyFont> McRFPy_API::default_font;
 std::shared_ptr<PyTexture> McRFPy_API::default_texture;
 PyObject* McRFPy_API::mcrf_module;
 PyObject* McRFPy_API::texture_warning = nullptr;
+PyObject* McRFPy_API::render_warning = nullptr;
 
 // Exception handling state
 std::atomic<bool> McRFPy_API::exception_occurred{false};
@@ -1010,6 +1011,7 @@ void McRFPy_API::release_python_references()
     }
     PyTraversal::cleanup();  // borrowed: the module owns Traversal
     Py_CLEAR(texture_warning);
+    Py_CLEAR(render_warning);
     Py_CLEAR(mcrf_module);
     Py_CLEAR(mcrfpy_module_instance);
 }
@@ -1383,6 +1385,18 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         PyExc_UserWarning, NULL);
     if (!McRFPy_API::texture_warning) return NULL;
     if (PyModule_AddObjectRef(m, "TextureWarning", McRFPy_API::texture_warning) < 0) {
+        return NULL;
+    }
+
+    // #812: mcrfpy.RenderWarning
+    McRFPy_API::render_warning = PyErr_NewExceptionWithDoc("mcrfpy.RenderWarning",
+        "Warns that something set on a drawable will not show in the frame: a Frame with a "
+        "positive outline drawn on the render-to-texture path (clip_children with children, "
+        "cache_subtree or a shader), whose texture is box-sized. Issued once per run. Silence "
+        "with warnings.simplefilter('ignore', mcrfpy.RenderWarning).",
+        PyExc_UserWarning, NULL);
+    if (!McRFPy_API::render_warning) return NULL;
+    if (PyModule_AddObjectRef(m, "RenderWarning", McRFPy_API::render_warning) < 0) {
         return NULL;
     }
 
