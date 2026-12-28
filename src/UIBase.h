@@ -72,7 +72,7 @@ static PyObject* UIDrawable_resize(T* self, PyObject* args, PyObject* kwds)
     }
 
     if (!self->data->checkSize({w, h})) return NULL;  // a Grid's camera invariant (#558)
-    self->data->resize(w, h);
+    self->data->assignSize({w, h});  // #820: the setters' path (realigns, repaints)
     Py_RETURN_NONE;
 }
 
@@ -419,10 +419,13 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
      MCRF_PROPERTY(align, \
          "Alignment relative to parent bounds (Alignment enum or None). " \
          "When set, pos is recalculated when the parent is assigned or resized, on realign(), and when " \
-         "align, a margin or origin changes. Alignment places the drawn box at rotation 0 (a Caption's glyph " \
-         "box, a Circle's or Line's extent), so pos is that box's top-left plus S * origin: an origin never moves " \
-         "an aligned drawable, and rotation turns it about origin in place. Writing pos moves it until the next " \
-         "realignment. Set to None to disable alignment and use manual positioning." \
+         "align, a margin, origin or the drawable's own size changes (a Caption's text, font_size, outline or " \
+         "baseline; a Sprite's scale or texture; w / h; a radius or thickness; animations included). Alignment " \
+         "places the box at rotation 0 (a Circle's or Line's extent; a Caption's line box: its advance wide, from " \
+         "the first line's top, ascent above its baseline, to the last line's descent, so captions of one font and " \
+         "size share a baseline; its bounds stay the ink), so pos is that box's top-left plus S * origin: an origin " \
+         "never moves an aligned drawable, and rotation turns it about origin in place. Writing pos moves it until " \
+         "the next realignment. Set to None to disable alignment and use manual positioning." \
      ), (void*)type_enum}, \
     {"margin", (getter)UIDrawable::get_margin, (setter)UIDrawable::set_margin, \
      MCRF_PROPERTY(margin, \

@@ -8,7 +8,7 @@ SFML, OpenAL and the SDL2 web layer are gone. The backend change left pictures u
 the 358 documentation screenshots were byte for byte those of the SFML backend it replaces, on
 the core and on the ES context; the other, `110_version_info`, differs only in its caption,
 which now names SDL3. Four more differ since, on purpose: aligned Captions now sit by their
-glyph box (#792, below), in `185`-`187` and `211`.
+font's line box (#792, #820, below), in `185`-`187` and `211`.
 
 ## Breaking changes and upgrade notes
 
@@ -25,7 +25,7 @@ glyph box (#792, below), in `185`-`187` and `211`.
 | **Children turn with their parent** (#812). A drawable's placement (`pos`, `origin`, `rotation`) applies to its whole subtree on every path: a rotated Frame's children turn with it about its `origin`, and are clicked, hovered and bounded where they are drawn. In 0.6 they stayed upright at the unrotated box's top-left unless `clip_children`, `cache_subtree` or a shader was on, so turning on one of those flags moved every child. | Nothing, if you rotated a container to turn its contents. **To keep something upright while its container turns, make it a sibling** and place it from the container (recipe below; [input.md](input.md) section 8). |
 | **Grid children are pixel-scaled by `zoom`** (#812): a 32x32 child is 64x64 on screen at `zoom` 2, like an entity's sprite. In 0.6 its position followed the zoom but its size did not, and it was hit at the zoomed size. | UI that must keep its on-screen size goes in a sibling Frame, positioned with `overlay.to_local(marker.to_global((0, 0)))` ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)). |
 | **`Drawable.rotate_with_camera` is removed** (#812). It was stored and never read by any draw. | Delete it. |
-| **Alignment places the drawn box** (#792): an aligned drawable with an `origin` is no longer drawn shifted by `-origin`, and an aligned Caption's glyph box (not its `pos`) sits on the aligned spot. | Drop any margin or offset you added to compensate. |
+| **Alignment places the drawn box** (#792, #820): an aligned drawable with an `origin` is no longer drawn shifted by `-origin`. An aligned Caption is placed by its font's line box (its `advance` wide, from `ascent` above the first baseline to `descent` below the last), not its `pos` or its ink, so a row of aligned labels shares a baseline whatever their letters; `bounds` is still the ink. An aligned drawable now realigns when its own size changes (a Caption's text, `font_size`, `outline` or `baseline`; a Sprite's `scale` or `texture`; `w` / `h`; a radius or thickness; animations too), where before only the parent's resize, `origin`, `align`, a margin or `realign()` did. | Drop any margin or offset you added to compensate, and any `realign()` you call after changing an aligned drawable. |
 | **`global_bounds` is tight under turned parents** (#812): the box of the drawable's own shape through every ancestor, not the box of its box (which was up to twice the area). | Nothing; values under turned parents shrink to what is drawn. |
 | **`ScrollView.scroll_to` and `content_size`** use what is drawn, through turned and offset ancestors and the child's `origin` (#812). | Nothing. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |

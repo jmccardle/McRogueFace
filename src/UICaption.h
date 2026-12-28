@@ -46,6 +46,16 @@ public:
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).
     mcrf::FloatRect localBounds() const override;
     mcrf::FloatRect layoutBounds() const override;
+    // #820: the font's line box, in caption-local space: from pos.x the text's advance width
+    // (TextLayout::advance), and from the first line's top (ascent above its baseline) to the
+    // last line's bottom (descent below its baseline), with the font's metrics at font_size (the
+    // ones #478 exposes as ascent / descent) and the layout's line advance between lines. It
+    // depends on the glyphs' advances and the font, never on their ink, so captions of one font
+    // and size aligned to one edge share a baseline. False when the font has no metrics at this
+    // size (the text is not drawn then).
+    bool lineBox(mcrf::FloatRect& out) const;
+    // What alignment places (#820): lineBox() at pos. Not `bounds`, which is the ink (#692).
+    mcrf::FloatRect alignmentBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     

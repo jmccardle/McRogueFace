@@ -10,8 +10,10 @@ alignment places the unrotated drawn box:
 
     pos = aligned_box_topleft + (pos - layout_box_topleft) + S * origin
 
-(the middle term is a Circle's / Arc's centre, a Line's midpoint, a Caption's glyph-box offset:
-#692 item 3, the Caption's ink box -- baseline shift included -- is what is aligned).
+(the middle term is a Circle's / Arc's centre, a Line's midpoint, a Caption's line-box offset:
+#692 item 3 and #820, the Caption's line box -- its advance wide, from the first line's top to its
+bottom, baseline shift included -- is what is aligned, and its ink is drawn at its fixed offset
+from that box).
 
 For every align mode x origin {(0, 0), the local centre, an odd point} x kind (Frame, Sprite
 with scale 2, Caption, Circle, Arc, Line, GridView), inside a Frame:
@@ -20,7 +22,7 @@ with scale 2, Caption, Circle, Arc, Line, GridView), inside a Frame:
      S * origin (plus the kind's own offset), and a click on the drawn shape hits while a click
      just outside the box misses;
   2. origin (0, 0) gives exactly the pre-#792 `pos` (bit for bit), except a Caption, whose
-     glyph box (not `pos`) now sits on the aligned spot;
+     line box (not `pos`) now sits on the aligned spot;
   3. with rotation, the drawable turns about origin at the aligned place: `pos` does not move,
      and the drawn pixels are the rotated aligned box about pos;
   4. setting `origin` on an aligned drawable keeps its box where alignment says (it realigns);
@@ -109,10 +111,18 @@ KINDS = [
 
 
 def local_box(d, s):
-    """(left, top, w, h) of the drawable's local box, unscaled: from its unrotated bounds with
-    origin (0, 0), which are pos + S * local."""
+    """(left, top, w, h) of the drawable's local drawn box, unscaled: from its unrotated bounds
+    with origin (0, 0), which are pos + S * local."""
     (bx, by), (bw, bh) = d.bounds
     return ((bx - d.x) / s, (by - d.y) / s, bw / s, bh / s)
+
+
+def aligned_local_box(d, s, text_like):
+    """(left, top, w, h) of the box alignment places, in local units: the drawn box, except a
+    Caption's line box (#820), from its public metrics (origin (0, 0), one line)."""
+    if not text_like:
+        return local_box(d, s)
+    return (0.0, d.baseline_y - d.ascent - d.y, d.advance, d.ascent + d.descent)
 
 
 def origins_for(lb):
@@ -219,11 +229,12 @@ def near(a, b, tol=1.5):
 
 
 # Each kind's local box and the pre-#792 offset (pos - layout top-left) for origin (0, 0)
-INFO = {}
+INFO = {}    # the aligned local box
+INK = {}     # the drawn local box (the same but for a Caption: its ink)
 for name, make, text_like, s in KINDS:
     d = make()
-    lb = local_box(d, s)
-    INFO[name] = lb
+    INFO[name] = aligned_local_box(d, s, text_like)
+    INK[name] = local_box(d, s)
 
 print("1-2. every align mode x origin x kind: drawn box, pos, clicks")
 for name, make, text_like, s in KINDS:
@@ -241,8 +252,12 @@ for name, make, text_like, s in KINDS:
             if not check(drawn, f"{tag}: nothing drawn"):
                 continue
             box = bbox(drawn)
-            want = (PARENT_POS[0] + tlx, PARENT_POS[1] + tly, PARENT_POS[0] + tlx + cw, PARENT_POS[1] + tly + ch)
-            check(near(box, want), f"{tag}: drawn box {box} != aligned box {want}")
+            # the drawn box at its fixed offset from the aligned box (zero but for a Caption)
+            ink = INK[name]
+            ix, iy = tlx + (ink[0] - lb[0]) * s, tly + (ink[1] - lb[1]) * s
+            want = (PARENT_POS[0] + ix, PARENT_POS[1] + iy,
+                    PARENT_POS[0] + ix + ink[2] * s, PARENT_POS[1] + iy + ink[3] * s)
+            check(near(box, want), f"{tag}: drawn box {box} != aligned box's drawn box {want}")
             pt = solid_point(drawn, box)
             if check(pt is not None, f"{tag}: no solid drawn point"):
                 check(clicked(hits, pt), f"{tag}: click on the drawn shape at {pt} missed")
@@ -268,7 +283,7 @@ for name, make, text_like, s in KINDS:
             check((d.x, d.y) == (tlx, tly), f"{name} {mode.name}: pos {(d.x, d.y)} != exactly {(tlx, tly)}")
 
 
-print("2c. Caption: the glyph box (baseline shift included) is what is aligned")
+print("2c. Caption: the line box (baseline shift included) is what is aligned (#820)")
 for baseline in ("TOP", "BASELINE", "EM_TOP"):
     clear_scene()
     parent = mcrfpy.Frame(pos=PARENT_POS, size=PARENT_SIZE, fill_color=(0, 0, 0, 0))
@@ -278,9 +293,9 @@ for baseline in ("TOP", "BASELINE", "EM_TOP"):
     c.align = A.BOTTOM_RIGHT
     c.margin = MARGIN
     parent.children.append(c)
-    (bx, by), (bw, bh) = c.bounds
-    check(abs(bx + bw - (PARENT_SIZE[0] - MARGIN)) < 1e-3 and abs(by + bh - (PARENT_SIZE[1] - MARGIN)) < 1e-3,
-          f"Caption baseline={baseline}: glyph box {c.bounds} not at BOTTOM_RIGHT margin {MARGIN}")
+    right, bottom = c.x + c.advance, c.baseline_y + c.descent
+    check(abs(right - (PARENT_SIZE[0] - MARGIN)) < 1e-3 and abs(bottom - (PARENT_SIZE[1] - MARGIN)) < 1e-3,
+          f"Caption baseline={baseline}: line box right/bottom {(right, bottom)} not at BOTTOM_RIGHT margin {MARGIN}")
 
 
 print("3. rotation: the drawable turns about origin at the aligned place")
@@ -295,10 +310,14 @@ for name, make, text_like, s in KINDS:
             d, hits = build(make, mode, origin, rotation=30.0)
             check((d.x, d.y) == pos0, f"{tag}: pos {(d.x, d.y)} != unrotated {pos0}")
             tlx, tly = aligned_tl(mode, cw, ch)
+            # the unrotated drawn box at its offset from the aligned box (a Caption's ink)
+            ink = INK[name]
+            tlx, tly = tlx + (ink[0] - lb[0]) * s, tly + (ink[1] - lb[1]) * s
+            iw, ih = ink[2] * s, ink[3] * s
             ax, ay = PARENT_POS[0] + d.x, PARENT_POS[1] + d.y   # the anchor on screen
             c, sn = math.cos(math.radians(30)), math.sin(math.radians(30))
             pts = []
-            for (px, py) in ((tlx, tly), (tlx + cw, tly), (tlx, tly + ch), (tlx + cw, tly + ch)):
+            for (px, py) in ((tlx, tly), (tlx + iw, tly), (tlx, tly + ih), (tlx + iw, tly + ih)):
                 vx, vy = PARENT_POS[0] + px - ax, PARENT_POS[1] + py - ay
                 pts.append((ax + c * vx - sn * vy, ay + sn * vx + c * vy))
             want = (min(p[0] for p in pts), min(p[1] for p in pts),

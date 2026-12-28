@@ -58,7 +58,7 @@ public:
     void setCenter(mcrf::Vector2f c) { center = c; position = c; vertices_dirty = true; }
 
     float getRadius() const { return radius; }
-    void setRadius(float r) { radius = r; vertices_dirty = true; }
+    void setRadius(float r) { radius = r; vertices_dirty = true; layoutChanged(); }  // #820
 
     float getStartAngle() const { return start_angle; }
     void setStartAngle(float a) { start_angle = a; vertices_dirty = true; }
@@ -70,7 +70,7 @@ public:
     void setColor(mcrf::Color c) { color = c; vertices_dirty = true; }
 
     float getThickness() const { return thickness; }
-    void setThickness(float t) { thickness = t; vertices_dirty = true; }
+    void setThickness(float t) { thickness = t; vertices_dirty = true; layoutChanged(); }  // #820
 
     // Geometry (#692): local (0, 0) is the centre (pos); the shape is the annulus sector
     mcrf::FloatRect localBounds() const override;            // the sector's box

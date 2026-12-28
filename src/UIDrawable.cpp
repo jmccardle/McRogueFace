@@ -475,6 +475,7 @@ void UIDrawable::assignPosition(mcrf::Vector2f p) {
 
 void UIDrawable::assignSize(mcrf::Vector2f s) {
     resize(s.x, s.y);
+    layoutChanged();  // #820: an aligned drawable keeps its place when its size changes
     markDirty();  // #290: size change invalidates own + parent cache
 }
 
@@ -486,7 +487,7 @@ void UIDrawable::assignRotation(float degrees) {
 void UIDrawable::assignOrigin(mcrf::Vector2f o) {
     origin = o;
     // #792: alignment places the drawn box, which origin moves relative to pos: keep it there.
-    if (align_type != AlignmentType::NONE) applyAlignment();
+    layoutChanged();
     markDirty();
 }
 
@@ -2285,7 +2286,8 @@ void UIDrawable::applyAlignment() {
         return;  // No parent at all = can't align
     }
 
-    mcrf::FloatRect self_bounds = layoutBounds();
+    // #820: the aligned box (a Caption's line box; every other kind's layout box)
+    mcrf::FloatRect self_bounds = alignmentBounds();
     float cw = self_bounds.width, ch = self_bounds.height;
 
     // Use specific margins if set (>= 0), otherwise inherit from general margin
@@ -2335,10 +2337,10 @@ void UIDrawable::applyAlignment() {
             return;
     }
 
-    // #792: (x, y) is where the drawn box goes, at rotation 0. That box is the layout box moved
-    // by anchorShift() (-S * origin), and it sits at a fixed offset from `position` (zero for a
-    // box; a Circle's / Arc's centre, a Line's midpoint, a Caption's glyph box -- baseline shift
-    // included, #692 item 3). So `position` = (x, y) + that offset + S * origin: an aligned
+    // #792: (x, y) is where the aligned box goes, at rotation 0. That box is alignmentBounds()
+    // moved by anchorShift() (-S * origin), and it sits at a fixed offset from `position` (zero
+    // for a box; a Circle's / Arc's centre, a Line's midpoint, a Caption's line box -- the first
+    // line's top, baseline shift included, #820). So `position` = (x, y) + that offset + S * origin: an aligned
     // drawable with an origin lands where alignment says, and rotation then turns it about
     // origin there. Origin (0, 0) gives the pre-#792 position bit for bit (shift is -0).
     const mcrf::Vector2f shift = anchorShift();
@@ -2346,6 +2348,10 @@ void UIDrawable::applyAlignment() {
     const float offset_y = position.y - self_bounds.top;
 
     assignPosition(mcrf::Vector2f(x + offset_x - shift.x, y + offset_y - shift.y));
+}
+
+void UIDrawable::layoutChanged() {
+    if (align_type != AlignmentType::NONE) applyAlignment();
 }
 
 void UIDrawable::setAlignment(AlignmentType align) {

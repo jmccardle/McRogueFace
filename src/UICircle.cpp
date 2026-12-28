@@ -100,6 +100,7 @@ void UICircle::setRadius(float r) {
     radius = r;
     shape.setRadius(r);
     shape.setOrigin(r, r);  // Keep origin at center
+    layoutChanged();  // #820
 }
 
 void UICircle::setFillColor(mcrf::Color c) {
@@ -115,6 +116,7 @@ void UICircle::setOutlineColor(mcrf::Color c) {
 void UICircle::setOutline(float t) {
     outline_thickness = t;
     shape.setOutlineThickness(t);
+    layoutChanged();  // #820: the outline is part of the circle's box
 }
 
 void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
