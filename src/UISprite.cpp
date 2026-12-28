@@ -182,6 +182,7 @@ void UISprite::setPosition(mcrf::Vector2f pos)
 void UISprite::setScale(mcrf::Vector2f s)
 {
     sprite.setScale(s);
+    layoutChanged();  // #820
 }
 
 void UISprite::setTexture(std::shared_ptr<PyTexture> _ptex, int _sprite_index)
@@ -199,12 +200,14 @@ void UISprite::setTexture(std::shared_ptr<PyTexture> _ptex, int _sprite_index)
         empty.setColor(sprite.getColor());
         sprite = empty;
     }
+    layoutChanged();  // #820: a texture's sprite size is the drawn size
 }
 
 void UISprite::setSpriteIndex(int _sprite_index)
 {
     sprite_index = _sprite_index;
     if (ptex) sprite = ptex->sprite(sprite_index, position, sprite.getScale());  // Use base class position
+    layoutChanged();  // #820
 }
 
 mcrf::Vector2f UISprite::getScale() const
@@ -664,17 +667,17 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
 // rotation, origin, opacity, z_index) are handled by UIDrawable (#426).
 bool UISprite::setProperty(const std::string& name, float value) {
     if (name == "scale") {
-        sprite.setScale(mcrf::Vector2f(value, value));
+        setScale(mcrf::Vector2f(value, value));
         markDirty();  // #144 - Content change
         return true;
     }
     else if (name == "scale_x") {
-        sprite.setScale(mcrf::Vector2f(value, sprite.getScale().y));
+        setScale(mcrf::Vector2f(value, sprite.getScale().y));
         markDirty();  // #144 - Content change
         return true;
     }
     else if (name == "scale_y") {
-        sprite.setScale(mcrf::Vector2f(sprite.getScale().x, value));
+        setScale(mcrf::Vector2f(sprite.getScale().x, value));
         markDirty();  // #144 - Content change
         return true;
     }

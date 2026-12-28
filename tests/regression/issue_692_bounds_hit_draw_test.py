@@ -315,18 +315,20 @@ for nested in (False, True):
                      ((gx - 3, gy + 5), False), ((gx + 83, gy + 5), False)):
         check(clicked(vhits, pt) == want, f"Viewport3D nested={nested}: click {pt} hit={bool(vhits)}, want {want}")
 
-print("5. #692 item 3 / #792: an aligned Caption's glyph box sits where alignment says")
-# Alignment places the glyph (ink) box, baseline shift included, not `pos`; an origin moves
-# `pos` by +origin so the box stays put (#792), and rotation does not move `pos`.
+print("5. #692 item 3 / #792 / #820: an aligned Caption's line box sits where alignment says")
+# Alignment places the font's line box (#820: the advance wide, from the line's top to its
+# bottom), baseline shift included, not `pos` and not the ink `bounds`; an origin moves `pos` by
+# +origin so the box stays put (#792), and rotation does not move `pos`.
 clear_scene()
 holder = mcrfpy.Frame(pos=(100, 100), size=(300, 120))
 cap = mcrfpy.Caption(text="Centre me", align=mcrfpy.Alignment.CENTER)
 cap.font_size = 24
 holder.children.append(cap)
 scene.children.append(holder)
-(bx, by), (bw, bh) = cap.bounds
-check(abs(bx + bw / 2 - 150) < 1e-3 and abs(by + bh / 2 - 60) < 1e-3,
-      f"aligned Caption glyph box {cap.bounds} not centred in the 300x120 holder")
+line_top = cap.baseline_y - cap.ascent
+line_h = cap.ascent + cap.descent
+check(abs(cap.x + cap.advance / 2 - 150) < 1e-3 and abs(line_top + line_h / 2 - 60) < 1e-3,
+      f"aligned Caption line box ({cap.x}, {line_top}, {cap.advance}, {line_h}) not centred in the 300x120 holder")
 before = (cap.x, cap.y, tuple(cap.bounds[0]), tuple(cap.bounds[1]))
 cap.origin = (10, 5)
 holder.w = 300   # realigns children

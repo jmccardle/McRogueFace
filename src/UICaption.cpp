@@ -35,6 +35,7 @@ void UICaption::setFont(std::shared_ptr<PyFont> font)
 {
     font_data = std::move(font);
     if (font_data) text.setFont(font_data->font);
+    layoutChanged();  // #820: the line box is the font's
 }
 
 bool UICaption::baselineShift(float& dy) const
@@ -190,6 +191,33 @@ mcrf::FloatRect UICaption::layoutBounds() const
     return ink;
 }
 
+bool UICaption::lineBox(mcrf::FloatRect& out) const
+{
+    float dy;
+    if (!baselineShift(dy) || !font_data) return false;
+    PyFont::Metrics m;
+    if (!font_data->metrics(text.characterSize(), m)) return false;
+    const std::string& s = text.string();
+    const auto breaks = static_cast<float>(std::count(s.begin(), s.end(), '\n'));
+    // The layout's first baseline is at y = character size in text space; the baseline shift
+    // moves it to caption-local space (textPlacement, without pos).
+    const float first_baseline = static_cast<float>(text.characterSize()) + dy;
+    out = mcrf::FloatRect(0.f, first_baseline - m.ascent, text.advance(),
+                          m.ascent + m.descent + breaks * text.lineAdvance());
+    return true;
+}
+
+mcrf::FloatRect UICaption::alignmentBounds() const
+{
+    mcrf::FloatRect box;
+    // A caption whose font has no metrics at its size is not drawn (render warns): place it as
+    // an empty box at pos.
+    if (!lineBox(box)) return mcrf::FloatRect(position.x, position.y, 0.f, 0.f);
+    box.left += position.x;
+    box.top += position.y;
+    return box;
+}
+
 void UICaption::move(float dx, float dy)
 {
     position.x += dx;
@@ -258,6 +286,7 @@ int UICaption::set_float_member(PyUICaptionObject* self, PyObject* value, void* 
     else if (member_ptr == 4) { //outline
         if (!checkGlyphSize("outline", val)) return -1;  // #463
         self->data->text.setOutlineThickness(val);
+        self->data->layoutChanged();  // #820
         self->data->markDirty(); // #289: content change invalidates own + parent cache
     }
     else if (member_ptr == 5) { // character size
@@ -268,6 +297,7 @@ int UICaption::set_float_member(PyUICaptionObject* self, PyObject* value, void* 
             self->data->text.setCharacterSize(old_size);
             return -1;
         }
+        self->data->layoutChanged();  // #820: the line box scales with the size
         self->data->markDirty(); // #289: content change invalidates own + parent cache
     }
     return 0;
@@ -350,6 +380,7 @@ int UICaption::set_text(PyUICaptionObject* self, PyObject* value, void* closure)
     const char* utf8 = PyUnicode_AsUTF8AndSize(s.get(), &len);  // fails on lone surrogates
     if (!utf8) return -1;
     self->data->text.setString(std::string(utf8, len));  // #477: UTF-8
+    self->data->layoutChanged();  // #820: the advance and the line count follow the text
     self->data->markDirty(); // #289: text change invalidates own + parent cache
     return 0;
 }
@@ -444,6 +475,7 @@ int UICaption::set_baseline(PyUICaptionObject* self, PyObject* value, void* clos
         self->data->baseline = old;
         return -1;
     }
+    self->data->layoutChanged();  // #820: an aligned caption's line box stays where it was put
     self->data->markCompositeDirty();  // the text moved, as a position change does
     return 0;
 }
@@ -751,11 +783,13 @@ bool UICaption::setProperty(const std::string& name, float value) {
     if (name == "font_size") {
         text.setCharacterSize(static_cast<unsigned int>(std::clamp(value, 0.0f, MAX_GLYPH_PX)));
         syncTextLayout();  // #478; a size the font can't place is reported by render()
+        layoutChanged();  // #820
         markDirty();  // #144 - Content change
         return true;
     }
     if (name == "outline") {
         text.setOutlineThickness(std::clamp(value, 0.0f, MAX_GLYPH_PX));
+        layoutChanged();  // #820
         markDirty();  // #144 - Content change
         return true;
     }
@@ -798,6 +832,7 @@ bool UICaption::setProperty(const std::string& name, const mcrf::Color& value) {
 bool UICaption::setProperty(const std::string& name, const std::string& value) {
     if (name == "text") {
         text.setString(value);  // #477: UTF-8
+        layoutChanged();  // #820
         markDirty();  // #144 - Content change
         return true;
     }

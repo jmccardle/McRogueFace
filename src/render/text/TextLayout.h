@@ -71,6 +71,9 @@ public:
     // #479: the pen advance of the widest line (glyph advances and kerning, trailing spaces
     // included, outline excluded): findCharacterPos at each line's end.
     float advance() const;
+    // #820: the distance from one line's baseline to the next (the font's line spacing at
+    // characterSize() times the line-spacing factor): what a newline moves the pen down by.
+    float lineAdvance() const;
 
     // The quads (triangle lists, uv in texels of the font's page for characterSize()).
     const std::vector<Vertex>& vertices() const { ensureGeometry(); return vertices_; }

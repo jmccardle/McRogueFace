@@ -199,6 +199,7 @@ public:
     mcrf::FloatRect layoutBounds() const { return sprite.layoutBounds(); }
     void move(float dx, float dy) { sprite.move(dx, dy); position.x += dx; position.y += dy; }
     void resize(float w, float h) { /* Entities don't support direct resizing */ }
+    void assignSize(mcrf::Vector2f s) { resize(s.x, s.y); }   // the drawables' resize() path (#820)
     
     static PyObject* at(PyUIEntityObject* self, PyObject* args, PyObject* kwds);
     static PyObject* index(PyUIEntityObject* self, PyObject* Py_UNUSED(ignored));

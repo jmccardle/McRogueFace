@@ -264,6 +264,11 @@ float TextLayout::advance() const
     return std::max(widest, x);
 }
 
+float TextLayout::lineAdvance() const
+{
+    return font_ ? font_->lineSpacing(size_) * line_spacing_ : 0.f;
+}
+
 void TextLayout::draw(RenderContext& ctx, const Affine2D& placement, Blend blend) const
 {
     ensureGeometry();

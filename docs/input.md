@@ -558,12 +558,27 @@ to the box (outside it they are neither drawn nor hit), and they cannot show a p
 `outline`, which is drawn outside the box: the first such frame drawn issues one
 `mcrfpy.RenderWarning` per run.
 
-**Alignment and origin (#792).** `align` places the drawn box, not `pos`: at rotation 0 the
-box (a Caption's glyph box, baseline shift included; a Circle's, Arc's or Line's extent) goes
-where the alignment and margins say, and `pos` is set to its top-left plus `S · origin`. So an
-aligned drawable with `origin` at its centre is still centred, and `rotation` turns it in place
-there. Changing `origin` on an aligned drawable realigns it; writing `pos` moves it until the
-next realignment (the parent resizing, `realign()`, a new `align` or margin).
+**Alignment and origin (#792, #820).** `align` places the drawable's box, not `pos`: at
+rotation 0 the box (a Frame's or Sprite's size; a Circle's, Arc's or Line's extent; a Caption's
+line box, below) goes where the alignment and margins say, and `pos` is set to its top-left plus
+`S · origin`. So an aligned drawable with `origin` at its centre is still centred, and `rotation`
+turns it in place there.
+
+A Caption is aligned by its font's **line box**, not by its ink: horizontally its `advance`
+from `pos.x`, vertically from the first line's top (`ascent` above its baseline) to the last
+line's bottom (`descent` below its baseline), `line_height` apart, all at its `font_size`. The
+letters do not matter, so a row of captions of one font and size aligned to one edge ("ace",
+"Tg", "xyz") shares a baseline, and an aligned caption whose text changes keeps it. Its
+`baseline` setting does not move an aligned caption either. This box is not `bounds`: `bounds`,
+`w` and `h` are still what is drawn (the ink, outline included), which can stick out of the line
+box by a side bearing or an outline.
+
+An aligned drawable realigns whenever its box changes: a new `align`, margin or `origin`; the
+parent resizing; `realign()`; and its own size: a Caption's `text`, `font_size`, `outline` or
+`baseline`, a Sprite's `scale` / `scale_x` / `scale_y` or `texture`, `w` / `h` / `size` /
+`resize()`, a Circle's `radius` or `outline`, an Arc's `radius` or `thickness`, a Line's
+`thickness` or end points, and animations of any of them. A drawable that is not aligned never
+moves. Writing `pos` moves an aligned drawable until the next realignment.
 
 ---
 

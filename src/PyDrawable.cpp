@@ -139,7 +139,7 @@ static PyObject* PyDrawable_resize(PyDrawableObject* self, PyObject* args, PyObj
     }
 
     if (!self->data->checkSize({w, h})) return NULL;   // a Grid's camera invariant (#558)
-    self->data->resize(w, h);
+    self->data->assignSize({w, h});  // #820: the setters' path (realigns, repaints)
     Py_RETURN_NONE;
 }
 

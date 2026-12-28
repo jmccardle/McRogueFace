@@ -419,6 +419,18 @@ public:
     // Apply alignment: recalculate position from parent bounds
     void applyAlignment();
 
+    // #820: THE notification that the box alignment places changed (its size, or where it sits
+    // relative to `position`: origin, a Caption's text or metrics, a Sprite's scale or texture,
+    // a shape's radius or thickness, w / h). Every setter and animation path that changes what
+    // alignmentBounds() returns calls this, never applyAlignment() itself. It realigns an aligned
+    // drawable and does nothing for one that is not aligned.
+    void layoutChanged();
+
+    // #820: the box alignment places, in parent coordinates for the current `position`, at
+    // rotation 0 and origin (0, 0). layoutBounds() for every kind but a Caption, whose aligned
+    // box is its font's line box (UICaption::lineBox), not the ink box `bounds` reports.
+    virtual mcrf::FloatRect alignmentBounds() const { return layoutBounds(); }
+
     // User-callable realignment: reapply alignment to self (useful for responsive layouts)
     void realign();
 
