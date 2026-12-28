@@ -180,6 +180,24 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         }
     }
 
+    // #812: the texture is box-sized and a positive outline lies outside the box, so it cannot
+    // show. Warn once per process, at the first such draw (the latch is set first: a hook that
+    // raises is reported once, not on every frame).
+    if (use_texture && box.getOutlineThickness() > 0) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            if (PyErr_WarnEx(McRFPy_API::render_warning,
+                    "a Frame's outline is not drawn when clip_children (with children), "
+                    "cache_subtree or a shader renders the frame to a box-sized texture: the "
+                    "outline lies outside the box. Draw the outline on a sibling or parent "
+                    "Frame, or set outline to 0 (a negative outline draws inside the box). "
+                    "Warned once per run; filter mcrfpy.RenderWarning to silence.", 1) < 0) {
+                mcrf::print_callback_exception();
+            }
+        }
+    }
+
     // #562/#563: the cached/clipped/shader texture is premultiplied, on every path. A shader samples
     // premultiplied colour, receives gl_Color = (o, o, o, o) and returns premultiplied colour.
     const bool shader_path = shader && shader->program;
@@ -585,7 +603,7 @@ PyGetSetDef UIFrame::getsetters[] = {
      MCRF_PROPERTY(size, "Size of the rectangle as a Vector (w, h)."),
      (void*)PyObjectsEnum::UIFRAME},
     {"outline", (getter)UIFrame::get_float_member, (setter)UIFrame::set_float_member,
-     MCRF_PROPERTY(outline, "Thickness of the border in pixels (float)."),
+     MCRF_PROPERTY(outline, "Thickness of the border in pixels (float). The border is drawn outside the box, so a positive outline does not show when clip_children (with children), cache_subtree or a shader renders the frame to a box-sized texture; the first such draw warns once per run (mcrfpy.RenderWarning)."),
      (void*)4},
     {"fill_color", (getter)UIFrame::get_color_member, (setter)UIFrame::set_color_member,
      MCRF_PROPERTY(fill_color,
