@@ -486,6 +486,12 @@ public:
     // and whether they are clipped to localBounds().
     virtual mcrf::Vector2f localToChildren(mcrf::Vector2f local) const { return local; }
     virtual mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const { return c; }   // its exact inverse
+    // #812: whether localToChildren is a pure translation (true for the identity and a Frame's or
+    // ScrollView's offset). An override of localToChildren that scales or turns overrides this.
+    virtual bool childrenSpaceIsTranslation() const { return true; }
+    // Whether every link from this drawable's parent space up to game coordinates is a translation
+    // (no ancestor turned or scaled, no zoomed or turned Grid camera): global_bounds' fast path.
+    bool parentChainIsTranslation() const;
     virtual bool clipsChildren() const { return false; }
     // The draw transform for geometry kept in layout coordinates -- the shape / sprite / text /
     // vertex positions each type stores: position + S * local, never carrying origin or
@@ -514,8 +520,20 @@ public:
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
 
+    // #812: global_bounds is the axis-aligned box of what is drawn, in game coordinates: the
+    // local shape taken through the whole chain, never a box of drawnBounds()' box (under a turned
+    // ancestor that box of a box is up to twice the area). localToGlobalAffine() is localToGlobal()
+    // as one matrix (it is affine: every link -- placement, a ScrollView's scroll, a Grid's camera
+    // and zoom, the scene's pos -- is), sampled at the local box so its float error is the
+    // chain's own. boundsUnder(m) is the box of the local shape under any affine m; the default
+    // takes localBounds()' corners, and shapes that are not boxes (Circle, Arc, Line) give their
+    // exact box.
+    mcrf::render::Affine2D localToGlobalAffine() const;
+    virtual mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const;
+    static mcrf::FloatRect boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n);
+
     // Hit testing (#138)
-    mcrf::FloatRect get_global_bounds() const;       // drawnBounds() in screen coordinates
+    mcrf::FloatRect get_global_bounds() const;       // what is drawn, in screen coordinates
     bool contains_point(float x, float y) const;   // Hit test using global bounds
     
     // Called when position changes to allow derived classes to sync

@@ -200,6 +200,42 @@ mcrf::FloatRect UIArc::drawnBounds() const {
     return sectorBounds(localToParentPoint({0.f, 0.f}), rotation);
 }
 
+// #812: the sector under an affine m, exactly, whatever m is (every chain today is a similarity,
+// but nothing here assumes one, so there is no fallback branch). The sector is the points
+// c + rho * m(cos t, sin t), rho in [inner, outer], t in the sweep. Each coordinate is linear in
+// rho, so its extremes lie on the inner or outer edge; along the outer edge, x = a*cos t + b*sin t
+// is extreme at t = atan2(b, a) (+180), y at atan2(d, c) (+180), where the outer radius wins
+// (the coordinate there has the sign of its extreme). So the box is that of the four corners
+// (inner and outer radius at both ends) and the outer edge's critical angles inside the sweep.
+mcrf::FloatRect UIArc::boundsUnder(const mcrf::render::Affine2D& m) const {
+    float inner_radius = radius - thickness / 2.0f;
+    const float outer_radius = radius + thickness / 2.0f;
+    if (inner_radius < 0) inner_radius = 0;
+    const float span = end_angle - start_angle;
+    const float d2r = static_cast<float>(M_PI) / 180.0f;
+    const mcrf::Vector2f c = m.apply({0.f, 0.f});
+    if (std::abs(span) >= 360.0f) {   // the whole ring: the outer ellipse's box
+        const float hx = outer_radius * std::hypot(m.a, m.b), hy = outer_radius * std::hypot(m.c, m.d);
+        return mcrf::FloatRect(c.x - hx, c.y - hy, 2 * hx, 2 * hy);
+    }
+    const float a0 = std::min(start_angle, end_angle);
+    const float a1 = std::max(start_angle, end_angle);
+    mcrf::Vector2f pts[4 + 8];
+    size_t n = 0;
+    auto at = [&](float deg, float r) {
+        return mcrf::Vector2f(r * std::cos(deg * d2r), r * std::sin(deg * d2r));
+    };
+    pts[n++] = at(a0, inner_radius); pts[n++] = at(a0, outer_radius);
+    pts[n++] = at(a1, inner_radius); pts[n++] = at(a1, outer_radius);
+    // A sweep under 360 degrees holds at most two angles of each critical direction (180 apart).
+    const float critical[2] = {std::atan2(m.b, m.a) / d2r, std::atan2(m.d, m.c) / d2r};
+    for (float base : critical) {
+        for (float k = std::ceil((a0 - base) / 180.0f) * 180.0f + base; k <= a1; k += 180.0f)
+            pts[n++] = at(k, outer_radius);
+    }
+    return boxOfPoints(m, pts, n);
+}
+
 PyObjectsEnum UIArc::derived_type() {
     return PyObjectsEnum::UIARC;
 }

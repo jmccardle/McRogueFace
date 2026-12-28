@@ -164,6 +164,16 @@ mcrf::FloatRect UICircle::drawnBounds() const {
     return mcrf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
 }
 
+// #812: the disc under an affine m is an ellipse centred on m(0, 0). Along x, m maps the point
+// at angle t to a*r*cos(t) + b*r*sin(t), whose extreme is r*hypot(a, b); along y, r*hypot(c, d).
+// Exact for any affine, so a turned, zoomed or (one day) sheared chain needs no special case.
+mcrf::FloatRect UICircle::boundsUnder(const mcrf::render::Affine2D& m) const {
+    const float r = radius + std::max(0.0f, outline_thickness);
+    const mcrf::Vector2f c = m.apply({0.f, 0.f});
+    const float hx = r * std::hypot(m.a, m.b), hy = r * std::hypot(m.c, m.d);
+    return mcrf::FloatRect(c.x - hx, c.y - hy, 2 * hx, 2 * hy);
+}
+
 void UICircle::move(float dx, float dy) {
     position.x += dx;
     position.y += dy;

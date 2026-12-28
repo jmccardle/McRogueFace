@@ -48,6 +48,7 @@ public:
     mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override { return localToGridWorld(local); }
     mcrf::Vector2f childrenToLocal(mcrf::Vector2f gw) const override { return gridWorldToLocal(gw); }
     bool clipsChildren() const override { return true; }
+    bool childrenSpaceIsTranslation() const override { return zoom == 1.0f && camera_rotation == 0.0f; }   // #812
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     // resize() without clearing size_follows_map
