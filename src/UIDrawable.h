@@ -9,6 +9,7 @@
 #include <cstring>
 #include <list>
 #include <memory>
+#include <optional>
 
 #include "PyCallable.h"
 #include "InputEvent.h"
@@ -57,6 +58,9 @@ inline bool isFrameKind(PyObjectsEnum t) { return t == PyObjectsEnum::UIFRAME ||
 class UIDrawable
 {
 public:
+    // Draws this drawable in its parent's space, which is ctx.transform() * translate(offset)
+    // (#812: a turned ancestor has pushed its transform; see enterChildSpace and
+    // RenderContext.h's transform-stack note).
     virtual void render(mcrf::Vector2f, mcrf::render::RenderContext&) = 0;
     virtual PyObjectsEnum derived_type() = 0;
 
@@ -490,6 +494,22 @@ public:
     // #755: with origin (0, 0) it is combined step for step as the sf::Transform it replaced
     // (drawTransform, gone in S4) was, so the matrix is the same to the last bit.
     mcrf::render::Affine2D drawAffine(mcrf::Vector2f offset) const;
+
+    // #812: the space this drawable's children are drawn in, given the offset it was rendered at
+    // and its children offset (a ScrollView's scroll). A drawable's placement applies to its
+    // whole subtree, so a child at children-space p is drawn at
+    // translate(offset) * localToParent() * (p + children_offset) on every path: the matrix the
+    // texture path composites its cache with. A pure translation (rotation 0, scale 1) pushes
+    // nothing and returns today's summed offset, so such a chain draws bit for bit as before;
+    // otherwise that transform is pushed on ctx until the ChildSpace is destroyed (LIFO with
+    // the caller's other scopes: keep it a local of the draw), and the offset is
+    // children_offset alone.
+    struct ChildSpace {
+        std::optional<mcrf::render::RenderContext::TransformScope> pushed;
+        mcrf::Vector2f offset;
+    };
+    ChildSpace enterChildSpace(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
+                               mcrf::Vector2f children_offset) const;
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions

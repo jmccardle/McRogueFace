@@ -1142,6 +1142,21 @@ mcrf::render::Affine2D UIDrawable::drawAffine(mcrf::Vector2f offset) const {
     return t;
 }
 
+UIDrawable::ChildSpace UIDrawable::enterChildSpace(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
+                                                   mcrf::Vector2f children_offset) const {
+    using mcrf::render::Affine2D;
+    ChildSpace space;
+    const mcrf::Vector2f s = localScale();
+    if (rotation == 0.0f && s.x == 1.0f && s.y == 1.0f) {
+        // A translation: the pre-#812 expression, unchanged, so the pixels are too.
+        space.offset = offset + position + anchorShift() + children_offset;
+        return space;
+    }
+    space.pushed.emplace(ctx.push(Affine2D{} * Affine2D::translate(offset) * localToParent()));
+    space.offset = children_offset;
+    return space;
+}
+
 // #730: the coordinate chain (see the header). Each level is the transform the hit test applies
 // on its way down (parentToLocal, then localToChildren into the children's space), or its inverse.
 mcrf::Vector2f UIDrawable::rootToLocal(mcrf::Vector2f p) const {

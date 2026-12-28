@@ -61,23 +61,30 @@ check(got and near(child.to_local(got[0]), local_pt) if got else False,
       f"a click at to_global(p) reaches the child; to_local(on_click pos) == p: {got}")
 
 # ---- rotation and origin, nested -------------------------------------------------------------
-outer = mcrfpy.Frame(pos=(300, 100), size=(200, 200), cache_subtree=True)
-outer.origin, outer.rotation = (100, 100), 30
-inner = mcrfpy.Frame(pos=(40, 50), size=(60, 40))
-inner.origin, inner.rotation = (10, 5), -15
-outer.children.append(inner)
-sc.children.append(outer)
-for p in ((0, 0), (59, 39), (13.5, 21.25)):
-    rt = inner.to_local(inner.to_global(p))
-    check(near(xy(rt), p), f"to_local(to_global(p)) == p under rotations: {p} -> {xy(rt)}")
-hits = []
-inner.on_click = lambda pos, b, a: hits.append((pos.x, pos.y)) or True
-g = inner.to_global((30, 20))
-automation.click((g.x, g.y))
-check(hits and near(inner.to_local(hits[0]), (30, 20), 1.0),
-      f"a click at a rotated child's to_global(p) reaches it and maps back to p: {hits}")
-a = inner.global_position
-check(near(xy(a), xy(outer.to_global(inner.pos))), "global_position == parent.to_global(pos) under a rotated parent")
+# #812: the plain path and the cached one place children identically (they turn with the parent)
+mode_globals = []
+for cached in (True, False):
+    tag = "cache_subtree" if cached else "plain"
+    outer = mcrfpy.Frame(pos=(300, 100), size=(200, 200), cache_subtree=cached)
+    outer.origin, outer.rotation = (100, 100), 30
+    inner = mcrfpy.Frame(pos=(40, 50), size=(60, 40))
+    inner.origin, inner.rotation = (10, 5), -15
+    outer.children.append(inner)
+    sc.children.append(outer)
+    mode_globals.append(xy(inner.to_global((30, 20))))
+    for p in ((0, 0), (59, 39), (13.5, 21.25)):
+        rt = inner.to_local(inner.to_global(p))
+        check(near(xy(rt), p), f"{tag}: to_local(to_global(p)) == p under rotations: {p} -> {xy(rt)}")
+    hits = []
+    inner.on_click = lambda pos, b, a: hits.append((pos.x, pos.y)) or True
+    g = inner.to_global((30, 20))
+    automation.click((g.x, g.y))
+    check(hits and near(inner.to_local(hits[0]), (30, 20), 1.0),
+          f"{tag}: a click at a rotated child's to_global(p) reaches it and maps back to p: {hits}")
+    a = inner.global_position
+    check(near(xy(a), xy(outer.to_global(inner.pos))), f"{tag}: global_position == parent.to_global(pos) under a rotated parent")
+    sc.children.remove(outer)
+check(near(mode_globals[0], mode_globals[1]), f"plain and cache_subtree place a turned child alike: {mode_globals}")
 
 # ---- a Grid's camera ---------------------------------------------------------------------------
 grid = mcrfpy.Grid(grid_size=(20, 20), pos=(560, 300), size=(160, 160), texture=mcrfpy.default_texture)

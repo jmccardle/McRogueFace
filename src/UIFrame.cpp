@@ -99,18 +99,16 @@ bool UIFrame::rendersToTexture() const
     return (clip_children && !children->empty()) || cache_subtree || (shader && shader->program);
 }
 
+// #812: children live in the frame's local space on every path (plain, texture, opacity
+// group): they turn with its rotation about its origin. Only the scroll offset lies between.
 mcrf::Vector2f UIFrame::localToChildren(mcrf::Vector2f local) const
 {
-    if (rendersToTexture()) return local - childrenOffset();
-    // Plain path: children are drawn unrotated (open question 4), at the unrotated frame's
-    // top-left, position + anchorShift(): where the texture path puts them at rotation 0.
-    return localToParentPoint(local) - position - anchorShift() - childrenOffset();
+    return local - childrenOffset();
 }
 
 mcrf::Vector2f UIFrame::childrenToLocal(mcrf::Vector2f c) const
 {
-    if (rendersToTexture()) return c + childrenOffset();
-    return parentToLocal(c + childrenOffset() + position + anchorShift());
+    return c + childrenOffset();
 }
 
 void UIFrame::move(float dx, float dy)
@@ -280,11 +278,11 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
             children_need_sort = false;
         }
 
-        // Render children - note: in non-texture mode, children don't automatically
-        // rotate with parent. Use clip_children=True or cache_subtree=True if you need
-        // children to rotate with the frame.
+        // #812: children are drawn in the frame's local space, turned with it, exactly where
+        // the texture path puts them.
+        const auto space = enterChildSpace(offset, ctx, childrenOffset());
         for (auto drawable : *children) {
-            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);  // #692: the unrotated top-left
+            drawable->render(space.offset, ctx);
         }
     }
 
@@ -298,7 +296,7 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
 // #563: opacity is a property of the frame AND its subtree, as on the cached path. Without a
 // cache the children were drawn at full opacity, so a frame looked different with and without
 // cache_subtree. The frame and its subtree are painted, exactly as the plain path places them
-// (same target size and view: nothing is clipped, and children do not rotate with the frame),
+// (same target size and view: nothing is clipped; children turn with the frame, #812),
 // into a transparent texture -- plain alpha blending keeps it premultiplied (#562) -- which is
 // then composited once with (o, o, o, o). Overlapping children therefore fade as one image.
 bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
@@ -340,10 +338,16 @@ bool UIFrame::renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderCont
         children_need_sort = false;
     }
     {   // the box and children draw into the group, in the target's own view
+        // #812: the group is drawn in the PARENT's space, but a pass starts its transform stack
+        // at identity: carry the transform the frame was rendered under (an ancestor that
+        // turned) into the pass, then enter the children's space as the plain path does.
+        const mcrf::render::Affine2D outer = ctx.transform();
         auto pass = ctx.beginPass(*group, mcrf::Color::Transparent, ctx.view());
+        auto carried = ctx.push(outer);
         box.draw(ctx, drawAffine(offset));
+        const auto space = enterChildSpace(offset, ctx, childrenOffset());
         for (auto drawable : *children) {
-            drawable->render(offset + position + anchorShift() + childrenOffset(), ctx);
+            drawable->render(space.offset, ctx);
         }
     }
 
