@@ -451,12 +451,6 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
          "a Line's midpoint); a Sprite's origin is in texture pixels. Default (0, 0): pos is the top-left. " \
          "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place." \
          MCRF_INPUT_GUIDE \
-     ), (void*)type_enum}, \
-    {"rotate_with_camera", (getter)UIDrawable::get_rotate_with_camera, (setter)UIDrawable::set_rotate_with_camera, \
-     MCRF_PROPERTY(rotate_with_camera, \
-         "Whether to rotate visually with parent Grid's camera_rotation (bool). " \
-         "False (default): stay screen-aligned. True: tilt with camera. " \
-         "Only affects children of a Grid; ignored for other parents." \
      ), (void*)type_enum}
 
 // #106: Shader support - GPU-accelerated visual effects

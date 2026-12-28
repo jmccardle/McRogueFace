@@ -106,7 +106,6 @@ UIDrawable::UIDrawable(const UIDrawable& other)
       position(other.position),
       rotation(other.rotation),
       origin(other.origin),
-      rotate_with_camera(other.rotate_with_camera),
       visible(other.visible),
       opacity(other.opacity),
       hovered(false),  // Don't copy hover state
@@ -133,7 +132,6 @@ UIDrawable& UIDrawable::operator=(const UIDrawable& other) {
         position = other.position;
         rotation = other.rotation;
         origin = other.origin;
-        rotate_with_camera = other.rotate_with_camera;
         visible = other.visible;
         opacity = other.opacity;
         hovered = false;  // Don't copy hover state
@@ -167,7 +165,6 @@ UIDrawable::UIDrawable(UIDrawable&& other) noexcept
       position(other.position),
       rotation(other.rotation),
       origin(other.origin),
-      rotate_with_camera(other.rotate_with_camera),
       visible(other.visible),
       opacity(other.opacity),
       hovered(other.hovered),
@@ -198,7 +195,6 @@ UIDrawable& UIDrawable::operator=(UIDrawable&& other) noexcept {
         position = other.position;
         rotation = other.rotation;
         origin = other.origin;
-        rotate_with_camera = other.rotate_with_camera;
         visible = other.visible;
         opacity = other.opacity;
         hovered = other.hovered;  // #140
@@ -712,32 +708,6 @@ int UIDrawable::set_origin(PyObject* self, PyObject* value, void* closure) {
     mcrf::Vector2f v;
     if (!mcrf::to_vector2f(value, v, "origin")) return -1;
     drawable->assignOrigin(v);
-    return 0;
-}
-
-// rotate_with_camera property getter/setter
-PyObject* UIDrawable::get_rotate_with_camera(PyObject* self, void* closure) {
-    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
-    UIDrawable* drawable = extractDrawable(self, objtype);
-    if (!drawable) return NULL;
-
-    return PyBool_FromLong(drawable->rotate_with_camera);
-}
-
-int UIDrawable::set_rotate_with_camera(PyObject* self, PyObject* value, void* closure) {
-    PyObjectsEnum objtype = static_cast<PyObjectsEnum>(reinterpret_cast<intptr_t>(closure));
-    UIDrawable* drawable = extractDrawable(self, objtype);
-    if (!drawable) return -1;
-
-    if (!PyBool_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "rotate_with_camera must be a boolean");
-        return -1;
-    }
-
-    const int truth_ = PyObject_IsTrue(value);
-    if (truth_ < 0) return -1;
-    drawable->rotate_with_camera = truth_ != 0;
-    drawable->markDirty();
     return 0;
 }
 

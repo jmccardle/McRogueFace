@@ -12,7 +12,9 @@ panning/zooming `Grid`. See issue #360.
 - **`Grid.children`** are positioned in the grid's **pixel-world coordinates** — the
   same origin as `Entity` positions — **not** in the grid widget's on-screen pixels.
   They pan and zoom with the grid's camera (`grid.center`, `grid.zoom`), exactly like
-  entities and tiles do.
+  entities and tiles do. Grid contents are **pixel-scaled** (#812): a child's size is in
+  grid pixels, and `zoom` makes those pixels larger, so a 32x32 `Frame` child is 64x64 on
+  screen at `zoom` 2, as an entity's sprite is. Its hit area and `global_bounds` agree.
 
 This is not an inconsistency to "fix": a `Frame` genuinely has no notion of a camera,
 so there is no other coordinate space its children could reasonably use. A `Grid`

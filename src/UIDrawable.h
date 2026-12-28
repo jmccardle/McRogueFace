@@ -246,8 +246,6 @@ public:
     static int set_rotation(PyObject* self, PyObject* value, void* closure);
     static PyObject* get_origin(PyObject* self, void* closure);
     static int set_origin(PyObject* self, PyObject* value, void* closure);
-    static PyObject* get_rotate_with_camera(PyObject* self, void* closure);
-    static int set_rotate_with_camera(PyObject* self, PyObject* value, void* closure);
 
     // #221 - Grid coordinate properties (only valid when the parent is a Grid/UIGridView)
     static PyObject* get_grid_pos(PyObject* self, void* closure);
@@ -283,10 +281,6 @@ public:
     // The anchor (#692): the local point (unscaled units) that `position` places, and that
     // rotation and scale turn and grow the drawable about.
     mcrf::Vector2f origin;
-
-    // Whether to rotate visually with parent Grid's camera_rotation
-    // Only affects children of a Grid (UIGridView); ignored for other parents
-    bool rotate_with_camera = false;
 
     // Parent-child hierarchy (#122)
     std::weak_ptr<UIDrawable> parent;
