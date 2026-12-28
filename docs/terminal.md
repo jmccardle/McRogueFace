@@ -685,6 +685,8 @@ Nothing is wired for you. The Grid's mouse callbacks give **pixel** positions, s
 them. `grid.on_click(pos, button, state)` delivers presses and releases, `grid.on_move(pos)`
 motion and `grid.on_scroll(pos, delta)` the wheel. Use these rather than `grid.on_cell_click`,
 which gives whole cells: selection needs the position inside the cell.
+A layer drawn with an `offset` (#701) is shifted by it on screen, so subtract it from the
+cell `to_cell()` returns: `(x - term.offset.x, y - term.offset.y)`.
 
 A press the Grid's `on_click` consumes (by returning `True`, #730) gives the Grid the **mouse
 capture** (`mcrfpy.mouse.capture`, #590): until that button is released, its release and every motion reach `grid.on_click` and

@@ -526,8 +526,10 @@ submodule clipboard
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_gradient :: apply_gradient(source: HeightMap, range: tuple, color_low: Color, color_high: Color) -> ColorLayer
   meth apply_perspective :: apply_perspective(entity: Entity, visible: Color | None = None, discovered: Color | None = None, unknown: Color | None = None) -> None
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> ColorLayer
@@ -1452,9 +1454,11 @@ submodule clipboard
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop texture: Texture | None (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> TileLayer
   meth apply_threshold :: apply_threshold(source: HeightMap, range: tuple, tile: int) -> TileLayer
   meth at :: at(pos: tuple | Vector) or (x: int, y: int) -> int
@@ -1802,6 +1806,7 @@ submodule clipboard
   prop ignore_colors: bool (rw)
   prop mouse_tracking: bool (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop on_output: Callable | None (rw)
   prop on_select: Callable | None (rw)
   prop palette: list (rw)
@@ -1814,6 +1819,7 @@ submodule clipboard
   prop title: str (ro)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> TerminalLayer
   meth apply_threshold :: apply_threshold(source: HeightMap, range: tuple, tile: int) -> TerminalLayer
   meth at :: at(pos) -> int
