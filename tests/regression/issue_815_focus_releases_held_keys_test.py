@@ -104,6 +104,24 @@ automation.gainFocus()
 w.unfocus()
 log.clear()
 
+# --- a release's callback presses another key: that key is released too, before on_unfocus --
+def presses_b(k, st):
+    log.append((k, st))
+    if k == K.A and st == S.RELEASED:
+        automation.keyDown("b")
+scene.on_key = presses_b
+automation.keyDown("a")
+automation.loseFocus()
+check(log == [(K.A, S.PRESSED), (K.A, S.RELEASED), (K.B, S.PRESSED), (K.B, S.RELEASED), "unfocus"],
+      f"a key pressed during the releases gets its RELEASED as well: {log}")
+check(not mcrfpy.keyboard[K.B], "the key pressed during the releases is not left held")
+log.clear()
+automation.gainFocus()
+automation.keyUp("b")
+check(log == ["focus"], f"its real release after refocus is not a second RELEASED: {log}")
+scene.on_key = lambda k, s: log.append((k, s))
+log.clear()
+
 # --- inside a frame -------------------------------------------------------------------------
 def tick(t, rt):
     automation.keyDown("f")
@@ -170,6 +188,43 @@ with tempfile.TemporaryDirectory() as d:
 ok = (r.returncode == 0 and "CAUGHT release815 releases=1 unfocus=False focused=False held=False" in r.stdout
       and "STEP RETURNED" not in r.stdout)
 check(ok, "a raising on_key stops the remaining releases and on_unfocus; the state is still forgotten")
+if not ok:
+    print("  rc=%d\n  stdout=%r\n  stderr=%r" % (r.returncode, r.stdout, r.stderr[-1500:]))
+
+# --- a release's callback that presses a key every time: an error, not a hang -------------
+CHILD_LOOP = r'''
+import mcrfpy, sys
+from mcrfpy import automation
+s = mcrfpy.Scene("l815"); mcrfpy.current_scene = s
+n = [0]
+def on_key(k, st):
+    if st == mcrfpy.InputState.RELEASED:
+        n[0] += 1
+        automation.keyDown("a" if k == mcrfpy.Key.B else "b")
+s.on_key = on_key
+def cb(t, rt):
+    automation.keyDown("a")
+    automation.loseFocus()
+mcrfpy.Timer("t", cb, 10, once=True)
+try:
+    mcrfpy.step(0.1)
+    print("STEP RETURNED", flush=True)
+except RuntimeError as e:
+    print("CAUGHT rounds=%d focused=%r held=%r msg=%s" % (
+        n[0], mcrfpy.window.focused,
+        mcrfpy.keyboard[mcrfpy.Key.A] or mcrfpy.keyboard[mcrfpy.Key.B], e), flush=True)
+sys.exit(0)
+'''
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "child_loop.py")
+    with open(path, "w") as f:
+        f.write(CHILD_LOOP)
+    r = subprocess.run([sys.executable, "--headless", "--exec", path], capture_output=True,
+                       text=True, timeout=120, stdin=subprocess.DEVNULL)
+ok = (r.returncode == 0 and "CAUGHT rounds=16 focused=False held=False msg=focus loss:" in r.stdout
+      and "STEP RETURNED" not in r.stdout)
+check(ok, "a callback that presses a key on every release raises RuntimeError after 16 rounds; "
+          "focus is lost and nothing is left held")
 if not ok:
     print("  rc=%d\n  stdout=%r\n  stderr=%r" % (r.returncode, r.stdout, r.stderr[-1500:]))
 

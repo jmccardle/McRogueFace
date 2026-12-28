@@ -622,7 +622,9 @@ private:
     void noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game);
     // #815: on focus loss, a RELEASED for every key still held, each through routeEvent as a
     // real release (so to the owner its PRESSED found): non-modifier keys first, then the
-    // modifiers. False when a callback asked to exit (#557/#569): the rest are not delivered.
+    // modifiers; in rounds until nothing is held (a release's callback may press a key), at
+    // most 16 (then a RuntimeError through print_callback_error). False when a callback asked
+    // to exit (#557/#569): the rest are not delivered.
     bool releaseHeldKeys(mcrf::WindowInput& in, bool injected);
     // Translate into an InputEvent and dispatch it.
     void processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected);

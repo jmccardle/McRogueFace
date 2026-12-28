@@ -44,6 +44,10 @@
 // from renaming it, and initVideo() calls SDL_SetMainReady() instead.
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/em_asm.h>
+#include <emscripten/html5.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -92,6 +96,63 @@ void initVideo()
 void quitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
 
 } // namespace sdl3
+
+#if defined(__EMSCRIPTEN__)
+// #815: on the web the keys are read from #canvas (initVideo), but SDL takes the focus from the
+// page's window. A click on another element of the page blurs the canvas only: the window keeps
+// the focus, SDL sends no FOCUS_LOST and the releases of the keys held then go to that element,
+// so SDL and the engine would hold them forever. So the canvas's focus is the window's focus:
+//   * the canvas's blur releases every key SDL holds (SDL_ResetKeyboard: a KEY_UP each, which the
+//     engine routes as real releases, so SDL never sends a stale one later), then queues a
+//     FOCUS_LOST, behind those KEY_UPs;
+//   * the canvas's focus queues a FOCUS_GAINED;
+//   * SDL's own FOCUS_GAINED, for the page's window, counts only while the canvas has the focus
+//     (translate()); its FOCUS_LOST always counts (the engine ignores a repeated one). A window
+//     blur blurs the focused element too, so the two sources agree.
+namespace {
+
+std::uint32_t& canvasWindowId()
+{
+    static std::uint32_t id = 0;
+    return id;
+}
+
+bool canvasHasFocus()
+{
+    return EM_ASM_INT({
+        var c = document.querySelector('#canvas');
+        return (c && document.activeElement === c && document.hasFocus()) ? 1 : 0;
+    }) != 0;
+}
+
+void pushFocusEvent(bool gained)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
+    e.window.windowID = canvasWindowId();
+    if (!SDL_PushEvent(&e))
+        mcrf::warnOnce("canvas focus", std::string("SDL could not queue a focus event: ") + SDL_GetError());
+}
+
+EM_BOOL onCanvasFocus(int type, const EmscriptenFocusEvent*, void*)
+{
+    if (!canvasWindowId()) return EM_FALSE;
+    if (type == EMSCRIPTEN_EVENT_BLUR) SDL_ResetKeyboard();
+    pushFocusEvent(type == EMSCRIPTEN_EVENT_FOCUS);
+    return EM_FALSE;   // never preventDefault: the page moves its focus as usual
+}
+
+void watchCanvasFocus(std::uint32_t id)
+{
+    canvasWindowId() = id;
+    const EM_BOOL on = id != 0;
+    emscripten_set_focus_callback("#canvas", nullptr, EM_FALSE, on ? onCanvasFocus : nullptr);
+    emscripten_set_blur_callback("#canvas", nullptr, EM_FALSE, on ? onCanvasFocus : nullptr);
+}
+
+} // namespace
+#endif
 
 namespace {
 
@@ -204,6 +265,9 @@ public:
     {
         if (!window_) return;
         SDL_StopTextInput(window_);
+#if defined(__EMSCRIPTEN__)
+        if (canvasWindowId() == id_) watchCanvasFocus(0);   // #815
+#endif
         SDL_DestroyWindow(window_);
         window_ = nullptr;
         auto& pending = pendingEvents();
@@ -217,7 +281,11 @@ public:
     bool isOpen() const override { return window_ != nullptr; }
     bool hasFocus() const override
     {
+#if defined(__EMSCRIPTEN__)
+        return window_ && canvasHasFocus();   // #815: the canvas has the keys, or nothing has
+#else
         return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS);
+#endif
     }
 
     WindowStyle style() const override { return style_; }
@@ -556,6 +624,9 @@ private:
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
         id_ = SDL_GetWindowID(window_);
+#if defined(__EMSCRIPTEN__)
+        watchCanvasFocus(id_);   // #815
+#endif
         swap_interval_ = -1;     // #732 S5a: a new drawable: nothing set on it yet
         vsync_pending_ = true;   // the device applies vsync once its context is current here
         mapped_once_ = false;
@@ -758,6 +829,11 @@ bool translate(const SDL_Event& in, RawEvent& out)
         case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
             Sdl3Window* w = windowFor(in.window.windowID);
             if (!w) return false;
+#if defined(__EMSCRIPTEN__)
+            // #815: the page's window has the focus, but the keys go to the canvas; without it
+            // the game has no keyboard (watchCanvasFocus).
+            if (in.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !canvasHasFocus()) return false;
+#endif
             out.window = in.window.windowID;
             switch (in.type) {
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
