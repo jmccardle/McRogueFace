@@ -465,6 +465,13 @@ card.on_click = lambda pos, button, action: hits.append(action) or True
 `card.bounds` is now `((120, 80), (40, 80))`: the turned card is 40 wide and 80 tall, around
 the same centre.
 
+**Alignment and origin (#792).** `align` places the drawn box, not `pos`: at rotation 0 the
+box (a Caption's glyph box, baseline shift included; a Circle's, Arc's or Line's extent) goes
+where the alignment and margins say, and `pos` is set to its top-left plus `S · origin`. So an
+aligned drawable with `origin` at its centre is still centred, and `rotation` turns it in place
+there. Changing `origin` on an aligned drawable realigns it; writing `pos` moves it until the
+next realignment (the parent resizing, `realign()`, a new `align` or margin).
+
 ---
 
 ## 9. Tests and automation
@@ -492,6 +499,7 @@ are tested that way (`tests/integration/input_guide_recipes_test.py`).
 | An Arc's or a Grid's `origin` was only its rotation pivot (it did not move `pos`'s point) | It is the anchor, as for every other drawable: `pos` places `origin`. Add `origin` to `pos` to keep it where it was |
 | A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `origin`, which sits at `pos` |
 | A Frame's children (no `clip_children`/`cache_subtree`) sat at `pos`, not at the frame's top-left, when it had an `origin` | At the unrotated frame's top-left, where `clip_children` puts them too |
+| An aligned drawable with an `origin` was drawn shifted by `-S·origin` from its aligned place, and an aligned Caption's glyphs landed past the margin (alignment placed `pos`) | Alignment places the drawn box (a Caption's glyph box); `pos` is its top-left plus `S·origin`. Drop any margin compensation for `origin` |
 | `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
 | `global_position` / `global_bounds` added up the parents' positions | They use the hit test's transform (rotation, a ScrollView's scroll, a Grid's camera, `scene.pos`); `to_local` / `to_global` convert any point |
 | Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |
