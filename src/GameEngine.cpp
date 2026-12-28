@@ -1060,7 +1060,8 @@ void GameEngine::testTimers(int now)
 // #497 - mcrfpy.keyboard reports what the event stream says, not the hardware. A key event
 // carries the modifiers in effect for it (the backend reports them, automation computes
 // them), and that value stands until the next key event. A window
-// that loses focus stops receiving key releases, so it also forgets what was held.
+// that loses focus stops receiving key releases, so it also forgets what was held, after
+// routeEvent has delivered their releases (#815, releaseHeldKeys).
 //
 // #549: this is also where held keys are tracked. A KeyPressed for a key already held is an
 // auto-repeat. Forgetting the held set on focus loss matters: a key released while the
@@ -1304,9 +1305,57 @@ void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
 }
 
+bool GameEngine::releaseHeldKeys(mcrf::WindowInput& in, bool injected)
+{
+    // A window that loses focus never receives the releases of the keys held at that moment, so
+    // the engine delivers them, each as the real release would go (#815). Non-modifier keys go
+    // first, with the modifiers as held then; then the modifier keys, each release clearing its
+    // own bit (noteKeyModifiers), as a real one does.
+    using Owner = mcrf::WindowInput::KeyOwner;
+    std::vector<mcrf::Key> keys;
+    auto modifier = [](int c) { return c >= mcrf::Key::LControl && c <= mcrf::Key::RSystem; };
+    for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+        if (in.keys_held[c] && !modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+    if (in.unknown_key_owner != Owner::None) keys.push_back(mcrf::Key::Unknown);
+    for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+        if (in.keys_held[c] && modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+    for (const mcrf::Key k : keys) {
+        const bool tracked = k != mcrf::Key::Unknown;
+        // a callback may have released it already (automation.keyUp in an earlier handler)
+        if (tracked ? !in.keys_held[k] : in.unknown_key_owner == Owner::None) continue;
+        mcrf::platform::RawEvent release;
+        release.type = RawType::KeyReleased;
+        release.key = k;
+        release.mods = in.mods;
+        routeEvent(release, injected, in.id);
+        if (tracked) in.focus_released[k] = true;
+        else in.unknown_focus_released = true;
+        if (McRFPy_API::exitPending()) return false;   // #557/#569: no further deliveries
+    }
+    return true;
+}
+
 void GameEngine::routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window)
 {
     mcrf::WindowInput& in = windowInput(window);
+    if (event.type == RawType::FocusLost && !releaseHeldKeys(in, injected)) {
+        // #815: a release's callback asked to exit. The held state is forgotten and the focus
+        // recorded all the same; no other callback runs (noteFocus skips on_unfocus).
+        noteKeyModifiers(in, event);
+        noteFocus(GameEngine::window(window), false);
+        return;
+    }
+    if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) {
+        // #815: the real release of a key already released on focus loss is not a second one.
+        const bool tracked = event.key >= 0 && event.key < mcrf::Key::KeyCount;
+        const bool stale = tracked ? in.focus_released[event.key] : in.unknown_focus_released;
+        if (tracked) in.focus_released[event.key] = false;
+        else in.unknown_focus_released = false;
+        if (stale && event.type == RawType::KeyReleased) {
+            noteKeyModifiers(in, event);   // the modifiers it reports still stand (#497)
+            return;
+        }
+    }
     noteKeyModifiers(in, event);                 // #497/#549: before any filtering
     const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
     // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key

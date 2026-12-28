@@ -496,7 +496,8 @@ public:
     // automation synthesizes comes through here, in this order: noteKeyModifiers (held keys,
     // repeat, modifiers), filterDevInput (dev-tool hotkeys and console focus), noteGameKey
     // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
-    // unless a dev tool took the event. injected: an automation event (#601), whose mouse
+    // unless a dev tool took the event. A FocusLost first releases every held key (#815,
+    // releaseHeldKeys), and the real release of such a key, arriving later, is dropped. injected: an automation event (#601), whose mouse
     // position is already in game coordinates; a real window event's is in window pixels.
     void routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window = 0);
 
@@ -619,6 +620,10 @@ private:
     // #613: a key event's effect on the game's held keys; `reached_game` is false when
     // filterDevInput() took it.
     void noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game);
+    // #815: on focus loss, a RELEASED for every key still held, each through routeEvent as a
+    // real release (so to the owner its PRESSED found): non-modifier keys first, then the
+    // modifiers. False when a callback asked to exit (#557/#569): the rest are not delivered.
+    bool releaseHeldKeys(mcrf::WindowInput& in, bool injected);
     // Translate into an InputEvent and dispatch it.
     void processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected);
 

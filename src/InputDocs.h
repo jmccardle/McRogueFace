@@ -82,7 +82,7 @@
     "Keyboard handler while focused (Callable | None), called with (key: Key, action: InputState). " \
     "A key goes to the scene's on_key first; if that does not return a truthy value, it goes to the focused " \
     "drawable's on_key, then to each ancestor's, until one returns a truthy value. PRESSED, REPEATED and RELEASED " \
-    "are routed separately. A drawable with on_key (or on_text) and on_click takes the focus when clicked; " \
+    "are routed separately; a key still held when the window loses focus gets its RELEASED then. A drawable with on_key (or on_text) and on_click takes the focus when clicked; " \
     "focus() gives it the focus from code. A subclass may define on_key(self, key, action) instead." \
     MCRF_INPUT_GUIDE
 

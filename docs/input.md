@@ -355,6 +355,17 @@ same path through `scene.on_text(text)` and the drawables' `on_text(text)`, exce
 of a keystroke whose key `scene.on_key` consumed never reaches the focused drawable (a hotkey
 such as "i" does not also type an "i").
 
+**Every press gets its release, focus loss included.** A window that loses focus (alt-tab, a
+click outside the web page's canvas) never hears about the keys released while it is in the
+background, so the engine releases them itself: when the window loses focus, every key still
+held gets one `RELEASED`, routed exactly as a real release would be (the scene, then the focused
+drawable; a key the developer tools took stays theirs). These arrive before `window.on_unfocus()`
+runs. Ordinary keys come first, with `mcrfpy.keyboard`'s modifiers as they were held; then the
+modifier keys themselves, each clearing its own modifier. When the player comes back with a key
+still down, its real release is not delivered a second time, and the key is not "repeating": the
+next event of it is a `PRESSED`. So a hold-to-act control (start on `PRESSED`, commit on
+`RELEASED`) needs no `on_unfocus` handler of its own to avoid getting stuck.
+
 Each scene has at most one focused drawable, `scene.focused`. It changes:
 
 - when the player presses a mouse button: the press focuses the deepest drawable under the
