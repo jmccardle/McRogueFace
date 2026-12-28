@@ -48,6 +48,11 @@ def keys(entries):
     return [(e[1], e[2]) for e in entries if e[0] == "key"]
 
 
+def nontext(entries):
+    """Key and focus entries, a key's modifiers dropped."""
+    return [e[:3] for e in entries if e[0] != "text"]
+
+
 def texts(entries):
     return [e[1] for e in entries if e[0] == "text"]
 
@@ -113,21 +118,57 @@ def t_focus_loss_clears_modifiers(page):
 
 
 def t_focus_loss_releases_held_keys(page):
-    # #815: a key held when the page loses focus gets its RELEASED then, before
-    # window.on_unfocus; its real release, after the page is focused again, is not a second one.
-    rp(page, "mcrfpy.window.on_unfocus = lambda: _log.append(['unfocus'])")
-    page.keyboard.down("d")
-    log(page)
-    page.evaluate("window.dispatchEvent(new Event('blur'))")
-    page.wait_for_timeout(100)
-    at_blur = log(page)
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
-    page.keyboard.up("d")
-    after = log(page)
-    rp(page, "mcrfpy.window.on_unfocus = None")
-    ok = ([e[:3] for e in at_blur] == [["key", "D", "RELEASED"], ["unfocus"]]
-          and keys(after) == [])
-    return ok, f"at blur {at_blur}; after refocus and the real release {after}"
+    # #815: a click elsewhere on the page takes the focus from the canvas (where SDL reads the
+    # keys) but not from the page's window, so no window blur happens. A key held then gets its
+    # RELEASED at that moment, before window.on_unfocus, and Window.focused is False; clicking
+    # the canvas again is on_focus. The key's real release, made where the canvas cannot see it
+    # (on the other element, or on the canvas after it is focused again), is not a second one,
+    # and the next press of it is a PRESSED.
+    rp(page, "mcrfpy.window.on_unfocus = lambda: _log.append(['unfocus'])\n"
+             "mcrfpy.window.on_focus = lambda: _log.append(['focus'])")
+    page.evaluate("""() => {
+        const el = document.createElement('input');
+        el.id = 'other815';
+        el.style.cssText = 'position:fixed;left:0;top:0;width:60px;height:20px;z-index:99999';
+        document.body.appendChild(el);
+    }""")
+    out = []
+    try:
+        page.click("canvas")
+        log(page)
+        page.keyboard.down("d")
+        held = log(page)
+        page.click("#other815")                  # a real pointer press on another element
+        at_blur = log(page)
+        focused_away = rp(page, "print(mcrfpy.window.focused)").strip().splitlines()[-1]
+        page.keyboard.up("d")                    # released while the other element has the keys
+        page.click("canvas")
+        back = log(page)
+        focused_back = rp(page, "print(mcrfpy.window.focused)").strip().splitlines()[-1]
+        page.keyboard.down("e")                  # held again, away and back...
+        page.click("#other815")
+        page.click("canvas")
+        e_cycle = log(page)
+        page.keyboard.up("e")                    # ...and released on the canvas this time
+        e_up = log(page)
+        page.keyboard.press("d")
+        again = log(page)
+    finally:
+        rp(page, "mcrfpy.window.on_unfocus = None\nmcrfpy.window.on_focus = None")
+        page.evaluate("() => document.getElementById('other815').remove()")
+        page.click("canvas")
+        log(page)
+    ok = (keys(held) == [("D", "PRESSED")]
+          and nontext(at_blur) == [["key", "D", "RELEASED"], ["unfocus"]]
+          and focused_away == "False"
+          and back == [["focus"]] and focused_back == "True"
+          and nontext(e_cycle) == [["key", "E", "PRESSED"], ["key", "E", "RELEASED"],
+                                   ["unfocus"], ["focus"]]
+          and e_up == []
+          and keys(again) == [("D", "PRESSED"), ("D", "RELEASED")])
+    return ok, (f"held {held}; at the other element's click {at_blur}, focused={focused_away}; "
+                f"after the real release and the canvas click {back}, focused={focused_back}; "
+                f"E away and back {e_cycle}; E's real release {e_up}; D again {again}")
 
 
 def t_grave_and_f4_are_the_tools(page):

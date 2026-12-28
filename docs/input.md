@@ -363,16 +363,24 @@ same path through `scene.on_text(text)` and the drawables' `on_text(text)`, exce
 of a keystroke whose key `scene.on_key` consumed never reaches the focused drawable (a hotkey
 such as "i" does not also type an "i").
 
-**Every press gets its release, focus loss included.** A window that loses focus (alt-tab, a
-click outside the web page's canvas) never hears about the keys released while it is in the
-background, so the engine releases them itself: when the window loses focus, every key still
-held gets one `RELEASED`, routed exactly as a real release would be (the scene, then the focused
-drawable; a key the developer tools took stays theirs). These arrive before `window.on_unfocus()`
-runs. Ordinary keys come first, with `mcrfpy.keyboard`'s modifiers as they were held; then the
-modifier keys themselves, each clearing its own modifier. When the player comes back with a key
-still down, its real release is not delivered a second time, and the key is not "repeating": the
-next event of it is a `PRESSED`. So a hold-to-act control (start on `PRESSED`, commit on
-`RELEASED`) needs no `on_unfocus` handler of its own to avoid getting stuck.
+**Every press gets its release, focus loss included.** A window that loses focus never hears
+about the keys released while it is in the background, so they are released when the focus
+goes: every key still held gets one `RELEASED`, routed exactly as a real release would be (the
+scene, then the focused drawable; a key the developer tools took stays theirs). These arrive
+before `window.on_unfocus()` runs. Ordinary keys come first, with `mcrfpy.keyboard`'s modifiers
+as they were held; then the modifier keys themselves, each clearing its own modifier. A
+`RELEASED` handler that presses another key (`automation.keyDown`) gets that key's release too,
+before `on_unfocus()`. A handler that makes another scene current during these releases sends
+the rest to the new scene, as real releases after a switch go. When the player comes back with
+a key still down, its real release is not delivered a second time, and the key is not
+"repeating": the next event of it is a `PRESSED`. So a hold-to-act control (start on `PRESSED`,
+commit on `RELEASED`) needs no `on_unfocus` handler of its own to avoid getting stuck.
+
+On the web the game reads its keys from the page's canvas, so the window's focus is the
+canvas's: a click on another element of the page (a text field, the playground's editor) is a
+focus loss as alt-tab is, with its releases and `on_unfocus()`, and `mcrfpy.window.focused` is
+`False` until the canvas is clicked again (`on_focus()`), even though the browser window still
+has the focus.
 
 Each scene has at most one focused drawable, `scene.focused`. It changes:
 

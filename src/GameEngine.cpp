@@ -1310,29 +1310,42 @@ bool GameEngine::releaseHeldKeys(mcrf::WindowInput& in, bool injected)
     // A window that loses focus never receives the releases of the keys held at that moment, so
     // the engine delivers them, each as the real release would go (#815). Non-modifier keys go
     // first, with the modifiers as held then; then the modifier keys, each release clearing its
-    // own bit (noteKeyModifiers), as a real one does.
+    // own bit (noteKeyModifiers), as a real one does. A release's callback may press another key
+    // (automation.keyDown): the game saw that PRESSED, so it gets its RELEASED too, in another
+    // round, until nothing is held. A callback that presses a key in every round would never let
+    // focus go; after kMaxRounds that is an error (fail early), and what is still held is
+    // forgotten without a release, as before #815.
     using Owner = mcrf::WindowInput::KeyOwner;
-    std::vector<mcrf::Key> keys;
+    constexpr int kMaxRounds = 16;
     auto modifier = [](int c) { return c >= mcrf::Key::LControl && c <= mcrf::Key::RSystem; };
-    for (int c = 0; c < mcrf::Key::KeyCount; ++c)
-        if (in.keys_held[c] && !modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
-    if (in.unknown_key_owner != Owner::None) keys.push_back(mcrf::Key::Unknown);
-    for (int c = 0; c < mcrf::Key::KeyCount; ++c)
-        if (in.keys_held[c] && modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
-    for (const mcrf::Key k : keys) {
-        const bool tracked = k != mcrf::Key::Unknown;
-        // a callback may have released it already (automation.keyUp in an earlier handler)
-        if (tracked ? !in.keys_held[k] : in.unknown_key_owner == Owner::None) continue;
-        mcrf::platform::RawEvent release;
-        release.type = RawType::KeyReleased;
-        release.key = k;
-        release.mods = in.mods;
-        routeEvent(release, injected, in.id);
-        if (tracked) in.focus_released[k] = true;
-        else in.unknown_focus_released = true;
-        if (McRFPy_API::exitPending()) return false;   // #557/#569: no further deliveries
+    for (int round = 0; round < kMaxRounds; ++round) {
+        std::vector<mcrf::Key> keys;
+        for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+            if (in.keys_held[c] && !modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+        if (in.unknown_key_owner != Owner::None) keys.push_back(mcrf::Key::Unknown);
+        for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+            if (in.keys_held[c] && modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+        if (keys.empty()) return true;
+        for (const mcrf::Key k : keys) {
+            const bool tracked = k != mcrf::Key::Unknown;
+            // a callback may have released it already (automation.keyUp in an earlier handler)
+            if (tracked ? !in.keys_held[k] : in.unknown_key_owner == Owner::None) continue;
+            mcrf::platform::RawEvent release;
+            release.type = RawType::KeyReleased;
+            release.key = k;
+            release.mods = in.mods;
+            routeEvent(release, injected, in.id);
+            if (tracked) in.focus_released[k] = true;
+            else in.unknown_focus_released = true;
+            if (McRFPy_API::exitPending()) return false;   // #557/#569: no further deliveries
+        }
     }
-    return true;
+    PyErr_Format(PyExc_RuntimeError,
+                 "focus loss: a key was pressed during each of %d rounds of releasing the held "
+                 "keys (an on_key that presses a key when one is released?); the keys still held "
+                 "are forgotten without a RELEASED", kMaxRounds);
+    mcrf::print_callback_error("on_key (focus-loss release)");
+    return !McRFPy_API::exitPending();
 }
 
 void GameEngine::routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window)
