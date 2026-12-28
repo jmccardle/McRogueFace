@@ -1,5 +1,6 @@
 #include "render/Geometry.h"   // #755 S3
 #include <climits>
+#include <cmath>
 #include "GridLayers.h"
 #include "TerminalLayer.h"
 #include "PyWrap.h"
@@ -12,6 +13,8 @@
 #include "PyTexture.h"
 #include "PyFOV.h"
 #include "PyPositionHelper.h"
+#include "PyAnimate.h"   // #701: animate("offset", ...)
+#include "PyVector.h"
 #include "PyHeightMap.h"
 #include "PythonObjectCache.h"
 #include <sstream>
@@ -308,6 +311,63 @@ void GridLayer::paintChunk(mcrf::render::RenderContext& ctx, int chunk_idx,
     ctx.draw(verts, texture, paint);
 }
 
+// #701: the layer's offset. Only where the chunks are composited changes, so the cached chunk
+// textures stay valid: the grid recomposites (markCompositeDirty reaches its views and their
+// cache_subtree ancestors) and no chunk is marked dirty.
+void GridLayer::setOffset(const mcrf::Vector2f& value) {
+    if (value == offset) return;
+    offset = value;
+    if (parent_grid) parent_grid->markCompositeDirty();
+}
+
+bool GridLayer::getProperty(const std::string& name, mcrf::Vector2f& value) const {
+    if (name != "offset") return false;
+    value = offset;
+    return true;
+}
+
+bool GridLayer::setProperty(const std::string& name, const mcrf::Vector2f& value) {
+    if (name != "offset") return false;
+    // An easing that overshoots stays finite between finite ends; a non-finite value is never
+    // stored (checkVec2Target refused it as an end).
+    if (!std::isfinite(value.x) || !std::isfinite(value.y)) return false;
+    setOffset(value);
+    return true;
+}
+
+bool GridLayer::checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const {
+    if (name == "offset" && (!std::isfinite(final_value.x) || !std::isfinite(final_value.y))) {
+        PyErr_SetString(PyExc_ValueError, "offset must be finite (the animation's end is not)");
+        return false;
+    }
+    return true;
+}
+
+// #701: a cell limit as an int. The view and the offset are finite, but their difference may
+// be far outside int range (a large offset): saturate, so the range is empty, never UB.
+static int floorCell(double v) {
+    constexpr double lim = static_cast<double>(INT_MAX / 2);
+    const double f = std::floor(v);
+    return static_cast<int>(f > lim ? lim : (f < -lim ? -lim : f));
+}
+
+bool GridLayer::visibleChunks(const ViewCells& view, ChunkRange& out) const {
+    // The view in the layer's own cells. Fractional edges floor: a cell is in view when any
+    // part of it is (the exclusive right/bottom limits carry the view's 2-cell margin).
+    const int x0 = floorCell(view.left - offset.x);
+    const int y0 = floorCell(view.top - offset.y);
+    const int x_limit = std::min(grid_x, floorCell(view.right - offset.x));
+    const int y_limit = std::min(grid_y, floorCell(view.bottom - offset.y));
+    // #536: x_limit / y_limit are exclusive cell limits, so the last visible chunk holds
+    // cell (limit - 1). An empty range (limit <= 0) draws nothing.
+    if (x_limit <= 0 || y_limit <= 0 || x0 >= grid_x || y0 >= grid_y) return false;
+    out.left = std::max(0, x0) / CHUNK_SIZE;
+    out.top = std::max(0, y0) / CHUNK_SIZE;
+    out.right = std::min(chunks_x - 1, (x_limit - 1) / CHUNK_SIZE);
+    out.bottom = std::min(chunks_y - 1, (y_limit - 1) / CHUNK_SIZE);
+    return out.left <= out.right && out.top <= out.bottom;
+}
+
 void GridLayer::drawChunk(mcrf::render::RenderContext& ctx, int chunk_idx, float dest_x, float dest_y, float zoom) {
     const mcrf::render::Target& target = chunk_textures[chunk_idx];
     mcrf::render::Sprite chunk_sprite;   // the whole chunk texture
@@ -505,19 +565,20 @@ void ColorLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chun
 
 void ColorLayer::render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
-                       int left_edge, int top_edge, int x_limit, int y_limit,
+                       const ViewCells& view,
                        float zoom, int cell_width, int cell_height) {
     if (!visible) return;
     syncDrawnCellSize(cell_width, cell_height);  // #454: another view may draw other cell sizes
 
-    // Calculate visible chunk range
-    int chunk_left = std::max(0, left_edge / CHUNK_SIZE);
-    int chunk_top = std::max(0, top_edge / CHUNK_SIZE);
-    // #536: x_limit / y_limit are exclusive cell limits, so the last visible chunk holds
-    // cell (limit - 1). An empty range (limit <= 0) draws nothing.
-    if (x_limit <= 0 || y_limit <= 0) return;
-    int chunk_right = std::min(chunks_x - 1, (x_limit - 1) / CHUNK_SIZE);
-    int chunk_bottom = std::min(chunks_y - 1, (y_limit - 1) / CHUNK_SIZE);
+    // Calculate visible chunk range (#701: in the layer's cells, moved by its offset)
+    ChunkRange range;
+    if (!visibleChunks(view, range)) return;
+    const int chunk_left = range.left, chunk_top = range.top;
+    const int chunk_right = range.right, chunk_bottom = range.bottom;
+    // #701: the offset moves the layer's cells within the grid's pixels; every position below
+    // is (cell * cell_size - left_spritepixels) * zoom, so moving the camera origin moves them all.
+    left_spritepixels -= offset.x * cell_width;
+    top_spritepixels -= offset.y * cell_height;
 
     // Iterate only over visible chunks
     for (int cy = chunk_top; cy <= chunk_bottom; ++cy) {
@@ -701,7 +762,7 @@ void TileLayer::renderChunkToTexture(mcrf::render::RenderContext& ctx, int chunk
 
 void TileLayer::render(mcrf::render::RenderContext& ctx,
                       float left_spritepixels, float top_spritepixels,
-                      int left_edge, int top_edge, int x_limit, int y_limit,
+                      const ViewCells& view,
                       float zoom, int cell_width, int cell_height) {
     auto texture = drawTexture();
     if (!visible || !texture) return;
@@ -713,14 +774,15 @@ void TileLayer::render(mcrf::render::RenderContext& ctx,
         drawn_with = texture;
     }
 
-    // Calculate visible chunk range
-    int chunk_left = std::max(0, left_edge / CHUNK_SIZE);
-    int chunk_top = std::max(0, top_edge / CHUNK_SIZE);
-    // #536: x_limit / y_limit are exclusive cell limits, so the last visible chunk holds
-    // cell (limit - 1). An empty range (limit <= 0) draws nothing.
-    if (x_limit <= 0 || y_limit <= 0) return;
-    int chunk_right = std::min(chunks_x - 1, (x_limit - 1) / CHUNK_SIZE);
-    int chunk_bottom = std::min(chunks_y - 1, (y_limit - 1) / CHUNK_SIZE);
+    // Calculate visible chunk range (#701: in the layer's cells, moved by its offset)
+    ChunkRange range;
+    if (!visibleChunks(view, range)) return;
+    const int chunk_left = range.left, chunk_top = range.top;
+    const int chunk_right = range.right, chunk_bottom = range.bottom;
+    // #701: the offset moves the layer's cells within the grid's pixels; every position below
+    // is (cell * cell_size - left_spritepixels) * zoom, so moving the camera origin moves them all.
+    left_spritepixels -= offset.x * cell_width;
+    top_spritepixels -= offset.y * cell_height;
 
     // Iterate only over visible chunks
     for (int cy = chunk_top; cy <= chunk_bottom; ++cy) {
@@ -897,7 +959,83 @@ PyObject* PyGridLayerAPI::TileLayer_edit(PyTileLayerObject* self, PyObject* Py_U
     return makeLayerEdit(self->data, (PyObject*)self);
 }
 
+// =============================================================================
+// #701: offset and animate(), shared by ColorLayer and TileLayer (and so TerminalLayer)
+// =============================================================================
+namespace {
+
+template <class Obj>
+PyObject* layer_get_offset(Obj* self, void*) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
+        return NULL;
+    }
+    return PyVector(self->data->offset).pyObject();
+}
+
+template <class Obj>
+int layer_set_offset(Obj* self, PyObject* value, void*) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
+        return -1;
+    }
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "offset cannot be deleted");
+        return -1;
+    }
+    mcrf::Vector2f v;
+    if (!mcrf::to_vector2f(value, v, "offset")) return -1;   // nan / inf: ValueError
+    self->data->setOffset(v);
+    return 0;
+}
+
+// The type name animate()'s errors give: what the layer is (a TerminalLayer's wrapper is a
+// PyTileLayerObject).
+const char* layer_type_name(const GridLayer& layer) {
+    if (layer.type == GridLayerType::Color) return "ColorLayer";
+    return dynamic_cast<const TerminalLayer*>(&layer) ? "TerminalLayer" : "TileLayer";
+}
+
+template <class Obj>
+PyObject* layer_animate(Obj* self, PyObject* args, PyObject* kwds) {
+    if (!self->data) {
+        PyErr_SetString(PyExc_RuntimeError, "Layer has no data");
+        return NULL;
+    }
+    std::shared_ptr<GridLayer> layer = self->data;
+    return mcrf::animate(layer, layer_type_name(*layer), args, kwds,
+        [](Animation& a, const std::shared_ptr<GridLayer>& t) { a.startLayer(t); });
+}
+
+}  // namespace
+
+#define MCRF_LAYER_OFFSET_TEXT \
+    "Where the layer is drawn (Vector), in grid cells, fractions allowed; " \
+        "default (0, 0). The layer's cell (x, y) draws at grid cell (x + offset.x, y + offset.y). " \
+        "Drawing only: at(), set() and the other data methods, GridPoint data and the grid's cell " \
+        "callbacks stay in their own cells. Changing it repaints no cached chunk. Animatable: " \
+        "layer.animate('offset', (x, y), duration). Raises ValueError for nan or inf."
+
+#define MCRF_LAYER_ANIMATE_BODY \
+        MCRF_SIG("(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None)", "Animation"), \
+        MCRF_DESC("Create and start an animation on this layer's property. The one animatable property is 'offset' (#701)."), \
+        MCRF_ARGS_START \
+        MCRF_ARG("property", "'offset'") \
+        MCRF_ARG("target", "Target offset in grid cells: a Vector or (x, y)") \
+        MCRF_ARG("duration", "Animation duration in seconds") \
+        MCRF_ARG("easing", "Easing function: Easing enum value, string name, or None for linear") \
+        MCRF_ARG("delta", "If True, target is relative to the current offset") \
+        MCRF_ARG("loop", "If True, the animation repeats from its start when it reaches the end") \
+        MCRF_ARG("callback", "Optional callable(target, property, value), invoked when the animation completes") \
+        MCRF_ARG("conflict_mode", "'replace' (default), 'queue', or 'error' if the property is already animating (as Frame.animate)") \
+        MCRF_ARG("hold", "Pose rate: seconds each value is held, or None (default) for continuous (as Frame.animate)") \
+        MCRF_RETURNS("Animation object for monitoring progress") \
+        MCRF_RAISES("ValueError", "If the name is not 'offset', or the end is not finite") \
+        MCRF_RAISES("TypeError", "If the target is not a Vector or (x, y)")
+
 PyMethodDef PyGridLayerAPI::ColorLayer_methods[] = {
+    {"animate", (PyCFunction)layer_animate<PyColorLayerObject>, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(ColorLayer, animate, MCRF_LAYER_ANIMATE_BODY)},
     {"edit", (PyCFunction)PyGridLayerAPI::ColorLayer_edit, METH_NOARGS,
      MCRF_METHOD(ColorLayer, edit,
          MCRF_SIG("()", "context manager"),
@@ -1017,6 +1155,8 @@ PyGetSetDef PyGridLayerAPI::ColorLayer_getsetters[] = {
     {"visible", (getter)PyGridLayerAPI::ColorLayer_get_visible,
                 (setter)PyGridLayerAPI::ColorLayer_set_visible,
      MCRF_PROPERTY(visible, "Whether the layer is rendered (bool)."), NULL},
+    {"offset", (getter)layer_get_offset<PyColorLayerObject>, (setter)layer_set_offset<PyColorLayerObject>,
+     MCRF_PROPERTY(offset, MCRF_LAYER_OFFSET_TEXT), NULL},
     {"grid_size", (getter)PyGridLayerAPI::ColorLayer_get_grid_size, NULL,
      MCRF_PROPERTY(grid_size, "Layer dimensions as (width, height) tuple (tuple, read-only)."), NULL},
     {"name", (getter)PyGridLayerAPI::ColorLayer_get_name, NULL,
@@ -1922,6 +2062,8 @@ PyObject* PyGridLayerAPI::ColorLayer_repr(PyColorLayerObject* self) {
 // =============================================================================
 
 PyMethodDef PyGridLayerAPI::TileLayer_methods[] = {
+    {"animate", (PyCFunction)layer_animate<PyTileLayerObject>, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(TileLayer, animate, MCRF_LAYER_ANIMATE_BODY)},
     {"edit", (PyCFunction)PyGridLayerAPI::TileLayer_edit, METH_NOARGS,
      MCRF_METHOD(TileLayer, edit,
          MCRF_SIG("()", "context manager"),
@@ -2001,6 +2143,8 @@ PyGetSetDef PyGridLayerAPI::TileLayer_getsetters[] = {
     {"visible", (getter)PyGridLayerAPI::TileLayer_get_visible,
                 (setter)PyGridLayerAPI::TileLayer_set_visible,
      MCRF_PROPERTY(visible, "Whether the layer is rendered (bool)."), NULL},
+    {"offset", (getter)layer_get_offset<PyTileLayerObject>, (setter)layer_set_offset<PyTileLayerObject>,
+     MCRF_PROPERTY(offset, MCRF_LAYER_OFFSET_TEXT), NULL},
     {"texture", (getter)PyGridLayerAPI::TileLayer_get_texture,
                 (setter)PyGridLayerAPI::TileLayer_set_texture,
      MCRF_PROPERTY(texture, "This layer's own tile atlas (Texture | None). None: it draws with its grid's texture, looked up each time it's drawn. Assign None to inherit again."), NULL},

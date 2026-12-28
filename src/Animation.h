@@ -16,6 +16,7 @@ class UIDrawable;
 class UIEntity;
 class AnimationSequence;  // #797
 namespace mcrf { class Entity3D; }
+class GridLayer;          // #701
 
 /**
  * ConflictMode - How to handle multiple animations on the same property (#120)
@@ -99,6 +100,9 @@ public:
 
     // Apply this animation to a 3D entity
     void startEntity3D(std::shared_ptr<mcrf::Entity3D> target);
+
+    // #701: apply this animation to a grid layer (ColorLayer, TileLayer, TerminalLayer: "offset")
+    void startLayer(std::shared_ptr<GridLayer> target);
     
     // #802: a queued animation leaving the queue starts now, as an immediate one does: its
     // start value is read again from the target it was started on (a bone component: the
@@ -162,6 +166,7 @@ public:
         if (auto sp = targetWeak.lock()) return sp.get();
         if (auto sp = entityTargetWeak.lock()) return sp.get();
         if (auto sp = entity3dTargetWeak.lock()) return sp.get();
+        if (auto sp = layerTargetWeak.lock()) return sp.get();
         return nullptr;
     }
     
@@ -180,6 +185,7 @@ private:
     std::weak_ptr<UIDrawable> targetWeak;
     std::weak_ptr<UIEntity> entityTargetWeak;
     std::weak_ptr<mcrf::Entity3D> entity3dTargetWeak;
+    std::weak_ptr<GridLayer> layerTargetWeak;   // #701
 
     // #342 - Fast path: a scalar-float animation (targetValue holds float) can
     // interpolate and apply directly, skipping the two per-frame std::variant
@@ -216,6 +222,7 @@ private:
     void applyValue(UIDrawable* target, const AnimationValue& value);
     void applyValue(UIEntity* entity, const AnimationValue& value);
     void applyValue(mcrf::Entity3D* entity, const AnimationValue& value);
+    void applyValue(GridLayer* layer, const AnimationValue& value);
     
     // Trigger callback when animation completes
     void triggerCallback();

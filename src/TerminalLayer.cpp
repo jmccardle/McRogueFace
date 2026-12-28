@@ -1973,7 +1973,7 @@ void TerminalLayer::drawCursor(mcrf::render::RenderContext& ctx, float left_spri
 
 void TerminalLayer::render(mcrf::render::RenderContext& ctx,
                            float left_spritepixels, float top_spritepixels,
-                           int left_edge, int top_edge, int x_limit, int y_limit,
+                           const ViewCells& view,
                            float zoom, int cell_width, int cell_height) {
     try {
         sync(false);
@@ -1988,11 +1988,15 @@ void TerminalLayer::render(mcrf::render::RenderContext& ctx,
         std::fill(chunk_dirty.begin(), chunk_dirty.end(), true);
         drawn_with = texture;
     }
-    if (x_limit <= 0 || y_limit <= 0) return;
-    const int chunk_left = std::max(0, left_edge / CHUNK_SIZE);
-    const int chunk_top = std::max(0, top_edge / CHUNK_SIZE);
-    const int chunk_right = std::min(chunks_x - 1, (x_limit - 1) / CHUNK_SIZE);
-    const int chunk_bottom = std::min(chunks_y - 1, (y_limit - 1) / CHUNK_SIZE);
+    // #701: the visible chunks in the layer's cells, moved by its offset. The offset moves the
+    // camera origin the cells (and the cursor) are placed against, never the chunk contents.
+    ChunkRange range;
+    const bool any_chunk = visibleChunks(view, range);
+    left_spritepixels -= offset.x * cell_width;
+    top_spritepixels -= offset.y * cell_height;
+    if (!any_chunk) return;   // no cell of this layer is in view, so neither is the cursor
+    const int chunk_left = range.left, chunk_top = range.top;
+    const int chunk_right = range.right, chunk_bottom = range.bottom;
 
     for (int cy = chunk_top; cy <= chunk_bottom; ++cy) {
         for (int cx = chunk_left; cx <= chunk_right; ++cx) {

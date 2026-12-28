@@ -4,6 +4,7 @@
 #include "UIDrawable.h"
 #include "UIEntity.h"
 #include "3d/Entity3D.h"
+#include "GridLayers.h"   // #701: layer targets
 #include "PyAnimation.h"
 #include "AnimationSequence.h"
 #include "McRFPy_API.h"
@@ -174,6 +175,26 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     }
 }
 
+void Animation::startLayer(std::shared_ptr<GridLayer> target) {
+    if (!target) return;
+
+    layerTargetWeak = target;
+    elapsed = 0.0f;
+    originSet = false;   // #806
+    callbackTriggered = false;
+
+    readProperty(*target, targetProperty, targetValue, startValue);
+
+    if (duration <= 0.0f) {
+        AnimationValue finalValue = interpolate(easingFunc(1.0f));
+        applyValue(target.get(), finalValue);
+        if (pythonCallback && !callbackTriggered) {
+            triggerCallback();
+        }
+        callbackTriggered = true;
+    }
+}
+
 // #802: the end a delta animation reaches from `start`, checked by the target as animate()
 // checks it (PyAnimate.h: float, Vector2f and AnimVec3 ends). False with the error set.
 template <class Target>
@@ -230,6 +251,7 @@ bool Animation::recaptureStart() {
     if (auto target = targetWeak.lock()) return restart(*target);
     if (auto entity = entityTargetWeak.lock()) return restart(*entity);
     if (auto entity3d = entity3dTargetWeak.lock()) return restart(*entity3d);
+    if (auto layer = layerTargetWeak.lock()) return restart(*layer);
     return true;
 }
 
@@ -260,7 +282,8 @@ void AnimationManager::reportStartErrors(std::vector<PyObject*>& errors) {
 }
 
 bool Animation::hasValidTarget() const {
-    return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired();
+    return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired()
+        || !layerTargetWeak.expired();
 }
 
 void Animation::clearCallback() {
@@ -296,6 +319,10 @@ void Animation::complete() {
         AnimationValue finalValue = interpolate(finalT);
         applyValue(entity3d.get(), finalValue);
     }
+    else if (auto layer = layerTargetWeak.lock()) {
+        AnimationValue finalValue = interpolate(finalT);
+        applyValue(layer.get(), finalValue);
+    }
 }
 
 void Animation::stop() {
@@ -314,9 +341,10 @@ bool Animation::update(float deltaTime) {
     std::shared_ptr<UIDrawable> target = targetWeak.lock();
     std::shared_ptr<UIEntity> entity = entityTargetWeak.lock();
     std::shared_ptr<mcrf::Entity3D> entity3d = entity3dTargetWeak.lock();
+    std::shared_ptr<GridLayer> layer = layerTargetWeak.lock();   // #701
 
     // If all are null, target was destroyed
-    if (!target && !entity && !entity3d) {
+    if (!target && !entity && !entity3d && !layer) {
         return false;  // Remove this animation
     }
 
@@ -333,6 +361,8 @@ bool Animation::update(float deltaTime) {
                 applyValue(entity.get(), finalValue);
             } else if (entity3d) {
                 applyValue(entity3d.get(), finalValue);
+            } else if (layer) {
+                applyValue(layer.get(), finalValue);
             }
             // Trigger callback
             if (pythonCallback) {
@@ -374,6 +404,8 @@ bool Animation::update(float deltaTime) {
             entity->setProperty(targetProperty, v);
         } else if (entity3d) {
             entity3d->setProperty(targetProperty, v);
+        } else if (layer) {
+            layer->setProperty(targetProperty, v);
         }
     } else {
         AnimationValue currentValue = interpolate(easedT);
@@ -383,6 +415,8 @@ bool Animation::update(float deltaTime) {
             applyValue(entity.get(), currentValue);
         } else if (entity3d) {
             applyValue(entity3d.get(), currentValue);
+        } else if (layer) {
+            applyValue(layer.get(), currentValue);
         }
     }
 
@@ -610,6 +644,17 @@ void Animation::applyValue(mcrf::Entity3D* entity, const AnimationValue& value) 
     writeProperty(*entity, targetProperty, value);
 }
 
+void Animation::applyValue(GridLayer* layer, const AnimationValue& value) {
+    if (layer) writeProperty(*layer, targetProperty, value);
+}
+
+// #701: a layer target's wrapper. A layer in a grid has a pinned wrapper (#651), and one that
+// is not is alive only through its wrapper, so the live one is the layer's own object.
+static PyObject* convertLayerToPython(const std::shared_ptr<GridLayer>& layer) {
+    if (PyObject* live = mcrf::live_wrapper(layer->serial_number)) return live;
+    return PyGridLayerAPI::pyobject_for(layer, nullptr);
+}
+
 // #229 - Helper to convert UIDrawable target to Python object
 static PyObject* convertDrawableToPython(std::shared_ptr<UIDrawable> drawable) {
     return mcrf::to_python(drawable);
@@ -685,6 +730,8 @@ void Animation::triggerCallback() {
         targetObj = convertEntityToPython(entity);
     } else if (auto entity3d = entity3dTargetWeak.lock()) {
         targetObj = convertEntity3DToPython(entity3d);
+    } else if (auto layer = layerTargetWeak.lock()) {
+        targetObj = convertLayerToPython(layer);
     } else {
         targetObj = Py_NewRef(Py_None);
     }

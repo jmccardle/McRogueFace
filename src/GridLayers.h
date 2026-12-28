@@ -38,6 +38,38 @@ public:
     GridData* parent_grid;   // Parent grid reference (#252: GridData, not UIGrid)
     bool visible;          // Visibility flag
 
+    // #701: where the layer is drawn, in grid cells (fractions allowed): layer cell (x, y)
+    // draws at grid position (x + offset.x, y + offset.y). Drawing only: the layer's data,
+    // GridPoint data and the grid's cell callbacks stay in their own cells. Finite (the
+    // setters check). Changed only by setOffset(), which recomposites and repaints no chunk.
+    mcrf::Vector2f offset{0.0f, 0.0f};
+    void setOffset(const mcrf::Vector2f& value);
+
+    // #701: the view a layer is drawn into, in grid cells: [left, right) x [top, bottom),
+    // unclamped (the view's 2-cell margin included). visibleChunks() moves it into the
+    // layer's own cells by `offset` (floor), clamps it to the layer, and gives the inclusive
+    // chunk range; false when no chunk of the layer is in view.
+    struct ViewCells { double left, top, right, bottom; };
+    struct ChunkRange { int left, top, right, bottom; };
+    bool visibleChunks(const ViewCells& view, ChunkRange& out) const;
+
+    // #701: animate("offset", ...) (PyAnimate.h's target interface). "offset" is the one
+    // animatable property; every other name and type answers false.
+    bool hasProperty(const std::string& name) const { return name == "offset"; }
+    bool getProperty(const std::string& name, mcrf::Vector2f& value) const;
+    bool getProperty(const std::string&, float&) const { return false; }
+    bool getProperty(const std::string&, int&) const { return false; }
+    bool getProperty(const std::string&, mcrf::Color&) const { return false; }
+    bool getProperty(const std::string&, std::string&) const { return false; }
+    bool setProperty(const std::string& name, const mcrf::Vector2f& value);
+    bool setProperty(const std::string&, float) { return false; }
+    bool setProperty(const std::string&, int) { return false; }
+    bool setProperty(const std::string&, const mcrf::Color&) { return false; }
+    bool setProperty(const std::string&, const std::string&) { return false; }
+    bool checkFloatTarget(const std::string&, float) const { return true; }
+    // A delta end beyond float range is a ValueError, as assigning it is.
+    bool checkVec2Target(const std::string& name, const mcrf::Vector2f& final_value) const;
+
     // Chunk dimensions
     int chunks_x, chunks_y;
 
@@ -118,7 +150,7 @@ public:
     // Uses cached chunk textures, only re-renders visible dirty chunks
     virtual void render(mcrf::render::RenderContext& ctx,
                        float left_spritepixels, float top_spritepixels,
-                       int left_edge, int top_edge, int x_limit, int y_limit,
+                       const ViewCells& view,
                        float zoom, int cell_width, int cell_height) = 0;
 
     // Resize the layer (reallocates storage and reinitializes chunks)
@@ -180,7 +212,7 @@ public:
 
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
-               int left_edge, int top_edge, int x_limit, int y_limit,
+               const ViewCells& view,
                float zoom, int cell_width, int cell_height) override;
 
     void resize(int new_grid_x, int new_grid_y) override;
@@ -217,7 +249,7 @@ public:
 
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
-               int left_edge, int top_edge, int x_limit, int y_limit,
+               const ViewCells& view,
                float zoom, int cell_width, int cell_height) override;
 
     void resize(int new_grid_x, int new_grid_y) override;
@@ -384,12 +416,14 @@ namespace mcrfpydef {
                            "    z_index (int): Layer z-order relative to entities (read/write)\n"
                            "    name (str): Layer name for lookup (read-only)\n"
                            "    visible (bool): Whether layer is rendered (read/write)\n"
+                           "    offset (Vector): Where the layer is drawn, in grid cells (read/write, animatable)\n"
                            "    grid_size (tuple): Layer dimensions as (width, height) (read-only)\n"
                            "    grid (Grid): Parent Grid or None. Setting manages layer association.\n\n"
                            "Methods:\n"
                            "    at(pos) -> Color: Get the color at cell position pos (a tuple/Vector, or at(x, y))\n"
                            "    set(pos, color): Set the color at cell position pos\n"
                            "    fill(color): Fill the entire layer with a single color\n"
+                           "    animate('offset', target, duration, ...): Animate the offset (as Frame.animate)\n"
                            "    layer[x, y] -> Color: Get the color at cell (x, y); layer[x, y] = color sets it\n"
                            "        (key must be a 2-tuple of ints)\n"
                            "    fill_rect((x, y), (w, h), color): Fill the rectangle at (x, y) of size (w, h) with a color.\n"
@@ -466,6 +500,7 @@ namespace mcrfpydef {
                            "    z_index (int): Layer z-order relative to entities (read/write)\n"
                            "    name (str): Layer name for lookup (read-only)\n"
                            "    visible (bool): Whether layer is rendered (read/write)\n"
+                           "    offset (Vector): Where the layer is drawn, in grid cells (read/write, animatable)\n"
                            "    texture (Texture | None): Its own atlas; None draws with the grid's\n"
                            "    grid_size (tuple): Layer dimensions as (width, height) (read-only)\n"
                            "    grid (Grid): Parent Grid or None. Setting manages layer association.\n\n"
@@ -473,6 +508,7 @@ namespace mcrfpydef {
                            "    at(pos) -> int: Get the tile index at cell position pos (a tuple/Vector, or at(x, y))\n"
                            "    set(pos, index): Set the tile index at cell position pos\n"
                            "    fill(index): Fill the entire layer with a single tile index\n"
+                           "    animate('offset', target, duration, ...): Animate the offset (as Frame.animate)\n"
                            "    layer[x, y] -> int: Get the tile index at cell (x, y); layer[x, y] = index sets it\n"
                            "        (key must be a 2-tuple of ints)\n"
                            "    fill_rect((x, y), (w, h), index): Fill the rectangle at (x, y) of size (w, h) with a\n"

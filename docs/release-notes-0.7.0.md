@@ -64,6 +64,11 @@ turning parent; for world-space particles, make the emitter a sibling.
 
 ## New
 
+- `layer.offset` (#701) on `ColorLayer`, `TileLayer` and `TerminalLayer`: where the layer is
+  drawn, in grid cells (fractions allowed). Cell `(x, y)` of the layer draws at grid cell
+  `(x + offset.x, y + offset.y)`; its data, `GridPoint` data and the grid's cell callbacks stay
+  in their own cells. Layers have `animate()` for it: `layer.animate("offset", (4, 0), 1.0)`.
+  Changing it repaints no cached chunk ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)).
 - `Window.scene`, the window's scene; `mcrfpy.current_scene` is the same property.
 - The web plays FLAC and MP3 as well as WAV and OGG, and `Music.duration` is the file's there.
 - On the web, `vsync` is stored and has no effect (the browser presents in step with the

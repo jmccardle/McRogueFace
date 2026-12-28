@@ -517,13 +517,18 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     {   // #755: layers, entities, children and the overlay draw into the raster, cleared with the fill
         auto pass = ctx.beginPass(*activeTexture, clear_fill,
                                   mcrf::render::View::pixels(activeTexture->size()));
+        // #701: the view in grid cells, unclamped, for each layer to move by its own offset
+        // (GridLayer::visibleChunks): the same edges and 2-cell margin as x_limit / y_limit.
+        const GridLayer::ViewCells layer_view{
+            left_edge, top_edge,
+            static_cast<double>(left_edge) + width_sq + 2, static_cast<double>(top_edge) + height_sq + 2};
         // Render layers below entities (z_index <= 0)
         grid_data->sortLayers();
         int layers_drawn = 0;
         for (auto& layer : grid_data->layers) {
             if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
-            layer->render(ctx, left_spritepixels, top_spritepixels,
-                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            layer->render(ctx, left_spritepixels, top_spritepixels, layer_view,
+                         zoom, cell_width, cell_height);
             ++layers_drawn;
         }
 
@@ -557,8 +562,8 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // Render layers above entities (z_index > 0)
         for (auto& layer : grid_data->layers) {
             if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
-            layer->render(ctx, left_spritepixels, top_spritepixels,
-                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            layer->render(ctx, left_spritepixels, top_spritepixels, layer_view,
+                         zoom, cell_width, cell_height);
             ++layers_drawn;
         }
 

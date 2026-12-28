@@ -92,6 +92,43 @@ Panning or zooming `grid` (`grid.center = ...`, `grid.zoom = ...`) moves `marker
 along with the world; `health_bar` never moves, because it belongs to `overlay`, not
 to `grid`.
 
+## Layer offsets (#701)
+
+Every layer of a grid shares the grid's origin unless it has an **offset**: `layer.offset` is a
+`Vector` in **grid cells**, fractions allowed, default `(0, 0)`, on `ColorLayer`, `TileLayer` and
+`TerminalLayer`. The layer's cell `(x, y)` is drawn at grid cell `(x + offset.x, y + offset.y)`,
+so it pans, zooms and turns with the camera like the rest of the grid, and at `zoom` 2 an offset
+of `0.5` is half a cell, whatever the cell size in pixels.
+
+The offset is a **drawing** property:
+
+- `layer.at()`, `layer.set()`, `layer[x, y]`, `fill_rect`, `edit()` and the other data methods
+  stay in the layer's own cells;
+- `GridPoint` data (`grid.at(x, y)`: walkable, transparent, the layer values by name), FOV,
+  pathfinding, the perspective overlay and the grid's `on_cell_click` / `on_cell_enter` stay on
+  the grid's cells;
+- a cell drawn outside the grid's `grid_size` is drawn if it is in view, as an entity outside
+  the grid is; a layer keeps its own size.
+
+Changing the offset recomposites the grid and repaints no cached chunk, so it is cheap to change
+every frame. It animates like any `Vector` property:
+
+```python
+import mcrfpy
+
+grid = mcrfpy.Grid(grid_size=(20, 15), pos=(0, 0), size=(320, 240),
+                   texture=mcrfpy.default_texture)
+clouds = mcrfpy.ColorLayer(z_index=1, name="clouds")
+grid.add_layer(clouds)
+clouds.fill_rect((2, 2), (4, 2), mcrfpy.Color(255, 255, 255, 96))
+
+clouds.offset = (0.5, 0.25)                      # half a cell right, a quarter down
+clouds.animate("offset", (3, 0), 2.0, delta=True)  # drift three cells right over 2 s
+```
+
+A `TerminalLayer` mapped from a pointer position by your own code (the `to_cell()` helper in
+[terminal.md](terminal.md)) subtracts the offset: `x - term.offset.x`, `y - term.offset.y`.
+
 ## See also
 
 - `Grid.children` / `Frame.children` docstrings (`mcrfpy.Grid.children.__doc__`,
