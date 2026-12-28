@@ -416,8 +416,11 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
     {"align", (getter)UIDrawable::get_align, (setter)UIDrawable::set_align, \
      MCRF_PROPERTY(align, \
          "Alignment relative to parent bounds (Alignment enum or None). " \
-         "When set, position is automatically calculated when parent is assigned or resized. " \
-         "Set to None to disable alignment and use manual positioning." \
+         "When set, pos is recalculated when the parent is assigned or resized, on realign(), and when " \
+         "align, a margin or origin changes. Alignment places the drawn box at rotation 0 (a Caption's glyph " \
+         "box, a Circle's or Line's extent), so pos is that box's top-left plus S * origin: an origin never moves " \
+         "an aligned drawable, and rotation turns it about origin in place. Writing pos moves it until the next " \
+         "realignment. Set to None to disable alignment and use manual positioning." \
      ), (void*)type_enum}, \
     {"margin", (getter)UIDrawable::get_margin, (setter)UIDrawable::set_margin, \
      MCRF_PROPERTY(margin, \

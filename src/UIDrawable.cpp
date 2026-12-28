@@ -488,6 +488,8 @@ void UIDrawable::assignRotation(float degrees) {
 
 void UIDrawable::assignOrigin(mcrf::Vector2f o) {
     origin = o;
+    // #792: alignment places the drawn box, which origin moves relative to pos: keep it there.
+    if (align_type != AlignmentType::NONE) applyAlignment();
     markDirty();
 }
 
@@ -2314,21 +2316,17 @@ void UIDrawable::applyAlignment() {
             return;
     }
 
-    // For most drawables, position IS the bounding box top-left corner
-    // But for Circle and Arc, position is the center, and for Line the midpoint
-    // (#426), so we need to adjust
-    float offset_x = 0.0f;
-    float offset_y = 0.0f;
+    // #792: (x, y) is where the drawn box goes, at rotation 0. That box is the layout box moved
+    // by anchorShift() (-S * origin), and it sits at a fixed offset from `position` (zero for a
+    // box; a Circle's / Arc's centre, a Line's midpoint, a Caption's glyph box -- baseline shift
+    // included, #692 item 3). So `position` = (x, y) + that offset + S * origin: an aligned
+    // drawable with an origin lands where alignment says, and rotation then turns it about
+    // origin there. Origin (0, 0) gives the pre-#792 position bit for bit (shift is -0).
+    const mcrf::Vector2f shift = anchorShift();
+    const float offset_x = position.x - self_bounds.left;
+    const float offset_y = position.y - self_bounds.top;
 
-    auto dtype = derived_type();
-    if (dtype == PyObjectsEnum::UICIRCLE || dtype == PyObjectsEnum::UIARC ||
-        dtype == PyObjectsEnum::UILINE) {
-        // offset = position - bounds.topLeft
-        offset_x = position.x - self_bounds.left;
-        offset_y = position.y - self_bounds.top;
-    }
-
-    assignPosition(mcrf::Vector2f(x + offset_x, y + offset_y));
+    assignPosition(mcrf::Vector2f(x + offset_x - shift.x, y + offset_y - shift.y));
 }
 
 void UIDrawable::setAlignment(AlignmentType align) {
