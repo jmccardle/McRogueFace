@@ -525,6 +525,12 @@ public:
 
     virtual void move(float dx, float dy) = 0;     // #98 - move by offset
     virtual void resize(float w, float h) = 0;     // #98 - resize to dimensions
+    // #749: the box this drawable lives in was resized: its parent's (UIFrame::resize,
+    // UIGridView::applySize), the game resolution for a scene's own children
+    // (GameEngine::setGameResolution), or the engine overlay's window. Alignment is re-applied
+    // by those callers already; this is for drawables that keep themselves inside it (a Panel
+    // with keep_inside, every Panel on the engine overlay). Default: nothing.
+    virtual void containerResized() {}
 
     // #812: global_bounds is the axis-aligned box of what is drawn, in game coordinates: the
     // local shape taken through the whole chain, never a box of drawnBounds()' box (under a turned

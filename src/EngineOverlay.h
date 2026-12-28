@@ -75,7 +75,9 @@ public:
     // (mcrf::bubble), in window pixels. Pass when nothing is focused.
     InputResult routeFocusChain(WindowInput& in, const InputEvent& ev);
 
-    // The window was resized (or created): the root spans `size` window pixels.
+    // The window was resized (or created): the root spans `size` window pixels. Its content is
+    // told (UIDrawable::containerResized, through UIFrame::resize): every Panel on the overlay
+    // is re-fitted inside the window (#749).
     void resize(mcrf::Vector2u size);
     // #755 S5: the overlay's own pass on the backbuffer (after the scene's, never in a
     // screenshot): window pixels, the root's size over the whole of a target of `target` size.
