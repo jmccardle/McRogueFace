@@ -25,6 +25,14 @@
 //     fills the body) resizes the panel by a captured left drag; the top-left corner stays, the
 //     size stops at a minimum (the title bar and one row) and, under the engine overlay, at the
 //     window's edge. Hidden while minimized. A subclass's resize() sees every step.
+//   - re-fit (#749): a panel on the engine overlay, or one with keep_inside, is brought back
+//     inside its container when that is resized (containerResized): moved first, then shrunk if
+//     larger, never below minimumSize(); a minimum larger than the container keeps the top-left
+//     at the container's top-left. The container is the box `align` uses (the parent's unrotated
+//     local box; the game resolution in a scene; the window on the overlay). A keep_inside panel's
+//     drags (title bar and grip) stop at the container's edges too.
+//   - on_resize(size) / resize_hook: after every change of the expanded size (an assignment, the
+//     grip, a re-fit), once per change; never for the constructor's size or a minimize.
 // Under the engine overlay a drag is clamped so the title bar stays reachable. Colours come
 // from the theme (title_bg[_focused], title_text[_focused], panel_bg, panel_outline[_focused]),
 // read live; "focused" means the root's focus is the panel or a descendant.
@@ -95,7 +103,8 @@ public:
     mcrf::FloatRect localBounds() const override;
     mcrf::FloatRect layoutBounds() const override;
     void move(float dx, float dy) override { position += {dx, dy}; }
-    void resize(float w, float h) override;    // the expanded size (what restoring shows)
+    void resize(float w, float h) override;    // the expanded size (what restoring shows); on_resize
+    void containerResized() override;          // #749: re-fit when on the overlay or keep_inside
     unsigned sharedProperties() const override {
         return SHARED_POSITION | SHARED_SIZE | SHARED_OPACITY | SHARED_Z_INDEX;
     }
@@ -125,6 +134,14 @@ public:
     // the window, then resize() (virtual: a subclass lays itself out).
     void userResize(mcrf::Vector2f size);
     mcrf::Vector2f minimumSize();
+    // #749: keep the panel inside its container (re-fit on every resize of it; at once when
+    // turned on; a title-bar drag stops at its edges, as the grip does). Overlay panels always
+    // re-fit on a resize, whatever this says, and keep their drag rule (the title bar reachable).
+    bool keepInside() const { return keep_inside_; }
+    void setKeepInside(bool on);
+    // Bring the panel inside its container now (see the header comment). No container: nothing.
+    void refit();
+    bool onOverlay() const;                     // a direct child of an engine overlay's root
     // Minimize or restore. `notify`: on_minimize / minimize_hook run after (they report a state
     // change, whoever made it: the panel's own input, the property, C++). Only the constructor's
     // minimized= passes false.
@@ -156,8 +173,10 @@ public:
     // Results. Python's on_close / on_minimize take precedence over the native hooks.
     std::function<bool()> close_hook;           // truthy: handled (the panel stays)
     std::function<void(bool)> minimize_hook;
+    std::function<void(mcrf::Vector2f)> resize_hook;   // #749: the new expanded size
     std::unique_ptr<PyCallable> on_close;
     std::unique_ptr<PyCallable> on_minimize;
+    std::unique_ptr<PyCallable> on_resize;      // #749; a Python subclass's method counts too
 
     // ---- Python API ----------------------------------------------------------------------
     static int init(PyUIPanelObject* self, PyObject* args, PyObject* kwds);
@@ -171,6 +190,10 @@ private:
     bool inTitleBar(mcrf::Vector2f local);
     void clampToOverlay(mcrf::WindowId window);
     void minimizeChanged();                     // on_minimize / minimize_hook
+    void sizeChanged();                         // #749: on_resize / resize_hook
+    bool containerSize(mcrf::Vector2f& out) const;   // #749: the box a re-fit keeps it in
+    bool quiet_resize_ = false;                 // the constructor's size is not a change
+    bool keep_inside_ = false;
 
     std::weak_ptr<UIPanel> self_;
     mcrf::Vector2f expanded_{400.f, 300.f};
@@ -222,7 +245,7 @@ namespace mcrfpydef {
         .tp_doc = PyDoc_STR(
             "Panel(pos=None, size=None, title='', closable=True, minimizable=True, minimized=False, "
             "focus_target=None, buttons=(), on_close=None, on_minimize=None, raise_on_press=True, theme=None, "
-            "font=None, font_size=None, resizable=False, **kwargs)\n\n"
+            "font=None, font_size=None, resizable=False, keep_inside=False, on_resize=None, **kwargs)\n\n"
             "A titled window (EXPERIMENTAL, #730; guide: docs/widgets.md). Put drawables in panel.content (a Frame below the\n"
             "title bar, clipping its children). Any left press in the panel raises it above its siblings,\n"
             "even one a child takes (the child still gets it);\n"
@@ -230,8 +253,9 @@ namespace mcrfpydef {
             "drag moves it. A right click on the title bar minimizes or restores it. The close button\n"
             "calls on_close(); unless that returns True the panel hides (visible = False). Nothing\n"
             "depends on how fast you click. The title bar shows whether the panel or something in it\n"
-            "has the focus. With resizable=True a corner grip resizes it by dragging. Colours come from the\n"
-            "theme, read live.\n\n"
+            "has the focus. With resizable=True a corner grip resizes it by dragging; on_resize(size) reports\n"
+            "every change of its size. With keep_inside=True it is brought back inside its parent (or the game\n"
+            "resolution) when that shrinks. Colours come from the theme, read live.\n\n"
             "Args:\n"
             "    pos (Vector): Top-left corner. Default (0, 0).\n"
             "    size (Vector): Size in pixels, title bar included. Default (400, 300).\n"
@@ -245,6 +269,9 @@ namespace mcrfpydef {
             "    on_minimize (callable): on_minimize(minimized) after it is minimized or restored.\n"
             "    raise_on_press (bool): Any left press in it raises the panel (z_index). Default True.\n"
             "    resizable (bool): Show a corner grip that resizes the panel by dragging. Default False.\n"
+            "    keep_inside (bool): Re-fit inside the parent's box (in a scene: the game resolution) when\n"
+            "        it is resized. Default False; panels of the developer tools always re-fit.\n"
+            "    on_resize (callable): on_resize(size: Vector) after each change of the panel's size.\n"
             "    theme (Theme | None): Own theme; None uses mcrfpy.theme.\n"
             "    font (Font | None), font_size (int | None): The title's, overriding the theme's.\n\n"
             "Keyword Args:\n"

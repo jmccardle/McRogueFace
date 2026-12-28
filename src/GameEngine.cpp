@@ -2154,8 +2154,20 @@ void GameEngine::setFramerateLimit(unsigned int limit)
 }
 
 void GameEngine::setGameResolution(mcrf::EngineWindow& w, unsigned int width, unsigned int height) {
+    const bool changed = w.game_resolution != mcrf::Vector2u(width, height);
     w.game_resolution = mcrf::Vector2u(width, height);
     w.updateViewport();
+    // #749: a scene's own children live in the game resolution (the box `align` uses, the main
+    // window's): the ones that keep themselves inside it re-fit, in every scene (one not shown
+    // yet is shown at the new resolution).
+    if (!changed || &w != &mainWindow()) return;
+    std::vector<std::shared_ptr<UIDrawable>> tops;
+    for (auto& [name, scene] : scenes)
+        if (scene && scene->ui_elements) tops.insert(tops.end(), scene->ui_elements->begin(), scene->ui_elements->end());
+    for (auto& d : tops) {   // a copy: a re-fit's on_resize may change the lists
+        if (McRFPy_API::exitPending()) return;
+        if (d) d->containerResized();
+    }
 }
 
 void GameEngine::setViewportMode(mcrf::EngineWindow& w, ViewportMode mode) {

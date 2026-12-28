@@ -338,6 +338,41 @@ def recipe_panel(ns):
     check(inv.visible, "panel: a truthy on_close keeps it")
 
 
+def recipe_panel_refit(ns):
+    side, scene = ns["side"], ns["scene"]
+    TH = side.title_height
+    body = side.body
+    check(tuple(body.size) == (292, 400 - TH - 8), f"panel_refit: the body is laid out at the start ({body.size})")
+    grip = (side.x + side.w - 3, side.y + side.h - 3)
+    automation.mouseDown(grip)
+    automation.moveTo((grip[0] + 40, grip[1] + 30))
+    automation.mouseUp()
+    check((side.w, side.h) == (340, 430) and tuple(body.size) == (332, 430 - TH - 8),
+          f"panel_refit: the grip resizes it and on_resize lays out the body ({side.w}, {side.h}, {body.size})")
+    grip = (side.x + side.w - 3, side.y + side.h - 3)
+    automation.mouseDown(grip)
+    automation.moveTo((grip[0] + 200, grip[1]))
+    automation.mouseUp()
+    check(side.x + side.w == 1024, f"panel_refit: the grip stops at the game resolution's edge ({side.x} + {side.w})")
+    side.w = 340
+    win = mcrfpy.window
+    old = win.game_resolution
+    try:
+        win.game_resolution = (800, 600)
+        check((side.x, side.y, side.w, side.h) == (460, 100, 340, 430),
+              f"panel_refit: a smaller game resolution moves it inside ({side.x}, {side.y}, {side.w}, {side.h})")
+        win.game_resolution = (800, 400)
+        check((side.y, side.h) == (0, 400) and body.h == 400 - TH - 8,
+              f"panel_refit: a shorter one shrinks it, and the body follows ({side.y}, {side.h}, {body.h})")
+    finally:
+        win.game_resolution = old
+    bar = (side.x + 20, side.y + TH / 2)
+    automation.mouseDown(bar)
+    automation.moveTo((bar[0] + 900, bar[1]))
+    automation.mouseUp()
+    check(side.x + side.w == 1024, f"panel_refit: a title-bar drag stops at the edge too ({side.x})")
+
+
 def recipe_scroll_view(ns):
     book, chosen = ns["book"], ns["chosen"]
     check(tuple(book.content_size) == (240, 958), f"scroll_view: content_size ({tuple(book.content_size)})")

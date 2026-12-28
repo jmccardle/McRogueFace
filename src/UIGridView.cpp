@@ -111,10 +111,12 @@ void UIGridView::applySize(float w, float h)
     // #364: aligned children re-anchor against the widget's new bounds. This ran in
     // PyGridData::resize before children moved to the view; it belongs here now.
     if (children) {
-        for (auto& child : *children) {
+        const auto kids = *children;   // #749: a re-fit's on_resize may change the list
+        for (auto& child : kids) {
             if (child->getAlignment() != AlignmentType::NONE) {
                 child->applyAlignment();
             }
+            child->containerResized();   // #749: a Panel with keep_inside re-fits
         }
     }
 }

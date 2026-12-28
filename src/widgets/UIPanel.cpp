@@ -113,8 +113,98 @@ mcrf::FloatRect UIPanel::layoutBounds() const
 
 void UIPanel::resize(float w, float h)
 {
+    const mcrf::Vector2f old = expanded_;
     expanded_ = {std::max(0.f, w), std::max(0.f, h)};
     layout();
+    if (expanded_ != old && !quiet_resize_ && !McRFPy_API::exitPending()) sizeChanged();
+}
+
+void UIPanel::sizeChanged()
+{
+    // A Python subclass's on_resize method counts, and an instance's attribute wins over it
+    // (the input rule, docs/input.md): read through the wrapper. Otherwise the property.
+    PyRef cb;
+    PyRef self{is_python_subclass && mcrf::python_alive() ? mcrf::live_wrapper(serial_number) : nullptr};
+    if (self) {
+        cb = PyRef(PyObject_GetAttrString(self.get(), "on_resize"));
+        if (!cb) {
+            mcrf::print_callback_error("Panel on_resize");
+            return;
+        }
+    } else if (on_resize && !on_resize->isNone()) {
+        cb = PyRef(Py_NewRef(on_resize->borrow()));
+    }
+    if (cb && cb.get() != Py_None) {
+        PyRef size(PyObject_CallFunction((PyObject*)&mcrfpydef::PyVectorType, "ff", expanded_.x, expanded_.y));
+        if (!size) {
+            mcrf::print_callback_error("Panel on_resize");
+            return;
+        }
+        W::callIgnoringResult(cb.get(), {size.get()}, "Panel on_resize");
+    } else if (resize_hook) {
+        resize_hook(expanded_);
+    }
+}
+
+// ---- re-fit (#749) -----------------------------------------------------------------------------
+
+bool UIPanel::onOverlay() const
+{
+    auto* game = McRFPy_API::game;
+    if (!game) return false;
+    auto* w = game->windowWithOverlayContent(*this);
+    return w && getParent() == w->overlay.root();
+}
+
+bool UIPanel::containerSize(mcrf::Vector2f& out) const
+{
+    // The box alignment uses (UIDrawable::applyAlignment): the parent's layout box, in its own
+    // unrotated local space, or the game resolution for a scene's own child.
+    if (auto p = getParent()) {
+        const mcrf::FloatRect b = p->layoutBounds();
+        out = {b.width, b.height};
+        return true;
+    }
+    if (!parent_scene.expired()) {
+        auto* game = McRFPy_API::game;
+        if (!game) return false;
+        const mcrf::Vector2u r = game->getGameResolution();
+        out = {static_cast<float>(r.x), static_cast<float>(r.y)};
+        return true;
+    }
+    return false;
+}
+
+void UIPanel::containerResized()
+{
+    if (keep_inside_ || onOverlay()) refit();
+}
+
+void UIPanel::setKeepInside(bool on)
+{
+    keep_inside_ = on;
+    if (on) refit();
+}
+
+void UIPanel::refit()
+{
+    mcrf::Vector2f c;
+    if (!containerSize(c)) return;
+    // The size it will have: shrunk to the container if larger, never below the minimum and
+    // never grown (a panel already smaller than its minimum keeps its size).
+    const mcrf::Vector2f lo = minimumSize();
+    mcrf::Vector2f size = expanded_;
+    if (size.x > c.x) size.x = std::min(size.x, std::max(c.x, lo.x));
+    if (size.y > c.y) size.y = std::min(size.y, std::max(c.y, lo.y));
+    // Move first: the drawn box (the title bar while minimized) at that size, placed by
+    // `position` and the origin (anchorShift), goes inside; the top-left wins when it cannot.
+    const mcrf::Vector2f drawn{size.x, minimized_ ? std::min(title_h_, size.y) : size.y};
+    const mcrf::Vector2f shift = anchorShift();
+    const mcrf::Vector2f left = position + shift;
+    const mcrf::Vector2f to{std::max(0.f, std::min(left.x, c.x - drawn.x)),
+                            std::max(0.f, std::min(left.y, c.y - drawn.y))};
+    if (to != left) assignPosition(to - shift);
+    if (size != expanded_) resize(size.x, size.y);   // virtual: a subclass lays out; on_resize
 }
 
 std::vector<std::shared_ptr<UIButton>> UIPanel::buttons() const
@@ -312,13 +402,11 @@ mcrf::Vector2f UIPanel::minimumSize()
 void UIPanel::userResize(mcrf::Vector2f size)
 {
     const mcrf::Vector2f lo = minimumSize();
-    if (auto* game = McRFPy_API::game) {
-        auto& overlay = game->overlay();
-        if (getParent() == overlay.root()) {   // not past the window's edge
-            const mcrf::FloatRect r = overlay.root()->localBounds();
-            size.x = std::min(size.x, r.width - position.x);
-            size.y = std::min(size.y, r.height - position.y);
-        }
+    mcrf::Vector2f c;
+    if ((keep_inside_ || onOverlay()) && containerSize(c)) {   // not past the container's edge
+        const mcrf::Vector2f left = position + anchorShift();
+        size.x = std::min(size.x, c.x - left.x);
+        size.y = std::min(size.y, c.y - left.y);
     }
     size.x = std::round(std::max(size.x, lo.x));
     size.y = std::round(std::max(size.y, lo.y));
@@ -586,7 +674,8 @@ InputResult UIPanel::onInput(const mcrf::InputEvent& ev)
             const InputResult py = pythonInput(ev);
             if (dragging_ && ev.located && !McRFPy_API::exitPending()) {
                 dragInput(ev, py);
-                clampToOverlay(ev.window);
+                if (keep_inside_) refit();   // #749: a keep_inside panel stays wholly inside
+                else clampToOverlay(ev.window);
             }
             return py;
         }
@@ -652,6 +741,7 @@ int UIPanel::traverseOwned(visitproc visit, void* arg)
     MCRF_VISIT(UIDrawable::traverseOwned(visit, arg));
     MCRF_VISIT(mcrf::visit_callable(on_close, visit, arg));
     MCRF_VISIT(mcrf::visit_callable(on_minimize, visit, arg));
+    MCRF_VISIT(mcrf::visit_callable(on_resize, visit, arg));
     return traverseChildren(parts_, this, nullptr, visit, arg);
 }
 
@@ -660,6 +750,7 @@ void UIPanel::clearOwned()
     UIDrawable::clearOwned();
     on_close.reset();
     on_minimize.reset();
+    on_resize.reset();
     clearChildren(parts_, this, nullptr);
 }
 
@@ -719,6 +810,7 @@ PANEL_BOOL(minimizable, minimizable(), p->setMinimizable(on))
 PANEL_BOOL(minimized, minimized(), p->setMinimized(on))
 PANEL_BOOL(raise_on_press, raise_on_press, p->raise_on_press = on)
 PANEL_BOOL(resizable, resizable(), p->setResizable(on))
+PANEL_BOOL(keep_inside, keepInside(), p->setKeepInside(on))
 #undef PANEL_BOOL
 
 PyObject* get_expanded_size(PyObject* self, void*)
@@ -740,6 +832,7 @@ int set_expanded_size(PyObject* self, PyObject* value, void*)
         return -1;
     }
     p->resize(s.x, s.y);
+    if (McRFPy_API::propagatePendingExit()) return -1;
     return 0;
 }
 
@@ -875,6 +968,7 @@ int set_buttons(PyObject* self, PyObject* value, void*)
 
 PANEL_CALLABLE(on_close)
 PANEL_CALLABLE(on_minimize)
+PANEL_CALLABLE(on_resize)
 #undef PANEL_CALLABLE
 
 PyObject* get_theme(PyObject* self, void*)
@@ -953,6 +1047,20 @@ PyGetSetDef UIPanel::getsetters[] = {
      MCRF_PROPERTY(resizable, "Show a corner grip that resizes the panel by a left drag (bool). The top-left corner "
                               "stays; the size stops at the title bar plus one row. Hidden while minimized."),
      nullptr},
+    {"keep_inside", get_keep_inside, set_keep_inside,
+     MCRF_PROPERTY(keep_inside, "Keep the panel inside its container (bool). When the parent is resized (directly in a "
+                                "scene: when the game resolution changes) the panel is moved back inside, then shrunk if "
+                                "larger, never below its minimum size; the top-left corner wins when even that does not "
+                                "fit. The container is the parent's own unrotated box, the one align uses. Turning it on "
+                                "re-fits at once, and drags of the title bar and the grip stop at its edges. Default "
+                                "False; panels of the developer tools always re-fit."),
+     nullptr},
+    {"on_resize", get_on_resize, set_on_resize,
+     MCRF_PROPERTY(on_resize, "Called as on_resize(size: Vector) after each change of the panel's size (Callable | None): "
+                              "an assignment of size, w, h or expanded_size, a drag of the grip, a re-fit. Once per change, "
+                              "never for an equal size, the constructor's, or a minimize (size is the expanded size). A "
+                              "Python subclass may define it as a method. Its return is not read."),
+     nullptr},
     {"minimizable", get_minimizable, set_minimizable,
      MCRF_PROPERTY(minimizable, "Show the minimize/restore button (bool)."), nullptr},
     {"minimized", get_minimized, set_minimized,
@@ -1023,7 +1131,8 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     PyObject *pos_obj = nullptr, *size_obj = nullptr, *title_obj = nullptr, *closable_obj = nullptr,
              *minimizable_obj = nullptr, *minimized_obj = nullptr, *target_obj = nullptr, *buttons_obj = nullptr,
              *close_obj = nullptr, *minimize_obj = nullptr, *raise_obj = nullptr, *theme_obj = nullptr,
-             *font_obj = nullptr, *font_size_obj = nullptr, *resizable_obj = nullptr;
+             *font_obj = nullptr, *font_size_obj = nullptr, *resizable_obj = nullptr, *keep_obj = nullptr,
+             *resize_obj = nullptr;
     PyObject* click = nullptr;
     int visible = 1;
     double opacity = 1.0;
@@ -1035,12 +1144,14 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     static const char* kwlist[] = {
         "pos", "size", "title", "closable", "minimizable", "minimized", "focus_target", "buttons", "on_close",
         "on_minimize", "raise_on_press", "theme", "font", "font_size", "on_click", "visible", "opacity",
-        "z_index", "name", "align", "margin", "horiz_margin", "vert_margin", "parent", "resizable", nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddOO", const_cast<char**>(kwlist), &pos_obj,
+        "z_index", "name", "align", "margin", "horiz_margin", "vert_margin", "parent", "resizable", "keep_inside",
+        "on_resize", nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOOOOOOOOOOOOpdizOdddOOOO", const_cast<char**>(kwlist), &pos_obj,
                                      &size_obj, &title_obj, &closable_obj, &minimizable_obj, &minimized_obj,
                                      &target_obj, &buttons_obj, &close_obj, &minimize_obj, &raise_obj, &theme_obj,
                                      &font_obj, &font_size_obj, &click, &visible, &opacity, &z_index, &name, &align,
-                                     &margin, &horiz_margin, &vert_margin, &parent, &resizable_obj))
+                                     &margin, &horiz_margin, &vert_margin, &parent, &resizable_obj, &keep_obj,
+                                     &resize_obj))
         return -1;
     if (!mcrf::require_finite(opacity, "opacity") || !mcrf::require_finite(margin, "margin") ||
         !mcrf::require_finite(horiz_margin, "horiz_margin") || !mcrf::require_finite(vert_margin, "vert_margin"))
@@ -1062,7 +1173,8 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     }
     std::string title;
     if (title_obj && !W::pyLabel(title_obj, title, "title")) return -1;
-    bool closable = true, minimizable = true, minimized = false, raise = true, resizable = false;
+    bool closable = true, minimizable = true, minimized = false, raise = true, resizable = false, keep = false;
+    if (keep_obj && !W::pyBool(keep_obj, keep, "keep_inside")) return -1;
     if (resizable_obj && !W::pyBool(resizable_obj, resizable, "resizable")) return -1;
     if (closable_obj && !W::pyBool(closable_obj, closable, "closable")) return -1;
     if (minimizable_obj && !W::pyBool(minimizable_obj, minimizable, "minimizable")) return -1;
@@ -1088,6 +1200,10 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
         PyErr_SetString(PyExc_TypeError, "on_minimize must be callable or None");
         return -1;
     }
+    if (resize_obj && resize_obj != Py_None && !PyCallable_Check(resize_obj)) {
+        PyErr_SetString(PyExc_TypeError, "on_resize must be callable or None");
+        return -1;
+    }
     // Everything parsed: apply.
     d->title = title;
     d->own_theme = theme;
@@ -1096,7 +1212,9 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     d->setClosable(closable);
     d->setMinimizable(minimizable);
     d->setResizable(resizable);
+    d->quiet_resize_ = true;   // #749: the starting size is not a change
     d->resize(size.x, size.y);
+    d->quiet_resize_ = false;
     d->setFocusTarget(target);
     if (buttons_obj) {
         try {
@@ -1108,6 +1226,7 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     }
     if (close_obj && !W::setCallable(d->on_close, close_obj, "on_close")) return -1;
     if (minimize_obj && !W::setCallable(d->on_minimize, minimize_obj, "on_minimize")) return -1;
+    if (resize_obj && !W::setCallable(d->on_resize, resize_obj, "on_resize")) return -1;
     if (click && click != Py_None) d->click_register(click);
     d->assignVisible(visible != 0);
     d->assignOpacity(static_cast<float>(opacity));
@@ -1118,5 +1237,9 @@ int UIPanel::init(PyUIPanelObject* self, PyObject* args, PyObject* kwds)
     if (mcrf::register_wrapper(d->serial_number, me) < 0) return -1;
     d->is_python_subclass = (PyObject*)Py_TYPE(self) != (PyObject*)&mcrfpydef::PyUIPanelType;
     UIDRAWABLE_ATTACH_TO_PARENT(parent, self);
+    if (keep) {   // #749: re-fits in the container it was given (none yet: at its first resize)
+        d->setKeepInside(true);
+        if (McRFPy_API::propagatePendingExit()) return -1;
+    }
     return 0;
 }
