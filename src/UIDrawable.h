@@ -523,6 +523,9 @@ public:
     // takes localBounds()' corners, and shapes that are not boxes (Circle, Arc, Line) give their
     // exact box.
     mcrf::render::Affine2D localToGlobalAffine() const;
+    // The same chain stopped at an ancestor: from local space into `ancestor`'s children space
+    // (ScrollView::scrollTo, #812). `ancestor` must be an ancestor of this drawable.
+    mcrf::render::Affine2D localToAncestorAffine(const UIDrawable* ancestor) const;
     virtual mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const;
     static mcrf::FloatRect boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n);
 

@@ -15,6 +15,7 @@ the demo module's globals, and each demo keeps its object in a module global, `d
 
 MCRF_COOKBOOK_SHOTS=<dir> also saves each demo, after its interactions, as a PNG there.
 """
+import math
 import os
 import sys
 import traceback
@@ -739,6 +740,24 @@ def demo_rotation(d):
     key("left")
     key("left")
     equal(angles(), [345, 0, 0, 0], "the angles after three Lefts")
+
+    # The frame's children turn with it (#812); its upright sibling follows its top edge unturned.
+    frame1, tag, inner = d.rotating_frame, d.upright_tag, d.rotating_frame.children[0]
+    key("left")
+    key("left")
+    key("left")
+    equal(angles()[0], 300, "the frame turned to 300")
+    c = inner.to_global((50, 50))
+    check(abs(c.x - frame1.x) < 0.01 and abs(c.y - frame1.y) < 0.01,
+          "the centred child turns about the frame's centre: %r" % (tuple(c),))
+    corner = inner.to_global((0, 0))
+    check(abs(corner.y - (frame1.y - 50 * (math.cos(math.radians(300)) + math.sin(math.radians(300))))) < 0.01,
+          "the child's corner turned with the frame: %r" % (tuple(corner),))
+    top = frame1.to_global((100, -20))
+    equal((round(tag.x, 3), round(tag.y, 3)), (round(top.x, 3), round(top.y, 3)), "the upright tag follows the top edge")
+    equal(tag.rotation, 0, "the tag stays upright")
+    for _ in range(3):
+        key("right")
     for number, name in enumerate(names, 1):
         key(str(number))
         equal(d.selected_label.text, "Selected: " + name, "the selection after %d" % number)

@@ -21,6 +21,12 @@ now names SDL3.
 | **An OGG file with loop tags is refused** ("the file never ends", #772). | Strip the loop tags. |
 | **Linux host packages changed.** Newly needed: `libxext6`, `libxi6`, `libxfixes3`, `libasound2t64`. No longer needed: `libopenal1`, `libvorbisfile3`, `libvorbisenc2`, `libudev1`, `libopengl0`. Full lists under Packages. `ALSOFT_DRIVERS` does nothing. | On a machine without sound use `--audio-off` or `SDL_AUDIO_DRIVER=dummy`. |
 | **OpenGL 3.3 or OpenGL ES 3.0 is required.** 0.6 asked SFML for its default context, with no minimum version. | Nothing on current desktops; `MCRF_GL=es` forces ES 3.0. |
+| **Children turn with their parent** (#812). A drawable's placement (`pos`, `origin`, `rotation`) applies to its whole subtree on every path: a rotated Frame's children turn with it about its `origin`, and are clicked, hovered and bounded where they are drawn. In 0.6 they stayed upright at the unrotated box's top-left unless `clip_children`, `cache_subtree` or a shader was on, so turning on one of those flags moved every child. | Nothing, if you rotated a container to turn its contents. **To keep something upright while its container turns, make it a sibling** and place it from the container (recipe below; [input.md](input.md) section 8). |
+| **Grid children are pixel-scaled by `zoom`** (#812): a 32x32 child is 64x64 on screen at `zoom` 2, like an entity's sprite. In 0.6 its position followed the zoom but its size did not, and it was hit at the zoomed size. | UI that must keep its on-screen size goes in a sibling Frame, positioned with `overlay.to_local(marker.to_global((0, 0)))` ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)). |
+| **`Drawable.rotate_with_camera` is removed** (#812). It was stored and never read by any draw. | Delete it. |
+| **Alignment places the drawn box** (#792): an aligned drawable with an `origin` is no longer drawn shifted by `-origin`, and an aligned Caption's glyph box (not its `pos`) sits on the aligned spot. | Drop any margin or offset you added to compensate. |
+| **`global_bounds` is tight under turned parents** (#812): the box of the drawable's own shape through every ancestor, not the box of its box (which was up to twice the area). | Nothing; values under turned parents shrink to what is drawn. |
+| **`ScrollView.scroll_to` and `content_size`** use what is drawn, through turned and offset ancestors and the child's `origin` (#812). | Nothing. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
 
 Shader migration, from `docs/shaders.md` section 5:
@@ -34,6 +40,26 @@ Shader migration, from `docs/shaders.md` section 5:
 | `gl_FragColor = ...` | `mcrf_out = ...` |
 | `#version ...` | remove it |
 | web: `u_texture`, `v_texcoord`, `v_color`, `precision ...` | `mcrf_texture`, `mcrf_uv`, `mcrf_color`; no precision line is needed |
+
+Keeping a label upright while its container turns (from [input.md](input.md) section 8):
+
+```python
+dial = mcrfpy.Frame(pos=(200, 200), size=(120, 120))
+dial.origin = (60, 60)                   # turns about its centre
+label = mcrfpy.Caption(text="N", pos=(0, 0))
+scene.children.extend([dial, label])     # siblings, not parent and child
+
+def place_label():
+    p = dial.to_global((60, 4))          # a point of the turned dial, in game coordinates
+    label.pos = (p.x, p.y)
+
+dial.rotation = 90
+place_label()                            # again whenever the dial turns
+```
+
+For a group that should move together but not turn, put both in an unrotated holder Frame and
+turn only the inner one. Particles are kept in their emitter's parent space, so they swing with a
+turning parent; for world-space particles, make the emitter a sibling.
 
 ## New
 
@@ -81,6 +107,10 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
   tray icon.
 
 ## Fixes
+
+- A Frame drawn through a box-sized texture (`clip_children` with children, `cache_subtree`, a
+  shader) cannot show a positive `outline`, which lies outside the box; the first such frame
+  drawn now issues one `mcrfpy.RenderWarning` per run instead of dropping it silently (#812).
 
 - A resized or fullscreen-toggled window keeps its style, vsync and frame limit, and
   `fullscreen` is stored rather than guessed from the window size (#757).

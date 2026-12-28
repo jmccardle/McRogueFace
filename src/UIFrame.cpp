@@ -622,9 +622,11 @@ PyGetSetDef UIFrame::getsetters[] = {
          "UICollection of child drawable objects rendered on top of this frame (UICollection, "
          "read-only)."
          MCRF_NOTE(
-             "Child positions are frame-local (relative to this Frame's top-left corner). A "
-             "Frame has no camera, so it cannot pan its content -- frame-local is effectively "
-             "screen space. Contrast with Grid.children, which are positioned in the grid's "
+             "Child positions are in this frame's local space: (0, 0) is its top-left, and "
+             "children turn with its rotation about its origin, on every draw path, clicks "
+             "included (#812). To keep a drawable upright while the frame turns, make it a "
+             "sibling and place it with to_global(). A Frame has no camera, so it cannot pan "
+             "its content. Contrast with Grid.children, which are positioned in the grid's "
              "pixel-world coordinates and pan/zoom with the grid camera."
          )
      ),
@@ -649,10 +651,16 @@ PyGetSetDef UIFrame::getsetters[] = {
      MCRF_PROPERTY(grid_size, "Size in grid tile coordinates (Vector). Only meaningful when this element's parent is a Grid."),
      (void*)PyObjectsEnum::UIFRAME},
     {"clip_children", (getter)UIFrame::get_clip_children, (setter)UIFrame::set_clip_children,
-     MCRF_PROPERTY(clip_children, "Whether to clip child elements to the frame's bounds (bool). Enables render-texture mode when True."),
+     MCRF_PROPERTY(clip_children, "Whether to clip child elements to the frame's box (bool). With a child, the frame is drawn "
+                   "through a box-sized render texture: children outside the box are neither drawn nor hit, and a positive "
+                   "outline (drawn outside the box) cannot show, so drawing one issues a RenderWarning once per run. "
+                   "Children are placed and turned exactly as without it (#812)."),
      NULL},
     {"cache_subtree", (getter)UIFrame::get_cache_subtree, (setter)UIFrame::set_cache_subtree,
-     MCRF_PROPERTY(cache_subtree, "Cache the frame and all children to a render texture for performance (bool). Useful for complex static subtrees."),
+     MCRF_PROPERTY(cache_subtree, "Cache the frame and all children to a box-sized render texture for performance (bool). "
+                   "Useful for complex static subtrees. Children are placed and turned exactly as without it (#812), but "
+                   "like clip_children it clips them to the box and cannot show a positive outline (a RenderWarning, "
+                   "once per run). A shader on the frame draws the same way."),
      NULL},
     UIDRAWABLE_GETSETTERS,
     UIDRAWABLE_PARENT_GETSETTERS(PyObjectsEnum::UIFRAME),

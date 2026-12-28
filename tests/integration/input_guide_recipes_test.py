@@ -194,6 +194,49 @@ def recipe_rotate(ns):
     check(hits == [], f"rotate: not hit where it no longer is ({hits})")
 
 
+def recipe_rotate_children(ns):
+    beaker, liquid, touched = ns["beaker"], ns["liquid"], ns["touched"]
+    c = liquid.to_global((30, 30))
+    # Turned 30 degrees about the base's middle (300, 300): local (30, 70) is 30 px above it.
+    import math
+    ex, ey = 300 + 30 * math.sin(math.radians(30)), 300 - 30 * math.cos(math.radians(30))
+    check(abs(c.x - ex) < 0.01 and abs(c.y - ey) < 0.01,
+          f"rotate_children: the liquid's centre turned with the beaker ({c.x:.2f}, {c.y:.2f})")
+    automation.click((round(c.x), round(c.y)))
+    check(touched == [P, R], f"rotate_children: the liquid is hit where it is drawn ({touched})")
+    touched.clear()
+    automation.click((275, 245))   # inside its upright top-left corner, off the tipped liquid
+    check(touched == [], f"rotate_children: not where it stood upright ({touched})")
+    lbx, lby = liquid.to_global((0, 0)), liquid.to_global((60, 0))
+    check(abs((lby.y - lbx.y) - 60 * math.sin(math.radians(30))) < 0.01,
+          f"rotate_children: the liquid's top edge is tilted 30 degrees ({lbx}, {lby})")
+    line = beaker.children[1]
+    check(line.global_bounds[1].y > 5, f"rotate_children: a graduation tips too ({line.global_bounds})")
+
+
+def recipe_upright_sibling(ns):
+    dial, label, needle = ns["dial"], ns["label"], ns["needle"]
+    p = dial.to_global((60, 4))
+    check((round(label.x), round(label.y)) == (round(p.x), round(p.y)) == (256, 200),
+          f"upright_sibling: the label sits at the dial's turned top ({label.pos}, {p})")
+    check(label.rotation == 0, "upright_sibling: the label is not turned")
+    (nx, ny), (nw, nh) = needle.global_bounds
+    check((round(nw), round(nh)) == (50, 8), f"upright_sibling: the child needle turned with the dial ({nw}, {nh})")
+    size_before = tuple(label.global_bounds[1])
+    dial.rotation = 180
+    ns["place_label"]()
+    p = dial.to_global((60, 4))
+    check((round(label.x), round(label.y)) == (round(p.x), round(p.y)) == (200, 256),
+          f"upright_sibling: placed again after another turn ({label.pos})")
+    check(tuple(label.global_bounds[1]) == size_before,
+          f"upright_sibling: and still upright, its box unchanged ({label.global_bounds[1]})")
+    hits = []
+    label.on_click = lambda pos, b, a: hits.append(a) or True
+    (lx, ly), (lw, lh) = label.global_bounds
+    automation.click((round(lx + lw / 2), round(ly + lh / 2)))
+    check(hits == [P, R], f"upright_sibling: the label is clicked where it is drawn ({hits})")
+
+
 def terminal_prelude():
     scene = mcrfpy.Scene("term_recipe")
     mcrfpy.current_scene = scene

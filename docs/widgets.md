@@ -421,7 +421,7 @@ drawable convert between them with the exact transform the click test uses: ever
 position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's `pos`.
 
 - `drawable.to_local(pos)`: a game point in the drawable's own space, where `(0, 0)` is its
-  `pos` while unrotated;
+  top-left (and `origin` is at `pos`), turned with it and with every turned ancestor (#812);
 - `drawable.to_global(pos)`: the inverse;
 - `drawable.global_position` and `global_bounds` go through the same transform (in 0.6 they
   added up the parents' positions and ignored scrolling and `scene.pos`).

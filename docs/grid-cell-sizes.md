@@ -79,7 +79,8 @@ Sprites are drawn **stretched to the render cell size**:
 - **Texture display bounds (#235):** the factor uses the texture's *sprite* size, not
   `display_size`. A cropped sprite keeps its share of the cell and is drawn at the cell's top-left;
   `display_origin` does not offset it.
-- **Children of a view** (Captions, Frames) are not stretched; they draw at their own size and move
+- **Children of a view** (Captions, Frames) are not stretched by the cell size; they draw at their
+  own size in grid pixels, which `zoom` scales like everything else in the grid (#812), and move
   with the camera.
 
 ## Getting exact pixels

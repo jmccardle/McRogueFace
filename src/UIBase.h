@@ -447,14 +447,16 @@ static int UIDrawable_set_draggable(T* self, PyObject* value, void* closure)
      MCRF_PROPERTY(rotation, \
          "Rotation angle in degrees (float), clockwise about pos, where origin is placed: a local point p is drawn at " \
          "pos + R(rotation)(S(p - origin)), S a Sprite's scale (1 for every other type). Rendering, clicks, hover, " \
-         "the wheel and bounds all follow it. Animatable." \
+         "the wheel and bounds all follow it. It applies to children too: a Frame's children turn with it about " \
+         "origin (#812); to keep one upright, make it a sibling. Animatable." \
      ), (void*)type_enum}, \
     {"origin", (getter)UIDrawable::get_origin, (setter)UIDrawable::set_origin, \
      MCRF_PROPERTY(origin, \
          "Anchor point (Vector), in local unscaled units: the point of the drawable that pos places, and that " \
          "rotation and scale turn and grow it about. Local (0, 0) is the top-left (a Circle's or Arc's centre, " \
          "a Line's midpoint); a Sprite's origin is in texture pixels. Default (0, 0): pos is the top-left. " \
-         "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place." \
+         "Set it to the centre, (w/2, h/2), to centre the drawable on pos and turn it in place. A Frame's children " \
+         "stay in its local space, so they turn about origin with it." \
          MCRF_INPUT_GUIDE \
      ), (void*)type_enum}
 

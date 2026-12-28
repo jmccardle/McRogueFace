@@ -1189,22 +1189,35 @@ bool UIDrawable::parentChainIsTranslation() const {
     return true;
 }
 
-mcrf::render::Affine2D UIDrawable::localToGlobalAffine() const {
-    // Three points fix an affine map. They are taken at the local box's corner, one box size
-    // apart, so the matrix is exact where the shape is (unit steps far from the origin would
-    // turn float rounding of the global points into a scaled error over the shape).
-    const mcrf::FloatRect lb = localBounds();
+// Three points fix an affine map. They are taken at the local box's corner, one box size
+// apart, so the matrix is exact where the shape is (unit steps far from the origin would turn
+// float rounding of the mapped points into a scaled error over the shape).
+template <typename Map>
+static mcrf::render::Affine2D sampleAffine(const mcrf::FloatRect& lb, Map map) {
     const float s = std::max({1.0f, lb.width, lb.height});
     const mcrf::Vector2f p0(lb.left, lb.top);
-    const mcrf::Vector2f g0 = localToGlobal(p0);
-    const mcrf::Vector2f gx = localToGlobal(p0 + mcrf::Vector2f(s, 0.f)) - g0;
-    const mcrf::Vector2f gy = localToGlobal(p0 + mcrf::Vector2f(0.f, s)) - g0;
+    const mcrf::Vector2f g0 = map(p0);
+    const mcrf::Vector2f gx = map(p0 + mcrf::Vector2f(s, 0.f)) - g0;
+    const mcrf::Vector2f gy = map(p0 + mcrf::Vector2f(0.f, s)) - g0;
     mcrf::render::Affine2D m;
     m.a = gx.x / s; m.b = gy.x / s;
     m.c = gx.y / s; m.d = gy.y / s;
     m.tx = g0.x - (m.a * p0.x + m.b * p0.y);
     m.ty = g0.y - (m.c * p0.x + m.d * p0.y);
     return m;
+}
+
+mcrf::render::Affine2D UIDrawable::localToGlobalAffine() const {
+    return sampleAffine(localBounds(), [this](mcrf::Vector2f p) { return localToGlobal(p); });
+}
+
+mcrf::render::Affine2D UIDrawable::localToAncestorAffine(const UIDrawable* ancestor) const {
+    return sampleAffine(localBounds(), [this, ancestor](mcrf::Vector2f local) {
+        mcrf::Vector2f p = localToParentPoint(local);
+        for (auto par = parent.lock(); par && par.get() != ancestor; par = par->parent.lock())
+            p = par->localToParentPoint(par->childrenToLocal(p));
+        return p;
+    });
 }
 
 mcrf::FloatRect UIDrawable::boxOfPoints(const mcrf::render::Affine2D& m, const mcrf::Vector2f* pts, size_t n) {
