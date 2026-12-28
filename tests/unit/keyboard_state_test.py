@@ -63,11 +63,14 @@ check(kb[K.A] is False and kb[K.B] is True, "A released, B still held")
 check(seen[-1] == (K.A, mcrfpy.InputState.RELEASED, False), f"handler saw cleared state: {seen[-1]}")
 check(kb.pressed == frozenset({K.B}), "pressed after releasing A")
 
-# focus loss clears everything, without dispatching RELEASED to on_key
+# focus loss clears everything, delivering the RELEASED of each held key first (#815), with the
+# state already cleared inside on_key as a real release has it
 n = len(seen)
 automation.loseFocus()
 check(kb[K.B] is False and kb.pressed == frozenset(), "focus loss clears held keys")
-check(len(seen) == n, "focus loss dispatches no synthetic RELEASED")
+check(seen[n:] == [(K.B, mcrfpy.InputState.RELEASED, False)],
+      f"#815: focus loss delivers B's RELEASED, state cleared: {seen[n:]}")
+automation.gainFocus()
 
 # bad names / values raise what Key conversion raises
 for bad, exc in (("NOT_A_KEY", ValueError), (9999, ValueError), (1.5, TypeError), (None, TypeError)):

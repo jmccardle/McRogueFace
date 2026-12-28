@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-browser key-input tests for the web build (#495, #496, #497, #503, #730).
+"""Real-browser key-input tests for the web build (#495, #496, #497, #503, #730, #815).
 
 Automates docs/web-key-test-sheet.md: Playwright presses real keys in headless
 Chromium, SDL3's emscripten backend turns them into events, and a scene's
@@ -112,6 +112,24 @@ def t_focus_loss_clears_modifiers(page):
     return state == "False", f"keyboard.ctrl after blur with Ctrl down -> {state}"
 
 
+def t_focus_loss_releases_held_keys(page):
+    # #815: a key held when the page loses focus gets its RELEASED then, before
+    # window.on_unfocus; its real release, after the page is focused again, is not a second one.
+    rp(page, "mcrfpy.window.on_unfocus = lambda: _log.append(['unfocus'])")
+    page.keyboard.down("d")
+    log(page)
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(100)
+    at_blur = log(page)
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.keyboard.up("d")
+    after = log(page)
+    rp(page, "mcrfpy.window.on_unfocus = None")
+    ok = ([e[:3] for e in at_blur] == [["key", "D", "RELEASED"], ["unfocus"]]
+          and keys(after) == [])
+    return ok, f"at blur {at_blur}; after refocus and the real release {after}"
+
+
 def t_grave_and_f4_are_the_tools(page):
     # #730: the developer tools are native and on by default on the web: Grave opens the
     # console (focused), F4 the explorer; neither key, nor anything typed while a tool has the
@@ -217,6 +235,7 @@ TESTS = [
     ("control_keys_make_no_text", t_control_keys_make_no_text),
     ("modifiers_follow_event", t_modifiers_follow_event),
     ("focus_loss_clears_modifiers", t_focus_loss_clears_modifiers),
+    ("focus_loss_releases_held_keys", t_focus_loss_releases_held_keys),
     ("grave_and_f4_are_the_tools", t_grave_and_f4_are_the_tools),
     ("f3_press_release_consistent", t_f3_press_release_consistent),
     ("profiler_key_none_releases_f3", t_profiler_key_none_releases_f3),

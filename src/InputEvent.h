@@ -107,6 +107,11 @@ struct WindowInput {
     // by whoever its first PRESSED found, until a RELEASED.
     enum class KeyOwner : uint8_t { None, Overlay, Game };
     KeyOwner unknown_key_owner = KeyOwner::None;
+    // #815: keys whose RELEASED the engine delivered on focus loss. Their real release, made
+    // where the window could not see it, may still arrive (after refocus with the key still
+    // down); it is dropped, once. A new press of the key ends this.
+    std::bitset<mcrf::Key::KeyCount> focus_released;
+    bool unknown_focus_released = false;
     bool key_event_repeat = false;   // #549: the last key event was an auto-repeat
     bool devtools_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
