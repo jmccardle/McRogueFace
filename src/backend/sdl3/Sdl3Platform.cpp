@@ -46,17 +46,78 @@
 #include <SDL3/SDL_main.h>
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/em_asm.h>
+#include <emscripten/em_js.h>
+#include <emscripten/em_macros.h>
 #include <emscripten/html5.h>
+#include <cstdlib>
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#if defined(__EMSCRIPTEN__)
+// #680: the browser's clipboard. SDL 3.4's Emscripten driver has none, so SDL keeps clipboard text
+// in a string inside the page. The engine keeps that store (get() reads it, synchronously) and
+// joins it to the browser's clipboard in both directions:
+//   * set() also hands the text to navigator.clipboard.writeText(). The engine runs a key or a
+//     click in the next frame, not inside the DOM handler, which is still within the page's
+//     transient user activation, so the browser allows it. The promise settles later, so a
+//     refusal cannot be set()'s result: it is reported on stderr, every time. A page with no
+//     navigator.clipboard (not a secure context) is a capability absent: warned once.
+//   * a paste (Ctrl+V, Cmd+V, Shift+Insert) with the canvas focused fires the DOM `paste` event,
+//     whose clipboardData is readable synchronously; its text is put into the store. It fires
+//     right after the keydown, before the frame that delivers that keydown to Python, so the
+//     game's Ctrl+V handler reads the pasted text with clipboard.get().
+// navigator.clipboard.readText() is never used: it is async and asks for permission.
+EM_JS_DEPS(mcrf_web_clipboard, "$UTF8ToString,$stringToNewUTF8");
+
+extern "C" void mcrf_web_clipboard_paste(char* text);   // below; called from the page
+
+// 1: the write was started (a refusal is reported when the promise rejects); 0: the page has no
+// navigator.clipboard.writeText.
+EM_JS(int, mcrf_web_clipboard_write, (const char* text), {
+    var clip = (typeof navigator !== 'undefined') ? navigator.clipboard : undefined;
+    if (!clip || typeof clip.writeText !== 'function') return 0;
+    clip.writeText(UTF8ToString(text)).catch(function(e) {
+        err('mcrfpy.clipboard: the browser refused to copy the text to its clipboard (' + e +
+            '); the text is only in the clipboard inside the page');
+    });
+    return 1;
+});
+
+// Once per page. SDL prevents the default action of every Ctrl+key keydown it reads from the
+// canvas (SDL_emscriptenevents.c, Emscripten_HandleKey), and the default action of the paste
+// chords is the `paste` event itself: so for those chords alone, on the canvas, this capturing
+// listener (which runs before SDL's, registered on the canvas) makes the event's preventDefault()
+// do nothing. SDL still reads the key, and Python still sees Ctrl+V. The paste listener takes
+// only pastes into the canvas, never the playground's editor or REPL.
+EM_JS(void, mcrf_web_clipboard_install, (), {
+    if (Module.__mcrfClipboardBridge) return;
+    Module.__mcrfClipboardBridge = true;
+    var canvasFocused = function() {
+        var c = document.querySelector('#canvas');
+        return !!c && document.activeElement === c;
+    };
+    window.addEventListener('keydown', function(e) {
+        if (!canvasFocused()) return;
+        var k = e.key, c = e.code;
+        var paste = ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'v' || k === 'V' || c === 'KeyV'))
+                    || (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && k === 'Insert');
+        if (paste) e.preventDefault = function() {};
+    }, true);
+    document.addEventListener('paste', function(e) {
+        if (!canvasFocused() || !e.clipboardData) return;
+        _mcrf_web_clipboard_paste(stringToNewUTF8(e.clipboardData.getData('text/plain')));
+    });
+});
+#endif
 
 namespace mcrf::platform {
 
@@ -626,6 +687,7 @@ private:
         id_ = SDL_GetWindowID(window_);
 #if defined(__EMSCRIPTEN__)
         watchCanvasFocus(id_);   // #815
+        mcrf_web_clipboard_install();   // #680
 #endif
         swap_interval_ = -1;     // #732 S5a: a new drawable: nothing set on it yet
         vsync_pending_ = true;   // the device applies vsync once its context is current here
@@ -979,6 +1041,14 @@ public:
             if (error) *error = SDL_GetError();
             return false;
         }
+#if defined(__EMSCRIPTEN__)
+        // #680: and the browser's clipboard (see mcrf_web_clipboard_write).
+        if (!mcrf_web_clipboard_write(text.c_str()))
+            mcrf::warnOnce("browser clipboard",
+                           "the page has no navigator.clipboard (it is not a secure context): "
+                           "clipboard text stays inside the page");
+        return true;
+#else
         // On X11, SDL asks for the selection without sending the request: until SDL next talks
         // to the server (the next frame's events), another program asking for the clipboard is
         // told there is no owner. Reading the events sends it, so the text is the system's when
@@ -986,10 +1056,30 @@ public:
         // events may be read; they stay queued for pollEvent().)
         if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
         return true;
+#endif
     }
 };
 
 } // namespace
+
+#if defined(__EMSCRIPTEN__)
+// #680: a paste into the canvas (mcrf_web_clipboard_install): its text becomes the clipboard's,
+// as if set() had stored it. Owns `text` (stringToNewUTF8). A refusal is reported, not raised:
+// nothing in Python is waiting for it.
+extern "C" EMSCRIPTEN_KEEPALIVE void mcrf_web_clipboard_paste(char* text)
+{
+    std::string error;
+    if (!text) {
+        std::cerr << "mcrfpy.clipboard: a paste could not be read (out of memory)" << std::endl;
+        return;
+    }
+    if (!videoForQueries(&error) || !SDL_SetClipboardText(text)) {
+        if (error.empty()) error = SDL_GetError();
+        std::cerr << "mcrfpy.clipboard: a paste could not be stored: " << error << std::endl;
+    }
+    std::free(text);
+}
+#endif
 
 SDL_Window* sdl3::sdlWindowOf(Window& window) { return own(window).sdl(); }
 

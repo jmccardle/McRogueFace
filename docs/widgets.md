@@ -516,5 +516,6 @@ The widgets follow the input rules of [input.md](input.md):
   value is not read. Three are read, as described above: `on_submit` (truthy accepts),
   `on_activate` (truthy handles) and `on_close` (truthy keeps the panel).
 
-On the web build the widgets work as on the desktop, except that the clipboard is local to the
-page (see [web-parity-matrix.md](web-parity-matrix.md)).
+On the web build the widgets work as on the desktop, the clipboard included: copy and cut reach
+the browser's clipboard, and Ctrl+V pastes text copied in another tab or app (see the Clipboard
+row of [web-parity-matrix.md](web-parity-matrix.md)).
