@@ -1087,6 +1087,7 @@ submodule clipboard
   meth realign :: realign() -> None
   meth register :: register() -> None
   meth unregister :: unregister() -> None
+  meth update :: update(dt: float) -> None
 [ScrollView]
   prop align: Any (rw)
   prop bounds: tuple (ro)

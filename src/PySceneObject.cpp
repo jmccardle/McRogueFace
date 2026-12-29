@@ -533,30 +533,35 @@ mcrf::InputResult PySceneClass::call_on_text(PySceneObject* self, const std::str
                               "Scene on_text");
 }
 
+// #823: the base Scene.update(dt) is a documented no-op; the engine never calls it.
+static PyObject* PySceneClass_update(PySceneObject* self, PyObject* args)
+{
+    double dt;
+    if (!PyArg_ParseTuple(args, "d", &dt)) return NULL;
+    Py_RETURN_NONE;
+}
+
 void PySceneClass::call_update(PySceneObject* self, float dt)
 {
-    // #343: base mcrfpy.Scene defines no update() and has no instance __dict__,
-    // so only Python subclasses can supply one. Skip the per-frame attribute
-    // lookup entirely for non-subclassed scenes (the common case) -- mirrors the
-    // is_python_subclass hover fast-path. Verified in the real doFrame loop:
-    // 4,559 Ir/frame -> 3 Ir/frame (headless step() bypasses this path).
+    // #343: a non-subclassed mcrfpy.Scene has no instance __dict__ and only the base
+    // no-op update(), so skip the per-frame attribute lookup entirely (the common case).
     if ((PyObject*)Py_TYPE(self) == (PyObject*)&mcrfpydef::PySceneType) {
         return;
     }
-    PyObject* method = PyObject_GetAttrString((PyObject*)self, "update");
-    if (method && PyCallable_Check(method)) {
-        PyObject* result = PyObject_CallFunction(method, "f", dt);
-        if (result) {
-            Py_DECREF(result);
-        } else {
-            mcrf::print_callback_error("Scene update");
-        }
-        Py_DECREF(method);
-    } else {
-        // Clear AttributeError if method doesn't exist
+    mcrf::PyRef method(PyObject_GetAttrString((PyObject*)self, "update"));
+    if (!method) {
         PyErr_Clear();
-        Py_XDECREF(method);
+        return;
     }
+    // #823: the base class now has update(), so a subclass that does not override it
+    // finds the base no-op: do not call it. (An instance attribute `update` still counts.)
+    if (PyCFunction_Check(method.get()) &&
+        PyCFunction_GET_FUNCTION(method.get()) == (PyCFunction)PySceneClass_update) {
+        return;
+    }
+    if (!PyCallable_Check(method.get())) return;
+    mcrf::PyRef result(PyObject_CallFunction(method.get(), "f", dt));
+    if (!result) mcrf::print_callback_error("Scene update");
 }
 
 void PySceneClass::call_on_resize(PySceneObject* self, mcrf::Vector2u new_size)
@@ -724,6 +729,19 @@ PyMethodDef PySceneClass::methods[] = {
          MCRF_ARG("duration", "Transition duration in seconds. Defaults to mcrfpy.default_transition_duration")
          MCRF_RETURNS("None")
          MCRF_NOTE("Shows this scene in the main window (mcrfpy.window.scene). Deactivates the current scene and activates this one. Lifecycle callbacks (on_exit, on_enter) are triggered.")
+     )},
+    {"update", (PyCFunction)PySceneClass_update, METH_VARARGS,
+     MCRF_METHOD(SceneClass, update,
+         MCRF_SIG("(dt: float)", "None"),
+         MCRF_DESC("Per-frame hook: override in a subclass. The base method does nothing and is never called."),
+         MCRF_ARGS_START
+         MCRF_ARG("dt", "Seconds since the previous frame (the argument of step() under headless stepping)")
+         MCRF_RETURNS("None")
+         MCRF_NOTE("Runs once per frame for the scene shown in each window, after timers and before animations, "
+                   "input and drawing, so it sees the input of the previous frame. A subclass method or an "
+                   "instance attribute named update is called. An exception is reported as any callback's "
+                   "(mcrfpy.config.exit_on_exception stops the run, #569).")
+         MCRF_LINK("docs/input.md", "Frame order")
      )},
     {"realign", (PyCFunction)PySceneClass_realign, METH_NOARGS,
      MCRF_METHOD(SceneClass, realign,
