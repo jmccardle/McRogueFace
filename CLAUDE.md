@@ -592,7 +592,9 @@ platform cannot honour raises `RuntimeError` with exactly `why()`'s text; headle
 row is False and styles are stored without raising. A row not built yet is False, "not built yet
 (#732)". A new capability is a row in `Capabilities.cpp`'s table and a getter in
 `PyCapabilities.cpp`; `window_style_headless_test.py` holds the report, the attributes and `why()`
-together.
+together. **`mcrfpy.metrics` (#822, `src/PyMetrics.cpp`)** is the same shape for the engine's
+counters: ONE table (`ROWS`) makes its live read-only properties and `get_metrics()`'s dict; a
+new metric is one row (`tests/unit/metrics_properties_test.py` holds the two together).
 
 **Engine value types (#754, #755).** The value, math and input-enum types are engine
 structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),

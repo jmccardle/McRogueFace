@@ -182,6 +182,22 @@ def recipe_hold_cancel(ns):
     check(unfocused_at == [1], f"hold_cancel: on_unfocus runs after the release ({unfocused_at})")
 
 
+def recipe_hold_time(ns):
+    holds = ns["holds"]
+    automation.keyDown("space"); automation.keyUp("space")
+    check(len(holds) == 1 and holds[0][:2] == (0, 0),
+          f"hold_time: pressed and released between two frames is 0 frames, 0 ms ({holds})")
+    holds.clear()
+    automation.keyDown("space")
+    for _ in range(3):
+        mcrfpy.step(0.05)
+    automation.keyUp("space")
+    check(len(holds) == 1 and holds[0][:2] == (3, 150),
+          f"hold_time: held over 3 steps of 50 ms is 3 frames, 150 simulated ms ({holds})")
+    check(isinstance(holds[0][2], float) and holds[0][2] >= 0.0,
+          f"hold_time: the wall-clock seconds are a non-negative float ({holds})")
+
+
 def recipe_text_field(ns):
     name, scene = ns["name"], ns["scene"]
     automation.click((40, 30))

@@ -69,6 +69,11 @@ turning parent; for world-space particles, make the emitter a sibling.
   `(x + offset.x, y + offset.y)`; its data, `GridPoint` data and the grid's cell callbacks stay
   in their own cells. Layers have `animate()` for it: `layer.animate("offset", (4, 0), 1.0)`.
   Changing it repaints no cached chunk ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)).
+- `mcrfpy.metrics` (#822): every `get_metrics()` key as a live read-only property, same name,
+  value and type (`mcrfpy.metrics.current_frame`, `.simulation_time_ms`, `.runtime`, ...), with
+  no dict built per read. Each property's docstring gives its unit and whether it is live, the
+  last frame's value or a running total. How long a key was held, in frames or simulated time:
+  [input.md](input.md) section 7. `get_metrics()` is the same table in one dict.
 - `Window.scene`, the window's scene; `mcrfpy.current_scene` is the same property.
 - The web plays FLAC and MP3 as well as WAV and OGG, and `Music.duration` is the file's there.
 - On the web, `vsync` is stored and has no effect (the browser presents in step with the

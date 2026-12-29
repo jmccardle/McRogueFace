@@ -58,6 +58,7 @@
 #include "PyTimer.h"
 #include "PyWindow.h"
 #include "PyCapabilities.h"   // #732 S1
+#include "PyMetrics.h"        // #822: mcrfpy.metrics
 #include "PyTray.h"     // #732 S4a
 #include "PySceneObject.h"
 #include "PyFOV.h"
@@ -630,17 +631,18 @@ static PyMethodDef mcrfpyMethods[] = {
     {"get_metrics", McRFPy_API::_getMetrics, METH_NOARGS,
      MCRF_METHOD(mcrfpy, get_metrics,
          MCRF_SIG("()", "dict"),
-         MCRF_DESC("Get current performance metrics."),
-         MCRF_RETURNS("dict: Performance data with keys: frame_time (last frame duration in MILLISECONDS), avg_frame_time (rolling mean frame time over the last 60 frames, in milliseconds), fps (frames per second, derived from avg_frame_time -- a rolling average, not an instantaneous rate), draw_calls (number of draw calls), ui_elements (total UI element count), visible_elements (visible element count), current_frame (frame counter), runtime (WALL-CLOCK seconds since engine start), simulation_time_ms (SIMULATED milliseconds, the deterministic counter advanced only by step()/advance() and the clock headless timers run on), grid_render_time (grid rendering time in ms), entity_render_time (entity rendering time in ms), fov_overlay_time (FOV overlay rendering time in ms), python_time (Python script execution time in ms), animation_time (animation processing time in ms), grid_cells_rendered (grid cell draws this frame, counted per layer), grid_chunks_repainted (layer chunk textures repainted this frame, counted per layer), mesh_terrain_draws / mesh_chunks_total / mesh_chunks_visible / mesh_chunks_culled (3D heightmap terrain draw calls and chunks considered, drawn and frustum-culled this frame, summed over every Viewport3D; Viewport3D.terrain_stats has one viewport's), entities_rendered (number of entities drawn this frame), total_entities (total entity count across all rendered grids), audio_sources (Sound and Music objects alive), audio_playing (those the engine is keeping alive because they are playing), voxel_uploads (voxel layer vertex uploads to the GPU since start: one per VoxelGrid per mesh change, none for an unchanged grid), voxel_upload_bytes (vertex bytes those uploads carried), voxel_buffer_reallocations (those uploads that had to allocate larger buffer storage; the rest overwrote the existing buffer), voxel_grids_drawn (voxel grid draw calls since start), lock_waiting (threads blocked in mcrfpy.lock() right now), lock_windows (safe windows opened since start: one per frame that had a waiter), lock_admissions (mcrfpy.lock() holders admitted since start; nested acquires excluded). The lock_* values are live, and are counts, so contention can be checked without a clock")
-         MCRF_NOTE("All per-frame counters and timing breakdowns describe the last COMPLETED frame. "
-                   "Python callbacks run before the frame is rendered, so the in-progress frame's "
-                   "values are not available yet; frame_time, fps, runtime, simulation_time_ms and "
-                   "current_frame are live.")
+         MCRF_DESC("Every engine metric in one dict: frame and clock counters, render counters, lock and audio counts."),
+         MCRF_RETURNS("dict: one key per attribute of mcrfpy.metrics (its docstrings give each key's unit and kind), "
+                      "with the same value and type, in a fixed order. Includes frame_time (ms), fps, current_frame, "
+                      "runtime (wall seconds), simulation_time_ms (simulated ms), draw_calls and the rest.")
+         MCRF_NOTE("To read one value, read mcrfpy.metrics.<key>: it builds no dict.")
+         MCRF_NOTE("Render counters describe the last render of the main window; Python callbacks run before "
+                   "a frame is drawn, so the frame in progress is not counted yet. frame_time, fps, runtime, "
+                   "simulation_time_ms and current_frame are live.")
          MCRF_NOTE("'runtime' and 'simulation_time_ms' are DIFFERENT clocks: runtime is wall time in "
                    "seconds and advances on its own; simulation_time_ms is simulated MILLISECONDS and "
-                   "moves only when step()/advance() is called, which is headless-only -- in "
-                   "windowed mode it stays 0 and timers run on runtime instead. Rendering costs "
-                   "zero simulation_time_ms, so a screenshot never moves it.")
+                   "moves only when step()/advance() is called -- in a windowed game that never steps it "
+                   "stays 0 and timers run on runtime instead. Rendering costs zero simulation_time_ms.")
      )},
 
     {"set_random_seed", McRFPy_API::_setRandomSeed, METH_VARARGS,
@@ -1147,6 +1149,8 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*what this build can do on this host (#732): the type of mcrfpy.capabilities*/
         &mcrfpydef::PyCapabilitiesType,
+        /*the engine's counters, one live property each (#822): the type of mcrfpy.metrics*/
+        &mcrfpydef::PyMetricsType,
         /*tray icon (#732 S4a); TrayEntry/TrayMenu exported for isinstance, not constructible*/
         &mcrfpydef::PyTrayType, &mcrfpydef::PyTrayEntryType, &mcrfpydef::PyTrayMenuType,
 
@@ -1431,6 +1435,12 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     mcrf::PyRef capabilities_instance(PyCapabilities::create());
     if (!capabilities_instance ||
         PyModule_AddObjectRef(m, "capabilities", capabilities_instance.get()) < 0) {
+        return NULL;
+    }
+
+    // #822: the engine's counters, one live read-only property each
+    mcrf::PyRef metrics_instance(PyMetrics::create());
+    if (!metrics_instance || PyModule_AddObjectRef(m, "metrics", metrics_instance.get()) < 0) {
         return NULL;
     }
 
@@ -2928,77 +2938,9 @@ PyObject* McRFPy_API::_getRandomSeed(PyObject* self, PyObject* args) {
 }
 
 PyObject* McRFPy_API::_getMetrics(PyObject* self, PyObject* args) {
-    // Create a dictionary with metrics
-    PyObject* dict = PyDict_New();
-    if (!dict) return NULL;
-    bool ok = true;  // #413: dict_steal() owns each value
-
-    // Add frame time metrics
-    ok &= mcrf::dict_steal(dict, "frame_time", PyFloat_FromDouble(game->metrics.frameTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "avg_frame_time", PyFloat_FromDouble(game->metrics.avgFrameTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "fps", PyLong_FromLong(game->metrics.fps)) == 0;
-
-    // #341: report the last COMPLETED frame's per-frame values, not the live
-    // accumulators. Python callbacks run before render(), and the accumulators are
-    // zeroed at the top of the frame -- so reading them live always returned 0.
-    const auto& pub = game->metrics.published;
-
-    // Add draw call metrics
-    ok &= mcrf::dict_steal(dict, "draw_calls", PyLong_FromLong(pub.drawCalls)) == 0;
-    ok &= mcrf::dict_steal(dict, "ui_elements", PyLong_FromLong(pub.uiElements)) == 0;
-    ok &= mcrf::dict_steal(dict, "visible_elements", PyLong_FromLong(pub.visibleElements)) == 0;
-
-    // #144 - Add detailed timing breakdown (in milliseconds)
-    ok &= mcrf::dict_steal(dict, "grid_render_time", PyFloat_FromDouble(pub.gridRenderTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "entity_render_time", PyFloat_FromDouble(pub.entityRenderTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "fov_overlay_time", PyFloat_FromDouble(pub.fovOverlayTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "python_time", PyFloat_FromDouble(pub.pythonScriptTime)) == 0;
-    ok &= mcrf::dict_steal(dict, "animation_time", PyFloat_FromDouble(pub.animationTime)) == 0;
-
-    // #144 - Add grid-specific metrics
-    ok &= mcrf::dict_steal(dict, "grid_cells_rendered", PyLong_FromLong(pub.gridCellsRendered)) == 0;
-    // #536: layer chunk textures repainted (dirty and in view), summed over layers.
-    ok &= mcrf::dict_steal(dict, "grid_chunks_repainted", PyLong_FromLong(pub.gridChunksRepainted)) == 0;
-    // #618: heightmap terrain chunk/cull stats, summed over the Viewport3Ds of the last rendered frame
-    ok &= mcrf::dict_steal(dict, "mesh_terrain_draws", PyLong_FromLong(pub.meshTerrainDraws)) == 0;
-    ok &= mcrf::dict_steal(dict, "mesh_chunks_total", PyLong_FromLong(pub.meshChunksTotal)) == 0;
-    ok &= mcrf::dict_steal(dict, "mesh_chunks_visible", PyLong_FromLong(pub.meshChunksVisible)) == 0;
-    ok &= mcrf::dict_steal(dict, "mesh_chunks_culled", PyLong_FromLong(pub.meshChunksCulled)) == 0;
-    // #619: voxel layer GPU uploads, cumulative since process start (all viewports).
-    ok &= mcrf::dict_steal(dict, "voxel_uploads", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::uploads.load())) == 0;
-    ok &= mcrf::dict_steal(dict, "voxel_upload_bytes", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::bytes.load())) == 0;
-    ok &= mcrf::dict_steal(dict, "voxel_buffer_reallocations", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::reallocations.load())) == 0;
-    ok &= mcrf::dict_steal(dict, "voxel_grids_drawn", PyLong_FromUnsignedLongLong(mcrf::VoxelUploadStats::gridsDrawn.load())) == 0;
-    ok &= mcrf::dict_steal(dict, "entities_rendered", PyLong_FromLong(pub.entitiesRendered)) == 0;
-    ok &= mcrf::dict_steal(dict, "total_entities", PyLong_FromLong(pub.totalEntities)) == 0;
-
-    // Add general metrics
-    ok &= mcrf::dict_steal(dict, "current_frame", PyLong_FromLong(game->getFrame())) == 0;
-    // #535 - FrameLock observability: counts, so tests and embedders can reason about
-    // contention (admissions per window, waiters per frame) without wall-clock budgets.
-    ok &= mcrf::dict_steal(dict, "lock_waiting", PyLong_FromLong(game->getFrameLock().waitingCount())) == 0;
-    ok &= mcrf::dict_steal(dict, "lock_windows", PyLong_FromUnsignedLongLong(game->getFrameLock().windowsOpened())) == 0;
-    ok &= mcrf::dict_steal(dict, "lock_admissions", PyLong_FromUnsignedLongLong(game->getFrameLock().admissions())) == 0;
-    ok &= mcrf::dict_steal(dict, "runtime", PyFloat_FromDouble(game->runtime.elapsedSeconds())) == 0;
-
-    // #396 - The SIMULATION clock, in integer milliseconds. The _ms suffix is deliberate:
-    // the sibling "runtime" key is float SECONDS, and mistaking one for the other is the
-    // exact confusion this key exists to end. The two are different clocks, not different
-    // units of one -- runtime is wall clock and keeps ticking while a headless script
-    // thinks about its next move; simulation_time_ms is the
-    // deterministic counter that only step()/advance() move, and the one timers run on in
-    // headless mode. Exposed here rather than as a parallel API so there is one place to
-    // ask the engine what time it is.
-    ok &= mcrf::dict_steal(dict, "simulation_time_ms", PyLong_FromLong(game->getSimulationTime())) == 0;
-    // #440: Sound/Music objects alive, and how many of them playback is keeping alive.
-    ok &= mcrf::dict_steal(dict, "audio_sources", PyLong_FromSize_t(mcrf::audio::live_count())) == 0;
-    ok &= mcrf::dict_steal(dict, "audio_playing", PyLong_FromSize_t(mcrf::audio::retained_count())) == 0;
-
-    if (!ok) {
-        Py_DECREF(dict);
-        return NULL;
-    }
-    return dict;
+    // #822: the dict is THE metrics table (PyMetrics.cpp) read row by row, so its keys,
+    // values and types are mcrfpy.metrics' properties.
+    return PyMetrics::as_dict();
 }
 
 PyObject* McRFPy_API::_setDevConsole(PyObject* self, PyObject* args) {

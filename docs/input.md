@@ -410,6 +410,37 @@ focus loss as alt-tab is, with its releases and `on_unfocus()`, and `mcrfpy.wind
 `False` until the canvas is clicked again (`on_focus()`), even though the browser window still
 has the focus.
 
+**How long a key was held** is a difference of the engine's own counters, `mcrfpy.metrics`:
+save them at the `PRESSED` and subtract at the `RELEASED`. `current_frame` counts frames, windowed
+or under `step()`; a key pressed and released between the same two frames was held 0 frames.
+`simulation_time_ms` is the simulated clock, which only `step()`/`advance()` move: in a test or a
+headless run it is the deterministic duration, while in a windowed game it stays put, so measure
+seconds there with `runtime` (wall clock, the clock windowed timers run on). No `Timer` and no
+`time.monotonic()` is needed, and a read builds no dict (`get_metrics()` has them all at once).
+
+<!-- recipe: hold_time -->
+```python
+scene = mcrfpy.Scene("charge")
+mcrfpy.current_scene = scene
+metrics = mcrfpy.metrics
+pressed_at = {}   # key -> (frame, simulated ms, wall seconds) at its PRESSED
+holds = []        # (frames, simulated ms, wall seconds) for each release
+
+
+def on_key(key, action):
+    if action == mcrfpy.InputState.PRESSED:
+        pressed_at[key] = (metrics.current_frame, metrics.simulation_time_ms, metrics.runtime)
+    elif action == mcrfpy.InputState.RELEASED and key in pressed_at:
+        frame, sim_ms, seconds = pressed_at.pop(key)
+        holds.append((metrics.current_frame - frame,
+                      metrics.simulation_time_ms - sim_ms,
+                      metrics.runtime - seconds))
+    return False
+
+
+scene.on_key = on_key
+```
+
 Each scene has at most one focused drawable, `scene.focused`. It changes:
 
 - when the player presses a mouse button: the press focuses the deepest drawable under the
