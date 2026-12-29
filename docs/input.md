@@ -617,6 +617,14 @@ moves. Writing `pos` moves an aligned drawable until the next realignment.
 callbacks, and the handlers they reach run before the call returns. The recipes in this guide
 are tested that way (`tests/integration/input_guide_recipes_test.py`).
 
+### Frame order
+
+One frame runs, in this order: `Timer` callbacks, `Scene.update(dt)` (a `Scene` subclass's
+method; `dt` in seconds), animations, then the frame's input (windowed), then drawing. So timers,
+`update` and animations see the input of the previous frame, and drawing includes this frame's
+input. For per-frame logic (polling `mouse.pos`, moving things) override `Scene.update(dt)`
+instead of making a 16 ms `Timer`: it runs once per frame, whatever the frame rate.
+
 ---
 
 ## 10. Migrating from 0.6

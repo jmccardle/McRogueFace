@@ -64,6 +64,7 @@ turning parent; for world-space particles, make the emitter a sibling.
 
 ## New
 
+- `Scene.update(dt)` (#823) is a documented base method (a no-op to override); the engine calls a subclass's once per frame, after timers and before animations, input and drawing ("Frame order" in [input.md](input.md)). Use it instead of a 16 ms `Timer` for per-frame logic.
 - `layer.offset` (#701) on `ColorLayer`, `TileLayer` and `TerminalLayer`: where the layer is
   drawn, in grid cells (fractions allowed). Cell `(x, y)` of the layer draws at grid cell
   `(x + offset.x, y + offset.y)`; its data, `GridPoint` data and the grid's cell callbacks stay

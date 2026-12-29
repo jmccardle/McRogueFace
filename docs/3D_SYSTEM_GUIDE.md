@@ -840,7 +840,8 @@ drive(driver, 0)
 ```
 <!-- /snippet -->
 
-A `VoxelGrid` has no `animate()`: move it from a `Timer`, as here.
+A `VoxelGrid` has no `animate()`: move it from a `Timer`, as here. For something that must run once
+per frame, override `Scene.update(dt)` instead of a 16 ms `Timer` ([input.md](input.md), "Frame order").
 
 ---
 
