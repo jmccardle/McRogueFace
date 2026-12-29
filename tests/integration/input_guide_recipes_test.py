@@ -165,6 +165,23 @@ def recipe_scroll(ns):
     check(seen == [(1.0, 0.0)], f"scroll: a horizontal turn (+x = right) goes on to the parent ({seen})")
 
 
+def recipe_hold_cancel(ns):
+    poured, cancelled = ns["poured"], ns["cancelled"]
+    automation.keyDown("space"); automation.keyUp("space")
+    check(poured == ["pour"] and cancelled == [], f"hold_cancel: a real release pours ({poured}, {cancelled})")
+    unfocused_at = []
+    mcrfpy.window.on_unfocus = lambda: unfocused_at.append(len(cancelled))
+    try:
+        automation.keyDown("space")
+        automation.loseFocus()
+    finally:
+        mcrfpy.window.on_unfocus = None
+        automation.gainFocus()
+    check(poured == ["pour"] and cancelled == ["cancel"],
+          f"hold_cancel: a focus loss with Space held cancels ({poured}, {cancelled})")
+    check(unfocused_at == [1], f"hold_cancel: on_unfocus runs after the release ({unfocused_at})")
+
+
 def recipe_text_field(ns):
     name, scene = ns["name"], ns["scene"]
     automation.click((40, 30))
