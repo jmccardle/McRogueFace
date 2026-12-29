@@ -82,7 +82,22 @@ namespace mcrfpydef {
         .tp_repr = PyMusic::repr,
         .tp_hash = PyMusic::hash,
         .tp_flags = Py_TPFLAGS_DEFAULT,
-        .tp_doc = PyDoc_STR("Streaming music object for longer audio tracks"),
+        .tp_doc = PyDoc_STR(
+            "Music(filename: str)\n\n"
+            "Streaming music for longer audio tracks: the file is read as it plays, not\n"
+            "decoded into memory first (use Sound for short effects).\n\n"
+            "Args:\n"
+            "    filename: Path of the audio file (WAV, OGG Vorbis, FLAC or MP3).\n\n"
+            "Raises:\n"
+            "    RuntimeError: The file cannot be opened or decoded.\n\n"
+            "Properties:\n"
+            "    volume (float): Volume 0-100.\n"
+            "    loop (bool): Whether to loop.\n"
+            "    playing (bool, read-only): True if playing.\n"
+            "    duration (float, read-only): Duration in seconds.\n"
+            "    position (float): Playback position in seconds; set it to seek.\n"
+            "    source (str, read-only): Source filename.\n"
+        ),
         .tp_methods = PyMusic::methods,
         .tp_getset = PyMusic::getsetters,
         .tp_init = (initproc)PyMusic::init,

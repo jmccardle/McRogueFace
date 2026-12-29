@@ -10,6 +10,11 @@
 #define MCRF_RAISES(exc, desc) "\nRaises:\n    " exc ": " desc "\n"
 #define MCRF_NOTE(text) "\nNote:\n    " text "\n"
 
+// Constructor keywords every drawable takes, written once (#827): a class doc's
+// "Keyword Args:" section uses these instead of re-wording them.
+#define MCRF_KWARG_PARENT \
+    "    parent (Frame | Scene | Grid): Appended to its children when constructed. Default: None\n"
+
 // Link to external documentation
 // Format: MCRF_LINK("docs/file.md", "Link Text")
 // Parsers detect this pattern and format per output type

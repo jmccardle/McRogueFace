@@ -314,7 +314,7 @@ namespace mcrfpydef {
                             "    x (float): X grid position override (tile coords). Default: 0\n"
                             "    y (float): Y grid position override (tile coords). Default: 0\n"
                             "    sprite_offset (tuple): Pixel offset for oversized sprites. Default: (0, 0)\n"
-                            "    sprite_grid (list): Per-tile sprite indices for composite entities. Default: None\n\n"
+                            "    labels (iterable of str): Labels for collision and targeting. Default: none\n\n"
                             "Attributes:\n"
                             "    pos (Vector): Pixel position relative to grid (requires grid attachment)\n"
                             "    x, y (float): Pixel position components (requires grid attachment)\n"

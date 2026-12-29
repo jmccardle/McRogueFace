@@ -131,11 +131,11 @@ namespace mcrfpydef {
         .tp_repr = (reprfunc)UICircle::repr,
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
-            "Circle(radius=0, center=None, fill_color=None, outline_color=None, outline=0, **kwargs)\n\n"
+            "Circle(center=None, radius=0, fill_color=None, outline_color=None, outline=0, **kwargs)\n\n"
             "A circle UI element for drawing filled or outlined circles.\n\n"
             "Args:\n"
-            "    radius (float, optional): Circle radius in pixels. Default: 0\n"
             "    center (tuple, optional): Center position as (x, y). Default: (0, 0)\n"
+            "    radius (float, optional): Circle radius in pixels. Default: 0\n"
             "    fill_color (Color, optional): Fill color. Default: White\n"
             "    outline_color (Color, optional): Outline color. Default: Transparent\n"
             "    outline (float, optional): Outline thickness. Default: 0 (no outline)\n\n"
@@ -148,7 +148,8 @@ namespace mcrfpydef {
             "    align (Alignment): Alignment relative to parent. Default: None\n"
             "    margin (float): Margin from parent edge when aligned. Default: 0\n"
             "    horiz_margin (float): Horizontal margin override. Default: 0 (use margin)\n"
-            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n\n"
+            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n"
+            MCRF_KWARG_PARENT "\n"
             "Attributes:\n"
             "    radius (float): Circle radius\n"
             "    center (Vector): Center position\n"
