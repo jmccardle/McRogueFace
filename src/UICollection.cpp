@@ -18,6 +18,7 @@
 #include "widgets/UITreeView.h"
 #include "3d/Viewport3D.h"
 #include "McRFPy_API.h"
+#include "widgets/SceneTreeModel.h"
 #include "PythonObjectCache.h"
 #include <climits>
 #include <algorithm>
@@ -1222,48 +1223,24 @@ PyObject* UICollection::repr(PyUICollectionObject* self)
 	else {
 	    ss << "<UICollection (" << self->data->size() << " objects: ";
 	    
-	    // Count each type
-	    int frame_count = 0, caption_count = 0, sprite_count = 0, grid_count = 0, other_count = 0;
+	    // #825: tally each child under its Python type name (SceneTreeModel::typeName, a switch
+	    // over every PyObjectsEnum with no default, so -Wswitch flags a new kind and an unknown
+	    // one throws), in order of first appearance. A Python subclass counts under the mcrfpy
+	    // type it derives from: naming it would need a wrapper, and a repr must not make one.
+	    // #366: grids are detected with the asGridData() virtual (#355) first.
+	    std::vector<std::pair<std::string, int>> tally;
 	    for (auto& item : *self->data) {
-	        // #366: detect grid-ness with the asGridData() virtual (#355), not
-	        // derived_type(). Every mcrfpy.Grid in a collection is a UIGRIDVIEW --
-	        // the UIGRID arm this used to key on has not appeared in a scene graph
-	        // since #252, so grids were tallied as "other".
-	        if (item->asGridData()) { grid_count++; continue; }
-	        switch(item->derived_type()) {
-	            case PyObjectsEnum::UIFRAME: case PyObjectsEnum::UISCROLLVIEW: frame_count++; break;
-	            case PyObjectsEnum::UICAPTION: caption_count++; break;
-	            case PyObjectsEnum::UISPRITE: sprite_count++; break;
-	            default: other_count++; break;
-	        }
+	        std::string name = item->asGridData() ? "Grid" : mcrf::SceneTreeModel::typeName(*item);
+	        auto it = std::find_if(tally.begin(), tally.end(),
+	                               [&](auto& e) { return e.first == name; });
+	        if (it == tally.end()) tally.emplace_back(name, 1);
+	        else it->second++;
 	    }
-	    
-	    // Build type summary
-	    bool first = true;
-	    if (frame_count > 0) {
-	        ss << frame_count << " Frame" << (frame_count > 1 ? "s" : "");
-	        first = false;
+	    for (size_t i = 0; i < tally.size(); i++) {
+	        if (i) ss << ", ";
+	        ss << tally[i].second << " " << tally[i].first << (tally[i].second > 1 ? "s" : "");
 	    }
-	    if (caption_count > 0) {
-	        if (!first) ss << ", ";
-	        ss << caption_count << " Caption" << (caption_count > 1 ? "s" : "");
-	        first = false;
-	    }
-	    if (sprite_count > 0) {
-	        if (!first) ss << ", ";
-	        ss << sprite_count << " Sprite" << (sprite_count > 1 ? "s" : "");
-	        first = false;
-	    }
-	    if (grid_count > 0) {
-	        if (!first) ss << ", ";
-	        ss << grid_count << " Grid" << (grid_count > 1 ? "s" : "");
-	        first = false;
-	    }
-	    if (other_count > 0) {
-	        if (!first) ss << ", ";
-	        ss << other_count << " UIDrawable" << (other_count > 1 ? "s" : "");
-	    }
-	    
+
 	    ss << ")>";
 	}
 	std::string repr_str = ss.str();
