@@ -368,10 +368,6 @@ CAN_SUCCEED = re.compile(r"\breturn\s+(?!-\s*1\s*;)[^;]+;")
 # Findings that are behaviour, not documentation: each waits for a decision, and the test
 # fails once an entry no longer applies, so the list can only shrink.
 KNOWN_BEHAVIOUR = {
-    "Mouse": "Mouse() ignores every keyword (and is constructible at all; mcrfpy.mouse is "
-             "the singleton)",
-    "Sound": "Sound(source) parses with PyArg_ParseTuple, so Sound('a.wav', volume=50) "
-             "silently drops volume",
 }
 
 
