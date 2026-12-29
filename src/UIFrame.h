@@ -42,6 +42,11 @@ public:
     bool opacity_group_warned = false;
 
     void render(mcrf::Vector2f, mcrf::render::RenderContext&) override;   // #730: a ScrollView adds its scrollbars
+    // #828: draw the frame and its children in its own local space, (0, 0) to (w, h) unrotated,
+    // into the current pass: render() with pos, origin and rotation (placement in the parent)
+    // taken as zero for the call, so every path (plain, texture, opacity group, a subclass's
+    // render) draws as it would at (0, 0). Sprite(snapshot=) draws with it.
+    void renderLocal(mcrf::render::RenderContext& ctx);
     // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
     bool renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                             std::uint8_t fill_alpha, std::uint8_t outline_alpha);

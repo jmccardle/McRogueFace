@@ -28,9 +28,9 @@ and transparent stays transparent.
 
 <!-- recipe: snapshot_tinted -->
 ```python
-# A bottle in white and grey, built at pos (0, 0): the snapshot covers (0, 0) to the
-# Frame's size, so a Frame placed anywhere else would be drawn offset in it, or cut off.
-bottle = mcrfpy.Frame(pos=(0, 0), size=(16, 24), fill_color=(0, 0, 0, 0))
+# A bottle in white and grey. The snapshot is the Frame's own box, (0, 0) to its size,
+# wherever the Frame sits: pos, origin and rotation do not change it.
+bottle = mcrfpy.Frame(pos=(300, 200), size=(16, 24), fill_color=(0, 0, 0, 0))
 bottle.children.append(mcrfpy.Frame(pos=(6, 0), size=(4, 6), fill_color="white"))    # neck
 bottle.children.append(mcrfpy.Frame(pos=(2, 6), size=(12, 18), fill_color="white"))  # body
 bottle.children.append(mcrfpy.Frame(pos=(4, 12), size=(8, 6), fill_color=(160, 160, 160)))  # label
@@ -46,7 +46,10 @@ for i, name in enumerate(potions):
 ```
 
 The snapshot is drawn when the Sprite is made: changing the Frame afterwards changes nothing, so
-snapshot again to update. Only a Frame can be snapshotted (`TypeError` otherwise); put a Caption,
+snapshot again to update. The picture is the Frame in its own coordinates: a child that reaches
+past the Frame's box is cut at its edge, and a parent's placement does not matter either. The
+Frame's look does: `opacity` makes a translucent texture, and a hidden Frame (`visible=False`) an
+empty one. Only a Frame can be snapshotted (`TypeError` otherwise); put a Caption,
 Sprite or anything else in a Frame first.
 
 ## Pixels you compute: Texture.from_bytes
