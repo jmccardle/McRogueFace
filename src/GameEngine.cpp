@@ -724,6 +724,11 @@ void GameEngine::doFrame()
         explicit FrameScope(bool& f) : flag(f), saved(f) { flag = true; }
         ~FrameScope() { flag = saved; }
     } frameScope(in_frame);
+    // #824: one simulation clock. A live (windowed) frame advances it by the frame's dt,
+    // the same dt Scene.update(), the animations and the transitions get, as runSimFrame()
+    // does for step()/advance(); so in play simulation_time is the live clock. Headless,
+    // only step()/advance() move it (a headless --run-forever loop leaves it frozen: #448).
+    if (!headless) advanceSimulationClock(frameTime);
     // #341: simulation metrics belong to this frame's sim pass; render counters are
     // cleared/published around the render pass below.
     metrics.beginSimFrame();
@@ -741,12 +746,12 @@ void GameEngine::doFrame()
         refreshOverlayHover(*windows[i]);   // #730: overlay content changed under a still pointer
         if (McRFPy_API::exitPending()) return;
     }
-    testTimers(headless ? simulation_time : runtime.elapsedMilliseconds());
+    testTimers(simulation_time);   // #824: the simulation clock, windowed and headless
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
-    TerminalLayer::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
+    TerminalLayer::tickAll(simulation_time);
     // #730: the native widgets' presentation timing (tooltip delay), on the same clock
-    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
+    mcrf::WidgetClock::tickAll(simulation_time);
 
     // Update Python scenes
     {
@@ -849,6 +854,18 @@ void GameEngine::doFrame()
     if (McRFPy_API::shouldExit()) {
         running = false;
     }
+}
+
+// #824: a live frame's advance of the simulation clock. The clock is whole milliseconds;
+// the sub-millisecond rest of each dt is carried to the next frame, so the clock is always
+// the summed frame dt truncated to whole ms and never drifts from it.
+void GameEngine::advanceSimulationClock(float dt)
+{
+    if (!(dt > 0.0f)) return;   // a zero (or non-finite) dt is no time
+    simulation_carry_ms += static_cast<double>(dt) * 1000.0;
+    const double whole = std::floor(simulation_carry_ms);
+    simulation_carry_ms -= whole;
+    simulation_time += static_cast<int>(whole);
 }
 
 bool GameEngine::advanceTransition(mcrf::EngineWindow& w, float dt)

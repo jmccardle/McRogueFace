@@ -371,8 +371,11 @@ private:
     McRogueFaceConfig config;
     bool cleaned_up = false;
 
-    // #153 - Headless simulation control
-    int simulation_time = 0;           // Simulated time in milliseconds (for headless mode)
+    // #153, #824 - THE simulation clock, in milliseconds: timers, their runtime argument,
+    // terminal blink and widget timing read it in both modes. Headless, step()/advance()
+    // move it; windowed, each frame moves it by its dt (advanceSimulationClock).
+    int simulation_time = 0;
+    double simulation_carry_ms = 0.0;  // #824: sub-ms rest of the live frames' dt, carried
     bool simulation_clock_paused = false;  // True when simulation is paused (waiting for step())
     
     // (#732 S5a: the scene transition, the game view and the coordinate mappings are per
@@ -390,6 +393,9 @@ private:
     // #397 - The one timer pass, shared by doFrame() and runSimFrame(): fires every due
     // timer (catching up once per elapsed interval, see Timer::test) and drops stopped ones.
     void testTimers(int now);
+
+    // #824 - a live frame advances simulation_time by its dt (carrying the sub-ms rest).
+    void advanceSimulationClock(float dt);
 
     // #396 - The single simulation-frame implementation shared by step() and advance().
     // ms is the exact integer millisecond advance applied to simulation_time; actual_dt

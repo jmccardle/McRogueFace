@@ -49,11 +49,11 @@ void ck(GhosttyResult r, const char* call) {
 
 mcrf::Color rgb(const GhosttyColorRgb& c) { return mcrf::Color(c.r, c.g, c.b, 255); }
 
-// The engine clock the timers run on (headless: the simulation clock step() advances).
+// The engine clock the timers run on: the simulation clock, in both modes (#824).
 int engineNowMs() {
     GameEngine* g = Resources::game;
     if (!g) return 0;
-    return g->isHeadless() ? g->getSimulationTime() : g->runtime.elapsedMilliseconds();
+    return g->getSimulationTime();
 }
 
 constexpr int kHoldTimeoutMs = 1000;   // a synchronized-output hold longer than this is ended

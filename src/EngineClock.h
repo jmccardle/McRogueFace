@@ -3,8 +3,8 @@
 //
 // A monotonic stopwatch (std::chrono::steady_clock, as sf::Clock is). The readings round as
 // sf::Time's did: milliseconds truncate from whole microseconds, seconds are a float.
-// The simulation clock (headless step()/advance()) is not this: it is GameEngine's
-// integer simulation_time.
+// The simulation clock is not this: it is GameEngine's integer simulation_time, moved by
+// step()/advance() headless and by each frame's dt windowed (#824).
 
 #include <chrono>
 #include <cstdint>

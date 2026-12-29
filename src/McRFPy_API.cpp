@@ -521,8 +521,9 @@ static PyMethodDef mcrfpyMethods[] = {
          MCRF_RETURNS("float: Actual time advanced in seconds. Returns 0.0 in windowed mode (when called outside a frame).")
          MCRF_NOTE("Rendering is deliberately excluded: it is orthogonal to the clock and costs "
                    "zero simulation time, so a screenshot draws arbitrary state without time "
-                   "passing. In windowed mode this is a no-op returning 0.0. Timers run on "
-                   "simulation time -- explicit, deterministic time is the point of driving a "
+                   "passing. In windowed mode this is a no-op returning 0.0: each frame advances "
+                   "the simulation clock by its own dt there. Timers run on simulation time in "
+                   "both modes -- explicit, deterministic time is the point of driving a "
                    "headless test with step().")
          MCRF_NOTE("A headless --exec script must end by calling sys.exit(), because step() is "
                    "the only headless clock: without it the engine cannot advance itself. "
@@ -581,7 +582,7 @@ static PyMethodDef mcrfpyMethods[] = {
                    "timer deadline crossed plus once for any residual. advance(0) does nothing at "
                    "all -- use step(0.0) to run a frame without moving the clock.")
          MCRF_NOTE("Read the resulting clock with get_metrics()['simulation_time_ms'] (milliseconds). "
-                   "The 'runtime' key is wall clock and is unrelated to simulated time.")
+                   "The 'runtime' key is wall clock since startup, not the simulation clock.")
          MCRF_RAISES("OverflowError", "ms would carry the clock past its int-millisecond range")
          MCRF_RAISES("RuntimeError", "Called from a background thread that currently holds "
                    "mcrfpy.lock(), from a thread that does not drive the clock, or from inside a "
@@ -640,9 +641,9 @@ static PyMethodDef mcrfpyMethods[] = {
                    "a frame is drawn, so the frame in progress is not counted yet. frame_time, fps, runtime, "
                    "simulation_time_ms and current_frame are live.")
          MCRF_NOTE("'runtime' and 'simulation_time_ms' are DIFFERENT clocks: runtime is wall time in "
-                   "seconds and advances on its own; simulation_time_ms is simulated MILLISECONDS and "
-                   "moves only when step()/advance() is called -- in a windowed game that never steps it "
-                   "stays 0 and timers run on runtime instead. Rendering costs zero simulation_time_ms.")
+                   "seconds since startup and advances on its own; simulation_time_ms is the simulation "
+                   "clock in MILLISECONDS that timers run on, advanced by each windowed frame's dt and, "
+                   "headless, only by step()/advance(). Rendering costs zero simulation_time_ms.")
      )},
 
     {"set_random_seed", McRFPy_API::_setRandomSeed, METH_VARARGS,

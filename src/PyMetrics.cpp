@@ -130,12 +130,13 @@ const MetricRow ROWS[] = {
      [](GameEngine& g) { return PyLong_FromUnsignedLongLong(g.getFrameLock().admissions()); }},
     {"runtime",
      MCRF_PROPERTY(runtime, "(float, read-only) Live WALL-CLOCK SECONDS since the engine started; it advances on "
-                   "its own, headless too. Windowed timers run on this clock. Not simulation_time_ms."),
+                   "its own, headless too. Nothing runs on it: timers run on simulation_time_ms."),
      [](GameEngine& g) { return PyFloat_FromDouble(g.runtime.elapsedSeconds()); }},
     {"simulation_time_ms",
-     MCRF_PROPERTY(simulation_time_ms, "(int, read-only) Live SIMULATED MILLISECONDS: the deterministic clock "
-                   "headless timers run on, moved only by step()/advance(); windowed frames do not move it (it "
-                   "stays 0 in a windowed game that never steps). Rendering costs none of it."),
+     MCRF_PROPERTY(simulation_time_ms, "(int, read-only) Live SIMULATION CLOCK in milliseconds, the one clock timers (and their "
+                   "runtime argument) run on in both modes: each windowed frame advances it by the frame's dt "
+                   "(the dt Scene.update gets), so in live play it keeps pace with the frames; headless only "
+                   "step()/advance() move it. Rendering costs none of it."),
      [](GameEngine& g) { return PyLong_FromLong(g.getSimulationTime()); }},
     {"audio_sources",
      MCRF_PROPERTY(audio_sources, "(int, read-only) Live: Sound and Music objects alive."),
