@@ -56,7 +56,8 @@ static PyMethodDef clipboard_methods[] = {
          MCRF_RETURNS("str: the clipboard's text")
          MCRF_RAISES("UnicodeDecodeError", "the system clipboard holds text that is not valid UTF-8 (a lone surrogate)")
          MCRF_NOTE("Windowed: the system clipboard. Headless: the text set() last stored in this "
-                   "process, '' at first. Web: a clipboard inside the page, not the browser's.")
+                   "process, '' at first. Web: text set() stored or the user last pasted into the "
+                   "canvas; text copied outside the page is seen only once it is pasted.")
      )},
     {"set", (PyCFunction)clipboard_set, METH_O,
      MCRF_METHOD(clipboard, set,
@@ -68,8 +69,8 @@ static PyMethodDef clipboard_methods[] = {
          MCRF_RAISES("TypeError", "text is not a str")
          MCRF_RAISES("ValueError", "text contains a NUL character, which no clipboard carries")
          MCRF_NOTE("Windowed: the system clipboard. Headless: a store inside this process, so "
-                   "tests never touch a desktop clipboard. Web: a clipboard inside the page, not "
-                   "the browser's.")
+                   "tests never touch a desktop clipboard. Web: the browser's clipboard; the "
+                   "browser answers later, so a refusal is printed on stderr, not raised.")
      )},
     {NULL, NULL, 0, NULL}
 };
@@ -79,9 +80,9 @@ static PyModuleDef clipboard_module = {
     "mcrfpy.clipboard",
     "Clipboard text: get() -> str and set(text: str).\n\n"
     "Windowed desktop builds use the system clipboard. Headless runs (--headless) use a store\n"
-    "inside the process that starts empty, so tests never touch a desktop clipboard. The web\n"
-    "build keeps the text inside the page: SDL 2 has no browser clipboard, so text set there\n"
-    "cannot be pasted into another tab, and text copied elsewhere is not seen by get().\n\n"
+    "inside the process that starts empty, so tests never touch a desktop clipboard. On the web\n"
+    "set() writes the browser's clipboard, and get() returns what set() stored or what the user\n"
+    "last pasted into the canvas (text copied elsewhere is seen once it is pasted).\n\n"
     "Example:\n"
     "    term.on_select = mcrfpy.clipboard.set        # copy a terminal selection\n"
     "    term.paste(mcrfpy.clipboard.get())           # paste into a terminal\n",

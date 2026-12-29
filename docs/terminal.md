@@ -884,7 +884,8 @@ term.on_select = mcrfpy.clipboard.set
 ```
 
 `mcrfpy.clipboard` is the system clipboard on desktop, an in-process store when run with
-`--headless`, and page-local on the web (see [web-parity-matrix.md](web-parity-matrix.md)).
+`--headless`, and the browser's clipboard on the web, where `get()` sees text copied outside the
+page once the user pastes it into the canvas (see [web-parity-matrix.md](web-parity-matrix.md)).
 
 **A drag released outside the Grid** ends there (#590): the Grid holds the mouse capture from
 the press (section 7), so the release reaches `mouse()`, at the nearest edge cell, and
@@ -1074,8 +1075,9 @@ to time rendering.
   emoji fonts do not work. The Kitty graphics protocol is off and sixel is not offered. A
   character the atlas lacks draws the box tile.
 - **Selection:** no autoscroll while dragging, no word or line selection.
-- **The clipboard on the web is page-local** (#592). Text set there cannot be pasted into
-  another tab or app, and text copied outside the page is not seen by `get()`.
+- **On the web, `clipboard.get()` sees outside text only after a paste** (#680). Text copied in
+  another tab or app reaches `get()` when the user pastes it (Ctrl+V, Cmd+V) into the canvas; a
+  paste button of your own cannot read it.
 - **A terminal has no focus of its own** (#591). The window's focus, or its Grid's keyboard focus
   (#730), reaches `focus()` only through the callbacks you wire (section 7).
 - **No window-resize callback.** A terminal does not follow the window by itself; to change its
@@ -1099,9 +1101,10 @@ to time rendering.
 | Hosting an OS program on a PTY | yes (section 5.2) | not provided: Python has no `pty` module on Windows, so a console program needs ConPTY through your own code; there is no recipe and no test | no: no processes, no PTY |
 | Reading on a background thread | yes | yes | no: single-threaded |
 
-On the web, `mcrfpy.clipboard` keeps its text inside the page: text set there cannot be pasted
-into another tab or app, and text copied outside the page is not seen by `get()`. There is no
-permission prompt and nothing is asynchronous. `window.on_focus` and `window.on_unfocus` use
+On the web, `mcrfpy.clipboard.set()` writes the browser's clipboard (a refusal is printed on
+stderr, since the browser answers later), and a paste into the canvas puts the pasted text where
+`get()` reads it before your Ctrl+V handler runs. `get()` never asks the browser, so there is no
+permission prompt; text copied outside the page is not seen until it is pasted. `window.on_focus` and `window.on_unfocus` use
 the same events on the web; that path is not yet tested there.
 
 On the web, the "program" is Python running in the page (the shape of section 5.1), or bytes
