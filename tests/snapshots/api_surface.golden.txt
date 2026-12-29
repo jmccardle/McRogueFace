@@ -20,10 +20,11 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (5) ===
+=== MODULE SINGLETONS / CONSTANTS (6) ===
 const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
+const metrics: Metrics
 const mouse: Mouse
 const window: Window
 
@@ -268,7 +269,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (45) ===
+=== FROZEN TYPES (46) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -977,6 +978,38 @@ submodule clipboard
   meth clear_meshes :: clear_meshes() -> None
   meth mesh :: mesh(id: int, /) -> MeshInstance
   meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
+[Metrics]
+  prop animation_time: float (ro)
+  prop audio_playing: int (ro)
+  prop audio_sources: int (ro)
+  prop avg_frame_time: float (ro)
+  prop current_frame: int (ro)
+  prop draw_calls: int (ro)
+  prop entities_rendered: int (ro)
+  prop entity_render_time: float (ro)
+  prop fov_overlay_time: float (ro)
+  prop fps: int (ro)
+  prop frame_time: float (ro)
+  prop grid_cells_rendered: int (ro)
+  prop grid_chunks_repainted: int (ro)
+  prop grid_render_time: float (ro)
+  prop lock_admissions: int (ro)
+  prop lock_waiting: int (ro)
+  prop lock_windows: int (ro)
+  prop mesh_chunks_culled: int (ro)
+  prop mesh_chunks_total: int (ro)
+  prop mesh_chunks_visible: int (ro)
+  prop mesh_terrain_draws: int (ro)
+  prop python_time: float (ro)
+  prop runtime: float (ro)
+  prop simulation_time_ms: int (ro)
+  prop total_entities: int (ro)
+  prop ui_elements: int (ro)
+  prop visible_elements: int (ro)
+  prop voxel_buffer_reallocations: int (ro)
+  prop voxel_grids_drawn: int (ro)
+  prop voxel_upload_bytes: int (ro)
+  prop voxel_uploads: int (ro)
 [Mouse]
   prop capture: Drawable | None (ro)
   prop desktop_pos: Vector | None (ro)
