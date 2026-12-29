@@ -1415,7 +1415,7 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     }
 
     // Add mouse singleton (#186)
-    mcrf::PyRef mouse_instance(PyObject_CallNoArgs((PyObject*)&PyMouseType));
+    mcrf::PyRef mouse_instance(PyMouse::create());
     if (!mouse_instance || PyModule_AddObjectRef(m, "mouse", mouse_instance.get()) < 0) {
         return NULL;
     }

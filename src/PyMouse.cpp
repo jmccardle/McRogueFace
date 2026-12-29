@@ -11,12 +11,14 @@
 #include "Display.h"            // require_display_py
 #include <stdexcept>
 
-int PyMouse::init(PyMouseObject* self, PyObject* args, PyObject* kwds)
+PyObject* PyMouse::create()
 {
-    // Initialize tracked state to the window system's defaults
+    auto* self = (PyMouseObject*)mcrfpydef::PyMouseType.tp_alloc(&mcrfpydef::PyMouseType, 0);
+    if (!self) return NULL;
+    // Tracked state starts at the window system's defaults
     self->cursor_visible = true;
     self->cursor_grabbed = false;
-    return 0;
+    return (PyObject*)self;
 }
 
 // #601: the engine's pointer, in game coordinates, in every mode (it was window pixels of
