@@ -629,7 +629,7 @@ PyGetSetDef PySceneClass::getsetters[] = {
          "the focused drawable. A truthy return consumes the key; None or False passes it to the focused drawable's "
          "on_key, then its ancestors' (when nothing is focused, nothing else sees it). PRESSED, REPEATED and "
          "RELEASED are routed separately; a key still held when the window loses focus gets its RELEASED then, "
-         "before window.on_unfocus. A scene subclass may define on_key(self, key, action) instead. "
+         "with window.focused already False, before window.on_unfocus. A scene subclass may define on_key(self, key, action) instead. "
          "Set to None to remove the handler." MCRF_INPUT_GUIDE), NULL},
     {"on_text", (getter)PySceneClass_get_on_text, (setter)PySceneClass_set_on_text,
      MCRF_PROPERTY(on_text, "Text-entry handler (callable or None). "

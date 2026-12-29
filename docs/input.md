@@ -376,6 +376,34 @@ a key still down, its real release is not delivered a second time, and the key i
 "repeating": the next event of it is a `PRESSED`. So a hold-to-act control (start on `PRESSED`,
 commit on `RELEASED`) needs no `on_unfocus` handler of its own to avoid getting stuck.
 
+**A release the focus loss caused reads `mcrfpy.window.focused` as `False`.** Every one of them
+(the keys' releases above and the mouse capture's, section 3), on every platform and on the web
+for both a canvas and a window blur, is delivered after the window is already unfocused, and
+`on_unfocus()` comes after them all. A release the player really made while the window had the
+focus reads `True`. So a control that should *cancel* rather than act when the player switches
+away tells the two apart in its own handler:
+
+<!-- recipe: hold_cancel -->
+```python
+scene = mcrfpy.Scene("pour")
+mcrfpy.current_scene = scene
+poured, cancelled = [], []
+
+
+def on_key(key, action):
+    if key != mcrfpy.Key.SPACE:
+        return False
+    if action == mcrfpy.InputState.RELEASED:
+        if mcrfpy.window.focused:
+            poured.append("pour")        # the player let go
+        else:
+            cancelled.append("cancel")   # the window lost the focus with Space held
+    return True
+
+
+scene.on_key = on_key
+```
+
 On the web the game reads its keys from the page's canvas, so the window's focus is the
 canvas's: a click on another element of the page (a text field, the playground's editor) is a
 focus loss as alt-tab is, with its releases and `on_unfocus()`, and `mcrfpy.window.focused` is

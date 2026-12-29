@@ -39,6 +39,10 @@ struct RawEvent {
     // from the held keys, #511).
     mcrf::Key key = mcrf::Key::Unknown;
     mcrf::Modifiers mods;
+    // KeyReleased (#821): the window is losing the focus, and this is the release the platform
+    // made for a key held then (it precedes the FocusLost that follows it). GameEngine reports
+    // the window unfocused from this event on. A key-up the window really received is false.
+    bool from_focus_loss = false;
     // TextEntered: one code point, as the backend reported it (GameEngine filters).
     uint32_t codepoint = 0;
     // Mouse events: the pointer, in window pixels (game coordinates for an injected event).

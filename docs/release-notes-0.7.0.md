@@ -125,6 +125,11 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
 - On the web, `vsync` no longer replaces `framerate_limit` pacing.
 - A slide transition right after a fade drew the outgoing scene with the fade's last alpha (half
   or wholly invisible).
+- A release caused by focus loss (a key held when the window, or on the web the canvas, lost
+  the focus; the mouse capture's release) is delivered with `mcrfpy.window.focused` already
+  `False`, then `on_unfocus`; it read `True`, so a hold-to-act control could not tell it from
+  the player letting go. Test `if action == RELEASED and not mcrfpy.window.focused` to cancel
+  (#821, docs/input.md).
 
 ## Packages
 

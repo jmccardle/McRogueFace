@@ -497,7 +497,9 @@ public:
     // repeat, modifiers), filterDevInput (dev-tool hotkeys and console focus), noteGameKey
     // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
     // unless a dev tool took the event. A FocusLost first releases every held key (#815,
-    // releaseHeldKeys), and the real release of such a key, arriving later, is dropped. injected: an automation event (#601), whose mouse
+    // releaseHeldKeys), and the real release of such a key, arriving later, is dropped. A
+    // FocusLost, or a KeyReleased the platform made for it (from_focus_loss), first begins the
+    // focus loss (#821, beginFocusLoss). injected: an automation event (#601), whose mouse
     // position is already in game coordinates; a real window event's is in window pixels.
     void routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window = 0);
 
@@ -686,6 +688,10 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(mcrf::EngineWindow& w, bool gained);
+    // #821: a focus loss has begun: window.focused reads False from here on, so every release
+    // the loss causes (the platform's key-ups ahead of the FocusLost, releaseHeldKeys, the
+    // capture's releases) is delivered unfocused; on_unfocus stays owed until noteFocus(false).
+    void beginFocusLoss(mcrf::EngineWindow& w);
     mcrf::Key console_key = mcrf::Key::Grave;
     mcrf::Key explorer_key = mcrf::Key::F4;
     mcrf::Key profiler_key = mcrf::Key::F3;

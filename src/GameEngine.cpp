@@ -1110,10 +1110,27 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::R
 // when an exit is pending; only the callback is skipped then (#557).
 void GameEngine::noteFocus(mcrf::EngineWindow& w, bool gained)
 {
+    if (w.input.unfocus_pending) {
+        // #821: the loss began earlier (beginFocusLoss). Its FocusLost owes on_unfocus. A gain
+        // before it (a release's callback called automation.gainFocus()) cancels the loss: the
+        // callbacks never saw it as a change, so neither callback runs.
+        w.input.unfocus_pending = false;
+        w.input.focused = gained;
+        if (gained || McRFPy_API::exitPending()) return;
+        PyWindow::call_focus_callback(w, false);
+        return;
+    }
     if (gained == w.input.focused) return;
     w.input.focused = gained;
     if (McRFPy_API::exitPending()) return;
     PyWindow::call_focus_callback(w, gained);
+}
+
+void GameEngine::beginFocusLoss(mcrf::EngineWindow& w)
+{
+    if (!w.input.focused) return;   // already unfocused: a repeated FocusLost changes nothing
+    w.input.focused = false;
+    w.input.unfocus_pending = true;
 }
 
 bool GameEngine::devToolsOwnKeyboard() const
@@ -1351,6 +1368,12 @@ bool GameEngine::releaseHeldKeys(mcrf::WindowInput& in, bool injected)
 void GameEngine::routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window)
 {
     mcrf::WindowInput& in = windowInput(window);
+    // #821: every release a focus loss causes is delivered with window.focused False: the
+    // platform's (from_focus_loss: SDL releases the held keys before it reports the loss), then
+    // releaseHeldKeys' and the capture's (processEvent), then on_unfocus.
+    if (event.type == RawType::FocusLost ||
+        (event.type == RawType::KeyReleased && event.from_focus_loss))
+        beginFocusLoss(GameEngine::window(window));
     if (event.type == RawType::FocusLost && !releaseHeldKeys(in, injected)) {
         // #815: a release's callback asked to exit. The held state is forgotten and the focus
         // recorded all the same; no other callback runs (noteFocus skips on_unfocus).

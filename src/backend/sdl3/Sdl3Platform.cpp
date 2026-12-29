@@ -809,6 +809,38 @@ mcrf::Vector2i pixelsIn(const Sdl3Window* w, float x, float y)
     return w ? w->pixels(x, y) : mcrf::Vector2i(int(x), int(y));
 }
 
+// #821: SDL_ResetKeyboard sends a KEY_UP for every key SDL holds (SDL_keyboard.c), with no
+// device (which == SDL_GLOBAL_KEYBOARD_ID, 0) and no raw code. A real key-up has one or the other:
+// X11's carries the X keycode, the web's the default keyboard (SDL_DEFAULT_KEYBOARD_ID).
+bool resetShaped(const SDL_KeyboardEvent& k)
+{
+    return !k.down && !k.repeat && k.which == 0 && k.raw == 0;
+}
+
+// #821: is this KEY_UP the release of a key held when its window lost the focus? A window that
+// loses the focus (X11 FocusOut, the page window's blur: SDL_SetKeyboardFocus(NULL); the canvas's
+// blur: onCanvasFocus) has SDL reset the keyboard and only then queue the FOCUS_LOST, in one go,
+// so those key-ups precede it in the queue with nothing between. Recognised by that structure,
+// never by timing: reset-shaped, and followed in SDL's queue, past reset-shaped key-ups of the
+// same window only, by that window's FOCUS_LOST. The queue is only peeked; nothing is reordered.
+bool releasedByFocusLoss(const SDL_Event& in)
+{
+    if (in.type != SDL_EVENT_KEY_UP || !resetShaped(in.key)) return false;
+    // At most one key-up per scancode, then the FOCUS_LOST.
+    static SDL_Event queued[SDL_SCANCODE_COUNT + 1];
+    const int n = SDL_PeepEvents(queued, SDL_arraysize(queued), SDL_PEEKEVENT, SDL_EVENT_FIRST,
+                                 SDL_EVENT_LAST);
+    for (int i = 0; i < n; ++i) {
+        const SDL_Event& e = queued[i];
+        if (e.type == SDL_EVENT_KEY_UP && resetShaped(e.key) && e.key.windowID == in.key.windowID)
+            continue;
+        // A reset with no window focused names none (0); the canvas's FOCUS_LOST names its window.
+        return e.type == SDL_EVENT_WINDOW_FOCUS_LOST &&
+               (in.key.windowID == 0 || e.window.windowID == in.key.windowID);
+    }
+    return false;
+}
+
 // SDL event -> RawEvent(s). false for the events the engine has no use for. Window events of a
 // window that is not ours are dropped; a key, text or pointer event keeps RawEvent::window 0
 // when SDL names no window of ours (GameEngine gives it to the main window).
@@ -859,6 +891,7 @@ bool translate(const SDL_Event& in, RawEvent& out)
             out.type = in.type == SDL_EVENT_KEY_DOWN ? T::KeyPressed : T::KeyReleased;
             out.key = sdl3::keyFromSdl(in.key.key);
             out.mods = modsFrom(in.key.mod);
+            out.from_focus_loss = releasedByFocusLoss(in);   // #821
             if (windowFor(in.key.windowID)) out.window = in.key.windowID;
             return true;
         case SDL_EVENT_TEXT_INPUT: {

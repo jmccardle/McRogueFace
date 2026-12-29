@@ -116,6 +116,9 @@ struct WindowInput {
     bool devtools_had_keyboard = false;  // #613: edge detector, see GameEngine::noteGameKey
     bool hotkey_text_pending = false;   // #508: drop the text of the swallowed hotkey keystroke
     bool focused = true;             // #591: as the focus events last reported it
+    // #821: the focus loss has begun (focused is already false: the releases it causes are
+    // being delivered) and on_unfocus is still owed; the FocusLost that ends it calls it.
+    bool unfocus_pending = false;
 
     // #590, #730: the drawable that consumed a button press (its handler returned truthy) holds
     // the capture until every button it took is released. `buttons` has bit mcrf::MouseButton
