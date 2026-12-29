@@ -313,6 +313,32 @@ void UIFrame::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     box.setOutlineColor(outline_color);
 }
 
+void UIFrame::renderLocal(mcrf::render::RenderContext& ctx)
+{
+    // The members are set for the call and put back, also when render() throws; nothing is
+    // notified (the frame does not move as far as anything else can tell: no dirty marks, no
+    // alignment). The device thread runs this; a lock holder's snapshot waits for it (#755).
+    struct Placement {
+        UIFrame& f;
+        const mcrf::Vector2f position, origin;
+        const float rotation;
+        explicit Placement(UIFrame& fr)
+            : f(fr), position(fr.position), origin(fr.origin), rotation(fr.rotation) {
+            f.position = mcrf::Vector2f(0.f, 0.f);
+            f.origin = mcrf::Vector2f(0.f, 0.f);
+            f.rotation = 0.f;
+            f.box.setPosition(f.position);
+        }
+        ~Placement() {
+            f.position = position;
+            f.origin = origin;
+            f.rotation = rotation;
+            f.box.setPosition(f.position);
+        }
+    } placement(*this);
+    render(mcrf::Vector2f(0.f, 0.f), ctx);
+}
+
 // #563: opacity is a property of the frame AND its subtree, as on the cached path. Without a
 // cache the children were drawn at full opacity, so a frame looked different with and without
 // cache_subtree. The frame and its subtree are painted, exactly as the plain path places them

@@ -579,7 +579,7 @@ int UISprite::init(PyUISpriteObject* self, PyObject* args, PyObject* kwds)
                     {
                         auto pass = ctx.beginPass(target, mcrf::Color::Transparent,
                                                   mcrf::render::View::pixels(size));
-                        pyframe->data->render(mcrf::Vector2f(0, 0), ctx);
+                        pyframe->data->renderLocal(ctx);   // #828: its own box, wherever it is
                     }
                     // ctx.read submits first (#755 S8): this render may be nested in another
                     pixels = ctx.read(target.handle(), mcrf::IntRect(0, 0, int(size.x), int(size.y)));
