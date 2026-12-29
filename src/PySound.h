@@ -116,7 +116,7 @@ namespace mcrfpydef {
         .tp_hash = PySound::hash,
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
-            "Sound(source)\n\n"
+            "Sound(source, /)\n\n"
             "Sound effect object for short audio clips.\n\n"
             "Args:\n"
             "    source: Filename string or SoundBuffer object.\n\n"

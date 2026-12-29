@@ -143,7 +143,7 @@ namespace mcrfpydef {
         .tp_repr = (reprfunc)PyGridData::repr,
         .tp_as_mapping = &PyGridData::mpmethods,
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-        .tp_doc = PyDoc_STR("GridData(grid_size=None, texture=None, layers=None)\n\n"
+        .tp_doc = PyDoc_STR("GridData(grid_size=None, texture=None, layers=None, grid_w=2, grid_h=2)\n\n"
                             "A tile map: cells, entities, layers, FOV and pathfinding state.\n\n"
                             "GridData is DATA, not a widget -- it has no position, no size, no\n"
                             "camera, and is never drawn. Appending one to a scene raises TypeError.\n"
@@ -162,7 +162,9 @@ namespace mcrfpydef {
                             "        None (needs no display; the first view to draw it assigns\n"
                             "        mcrfpy.default_texture, with a TextureWarning).\n"
                             "    layers (list): ColorLayer/TileLayer objects. Omit for a default\n"
-                            "        'tilesprite' TileLayer; pass None for no layers at all.\n\n"
+                            "        'tilesprite' TileLayer; pass None for no layers at all.\n"
+                            "    grid_w, grid_h (int): Grid dimensions, when grid_size is not given.\n"
+                            "        Default: 2\n\n"
                             "Attributes:\n"
                             "    grid_size (Vector, read-only): Dimensions in tiles\n"
                             "    grid_w, grid_h (int, read-only): Dimensions in tiles\n"
