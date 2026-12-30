@@ -278,7 +278,7 @@ with tempfile.TemporaryDirectory() as tmp:
             started = app.launch(entry)
             if name == "raises in its key handler":
                 key("space")
-            steps(200)  # a callback failure: the next tick; no scene: the transition time + 1 s
+            steps(4)    # reported on the launcher's next tick
         finally:
             sys.stderr = stderr
         printed = captured.getvalue()
@@ -453,7 +453,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "scene.activate(mcrfpy.Transition.FADE, 3.0)\n")
     check(app.launch(cookbook.Entry("recipe", "Bad", "Slow720", "slow720", path=path)),
           "the slow-transition entry did not start")
-    steps(130)                          # 2.1 s: past the grace, inside the 3 s fade
+    steps(130)                          # 2.1 s: inside the 3 s fade
     check(app.running is not None and app.last_error is None,
           "a 3 s transition was reported as broken: %r" % app.last_error)
     check(mcrfpy.transition is not None and mcrfpy.transition.target.name == "slow720",
@@ -465,16 +465,56 @@ with tempfile.TemporaryDirectory() as tmp:
     steps(2)
     clean("after the slow transition")
 
-    # A scene that is registered but never made current, with no transition to it, is a broken
-    # entry and is reported like one that made no scene (#725: mcrfpy.transition tells them apart).
+    # A scene that is registered but not made current, by an entry that left nothing running that
+    # could still do it, is broken: reported at once, like an entry that made no scene.
     path = os.path.join(tmp, "never720.py")
     with open(path, "w") as f:
         f.write("import mcrfpy\nscene = mcrfpy.Scene('never720')\n")
     check(app.launch(cookbook.Entry("recipe", "Bad", "Never720", "never720", path=path)), "never720 did not start")
-    steps(130)
+    steps(4)
     check(app.running is None and "Never720 did not make a scene current" in (app.last_error or ""),
           "an entry that never activates its scene: %r %r" % (app.running, app.last_error))
     clean("after an entry that never activated its scene")
+
+    # An entry may take as long as it likes to show its scene while something it started could
+    # still do it: here 5 s, by each means. The menu says it is starting, and Esc cancels it.
+    LATE = {
+        "a timer": "keep = mcrfpy.Timer('late720', lambda t, r: show(), 5000, once=True)\n",
+        "an animation": "box = mcrfpy.Frame(size=(9, 9))\nbox.animate('x', 9.0, 5.0, callback=lambda *a: show())\n",
+        "a chain": "box = mcrfpy.Frame(size=(9, 9))\nmcrfpy.AnimationChain((box, 'x', 9.0, 5.0), callback=lambda *a: show()).start()\n",
+        "a thread": ("import threading\ngo = threading.Event()\ndef work():\n    go.wait()\n"
+                     "    with mcrfpy.lock():\n        show()\nthreading.Thread(target=work, daemon=True).start()\n"),
+    }
+    for means, source in LATE.items():
+        path = os.path.join(tmp, "late720.py")
+        with open(path, "w") as f:
+            f.write("import mcrfpy\nscene = mcrfpy.Scene('late720')\n"
+                    "def show():\n    mcrfpy.current_scene = scene\n" + source)
+        for cancel in (True, False):
+            what = "an entry that shows its scene later, by %s" % means
+            check(app.launch(cookbook.Entry("recipe", "Bad", "Late720", "late720", path=path)), what + ": did not start")
+            steps(200)                      # 3.2 s
+            check(app.running is not None and app.last_error is None,
+                  "%s: reported as broken: %r" % (what, app.last_error))
+            check("Starting Late720" in app.info_lines[0].text, "%s: the menu says %r" % (what, app.info_lines[0].text))
+            go = app.session.namespace.get("go") if app.session else None
+            if cancel:
+                key("escape")
+                steps(2)
+                clean(what + ", cancelled")
+                continue
+            if go:
+                go.set()
+                while mcrfpy.current_scene is app.menu:
+                    steps(1)
+                steps(2)            # the launcher's next tick puts its Esc on the scene
+            else:
+                steps(130)
+            check(app.running is not None and mcrfpy.current_scene.name == "late720",
+                  "%s: its scene is not up: %r" % (what, app.last_error))
+            key("escape")
+            steps(2)
+            clean(what)
 
 # ---- every engine setting is tracked or explicitly not --------------------------------------
 def writable(owner):

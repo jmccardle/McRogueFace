@@ -814,8 +814,9 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   restores `EngineState` and unregisters the entry's scenes. The directory of the entry is put
   first on `sys.path`, as for a main script (#452), and the modules it imported from there are
   dropped when it ends.
-  An entry that has made no scene current after 1.5 s, with no transition to one in progress
-  (`mcrfpy.transition`, #725), is reported as broken; a transition may take as long as it takes.
+  An entry that has made no scene current is reported as broken as soon as nothing it started
+  could still do it: no transition (`mcrfpy.transition`, #725), timer, animation, tray or thread of
+  its own. Until then the menu says "Starting ... (Esc cancels)", for as long as it takes.
   While an entry runs, `mcrfpy.config.exit_on_exception` is off and `sys.excepthook` is the
   launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
   stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns
