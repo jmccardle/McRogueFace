@@ -183,6 +183,8 @@ with tempfile.TemporaryDirectory() as tmp:
         except ProjectError as exc:
             calls = record.read_text().splitlines()
             configure = next((c for c in calls if c.startswith("cmake")), "")
+            check("-DCMAKE_BUILD_TYPE=Release" in configure.split(),
+                  "the web build is an optimised (Release) one (#861): " + configure)
             check("-DMCRF_BACKEND=sdl3" in configure and "MCRF_SDL" not in configure.replace("MCRF_BACKEND", ""),
                   "an SDL3 engine configures the web build with -DMCRF_BACKEND=sdl3 and nothing "
                   "else backend-specific: %s" % configure)

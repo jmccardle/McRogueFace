@@ -349,8 +349,9 @@ class Project:
                                                                      " or ".join(WEB_BACKENDS)))
         build = self.dir / "build-web"
         log("building for the web (the %s backend, as %s) in %s" % (backend, engine.dir, build))
+        # Without a build type CMake compiles unoptimised (#861).
         _check_call(["emcmake", "cmake", "-S", str(root), "-B", str(build),
-                     "-DMCRF_BACKEND=%s" % backend, "-DMCRF_GAME_SHELL=ON",
+                     "-DCMAKE_BUILD_TYPE=Release", "-DMCRF_BACKEND=%s" % backend, "-DMCRF_GAME_SHELL=ON",
                      "-DMCRF_ASSETS_DIR=%s" % self.assets, "-DMCRF_SCRIPTS_DIR=%s" % self.scripts])
         configured = rt.cmake_cache(build).get("MCRF_BACKEND")
         if configured != backend:
