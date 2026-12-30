@@ -756,8 +756,9 @@ jobs:
         run: LD_LIBRARY_PATH=$PWD/__lib_debug  xvfb-run -a -s "-noreset" ./build-debug/mcrogueface --headless --exec tools/generate_stubs_v2.py
 
       - name: Test (Valgrind memcheck)
+        # No time limit: Memcheck runs the suite for hours, and a killed run reports nothing.
+        # run_tests.py ends a stuck test (VALGRIND_HANG_LIMIT, seconds of its own time, #833).
         run: make valgrind-test TEST_JOBS=8
-        timeout-minutes: 30
 
   # ThreadSanitizer, with free-threaded pydebug CPython (3.Xtd) and an instrumented libtcod in
   # __lib_tsan/. Manual only (workflow_dispatch): the suite runs 100-200x slower than Release,
@@ -770,7 +771,6 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     if: github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'tsan' || github.event.inputs.sanitizer == 'all')
-    timeout-minutes: 300
     steps:
       - name: Checkout
         uses: actions/checkout@v4
