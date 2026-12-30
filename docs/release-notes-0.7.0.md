@@ -8,7 +8,9 @@ SFML, OpenAL and the SDL2 web layer are gone. The backend change left pictures u
 the 358 documentation screenshots were byte for byte those of the SFML backend it replaces, on
 the core and on the ES context; the other, `110_version_info`, differs only in its caption,
 which now names SDL3. Four more differ since, on purpose: aligned Captions now sit by their
-font's line box (#792, #820, below), in `185`-`187` and `211`.
+font's line box (#792, #820, below), in `185`-`187` and `211`. Two others: `045_animation_chain`
+was rewritten for `AnimationChain` and is captured earlier in its motion, and one distant billboard
+in `528_3d_billboards` differs by 72 pixels at texel edges, since the 3D shaders wrap sprite cells.
 
 ## Breaking changes and upgrade notes
 
