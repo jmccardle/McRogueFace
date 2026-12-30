@@ -14,6 +14,7 @@ update: it uses up no frame.
 
 Every duration and dt is a multiple of 1/16 s, so values compare with ==.
 """
+import io
 import gc
 import os
 import sys
@@ -302,8 +303,14 @@ mcrfpy.config.exit_on_exception = False
 f.animate("x", 16.0, 0.25)
 f.animate("x", 1.0, 0, conflict_mode="queue", callback=lambda *a: 1 / 0)
 f.animate("x", 2.0, 0, conflict_mode="queue", callback=note("next"))
-mcrfpy.step(0.25)
-mcrfpy.config.exit_on_exception = True
+real_stderr, sys.stderr = sys.stderr, io.StringIO()   # run_tests.py fails a printed traceback
+try:
+    mcrfpy.step(0.25)
+finally:
+    printed, sys.stderr = sys.stderr.getvalue(), real_stderr
+    mcrfpy.config.exit_on_exception = True
+equal((printed.count("Traceback (most recent call last)"), printed.count("ZeroDivisionError")), (1, 1),
+      "continue mode: the error is reported once, on sys.stderr")
 equal((f.x, order), (2.0, [("next", 2.0)]), "continue mode: the queue goes on")
 
 # ---- the target goes away, or the animation is stopped, while it waits ----

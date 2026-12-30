@@ -7,6 +7,7 @@ animate() returns (the value first), the callback is not run again, and mcrfpy.a
 lists the finished animation after animate() returns, but not during its callback, until the
 next update.
 """
+import io
 import os
 import sys
 import tempfile
@@ -181,7 +182,13 @@ equal((f.x, f.y), (5.0, 4.0), "the callback's animation runs")
 reset_engine()
 f = new_frame()
 mcrfpy.config.exit_on_exception = False
-a = f.animate("x", 5.0, 0, callback=lambda *args: 1 / 0)
+real_stderr, sys.stderr = sys.stderr, io.StringIO()   # run_tests.py fails a printed traceback
+try:
+    a = f.animate("x", 5.0, 0, callback=lambda *args: 1 / 0)
+finally:
+    printed, sys.stderr = sys.stderr.getvalue(), real_stderr
+equal((printed.count("Traceback (most recent call last)"), printed.count("ZeroDivisionError")), (1, 1),
+      "a raising callback outside a frame: the error is reported once, on sys.stderr")
 equal((f.x, listed()), (5.0, [("x", True)]), "a raising callback outside a frame")
 mcrfpy.config.exit_on_exception = True
 mcrfpy.step(0.25)
