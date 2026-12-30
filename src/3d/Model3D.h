@@ -302,6 +302,8 @@ struct ModelMaterial {
 // Model3D - 3D model resource
 // =============================================================================
 
+struct GltfReads;   // Model3D.cpp: the bounds of what the glTF loader reads (#842)
+
 class Model3D : public std::enable_shared_from_this<Model3D> {
 public:
     // Python integration
@@ -605,6 +607,8 @@ private:
     static bool lastErrorIsValue_;
 
     // Helper methods
+    /// load(), but for running out of memory, which load() turns into an error
+    static std::shared_ptr<Model3D> loadFile(const std::string& path);
     void cleanupGPU();
     void computeBounds(const std::vector<MeshVertex>& vertices);
 
@@ -625,12 +629,12 @@ private:
     void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint,
                       std::vector<const void*>& node_ptrs);
     // False with lastError_ naming the clip and the channel (a ValueError) for a sampler whose
-    // keys and values do not fit together (#838).
+    // keys and values do not fit together (#838) or cannot be read (#842).
     bool loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint,
-                        const std::vector<const void*>& node_ptrs);
+                        const std::vector<const void*>& node_ptrs, GltfReads& reads);
     // #805: materials_ from the file (name, baseColorTexture decoded to a PyTexture, sampler
     // wrap). False with lastError_ naming the file and the material on any failure.
-    bool loadMaterials(void* cgltf_data, const std::string& path);
+    bool loadMaterials(void* cgltf_data, const std::string& path, const GltfReads& reads);
     // #798: parent-first bone order for a skin's joints (file joint -> bone); false (and
     // lastError_) for a node cycle. Computed once, at load.
     static bool jointOrder(void* cgltf_skin, size_t node_count, std::vector<int>& bone_of_joint);
@@ -683,7 +687,9 @@ inline PyTypeObject PyModel3DType = {
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
         "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks,\n"
-        "        or an animation clip whose keys and values do not fit together (the message names it).\n"
+        "        an animation clip whose keys and values do not fit together, or data the file does not\n"
+        "        hold (an accessor past its buffer, too few normals, an index past the vertices); the\n"
+        "        message names the part at fault.\n"
         "    RuntimeError: a material texture that cannot be loaded (a missing file, an image that\n"
         "        does not decode, a type other than PNG or JPEG); the message names the material.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"
