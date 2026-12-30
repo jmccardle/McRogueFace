@@ -5,7 +5,10 @@ write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=None
   bones  [(name, parent_index, translation, rotation_xyzw, scale)], parents before children
   boxes  [(center, half_size, joint)]: an axis-aligned box in bind space, every vertex bound
          to `joint` with weight 1
-  clips  {name: [(joint, path, times, values)]}, path "translation" | "rotation" | "scale"
+  clips  {name: [(joint, path, times, values[, interpolation])]}, path "translation" |
+         "rotation" | "scale", interpolation "LINEAR" (default) | "STEP" | "CUBICSPLINE" (then
+         `values` is in-tangent, value, out-tangent for each key), or None to leave the
+         property out (glTF's default, LINEAR). Written as given, not checked (#838)
   ibm    None: no inverseBindMatrices accessor (the loader inverts the bind pose); else a list
          of 16-float column-major matrices
   joint_override  a joint index written into every vertex instead of the box's (#796)
@@ -124,13 +127,16 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
     animations = []
     for clip_name, channels in (clips or {}).items():
         samplers, chans = [], []
-        for joint, cpath, times, values in channels:
+        for joint, cpath, times, values, *mode in channels:
+            mode = mode[0] if mode else "LINEAR"
             t_acc = acc(struct.pack("<%df" % len(times), *times), FLOAT, "SCALAR", len(times),
                         min=[times[0]], max=[times[-1]])
             kind = "VEC4" if cpath == "rotation" else "VEC3"
             fmt = "<4f" if cpath == "rotation" else "<3f"
             v_acc = acc(b"".join(struct.pack(fmt, *v) for v in values), FLOAT, kind, len(values))
-            samplers.append({"input": t_acc, "output": v_acc, "interpolation": "LINEAR"})
+            samplers.append({"input": t_acc, "output": v_acc})
+            if mode is not None:
+                samplers[-1]["interpolation"] = mode
             chans.append({"sampler": len(samplers) - 1,
                           "target": {"node": 1 + joint, "path": cpath}})
         animations.append({"name": clip_name, "samplers": samplers, "channels": chans})
