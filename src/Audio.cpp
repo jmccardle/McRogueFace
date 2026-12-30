@@ -50,7 +50,8 @@ void retain(std::shared_ptr<Source> src)
 {
     if (!src) return;
     auto& v = reg().retained;
-    if (std::find(v.begin(), v.end(), src) == v.end()) v.push_back(std::move(src));
+    v.erase(std::remove(v.begin(), v.end(), src), v.end());   // `src` keeps it alive here
+    v.push_back(std::move(src));
 }
 
 void sweep()
@@ -60,10 +61,32 @@ void sweep()
     // Move the stopped ones out first: destroying a Source erases it from `live`,
     // and must not happen while `retained` is mid-erase.
     std::vector<std::shared_ptr<Source>> done;
-    auto keep = std::partition(v.begin(), v.end(),
-                               [](const std::shared_ptr<Source>& s) { return s->active(); });
+    auto keep = std::stable_partition(v.begin(), v.end(),
+                                      [](const std::shared_ptr<Source>& s) { return s->active(); });
     std::move(keep, v.end(), std::back_inserter(done));
     v.erase(keep, v.end());
+}
+
+std::vector<std::shared_ptr<Source>> playing()
+{
+    std::vector<std::shared_ptr<Source>> out;
+    for (const auto& s : reg().retained)
+        if (s->active()) out.push_back(s);
+    return out;
+}
+
+std::size_t stop_all()
+{
+    // Over `live`, not `retained`: a paused source is not retained. stop() only touches
+    // device objects, so no Source is made or destroyed while this runs.
+    std::size_t stopped = 0;
+    for (Source* s : reg().live) {
+        if (s->idle()) continue;
+        s->stop();
+        ++stopped;
+    }
+    sweep();
+    return stopped;
 }
 
 Backend& backend()

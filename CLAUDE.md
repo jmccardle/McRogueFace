@@ -312,6 +312,12 @@ Packaging tools:
   map (`mcrogueface.linkmap`), and `tools/license_notices.py <build> web-build` (run by both
   package-web targets before they zip, and `license_notices_web_test.py` on
   `MCRF_WEB_BUILD_DIR`) requires every input in it but the engine's own objects to match a Web row.
+- A game's `engine-version` in `mcrf.toml` (#718; `src/pylib/mcrf_project/version.py` has the
+  order and the `-dev` rule): "0.7.0" exactly (also selects that install) or ">=0.7.0". `locate()`
+  checks it for every command and target platform, `locate_web()` also against the source tree.
+  An engine's version is read from the engine (`Runtime.version`): the running one's
+  `mcrfpy.__version__`, else the `MCRF_ENGINE_VERSION=` marker in its binary
+  (`src/McRogueFaceVersion.h`), else a release's `docs/manifest.json`; unknown fails a requirement.
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 
@@ -664,7 +670,9 @@ takes `window=` (keyword-only; None is the main window; `tests/unit/automation_w
 `mcrfpy.Window` is an identity type (`PyWindow::pyobject_for`, pinned while the engine has the
 window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's scene, and
 `mcrfpy.current_scene` is exactly `mcrfpy.window.scene` (the module property calls the Window
-getter and setter; `PySceneClass::scene_of` / `set_scene_of`). GL windows are kept by
+getter and setter; `PySceneClass::scene_of` / `set_scene_of`). `Window.transition` is its scene
+transition in progress, a `SceneTransition(target, duration, elapsed)` snapshot or None, and
+`mcrfpy.transition` is the main window's in the same way (`PySceneTransition::of`, #725). GL windows are kept by
 `SDL_WindowID`, never by pointer: a window gone before its surface is a `DeviceError`. Gates:
 `tests/unit/window_scene_test.py`, `tests/regression/issue_731_window_gone_before_surface_test.py`.
 **Window styles (#732, guide `docs/windows.md`):** `Window.borderless`, `transparent`,
@@ -801,19 +809,14 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   whatever scene the entry makes current. `back()` first makes
   the menu current (the entry's scenes' `on_exit` runs then, still under the entry's exception
   and exit hooks, so a raise or `sys.exit()` there is reported in the menu, not fatal), then
-  stops every timer and animation that is left (including ones `on_exit` started), stops the
-  `Sound`/`Music` objects reachable from the entry's globals, its timers' callbacks and its
-  scenes (closures, defaults, bound methods and attributes of its own objects included),
+  stops every timer and animation that is left (including ones `on_exit` started), stops every
+  source in `mcrfpy.audio.playing` that was not playing before the entry started (#725),
   restores `EngineState` and unregisters the entry's scenes. The directory of the entry is put
   first on `sys.path`, as for a main script (#452), and the modules it imported from there are
   dropped when it ends.
-  **Engine gaps (candidate issues):** a playing `Sound`/`Music` nothing refers to any more is
-  kept alive by the engine alone and cannot be listed or stopped from Python; the launcher
-  can only report it on stderr (`left N audio source(s) playing that the launcher cannot
-  reach`), and `cookbook_audio_test.py` pins that. The engine does not expose a scene
-  transition in progress (target, duration), so an entry that has registered a scene but not
-  made one current is shown as "Starting ... (Esc cancels)" for as long as it takes; only an
-  entry with no scene of its own after 1.5 s is reported as broken.
+  An entry that has made no scene current is reported as broken as soon as nothing it started
+  could still do it: no transition (`mcrfpy.transition`, #725), timer, animation, tray or thread of
+  its own. Until then the menu says "Starting ... (Esc cancels)", for as long as it takes.
   While an entry runs, `mcrfpy.config.exit_on_exception` is off and `sys.excepthook` is the
   launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
   stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns
@@ -830,7 +833,7 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 - **Gates**: `tests/integration/cookbook_launcher_test.py` runs EVERY entry through the menu
   (Enter, 30 frames, a frame that is not blank and not the menu's, Esc, nothing left behind),
   plus misbehaving entries (raising, `sys.exit`, raising `on_exit`, a 3 s transition);
-  `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio;
+  `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio an entry started, held or not, and no other;
   `cookbook_demos_standalone_test.py` runs every demo as a main script with `--screenshot`; `cookbook_demos_test.py` asserts a real interaction per demo;
   `cookbook_manifest_test.py` holds the build's `recipes/` to the manifest byte for byte;
   `cookbook_launcher_focus_test.py` keeps Esc and F1 from an entry's focused widget;
@@ -1299,7 +1302,10 @@ underline. Gates: `tests/regression/issue_755_text_no_display_test.py`, the snip
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
-makes `Sound(...).play()` work without a held reference. Device resources are backend
+makes `Sound(...).play()` work without a held reference. `mcrfpy.audio` (`src/PyAudio.*`, #725)
+is Python's way to those: `playing` (a tuple of THE wrappers, from `PySound`/`PyMusic::pyobject_for`)
+and `stop_all()` (which also stops paused ones, and sweeps). A paused source is not retained, so
+a paused orphan is freed; nothing stops audio implicitly (a scene change does not). Device resources are backend
 objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
 `mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
 null device (`src/audio/NullAudio.cpp`), whose silent objects behave the same with no device (so
@@ -1313,7 +1319,8 @@ and Streams live in an `mcrf::audio::Source`, so that `shutdown()` (part of the 
 below) can swap them for silent ones and close the device before `exit()`. A Buffer must
 outlive its Voices. Never hold a device object anywhere else (#400). Gates:
 `tests/unit/audio_formats_test.py`, `sound_pitch_live_test.py`, `music_duration_position_test.py`,
-`tests/regression/issue_440_audio_voices_test.py`, `run_wasm_tests.py::audio_decode`.
+`tests/regression/issue_440_audio_voices_test.py`, `tests/unit/audio_playing_test.py`,
+`run_wasm_tests.py::audio_decode`.
 
 **Exit teardown (#468).** Every Python reference the engine holds is released by ONE
 function, `McRFPy_API::release_python_references()`, registered with `atexit` when mcrfpy

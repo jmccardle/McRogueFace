@@ -1185,7 +1185,8 @@ void Entity3D::updateAnimation(float dt)
     // Handle loop/completion
     if (anim_time_ >= clip->duration) {
         if (anim_loop_) {
-            anim_time_ = std::fmod(anim_time_, clip->duration);
+            // A clip of one pose (its only key at 0) lasts no time: fmod by 0 is NaN (#838)
+            anim_time_ = clip->duration > 0.0f ? std::fmod(anim_time_, clip->duration) : 0.0f;
         } else {
             anim_time_ = clip->duration;
             anim_paused_ = true;
@@ -1233,17 +1234,20 @@ void Entity3D::samplePose()
 
     const Skeleton& skeleton = model_->getSkeleton();
     const size_t n = skeleton.bones.size();
+    // The bones, then the non-joint nodes above them, which only a clip moves (#801)
+    const size_t slots = skeleton.slotCount();
 
     // Rest pose, then the clip's channels, then the pose layer, component by component
     // (#795, #791). A bone nothing touched keeps its exact rest matrix.
-    std::vector<BoneTRS> trs(n);
-    std::vector<unsigned char> mask(n, 0);
+    std::vector<BoneTRS> trs(slots);
+    std::vector<unsigned char> mask(slots, 0);
     for (size_t i = 0; i < n; i++) {
         const Bone& b = skeleton.bones[i];
         trs[i].t = b.rest_translation;
         trs[i].r = b.rest_rotation;
         trs[i].s = b.rest_scale;
     }
+    for (size_t i = n; i < slots; i++) trs[i] = skeleton.nodes[i - n].rest;
     if (clip) clip->sample(anim_time_, trs, mask);
     for (size_t i = 0; i < n && i < bone_pose_.size(); i++) {
         const BonePose& p = bone_pose_[i];
@@ -1253,9 +1257,10 @@ void Entity3D::samplePose()
         if (p.mask & BONE_S) trs[i].s = p.s;
         mask[i] |= p.mask;
     }
-    std::vector<mat4> local_transforms(n);
-    for (size_t i = 0; i < n; i++) {
-        local_transforms[i] = mask[i] ? trs[i].toMatrix() : skeleton.bones[i].local_transform;
+    const std::vector<mat4>& rest_locals = model_->getDefaultBoneTransforms();   // per slot
+    std::vector<mat4> local_transforms(slots);
+    for (size_t i = 0; i < slots; i++) {
+        local_transforms[i] = mask[i] ? trs[i].toMatrix() : rest_locals[i];
     }
 
     // Compute global transforms
@@ -2683,14 +2688,17 @@ PyMethodDef Entity3D::methods[] = {
      "        'material[<i>].sprite_index'.\n"
      "    target: Target value (float, or int for sprite_index/visible; a bone rotation is a\n"
      "        quaternion (x, y, z, w), a translation or scale (x, y, z))\n"
-     "    duration: Animation duration in seconds\n"
+     "    duration: Animation duration in seconds. 0 sets the value and runs the callback as soon\n"
+     "        as the animation starts: before animate() returns, or, queued behind another, when\n"
+     "        its turn comes\n"
      "    easing: Easing function (Easing enum or None for linear)\n"
      "    delta: If True, target is relative to current value\n"
      "    callback: Called with (target, property, value) when complete\n"
-     "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation\n"
-     "        never runs until that one is stopped; behind a chain or group step it waits only\n"
-     "        for that step and takes the property when it ends, ahead of a step beginning on\n"
-     "        it in that same instant (that step is cancelled; its time still runs out)\n"
+     "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' goes behind any already\n"
+     "        queued; behind a looping animation it never runs until that one is stopped; behind\n"
+     "        a chain or group step it waits only for that step and takes the property when it\n"
+     "        ends, ahead of a step beginning on it in that same instant (that step is\n"
+     "        cancelled; its time still runs out)\n"
      "    hold: Pose rate (#806): seconds each value is held, None (default) for continuous.\n"
      "        Sampled at whole multiples of hold on the engine's animation clock, so bones\n"
      "        animated with one hold change pose on the same frames (a bone rotation is the\n"
@@ -2795,7 +2803,7 @@ PyGetSetDef Entity3D::getsetters[] = {
      "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
      "or for a child its root ancestor's. None while not in one.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
-     "3D model (Model3D | None). If None the entity draws nothing itself (its children still draw); use Model3D.cube() for a cube.", NULL},
+     "3D model (Model3D | None). If None the entity draws nothing itself (its children still draw); use Model3D.cube() for a cube. A visible one with no children that is drawn prints a one-time warning on stderr (#794).", NULL},
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,

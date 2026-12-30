@@ -89,6 +89,7 @@ recipe | Terminal and Audio | Terminal: a program | 512_terminal_program
 recipe | Terminal and Audio | Terminal: mouse | 513_terminal_mouse
 recipe | Terminal and Audio | Terminal: HUD | 514_terminal_hud
 recipe | Terminal and Audio | Music | 253_Music
+recipe | Terminal and Audio | Stop all sounds | 541_audio_stop_all
 
 recipe | Roguelike Tutorial | Part 1: grid movement | 270_part_01_grid_movement
 recipe | Roguelike Tutorial | Part 3: dungeon generation | 273_part_03_dungeon_generation

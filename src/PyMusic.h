@@ -8,6 +8,7 @@ class PyMusic;
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<PyMusic> data;
+    PyObject* weakreflist;  // #725: required by the wrapper cache
 } PyMusicObject;
 
 // #440/#406: see PySound. `music` comes from mcrf::audio::backend() (the null device
@@ -25,15 +26,18 @@ private:
 
 public:
     PyMusic(const std::string& filename);
+    ~PyMusic() override;  // drops serial_number from the wrapper cache
 
     // mcrf::audio::Source
     bool active() const override;
+    bool idle() const override;
+    PyObject* wrapper() override { return pyobject_for(shared_from_this()); }
     void releaseDevice() override;
 
     // Playback control
     void play();
     void pause();
-    void stop();
+    void stop() override;
 
     // Properties
     float getVolume() const;
@@ -44,6 +48,11 @@ public:
     float getDuration() const;
     float getPosition() const;
     void setPosition(float pos);
+
+    // #725: the wrapper cache's key. A playing Music outlives its wrapper, and
+    // mcrfpy.audio.playing gives it back.
+    uint64_t serial_number = 0;
+    static PyObject* pyobject_for(const std::shared_ptr<PyMusic>& data);  // new reference
 
     // Python interface
     static PyObject* repr(PyObject* obj);
@@ -97,7 +106,10 @@ namespace mcrfpydef {
             "    duration (float, read-only): Duration in seconds.\n"
             "    position (float): Playback position in seconds; set it to seek.\n"
             "    source (str, read-only): Source filename.\n"
+            "\nA playing Music plays on when it is dropped and when the scene changes: "
+            "mcrfpy.audio.playing lists all that is playing, mcrfpy.audio.stop_all() stops it.\n"
         ),
+        .tp_weaklistoffset = offsetof(PyMusicObject, weakreflist),
         .tp_methods = PyMusic::methods,
         .tp_getset = PyMusic::getsetters,
         .tp_init = (initproc)PyMusic::init,

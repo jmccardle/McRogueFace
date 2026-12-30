@@ -32,6 +32,10 @@ font's line box (#792, #820, below), in `185`-`187` and `211`.
 | **Losing focus releases held keys** (#815): `on_key` gets a `RELEASED` for each key held when the window loses focus. In 0.6 they were forgotten silently, and a hold-to-act control stuck. | To cancel instead of act, test `mcrfpy.window.focused` (Fixes, below). |
 | **glTF models draw their own textures and base colours** (#805). `Model3D(path)` ignored materials before. A file whose materials it cannot honour (`KHR_texture_transform`, a second UV set, a missing or undecodable image, an image that is not PNG or JPEG) raises `RuntimeError` naming the material. | Setting `Model3D.texture` still overrides every material. Re-export files that use the refused features. |
 | **`Sound(...)` rejects keywords it does not know**, and applies `volume`, `loop` and `pitch`, which it silently dropped (#829). `mcrfpy.Mouse()` raises `TypeError`. | Check `Sound(...)` calls that passed `volume=`: they now take effect. Use `mcrfpy.mouse`. |
+| **`engine-version` in `mcrf.toml` is a requirement** (#718): `"0.7.0"` exactly, or `">=0.7.0"`. Every `mcrf_project` command stops, before doing any work, if the engine it selected does not satisfy it, `--engine` and `$MCROGUEFACE` included. `init` writes the engine's own version as the minimum. `dist --platform web` obeys `--engine`. | If you override an exact `engine-version`, make it a minimum. 0.7.0-preview.3 and older do not understand `>=`. Windows builds made before this need `make windows` again. |
+| **glTF skins apply the nodes above and between their joints** (#801), such as Blender's "Armature", and clips that animate those nodes play. | Remove any turn or scale you gave a skinned model to make up for it. |
+| **glTF clips honour their interpolation** (#838): `STEP` holds each key and `CUBICSPLINE` follows its tangents. Both played as `LINEAR`. | Nothing, unless you relied on the smoothing. |
+| **A glTF file whose data does not hold together raises `ValueError`** naming the part (#838, #842): an accessor past its buffer, an index past the vertices, a buffer with no data, a clip whose keys and values do not match. It loaded garbage or crashed. | Catch it when loading files you did not make. A file that cannot be parsed still raises `RuntimeError`. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
 
 Shader migration, from `docs/shaders.md` section 5:
@@ -75,6 +79,12 @@ turning parent; for world-space particles, make the emitter a sibling.
   callable, or another chain or group. `mcrfpy.animation_sequences` lists the running ones.
 - **Stepped animation** (#806): `animate(..., hold=1/12)` shows an eased value only at multiples of
   the hold, for a low-frame-rate look; chains and groups take `hold=` too.
+- **Finding and stopping sounds** (#725, #626): `mcrfpy.audio.playing` is every `Sound` and `Music`
+  playing now, including ones the game kept no reference to, and `mcrfpy.audio.stop_all()` stops them
+  all, paused ones included. Audio still plays on across a scene change: call `stop_all()` in the
+  scene's `on_exit` to silence it.
+- `mcrfpy.transition` (and `Window.transition`) is the scene transition in progress, with its `target`,
+  `duration` and `elapsed`, or None (#725).
 - **Bones from Python**: a skinned model's bones can be read, posed and animated
   (`Entity3D.set_bone_pose`, `animate("bone[NAME]...")`), and `Model3D.from_mesh` builds skinned
   models. See the bones section of [3D_SYSTEM_GUIDE.md](3D_SYSTEM_GUIDE.md) (#799).
@@ -156,6 +166,17 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
   behind it (#763).
 - A queued animation starts from the value the property has when its turn comes, not the one it had
   when it was queued (#802).
+- A zero-duration `animate()` takes its turn: queued, it sets its value and runs its callback when the
+  animation ahead of it ends; replacing a running animation, its value stands; refused by
+  `conflict_mode='error'`, it writes nothing (#803).
+- `conflict_mode='queue'` never goes ahead of an animation already queued on the property (#841).
+- Reading `mcrfpy.animations` in an animation's callback could crash. It lists every animation the
+  update began with, finished ones included (`is_complete` is True) (#840).
+- A `Timer` made, started, restarted or resumed late in a slow callback fired early in windowed play:
+  only in 0.7.0-preview.3 (#839).
+- A visible `Entity3D` with no model and no children draws nothing; the first one drawn now prints a
+  warning, once per run (#794).
+- `automation` calls that sleep no longer block other Python threads (#725).
 - `Window.center()` centres in the work area of the window's display (#788).
 - The repr of a collection counts Lines, Circles, Arcs and widgets by name instead of as
   "UIDrawables" (#825).
@@ -164,6 +185,8 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
 - `vsync` reads back False, with one warning, when the driver refuses the swap interval; it
   read back the request.
 - On the web, `vsync` no longer replaces `framerate_limit` pacing.
+- A web build picks up edited, added and removed scripts and assets (#855). `mcrf_project dist
+  --platform web` run again after an edit packaged the previous version of the game.
 - A slide transition right after a fade drew the outgoing scene with the fade's last alpha (half
   or wholly invisible).
 - A release caused by focus loss (a key held when the window, or on the web the canvas, lost

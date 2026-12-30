@@ -178,6 +178,7 @@ EXTERNAL_INPUTS = {
     "packaging/issue_675_windows_dll_closure_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR) (and llvm-readobj)"),
     "packaging/license_notices_windows_test.py": ([WINDOWS_EXE], "needs a `make windows` build (MCRF_WINDOWS_BUILD_DIR)"),
     "packaging/license_notices_web_test.py": ([WEB_WASM], "needs a `make wasm-game` build (MCRF_WEB_BUILD_DIR)"),
+    "packaging/issue_855_web_page_files_test.py": ([WEB_WASM], "needs a `make wasm-game` build (MCRF_WEB_BUILD_DIR)"),
     "regression/issue_566_windows_freetype_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_605_windows_utf8_argv_test.py": (["build-windows/mcrogueface.exe"], "needs a `make windows` build (and wine)"),
     "regression/issue_716_ubsan_handlers_from_libubsan_test.py": (["build-asan/mcrogueface"], "needs a `make asan` build"),

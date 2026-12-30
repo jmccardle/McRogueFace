@@ -21,7 +21,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <climits>
+#include <deque>
 #include <map>
+#include <memory>
+#include <new>
+#include <unordered_set>
 
 namespace mcrf {
 
@@ -125,12 +130,67 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
 // AnimationChannel Implementation
 // =============================================================================
 
+namespace {
+
+vec3 weighted(const vec3& a, float wa, const vec3& b, float wb,
+              const vec3& c, float wc, const vec3& d, float wd)
+{
+    return a * wa + b * wb + c * wc + d * wd;
+}
+
+quat weighted(const quat& a, float wa, const quat& b, float wb,
+              const quat& c, float wc, const quat& d, float wd)
+{
+    return quat(a.x * wa + b.x * wb + c.x * wc + d.x * wd,
+                a.y * wa + b.y * wb + c.y * wc + d.y * wd,
+                a.z * wa + b.z * wb + c.z * wc + d.z * wd,
+                a.w * wa + b.w * wb + c.w * wc + d.w * wd);
+}
+
+/// The value of a CubicSpline channel at `t`, in the interval that starts at key `k` (glTF 2.0,
+/// appendix C.5). `v` holds in-tangent, value, out-tangent per key; tangents are per second, so
+/// they are scaled by the interval. A rotation is not normalised here.
+template <typename T>
+T hermite(const std::vector<T>& v, const std::vector<float>& times, size_t k, float t)
+{
+    if (k + 1 >= times.size()) return v[3 * k + 1];   // on the last key
+    const float td = times[k + 1] - times[k];         // > 0: k is the last key at or before t
+    const float s = (t - times[k]) / td;
+    const float s2 = s * s, s3 = s2 * s;
+    return weighted(v[3 * k + 1], 2.0f * s3 - 3.0f * s2 + 1.0f,   // this key's value
+                    v[3 * k + 2], td * (s3 - 2.0f * s2 + s),      // its out-tangent
+                    v[3 * k + 4], 3.0f * s2 - 2.0f * s3,          // the next key's value
+                    v[3 * k + 3], td * (s3 - s2));                // its in-tangent
+}
+
+}  // namespace
+
 void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& scale_out) const
 {
     if (times.empty()) return;
 
     // Clamp time to animation range
     float t = std::max(times.front(), std::min(time, times.back()));
+
+    if (interpolation != Interpolation::Linear) {
+        // The last key at or before t: a key's value starts exactly on the key
+        const size_t k = static_cast<size_t>(
+            std::upper_bound(times.begin(), times.end(), t) - times.begin()) - 1;
+        const bool spline = interpolation == Interpolation::CubicSpline;
+        switch (path) {
+            case Path::Translation:
+                trans_out = spline ? hermite(translations, times, k, t) : translations[k];
+                break;
+            case Path::Rotation:
+                // No shorter-way flip as in slerp: the spline goes through the values as written
+                rot_out = (spline ? hermite(rotations, times, k, t) : rotations[k]).normalized();
+                break;
+            case Path::Scale:
+                scale_out = spline ? hermite(scales, times, k, t) : scales[k];
+                break;
+        }
+        return;
+    }
 
     // Find surrounding keyframes
     size_t k0 = 0, k1 = 0;
@@ -181,9 +241,9 @@ void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& 
 void AnimationClip::sample(float time, std::vector<BoneTRS>& trs,
                            std::vector<unsigned char>& mask) const
 {
-    const int num_bones = static_cast<int>(trs.size());
+    const int slots = static_cast<int>(trs.size());
     for (const auto& channel : channels) {
-        if (channel.bone_index < 0 || channel.bone_index >= num_bones) continue;
+        if (channel.bone_index < 0 || channel.bone_index >= slots) continue;
         BoneTRS& b = trs[channel.bone_index];
         // Each channel writes only its own component; the others keep what the layer below
         // (the rest pose) put there (#795: a missing rotation or scale used to become
@@ -1377,12 +1437,216 @@ std::shared_ptr<Model3D> Model3D::cone(float radius, float height, int segments,
 // glTF Loading
 // =============================================================================
 
+/// #842: what stands between a file's numbers and memory. cgltf resolves every index in the
+/// JSON but checks no size, so each accessor and image view is checked here before the loader
+/// reads it. This is not cgltf_validate(), which
+///   - adds and multiplies the file's 64-bit numbers without looking for overflow, and scans
+///     index data before it has checked the view the data is in: it reads out of bounds itself;
+///   - does not look for a buffer with no data, skips indices in a sparse accessor, and knows
+///     nothing of inverse bind matrices, image views or how much an accessor makes us allocate;
+///   - refuses files that are safe to read (morph weight counts, accessors nothing reads).
+/// Only what is read is checked, so a fault in the rest of a file does not stop it loading.
+struct GltfReads
+{
+    explicit GltfReads(cgltf_data* d) : data(d), allowance(UNBACKED)
+    {
+        for (size_t i = 0; i < d->buffers_count; ++i)
+            if (d->buffers[i].data) allowance += d->buffers[i].size;
+    }
+
+    /// Why `view` cannot be read, or "".
+    std::string viewProblem(const cgltf_buffer_view* view) const
+    {
+        const cgltf_buffer* buffer = view->buffer;
+        const std::string b = "buffer " + std::to_string(cgltf_buffer_index(data, buffer));
+        if (!buffer->data) {
+            return b + " has no data" + (view->has_meshopt_compression
+                ? " (the file is compressed with EXT_meshopt_compression, which the loader does not read)"
+                : "");
+        }
+        if (view->offset > buffer->size || view->size > buffer->size - view->offset) {
+            return "bufferView " + std::to_string(cgltf_buffer_view_index(data, view)) + " (" +
+                   std::to_string(view->size) + " bytes from byte " + std::to_string(view->offset) +
+                   ") runs past the end of " + b + " (" + std::to_string(buffer->size) + " bytes)";
+        }
+        return "";
+    }
+
+    /// Why `accessor` cannot be read, or "" (then every element of it can be).
+    std::string accessorProblem(cgltf_accessor* accessor)
+    {
+        if (checked.count(accessor)) return "";
+        const std::string a = "accessor " + std::to_string(cgltf_accessor_index(data, accessor));
+        if (accessor->component_type == cgltf_component_type_invalid ||
+            accessor->type == cgltf_type_invalid) {
+            return a + " has a componentType or type that is missing or not one glTF defines";
+        }
+        if (accessor->count > static_cast<size_t>(INT_MAX)) {
+            return a + " has " + std::to_string(accessor->count) + " elements, more than a model can hold";
+        }
+        const size_t element = cgltf_calc_size(accessor->type, accessor->component_type);
+        if (accessor->buffer_view) {
+            const std::string why = spanProblem(accessor->buffer_view, accessor->offset,
+                                                accessor->stride, accessor->count, element);
+            if (!why.empty()) return a + ": " + why;
+        }
+        if (accessor->is_sparse) {
+            cgltf_accessor_sparse& sparse = accessor->sparse;
+            if (sparse.count > accessor->count) {
+                return a + ": sparse: " + std::to_string(sparse.count) + " entries for " +
+                       std::to_string(accessor->count) + " elements";
+            }
+            const size_t index = cgltf_component_size(sparse.indices_component_type);
+            if (index == 0) {
+                return a + ": sparse: the indices' componentType is missing or not one glTF defines";
+            }
+            std::string why = spanProblem(sparse.indices_buffer_view, sparse.indices_byte_offset,
+                                          index, sparse.count, index);
+            if (why.empty()) {
+                why = spanProblem(sparse.values_buffer_view, sparse.values_byte_offset,
+                                  element, sparse.count, element);
+            }
+            if (!why.empty()) return a + ": sparse: " + why;
+        }
+        settle(accessor, element);
+        checked.insert(accessor);
+        return "";
+    }
+
+    /// Count `n` elements about to be stored (vertices, indices, clip values). False when the
+    /// model has more than UNBACKED of them beyond what its buffers can hold at a byte each:
+    /// an accessor needs no data (it is then all zeros) and may be named any number of times,
+    /// so a file of a few hundred bytes can ask for any amount of memory.
+    bool afford(size_t n)
+    {
+        if (n > allowance) return false;
+        allowance -= n;
+        return true;
+    }
+    static constexpr const char* TOO_MANY =
+        " elements bring the model to millions more than its buffers hold data for";
+
+private:
+    static constexpr size_t UNBACKED = size_t(1) << 23;
+
+    std::string spanProblem(const cgltf_buffer_view* view, size_t offset, size_t stride,
+                            size_t count, size_t element) const
+    {
+        if (count == 0) return "";
+        const std::string why = viewProblem(view);
+        if (!why.empty()) return why;
+        if (offset <= view->size && element <= view->size - offset &&
+            count - 1 <= (view->size - offset - element) / stride) return "";
+        return std::to_string(count) + " elements of " + std::to_string(element) +
+               " bytes, " + std::to_string(stride) + " apart from byte " + std::to_string(offset) +
+               ", do not fit in bufferView " + std::to_string(cgltf_buffer_view_index(data, view)) +
+               " (" + std::to_string(view->size) + " bytes)";
+    }
+
+    /// Put a checked accessor's data where cgltf reads it correctly, copying it if it must:
+    ///   - cgltf steps through sparse values by the base view's stride, but they are packed
+    ///     (glTF 2.0, 3.6.2.3): over a strided view it reads the wrong bytes, and past the end;
+    ///   - it loads components through typed pointers, which must be aligned. The format says
+    ///     they are, but a file may not.
+    void settle(cgltf_accessor* accessor, size_t element)
+    {
+        const size_t component = cgltf_component_size(accessor->component_type);
+        if (accessor->buffer_view && accessor->count > 0) {
+            const uint8_t* from = cgltf_buffer_view_data(accessor->buffer_view) + accessor->offset;
+            if (!aligned(from, component) || accessor->stride % component != 0 ||
+                (accessor->is_sparse && accessor->stride != element)) {
+                accessor->buffer_view = pack(*accessor->buffer_view, from, accessor->stride,
+                                             accessor->count, element);
+                accessor->offset = 0;
+                accessor->stride = element;
+            }
+        }
+        cgltf_accessor_sparse& sparse = accessor->sparse;
+        if (!accessor->is_sparse || sparse.count == 0) return;
+        const uint8_t* from = cgltf_buffer_view_data(sparse.values_buffer_view) + sparse.values_byte_offset;
+        if (!aligned(from, component)) {
+            sparse.values_buffer_view =
+                pack(*sparse.values_buffer_view, from, element, sparse.count, element);
+            sparse.values_byte_offset = 0;
+        }
+        const size_t index = cgltf_component_size(sparse.indices_component_type);
+        from = cgltf_buffer_view_data(sparse.indices_buffer_view) + sparse.indices_byte_offset;
+        if (!aligned(from, index)) {
+            sparse.indices_buffer_view =
+                pack(*sparse.indices_buffer_view, from, index, sparse.count, index);
+            sparse.indices_byte_offset = 0;
+        }
+    }
+
+    static bool aligned(const uint8_t* p, size_t component)
+    {
+        return reinterpret_cast<uintptr_t>(p) % component == 0;
+    }
+
+    /// A view of our own holding `count` elements copied one after the other from `from`.
+    cgltf_buffer_view* pack(const cgltf_buffer_view& like, const uint8_t* from, size_t stride,
+                            size_t count, size_t element)
+    {
+        std::vector<uint8_t>& bytes = packed_bytes.emplace_back(count * element);
+        for (size_t i = 0; i < count; ++i)
+            std::memcpy(&bytes[i * element], from + i * stride, element);
+        cgltf_buffer_view& view = packed_views.emplace_back(like);
+        view.data = bytes.data();
+        view.size = bytes.size();
+        return &view;
+    }
+
+    cgltf_data* data;
+    size_t allowance;
+    std::unordered_set<const cgltf_accessor*> checked;
+    std::deque<std::vector<uint8_t>> packed_bytes;   // deques: what they hold does not move
+    std::deque<cgltf_buffer_view> packed_views;
+};
+
+namespace {
+/// cgltf's file reader, but it allocates only what the file has: cgltf's own takes a buffer's
+/// byteLength at its word and allocates that first (#842).
+cgltf_result readGltfFile(const cgltf_memory_options*, const cgltf_file_options*,
+                          const char* path, cgltf_size* size, void** out)
+{
+    const std::unique_ptr<FILE, int (*)(FILE*)> file(std::fopen(path, "rb"), &std::fclose);
+    if (!file) return cgltf_result_file_not_found;
+    if (std::fseek(file.get(), 0, SEEK_END) != 0) return cgltf_result_io_error;
+    const long length = std::ftell(file.get());
+    if (length < 0 || length == LONG_MAX) return cgltf_result_io_error;   // LONG_MAX: a directory
+    if (std::fseek(file.get(), 0, SEEK_SET) != 0) return cgltf_result_io_error;
+    const size_t wanted = *size ? *size : static_cast<size_t>(length);    // 0: the whole file
+    if (wanted > static_cast<size_t>(length)) return cgltf_result_data_too_short;
+    void* bytes = std::malloc(wanted ? wanted : 1);   // cgltf frees it, with free()
+    if (!bytes) return cgltf_result_out_of_memory;
+    if (std::fread(bytes, 1, wanted, file.get()) != wanted) {
+        std::free(bytes);
+        return cgltf_result_io_error;
+    }
+    *size = wanted;
+    *out = bytes;
+    return cgltf_result_success;
+}
+}  // namespace
+
 std::shared_ptr<Model3D> Model3D::load(const std::string& path)
+{
+    try {
+        return loadFile(path);
+    } catch (const std::bad_alloc&) {
+        lastError_ = path + ": not enough memory to load the model";
+        lastErrorIsValue_ = false;
+        return nullptr;
+    }
+}
+
+std::shared_ptr<Model3D> Model3D::loadFile(const std::string& path)
 {
     lastError_.clear();
     lastErrorIsValue_ = false;
 
     cgltf_options options = {};
+    options.file.read = &readGltfFile;
     cgltf_data* data = nullptr;
 
     // Parse the file
@@ -1391,14 +1655,32 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
         lastError_ = "Failed to parse glTF file: " + path;
         return nullptr;
     }
+    const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(data, &cgltf_free);
+
+    auto malformed = [&](const std::string& why) {
+        lastError_ = path + ": " + why;
+        lastErrorIsValue_ = true;
+        return nullptr;
+    };
+
+    // #842: cgltf allocates a data: URI's byteLength before it decodes (4 characters: 3 bytes)
+    for (size_t b = 0; b < data->buffers_count; ++b) {
+        const cgltf_buffer& buffer = data->buffers[b];
+        if (buffer.uri && std::strncmp(buffer.uri, "data:", 5) == 0 &&
+            buffer.size > std::strlen(buffer.uri) / 4 * 3) {
+            return malformed("buffer " + std::to_string(b) + " has a byteLength of " +
+                             std::to_string(buffer.size) + ", more than its data: URI holds");
+        }
+    }
 
     // Load buffers
     result = cgltf_load_buffers(&options, data, path.c_str());
     if (result != cgltf_result_success) {
         lastError_ = "Failed to load glTF buffers: " + path;
-        cgltf_free(data);
         return nullptr;
     }
+
+    GltfReads reads(data);
 
     auto model = std::make_shared<Model3D>();
 
@@ -1425,7 +1707,6 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
         lastError_ = path + ": skin has " + std::to_string(joint_count) +
                      " joints; a skinned model may have at most " + std::to_string(MAX_BONES);
         lastErrorIsValue_ = true;
-        cgltf_free(data);
         return nullptr;
     }
 
@@ -1436,13 +1717,11 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
     if (model->has_skeleton_ && !jointOrder(&data->skins[0], data->nodes_count, bone_of_joint)) {
         lastError_ = path + ": " + lastError_;
         lastErrorIsValue_ = true;
-        cgltf_free(data);
         return nullptr;
     }
 
     // #805: materials first, so a texture that cannot be loaded fails the load before any mesh
-    if (!model->loadMaterials(data, path)) {
-        cgltf_free(data);
+    if (!model->loadMaterials(data, path, reads)) {
         return nullptr;
     }
 
@@ -1468,71 +1747,97 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
             std::vector<vec4> joints;   // Bone indices (as floats for shader compatibility)
             std::vector<vec4> weights;  // Bone weights
 
-            // Extract attributes
+            // The attributes the loader reads. (One with no elements counts as absent.)
+            cgltf_accessor *position = nullptr, *normal = nullptr, *texcoord = nullptr,
+                           *color = nullptr, *joint = nullptr, *weight = nullptr;
             for (size_t k = 0; k < prim->attributes_count; ++k) {
-                cgltf_attribute* attr = &prim->attributes[k];
-                cgltf_accessor* accessor = attr->data;
-
-                if (attr->type == cgltf_attribute_type_position) {
-                    positions.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        cgltf_accessor_read_float(accessor, v, &positions[v].x, 3);
-                    }
-                }
-                else if (attr->type == cgltf_attribute_type_normal) {
-                    normals.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        cgltf_accessor_read_float(accessor, v, &normals[v].x, 3);
-                    }
-                }
-                else if (attr->type == cgltf_attribute_type_texcoord && attr->index == 0) {
-                    texcoords.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        cgltf_accessor_read_float(accessor, v, &texcoords[v].x, 2);
-                    }
-                }
-                else if (attr->type == cgltf_attribute_type_color && attr->index == 0) {
-                    colors.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        // Color can be vec3 or vec4
-                        if (accessor->type == cgltf_type_vec4) {
-                            cgltf_accessor_read_float(accessor, v, &colors[v].x, 4);
-                        } else {
-                            cgltf_accessor_read_float(accessor, v, &colors[v].x, 3);
-                            colors[v].w = 1.0f;
-                        }
-                    }
-                }
-                else if (attr->type == cgltf_attribute_type_joints && attr->index == 0) {
-                    // Bone indices - can be unsigned byte or unsigned short
-                    joints.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        // Read as uint then convert to float for shader compatibility
-                        cgltf_uint indices[4] = {0, 0, 0, 0};
-                        cgltf_accessor_read_uint(accessor, v, indices, 4);
-                        joints[v].x = static_cast<float>(indices[0]);
-                        joints[v].y = static_cast<float>(indices[1]);
-                        joints[v].z = static_cast<float>(indices[2]);
-                        joints[v].w = static_cast<float>(indices[3]);
-                    }
-                }
-                else if (attr->type == cgltf_attribute_type_weights && attr->index == 0) {
-                    // Bone weights
-                    weights.resize(accessor->count);
-                    for (size_t v = 0; v < accessor->count; ++v) {
-                        cgltf_accessor_read_float(accessor, v, &weights[v].x, 4);
-                    }
-                }
+                const cgltf_attribute& attr = prim->attributes[k];
+                if (attr.data->count == 0) continue;
+                if (attr.type == cgltf_attribute_type_position) position = attr.data;
+                else if (attr.type == cgltf_attribute_type_normal) normal = attr.data;
+                else if (attr.index != 0) continue;
+                else if (attr.type == cgltf_attribute_type_texcoord) texcoord = attr.data;
+                else if (attr.type == cgltf_attribute_type_color) color = attr.data;
+                else if (attr.type == cgltf_attribute_type_joints) joint = attr.data;
+                else if (attr.type == cgltf_attribute_type_weights) weight = attr.data;
             }
 
             // Skip if no positions
-            if (positions.empty()) {
-                continue;
+            if (!position) continue;
+            const size_t vertCount = position->count;
+            // Without a skeleton, or one of the two, the mesh is not skinned: neither is read
+            const bool isSkinned = joint && weight && model->has_skeleton_;
+
+            // #842: every one of them must hold vertCount elements that can be read
+            const std::string where = "primitive " + std::to_string(j) + " of mesh " +
+                                      std::to_string(i) + ": ";
+            const std::pair<const char*, cgltf_accessor*> used[] = {
+                {"POSITION", position}, {"NORMAL", normal}, {"TEXCOORD_0", texcoord},
+                {"COLOR_0", color}, {"JOINTS_0", isSkinned ? joint : nullptr},
+                {"WEIGHTS_0", isSkinned ? weight : nullptr}};
+            for (const auto& [name, accessor] : used) {
+                if (!accessor) continue;
+                const std::string why = reads.accessorProblem(accessor);
+                if (!why.empty()) return malformed(where + name + ": " + why);
+                if (accessor->count < vertCount) {
+                    return malformed(where + name + ": accessor " +
+                                     std::to_string(cgltf_accessor_index(data, accessor)) + " has " +
+                                     std::to_string(accessor->count) + " elements for " +
+                                     std::to_string(vertCount) + " vertices");
+                }
+            }
+            if (!reads.afford(vertCount)) {
+                return malformed(where + "POSITION: accessor " +
+                                 std::to_string(cgltf_accessor_index(data, position)) + "'s " +
+                                 std::to_string(vertCount) + GltfReads::TOO_MANY);
+            }
+
+            positions.resize(vertCount);
+            for (size_t v = 0; v < vertCount; ++v) {
+                cgltf_accessor_read_float(position, v, &positions[v].x, 3);
+            }
+            if (normal) {
+                normals.resize(vertCount);
+                for (size_t v = 0; v < vertCount; ++v) {
+                    cgltf_accessor_read_float(normal, v, &normals[v].x, 3);
+                }
+            }
+            if (texcoord) {
+                texcoords.resize(vertCount);
+                for (size_t v = 0; v < vertCount; ++v) {
+                    cgltf_accessor_read_float(texcoord, v, &texcoords[v].x, 2);
+                }
+            }
+            if (color) {
+                colors.resize(vertCount);
+                for (size_t v = 0; v < vertCount; ++v) {
+                    // Color can be vec3 or vec4
+                    if (color->type == cgltf_type_vec4) {
+                        cgltf_accessor_read_float(color, v, &colors[v].x, 4);
+                    } else {
+                        cgltf_accessor_read_float(color, v, &colors[v].x, 3);
+                        colors[v].w = 1.0f;
+                    }
+                }
+            }
+            if (isSkinned) {
+                // Bone indices - can be unsigned byte or unsigned short
+                joints.resize(vertCount);
+                weights.resize(vertCount);
+                for (size_t v = 0; v < vertCount; ++v) {
+                    // Read as uint then convert to float for shader compatibility
+                    cgltf_uint indices[4] = {0, 0, 0, 0};
+                    cgltf_accessor_read_uint(joint, v, indices, 4);
+                    joints[v].x = static_cast<float>(indices[0]);
+                    joints[v].y = static_cast<float>(indices[1]);
+                    joints[v].z = static_cast<float>(indices[2]);
+                    joints[v].w = static_cast<float>(indices[3]);
+                    cgltf_accessor_read_float(weight, v, &weights[v].x, 4);
+                }
             }
 
             // Fill in defaults for missing attributes
             const bool hasUVs = !texcoords.empty();
-            size_t vertCount = positions.size();
             if (normals.empty()) {
                 normals.resize(vertCount, vec3(0, 1, 0));
             }
@@ -1556,7 +1861,6 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                                  model->materials_[materialIndex].name +
                                  "' has a baseColorTexture, but primitive " + std::to_string(j) +
                                  " of mesh " + std::to_string(i) + " has no TEXCOORD_0 to place it";
-                    cgltf_free(data);
                     return nullptr;
                 }
             }
@@ -1565,14 +1869,25 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
             std::vector<uint32_t> indices;
             if (prim->indices) {
                 cgltf_accessor* accessor = prim->indices;
+                const std::string a = std::to_string(cgltf_accessor_index(data, accessor));
+                const std::string why = reads.accessorProblem(accessor);
+                if (!why.empty()) return malformed(where + "indices: " + why);
+                if (!reads.afford(accessor->count)) {
+                    return malformed(where + "indices: accessor " + a + "'s " +
+                                     std::to_string(accessor->count) + GltfReads::TOO_MANY);
+                }
                 indices.resize(accessor->count);
                 for (size_t idx = 0; idx < accessor->count; ++idx) {
-                    indices[idx] = static_cast<uint32_t>(cgltf_accessor_read_index(accessor, idx));
+                    const size_t vertex = cgltf_accessor_read_index(accessor, idx);
+                    if (vertex >= vertCount) {   // the GPU would read past the vertex buffer
+                        return malformed(where + "indices: accessor " + a + ": index " +
+                                         std::to_string(idx) + " names vertex " +
+                                         std::to_string(vertex) + ", but the primitive has " +
+                                         std::to_string(vertCount) + " vertices");
+                    }
+                    indices[idx] = static_cast<uint32_t>(vertex);
                 }
             }
-
-            // Check if this is a skinned mesh (has joints and weights)
-            bool isSkinned = !joints.empty() && !weights.empty() && model->has_skeleton_;
 
             if (isSkinned) {
                 // #796: every joint index must name a joint of the skin (weighted or not: the
@@ -1586,7 +1901,6 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
                                 std::to_string(static_cast<long long>(j[c])) + ", but the skin has " +
                                 std::to_string(joint_count) + " joints";
                             lastErrorIsValue_ = true;
-                            cgltf_free(data);
                             return nullptr;
                         }
                     }
@@ -1646,11 +1960,23 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     // Load skeleton and animations if present
     if (model->has_skeleton_) {
-        model->loadSkeleton(data, bone_of_joint);
-        model->loadAnimations(data, bone_of_joint);
+        cgltf_accessor* ibm = data->skins[0].inverse_bind_matrices;
+        if (ibm && ibm->count > 0 && joint_count > 0) {
+            std::string why = reads.accessorProblem(ibm);
+            if (why.empty() && ibm->type != cgltf_type_mat4) {
+                why = "accessor " + std::to_string(cgltf_accessor_index(data, ibm)) + " is not MAT4";
+            }
+            if (!why.empty()) return malformed("skin 0: inverseBindMatrices: " + why);
+        }
+        std::vector<const void*> node_ptrs;
+        model->loadSkeleton(data, bone_of_joint, node_ptrs);
+        if (!model->loadAnimations(data, bone_of_joint, node_ptrs, reads)) {
+            lastError_ = path + ": " + lastError_;
+            lastErrorIsValue_ = true;
+            return nullptr;
+        }
     }
 
-    cgltf_free(data);
     return model;
 }
 
@@ -1671,12 +1997,16 @@ std::string lowerExtension(const std::string& name)
     return ext;
 }
 
-UvWrap wrapOf(cgltf_wrap_mode mode)
+UvWrap wrapOf(const cgltf_wrap_mode& stored)
 {
+    // cgltf stores whatever number the file has, which may be no value of the enum (#842)
+    static_assert(sizeof(stored) == sizeof(int));
+    int mode;
+    std::memcpy(&mode, &stored, sizeof(mode));
     switch (mode) {
         case cgltf_wrap_mode_clamp_to_edge: return UvWrap::Clamp;
         case cgltf_wrap_mode_mirrored_repeat: return UvWrap::Mirror;
-        default: return UvWrap::Repeat;   // REPEAT, and glTF's default when unset
+        default: return UvWrap::Repeat;   // REPEAT, glTF's default when unset, and any other number
     }
 }
 
@@ -1775,7 +2105,7 @@ bool decodeImage(const cgltf_options& options, const cgltf_image& img, const std
 
 }  // namespace
 
-bool Model3D::loadMaterials(void* cgltf_data_ptr, const std::string& path)
+bool Model3D::loadMaterials(void* cgltf_data_ptr, const std::string& path, const GltfReads& reads)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     cgltf_options options = {};
@@ -1811,6 +2141,19 @@ bool Model3D::loadMaterials(void* cgltf_data_ptr, const std::string& path)
             }
             const size_t imageIndex = static_cast<size_t>(tex.image - data->images);
             if (!byImage[imageIndex]) {
+                // #842 (a buffer with no data is decodeImage's to report)
+                const cgltf_buffer_view* embedded = tex.image->buffer_view;
+                if (embedded && embedded->buffer->data) {
+                    std::string problem = reads.viewProblem(embedded);
+                    if (problem.empty() && embedded->size > static_cast<size_t>(INT_MAX)) {
+                        problem = "the embedded image is bigger than 2 GiB";
+                    }
+                    if (!problem.empty()) {
+                        fail(problem);
+                        lastErrorIsValue_ = true;
+                        return false;
+                    }
+                }
                 mcrf::Image pixels;
                 std::string source, why;
                 if (!decodeImage(options, *tex.image, path, pixels, source, why)) return fail(why);
@@ -1852,12 +2195,55 @@ int Model3D::findJointIndex(void* cgltf_skin_ptr, void* node_ptr)
     return -1;
 }
 
+namespace {
+
+/// The joint whose bone is the parent of `joint`'s: the nearest ancestor node that is a joint
+/// of the skin (#801: not only its direct parent), as a joint index, or -1. `between`, if
+/// given, gets the non-joint nodes passed on the way (all the way up for a root), nearest
+/// first. No node cycle may be left among the ancestors (jointOrder refuses one).
+int parentJoint(const cgltf_skin* skin, const cgltf_node* joint,
+                std::vector<const cgltf_node*>* between = nullptr)
+{
+    for (const cgltf_node* p = joint->parent; p; p = p->parent) {
+        for (size_t i = 0; i < skin->joints_count; i++) {
+            if (skin->joints[i] == p) return static_cast<int>(i);
+        }
+        if (between) between->push_back(p);
+    }
+    return -1;
+}
+
+/// A node's local transform and its components (#795): the file's T / R / S, or its matrix
+/// kept as it is and decomposed.
+mat4 nodeLocal(const cgltf_node* node, BoneTRS& trs)
+{
+    if (node->has_matrix) {
+        mat4 m;
+        for (int j = 0; j < 16; j++) m.m[j] = node->matrix[j];
+        decomposeTRS(m, trs.t, trs.r, trs.s);
+        return m;
+    }
+    trs = BoneTRS{};
+    if (node->has_translation) {
+        trs.t = vec3(node->translation[0], node->translation[1], node->translation[2]);
+    }
+    if (node->has_rotation) {
+        trs.r = quat(node->rotation[0], node->rotation[1], node->rotation[2], node->rotation[3]);
+    }
+    if (node->has_scale) {
+        trs.s = vec3(node->scale[0], node->scale[1], node->scale[2]);
+    }
+    return trs.toMatrix();
+}
+
+}  // namespace
+
 bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<int>& bone_of_joint)
 {
     cgltf_skin* skin = static_cast<cgltf_skin*>(cgltf_skin_ptr);
     const size_t n = skin->joints_count;
-    // A node cycle (cgltf_validate is not run, so the parse does not refuse one) would make
-    // the parent walk below endless: a chain longer than the node count is a cycle.
+    // A node cycle (the parse does not refuse one) would make the parent walk below endless:
+    // a chain longer than the node count is a cycle.
     for (size_t i = 0; i < n; ++i) {
         size_t steps = 0;
         for (const cgltf_node* p = skin->joints[i]->parent; p; p = p->parent) {
@@ -1870,10 +2256,8 @@ bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<in
             }
         }
     }
-    // A joint's parent is its node's parent when that is a joint of the skin; otherwise the
-    // joint is a root (a non-joint ancestor's transform is not part of the skeleton).
     std::vector<int> parent(n);
-    for (size_t i = 0; i < n; ++i) parent[i] = findJointIndex(skin, skin->joints[i]->parent);
+    for (size_t i = 0; i < n; ++i) parent[i] = parentJoint(skin, skin->joints[i]);
     // Stable parent-first order: each joint in file order, after its unplaced ancestors. A
     // file already parent-first keeps its order. (No joint cycle: the node walk refused one.)
     bone_of_joint.assign(n, -1);
@@ -1888,7 +2272,8 @@ bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<in
     return true;
 }
 
-void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
+void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
+                           std::vector<const void*>& node_ptrs)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     if (!data || data->skins_count == 0) {
@@ -1911,41 +2296,34 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of
         // Name
         bone.name = joint->name ? joint->name : ("bone_" + std::to_string(i));
 
-        // Find parent index
-        const int parent_joint = findJointIndex(skin, joint->parent);
+        // The parent bone, and the non-joint nodes on the way to it (#801): kept as nodes
+        // rather than multiplied into this bone's rest, so that a clip can animate them, the
+        // bone's own channels and poses stay relative to its own node, and a chain that
+        // shears (which no T / R / S rest can hold) composes exactly.
+        std::vector<const cgltf_node*> between;
+        const int parent_joint = parentJoint(skin, joint, &between);
         bone.parent_index = parent_joint < 0 ? -1 : bone_of_joint[parent_joint];
-
-        // Local transform, and its components (#795)
-        if (joint->has_matrix) {
-            for (int j = 0; j < 16; j++) {
-                bone.local_transform.m[j] = joint->matrix[j];
-            }
-            decomposeTRS(bone.local_transform, bone.rest_translation, bone.rest_rotation,
-                         bone.rest_scale);
-        } else {
-            // Compose from TRS
-            vec3 t(0, 0, 0);
-            quat r;
-            vec3 s(1, 1, 1);
-
-            if (joint->has_translation) {
-                t = vec3(joint->translation[0], joint->translation[1], joint->translation[2]);
-            }
-            if (joint->has_rotation) {
-                r = quat(joint->rotation[0], joint->rotation[1],
-                         joint->rotation[2], joint->rotation[3]);
-            }
-            if (joint->has_scale) {
-                s = vec3(joint->scale[0], joint->scale[1], joint->scale[2]);
-            }
-
-            bone.local_transform = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
-            bone.rest_translation = t;
-            bone.rest_rotation = r;
-            bone.rest_scale = s;
+        for (auto it = between.rbegin(); it != between.rend(); ++it) {
+            auto known = std::find(node_ptrs.begin(), node_ptrs.end(), *it);
+            bone.via.push_back(static_cast<int>(known - node_ptrs.begin()));
+            if (known != node_ptrs.end()) continue;   // shared with another bone
+            node_ptrs.push_back(*it);
+            SkeletonNode node;
+            node.local_transform = nodeLocal(*it, node.rest);
+            skeleton_.nodes.push_back(node);
         }
 
+        // Local transform, and its components (#795)
+        BoneTRS rest;
+        bone.local_transform = nodeLocal(joint, rest);
+        bone.rest_translation = rest.t;
+        bone.rest_rotation = rest.r;
+        bone.rest_scale = rest.s;
+
         default_bone_transforms_[b] = bone.local_transform;
+    }
+    for (const SkeletonNode& node : skeleton_.nodes) {
+        default_bone_transforms_.push_back(node.local_transform);   // the slots after the bones
     }
     for (size_t b = 0; b < skeleton_.bones.size(); b++) {
         if (skeleton_.bones[b].parent_index < 0) skeleton_.root_bones.push_back(static_cast<int>(b));
@@ -1998,10 +2376,11 @@ void Model3D::computeRestIsBind()
 // Animation Loading from glTF
 // =============================================================================
 
-void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
+bool Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
+                             const std::vector<const void*>& node_ptrs, GltfReads& reads)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
-    if (!data || data->skins_count == 0) return;
+    if (!data || data->skins_count == 0) return true;
 
     cgltf_skin* skin = &data->skins[0];
 
@@ -2020,8 +2399,15 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
 
             AnimationChannel channel;
             const int joint = findJointIndex(skin, chan->target_node);
-            if (joint < 0) continue;  // Not a bone we're tracking
-            channel.bone_index = bone_of_joint[joint];   // #798: the joint's bone
+            if (joint >= 0) {
+                channel.bone_index = bone_of_joint[joint];   // #798: the joint's bone
+            } else {
+                // #801: a non-joint node above a joint (Blender's Armature) moves the skeleton
+                auto node = std::find(node_ptrs.begin(), node_ptrs.end(), chan->target_node);
+                if (node == node_ptrs.end()) continue;  // No joint is below it: moves no bone
+                channel.bone_index = static_cast<int>(skeleton_.bones.size() +
+                                                      (node - node_ptrs.begin()));
+            }
 
             // Determine path type
             switch (chan->target_path) {
@@ -2038,48 +2424,84 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
                     continue;  // Skip unsupported paths (weights, etc.)
             }
 
-            // Load keyframe times
-            cgltf_accessor* input = sampler->input;
-            if (input) {
-                channel.times.resize(input->count);
-                for (size_t k = 0; k < input->count; k++) {
-                    cgltf_accessor_read_float(input, k, &channel.times[k], 1);
-                }
-
-                // Update clip duration
-                if (!channel.times.empty() && channel.times.back() > clip.duration) {
-                    clip.duration = channel.times.back();
-                }
+            const char* mode = "LINEAR";
+            if (sampler->interpolation == cgltf_interpolation_type_step) {
+                channel.interpolation = AnimationChannel::Interpolation::Step;
+                mode = "STEP";
+            } else if (sampler->interpolation == cgltf_interpolation_type_cubic_spline) {
+                channel.interpolation = AnimationChannel::Interpolation::CubicSpline;
+                mode = "CUBICSPLINE";
             }
 
-            // Load keyframe values
+            // #838: sampling indexes the values by key, so the two must fit together. (The
+            // parse refuses a sampler with no input or output.)
+            cgltf_accessor* input = sampler->input;
             cgltf_accessor* output = sampler->output;
-            if (output) {
-                switch (channel.path) {
-                    case AnimationChannel::Path::Translation:
-                    case AnimationChannel::Path::Scale:
-                    {
-                        std::vector<vec3>& target = (channel.path == AnimationChannel::Path::Translation)
-                            ? channel.translations : channel.scales;
-                        target.resize(output->count);
-                        for (size_t k = 0; k < output->count; k++) {
-                            float v[3];
-                            cgltf_accessor_read_float(output, k, v, 3);
-                            target[k] = vec3(v[0], v[1], v[2]);
-                        }
-                        break;
-                    }
-                    case AnimationChannel::Path::Rotation:
-                    {
-                        channel.rotations.resize(output->count);
-                        for (size_t k = 0; k < output->count; k++) {
-                            float v[4];
-                            cgltf_accessor_read_float(output, k, v, 4);
-                            // glTF stores quaternions as (x, y, z, w)
-                            channel.rotations[k] = quat(v[0], v[1], v[2], v[3]);
-                        }
-                        break;
-                    }
+            const bool rotation = channel.path == AnimationChannel::Path::Rotation;
+            auto fail = [&](const std::string& why) {
+                const char* target = rotation ? "rotation"
+                    : channel.path == AnimationChannel::Path::Scale ? "scale" : "translation";
+                lastError_ = "clip '" + clip.name + "', channel " + std::to_string(j) + " (" +
+                             target + (chan->target_node->name
+                                 ? std::string(" of '") + chan->target_node->name + "'"
+                                 : std::string()) + "): " + why;
+                return false;
+            };
+            const size_t per_key =
+                channel.interpolation == AnimationChannel::Interpolation::CubicSpline ? 3 : 1;
+            if (input->count == 0) return fail("it has no keys");
+            if (input->type != cgltf_type_scalar) return fail("its key times are not SCALAR");
+            if (output->type != (rotation ? cgltf_type_vec4 : cgltf_type_vec3)) {
+                return fail(rotation ? "its values are not VEC4" : "its values are not VEC3");
+            }
+            if (output->count != input->count * per_key) {
+                return fail(std::to_string(output->count) + " values for " +
+                            std::to_string(input->count) + " keys; " + mode + " needs " +
+                            std::to_string(input->count * per_key) +
+                            (per_key == 3 ? " (in-tangent, value and out-tangent for each key)"
+                                          : " (one for each key)"));
+            }
+
+            // #842: and both must be there to read
+            std::string why = reads.accessorProblem(input);
+            if (!why.empty()) return fail("key times: " + why);
+            why = reads.accessorProblem(output);
+            if (!why.empty()) return fail("values: " + why);
+            if (!reads.afford(output->count)) {
+                return fail("values: accessor " + std::to_string(cgltf_accessor_index(data, output)) +
+                            "'s " + std::to_string(output->count) + GltfReads::TOO_MANY);
+            }
+
+            // Load keyframe times. Two keys at one time are let through (a jump in a LINEAR clip)
+            channel.times.resize(input->count);
+            for (size_t k = 0; k < input->count; k++) {
+                cgltf_accessor_read_float(input, k, &channel.times[k], 1);
+                if (!std::isfinite(channel.times[k])) {
+                    return fail("key " + std::to_string(k) + " has a time that is not finite");
+                }
+                if (k > 0 && channel.times[k] < channel.times[k - 1]) {
+                    return fail("key " + std::to_string(k) + " is earlier than the key before it");
+                }
+            }
+            clip.duration = std::max(clip.duration, channel.times.back());
+
+            // Load keyframe values
+            if (rotation) {
+                channel.rotations.resize(output->count);
+                for (size_t k = 0; k < output->count; k++) {
+                    float v[4];
+                    cgltf_accessor_read_float(output, k, v, 4);
+                    // glTF stores quaternions as (x, y, z, w)
+                    channel.rotations[k] = quat(v[0], v[1], v[2], v[3]);
+                }
+            } else {
+                std::vector<vec3>& target = (channel.path == AnimationChannel::Path::Translation)
+                    ? channel.translations : channel.scales;
+                target.resize(output->count);
+                for (size_t k = 0; k < output->count; k++) {
+                    float v[3];
+                    cgltf_accessor_read_float(output, k, v, 3);
+                    target[k] = vec3(v[0], v[1], v[2]);
                 }
             }
 
@@ -2090,6 +2512,7 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
             animation_clips_.push_back(std::move(clip));
         }
     }
+    return true;
 }
 
 // =============================================================================
@@ -3518,7 +3941,8 @@ PyGetSetDef Model3D::getsetters[] = {
          "Bone names (tuple[str, ...], read-only), by bone index. Bones are parent-first: a glTF "
          "skin that lists a child joint before its parent is reordered at load (one already "
          "parent-first keeps its order). A glTF joint with no name is 'bone_<joint index in the "
-         "file>'. Empty for a model without a skeleton."), NULL},
+         "file>'. Only the skin's joints are bones: other nodes above them move the skeleton but "
+         "are not listed. Empty for a model without a skeleton."), NULL},
     {"bone_parents", get_bone_parents, NULL,
      MCRF_PROPERTY(bone_parents,
          "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone. "
@@ -3527,7 +3951,9 @@ PyGetSetDef Model3D::getsetters[] = {
      MCRF_PROPERTY(bone_rest,
          "Each bone's rest pose relative to its parent (tuple[tuple[tuple[float, float, float], "
          "tuple[float, float, float, float], tuple[float, float, float]], ...], read-only), by bone index: "
-         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF."), NULL},
+         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF. "
+         "For a glTF joint it is the joint node's own transform: a node that is not a joint above it (Blender's "
+         "'Armature') also moves the bone, and is not included."), NULL},
     {NULL}
 };
 

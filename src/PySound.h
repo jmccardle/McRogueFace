@@ -10,6 +10,7 @@ class SoundBufferData;
 typedef struct {
     PyObject_HEAD
     std::shared_ptr<PySound> data;
+    PyObject* weakreflist;  // #725: required by the wrapper cache
 } PySoundObject;
 
 // #440: playback is owned by mcrf::audio, not by the wrapper, so a sound keeps
@@ -47,16 +48,19 @@ public:
     static constexpr float kMaxPitch = 100.0f;
 
     PySound(const std::string& filename);
+    ~PySound() override;  // drops serial_number from the wrapper cache
     PySound(std::shared_ptr<SoundBufferData> bufData);
 
     // mcrf::audio::Source
     bool active() const override;
+    bool idle() const override;
+    PyObject* wrapper() override { return pyobject_for(shared_from_this()); }
     void releaseDevice() override;
 
     // Playback control. All are silent while audio is off.
     void play();
     void pause();
-    void stop();
+    void stop() override;
     // Start an extra, overlapping voice at the given pitch/volume. The object's own
     // settings are untouched. Returns false if nothing is playing (audio off).
     bool playVoice(float voicePitch, float voiceVolume);
@@ -75,6 +79,11 @@ public:
 
     // Buffer data access
     std::shared_ptr<SoundBufferData> getBufferData() const { return bufferData; }
+
+    // #725: the wrapper cache's key. A playing Sound outlives its wrapper, and
+    // mcrfpy.audio.playing gives it back.
+    uint64_t serial_number = 0;
+    static PyObject* pyobject_for(const std::shared_ptr<PySound>& data);  // new reference
 
     // Python interface
     static PyObject* repr(PyObject* obj);
@@ -133,7 +142,10 @@ namespace mcrfpydef {
             "    source (str, read-only): Source filename.\n"
             "    pitch (float): Playback pitch (1.0 = normal).\n"
             "    buffer (SoundBuffer, read-only): The SoundBuffer, if created from one.\n"
+            "\nA playing Sound plays on when it is dropped and when the scene changes: "
+            "mcrfpy.audio.playing lists all that is playing, mcrfpy.audio.stop_all() stops it.\n"
         ),
+        .tp_weaklistoffset = offsetof(PySoundObject, weakreflist),
         .tp_methods = PySound::methods,
         .tp_getset = PySound::getsetters,
         .tp_init = (initproc)PySound::init,

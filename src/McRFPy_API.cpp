@@ -63,6 +63,7 @@
 #include "PySceneObject.h"
 #include "PyFOV.h"
 #include "PyTransition.h"
+#include "PySceneTransition.h"
 #include "PyEasing.h"
 #include "PyAlignment.h"
 #include "PyKey.h"
@@ -80,6 +81,7 @@
 #include "Audio.h"
 #include "PyKeyboard.h"
 #include "PyEngineConfig.h"
+#include "PyAudio.h"
 #include "PyMouse.h"
 #include "UIGridPathfinding.h"  // AStarPath and DijkstraMap types
 #include "PyHeightMap.h"  // Procedural generation heightmap (#193)
@@ -214,6 +216,13 @@ static int mcrfpy_set_current_scene(PyObject* self, PyObject* value, void* closu
     mcrf::PyRef window(PyWindow::instance());
     if (!window) return -1;
     return PyWindow::set_scene((PyWindowObject*)window.get(), value, nullptr);
+}
+
+static PyObject* mcrfpy_get_transition(PyObject* self, void* closure)   // #725
+{
+    mcrf::PyRef window(PyWindow::instance());
+    if (!window) return NULL;
+    return PyWindow::get_transition((PyWindowObject*)window.get(), nullptr);
 }
 
 static PyObject* mcrfpy_get_scenes(PyObject* self, void* closure)
@@ -368,7 +377,13 @@ static PyGetSetDef mcrfpy_module_getset[] = {
     {"current_scene", mcrfpy_get_current_scene, mcrfpy_set_current_scene,
      MCRF_PROPERTY(current_scene,
          "The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. "
-         "Assign a Scene object, or a scene name as a string, to switch scenes."
+         "Assign a Scene object, or a scene name as a string, to switch scenes. During a "
+         "transition it is still the scene being left; mcrfpy.transition.target is the one coming."
+     ), NULL},
+    {"transition", mcrfpy_get_transition, NULL,
+     MCRF_PROPERTY(transition,
+         "The scene transition in progress (SceneTransition | None, read-only): its target scene, "
+         "duration and elapsed seconds, or None. Exactly mcrfpy.window.transition, the main window's."
      ), NULL},
     {"scenes", mcrfpy_get_scenes, NULL,
      MCRF_PROPERTY(scenes,
@@ -384,7 +399,9 @@ static PyGetSetDef mcrfpy_module_getset[] = {
      ), NULL},
     {"animations", mcrfpy_get_animations, NULL,
      MCRF_PROPERTY(animations,
-         "Tuple of all currently running Animation objects (tuple, read-only)."
+         "Tuple of all currently running Animation objects (tuple, read-only). One that ends or is "
+         "stopped stays, with is_complete True, until an update of the animations is over, so a callback may see "
+         "it; one started by an animation's callback joins when that update is over."
      ), NULL},
     {"animation_sequences", mcrfpy_get_animation_sequences, NULL,
      MCRF_PROPERTY(animation_sequences,
@@ -1157,11 +1174,15 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*scene class*/
         &PySceneType,
+        /*a scene transition in progress (#725): what mcrfpy.transition returns*/
+        &mcrfpydef::PySceneTransitionType,
 
         /*audio (#66)*/
         &PySoundType,
         &PySoundBufferType,
         &PyMusicType,
+        /*what is playing (#725, #626): the type of mcrfpy.audio*/
+        &mcrfpydef::PyAudioType,
 
         /*keyboard state (#160)*/
         &PyKeyboardType,
@@ -1445,8 +1466,17 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         return NULL;
     }
 
-    // Add version string (#164)
-    if (PyModule_AddStringConstant(m, "__version__", MCRFPY_VERSION) < 0) {
+    // #725, #626: what is playing, and stopping it
+    mcrf::PyRef audio_instance(PyAudio::create());
+    if (!audio_instance || PyModule_AddObjectRef(m, "audio", audio_instance.get()) < 0) {
+        return NULL;
+    }
+
+    // Add version string (#164). It is the tail of the marker mcrf_project looks for in the
+    // binary (#718), so the two cannot differ. `used`: GCC otherwise keeps only the tail.
+    [[gnu::used]] static const char version_marker[] = MCRF_VERSION_MARKER MCRFPY_VERSION;
+    if (PyModule_AddStringConstant(m, "__version__",
+                                   version_marker + sizeof(MCRF_VERSION_MARKER) - 1) < 0) {
         return NULL;
     }
 
@@ -2442,27 +2472,21 @@ PyObject* McRFPy_API::api_get_timers()
 PyObject* McRFPy_API::api_get_animations()
 {
     auto& manager = AnimationManager::getInstance();
-    const auto& animations = manager.getActiveAnimations();
+    const std::vector<std::shared_ptr<Animation>> animations = manager.getActiveAnimations();
 
-    PyObject* tuple = PyTuple_New(animations.size());
+    mcrf::PyRef tuple(PyTuple_New(static_cast<Py_ssize_t>(animations.size())));
     if (!tuple) return NULL;
 
     Py_ssize_t i = 0;
     for (const auto& anim : animations) {
         // Create a PyAnimation wrapper for each animation
-        PyAnimationObject* pyAnim = (PyAnimationObject*)mcrfpydef::PyAnimationType.tp_alloc(&mcrfpydef::PyAnimationType, 0);
-        if (pyAnim) {
-            pyAnim->data = anim;
-            PyTuple_SET_ITEM(tuple, i, (PyObject*)pyAnim);
-        } else {
-            // Failed to allocate - fill with None
-            Py_INCREF(Py_None);
-            PyTuple_SET_ITEM(tuple, i, Py_None);
-        }
-        i++;
+        auto* pyAnim = (PyAnimationObject*)mcrfpydef::PyAnimationType.tp_alloc(&mcrfpydef::PyAnimationType, 0);
+        if (!pyAnim) return NULL;
+        pyAnim->data = anim;
+        PyTuple_SET_ITEM(tuple.get(), i++, (PyObject*)pyAnim);
     }
 
-    return tuple;
+    return tuple.release();
 }
 
 // B7 (#395) - Driving a frame from inside mcrfpy.lock() is refused, loudly.

@@ -5,18 +5,27 @@ from pathlib import Path
 
 from .errors import ProjectError
 from . import deps
-from .locate import locate
+from .locate import check_requirement, locate, locate_web, select
 from .project import Project
 from .runtime import Runtime, archive, check_engine_assets, copy_content, copy_release_docs, fresh_dir, web_archive
 
 
-ENGINE_HELP = ("engine directory to use. Default: $MCROGUEFACE, then engine or engine-version "
-               "in mcrf.toml, then this engine; for another platform, the newest "
-               "~/.local/share/mcrogueface/<version>/ of that platform")
+ENGINE_HELP = ("engine directory to use. Default: $MCROGUEFACE, then engine or an exact "
+               "engine-version in mcrf.toml, then this engine; for another platform, the build "
+               "for it in this engine's source tree, or the newest "
+               "~/.local/share/mcrogueface/<version>/ of that platform. It must satisfy "
+               "engine-version in mcrf.toml. A web build compiles the engine's source tree")
 
 
 def log(message):
     print("[mcrf] " + message, flush=True)
+
+
+def log_engine(located):
+    log("engine: %s" % located.describe())
+    if located.warning:
+        log("WARNING: " + located.warning)
+    return located.runtime
 
 
 def cmd_init(args):
@@ -29,47 +38,44 @@ def cmd_init(args):
 
 def cmd_run(args):
     project = Project(args.project)
-    located = locate(project, flag=args.engine)
-    log("engine: %s" % located.describe())
-    return project.run(located.runtime, args.engine_args)
+    engine = log_engine(locate(project, flag=args.engine))
+    return project.run(engine, args.engine_args)
 
 
 def cmd_deps(args):
     project = Project(args.project)
-    located = locate(project, flag=args.engine)
-    log("engine: %s" % located.describe())
-    log("installed %s" % deps.install(project, located.runtime, log))
+    engine = log_engine(locate(project, flag=args.engine))
+    log("installed %s" % deps.install(project, engine, log))
 
 
 def cmd_dist(args):
     project = Project(args.project)
-    out = Path(args.out) if args.out else project.dir / "dist"
-    out.mkdir(parents=True, exist_ok=True)
     platforms = args.platform or [Runtime.running().platform]
     if args.engine and len(platforms) > 1:
         raise ProjectError("--engine names one engine; package one --platform at a time with it")
-    for platform in platforms:
-        if platform == "web":
-            path = project.dist_web(Runtime.running(), out, log)
-        else:
-            located = locate(project, platform, flag=args.engine)
-            log("engine: %s" % located.describe())
-            path = project.dist(located.runtime, out, log)
+    # Every engine is chosen and checked before the first package is made (#718).
+    engines = [(platform, locate_web(project, flag=args.engine) if platform == "web"
+                else locate(project, platform, flag=args.engine)) for platform in platforms]
+    out = Path(args.out) if args.out else project.dir / "dist"
+    out.mkdir(parents=True, exist_ok=True)
+    for platform, located in engines:
+        engine = log_engine(located)
+        path = (project.dist_web if platform == "web" else project.dist)(engine, out, log)
         log("created %s" % path)
 
 
 def cmd_info(args):
     project = Project(args.project)
-    located = locate(project, flag=args.engine)
+    located = select(project, flag=args.engine)
     engine = located.runtime
-    if engine.is_running:
-        import mcrfpy
-        print("Engine:  McRogueFace %s (%s) at %s" % (mcrfpy.__version__, engine.title, engine.dir))
-        print("Python:  %s" % sys.version.split()[0])
-    else:
-        print("Engine:  McRogueFace (%s) at %s" % (engine.title, engine.dir))
-        print("Python:  %s" % engine.python_version)
+    print("Engine:  McRogueFace %s (%s) at %s"
+          % (located.version or "(unknown version)", engine.title, engine.dir))
+    print("Python:  %s" % (sys.version.split()[0] if engine.is_running else engine.python_version))
     print("Chosen:  %s" % located.describe())
+    print("Needs:   %s" % (project.engine_requirement or "any engine (no engine-version in mcrf.toml)"))
+    check_requirement(project, located)
+    if located.warning:
+        print("WARNING: %s" % located.warning)
     if engine.source_root:
         print("Source:  %s" % engine.source_root)
     if (project.scripts / "game.py").is_file():

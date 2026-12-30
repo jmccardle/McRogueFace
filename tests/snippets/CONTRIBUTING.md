@@ -76,9 +76,7 @@ A snippet is worth listing when it
 * leaves the launcher working: `tests/integration/cookbook_launcher_test.py` runs every
   listed entry through the menu and fails if it raises, shows no scene, draws a blank frame,
   or leaves a timer, an animation, a scene, playing audio or a changed engine setting behind
-  after Esc (audio only if the entry keeps a reference to what it plays: a
-  `Sound`/`Music` nothing refers to cannot be stopped from Python, and the launcher says so
-  on stderr; keep the object in a variable). Esc and F1 belong to the launcher while an
+  after Esc. Esc and F1 belong to the launcher while an
   entry runs; an entry's own `sys.exit()` / `mcrfpy.exit()` returns to the menu.
 
 The menu does not scroll: at most 15 categories and 15 entries in a category. After a

@@ -69,6 +69,10 @@ struct DrawCells {
 struct Bone {
     std::string name;
     int parent_index = -1;       // -1 for root bones
+    /// The non-joint nodes between the parent bone (for a root, the top of the file's node
+    /// tree) and this bone, outermost first, as indices into Skeleton::nodes (#801). Empty
+    /// unless a glTF file has such nodes.
+    std::vector<int> via;
     mat4 inverse_bind_matrix;    // Transforms from model space to bone space
     mat4 local_transform;        // Default local transform (rest pose)
     // The rest pose as translation / rotation / scale (#795): set with local_transform,
@@ -87,6 +91,14 @@ struct BoneTRS {
     mat4 toMatrix() const { return mat4::translate(t) * r.toMatrix() * mat4::scale(s); }
 };
 
+/// A glTF node that is not a joint of the skin but is above one (#801): Blender's "Armature",
+/// a scene root, an empty between two joints. A joint's global transform includes it, and a
+/// clip may animate it; it is not a bone (no name, index or pose in the API).
+struct SkeletonNode {
+    BoneTRS rest;
+    mat4 local_transform;   // rest as a matrix: exactly the file's, if it gave one
+};
+
 /// Bits of BoneTRS components set by a layer above the rest pose.
 enum : unsigned char { BONE_T = 1, BONE_R = 2, BONE_S = 4 };
 
@@ -101,6 +113,11 @@ void decomposeTRS(const mat4& m, vec3& t, quat& r, vec3& s);
 struct Skeleton {
     std::vector<Bone> bones;
     std::vector<int> root_bones;  // Indices of bones with parent_index == -1
+    std::vector<SkeletonNode> nodes;  // Non-joint ancestors of the bones (#801, Bone::via)
+
+    /// Entries in an array of local transforms: the bones, by index, then `nodes`. A node's
+    /// slot is bones.size() + its index; that is what a clip channel animating it names.
+    size_t slotCount() const { return bones.size() + nodes.size(); }
 
     /// Find bone by name, returns -1 if not found
     int findBone(const std::string& name) const {
@@ -123,16 +140,18 @@ struct Skeleton {
     }
 
     /// Compute global (model-space) transforms for all bones, in index order: every parent
-    /// is an earlier bone (from_mesh refuses otherwise; the glTF loader reorders, #798)
+    /// is an earlier bone (from_mesh refuses otherwise; the glTF loader reorders, #798).
+    /// `local_transforms` has slotCount() entries, `global_out` one per bone.
     void computeGlobalTransforms(const std::vector<mat4>& local_transforms,
                                   std::vector<mat4>& global_out) const {
         global_out.resize(bones.size());
         for (size_t i = 0; i < bones.size(); i++) {
-            if (bones[i].parent_index < 0) {
-                global_out[i] = local_transforms[i];
-            } else {
-                global_out[i] = global_out[bones[i].parent_index] * local_transforms[i];
-            }
+            mat4 local = local_transforms[i];
+            const std::vector<int>& via = bones[i].via;
+            for (auto n = via.rbegin(); n != via.rend(); ++n)
+                local = local_transforms[bones.size() + *n] * local;
+            global_out[i] = bones[i].parent_index < 0
+                ? local : global_out[bones[i].parent_index] * local;
         }
     }
 
@@ -151,7 +170,7 @@ struct Skeleton {
 // =============================================================================
 
 struct AnimationChannel {
-    int bone_index = -1;
+    int bone_index = -1;   // a skeleton slot: a bone, or past them a non-joint node (#801)
 
     enum class Path {
         Translation,
@@ -159,10 +178,18 @@ struct AnimationChannel {
         Scale
     } path = Path::Translation;
 
+    /// How values between two keys are found (the glTF sampler's "interpolation", #838)
+    enum class Interpolation {
+        Linear,      // lerp; rotations slerp, the shorter way round
+        Step,        // the value of the key at or before the time
+        CubicSpline  // Hermite spline through the keys, with their tangents
+    } interpolation = Interpolation::Linear;
+
     // Keyframe times (shared for all values in this channel)
     std::vector<float> times;
 
-    // Keyframe values (only one of these is populated based on path)
+    // Keyframe values (only one of these is populated based on path): one per key, or for
+    // CubicSpline three per key (in-tangent, value, out-tangent), as glTF stores them
     std::vector<vec3> translations;
     std::vector<quat> rotations;
     std::vector<vec3> scales;
@@ -182,7 +209,7 @@ struct AnimationClip {
     float duration = 0.0f;
     std::vector<AnimationChannel> channels;
 
-    /// Sample the clip at `time` into `trs` (one per bone, already holding the values below
+    /// Sample the clip at `time` into `trs` (one per skeleton slot, already holding the values below
     /// this layer: the rest pose), setting in `mask` the components the clip animates
     /// (BONE_T / BONE_R / BONE_S). Components it does not animate are left as they are (#795).
     void sample(float time, std::vector<BoneTRS>& trs, std::vector<unsigned char>& mask) const;
@@ -274,6 +301,8 @@ struct ModelMaterial {
 // =============================================================================
 // Model3D - 3D model resource
 // =============================================================================
+
+struct GltfReads;   // Model3D.cpp: the bounds of what the glTF loader reads (#842)
 
 class Model3D : public std::enable_shared_from_this<Model3D> {
 public:
@@ -565,7 +594,7 @@ private:
     void computeRestIsBind();
     Skeleton skeleton_;
     std::vector<AnimationClip> animation_clips_;
-    std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms
+    std::vector<mat4> default_bone_transforms_;  // Rest pose local transforms, per skeleton slot
 
     // Texture for the submeshes with UVs (#652). PyTexture holds no Python references.
     // Since #805 an override: it replaces every mesh's material texture while set.
@@ -578,6 +607,8 @@ private:
     static bool lastErrorIsValue_;
 
     // Helper methods
+    /// load(), but for running out of memory, which load() turns into an error
+    static std::shared_ptr<Model3D> loadFile(const std::string& path);
     void cleanupGPU();
     void computeBounds(const std::vector<MeshVertex>& vertices);
 
@@ -594,11 +625,16 @@ private:
 
     // glTF loading helpers
     // void* to avoid header dependency. bone_of_joint: file joint index -> bone (#798)
-    void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint);
-    void loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint);
+    // node_ptrs: the cgltf_node of each Skeleton::nodes entry (#801)
+    void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint,
+                      std::vector<const void*>& node_ptrs);
+    // False with lastError_ naming the clip and the channel (a ValueError) for a sampler whose
+    // keys and values do not fit together (#838) or cannot be read (#842).
+    bool loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint,
+                        const std::vector<const void*>& node_ptrs, GltfReads& reads);
     // #805: materials_ from the file (name, baseColorTexture decoded to a PyTexture, sampler
     // wrap). False with lastError_ naming the file and the material on any failure.
-    bool loadMaterials(void* cgltf_data, const std::string& path);
+    bool loadMaterials(void* cgltf_data, const std::string& path, const GltfReads& reads);
     // #798: parent-first bone order for a skin's joints (file joint -> bone); false (and
     // lastError_) for a node cycle. Computed once, at load.
     static bool jointOrder(void* cgltf_skin, size_t node_count, std::vector<int>& bone_of_joint);
@@ -650,7 +686,10 @@ inline PyTypeObject PyModel3DType = {
         "Args:\n"
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
-        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks.\n"
+        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks,\n"
+        "        an animation clip whose keys and values do not fit together, or data the file does not\n"
+        "        hold (an accessor past its buffer, too few normals, an index past the vertices); the\n"
+        "        message names the part at fault.\n"
         "    RuntimeError: a material texture that cannot be loaded (a missing file, an image that\n"
         "        does not decode, a type other than PNG or JPEG); the message names the material.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"

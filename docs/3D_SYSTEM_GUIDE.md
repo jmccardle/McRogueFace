@@ -333,14 +333,18 @@ raises `KeyError`.
 
 ## 6. glTF models and animation
 
-`Model3D(path)` loads a glTF 2.0 file (`.glb` or `.gltf`). A missing or invalid file raises
-`RuntimeError`. Read `bounds` (`((min_x, min_y, min_z), (max_x, max_y, max_z))`, in the file's
+`Model3D(path)` loads a glTF 2.0 file (`.glb` or `.gltf`). A file that cannot be opened or
+parsed raises `RuntimeError`; one whose contents do not hold together raises `ValueError` naming
+the file and the part at fault: an accessor or an image that runs past its data, fewer normals
+than vertices, an index that names no vertex, a buffer with no data. So a damaged file, or one
+from a player's mod, is an exception to catch, never a crash. A fault in something the loader does
+not read (see below) does not stop the load. Read `bounds` (`((min_x, min_y, min_z), (max_x, max_y, max_z))`, in the file's
 units) to choose a scale.
 
 <!-- snippet: 524_3d_gltf region=load -->
 ```python
-# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing or bad file raises
-# RuntimeError. bounds is the model's box in its own units: check it to pick a scale.
+# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing file raises RuntimeError.
+# bounds is the model's box in its own units: check it to pick a scale.
 crystal = mcrfpy.Model3D("assets/models/crystal.glb")
 (lo, hi) = crystal.bounds
 height = hi[1] - lo[1]                          # 1.25 units, standing on y = 0
@@ -382,6 +386,17 @@ still.world_y = 0.0
 ```
 <!-- /snippet -->
 
+Each channel of a clip moves between its keys the way the file's sampler says. `LINEAR` blends
+(rotations the shorter way round). `STEP` holds each key's value until the time of the next key,
+so a model animated in stepped keys keeps its held poses. `CUBICSPLINE` follows a smooth curve
+through the keys, shaped by the tangents stored with them. Before the first key and after the
+last, a channel keeps that key's value; the clip lasts until its latest key. In a looping `STEP`
+clip the last key is where the clip wraps, so its value is not seen: end the clip with a key
+that repeats the first value to give the pose before it its full time. A sampler whose keys and
+values do not fit together (a wrong number of values for its interpolation, a wrong type, key
+times that go backwards or are not finite) raises `ValueError` naming the file, the clip and
+the channel.
+
 A skinned model with no clip playing (no usable `anim_clip`: unset, empty, or naming no clip) draws its rest pose.
 
 **What the loader reads:** mesh vertices (position, normal, `TEXCOORD_0`, vertex colour), the
@@ -405,8 +420,10 @@ own. Metallic, roughness, normal, occlusion and emissive maps, `alphaMode` and e
 material property are ignored; a texel with alpha below 0.5 is cut out, as on every 3D
 texture.
 
-The loader does **not** apply the transforms of the file's scene nodes (other than skin
-joints). A model without materials draws in its vertex colours, white when it has none (tint
+The loader does **not** apply the transforms of the file's scene nodes to its meshes. A skin is
+the exception, as glTF defines it: a joint's transform includes every node above it, joint or
+not, so Blender's "Armature" node turns, scales and (in a clip) animates the skeleton below it,
+while a skinned mesh's own node is ignored. A model without materials draws in its vertex colours, white when it has none (tint
 it with `color`). A model authored Z-up, or rotated by its scene node, needs a `pitch` or
 `rotation` to stand up.
 
@@ -424,7 +441,9 @@ by weight, so the mesh bends where the bones meet.
 
 A skinned model's skeleton is readable from Python: `bone_names` (by bone index),
 `bone_parents` (each bone's parent index, -1 for a root), `bone_rest` (each bone's rest pose
-relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. An
+relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. Only the
+skin's joints are bones: a file's other nodes above them (Blender's "Armature") move the
+skeleton, but are not listed, are not part of `bone_rest` and cannot be posed. An
 `Entity3D` holding the model can pose any bone, and a pose works whether a clip plays or not.
 
 **Rotations are quaternions `(x, y, z, w)`, w last,** as in glTF (not `(w, x, y, z)`). A
@@ -670,8 +689,9 @@ stops writing, its time still runs out, and the rest of the chain (later steps o
 bone included, and the next pass of a loop) runs on schedule. An
 `animate(..., conflict_mode='queue')` waits for the current step to end, then goes next; if
 the chain's next step on that component starts at the same moment, that step is the one
-cancelled, and the chain carries on. `conflict_mode='error'` raises only while a step holds
-the component.
+cancelled, and the chain carries on. (A queued animation of duration 0 writes its value and
+runs its callback between the two steps; it takes no time, so it cancels neither.)
+`conflict_mode='error'` raises only while a step holds the component.
 
 ---
 
@@ -1019,7 +1039,10 @@ crane or a character: one tree per object.
 cube). It is still a node: its children draw, and a model-less parent never hides them from
 frustum culling, because each child is culled by its own bounds (a model-less entity's own are
 a point). So the root of a tree is usually a model-less handle that stands on the grid, and
-the visible parts hang under it.
+the visible parts hang under it. A visible entity with no model **and** no children draws
+nothing at all, which is usually a mistake, so the first one a frame draws (its origin in view)
+prints one warning on stderr, naming it and its position (once per run, not per entity); it
+does not raise, because a group may get its model or children after its first frame.
 
 <!-- snippet: 531_3d_moving_parts region=build -->
 ```python
@@ -1490,8 +1513,8 @@ not surprised.
   `baseColorTexture` as PNG or JPEG through `TEXCOORD_0`, its sampler's wrap) and
   `KHR_materials_unlit` are read; no PBR maps, `alphaMode`, `KHR_texture_transform`, KTX2 or
   WebP (the last three raise, section 6).
-- **A glTF clip (`anim_clip`) plays continuously:** `hold=` (section 6, "Held poses") steps
-  `animate()` and chain or group steps, not a clip.
+- **`hold=` does not step a glTF clip (`anim_clip`):** it steps `animate()` and chain or group
+  steps (section 6, "Held poses"). A clip steps when its own keys are authored as `STEP`.
 - **A glTF material texture is one sprite cell** (its whole image): cells per material on a
   glTF model come from a `Model3D.texture` atlas, which then covers every material
   (section 8). `from_mesh` materials take any `Texture`.

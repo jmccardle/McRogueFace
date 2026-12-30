@@ -10,17 +10,15 @@ Enter (or a click) runs an entry as a script of its own, as
 `mcrogueface scripts/cookbook/recipes/NAME.py` would (its directory first on sys.path, so
 a demo finds cookbook_widgets beside it, started by the launcher or on its own). Esc comes back to the menu, whatever
 keys the entry handles itself, and everything it started is stopped: timers, animations,
-the sounds it still holds, its tray icons, its scenes, and the engine settings it changed.
+the sounds it left playing, its tray icons, its scenes, and the engine settings it changed.
 
     Up/Down          choose an entry          Enter/Space   run it
     Left/Right/Tab   choose a category        Esc           back (in the menu: quit)
 """
-import functools
 import gc
 import os
 import sys
 import traceback
-import types
 
 import mcrfpy
 
@@ -33,11 +31,6 @@ MENU_SCENE = "cookbook_menu"
 WATCHDOG = "cookbook.watchdog"
 BAR_HEIGHT = 26
 MAX_ROWS = 15
-# A scene change with a transition only shows in mcrfpy.current_scene when it ends, and the
-# engine does not say how long one will take. An entry that has registered no scene of its
-# own after this long cannot be going to show one (error); one that has is shown as
-# "starting" in the menu, for as long as it takes (Esc cancels).
-ACTIVATE_GRACE_MS = 1500
 
 BG = (18, 18, 26)
 PANEL = (30, 30, 42)
@@ -142,6 +135,15 @@ def _same(obj, others):
     return any(obj is other for other in others)
 
 
+def _live_threads():
+    """The threads running now. A build without threads (the web) has none to report, and no
+    `threading` module either, so it is imported only where there can be one."""
+    if not mcrfpy.capabilities.threads:
+        return []
+    import threading
+    return threading.enumerate()
+
+
 class EngineState:
     """The engine-wide settings an entry may change, captured so they can be put back."""
 
@@ -239,59 +241,14 @@ class Session:
         self.timers = list(mcrfpy.timers)
         self.scenes = list(mcrfpy.scenes)
         self.trays = list(mcrfpy.trays)   # #732 S4a: an entry's trays are closed by back()
+        self.audio = mcrfpy.audio.playing   # #725: what back() leaves playing
         self.namespace = {"__name__": "__main__", "__file__": entry.path}
         self.scene = None          # the entry's scene the bar and the Esc handler are on
         self.key_handler = None
         self.error = None          # set by a callback that raised; handled on the next tick
         self.quit = False          # set by the entry's own exit call; handled on the next tick
-        self.started_ms = None
-        self.audio_before = mcrfpy.get_metrics()["audio_playing"]
-        self.warned = False        # the "still starting" notice is up
-
-
-def _audio_in(roots, limit=20000):
-    """The Sound and Music objects reachable from `roots`: through containers, the
-    attributes of the entry's own objects, and the closures, defaults and receivers of
-    its functions (a Music held by a callback is held there only)."""
-    found, seen, queue = [], set(), list(roots)
-    while queue and limit:
-        limit -= 1
-        obj = queue.pop()
-        if id(obj) in seen:
-            continue
-        seen.add(id(obj))
-        if isinstance(obj, (mcrfpy.Sound, mcrfpy.Music)):
-            found.append(obj)
-        elif isinstance(obj, dict):
-            queue.extend(obj.values())
-        elif isinstance(obj, (list, tuple, set, frozenset)):
-            queue.extend(obj)
-        elif isinstance(obj, types.MethodType):
-            queue.extend((obj.__self__, obj.__func__))
-        elif isinstance(obj, functools.partial):
-            queue.extend((obj.func, *obj.args, *obj.keywords.values()))
-        elif isinstance(obj, types.FunctionType):
-            queue.extend(cell.cell_contents for cell in (obj.__closure__ or ())
-                         if _filled(cell))
-            queue.extend(obj.__defaults__ or ())
-            queue.extend((obj.__kwdefaults__ or {}).values())
-        elif not isinstance(obj, type) and hasattr(obj, "__dict__") and type(obj).__module__ == "__main__":
-            queue.extend(vars(obj).values())
-    return found
-
-
-def _filled(cell):
-    try:
-        cell.cell_contents
-    except ValueError:
-        return False
-    return True
-
-
-def held_audio(namespace, callbacks=()):
-    """The Sound and Music objects an entry still holds: in its globals, or in the
-    callbacks the engine still holds for it (timers, scenes' key handlers)."""
-    return _audio_in(list(namespace.values()) + list(callbacks))
+        self.threads = set(_live_threads())
+        self.starting = False      # the "Starting" notice is up
 
 
 class Launcher:
@@ -306,7 +263,6 @@ class Launcher:
         self.selected_category = 0
         self.selected_item = {c: 0 for c in self.categories}
         self.session = None
-        self._audit = None         # (title, audio playing at its start) to check after a frame
         self.last_error = None     # the text of the last failure, for the menu and for tests
         self._finished = []        # sessions kept alive until their callbacks have returned
         self._build_menu()
@@ -660,23 +616,7 @@ class Launcher:
             scene.on_key = session.key_handler
         self._place_bar()
 
-    def _audit_audio(self):
-        title, before, ticks = self._audit
-        if ticks > 1:      # the metrics are those of the last frame: let a few go by
-            self._audit[2] -= 1
-            return
-        self._audit = None
-        left = mcrfpy.get_metrics()["audio_playing"] - before
-        if left > 0:
-            # Engine gap: Sound/Music are not reachable from Python once nothing refers to
-            # them (the engine keeps a playing one alive itself, and offers no way to list
-            # or stop them), so the launcher can only stop what the entry still holds.
-            print("cookbook: %s left %d audio source(s) playing that the launcher cannot "
-                  "reach (nothing in the entry refers to them)" % (title, left), file=sys.stderr)
-
     def _tick(self, timer, runtime):
-        if self._audit is not None:
-            self._audit_audio()
         self._release_finished()
         session = self.session
         if session is None:
@@ -687,24 +627,27 @@ class Launcher:
         if session.quit:
             self.back()
             return
-        if session.started_ms is None:
-            session.started_ms = runtime
         self._follow_scene()
-        if session.scene is None and runtime - session.started_ms > ACTIVATE_GRACE_MS:
-            if not any(not _same(s, session.scenes) for s in mcrfpy.scenes):
+        if session.scene is None and mcrfpy.transition is None:
+            # The menu is still showing. An entry may take as long as it likes to show its scene
+            # (Esc cancels it), so long as something it started is left that could.
+            if not self._can_still_show_a_scene(session):
                 message = "%s did not make a scene current" % session.entry.title
                 print(message, file=sys.stderr)
                 self._fail(message)
-            elif not session.warned:
-                # It has a scene of its own that is not current yet: a transition, probably.
-                session.warned = True
-                self.last_error = None
-                self._notice("Starting %s ... (Esc cancels)" % session.entry.title)
+            elif not session.starting:
+                session.starting = True
+                self.info_lines[0].text = "Starting %s ... (Esc cancels)" % session.entry.title
+                self.info_lines[0].fill_color = ACCENT
 
-    def _notice(self, text):
-        """One line in the menu's info panel, in the accent colour (the menu is showing)."""
-        self.info_lines[0].text = text
-        self.info_lines[0].fill_color = ACCENT
+    @staticmethod
+    def _can_still_show_a_scene(session):
+        """Whether any code of the entry can run again: a timer, an animation (its callback), a
+        tray icon's menu or a thread. Its script has ended, and input goes to the menu's scene."""
+        return (any(not _same(t, session.timers) for t in mcrfpy.timers)
+                or bool(mcrfpy.animations) or bool(mcrfpy.animation_sequences)
+                or any(not _same(t, session.trays) for t in mcrfpy.trays)
+                or any(t not in session.threads for t in _live_threads()))
 
     def _fail(self, message):
         self.back()
@@ -723,11 +666,6 @@ class Launcher:
             self.menu.register()   # an entry made a scene with the menu's name
         mcrfpy.current_scene = self.menu
         self.session = None
-        callbacks = [t.callback for t in mcrfpy.timers if not _same(t, session.timers)]
-        for scene in mcrfpy.scenes:
-            if not _same(scene, session.scenes):
-                callbacks += [scene, scene.on_key]
-        held = held_audio(session.namespace, callbacks)
         for timer in mcrfpy.timers:
             if not _same(timer, session.timers):
                 timer.stop()
@@ -735,13 +673,12 @@ class Launcher:
             sequence.stop()
         for animation in mcrfpy.animations:
             animation.stop()
-        for source in held:
-            source.stop()
+        for source in mcrfpy.audio.playing:   # whether or not the entry kept a reference
+            if not _same(source, session.audio):
+                source.stop()
         for tray in mcrfpy.trays:
             if not _same(tray, session.trays):
                 tray.close()
-        # The engine releases a stopped source at the end of a frame: look a few ticks later.
-        self._audit = [session.entry.title, session.audio_before, 3]
         session.state.restore()
         sys.exit, mcrfpy.exit = SYS_EXIT, ENGINE_EXIT
         if self.bar.parent is not None:

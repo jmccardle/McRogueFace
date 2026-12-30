@@ -14,8 +14,8 @@ vp.set_grid_size(8, 8)
 vp.add_mesh("ground", mcrfpy.Model3D.plane(8.0, 8.0, color=(90, 110, 90)), pos=(4.0, 0.0, 4.0))
 
 # region: load
-# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing or bad file raises
-# RuntimeError. bounds is the model's box in its own units: check it to pick a scale.
+# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing file raises RuntimeError.
+# bounds is the model's box in its own units: check it to pick a scale.
 crystal = mcrfpy.Model3D("assets/models/crystal.glb")
 (lo, hi) = crystal.bounds
 height = hi[1] - lo[1]                          # 1.25 units, standing on y = 0

@@ -585,6 +585,34 @@ if(EMSCRIPTEN)
     endif()
 
     target_link_options(mcrogueface PRIVATE ${EMSCRIPTEN_LINK_OPTIONS})
+    # The page's files are packed into mcrogueface.data by the link, so the link depends on every
+    # one of them. Without this, an edited script or asset built "successfully" into a page that
+    # still had the old one. The list itself is an input too: it changes when a file is added or
+    # removed (CONFIGURE_DEPENDS re-globs on every build).
+    if(MCRF_PLAYGROUND)
+        set(_mcrf_page_scripts "${MCRF_SCRIPTS_PLAYGROUND_DIR}")
+    elseif(MCRF_DEMO)
+        set(_mcrf_page_scripts "${MCRF_SCRIPTS_DEMO_DIR}")
+    else()
+        set(_mcrf_page_scripts "${MCRF_SCRIPTS_DIR}")
+    endif()
+    set(_mcrf_page_globs "${CMAKE_SOURCE_DIR}/wasm_stdlib/lib/*" "${_mcrf_page_scripts}/*")
+    set(_mcrf_page_files "${CMAKE_SOURCE_DIR}/src/shell.html" "${CMAKE_SOURCE_DIR}/src/shell_game.html")
+    foreach(_preload IN LISTS MCRF_ASSET_PRELOADS MCRF_SCRIPT_EXTRA_PRELOADS)
+        string(REGEX REPLACE "^--preload-file=(.*)@[^@]*$" "\\1" _path "${_preload}")
+        if(IS_DIRECTORY "${_path}")
+            list(APPEND _mcrf_page_globs "${_path}/*")
+        else()
+            list(APPEND _mcrf_page_files "${_path}")
+        endif()
+    endforeach()
+    file(GLOB_RECURSE _mcrf_page_globbed CONFIGURE_DEPENDS ${_mcrf_page_globs})
+    list(APPEND _mcrf_page_files ${_mcrf_page_globbed})
+    list(REMOVE_DUPLICATES _mcrf_page_files)
+    string(REPLACE ";" "\n" _mcrf_page_list "${_mcrf_page_files}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/page_files.txt" CONTENT "${_mcrf_page_list}\n")
+    set_property(TARGET mcrogueface APPEND PROPERTY LINK_DEPENDS
+                 ${_mcrf_page_files} "${CMAKE_CURRENT_BINARY_DIR}/page_files.txt")
     # The linker's map: every input (static library member, object, Emscripten port and system
     # library) that put code or data into mcrogueface.wasm. A .wasm keeps no names of what it
     # was linked from, so this is how the licence gate (tools/license_notices.py, web-build)

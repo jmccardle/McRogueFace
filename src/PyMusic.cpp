@@ -1,6 +1,7 @@
 #include "PyMusic.h"
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
+#include "PyWrap.h"
 #include <sstream>
 #include <iomanip>
 
@@ -16,9 +17,29 @@ PyMusic::PyMusic(const std::string& filename)
     loaded = true;
 }
 
+PyMusic::~PyMusic()
+{
+    if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
+}
+
+PyObject* PyMusic::pyobject_for(const std::shared_ptr<PyMusic>& data)
+{
+    if (!data) Py_RETURN_NONE;
+    return mcrf::cached_wrapper<PyMusicObject>(data->serial_number, &mcrfpydef::PyMusicType,
+        [&](PyMusicObject* o) {
+            new (&o->data) std::shared_ptr<PyMusic>(data);
+            o->weakreflist = nullptr;
+        });
+}
+
 bool PyMusic::active() const
 {
     return music->playing();
+}
+
+bool PyMusic::idle() const
+{
+    return music->state() == mcrf::audio::State::Stopped;
 }
 
 void PyMusic::releaseDevice()
@@ -119,26 +140,41 @@ int PyMusic::init(PyMusicObject* self, PyObject* args, PyObject* kwds)
         return -1;
     }
 
-    self->data = std::make_shared<PyMusic>(filename);
+    auto data = std::make_shared<PyMusic>(filename);
 
-    if (!self->data->loaded) {
+    if (!data->loaded) {
         PyErr_Format(PyExc_RuntimeError, "Failed to load music file: %s", filename);
         return -1;
     }
 
+    // Re-running __init__ swaps the Music this object wraps; the old one (it may be playing
+    // on) must stop resolving to this object.
+    if (self->data) {
+        mcrf::PyRef old(mcrf::live_wrapper(self->data->serial_number));
+        if (old.get() == (PyObject*)self) {
+            mcrf::unregister_wrapper(self->data->serial_number);
+            self->data->serial_number = 0;
+        }
+    }
+    self->data = std::move(data);
+    if (mcrf::register_wrapper(self->data->serial_number, (PyObject*)self) < 0) return -1;
     return 0;
 }
 
 PyObject* PyMusic::pynew(PyTypeObject* type, PyObject* args, PyObject* kwds)
 {
     auto* self = (PyMusicObject*)type->tp_alloc(type, 0);
-    if (self) new (&self->data) std::shared_ptr<PyMusic>();
+    if (self) {
+        new (&self->data) std::shared_ptr<PyMusic>();
+        self->weakreflist = nullptr;
+    }
     return (PyObject*)self;
 }
 
 void PyMusic::dealloc(PyMusicObject* self)
 {
     // #440: playing music is still retained by mcrf::audio and keeps playing.
+    if (self->weakreflist != nullptr) PyObject_ClearWeakRefs((PyObject*)self);
     self->data.~shared_ptr();
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
@@ -281,13 +317,14 @@ PyMethodDef PyMusic::methods[] = {
          MCRF_SIG("()", "None"),
          MCRF_DESC("Start or resume playing the music."),
          MCRF_NOTE("The engine keeps playing music alive, so it plays on without a held "
-                   "reference. Does nothing when audio is off (--audio-off, or --headless "
-                   "without --audio-on).")
+                   "reference; mcrfpy.audio.playing finds it and mcrfpy.audio.stop_all() stops it. "
+                   "Does nothing when audio is off (--audio-off, or --headless without --audio-on).")
      )},
     {"pause", (PyCFunction)PyMusic::py_pause, METH_NOARGS,
      MCRF_METHOD(Music, pause,
          MCRF_SIG("()", "None"),
-         MCRF_DESC("Pause the music. Use play() to resume from the paused position.")
+         MCRF_DESC("Pause the music. Use play() to resume from the paused position. "
+                   "Keep a reference: the engine keeps only a playing one alive.")
      )},
     {"stop", (PyCFunction)PyMusic::py_stop, METH_NOARGS,
      MCRF_METHOD(Music, stop,
