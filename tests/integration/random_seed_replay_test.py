@@ -52,7 +52,7 @@ def run_child(seed=None, read_order="before"):
     # sys.executable is the mcrogueface binary itself when running under --exec.
     proc = subprocess.run(
         [sys.executable, "--headless", "--exec", CHILD],
-        capture_output=True, text=True, timeout=60, env=env,
+        capture_output=True, text=True, env=env,
     )
     if proc.returncode != 0:
         raise AssertionError(

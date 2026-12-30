@@ -54,7 +54,7 @@ def fake_build(root, name, game_shell=True, web=True, skip=()):
 def package_web(build, out, version="9.9.9"):
     r = subprocess.run([str(ENGINE), "-m", "mcrf_project", "package-web", "--build", str(build),
                         "--version", version, "--out", str(out)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 

@@ -37,13 +37,16 @@ ENGINE_NAME = os.path.basename(real_engine)
 STDLIB_DIRNAME = "python%d.%d%s" % (sys.version_info[0], sys.version_info[1],
                                     sysconfig.get_config_var("abi_thread") or "")
 
-# Long enough for a cold interpreter start under load, short enough to keep the suite fast.
-EXIT_TIMEOUT = 5      # a script that should exit
-STAY_UP_TIMEOUT = 3   # a script that should NOT exit
-
 OK_SCRIPT = ("import sys\n"
              "print('MARK505 argv=%r file=%s' % (sys.argv, __file__))\n")
 RAISE_SCRIPT = "raise ValueError('boom505')\n"
+# Only a frame loop that goes on after the script returned can reach the exit 7.
+LOOP_SCRIPT = ("import mcrfpy, sys\n"
+               "print('MARK505', flush=True)\n"
+               "class Loop(mcrfpy.Scene):\n"
+               "    def update(self, dt):\n"
+               "        sys.exit(7)\n"
+               "mcrfpy.current_scene = Loop('loop505')\n")
 
 
 def make_engine(root):
@@ -56,45 +59,38 @@ def make_engine(root):
     return e
 
 
-def run(argv, cwd, timeout):
-    """(returncode or None if it was still running at the timeout, stdout, stderr)"""
+def run(argv, cwd):
+    """(returncode, stdout, stderr)"""
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     env["SDL_AUDIO_DRIVER"] = "dummy"
-    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True)
-    try:
-        out, err = p.communicate(timeout=timeout)
-        return p.returncode, out, err
-    except subprocess.TimeoutExpired:
-        p.kill()
-        out, err = p.communicate()
-        return None, out, err
+    r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
 
 
 def python_mode_checks(label, python, cwd):
     script = os.path.join(cwd, "ok505.py")
-    rc, out, err = run([python, script, "arg1"], cwd, EXIT_TIMEOUT)
+    rc, out, err = run([python, script, "arg1"], cwd)
     check(rc == 0, "%s: `python script.py arg` exits 0 by itself (rc=%r)" % (label, rc))
     check("MARK505" in out, "%s: script ran and printed its marker (%r)" % (label, out[:120]))
     check(("argv=%r" % [script, "arg1"]) in out, "%s: sys.argv == [script, 'arg1'] (%r)" % (label, out[:200]))
     check(("file=" + script) in out, "%s: __file__ is the script path" % label)
 
-    rc, out, err = run([python, os.path.join(cwd, "raise505.py")], cwd, EXIT_TIMEOUT)
-    check(rc is not None and rc != 0, "%s: a raising script exits nonzero (rc=%r)" % (label, rc))
+    rc, out, err = run([python, os.path.join(cwd, "raise505.py")], cwd)
+    check(rc != 0, "%s: a raising script exits nonzero (rc=%r)" % (label, rc))
     check("ValueError: boom505" in err and "Traceback" in err,
           "%s: the traceback is on stderr" % label)
     # (the runner scores any output containing a traceback as a failure, so it is not echoed on success)
     if not ("ValueError: boom505" in err and "Traceback" in err):
         print("FAIL: stderr was: %r" % err[-200:])
 
-    rc, out, err = run([python, "--run-forever", script], cwd, STAY_UP_TIMEOUT)
-    check(rc is None and "MARK505" in out,
+    rc, out, err = run([python, "--run-forever", os.path.join(cwd, "loop505.py")], cwd)
+    check(rc == 7 and "MARK505" in out,
           "%s: --run-forever overrides the exit (rc=%r, ran=%r)" % (label, rc, "MARK505" in out))
 
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = os.path.realpath(tmp)
-    for name, body in (("ok505.py", OK_SCRIPT), ("raise505.py", RAISE_SCRIPT)):
+    for name, body in (("ok505.py", OK_SCRIPT), ("raise505.py", RAISE_SCRIPT), ("loop505.py", LOOP_SCRIPT)):
         with open(os.path.join(tmp, name), "w") as f:
             f.write(body)
 
@@ -117,12 +113,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- non-python basename: game mode. Headless, a returning script ends the run (#677) ---
     script = os.path.join(tmp, "ok505.py")
-    rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", script], tmp, STAY_UP_TIMEOUT)
+    rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", script], tmp)
     check("MARK505" in out, "game mode: the script ran (%r)" % out[:120])
     check(rc == 0, "game mode: headless `mcrogueface script.py` with nothing pending exits 0 (#677) (rc=%r)" % rc)
-    rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", "--run-forever", script], tmp,
-                       STAY_UP_TIMEOUT)
-    check("MARK505" in out and rc is None,
+    rc, out, err = run([os.path.join(e, ENGINE_NAME), "--headless", "--run-forever",
+                        os.path.join(tmp, "loop505.py")], tmp)
+    check("MARK505" in out and rc == 7,
           "game mode: `mcrogueface --headless --run-forever script.py` stays up (rc=%r)" % rc)
 
 if failures:

@@ -4,13 +4,10 @@
     engine's mcrfpy.clipboard.get() returns it exactly;
   * write: the engine sets the clipboard; another client (xclip -o) reads it exactly. An X11
     selection is served by its owner when the owner processes its events, which the engine does
-    in the frame's input pass: xclip's request is queued before an end-marker key, so the first
-    frame serves it, and the marker's handler collects xclip's output (making X requests while
-    it waits, so the engine's reply is flushed to the server).
+    in a frame's input pass: a timer runs frames until xclip has its answer.
 
-tests/integration/clipboard_system_test.py is the same check between two engines; it needs the
-owner to run frames, which a build that cannot draw yet (SDL3 before #731 B4) cannot do. This one
-works before the first frame (_x11_input.py). SKIPs without xdotool, xclip or Xvfb.
+tests/integration/clipboard_system_test.py is the same check between two engines.
+SKIPs without xdotool, xclip or Xvfb.
 """
 import subprocess
 
@@ -29,26 +26,21 @@ print("READ " + ascii(got), flush=True)
 mcrfpy.clipboard.set(OUT_TEXT)
 reader = subprocess.Popen(["xclip", "-o", "-selection", "clipboard", "-t", "UTF8_STRING"],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-time.sleep(0.5)   # its request is in our queue before the marker key
 sc = mcrfpy.Scene("clip"); mcrfpy.current_scene = sc
-def on_key(key, action):
-    if key == mcrfpy.Key.F12 and action == mcrfpy.InputState.RELEASED:
-        # The engine answered xclip's request in this frame's input pass, but an X client's
-        # replies leave its buffer at its next request to the server; mouse.left (a pointer
-        # query, a round trip on the same connection, both backends) is one. Waiting without
-        # one would wait for a reply this frame never sends.
-        deadline = time.monotonic() + 10
-        while reader.poll() is None and time.monotonic() < deadline:
-            mcrfpy.mouse.left
-            time.sleep(0.02)
-        out, err = reader.communicate(timeout=1)
-        print("XCLIP " + ascii(out.decode("utf-8", "replace")) + " rc=%%d" %% reader.returncode,
-              flush=True)
-        if reader.returncode:
-            print("XCLIP-ERR " + ascii(err.decode("utf-8", "replace")), flush=True)
-        done()
-sc.on_key = on_key
-xdo("key", "--delay", "0", "F12")
+def collect(timer, runtime):
+    # The engine answers xclip's request in a frame's input pass, but an X client's replies
+    # leave its buffer at its next request to the server; mouse.left (a pointer query, a round
+    # trip on the same connection) is one.
+    mcrfpy.mouse.left
+    if reader.poll() is None:
+        return
+    out, err = reader.communicate()
+    print("XCLIP " + ascii(out.decode("utf-8", "replace")) + " rc=%%d" %% reader.returncode,
+          flush=True)
+    if reader.returncode:
+        print("XCLIP-ERR " + ascii(err.decode("utf-8", "replace")), flush=True)
+    done()
+mcrfpy.Timer("collect", collect, 20)
 handlers_run_next()
 ''' % (IN_TEXT, OUT_TEXT)
 

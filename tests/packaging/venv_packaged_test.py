@@ -174,7 +174,7 @@ def probe(pkg_dir, work_dir, wheel):
     log = []
 
     def step(label, cmd):
-        r = run(cmd, cwd=work_dir, env=env, timeout=180)
+        r = run(cmd, cwd=work_dir, env=env)
         log.append("--- %s (rc=%d) ---\n%s%s" % (label, r.returncode, r.stdout, r.stderr))
         return r
 
@@ -209,7 +209,7 @@ def main():
     pre_mtime = tarball.stat().st_mtime if pre_existed else None
 
     build_start = time.time()
-    r = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=180,
+    r = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT),
             env=PACKAGE_ENV)
     if r.returncode != 0:
         print(r.stdout)

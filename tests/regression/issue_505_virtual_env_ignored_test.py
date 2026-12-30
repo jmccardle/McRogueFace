@@ -85,7 +85,7 @@ def run(argv, cwd, virtual_env=None):
     env["SDL_AUDIO_DRIVER"] = "dummy"
     if virtual_env is not None:
         env["VIRTUAL_ENV"] = virtual_env
-    return subprocess.run(argv, capture_output=True, text=True, timeout=30, env=env, cwd=cwd)
+    return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd)
 
 
 def result(out):

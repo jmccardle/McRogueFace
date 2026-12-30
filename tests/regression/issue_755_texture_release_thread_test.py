@@ -16,7 +16,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 
 import mcrfpy
 from mcrfpy import automation
@@ -37,11 +36,8 @@ def run_locked(fn):
 
     t = threading.Thread(target=worker)
     t.start()
-    deadline = time.monotonic() + 60
-    while t.is_alive() and time.monotonic() < deadline:
+    while t.is_alive():
         mcrfpy.step(0.016)   # step() opens the lock's window once per frame
-    t.join(5)
-    assert not t.is_alive(), "the worker never got the lock"
     assert "error" not in box, f"the worker raised {box['error']}"
     return box.get("result")
 

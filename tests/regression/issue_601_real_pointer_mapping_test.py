@@ -8,8 +8,7 @@ coordinate under the cursor: with the window the size of the game resolution (id
 with game_resolution 640x400 letterboxed ("fit") in the 1024x768 window (scale 1.6, bars of 64
 px above and below), where window pixel (160, 144) is game (100, 50).
 
-Skipped (PASS with a note) when xdotool is not installed or there is no DISPLAY. The timeout is
-only a hang detector.
+Skipped (PASS with a note) when xdotool is not installed or there is no DISPLAY.
 """
 import ast
 import os
@@ -19,7 +18,6 @@ import sys
 import tempfile
 import time
 
-DETECTOR_TIMEOUT = 30 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 if not shutil.which("xdotool") or not os.environ.get("DISPLAY"):
@@ -62,7 +60,7 @@ mcrfpy.Timer("tick", tick, 50)
 
 
 def xdo(*args):
-    return subprocess.run(["xdotool"] + list(args), capture_output=True, text=True, timeout=10)
+    return subprocess.run(["xdotool"] + list(args), capture_output=True, text=True)
 
 
 def run(label, res, window_px, want):
@@ -74,9 +72,8 @@ def run(label, res, window_px, want):
             fh.write(CHILD % (res,))
         proc = subprocess.Popen([sys.executable, "--exec", path], cwd=tmp, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        deadline = time.monotonic() + DETECTOR_TIMEOUT
         wid = None
-        while time.monotonic() < deadline and wid is None:
+        while wid is None:
             if proc.poll() is not None:   # it died before its window could be found: say why
                 out, err = proc.communicate()
                 check(False, "%s: child ran (rc=%d)" % (label, proc.returncode),
@@ -91,9 +88,6 @@ def run(label, res, window_px, want):
                 wid = ids[-1]
             else:
                 time.sleep(0.1)
-        if wid is None:
-            check(False, "%s: the child's window was found" % label)
-            return
         time.sleep(0.3)  # let the window map before moving the cursor over it
         # Move off and back on, so the server sends a motion event even if it already was there
         xdo("mousemove", "--window", wid, "1", "1")
@@ -101,11 +95,7 @@ def run(label, res, window_px, want):
         xdo("mousemove", "--window", wid, str(window_px[0]), str(window_px[1]))
         time.sleep(0.2)
         open(os.path.join(tmp, "go"), "w").close()
-        try:
-            out, err = proc.communicate(timeout=max(1.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        out, err = proc.communicate()
         lines = [l for l in out.splitlines() if l.startswith("RESULT ")]
         detail = "\n--- stdout:\n" + out[-600:] + "\n--- stderr:\n" + err[-900:]
         if proc.returncode != 0 or len(lines) != 1:

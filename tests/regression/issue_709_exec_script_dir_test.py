@@ -33,12 +33,9 @@ env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 
 
 def run(args, cwd):
-    try:
-        out = subprocess.run([engine] + args, capture_output=True, text=True, timeout=30,
-                             env=env, cwd=cwd)
-        return out.returncode, out.stdout + out.stderr
-    except subprocess.TimeoutExpired as e:
-        return None, "TIMEOUT: %r" % (e.stdout,)
+    out = subprocess.run([engine] + args, capture_output=True, text=True,
+                         env=env, cwd=cwd)
+    return out.returncode, out.stdout + out.stderr
 
 
 def write(path, text):

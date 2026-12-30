@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp) / "out"
     r = subprocess.run([str(ENGINE), "-m", "mcrf_project", "package-engine",
                         "--version", "0.0.0-test", "--out", str(out)],
-                       capture_output=True, text=True, timeout=170)
+                       capture_output=True, text=True)
     if r.returncode != 0:
         fail("package-engine failed:\n" + r.stdout + r.stderr)
     archive = out / "McRogueFace-0.0.0-test-Linux.tar.gz"
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env["LD_LIBRARY_PATH"] = str(pkg / "lib")
     env["SDL_AUDIO_DRIVER"] = "dummy"
     r = subprocess.run(["./mcrogueface", "--headless", "-c", PROBE], cwd=pkg, env=env,
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True)
     text = r.stdout + r.stderr
     if r.returncode != 0 or "PROBE_OK" not in text:
         fail("packaged binary could not import pydoc/sysconfig:\n" + text[-1500:])

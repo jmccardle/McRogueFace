@@ -15,8 +15,8 @@ child is declared hung only if
 A machine that is merely loaded keeps changing the token, however slowly, so load can never
 produce a verdict. There is deliberately NO total-runtime deadline: how long the workload
 takes is machine speed, and the workload is a fixed amount of work. STALL_SECONDS is
-generous (tens of seconds) and scaled by MCRF_TIMEOUT_MULTIPLIER like the runner's own
-timeout, which run_tests.py SLOW_TESTS keeps above it.
+minutes long, and shorter than the test runner's own limit for a blocked test
+(tests/hang_watch.py), so that this report, which says more, comes first.
 """
 
 import json
@@ -26,8 +26,7 @@ import sys
 import threading
 import time
 
-SLOW = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1") or "1")
-STALL_SECONDS = 20.0 * SLOW
+STALL_SECONDS = 300
 
 
 def child_source(body, **consts):
@@ -91,12 +90,9 @@ def run_child(label, source, stall_seconds=STALL_SECONDS):
 
     if verdict != "ok":
         proc.kill()
-    try:
-        proc.wait(timeout=10.0)
-    except subprocess.TimeoutExpired:
-        pass
-    pump_thread.join(timeout=2.0)
-    err_thread.join(timeout=2.0)
+    proc.wait()
+    pump_thread.join()
+    err_thread.join()
     elapsed = time.monotonic() - t0
     stderr = "".join(err_chunks)
     # run_tests.py scores any output containing this marker as a failure; a child traceback

@@ -9,7 +9,7 @@ scope is the console run only: the same setter from a Timer callback (the frame 
 the run with exit status 1 (#569).
 
 Children run headless with the tools enabled; the console log is read through _mcrf_testhooks
-(a build with -DMCRF_TEST_HOOKS=ON). The timeout is only a hang detector.
+(a build with -DMCRF_TEST_HOOKS=ON).
 """
 import json
 import os
@@ -17,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 30 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -92,12 +91,8 @@ def run_child(src, name):
         path = os.path.join(tmp, name)
         with open(path, "w") as fh:
             fh.write(src)
-        try:
-            return subprocess.run([sys.executable, "--headless", "--exec", path], capture_output=True,
-                                  text=True, timeout=DETECTOR_TIMEOUT, cwd=tmp, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            print("FAIL: child hung: " + name)
-            sys.exit(1)
+        return subprocess.run([sys.executable, "--headless", "--exec", path], capture_output=True,
+                              text=True, cwd=tmp, stdin=subprocess.DEVNULL)
 
 
 p = run_child(CONSOLE, "console_child.py")

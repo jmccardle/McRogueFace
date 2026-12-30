@@ -1,35 +1,25 @@
 """Music.duration is the file's, and Music.position follows playback and seeks (#731 T3).
 
-The web shim (SDL2_mixer) reported a duration of 0 and a position that never moved. This
-holds the desktop behaviour (SFML's sf::Music) that the SDL3 backend must keep:
+The web shim (SDL2_mixer) reported a duration of 0 and a position that never moved:
 
   * duration: the file's length, for WAV, Ogg Vorbis, FLAC and MP3;
-  * position: advances in real time while playing, holds still while paused, is 0 after
+  * position: advances by what the device plays, holds still while paused, is 0 after
     stop(); a seek while playing jumps there; a seek while stopped is where play() starts.
 
-Measured on a silent device that plays in real time (OpenAL's null driver, SDL's dummy
-driver). Runs itself again in a child with `--headless --audio-on`.
+The device is one the test clocks (_audio_pipe.py): position is compared with the number of
+frames the device played, never with elapsed time (#833).
 """
 import os
-import subprocess
 import sys
 import tempfile
-import time
 import wave
 
 import mcrfpy
 
-if not mcrfpy.config.audio_enabled:
-    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
-    run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
-                         capture_output=True, text=True, timeout=120, env=env)
-    sys.stdout.write(run.stdout[-4000:])
-    sys.stderr.write(run.stderr[-3000:])
-    if run.returncode != 0:
-        print("FAIL: the --audio-on child exited %d" % run.returncode)
-        sys.exit(1)
-    sys.exit(0)
+import _audio_pipe
+from _audio_pipe import IN_FLIGHT, PERIOD, RATE
 
+device = _audio_pipe.open_device(__file__)
 failures = []
 
 
@@ -39,8 +29,21 @@ def check(cond, msg):
         failures.append(msg)
 
 
-def wait(seconds):
-    time.sleep(seconds)
+AHEAD = IN_FLIGHT / RATE   # seconds the device may be ahead of what the test has read
+EDGE = 64 / RATE           # the resampler's
+
+
+def play_seconds(seconds):
+    device.play(round(seconds * RATE))
+
+
+def follows(m, start, seconds, msg):
+    """`m` was at `start`; the device then played `seconds`: it is that much further on, plus
+    at most what is mixed and not read yet. What was in flight before (AHEAD) had none of it."""
+    p = m.position
+    low, high = start + seconds - AHEAD - EDGE, start + seconds + AHEAD + EDGE
+    check(m.playing and low <= p <= high, "%s: %.3f, want %.3f to %.3f" % (msg, p, low, high))
+    return p
 
 
 tmp = tempfile.mkdtemp()
@@ -64,43 +67,53 @@ for path, seconds in ((WAV, 2.0), ("../tests/assets/audio/tone.flac", 0.25),
 print("position while playing, paused and stopped")
 m = mcrfpy.Music(WAV)
 check(m.position == 0.0, "a new Music is at 0: %r" % m.position)
+play_seconds(0.2)
+check(m.position == 0.0, "and stays there until play(): %r" % m.position)
 m.play()
-wait(0.4)
-p = m.position
-check(m.playing and 0.2 < p < 0.8, "after 0.4 s of play it is about 0.4 s in: %.3f" % p)
+last = 0.0
+for step in range(1, 5):
+    play_seconds(0.1)
+    p = follows(m, 0.0, 0.1 * step, "%.1f s played" % (0.1 * step))
+    check(p > last, "and it went forward: %.3f -> %.3f" % (last, p))
+    last = p
 m.position = 1.2
-p = m.position
-check(1.15 < p < 1.45, "a seek while playing jumps to 1.2: %.3f" % p)
-wait(0.2)
-check(m.position > p + 0.05, "and it plays on from there: %.3f" % m.position)
+follows(m, 1.2, 0.0, "a seek while playing jumps to 1.2")
+play_seconds(0.3)
+follows(m, 1.2, 0.3, "and it plays on from there")
 m.pause()
 p1 = m.position
-wait(0.25)
+play_seconds(0.25)
 p2 = m.position
-check(not m.playing and abs(p2 - p1) < 0.02, "paused, it holds still: %.3f -> %.3f" % (p1, p2))
+check(not m.playing and p1 == p2, "paused, it holds still: %.3f -> %.3f" % (p1, p2))
 m.play()
-wait(0.2)
-check(m.playing and m.position > p1 + 0.05, "play() resumes from there: %.3f" % m.position)
+play_seconds(0.2)
+follows(m, p1, 0.2, "play() resumes from there")
 m.stop()
 check(not m.playing and m.position == 0.0, "stop() rewinds to 0: %r" % m.position)
+play_seconds(0.2)
+check(m.position == 0.0, "and it stays there: %r" % m.position)
 
 print("a seek while stopped is where play() starts")
 m.position = 0.8
-check(abs(m.position - 0.8) < 0.01, "the stopped Music reads back 0.8: %.3f" % m.position)
+check(abs(m.position - 0.8) < 0.001, "the stopped Music reads back 0.8: %.3f" % m.position)
 m.play()
-wait(0.1)
-p = m.position
-check(m.playing and 0.8 <= p < 1.2, "play() starts there: %.3f" % p)
-m.stop()
+play_seconds(0.1)
+follows(m, 0.8, 0.1, "play() starts there")
+heard = device.finish(m, limit=4 * RATE)
+# 2.0 - 0.8 = 1.2 s in all; the 0.1 s read above held at least 0.1 - AHEAD of it.
+check(1.1 - EDGE <= heard / RATE <= 1.1 + AHEAD + EDGE,
+      "and plays the rest of the file: %.3f s of sound" % (heard / RATE))
 
 print("at the end of the file")
 short = mcrfpy.Music("../tests/assets/audio/tone.flac")
 short.play()
-t0 = time.monotonic()
-while short.playing and time.monotonic() - t0 < 3.0:
-    time.sleep(0.005)
-elapsed = time.monotonic() - t0
-check(not short.playing and 0.15 < elapsed < 0.8, "a 0.25 s file stops by itself: %.3f s" % elapsed)
+check(short.playing, "a 0.25 s file plays")
+start = device.played
+device.finish(short, limit=4 * RATE)
+check(not short.playing, "and stops by itself")
+ran = (device.played - start - IN_FLIGHT) / RATE
+check(0.25 - AHEAD - EDGE <= ran <= 0.25 + AHEAD + EDGE + PERIOD / RATE,
+      "after the device played its length: %.3f s" % ran)
 check(short.position == 0.0, "and is back at 0: %r" % short.position)
 
 if failures:

@@ -48,12 +48,14 @@ import time
 
 import mcrfpy
 
-DEADLINE_SECONDS = 60.0
 LOCKED_READS = 200
 UNLOCKED_READS = 2000
 CONTROL_READS = 200
 OBSERVES_PER_LOCK = 8
 LOCK_BLOCKS = 25
+# Phases B and A2 read until they have caught a torn world; if the mover has been through this
+# many inconsistent moments first, there is none to catch.
+MOVES_BEFORE_GIVING_UP = 5000
 
 failures = []
 
@@ -107,6 +109,25 @@ def classify(snap, distinct_positions):
     return a_pos != b_pos
 
 
+def after_this_frame(tick):
+    """Wait until the main thread has begun a frame after `tick`."""
+    while mcrfpy.get_metrics()["current_frame"] <= tick:
+        time.sleep(0.0005)
+
+
+def read_unlocked(reads, positions, pace):
+    """At least `reads` observe() calls without the lock, and on until one is torn. (reads, torn)"""
+    done = torn = 0
+    moves = _next_n[0]
+    while done < reads or (torn == 0 and _next_n[0] - moves < MOVES_BEFORE_GIVING_UP):
+        snap = gd.observe()
+        done += 1
+        if classify(snap, positions):
+            torn += 1
+        pace(snap)
+    return done, torn
+
+
 def reader():
     try:
         # Phase A -- locked. Each read is atomic with respect to the frame: observe()
@@ -126,14 +147,11 @@ def reader():
                 locked_torn += 1
             # FrameLock's safe window is a single wake-all per frame, not a per-acquire
             # turnstile (src/GameEngine.cpp: openWindow()/closeWindow()): a background
-            # loop that re-acquires faster than the main thread's step() loop gets
-            # scheduled can complete many lock/release cycles inside ONE open window,
-            # before closeWindow() ever observes waiting==0 and lets current_frame
-            # advance. That is expected engine behavior, not a bug -- but it would make
-            # this measurement (assertion 4) racy against Python's GIL scheduling. This
-            # sleep just yields between iterations so the main thread's step() loop gets
-            # a turn; it does not change what is measured (locked_torn is still real).
-            time.sleep(0.001)
+            # loop that re-acquires faster than the main thread gets scheduled can complete
+            # many lock/release cycles inside ONE open window. That is expected engine
+            # behavior, but it would leave how many frames these reads span to the machine's
+            # scheduling. So each read waits for a frame after the last one's.
+            after_this_frame(snap["tick"])
         results["locked_reads"] = LOCKED_READS
         results["locked_torn"] = locked_torn
         results["locked_distinct_positions"] = len(locked_distinct)
@@ -141,29 +159,20 @@ def reader():
 
         # Phase B -- unlocked. Mutation check: remove the lock, same read, same world,
         # and show tearing actually happens when nothing prevents it.
-        unlocked_torn = 0
-        unlocked_distinct = set()
-        for _ in range(UNLOCKED_READS):
-            snap = gd.observe()
-            if classify(snap, unlocked_distinct):
-                unlocked_torn += 1
-        results["unlocked_reads"] = UNLOCKED_READS
+        unlocked_reads, unlocked_torn = read_unlocked(UNLOCKED_READS, set(), lambda snap: None)
+        results["unlocked_reads"] = unlocked_reads
         results["unlocked_torn"] = unlocked_torn
 
         # Phase A2 -- the cadence-matched control. IDENTICAL to phase A in every respect
-        # (same read count, same 1 ms sleep between reads, same world, same mover) except
+        # (same wait for the next frame between reads, same world, same mover) except
         # that `with mcrfpy.lock():` is gone. This is the single-variable form of the
         # phase-B mutation check: phase B changes both the lock and the cadence, so on its
-        # own it cannot distinguish "the lock prevents tearing" from "sleeping between
+        # own it cannot distinguish "the lock prevents tearing" from "waiting between
         # reads prevents tearing."
-        control_torn = 0
         control_distinct = set()
-        for _ in range(CONTROL_READS):
-            snap = gd.observe()
-            if classify(snap, control_distinct):
-                control_torn += 1
-            time.sleep(0.001)
-        results["control_reads"] = CONTROL_READS
+        control_reads, control_torn = read_unlocked(CONTROL_READS, control_distinct,
+                                                    lambda snap: after_this_frame(snap["tick"]))
+        results["control_reads"] = control_reads
         results["control_torn"] = control_torn
         results["control_distinct_positions"] = len(control_distinct)
 
@@ -189,7 +198,7 @@ def reader():
                 tick_is_current_frame += 1
             ticks_per_block_unique.append(len(set(seen)))
             block_ticks.append(seen[0])
-            time.sleep(0.001)
+            after_this_frame(seen[0])
         results["tick_is_current_frame"] = tick_is_current_frame
         results["lock_blocks"] = LOCK_BLOCKS
         results["observes_per_lock"] = OBSERVES_PER_LOCK
@@ -208,27 +217,18 @@ thread.start()
 
 # Main thread drives the headless clock: timers (including the mover) only fire from
 # step(), and the frame-lock safe window only opens inside a simulation frame.
-deadline = time.monotonic() + DEADLINE_SECONDS
 steps = 0
-while not reader_done.is_set() and time.monotonic() < deadline:
+while not reader_done.is_set():
     # One mover firing per frame: the timer is 1 ms, and since #397 a wider step catches
     # up (step(1.0) would fire it 1000 times per frame, each sleeping 2 ms).
     mcrfpy.step(0.001)
     steps += 1
 
 mover.stop()
-thread.join(timeout=2.0)
+thread.join()
 
 if worker_error:
     failures.append(f"background reader raised {worker_error[0]!r}")
-
-if not reader_done.is_set():
-    failures.append(
-        f"reader did not finish within {DEADLINE_SECONDS}s deadline after {steps} "
-        f"mcrfpy.step() calls -- partial results: {results!r}")
-
-if thread.is_alive():
-    failures.append("background reader thread is still running after join(timeout=2.0)")
 
 locked_reads = results.get("locked_reads")
 locked_torn = results.get("locked_torn")
@@ -253,7 +253,7 @@ print(f"A  locked_distinct_positions          | {locked_distinct_positions}")
 print(f"A  locked_tick_delta                  | {locked_tick_delta}")
 print(f"B  unlocked_reads (no lock, no sleep) | {unlocked_reads}")
 print(f"B  unlocked_torn                      | {unlocked_torn}")
-print(f"A2 control_reads (no lock, SAME sleep)| {control_reads}")
+print(f"A2 control_reads (no lock, SAME wait)| {control_reads}")
 print(f"A2 control_torn                       | {control_torn}")
 print(f"A2 control_distinct_positions         | {control_distinct_positions}")
 print(f"C  lock blocks x observes             | {results.get('lock_blocks')} x {results.get('observes_per_lock')}")
@@ -270,9 +270,8 @@ if unlocked_torn is not None:
           f"the interesting number is unlocked_torn = {unlocked_torn} -- it is NOT "
           "large, which undermines the whole test (see failures below).")
 
-# Only evaluate the four required assertions if the reader actually finished --
-# otherwise `results` is partial and these would be comparing against None.
-if reader_done.is_set() and not worker_error:
+# If the reader raised, `results` is partial and these would be comparing against None.
+if not worker_error:
     if locked_torn != 0:
         failures.append(f"locked_torn should be exactly 0, got {locked_torn}")
 
@@ -293,7 +292,7 @@ if reader_done.is_set() and not worker_error:
             f"phase A), got {locked_tick_delta}")
 
     # Phase A2 -- the cadence-matched control. If this were 0 the phase-A result would
-    # be explained by the sleep rather than by the lock, and assertion 1 would prove
+    # be explained by the wait rather than by the lock, and assertion 1 would prove
     # nothing at all.
     if not (control_torn > 0):
         failures.append(

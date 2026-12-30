@@ -87,23 +87,19 @@ try:
                 ready.set()
     t = threading.Thread(target=pump, daemon=True)
     t.start()
-    if not ready.wait(60):
-        skip("the child never got a window")
+    ready.wait()
     win = ""
-    deadline = time.monotonic() + 10
-    while not win and time.monotonic() < deadline:
+    while not win:
         # the engine sets no _NET_WM_PID; this X server is private and holds no other window
         r = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "McRogueFace Engine"],
-                           env=env, capture_output=True, text=True, timeout=30)
+                           env=env, capture_output=True, text=True)
         ids = r.stdout.split()
         win = ids[-1] if ids else ""
         if not win:
             time.sleep(0.1)
-    if not win:
-        skip("no window found for the child")
 
     def xdo(*args):
-        subprocess.run(["xdotool"] + list(args), env=env, check=True, timeout=30)
+        subprocess.run(["xdotool"] + list(args), env=env, check=True)
 
     xdo("windowfocus", "--sync", win)
     time.sleep(0.2)
@@ -118,11 +114,8 @@ try:
         xdo(seq[0], "--delay", "0", seq[1])
         time.sleep(0.05)
     open(flag, "w").close()
-    try:
-        rc = proc.wait(30)
-    except subprocess.TimeoutExpired:
-        rc = None
-    t.join(10)
+    rc = proc.wait()
+    t.join()
 finally:
     for p_ in (proc, xvfb):
         if p_ is not None and p_.poll() is None:

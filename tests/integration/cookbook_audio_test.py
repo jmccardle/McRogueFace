@@ -24,7 +24,7 @@ from mcrfpy import automation
 if not mcrfpy.config.audio_enabled:
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
-                         capture_output=True, text=True, timeout=300, env=env)
+                         capture_output=True, text=True, env=env)
     sys.stdout.write(run.stdout[-3000:])
     sys.stderr.write(run.stderr[-3000:])
     if run.returncode != 0:

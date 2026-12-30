@@ -23,7 +23,6 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 EXE_DIR = os.path.join(ROOT, "build-windows")
 MARKER = "ARGV605 "
 WORDS = ["é", "日本語", "\N{SNAKE}", "plain"]
-TIMEOUT = 150 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -50,12 +49,8 @@ env.update(WINEDEBUG="-all", SDL_AUDIO_DRIVER="dummy", LANG="C.UTF-8", LC_ALL="C
 
 
 def expect_argv(label, args, expected):
-    try:
-        r = subprocess.run(["wine", "mcrogueface.exe"] + args, cwd=EXE_DIR, env=env,
-                           capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        check(False, "%s: hung" % label)
-        return
+    r = subprocess.run(["wine", "mcrogueface.exe"] + args, cwd=EXE_DIR, env=env,
+                       capture_output=True, stdin=subprocess.DEVNULL)
     out = r.stdout.decode("utf-8", "replace")
     detail = "\n--- stdout:\n" + out[-600:] + "\n--- stderr:\n" + r.stderr.decode("utf-8", "replace")[-600:]
     got = [l[len(MARKER):] for l in out.splitlines() if l.startswith(MARKER)]

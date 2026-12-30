@@ -197,7 +197,7 @@ def check_release_build_present():
 
 
 def run_packaging():
-    result = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT), timeout=120,
+    result = run(["bash", "tools/package.sh", "linux"], cwd=str(PROJECT_ROOT),
                  env=dict(os.environ, BUILD_DIR=str(ENGINE_DIR)))
     if result.returncode != 0:
         print("--- tools/package.sh stdout ---")
@@ -239,7 +239,6 @@ def run_probe(pkg_dir, probe_path):
         env=child_env,
         capture_output=True,
         text=True,
-        timeout=60,
     )
 
 

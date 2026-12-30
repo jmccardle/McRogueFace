@@ -8,7 +8,7 @@ left, y down, the same value as mcrfpy.mouse.pos and what click handlers receive
 
 The shader paints mouse.x and mouse.y into red and green; the screenshot reads them back. Each
 case runs in a child engine, headless and windowed (the suite runs under Xvfb), with and
-without a smaller letterboxed game resolution. The timeout is only a hang detector.
+without a smaller letterboxed game resolution.
 """
 import ast
 import os
@@ -17,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 20 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -67,12 +66,8 @@ def run(label, windowed, res=None):
             fh.write(CHILD % (res,))
         shutil.copy(os.path.join(HERE, "_png.py"), tmp)
         cmd = [sys.executable] + ([] if windowed else ["--headless"]) + ["--exec", path]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=DETECTOR_TIMEOUT,
-                               stdin=subprocess.DEVNULL, cwd=tmp)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, cwd=tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]

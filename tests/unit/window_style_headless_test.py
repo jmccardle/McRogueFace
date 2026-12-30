@@ -133,7 +133,7 @@ check(attrs == sorted(["platform", "backend", "video_driver", "renderer"] + BOOL
 import subprocess  # noqa: E402
 r = subprocess.run([sys.executable, "--headless", "--audio-on", "-c",
                     "import mcrfpy; c = mcrfpy.capabilities; print(c.audio_device, c.why('audio_device'))"],
-                   env=dict(os.environ, SDL_AUDIO_DRIVER="dummy"), capture_output=True, text=True, timeout=60)
+                   env=dict(os.environ, SDL_AUDIO_DRIVER="dummy"), capture_output=True, text=True)
 check(r.returncode == 0 and r.stdout.startswith("False audio_device is not available: SDL's 'dummy' audio driver"),
       "--audio-on on SDL's dummy driver: audio_device False, naming it (%r %r)" % (r.stdout, r.stderr[-300:]))
 

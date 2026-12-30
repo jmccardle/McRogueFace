@@ -1,34 +1,23 @@
 """Sound.pitch changes the playback rate, and applies live (#731 T1).
 
-The web shim (SDL2_mixer) stored pitch and never used it. OpenAL (SFML) and SDL_mixer 3
-(MIX_SetTrackFrequencyRatio) both resample: pitch 2 plays twice as fast, so a sound
-finishes in half the time. That is what this measures, by the wall clock of a silent
-device that plays in real time (OpenAL's null driver, SDL's dummy driver).
+The web shim (SDL2_mixer) stored pitch and never used it. SDL_mixer 3 resamples
+(MIX_SetTrackFrequencyRatio): at pitch 2 a sound is half as long. The device here is one the
+test clocks and listens to (_audio_pipe.py), so "how long" is the number of frames of sound the
+mixer produced, not seconds of anyone's clock (#833).
 
 Also: the pitch range is SDL_mixer's, 0.01 to 100, and Sound.pitch refuses anything
 outside it (ValueError) instead of clamping it unseen.
-
-Runs itself again in a child with `--headless --audio-on`, as cookbook_audio_test.py does.
 """
 import math
-import os
-import subprocess
+import struct
 import sys
-import time
 
 import mcrfpy
 
-if not mcrfpy.config.audio_enabled:
-    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
-    run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
-                         capture_output=True, text=True, timeout=120, env=env)
-    sys.stdout.write(run.stdout[-4000:])
-    sys.stderr.write(run.stderr[-3000:])
-    if run.returncode != 0:
-        print("FAIL: the --audio-on child exited %d" % run.returncode)
-        sys.exit(1)
-    sys.exit(0)
+import _audio_pipe
+from _audio_pipe import IN_FLIGHT, PERIOD, RATE
 
+device = _audio_pipe.open_device(__file__)
 failures = []
 
 
@@ -38,39 +27,42 @@ def check(cond, msg):
         failures.append(msg)
 
 
-SECONDS = 0.8
-buf = mcrfpy.SoundBuffer.tone(440, SECONDS)
+FRAMES = 35280   # of the device: 0.8 s
+EDGE = 64        # frames the resampler may add or drop at a sound's ends
+# A constant, so every frame of it is told from silence.
+buf = mcrfpy.SoundBuffer.from_samples(struct.pack("<h", 8000) * (FRAMES // 2), 1, RATE // 2)
 
 
-def time_to_finish(pitch, change_at=None, change_to=None):
-    """Wall-clock seconds from play() until the sound stops."""
+def frames_heard(pitch):
     s = mcrfpy.Sound(buf)
     s.pitch = pitch
-    t0 = time.monotonic()
     s.play()
-    started = s.playing
-    changed = False
-    while s.playing and time.monotonic() - t0 < 10.0:
-        if change_at is not None and not changed and time.monotonic() - t0 >= change_at:
-            s.pitch = change_to
-            changed = True
-        time.sleep(0.002)
-    return started, time.monotonic() - t0
+    check(s.playing, "pitch %r: playing right after play()" % pitch)
+    heard = device.finish(s, limit=8 * FRAMES)
+    check(not s.playing, "pitch %r: it stops by itself" % pitch)
+    return heard
 
 
 print("pitch 1, 2 and 0.5")
-ok1, t1 = time_to_finish(1.0)
-ok2, t2 = time_to_finish(2.0)
-ok05, t05 = time_to_finish(0.5)
-check(ok1 and ok2 and ok05, "each sound reports playing right after play()")
-check(0.6 < t1 < 1.3, "pitch 1 plays the %.1f s buffer in about %.1f s: %.3f" % (SECONDS, SECONDS, t1))
-check(0.4 < t2 / t1 < 0.62, "pitch 2 finishes in half the time: %.3f s (ratio %.2f)" % (t2, t2 / t1))
-check(1.7 < t05 / t1 < 2.4, "pitch 0.5 takes twice as long: %.3f s (ratio %.2f)" % (t05, t05 / t1))
+for pitch in (1.0, 2.0, 0.5):
+    want = FRAMES / pitch
+    heard = frames_heard(pitch)
+    check(abs(heard - want) <= EDGE, "pitch %r plays %d frames of sound, want %d" % (pitch, heard, want))
 
 print("a live change")
-# 0.2 s at pitch 1, then the remaining 0.6 s of audio at pitch 4: about 0.35 s in all.
-okl, tl = time_to_finish(1.0, change_at=0.2, change_to=4.0)
-check(okl and tl < 0.6 * t1, "pitch 4 set while playing speeds up the rest: %.3f s vs %.3f" % (tl, t1))
+s = mcrfpy.Sound(buf)
+s.play()
+before = 0
+while before < FRAMES // 4:
+    before += device.play(PERIOD)
+s.pitch = 4.0
+heard = before + device.finish(s, limit=8 * FRAMES)
+# `before` frames were read at pitch 1; up to IN_FLIGHT more had been mixed at pitch 1 when it
+# changed; the rest of the sound went four times as fast.
+least = before + (FRAMES - before) / 4
+most = before + IN_FLIGHT + (FRAMES - before - IN_FLIGHT) / 4
+check(least - EDGE <= heard <= most + EDGE,
+      "pitch 4 set while playing speeds up the rest: %d frames, want %d to %d" % (heard, least, most))
 
 print("the range is 0.01 to 100")
 s = mcrfpy.Sound(buf)

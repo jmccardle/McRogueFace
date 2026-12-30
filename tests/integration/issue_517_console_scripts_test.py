@@ -40,7 +40,7 @@ MARKER = "CLI517-MARKER-2b9d"
 
 def tool(*args, cwd):
     out = subprocess.run([str(ENGINE), "-m", "mcrf_project"] + list(args), cwd=str(cwd),
-                         capture_output=True, text=True, timeout=300, env=ENV)
+                         capture_output=True, text=True, env=ENV)
     return out.returncode, out.stdout + out.stderr
 
 
@@ -82,16 +82,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check((venv / "bin" / "python").exists(), ".venv/bin/python exists (a real venv)")
 
     if script.is_file():
-        try:
-            r = subprocess.run([str(script)], capture_output=True, text=True, timeout=30,
-                               env=ENV, cwd=str(tmp))
-            check(r.returncode == 0, ".venv/bin/%s exits 0%s" % (NAME, "" if r.returncode == 0 else "\n" + r.stdout + r.stderr))
-            fields = dict(l.split(" ", 1) for l in r.stdout.splitlines() if " " in l)
-            check(MARKER in r.stdout, "the entry point ran")
-            check(os.path.realpath(fields.get("PREFIX", "")) == os.path.realpath(venv),
-                  "sys.prefix is the project's .venv (%s)" % fields.get("PREFIX"))
-        except subprocess.TimeoutExpired:
-            check(False, ".venv/bin/%s exits by itself" % NAME)
+        r = subprocess.run([str(script)], capture_output=True, text=True,
+                           env=ENV, cwd=str(tmp))
+        check(r.returncode == 0, ".venv/bin/%s exits 0%s" % (NAME, "" if r.returncode == 0 else "\n" + r.stdout + r.stderr))
+        fields = dict(l.split(" ", 1) for l in r.stdout.splitlines() if " " in l)
+        check(MARKER in r.stdout, "the entry point ran")
+        check(os.path.realpath(fields.get("PREFIX", "")) == os.path.realpath(venv),
+              "sys.prefix is the project's .venv (%s)" % fields.get("PREFIX"))
 
     # dist ships site-packages only. Packaging needs a Release engine (debug, free-threaded
     # and sanitizer engines refuse to package; the alternate-build suites run this too).

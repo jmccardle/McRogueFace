@@ -68,7 +68,8 @@ mcrfpy.current_scene = scene
 
 state = {"step": "first", "t": time.monotonic(), "logo": None, "picom": None}
 
-def until(cond, what, limit=10.0):
+# limit: ends a hang, never a slow run (tests/README.md)
+def until(cond, what, limit=300):
     """True once cond() holds; fails the check after `limit` seconds."""
     if cond():
         return True
@@ -199,7 +200,7 @@ def tick(timer, runtime):
         check(prop(WIN, "_NET_WM_OPAQUE_REGION") == "0, 0, 1024, 768", "opaque again: region back")
         check(prop(WIN, "_NET_WM_BYPASS_COMPOSITOR") == "1", "opaque again: SDL's bypass value")
         state["picom"].terminate()
-        state["picom"].wait(10)
+        state["picom"].wait()
         go("no-picom")
     elif s == "no-picom":
         if not until(lambda: not caps.window_transparent, "window_transparent to become False without picom"):
@@ -250,7 +251,7 @@ with x.Display() as d:
     marco = subprocess.Popen(["marco", "--no-composite", "--sm-disable", "--no-keybindings"],
                              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 300  # ends a hang, never a slow run (tests/README.md)
         while time.monotonic() < deadline:
             r = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=env,
                                capture_output=True, text=True)
@@ -260,7 +261,7 @@ with x.Display() as d:
         else:
             x.skip("marco did not start on the private Xvfb")
         st.collect(check, "fullscreen", *st.run_child(env, FULLSCREEN))
-        st.collect(check, "wm", *st.run_child(env, CHILD, timeout=120,
+        st.collect(check, "wm", *st.run_child(env, CHILD,
                                               extra_env={"MCRF_TEST_MARCO_PID": str(marco.pid)}))
     finally:
         if marco.poll() is None:

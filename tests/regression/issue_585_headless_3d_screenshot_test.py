@@ -45,16 +45,13 @@ sys.exit(0)
 '''
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 env["SDL_AUDIO_DRIVER"] = "dummy"
-try:
-    r = subprocess.run([sys.executable, "--headless", "-c", NO_DISPLAY_PROBE], capture_output=True,
-                       text=True, timeout=60, env=env, cwd=os.path.dirname(sys.executable))
-    out = r.stdout
-    print(out + r.stderr)
-    common.check(r.returncode == 0, "no-display 3D script exits 0 (rc=%d)" % r.returncode)
-    common.check("verts " in out and "path " in out, "no display: Viewport3D terrain + pathfinding run")
-    common.check("cube 24 12" in out, "no display: Model3D.cube() builds; vertex/triangle counts before upload")
-    common.check("screenshot RuntimeError True" in out, "no display: a screenshot raises RuntimeError")
-except subprocess.TimeoutExpired:
-    common.check(False, "no-display probe timed out")
+r = subprocess.run([sys.executable, "--headless", "-c", NO_DISPLAY_PROBE], capture_output=True,
+                   text=True, env=env, cwd=os.path.dirname(sys.executable))
+out = r.stdout
+print(out + r.stderr)
+common.check(r.returncode == 0, "no-display 3D script exits 0 (rc=%d)" % r.returncode)
+common.check("verts " in out and "path " in out, "no display: Viewport3D terrain + pathfinding run")
+common.check("cube 24 12" in out, "no display: Model3D.cube() builds; vertex/triangle counts before upload")
+common.check("screenshot RuntimeError True" in out, "no display: a screenshot raises RuntimeError")
 
 common.finish()

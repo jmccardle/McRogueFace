@@ -875,7 +875,7 @@ The `tests/` directory contains the comprehensive test suite:
 
 ```
 tests/
-├── run_tests.py          # Test runner - executes all tests with timeout
+├── run_tests.py          # Test runner - executes all tests, ends only hangs (hang_watch.py)
 ├── unit/                 # Unit tests for individual components (105+ tests)
 ├── integration/          # Integration tests for system interactions
 ├── regression/           # Bug regression tests (issue_XX_*.py)
@@ -1591,6 +1591,9 @@ timer = mcrfpy.Timer("test", run_test, 100)
   does, save it to `path` (default `screenshot.png`) and exit: 0 if written, 1 if not. No frame
   runs, headless or windowed. A script that raised fails the run first (#581); a script's own
   `sys.exit()` ends the run before the shot.
+- **Never assert elapsed time (#833)**: a test's verdict comes from behaviour, and the runner has no
+  per-test time budget, only a hang detector that does not count time spent waiting for a CPU. No
+  `timeout=` on child processes, no sleep before an assertion: `tests/README.md`, "Time".
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing

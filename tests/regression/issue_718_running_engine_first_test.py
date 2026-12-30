@@ -36,7 +36,7 @@ BASE_ENV["SDL_AUDIO_DRIVER"] = "dummy"
 
 def tool(*args, cwd, **env):
     out = subprocess.run([str(ENGINE), "-m", "mcrf_project"] + list(args), cwd=str(cwd),
-                         capture_output=True, text=True, timeout=120, env=dict(BASE_ENV, **env))
+                         capture_output=True, text=True, env=dict(BASE_ENV, **env))
     return out.returncode, out.stdout + out.stderr
 
 

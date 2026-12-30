@@ -331,8 +331,7 @@ if os.environ.get("MCRF_742_CHILD") == "1":
     sys.exit(0)
 
 out = subprocess.run([sys.executable, "--headless", "--exec", os.path.abspath(__file__)],
-                     env=dict(os.environ, MCRF_742_CHILD="1"), capture_output=True, text=True,
-                     timeout=60)
+                     env=dict(os.environ, MCRF_742_CHILD="1"), capture_output=True, text=True)
 check(out.returncode == 0, "child ran (rc=%d): %s" % (out.returncode, out.stderr[-400:]))
 check("sprite_index 3" in out.stderr and "2 cells" in out.stderr,
       "the out-of-range cell is reported on stderr: %r" % out.stderr.strip()[-300:])

@@ -166,7 +166,7 @@ def check_makefile_guard():
 
 
 def run_packaging():
-    result = run(["bash", "tools/package.sh", "windows"], cwd=str(PROJECT_ROOT), timeout=300,
+    result = run(["bash", "tools/package.sh", "windows"], cwd=str(PROJECT_ROOT),
                  env=dict(os.environ, BUILD_DIR=str(ENGINE_DIR), WINDOWS_BUILD_DIR=str(WINDOWS_DIR)))
     if result.returncode != 0:
         print("--- tools/package.sh stdout ---")
@@ -197,7 +197,7 @@ def run_probe(pkg_dir, probe_path):
     env["WINEDEBUG"] = "-all"
     env["SDL_AUDIO_DRIVER"] = "dummy"
     return subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", str(probe_path)],
-                          cwd=pkg_dir, env=env, capture_output=True, text=True, timeout=120)
+                          cwd=pkg_dir, env=env, capture_output=True, text=True)
 
 
 def expect_pass(result, what):

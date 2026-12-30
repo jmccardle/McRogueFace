@@ -95,12 +95,7 @@ def run(argv, cwd, path=None, executable=None):
     env["SDL_AUDIO_DRIVER"] = "dummy"
     if path is not None:
         env["PATH"] = path
-    try:
-        return subprocess.run(argv, executable=executable, capture_output=True, text=True,
-                              timeout=30, env=env, cwd=cwd)
-    except subprocess.TimeoutExpired as ex:
-        print("TIMEOUT", argv)
-        return None
+    return subprocess.run(argv, executable=executable, capture_output=True, text=True, env=env, cwd=cwd)
 
 
 def info(out):

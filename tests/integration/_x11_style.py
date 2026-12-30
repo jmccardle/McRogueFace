@@ -26,10 +26,10 @@ CHILD_PRELUDE = r'''
 import ctypes, mcrfpy, os, subprocess, sys, time
 
 def sh(*args):
-    return subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=30).stdout
+    return subprocess.run([str(a) for a in args], capture_output=True, text=True).stdout
 
 def find_window():
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 300  # ends a hang, never a slow run (tests/README.md)
     while time.monotonic() < deadline:
         for wid in sh("xdotool", "search", "--pid", os.getpid()).split():
             if sh("xdotool", "getwindowname", wid).strip() != "McRogueFace GL":
@@ -102,7 +102,7 @@ def intern_atoms(display, names):
     lib.XCloseDisplay(d)
 
 
-def run_child(env, body, timeout=60, extra_env=None):
+def run_child(env, body, extra_env=None):
     """CHILD_PRELUDE + body in a windowed engine. Returns (rc, stdout lines, stderr)."""
     tmp = tempfile.mkdtemp(prefix="mcrf_style_", dir=os.getcwd())
     try:
@@ -110,14 +110,9 @@ def run_child(env, body, timeout=60, extra_env=None):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(CHILD_PRELUDE + body)
         e = dict(env, **(extra_env or {}))
-        try:
-            r = subprocess.run([sys.executable, "--exec", path], env=e, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=timeout)
-            rc, out, err = r.returncode, r.stdout, r.stderr
-        except subprocess.TimeoutExpired as ex:
-            rc = None
-            out = ex.stdout.decode() if isinstance(ex.stdout, bytes) else (ex.stdout or "")
-            err = ex.stderr.decode() if isinstance(ex.stderr, bytes) else (ex.stderr or "")
+        r = subprocess.run([sys.executable, "--exec", path], env=e, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True)
+        rc, out, err = r.returncode, r.stdout, r.stderr
         return rc, out.splitlines(), err
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

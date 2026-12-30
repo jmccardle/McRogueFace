@@ -59,8 +59,8 @@ python3 tests/run_tests.py -v
 # Quiet (no checksums)
 python3 tests/run_tests.py -q
 
-# Custom timeout
-python3 tests/run_tests.py --timeout=30
+# End a hanging test sooner (seconds of its own time; see "Time" below)
+python3 tests/run_tests.py --hang-limit=60
 ```
 
 ### Running individual tests
@@ -128,7 +128,26 @@ timer = mcrfpy.Timer("test", run_test, 100)
 
 - Print `PASS` and `sys.exit(0)` for success
 - Print `FAIL` with details and `sys.exit(1)` for failure
-- Tests that timeout are marked as failures
+- A test that never ends is ended by the runner and reported as `HANG`
+
+### Time
+
+A test's verdict comes from what the engine did, never from how long it took (#833). The suite
+runs on machines it overloads itself, where any thread may stand still for a second.
+
+- **No elapsed-time assertions, and no fixed sleep before an assertion.** Wait for the condition
+  (`while not done(): mcrfpy.step(0.016)`), drive the simulation clock, or compare with something
+  measured by the clock of the thing under test: frames against frames, a sound against the frames
+  its device played (`unit/_audio_pipe.py`), a CPU cost against another CPU cost
+  (`time.thread_time_ns()`, `regression/issue_329_entity_index_perf_test.py`).
+- **No `timeout=` on child processes.** The runner watches the test's whole process tree and ends
+  a hang (`hang_watch.py`; how it tells a hang from a slow test is in `run_tests.py`'s docstring).
+- **A wait that can name what never came** may give up and say so, after 300 s: shorter would
+  fail a slow machine, longer would come after the runner's own report of a blocked test.
+- "It must keep running" is not "it is still running after 3 s": let something in the loop end the
+  process with a status of its own (`unit/exit_immediately_test.py`).
+- A test that really cannot be right without a minimum of CPU goes in `SERIAL_TESTS`
+  (`run_tests.py`) with its reason; it runs alone after the parallel phase.
 
 ## Test Categories
 
@@ -163,7 +182,7 @@ cd build
 ## Tips
 
 - **Read tests as examples**: Tests show correct API usage
-- **Use `mcrfpy.step()`**: Avoids timeout issues, makes tests deterministic
+- **Use `mcrfpy.step()`**: Makes tests deterministic
 - **Check KNOWN_ISSUES.md**: Documents expected failures and workarounds
 - **Screenshots**: Use `mcrfpy.automation.screenshot("name.png")` after `mcrfpy.step()`
 

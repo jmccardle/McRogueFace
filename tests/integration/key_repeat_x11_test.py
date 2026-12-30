@@ -1,12 +1,11 @@
 """#731 B3 (plan test T6, desktop): a key held down on a real X keyboard arrives as one PRESSED,
 then REPEATED for each auto-repeat, then one RELEASED (#549); each repeat types its text again.
 
-The X server makes the auto-repeats (Xvfb's default: 660 ms delay, 25 per second), so holding
-a key for 1.2 s gives about a dozen; the test asks for at least three. The backend forwards a
+The X server makes the auto-repeats (Xvfb's default: 660 ms delay, 25 per second); the child
+holds the key until it has been told of three, however long the machine takes over that. The backend forwards a
 repeat as KeyPressed and GameEngine marks it REPEATED from the held keys, on every backend.
 
-Real input (XTEST on a private Xvfb), handled before the child's first frame, so no drawing is
-needed (_x11_input.py). SKIPs without xdotool or Xvfb.
+Real input (XTEST on a private Xvfb, _x11_input.py). SKIPs without xdotool or Xvfb.
 """
 import _x11_input as x
 
@@ -14,16 +13,19 @@ x.need_tools()
 
 CHILD = r'''
 sc = mcrfpy.Scene("repeat"); mcrfpy.current_scene = sc
+repeats = [0]
 def on_key(key, action):
     log("KEY", key.name, action.name)
+    if action == mcrfpy.InputState.REPEATED:
+        repeats[0] += 1
+        if repeats[0] == 3:
+            xkey("x", False)
+            tap("F12")
     if key == mcrfpy.Key.F12 and action == mcrfpy.InputState.RELEASED:
         done()
 sc.on_key = on_key
 sc.on_text = lambda text: log("TEXT", text)
-xdo("keydown", "--delay", "0", "x")
-time.sleep(1.2)
-xdo("keyup", "--delay", "0", "x")
-xdo("key", "--delay", "0", "F12")
+xkey("x", True)
 handlers_run_next()
 '''
 

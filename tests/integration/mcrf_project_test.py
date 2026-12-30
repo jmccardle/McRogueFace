@@ -44,7 +44,7 @@ def package_backend(imports):
 
 def tool(*args, cwd):
     out = subprocess.run([str(ENGINE), "-m", "mcrf_project"] + list(args), cwd=str(cwd),
-                         capture_output=True, text=True, timeout=300, env=ENV)
+                         capture_output=True, text=True, env=ENV)
     return out.returncode, out.stdout + out.stderr
 
 
@@ -165,7 +165,7 @@ with tempfile.TemporaryDirectory() as tmp:
                              "sys.exit(0)\n" % str(pkg))
             env = {k: v for k, v in ENV.items() if k not in ("LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME")}
             out = subprocess.run([str(pkg / "mcrogueface"), "--headless", "--exec", str(probe)], cwd=str(pkg),
-                                 capture_output=True, text=True, timeout=60, env=env)
+                                 capture_output=True, text=True, env=env)
             ran = out.returncode == 0 and "PKG from the project True" in out.stdout
             check(ran, "the extracted package runs from its own stdlib (rc=%d)%s"
                   % (out.returncode, "" if ran else "\n" + (out.stdout + out.stderr)[-600:]))

@@ -22,7 +22,6 @@ import subprocess
 import sys
 import tempfile
 
-TIMEOUT = 60 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 FONT_REL = os.path.join("assets", "McRogueFaceMono-Regular.ttf")
 ENGINE = os.path.realpath(sys.executable)
 ENGINE_DIR = os.path.dirname(ENGINE)
@@ -34,12 +33,7 @@ def run(args, cwd, script):
     path = os.path.join(cwd, "child.py")
     with open(path, "w") as fh:
         fh.write(script)
-    try:
-        return subprocess.run(args + ["--exec", path], capture_output=True, text=True,
-                              timeout=TIMEOUT, cwd=cwd, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        failures.append("child hung: %r" % (args,))
-        return None
+    return subprocess.run(args + ["--exec", path], capture_output=True, text=True, cwd=cwd, stdin=subprocess.DEVNULL)
 
 
 # 1. Empty cwd, the real engine: the font comes from next to the engine.

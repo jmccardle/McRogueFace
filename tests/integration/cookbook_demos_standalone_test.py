@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for entry in demos:
         png = os.path.join(tmp, entry.name + ".png")
         run = subprocess.run([sys.executable, "--headless", "--screenshot", png, entry.path],
-                             capture_output=True, text=True, timeout=120, env=env, cwd=os.getcwd())
+                             capture_output=True, text=True, env=env, cwd=os.getcwd())
         if run.returncode != 0 or "Traceback" in run.stderr or not os.path.isfile(png):
             failures.append("%s: exit %d, picture %s\n%s" % (
                 entry.name, run.returncode, os.path.isfile(png), run.stderr[-600:]))

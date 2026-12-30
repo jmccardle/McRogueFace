@@ -34,12 +34,8 @@ def check(cond, msg):
 def run(windowed, out_dir):
     env = dict(os.environ, OUT_568=out_dir)
     cmd = [sys.executable] + ([] if windowed else ["--headless"]) + ["--exec", CHILD]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env,
-                           cwd=os.getcwd())
-    except subprocess.TimeoutExpired:
-        check(False, "windowed=%s timed out" % windowed)
-        return None
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                       cwd=os.getcwd())
     lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
     if r.returncode != 0 or len(lines) != 1:
         check(False, "windowed=%s: rc=%d\n%s\n%s" % (windowed, r.returncode, r.stdout, r.stderr))

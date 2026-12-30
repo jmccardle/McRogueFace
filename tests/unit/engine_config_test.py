@@ -75,8 +75,7 @@ env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 
 
 def run(args):
-    out = subprocess.run([sys.executable, "--headless"] + args, capture_output=True, text=True,
-                         timeout=30, env=env)
+    out = subprocess.run([sys.executable, "--headless"] + args, capture_output=True, text=True, env=env)
     for line in out.stdout.splitlines():
         if line.startswith("CFG "):
             return json.loads(line[4:])
@@ -102,23 +101,25 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # the setting is live: in a real (windowed) frame loop, a raising timer callback ends the
 # process unless the script has set exit_on_exception False. Needs a display, like the suite.
-LIVE = ("import mcrfpy\n"
+# The callback raises twice and exits 7 the third time: status 7 is a loop that went on.
+LIVE = ("import mcrfpy, sys\n"
         "mcrfpy.config.exit_on_exception = %s\n"
-        "def boom(timer, ms):\n    raise ValueError('boom')\n"
+        "fired = [0]\n"
+        "def boom(timer, ms):\n"
+        "    fired[0] += 1\n"
+        "    if fired[0] == 3:\n        sys.exit(7)\n"
+        "    raise ValueError('boom')\n"
         "t = mcrfpy.Timer('boom', boom, 10)\n")
 with tempfile.TemporaryDirectory() as tmp:
     for value, keeps_running in (("False", True), ("True", False)):
         live = os.path.join(tmp, "live.py")
         with open(live, "w") as f:
             f.write(LIVE % value)
-        try:
-            subprocess.run([sys.executable, "--exec", live], capture_output=True, text=True,
-                           timeout=6, env=env)
-            ran_on = False
-        except subprocess.TimeoutExpired:
-            ran_on = True
-        check(ran_on == keeps_running,
-              "exit_on_exception=%s set from the script: process keeps running=%s" % (value, keeps_running))
+        rc = subprocess.run([sys.executable, "--exec", live], capture_output=True, text=True,
+                            env=env).returncode
+        check(rc == (7 if keeps_running else 1),
+              "exit_on_exception=%s set from the script: process keeps running=%s (rc=%d)"
+              % (value, keeps_running, rc))
 
 if failures:
     print("FAIL: %d check(s)" % len(failures))

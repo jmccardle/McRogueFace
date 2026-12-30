@@ -41,14 +41,13 @@ mcrfpy.window.profiler_key = None
 mcrfpy.window.show()
 
 def xdo(*args, check=True):
-    r = subprocess.run(["xdotool"] + [str(a) for a in args], capture_output=True, text=True,
-                       timeout=30)
+    r = subprocess.run(["xdotool"] + [str(a) for a in args], capture_output=True, text=True)
     if check and r.returncode != 0:
         raise RuntimeError("xdotool %r failed: %s" % (args, r.stderr))
     return r.stdout
 
 def find_window():
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 300  # ends a hang, never a slow run (tests/README.md)
     while time.monotonic() < deadline:
         # The test's X server is private: the engine's is its only mapped window. (Not by
         # title: a title set by the engine may reach the server only at a later event poll.)
@@ -102,9 +101,10 @@ def _timeout(timer, runtime):
 
 def handlers_run_next():
     """Call last: the first frame now reads the queued events. A child that misses its last
-    event ends after 3 s (on a build that runs frames). Armed here, not earlier, because the
-    timer counts from its creation and the script's own X work can take longer than that."""
-    mcrfpy.Timer("_x11_timeout", _timeout, 3000)
+    event ends after 300 s (on a build that runs frames), so a slow machine never does. Armed
+    here, not earlier, because the timer counts from its creation and the script's own X work
+    can take a while."""
+    mcrfpy.Timer("_x11_timeout", _timeout, 300000)
 
 WIN = find_window()
 xdo("windowfocus", "--sync", WIN)
@@ -145,22 +145,16 @@ class Display:
             self.proc.kill()
             self.proc.wait()
 
-    def run_child(self, body, timeout=60):
+    def run_child(self, body):
         """Run CHILD_PRELUDE + body in a windowed engine. Returns (rc, lines, stderr)."""
         tmp = tempfile.mkdtemp(prefix="mcrf_x11_", dir=os.getcwd())
         try:
             path = os.path.join(tmp, "child.py")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(CHILD_PRELUDE + body)
-            try:
-                r = subprocess.run([sys.executable, "--exec", path], env=self.env,
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                   timeout=timeout)
-                rc, out, err = r.returncode, r.stdout, r.stderr
-            except subprocess.TimeoutExpired as e:
-                rc = None
-                out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-                err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
+            r = subprocess.run([sys.executable, "--exec", path], env=self.env,
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            rc, out, err = r.returncode, r.stdout, r.stderr
             return rc, [l.rstrip("\n") for l in out.splitlines()], err
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

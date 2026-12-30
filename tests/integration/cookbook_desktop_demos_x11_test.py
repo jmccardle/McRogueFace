@@ -214,7 +214,7 @@ def run(display, body, extra_env=None):
     os.makedirs(cache, exist_ok=True)
     env = dict(display.env, XDG_CACHE_HOME=cache)
     try:
-        return st.run_child(env, DRIVER + body, timeout=120, extra_env=extra_env)
+        return st.run_child(env, DRIVER + body, extra_env=extra_env)
     finally:
         shutil.rmtree(cache, ignore_errors=True)
 
@@ -232,12 +232,8 @@ with x.Display() as d:
         try:
             st.collect(check, "transparent", *run(d, TRANSPARENT))
         finally:
-            picom.terminate()
-            try:
-                picom.wait(10)
-            except subprocess.TimeoutExpired:
-                picom.kill()
-                picom.wait()
+            picom.kill()
+            picom.wait()
     else:
         print("SKIP part 1: needs picom")
 

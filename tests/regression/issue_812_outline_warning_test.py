@@ -37,7 +37,7 @@ if k:
 exe = sys.executable if os.path.basename(sys.executable) == "mcrogueface" else "./mcrogueface"
 def child_count(k):
     r = subprocess.run([exe, "--headless", "--exec", os.path.abspath(__file__)],
-                       capture_output=True, text=True, timeout=60,
+                       capture_output=True, text=True,
                        env=dict(os.environ, MCRF_812_MODE=k))
     return r
 exp = {"two": 1, "zero": 0, "plain": 0, "negative": 0}

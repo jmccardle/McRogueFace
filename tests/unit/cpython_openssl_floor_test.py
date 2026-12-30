@@ -34,11 +34,11 @@ if '--with-openssl="$OPENSSL_DIR"' not in src or "fetch_floor_openssl.sh" not in
 
 def check(ext_dir):
     return subprocess.run(["bash", str(BUILD_PYTHON), "--check-openssl", str(ext_dir)],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True)
 
 
 def cc(*args):
-    r = subprocess.run(["gcc", *args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["gcc", *args], capture_output=True, text=True)
     if r.returncode != 0:
         fail("gcc %s: %s" % (" ".join(args), r.stderr))
 

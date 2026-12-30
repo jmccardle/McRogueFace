@@ -33,7 +33,7 @@ def fail(msg):
 if not ENGINE.is_file():
     fail("%s not found: run `make asan` (run_tests.py lists this as an external input)" % ENGINE)
 
-nm = subprocess.run(["nm", str(ENGINE)], capture_output=True, text=True, timeout=120)
+nm = subprocess.run(["nm", str(ENGINE)], capture_output=True, text=True)
 if nm.returncode != 0 or not nm.stdout.strip():
     fail("nm could not read %s: %s" % (ENGINE, nm.stderr))
 imported, defined = set(), []
@@ -56,7 +56,7 @@ if not imported:
 print("  ok: the binary imports %d __ubsan_handle_* (e.g. %s)" % (len(imported), sorted(imported)[0]))
 
 # 3
-readelf = subprocess.run(["readelf", "-d", str(ENGINE)], capture_output=True, text=True, timeout=60)
+readelf = subprocess.run(["readelf", "-d", str(ENGINE)], capture_output=True, text=True)
 needed = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", readelf.stdout)
 ubsan_libs = [n for n in needed if n.startswith("libubsan.so")]
 if not ubsan_libs:
@@ -66,7 +66,7 @@ print("  ok: DT_NEEDED has %s" % ubsan_libs[0])
 # 4: every handler binding the dynamic linker makes for the binary goes to libubsan.
 env = dict(os.environ, LD_BIND_NOW="1", LD_DEBUG="bindings",
            ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")
-run = subprocess.run([str(ENGINE), "--version"], capture_output=True, text=True, timeout=120,
+run = subprocess.run([str(ENGINE), "--version"], capture_output=True, text=True,
                      cwd=str(ENGINE.parent), env=env)
 if run.returncode != 0 or "libghostty-vt" not in run.stdout:
     fail("`%s --version` failed (%d):\n%s" % (ENGINE, run.returncode, run.stderr[-2000:]))

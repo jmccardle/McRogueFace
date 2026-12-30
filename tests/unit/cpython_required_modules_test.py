@@ -42,7 +42,7 @@ if not re.search(r'^check_required_modules "\$PYBUILDDIR"', src, re.M):
 
 def check(ext_dir):
     return subprocess.run(["bash", str(build_python), "--check-modules", str(ext_dir)],
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True)
 
 
 with tempfile.TemporaryDirectory() as d:
