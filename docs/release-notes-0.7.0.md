@@ -28,6 +28,10 @@ font's line box (#792, #820, below), in `185`-`187` and `211`.
 | **Alignment places the drawn box** (#792, #820): an aligned drawable with an `origin` is no longer drawn shifted by `-origin`. An aligned Caption is placed by its font's line box (its `advance` wide, from `ascent` above the first baseline to `descent` below the last), not its `pos` or its ink, so a row of aligned labels shares a baseline whatever their letters; `bounds` is still the ink. An aligned drawable now realigns when its own size changes (a Caption's text, `font_size`, `outline` or `baseline`; a Sprite's `scale` or `texture`; `w` / `h`; a radius or thickness; animations too), where before only the parent's resize, `origin`, `align`, a margin or `realign()` did. | Drop any margin or offset you added to compensate, and any `realign()` you call after changing an aligned drawable. |
 | **`global_bounds` is tight under turned parents** (#812): the box of the drawable's own shape through every ancestor, not the box of its box (which was up to twice the area). | Nothing; values under turned parents shrink to what is drawn. |
 | **`ScrollView.scroll_to` and `content_size`** use what is drawn, through turned and offset ancestors and the child's `origin` (#812). | Nothing. |
+| **Timers run on the simulation clock in windowed play too** (#824). `mcrfpy.metrics.simulation_time_ms` advances with every windowed frame (it stayed 0), and timers, `Timer.remaining`, terminal blink and widget timing all use it. A timer callback's `runtime` argument is its deadline on that clock (30, 60, 90 for a 30 ms timer) and no longer counts the time the engine took to start. | Nothing, unless you compared a timer's `runtime` with the wall clock: use `mcrfpy.metrics.runtime` or `time.monotonic()` for wall time. |
+| **Losing focus releases held keys** (#815): `on_key` gets a `RELEASED` for each key held when the window loses focus. In 0.6 they were forgotten silently, and a hold-to-act control stuck. | To cancel instead of act, test `mcrfpy.window.focused` (Fixes, below). |
+| **glTF models draw their own textures and base colours** (#805). `Model3D(path)` ignored materials before. A file whose materials it cannot honour (`KHR_texture_transform`, a second UV set, a missing or undecodable image, an image that is not PNG or JPEG) raises `RuntimeError` naming the material. | Setting `Model3D.texture` still overrides every material. Re-export files that use the refused features. |
+| **`Sound(...)` rejects keywords it does not know**, and applies `volume`, `loop` and `pitch`, which it silently dropped (#829). `mcrfpy.Mouse()` raises `TypeError`. | Check `Sound(...)` calls that passed `volume=`: they now take effect. Use `mcrfpy.mouse`. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
 
 Shader migration, from `docs/shaders.md` section 5:
@@ -65,6 +69,28 @@ turning parent; for world-space particles, make the emitter a sibling.
 ## New
 
 - `Scene.update(dt)` (#823) is a documented base method (a no-op to override); the engine calls a subclass's once per frame, after timers and before animations, input and drawing ("Frame order" in [input.md](input.md)). Use it instead of a 16 ms `Timer` for per-frame logic.
+- **Sequenced animation** (#797): `mcrfpy.AnimationChain(*steps)` runs steps one after another and
+  `mcrfpy.AnimationGroup(*steps)` runs them together; they nest, loop without drifting and take a
+  callback. A step is `(target, property, value, duration[, easing])`, `mcrfpy.delay(seconds)`, a
+  callable, or another chain or group. `mcrfpy.animation_sequences` lists the running ones.
+- **Stepped animation** (#806): `animate(..., hold=1/12)` shows an eased value only at multiples of
+  the hold, for a low-frame-rate look; chains and groups take `hold=` too.
+- **Bones from Python**: a skinned model's bones can be read, posed and animated
+  (`Entity3D.set_bone_pose`, `animate("bone[NAME]...")`), and `Model3D.from_mesh` builds skinned
+  models. See the bones section of [3D_SYSTEM_GUIDE.md](3D_SYSTEM_GUIDE.md) (#799).
+- **Sprite cells on 3D models**: `Entity3D.sprite_index` shows one cell of the model's texture
+  (#742), and `Entity3D.set_material_cell(material, cell)` flips one material only, for faces and
+  panels (#811). Both animate. `Entity3D(model=...)` takes the model at construction (#793), and
+  `Model3D.material_names` and `Model3D.textures` list what a glTF file brought.
+- **Web clipboard** (#680): `mcrfpy.clipboard` and the developer console's copy and paste use the
+  browser's clipboard, on a secure (https or localhost) page. A refused copy is reported on stderr.
+- `Panel(keep_inside=True)` keeps a panel inside its container when that is resized, and
+  `on_resize` reports it; the developer tools stay inside the window (#749).
+- `Sprite(snapshot=frame)`, which turns a drawn Frame into a sprite, is documented, with other ways
+  to make images in code, in [procedural-images.md](procedural-images.md) (#827).
+- A guide to grid cell sizes, zoom and crisp pixels: [grid-cell-sizes.md](grid-cell-sizes.md) (#455).
+- `VoxelPoint.entities` lists the entities on a voxel cell (#697), and
+  `project_all_voxels_to_nav` takes `reference=` (#693).
 - `layer.offset` (#701) on `ColorLayer`, `TileLayer` and `TerminalLayer`: where the layer is
   drawn, in grid cells (fractions allowed). Cell `(x, y)` of the layer draws at grid cell
   `(x + offset.x, y + offset.y)`; its data, `GridPoint` data and the grid's cell callbacks stay
@@ -124,6 +150,15 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
   shader) cannot show a positive `outline`, which lies outside the box; the first such frame
   drawn now issues one `mcrfpy.RenderWarning` per run instead of dropping it silently (#812).
 
+- `Sprite(snapshot=frame)` was empty or cut off unless the Frame sat at `(0, 0)`. It is now the
+  Frame's own box, wherever the Frame is and however it is turned (#828).
+- A translucent `Entity3D` is drawn after the opaque ones, far to near, and no longer hides what is
+  behind it (#763).
+- A queued animation starts from the value the property has when its turn comes, not the one it had
+  when it was queued (#802).
+- `Window.center()` centres in the work area of the window's display (#788).
+- The repr of a collection counts Lines, Circles, Arcs and widgets by name instead of as
+  "UIDrawables" (#825).
 - A resized or fullscreen-toggled window keeps its style, vsync and frame limit, and
   `fullscreen` is stored rather than guessed from the window size (#757).
 - `vsync` reads back False, with one warning, when the driver refuses the swap interval; it
