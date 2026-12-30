@@ -16,7 +16,7 @@ cleanly (a Viewport3D whose framebuffer cannot be created raises its render erro
 run with status 1 and writes no file: an image of a failed draw is not the scene.
 
 Each case runs in a child engine (a display is needed to draw, #451: the suite runs under
-Xvfb); the timeout is only a hang detector.
+Xvfb); a hang is the test runner's to catch.
 """
 import os
 import shutil
@@ -27,7 +27,6 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _png  # noqa: E402
 
-DETECTOR_TIMEOUT = 20 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 RED = (255, 0, 0)
 failures = []
 
@@ -62,12 +61,7 @@ def run(label, script, args, expect_rc, shot=None, expect_red=False, err_has=(),
         with open(path, "w") as fh:
             fh.write(script)
         stdin = dict(input=stdin_text) if stdin_text is not None else dict(stdin=subprocess.DEVNULL)
-        try:
-            r = subprocess.run([sys.executable] + args(path, tmp), capture_output=True, text=True,
-                               timeout=DETECTOR_TIMEOUT, cwd=tmp, **stdin)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run([sys.executable] + args(path, tmp), capture_output=True, text=True, cwd=tmp, **stdin)
         detail = "\n--- stdout:\n" + r.stdout[-600:] + "\n--- stderr:\n" + r.stderr[-900:]
         check(r.returncode == expect_rc, "%s: exit code %d (got %d)" % (label, expect_rc, r.returncode),
               detail)

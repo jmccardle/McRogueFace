@@ -75,49 +75,44 @@ else:
         child = os.path.join(tmp, "child_824.py")
         with open(child, "w") as f:
             f.write(CHILD)
-        try:
-            proc = subprocess.run([sys.executable, "--exec", child], capture_output=True,
-                                  text=True, timeout=60, cwd=os.getcwd())
-        except subprocess.TimeoutExpired:
-            proc = None
-            check(False, "windowed child did not finish its frames")
-    if proc is not None:
-        lines = [l for l in proc.stdout.splitlines() if l.startswith("RESULT ")]
-        check(proc.returncode == 0 and len(lines) == 1,
-              "windowed child ran (rc=%r, stderr=%r)" % (proc.returncode, proc.stderr[-800:]))
-        if lines:
-            r = json.loads(lines[0][len("RESULT "):])
-            check("error" not in r, "windowed child: %s" % r.get("error", "no error"))
-            frames, fires = r.get("frames", []), r.get("fires", [])
-            if frames:
-                total_dt, sim = frames[-1]
-                check(sim > 0, "after %d windowed frames simulation_time_ms > 0 (%d)"
-                      % (len(frames), sim))
-                # The clock carries the sub-millisecond remainder, so at every frame it is
-                # the summed dt truncated to whole ms: within 1 ms, never ahead.
-                worst = max(abs(s - d) for d, s in frames)
-                check(all(-1e-6 <= d - s < 1.0 + 1e-6 for d, s in frames),
-                      "at every frame simulation_time_ms == summed Scene.update dt "
-                      "(worst |diff| %.3f ms; last %d vs %.3f)" % (worst, sim, total_dt))
-                check(r["sim0"] == int(frames[0][0]),
-                      "the first frame's clock is that frame's own dt (%r vs %r)"
-                      % (r["sim0"], frames[0][0]))
-                check(all(b[1] >= a[1] for a, b in zip(frames, frames[1:])),
-                      "simulation_time_ms never runs backwards")
-            check(len(fires) >= 3, "the 30 ms timer fired on the windowed clock (%d fires)"
-                  % len(fires))
-            # A timer's runtime argument is its deadline on the simulation clock: k * interval
-            # (phase kept, #397), at or before the clock that fired it, and less than one
-            # interval behind it for the last firing of a frame.
-            check(all(rt == 30 * (i + 1) for i, (rt, _) in enumerate(fires)),
-                  "the timer's runtime arguments are its deadlines 30, 60, ... (%r)"
-                  % [rt for rt, _ in fires][:8])
-            check(all(rt <= now for rt, now in fires),
-                  "every runtime argument is at or before simulation_time_ms at the call")
-            last_of_frame = [f for i, f in enumerate(fires)
-                             if i + 1 == len(fires) or fires[i + 1][1] != f[1]]
-            check(all(now - rt < 30 for rt, now in last_of_frame),
-                  "a frame's last firing is less than one interval behind the clock")
+        proc = subprocess.run([sys.executable, "--exec", child], capture_output=True,
+                              text=True, cwd=os.getcwd())
+    lines = [l for l in proc.stdout.splitlines() if l.startswith("RESULT ")]
+    check(proc.returncode == 0 and len(lines) == 1,
+          "windowed child ran (rc=%r, stderr=%r)" % (proc.returncode, proc.stderr[-800:]))
+    if lines:
+        r = json.loads(lines[0][len("RESULT "):])
+        check("error" not in r, "windowed child: %s" % r.get("error", "no error"))
+        frames, fires = r.get("frames", []), r.get("fires", [])
+        if frames:
+            total_dt, sim = frames[-1]
+            check(sim > 0, "after %d windowed frames simulation_time_ms > 0 (%d)"
+                  % (len(frames), sim))
+            # The clock carries the sub-millisecond remainder, so at every frame it is
+            # the summed dt truncated to whole ms: within 1 ms, never ahead.
+            worst = max(abs(s - d) for d, s in frames)
+            check(all(-1e-6 <= d - s < 1.0 + 1e-6 for d, s in frames),
+                  "at every frame simulation_time_ms == summed Scene.update dt "
+                  "(worst |diff| %.3f ms; last %d vs %.3f)" % (worst, sim, total_dt))
+            check(r["sim0"] == int(frames[0][0]),
+                  "the first frame's clock is that frame's own dt (%r vs %r)"
+                  % (r["sim0"], frames[0][0]))
+            check(all(b[1] >= a[1] for a, b in zip(frames, frames[1:])),
+                  "simulation_time_ms never runs backwards")
+        check(len(fires) >= 3, "the 30 ms timer fired on the windowed clock (%d fires)"
+              % len(fires))
+        # A timer's runtime argument is its deadline on the simulation clock: k * interval
+        # (phase kept, #397), at or before the clock that fired it, and less than one
+        # interval behind it for the last firing of a frame.
+        check(all(rt == 30 * (i + 1) for i, (rt, _) in enumerate(fires)),
+              "the timer's runtime arguments are its deadlines 30, 60, ... (%r)"
+              % [rt for rt, _ in fires][:8])
+        check(all(rt <= now for rt, now in fires),
+              "every runtime argument is at or before simulation_time_ms at the call")
+        last_of_frame = [f for i, f in enumerate(fires)
+                         if i + 1 == len(fires) or fires[i + 1][1] != f[1]]
+        check(all(now - rt < 30 for rt, now in last_of_frame),
+              "a frame's last firing is less than one interval behind the clock")
 
 # --- headless: step() unchanged ---
 t0 = mcrfpy.metrics.simulation_time_ms

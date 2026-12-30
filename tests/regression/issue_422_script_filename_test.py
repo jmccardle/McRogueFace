@@ -44,12 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "sys.exit(0)\n")
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     for args in (["--headless", "--exec", script], ["--headless", script]):
-        try:
-            out = subprocess.run([engine] + args, capture_output=True, text=True,
-                                 timeout=30, env=env, cwd=os.path.dirname(engine))
-        except subprocess.TimeoutExpired:
-            check(False, "%s finished" % " ".join(args[:-1]))
-            continue
+        out = subprocess.run([engine] + args, capture_output=True, text=True, env=env, cwd=os.path.dirname(engine))
         text = out.stdout + out.stderr
         mode = " ".join(args[:-1])
         check(out.returncode == 0, "%s: exits 0 (%d)" % (mode, out.returncode))

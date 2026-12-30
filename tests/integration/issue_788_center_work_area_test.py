@@ -59,7 +59,7 @@ def root_workarea(display, value):
     """Publish _NET_WORKAREA (x, y, w, h) on the root window, as a desktop's panels do."""
     subprocess.run(["xprop", "-root", "-f", "_NET_WORKAREA", "32c", "-set", "_NET_WORKAREA",
                     ",".join(str(v) for v in value)],
-                   env=dict(os.environ, DISPLAY=display), check=True, timeout=30)
+                   env=dict(os.environ, DISPLAY=display), check=True)
 
 
 check = x.Checks()

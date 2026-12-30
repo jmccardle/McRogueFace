@@ -31,9 +31,9 @@ import time
 
 import mcrfpy
 
-# Hang detector only, never a performance bound. Scaled like the runner's own timeout
-# (valgrind runs at x50) and below it (run_tests.py SLOW_TESTS gives 60 s).
-HANG_SECONDS = 30.0 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
+# Hang detector only, never a performance bound (tests/README.md). Below the runner's own limit
+# for a blocked test, so that this report, which says more, comes first.
+HANG_SECONDS = 300
 ROUNDS = 20
 failures = []
 

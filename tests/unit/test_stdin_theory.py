@@ -52,13 +52,9 @@ with open(child_fallthrough, "w") as f:
 # does (it was #350's error, status 1, before).
 for name, path, expect_zero in (("clean-exit", child_exit, True),
                                 ("fall-through", child_fallthrough, True)):
-    try:
-        proc = subprocess.run(
-            [sys.executable, "--headless", "--exec", path],
-            cwd=scratch, input=FED, capture_output=True, text=True, timeout=20)
-    except subprocess.TimeoutExpired:
-        failures.append("%s child hung: it is waiting on stdin (interactive mode)" % name)
-        continue
+    proc = subprocess.run(
+        [sys.executable, "--headless", "--exec", path],
+        cwd=scratch, input=FED, capture_output=True, text=True)
 
     out = proc.stdout + proc.stderr
     if "CHILD_RAN" not in out:

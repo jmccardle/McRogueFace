@@ -402,7 +402,7 @@ if os.environ.get("MCRF_811_CHILD") == "1":
     sys.exit(0)
 
 out = subprocess.run([sys.executable, "--headless", "--exec", os.path.abspath(__file__)],
-                     env=dict(os.environ, MCRF_811_CHILD="1"), capture_output=True, text=True, timeout=120)
+                     env=dict(os.environ, MCRF_811_CHILD="1"), capture_output=True, text=True)
 check(out.returncode == 0, "child ran (rc=%d): %s" % (out.returncode, out.stderr[-400:]))
 check("material cell 3 of material 'face'" in out.stderr and "1 cells" in out.stderr,
       "the stale cell is reported: %r" % out.stderr.strip()[-300:])

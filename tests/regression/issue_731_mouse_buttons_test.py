@@ -53,11 +53,9 @@ if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
     t = threading.Thread(target=worker)
     t.start()
     # The lock opens once per frame, for a thread already waiting: step until it is done.
-    deadline = time.monotonic() + 20
-    while t.is_alive() and time.monotonic() < deadline:
+    while t.is_alive():
         mcrfpy.step(0.016)
         time.sleep(0.005)
-    t.join(1)
     v = out.get("thread")
     check(isinstance(v, tuple) and all(type(b) is bool for b in v),
           "a thread holding mcrfpy.lock(): buttons are bools (%r)" % (v,))
@@ -91,21 +89,16 @@ print("DONE")
 '''
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 env["SDL_AUDIO_DRIVER"] = "dummy"
-try:
-    r = subprocess.run([sys.executable, "--headless", "-c", probe], capture_output=True, text=True,
-                       timeout=30, env=env, cwd=os.path.dirname(sys.executable))
-except subprocess.TimeoutExpired:
-    r = None
-check(r is not None and r.returncode == 0 and "DONE" in r.stdout,
+r = subprocess.run([sys.executable, "--headless", "-c", probe], capture_output=True, text=True, env=env, cwd=os.path.dirname(sys.executable))
+check(r.returncode == 0 and "DONE" in r.stdout,
       "no display: the child exits 0 (rc=%s)%s" % (
-          r and r.returncode, "" if r and r.returncode == 0 else
-          "\n--- stdout:\n%s\n--- stderr:\n%s" % (r and r.stdout[-600:], r and r.stderr[-900:])))
-if r is not None:
-    for name in ("left", "middle", "right", "repr"):
-        lines = [l for l in r.stdout.splitlines() if l.split()[1:2] == [name]]
-        raised = any(l.startswith("RAISED %s " % name) for l in lines)
-        check(raised,
-              "no display: mouse.%s raises RuntimeError (got %r)" % (name, lines))
+          r.returncode, "" if r.returncode == 0 else
+          "\n--- stdout:\n%s\n--- stderr:\n%s" % (r.stdout[-600:], r.stderr[-900:])))
+for name in ("left", "middle", "right", "repr"):
+    lines = [l for l in r.stdout.splitlines() if l.split()[1:2] == [name]]
+    raised = any(l.startswith("RAISED %s " % name) for l in lines)
+    check(raised,
+          "no display: mouse.%s raises RuntimeError (got %r)" % (name, lines))
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

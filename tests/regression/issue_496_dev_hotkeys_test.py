@@ -138,8 +138,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(script, "w") as f:
         f.write(CHILD)
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
-    proc = subprocess.run([sys.executable, "--exec", script], capture_output=True, text=True,
-                          timeout=90, env=env, cwd=os.path.dirname(sys.executable))
+    proc = subprocess.run([sys.executable, "--exec", script], capture_output=True, text=True, env=env, cwd=os.path.dirname(sys.executable))
 lines = [l for l in proc.stdout.splitlines() if l.startswith("RESULT ")]
 if not lines:
     check(False, "windowed child produced no result (exit %s)\nstdout:\n%s\nstderr:\n%s"

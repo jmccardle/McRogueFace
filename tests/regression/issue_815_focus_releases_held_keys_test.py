@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(path, "w") as f:
         f.write(CHILD_IN_FRAME)
     r = subprocess.run([sys.executable, "--headless", "--exec", path], capture_output=True,
-                       text=True, timeout=120, stdin=subprocess.DEVNULL)
+                       text=True, stdin=subprocess.DEVNULL)
 ok = (r.returncode == 0 and "CAUGHT release815 releases=1 unfocus=False focused=False held=False" in r.stdout
       and "STEP RETURNED" not in r.stdout)
 check(ok, "a raising on_key stops the remaining releases and on_unfocus; the state is still forgotten")
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as d:
     with open(path, "w") as f:
         f.write(CHILD_LOOP)
     r = subprocess.run([sys.executable, "--headless", "--exec", path], capture_output=True,
-                       text=True, timeout=120, stdin=subprocess.DEVNULL)
+                       text=True, stdin=subprocess.DEVNULL)
 ok = (r.returncode == 0 and "CAUGHT rounds=16 focused=False held=False msg=focus loss:" in r.stdout
       and "STEP RETURNED" not in r.stdout)
 check(ok, "a callback that presses a key on every release raises RuntimeError after 16 rounds; "

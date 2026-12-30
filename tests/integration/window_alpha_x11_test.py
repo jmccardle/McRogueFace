@@ -88,7 +88,8 @@ mcrfpy.current_scene = scene
 
 state = {"step": "caps", "t": time.monotonic(), "n": 0}
 
-def until(cond, what, limit=15.0, explain=None):
+# limit: ends a hang, never a slow run (tests/README.md)
+def until(cond, what, limit=300, explain=None):
     if cond():
         return True
     if time.monotonic() - state["t"] > limit:
@@ -261,14 +262,10 @@ with x.Display() as d:
                               "--no-vsync", "--no-frame-pacing", "--no-fading-openclose"],
                              env=d.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        st.collect(check, "alpha", *st.run_child(d.env, CHILD, timeout=120,
+        st.collect(check, "alpha", *st.run_child(d.env, CHILD,
                                                 extra_env={"MCRF_TEST_BACKDROP": "%d,%d,%d" % BACKDROP}))
     finally:
-        picom.terminate()
-        try:
-            picom.wait(10)
-        except subprocess.TimeoutExpired:
-            picom.kill()
-            picom.wait()
+        picom.kill()
+        picom.wait()
         lib.XCloseDisplay(conn)
 check.finish()

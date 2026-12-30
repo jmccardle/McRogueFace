@@ -44,7 +44,7 @@ check(len(listed) == len(set(listed)) and listed, "the list has %d entries, none
 print("1. the list is the tracked asset set")
 if (ROOT / ".git").exists():
     r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "assets"],
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True)
     check(r.returncode == 0, "git ls-files assets runs%s" % ("" if r.returncode == 0 else ": " + r.stderr))
     tracked = sorted(n[len("assets/"):] for n in r.stdout.split("\0") if n)
     check(tracked == sorted(listed),

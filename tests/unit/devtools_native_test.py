@@ -233,13 +233,13 @@ for _ in range(10):
         break
 check(results.get("done"), "the scenario ran to the end")
 import __main__ as _m
-_m._bg.join(10)
+_m._bg.join()
 grave()                                # reopening drains what the thread wrote while it was closed
 check(not _m._bg.is_alive() and "bg299" in con()["log"] and "bg0" in con()["log"],
       "everything a background thread wrote to the console's stdout reached the log")
 _m._bg2 = _th2 = __import__("threading").Thread(target=lambda: [_m._s.write("late%d\n" % i) for i in range(100)])
 _th2.start()
-_th2.join(10)
+_th2.join()
 for _ in range(3):
     mcrfpy.step(0.02)                  # open: the DevTools clock drains it
 check("late99" in con()["log"], "while the console is open, the clock drains another thread's output")

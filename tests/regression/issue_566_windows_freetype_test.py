@@ -174,7 +174,7 @@ def linux_main():
     env.update(WINEDEBUG="-all", SDL_AUDIO_DRIVER="dummy", ISSUE566_OUT=raw_out)
     try:
         r = subprocess.run(["wine", "mcrogueface.exe", "--headless", "--exec", os.path.abspath(__file__)],
-                           cwd=exe_dir, env=env, capture_output=True, text=True, timeout=150)
+                           cwd=exe_dir, env=env, capture_output=True, text=True)
         lines = [l for l in r.stdout.splitlines() if l.startswith(MARKER)]
         if r.returncode != 0 or len(lines) != 1:
             print(r.stdout[-3000:])

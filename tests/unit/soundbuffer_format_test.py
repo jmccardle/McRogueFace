@@ -11,30 +11,20 @@ the SDL3 backend must do:
     11025 Hz both play their 0.6 s, not 0.6 s re-read as mono 44100 Hz (0.6 and 0.15 s);
   * a decoded file has all of its samples (their values cannot be read from Python).
 
-Runs itself again in a child with `--headless --audio-on` (OpenAL's null driver, SDL's
-dummy driver: silent devices that play in real time).
+The device is one the test clocks and listens to (_audio_pipe.py): how long a buffer plays is
+counted in frames of sound, not timed (#833).
 """
 import os
 import struct
-import subprocess
 import sys
 import tempfile
-import time
 import wave
 
 import mcrfpy
 
-if not mcrfpy.config.audio_enabled:
-    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
-    run = subprocess.run([sys.executable, "--headless", "--audio-on", "--exec", os.path.abspath(__file__)],
-                         capture_output=True, text=True, timeout=120, env=env)
-    sys.stdout.write(run.stdout[-4000:])
-    sys.stderr.write(run.stderr[-3000:])
-    if run.returncode != 0:
-        print("FAIL: the --audio-on child exited %d" % run.returncode)
-        sys.exit(1)
-    sys.exit(0)
+import _audio_pipe
 
+device = _audio_pipe.open_device(__file__)
 failures = []
 
 
@@ -76,20 +66,18 @@ print("a buffer made from samples keeps its format, and plays for its duration")
 for channels, rate in ((2, 22050), (1, 11025)):
     frames = int(0.6 * rate)
     n = frames * channels
-    data = struct.pack("<%dh" % n, *[800 if i % 2 else -800 for i in range(n)])
+    data = struct.pack("<%dh" % n, *[800] * n)
     b = mcrfpy.SoundBuffer.from_samples(data, channels, rate)
     check(b.channels == channels and b.sample_rate == rate and abs(b.duration - 0.6) < 0.001,
           "from_samples(%d ch, %d Hz): reports %d ch, %d Hz, %.3f s"
           % (channels, rate, b.channels, b.sample_rate, b.duration))
     s = mcrfpy.Sound(b)
     check(abs(s.duration - 0.6) < 0.001, "its Sound says %.3f s" % s.duration)
-    t0 = time.monotonic()
     s.play()
     started = s.playing
-    while s.playing and time.monotonic() - t0 < 5.0:
-        time.sleep(0.002)
-    elapsed = time.monotonic() - t0
-    check(started and 0.45 < elapsed < 0.95, "and plays for about 0.6 s: %.3f s" % elapsed)
+    heard = device.finish(s, limit=4 * _audio_pipe.RATE) / _audio_pipe.RATE
+    # The mixer may add or drop a few frames at the ends.
+    check(started and abs(heard - 0.6) < 0.002, "and plays for 0.6 s: %.4f s of sound" % heard)
 
 if failures:
     print("FAIL: %d check(s) failed" % len(failures))

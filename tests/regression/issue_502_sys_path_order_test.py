@@ -55,8 +55,7 @@ def make_engine(root, venv_site_packages=False, bare_venv=False):
 
 
 def sys_path(exe, args, cwd):
-    out = subprocess.run([exe, "--headless"] + args, capture_output=True, text=True,
-                         timeout=30, env=env, cwd=cwd)
+    out = subprocess.run([exe, "--headless"] + args, capture_output=True, text=True, env=env, cwd=cwd)
     for line in out.stdout.splitlines():
         if line.startswith("SYSPATH "):
             return json.loads(line[len("SYSPATH "):])

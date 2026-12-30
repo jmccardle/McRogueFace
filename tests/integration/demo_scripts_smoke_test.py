@@ -29,7 +29,6 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DETECTOR_TIMEOUT = 45 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 
 # Files that match the globs but are not demos, or cannot be smoke-run. One reason each.
 SKIP = {
@@ -71,13 +70,9 @@ def main():
             if os.path.exists(shot):
                 os.unlink(shot)
             ran += 1
-            try:
-                r = subprocess.run([sys.executable, "--headless", "--screenshot", shot, path],
-                                   capture_output=True, text=True, timeout=DETECTOR_TIMEOUT,
-                                   stdin=subprocess.DEVNULL, env=env)
-            except subprocess.TimeoutExpired:
-                failures.append((rel, "timed out after %ds" % DETECTOR_TIMEOUT, ""))
-                continue
+            r = subprocess.run([sys.executable, "--headless", "--screenshot", shot, path],
+                               capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, env=env)
             if r.returncode != 0:
                 failures.append((rel, "exit %d" % r.returncode,
                                  (r.stdout[-400:] + "\n" + r.stderr[-1200:])))

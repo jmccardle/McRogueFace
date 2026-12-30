@@ -43,29 +43,27 @@ child_stay = os.path.join(scratch, "_exit_immediately_child_stay.py")
 with open(child_exit, "w") as f:
     f.write("import mcrfpy\nmcrfpy.exit()\n")
 with open(child_stay, "w") as f:
-    f.write("import mcrfpy\n")
+    f.write("import mcrfpy, sys\n"
+            "class Loop(mcrfpy.Scene):\n"
+            "    def update(self, dt):\n"        # once per frame of the run loop
+            "        sys.exit(7)\n"
+            "mcrfpy.current_scene = Loop('loop')\n")
 
-try:
-    # sys.executable is the mcrogueface binary itself.
-    proc = subprocess.run(
-        [sys.executable, "--headless", "--run-forever", "--exec", child_exit],
-        cwd=scratch, capture_output=True, text=True, timeout=20)
-    if proc.returncode != 0:
-        failures.append("exit() child should terminate cleanly, got returncode %d"
-                        % proc.returncode)
-except subprocess.TimeoutExpired:
-    failures.append("exit() did not stop the run loop: --run-forever child hung")
+# sys.executable is the mcrogueface binary itself.
+proc = subprocess.run([sys.executable, "--headless", "--run-forever", "--exec", child_exit],
+                      cwd=scratch, capture_output=True, text=True)
+if proc.returncode != 0:
+    failures.append("exit() child should terminate cleanly, got returncode %d"
+                    % proc.returncode)
 
-# Control: without exit(), --run-forever must keep the process alive. This proves the
-# check above is actually observing exit(), not just a run loop that always ends.
-try:
-    subprocess.run(
-        [sys.executable, "--headless", "--run-forever", "--exec", child_stay],
-        cwd=scratch, capture_output=True, text=True, timeout=5)
-    failures.append("control child (no exit()) terminated on its own; "
-                    "the exit() check above proves nothing")
-except subprocess.TimeoutExpired:
-    pass  # expected: still running
+# Control: without exit(), --run-forever keeps the loop running until something in it ends the
+# process, here a scene's update() with a status of its own. This proves the check above is actually
+# observing exit(), not just a run loop that always ends.
+proc = subprocess.run([sys.executable, "--headless", "--run-forever", "--exec", child_stay],
+                      cwd=scratch, capture_output=True, text=True)
+if proc.returncode != 7:
+    failures.append("control child (no exit()) ended with %d before its loop's exit 7; "
+                    "the exit() check above proves nothing" % proc.returncode)
 
 for path in (child_exit, child_stay):
     if os.path.exists(path):

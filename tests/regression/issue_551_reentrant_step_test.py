@@ -4,13 +4,12 @@ A Timer callback that called step() ran a nested frame whose timer pass erased t
 timer out from under the outer pass's iterator (segfault; without stop() it recursed). A frame
 cannot be re-entered, from any callback that runs inside one: raise, and say so.
 
-Each scenario runs in a child engine; a crash or hang is a failure, caught by a fixed
-subprocess timeout that is only a failure detector.
+Each scenario runs in a child engine; a crash is a failure, and a hang is
+the test runner's to catch (tests/hang_watch.py).
 """
 import subprocess
 import sys
 
-DETECTOR_TIMEOUT = 300  # seconds; never a speed assertion
 failures = []
 
 
@@ -23,12 +22,8 @@ def check(cond, msg, detail=""):
 
 
 def run(label, source):
-    try:
-        r = subprocess.run([sys.executable, "--headless", "-c", source],
-                           capture_output=True, text=True, timeout=DETECTOR_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        check(False, "%s: hung" % label)
-        return None
+    r = subprocess.run([sys.executable, "--headless", "-c", source],
+                       capture_output=True, text=True)
     check(r.returncode == 0, "%s: exits 0 (rc=%d)" % (label, r.returncode), "\n" + r.stderr[-600:])
     return r
 

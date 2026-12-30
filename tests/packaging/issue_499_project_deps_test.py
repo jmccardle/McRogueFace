@@ -35,7 +35,7 @@ ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()
 
 def tool(*args, cwd, exe=ENGINE):
     out = subprocess.run([str(exe), "-m", "mcrf_project"] + list(args), cwd=str(cwd),
-                         capture_output=True, text=True, timeout=300, env=ENV)
+                         capture_output=True, text=True, env=ENV)
     return out.returncode, out.stdout + out.stderr
 
 
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
               "neither .venv/ nor mcrf.toml ships as such")
         env = {k: v for k, v in ENV.items() if k != "LD_LIBRARY_PATH"}
         out = subprocess.run([str(pkg / "mcrogueface"), "--headless"], cwd=str(pkg),
-                             capture_output=True, text=True, timeout=60, env=env)
+                             capture_output=True, text=True, env=env)
         text = out.stdout + out.stderr
         check(out.returncode == 0 and "DEP from the wheel %s" % pkg in text,
               "the packaged game imports its dependency from the package (rc=%d)\n%s"
@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # VIRTUAL_ENV (here one that isn't even a venv) is ignored, not fatal
         check((pkg / "mcrf-game.json").is_file(), "dist writes the game-package marker mcrf-game.json")
         out = subprocess.run([str(pkg / "mcrogueface"), "--headless"], cwd=str(pkg),
-                             capture_output=True, text=True, timeout=60,
+                             capture_output=True, text=True,
                              env=dict(env, VIRTUAL_ENV=str(tmp / "not-a-venv")))
         text = out.stdout + out.stderr
         check(out.returncode == 0 and "DEP from the wheel %s" % pkg in text,

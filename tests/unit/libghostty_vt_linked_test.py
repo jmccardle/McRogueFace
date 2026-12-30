@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-proc = subprocess.run([sys.executable, "--version"], capture_output=True, text=True, timeout=20)
+proc = subprocess.run([sys.executable, "--version"], capture_output=True, text=True)
 if proc.returncode != 0:
     print("FAIL: --version exited %d: %s" % (proc.returncode, proc.stderr))
     sys.exit(1)
@@ -31,7 +31,7 @@ if not version.startswith("1.0.1"):
 # import (the linker hides Zig's symbol, so it reads 't', not 'W'). (ELF only; needs
 # binutils and an unstripped binary, as every build directory has.)
 if sys.platform.startswith("linux"):
-    nm = subprocess.run(["nm", sys.executable], capture_output=True, text=True, timeout=60)
+    nm = subprocess.run(["nm", sys.executable], capture_output=True, text=True)
     if nm.returncode != 0 or not nm.stdout.strip():
         print("FAIL: nm could not read symbols of %s: %s" % (sys.executable, nm.stderr))
         sys.exit(1)

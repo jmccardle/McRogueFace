@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 
-TIMEOUT = 30 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -29,11 +28,7 @@ def run(label, scripts, stdin, expect_rc, out_has=(), out_lacks=(), err_has=(), 
                 fh.write(src)
             args += ["--exec", p]
         args.append("-i")
-        try:
-            r = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run(args, input=stdin, capture_output=True, text=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     detail = "\n--- stdout:\n" + r.stdout[-600:] + "\n--- stderr:\n" + r.stderr[-900:]

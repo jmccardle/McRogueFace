@@ -21,7 +21,7 @@ def run(body, flags=()):
     script = "import mcrfpy, sys\nfrom mcrfpy import automation\n" + body
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
     out = subprocess.run([sys.executable, "--headless", *flags, "-c", script], capture_output=True,
-                         text=True, timeout=30, env=env, cwd=os.path.dirname(sys.executable))
+                         text=True, env=env, cwd=os.path.dirname(sys.executable))
     return out.returncode, out.stderr
 
 

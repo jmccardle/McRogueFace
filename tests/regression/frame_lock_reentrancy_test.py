@@ -66,7 +66,7 @@ SLOW, or one that leaves a thread parked in acquire(). It CANNOT catch a full
 re-introduction of B7, and no Python-side deadline can: in that state the main
 thread is blocked inside FrameLock::closeWindow() with the GIL released and no
 timeout on the condition variable, so no Python code runs to check any deadline.
-This file would hang, and `tests/run_tests.py`'s per-test subprocess timeout is what
+This file would hang, and the test runner's hang detector (tests/hang_watch.py) is what
 turns that into a reported failure. That is a property of the barrier, not a gap in
 this test -- the absence of a timeout in acquire()/closeWindow() is deliberate (#398)
 and it is exactly why the raise in sections 1-2 has to exist upstream of it.
@@ -81,7 +81,7 @@ import time
 import mcrfpy
 
 STEP_SECONDS = 0.016
-DEADLINE = 6.0
+DEADLINE = 300  # ends a hang, never a slow run (tests/README.md)
 
 failures = []
 
@@ -173,7 +173,7 @@ def section1_refusal():
         t = threading.Thread(target=worker, name=f"b7-{fname}", daemon=True)
         t.start()
         fired, steps = drive_until(done)
-        t.join(timeout=2.0)
+        t.join(timeout=DEADLINE)
 
         check_true(f"{fname}(): worker finished within the deadline "
                    f"({steps} main-thread frames driven)", fired)
@@ -246,7 +246,7 @@ def section2_depth_accounting():
     t = threading.Thread(target=worker, name="b7-nest", daemon=True)
     t.start()
     fired, steps = drive_until(done)
-    t.join(timeout=2.0)
+    t.join(timeout=DEADLINE)
 
     check_true(f"nesting worker finished within the deadline ({steps} frames)", fired)
     check_true(f"no exception escaped ({result.get('outer')})", "outer" not in result)
@@ -334,7 +334,7 @@ def section4_the_deadlock():
         try:
             # Only queue up once the holder is demonstrably inside the lock, so this
             # thread is genuinely `waiting` when the holder re-enters the frame.
-            if not holder_in.wait(5.0):
+            if not holder_in.wait(DEADLINE):
                 result["waiter"] = "holder never entered the lock"
                 return
             time.sleep(0.02)
@@ -361,8 +361,8 @@ def section4_the_deadlock():
     threading.Thread(target=watch, daemon=True).start()
     fired, steps = drive_until(both, DEADLINE)
 
-    th.join(timeout=2.0)
-    tw.join(timeout=2.0)
+    th.join(timeout=DEADLINE)
+    tw.join(timeout=DEADLINE)
 
     check_true(f"holder and waiter both finished within {DEADLINE}s "
                f"({steps} main-thread frames driven) -- pre-fix this hangs", fired)
@@ -412,13 +412,13 @@ def section5_per_thread_not_global():
             with mcrfpy.lock():
                 holder_in.set()
                 # Hold long enough for B to make its call while this hold is live.
-                holder_release.wait(3.0)
+                holder_release.wait(DEADLINE)
         except BaseException as exc:  # noqa: BLE001
             result["holder"] = repr(exc)
 
     def prober():
         try:
-            if not holder_in.wait(5.0):
+            if not holder_in.wait(DEADLINE):
                 result["probe"] = "holder never entered"
                 return
             # B holds nothing. Under a per-thread counter this is allowed.
@@ -439,8 +439,8 @@ def section5_per_thread_not_global():
     th.start()
     tp.start()
     fired, steps = drive_until(probe_done, DEADLINE)
-    th.join(timeout=2.0)
-    tp.join(timeout=2.0)
+    th.join(timeout=DEADLINE)
+    tp.join(timeout=DEADLINE)
 
     check_true(f"probe finished within the deadline ({steps} frames)", fired)
     check_true(f"the holder raised nothing ({result.get('holder')})",

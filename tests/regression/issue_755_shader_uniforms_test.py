@@ -132,15 +132,12 @@ def stranger():
 def run_holder(target):
     t = threading.Thread(target=target)
     t.start()
-    deadline = time.monotonic() + 30
-    while t.is_alive() and time.monotonic() < deadline:
+    while t.is_alive():
         mcrfpy.step(0.016)
         time.sleep(0.001)
-    t.join(5)
-    return not t.is_alive()
 
 
-check(run_holder(holder), "the lock holder finished")
+run_holder(holder)
 check("error" not in result, f"the lock holder raised nothing: {result.get('error')}")
 check(isinstance(result.get("shader"), mcrfpy.Shader) and result["shader"].is_valid,
       "Shader() under mcrfpy.lock() on another thread compiles")
@@ -148,7 +145,7 @@ check(result.get("bad", "").startswith("Shader compilation failed:"),
       f"a compile error there is that thread's ValueError: {result.get('bad')!r}")
 s = threading.Thread(target=stranger)
 s.start()
-s.join(30)
+s.join()
 check("mcrfpy.lock()" in result.get("stranger", ""), f"a thread without the lock: {result.get('stranger')!r}")
 
 # The off-thread shader draws like any other.
@@ -168,7 +165,7 @@ def drop():
 
 t = threading.Thread(target=drop)
 t.start()
-t.join(10)
+t.join()
 for _ in range(3):
     mcrfpy.step(0.016)
 img = mcrfpy.Window.get().screenshot()

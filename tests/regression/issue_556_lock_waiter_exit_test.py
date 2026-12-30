@@ -5,8 +5,8 @@ window never opens again. Once shutdown begins the lock stops blocking: waiters 
 lock() raises RuntimeError("engine is shutting down") in their thread; later lock() calls
 raise at once. It never grants the lock (the main thread is no longer parked).
 
-The child runs in a subprocess; a hang is caught by the fixed timeout, which is only a
-failure detector.
+The child runs in a subprocess; a hang is the test runner's to catch
+(tests/hang_watch.py).
 """
 import os
 import shutil
@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 300
 failures = []
 
 
@@ -243,12 +242,8 @@ def run(label, name, args):
         path = os.path.join(tmp, "child.py")
         with open(path, "w") as fh:
             fh.write(SCRIPTS[name])
-        try:
-            r = subprocess.run([sys.executable] + args + ["--exec", path],
-                               capture_output=True, text=True, timeout=DETECTOR_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: exit hung with a thread blocked in lock()" % label)
-            return
+        r = subprocess.run([sys.executable] + args + ["--exec", path],
+                           capture_output=True, text=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     check(r.returncode == 0, "%s: exits 0 (rc=%d)" % (label, r.returncode), "\n" + r.stderr[-500:])
@@ -265,12 +260,8 @@ def run_plain(label, name, args, expect):
         path = os.path.join(tmp, "child.py")
         with open(path, "w") as fh:
             fh.write(SCRIPTS[name])
-        try:
-            r = subprocess.run([sys.executable] + args + ["--exec", path],
-                               capture_output=True, text=True, timeout=DETECTOR_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: exit hung" % label)
-            return
+        r = subprocess.run([sys.executable] + args + ["--exec", path],
+                           capture_output=True, text=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     check(r.returncode == 0, "%s: exits 0 (rc=%d)" % (label, r.returncode), "\n" + r.stderr[-500:])
