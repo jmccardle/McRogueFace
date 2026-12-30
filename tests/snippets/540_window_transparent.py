@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Frame,Scene] verified=0.7.0 status=ok
+# mcrf: objects=[Caption,Frame,Scene] verified=0.7.1 status=ok
 # A transparent window: the desktop shows through what the scene leaves clear
 import mcrfpy
 

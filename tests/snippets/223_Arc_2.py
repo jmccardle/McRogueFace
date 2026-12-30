@@ -1,4 +1,4 @@
-# mcrf: objects=[Arc,Color,Easing,Scene] verified=0.7.0 status=ok
+# mcrf: objects=[Arc,Color,Easing,Scene] verified=0.7.1 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("arc_spinner")

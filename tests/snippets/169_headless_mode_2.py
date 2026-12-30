@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Frame,Scene] verified=0.7.0 status=ok
+# mcrf: objects=[Color,Frame,Scene] verified=0.7.1 status=ok
 import mcrfpy
 from mcrfpy import automation
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,InputState,Key,Music,Scene,Sound,SoundBuffer,Timer] verified=0.7.0 status=ok
+# mcrf: objects=[Caption,InputState,Key,Music,Scene,Sound,SoundBuffer,Timer] verified=0.7.1 status=ok
 # Stop all sounds - find what is playing and stop it, even with no reference to it
 import mcrfpy
 

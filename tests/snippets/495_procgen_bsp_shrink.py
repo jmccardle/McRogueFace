@@ -1,4 +1,4 @@
-# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.7.0 status=ok
+# mcrf: objects=[BSP,Caption,Color,ColorLayer,Grid,Scene] verified=0.7.1 status=ok
 """BSP Shrink Parameter Demo
 
 Demonstrates: to_heightmap with different shrink values

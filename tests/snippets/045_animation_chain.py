@@ -1,4 +1,4 @@
-# mcrf: objects=[AnimationChain,Caption,Color,Easing,Frame,Scene] verified=0.7.0 status=ok
+# mcrf: objects=[AnimationChain,Caption,Color,Easing,Frame,Scene] verified=0.7.1 status=ok
 # Animation Chain - Sequential animations, run by the engine
 import mcrfpy
 

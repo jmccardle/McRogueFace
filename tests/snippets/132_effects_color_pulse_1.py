@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,ColorLayer,Grid,Scene,Timer] verified=0.7.0 status=ok
+# mcrf: objects=[Color,ColorLayer,Grid,Scene,Timer] verified=0.7.1 status=ok
 import mcrfpy
 import math
 

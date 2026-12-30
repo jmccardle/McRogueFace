@@ -1,4 +1,4 @@
-# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.7.0 status=ok
+# mcrf: objects=[Model3D,Scene,Viewport3D] verified=0.7.1 status=ok
 # Lighting - one directional light plus ambient
 import mcrfpy
 
