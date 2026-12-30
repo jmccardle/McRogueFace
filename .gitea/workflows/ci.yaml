@@ -43,7 +43,7 @@ env:
     libxext-dev libxfixes-dev libxss-dev libxinerama-dev libxkbcommon-dev libxtst-dev libegl-dev
     libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev
     libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev
-    curl xz-utils ca-certificates zstd ccache
+    curl xz-utils ca-certificates zstd ccache python3-pil python3-numpy
   # The web job's toolchain: the emsdk tools/release.sh built 0.3.6's WASM package with.
   EMSDK_VERSION: "5.0.0"
   # The playground image (publish job) is built with the runner image's crane (no docker daemon).
