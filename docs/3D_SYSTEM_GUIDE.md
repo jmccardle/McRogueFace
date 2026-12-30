@@ -382,6 +382,17 @@ still.world_y = 0.0
 ```
 <!-- /snippet -->
 
+Each channel of a clip moves between its keys the way the file's sampler says. `LINEAR` blends
+(rotations the shorter way round). `STEP` holds each key's value until the time of the next key,
+so a model animated in stepped keys keeps its held poses. `CUBICSPLINE` follows a smooth curve
+through the keys, shaped by the tangents stored with them. Before the first key and after the
+last, a channel keeps that key's value; the clip lasts until its latest key. In a looping `STEP`
+clip the last key is where the clip wraps, so its value is not seen: end the clip with a key
+that repeats the first value to give the pose before it its full time. A sampler whose keys and
+values do not fit together (a wrong number of values for its interpolation, a wrong type, key
+times that go backwards or are not finite) raises `ValueError` naming the file, the clip and
+the channel.
+
 A skinned model with no clip playing (no usable `anim_clip`: unset, empty, or naming no clip) draws its rest pose.
 
 **What the loader reads:** mesh vertices (position, normal, `TEXCOORD_0`, vertex colour), the
@@ -1497,8 +1508,8 @@ not surprised.
   `baseColorTexture` as PNG or JPEG through `TEXCOORD_0`, its sampler's wrap) and
   `KHR_materials_unlit` are read; no PBR maps, `alphaMode`, `KHR_texture_transform`, KTX2 or
   WebP (the last three raise, section 6).
-- **A glTF clip (`anim_clip`) plays continuously:** `hold=` (section 6, "Held poses") steps
-  `animate()` and chain or group steps, not a clip.
+- **`hold=` does not step a glTF clip (`anim_clip`):** it steps `animate()` and chain or group
+  steps (section 6, "Held poses"). A clip steps when its own keys are authored as `STEP`.
 - **A glTF material texture is one sprite cell** (its whole image): cells per material on a
   glTF model come from a `Model3D.texture` atlas, which then covers every material
   (section 8). `from_mesh` materials take any `Texture`.

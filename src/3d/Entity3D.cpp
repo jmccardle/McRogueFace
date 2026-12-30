@@ -1185,7 +1185,8 @@ void Entity3D::updateAnimation(float dt)
     // Handle loop/completion
     if (anim_time_ >= clip->duration) {
         if (anim_loop_) {
-            anim_time_ = std::fmod(anim_time_, clip->duration);
+            // A clip of one pose (its only key at 0) lasts no time: fmod by 0 is NaN (#838)
+            anim_time_ = clip->duration > 0.0f ? std::fmod(anim_time_, clip->duration) : 0.0f;
         } else {
             anim_time_ = clip->duration;
             anim_paused_ = true;

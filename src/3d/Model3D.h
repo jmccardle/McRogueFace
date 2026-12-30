@@ -178,10 +178,18 @@ struct AnimationChannel {
         Scale
     } path = Path::Translation;
 
+    /// How values between two keys are found (the glTF sampler's "interpolation", #838)
+    enum class Interpolation {
+        Linear,      // lerp; rotations slerp, the shorter way round
+        Step,        // the value of the key at or before the time
+        CubicSpline  // Hermite spline through the keys, with their tangents
+    } interpolation = Interpolation::Linear;
+
     // Keyframe times (shared for all values in this channel)
     std::vector<float> times;
 
-    // Keyframe values (only one of these is populated based on path)
+    // Keyframe values (only one of these is populated based on path): one per key, or for
+    // CubicSpline three per key (in-tangent, value, out-tangent), as glTF stores them
     std::vector<vec3> translations;
     std::vector<quat> rotations;
     std::vector<vec3> scales;
@@ -616,7 +624,9 @@ private:
     // node_ptrs: the cgltf_node of each Skeleton::nodes entry (#801)
     void loadSkeleton(void* cgltf_data, const std::vector<int>& bone_of_joint,
                       std::vector<const void*>& node_ptrs);
-    void loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint,
+    // False with lastError_ naming the clip and the channel (a ValueError) for a sampler whose
+    // keys and values do not fit together (#838).
+    bool loadAnimations(void* cgltf_data, const std::vector<int>& bone_of_joint,
                         const std::vector<const void*>& node_ptrs);
     // #805: materials_ from the file (name, baseColorTexture decoded to a PyTexture, sampler
     // wrap). False with lastError_ naming the file and the material on any failure.
@@ -672,7 +682,8 @@ inline PyTypeObject PyModel3DType = {
         "Args:\n"
         "    path (str, optional): Path to .glb file to load. Omitted or empty creates an empty model (None is not accepted).\n\n"
         "Raises:\n"
-        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks.\n"
+        "    ValueError: a skin with more than 64 joints, or a vertex naming a joint the skin lacks,\n"
+        "        or an animation clip whose keys and values do not fit together (the message names it).\n"
         "    RuntimeError: a material texture that cannot be loaded (a missing file, an image that\n"
         "        does not decode, a type other than PNG or JPEG); the message names the material.\n"
         "    RuntimeError: loading a file (or cube/plane/sphere) with no display, or with\n"

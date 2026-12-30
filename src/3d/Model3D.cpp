@@ -125,12 +125,67 @@ SkinnedMesh& SkinnedMesh::operator=(SkinnedMesh&& other) noexcept
 // AnimationChannel Implementation
 // =============================================================================
 
+namespace {
+
+vec3 weighted(const vec3& a, float wa, const vec3& b, float wb,
+              const vec3& c, float wc, const vec3& d, float wd)
+{
+    return a * wa + b * wb + c * wc + d * wd;
+}
+
+quat weighted(const quat& a, float wa, const quat& b, float wb,
+              const quat& c, float wc, const quat& d, float wd)
+{
+    return quat(a.x * wa + b.x * wb + c.x * wc + d.x * wd,
+                a.y * wa + b.y * wb + c.y * wc + d.y * wd,
+                a.z * wa + b.z * wb + c.z * wc + d.z * wd,
+                a.w * wa + b.w * wb + c.w * wc + d.w * wd);
+}
+
+/// The value of a CubicSpline channel at `t`, in the interval that starts at key `k` (glTF 2.0,
+/// appendix C.5). `v` holds in-tangent, value, out-tangent per key; tangents are per second, so
+/// they are scaled by the interval. A rotation is not normalised here.
+template <typename T>
+T hermite(const std::vector<T>& v, const std::vector<float>& times, size_t k, float t)
+{
+    if (k + 1 >= times.size()) return v[3 * k + 1];   // on the last key
+    const float td = times[k + 1] - times[k];         // > 0: k is the last key at or before t
+    const float s = (t - times[k]) / td;
+    const float s2 = s * s, s3 = s2 * s;
+    return weighted(v[3 * k + 1], 2.0f * s3 - 3.0f * s2 + 1.0f,   // this key's value
+                    v[3 * k + 2], td * (s3 - 2.0f * s2 + s),      // its out-tangent
+                    v[3 * k + 4], 3.0f * s2 - 2.0f * s3,          // the next key's value
+                    v[3 * k + 3], td * (s3 - s2));                // its in-tangent
+}
+
+}  // namespace
+
 void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& scale_out) const
 {
     if (times.empty()) return;
 
     // Clamp time to animation range
     float t = std::max(times.front(), std::min(time, times.back()));
+
+    if (interpolation != Interpolation::Linear) {
+        // The last key at or before t: a key's value starts exactly on the key
+        const size_t k = static_cast<size_t>(
+            std::upper_bound(times.begin(), times.end(), t) - times.begin()) - 1;
+        const bool spline = interpolation == Interpolation::CubicSpline;
+        switch (path) {
+            case Path::Translation:
+                trans_out = spline ? hermite(translations, times, k, t) : translations[k];
+                break;
+            case Path::Rotation:
+                // No shorter-way flip as in slerp: the spline goes through the values as written
+                rot_out = (spline ? hermite(rotations, times, k, t) : rotations[k]).normalized();
+                break;
+            case Path::Scale:
+                scale_out = spline ? hermite(scales, times, k, t) : scales[k];
+                break;
+        }
+        return;
+    }
 
     // Find surrounding keyframes
     size_t k0 = 0, k1 = 0;
@@ -1648,7 +1703,12 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
     if (model->has_skeleton_) {
         std::vector<const void*> node_ptrs;
         model->loadSkeleton(data, bone_of_joint, node_ptrs);
-        model->loadAnimations(data, bone_of_joint, node_ptrs);
+        if (!model->loadAnimations(data, bone_of_joint, node_ptrs)) {
+            lastError_ = path + ": " + lastError_;
+            lastErrorIsValue_ = true;
+            cgltf_free(data);
+            return nullptr;
+        }
     }
 
     cgltf_free(data);
@@ -2034,11 +2094,11 @@ void Model3D::computeRestIsBind()
 // Animation Loading from glTF
 // =============================================================================
 
-void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
+bool Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
                              const std::vector<const void*>& node_ptrs)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
-    if (!data || data->skins_count == 0) return;
+    if (!data || data->skins_count == 0) return true;
 
     cgltf_skin* skin = &data->skins[0];
 
@@ -2082,48 +2142,74 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
                     continue;  // Skip unsupported paths (weights, etc.)
             }
 
-            // Load keyframe times
-            cgltf_accessor* input = sampler->input;
-            if (input) {
-                channel.times.resize(input->count);
-                for (size_t k = 0; k < input->count; k++) {
-                    cgltf_accessor_read_float(input, k, &channel.times[k], 1);
-                }
-
-                // Update clip duration
-                if (!channel.times.empty() && channel.times.back() > clip.duration) {
-                    clip.duration = channel.times.back();
-                }
+            const char* mode = "LINEAR";
+            if (sampler->interpolation == cgltf_interpolation_type_step) {
+                channel.interpolation = AnimationChannel::Interpolation::Step;
+                mode = "STEP";
+            } else if (sampler->interpolation == cgltf_interpolation_type_cubic_spline) {
+                channel.interpolation = AnimationChannel::Interpolation::CubicSpline;
+                mode = "CUBICSPLINE";
             }
 
+            // #838: sampling indexes the values by key, so the two must fit together. (The
+            // parse refuses a sampler with no input or output.)
+            const cgltf_accessor* input = sampler->input;
+            const cgltf_accessor* output = sampler->output;
+            const bool rotation = channel.path == AnimationChannel::Path::Rotation;
+            auto fail = [&](const std::string& why) {
+                const char* target = rotation ? "rotation"
+                    : channel.path == AnimationChannel::Path::Scale ? "scale" : "translation";
+                lastError_ = "clip '" + clip.name + "', channel " + std::to_string(j) + " (" +
+                             target + (chan->target_node->name
+                                 ? std::string(" of '") + chan->target_node->name + "'"
+                                 : std::string()) + "): " + why;
+                return false;
+            };
+            const size_t per_key =
+                channel.interpolation == AnimationChannel::Interpolation::CubicSpline ? 3 : 1;
+            if (input->count == 0) return fail("it has no keys");
+            if (input->type != cgltf_type_scalar) return fail("its key times are not SCALAR");
+            if (output->type != (rotation ? cgltf_type_vec4 : cgltf_type_vec3)) {
+                return fail(rotation ? "its values are not VEC4" : "its values are not VEC3");
+            }
+            if (output->count != input->count * per_key) {
+                return fail(std::to_string(output->count) + " values for " +
+                            std::to_string(input->count) + " keys; " + mode + " needs " +
+                            std::to_string(input->count * per_key) +
+                            (per_key == 3 ? " (in-tangent, value and out-tangent for each key)"
+                                          : " (one for each key)"));
+            }
+
+            // Load keyframe times. Two keys at one time are let through (a jump in a LINEAR clip)
+            channel.times.resize(input->count);
+            for (size_t k = 0; k < input->count; k++) {
+                cgltf_accessor_read_float(input, k, &channel.times[k], 1);
+                if (!std::isfinite(channel.times[k])) {
+                    return fail("key " + std::to_string(k) + " has a time that is not finite");
+                }
+                if (k > 0 && channel.times[k] < channel.times[k - 1]) {
+                    return fail("key " + std::to_string(k) + " is earlier than the key before it");
+                }
+            }
+            clip.duration = std::max(clip.duration, channel.times.back());
+
             // Load keyframe values
-            cgltf_accessor* output = sampler->output;
-            if (output) {
-                switch (channel.path) {
-                    case AnimationChannel::Path::Translation:
-                    case AnimationChannel::Path::Scale:
-                    {
-                        std::vector<vec3>& target = (channel.path == AnimationChannel::Path::Translation)
-                            ? channel.translations : channel.scales;
-                        target.resize(output->count);
-                        for (size_t k = 0; k < output->count; k++) {
-                            float v[3];
-                            cgltf_accessor_read_float(output, k, v, 3);
-                            target[k] = vec3(v[0], v[1], v[2]);
-                        }
-                        break;
-                    }
-                    case AnimationChannel::Path::Rotation:
-                    {
-                        channel.rotations.resize(output->count);
-                        for (size_t k = 0; k < output->count; k++) {
-                            float v[4];
-                            cgltf_accessor_read_float(output, k, v, 4);
-                            // glTF stores quaternions as (x, y, z, w)
-                            channel.rotations[k] = quat(v[0], v[1], v[2], v[3]);
-                        }
-                        break;
-                    }
+            if (rotation) {
+                channel.rotations.resize(output->count);
+                for (size_t k = 0; k < output->count; k++) {
+                    float v[4];
+                    cgltf_accessor_read_float(output, k, v, 4);
+                    // glTF stores quaternions as (x, y, z, w)
+                    channel.rotations[k] = quat(v[0], v[1], v[2], v[3]);
+                }
+            } else {
+                std::vector<vec3>& target = (channel.path == AnimationChannel::Path::Translation)
+                    ? channel.translations : channel.scales;
+                target.resize(output->count);
+                for (size_t k = 0; k < output->count; k++) {
+                    float v[3];
+                    cgltf_accessor_read_float(output, k, v, 3);
+                    target[k] = vec3(v[0], v[1], v[2]);
                 }
             }
 
@@ -2134,6 +2220,7 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
             animation_clips_.push_back(std::move(clip));
         }
     }
+    return true;
 }
 
 // =============================================================================
