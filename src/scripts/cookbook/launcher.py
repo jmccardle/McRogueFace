@@ -18,6 +18,7 @@ the sounds it left playing, its tray icons, its scenes, and the engine settings 
 import gc
 import os
 import sys
+import threading
 import traceback
 
 import mcrfpy
@@ -31,9 +32,6 @@ MENU_SCENE = "cookbook_menu"
 WATCHDOG = "cookbook.watchdog"
 BAR_HEIGHT = 26
 MAX_ROWS = 15
-# An entry that has made no scene current after this long, with no transition to one under
-# way (mcrfpy.transition: that takes as long as it takes, and Esc cancels it), is not going to.
-ACTIVATE_GRACE_MS = 1500
 
 BG = (18, 18, 26)
 PANEL = (30, 30, 42)
@@ -241,7 +239,8 @@ class Session:
         self.key_handler = None
         self.error = None          # set by a callback that raised; handled on the next tick
         self.quit = False          # set by the entry's own exit call; handled on the next tick
-        self.started_ms = None
+        self.threads = set(threading.enumerate())
+        self.starting = False      # the "Starting" notice is up
 
 
 class Launcher:
@@ -620,14 +619,27 @@ class Launcher:
         if session.quit:
             self.back()
             return
-        if session.started_ms is None:
-            session.started_ms = runtime
         self._follow_scene()
-        if session.scene is None and mcrfpy.transition is None \
-                and runtime - session.started_ms > ACTIVATE_GRACE_MS:
-            message = "%s did not make a scene current" % session.entry.title
-            print(message, file=sys.stderr)
-            self._fail(message)
+        if session.scene is None and mcrfpy.transition is None:
+            # The menu is still showing. An entry may take as long as it likes to show its scene
+            # (Esc cancels it), so long as something it started is left that could.
+            if not self._can_still_show_a_scene(session):
+                message = "%s did not make a scene current" % session.entry.title
+                print(message, file=sys.stderr)
+                self._fail(message)
+            elif not session.starting:
+                session.starting = True
+                self.info_lines[0].text = "Starting %s ... (Esc cancels)" % session.entry.title
+                self.info_lines[0].fill_color = ACCENT
+
+    @staticmethod
+    def _can_still_show_a_scene(session):
+        """Whether any code of the entry can run again: a timer, an animation (its callback), a
+        tray icon's menu or a thread. Its script has ended, and input goes to the menu's scene."""
+        return (any(not _same(t, session.timers) for t in mcrfpy.timers)
+                or bool(mcrfpy.animations) or bool(mcrfpy.animation_sequences)
+                or any(not _same(t, session.trays) for t in mcrfpy.trays)
+                or any(t not in session.threads for t in threading.enumerate()))
 
     def _fail(self, message):
         self.back()
