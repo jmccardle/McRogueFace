@@ -1298,6 +1298,19 @@ def t_version(expected):
     return t
 
 
+def t_page_header(page):
+    # The REPL page's header names the engine's version and its dot says Python is up. Both were
+    # asked for before main() had started Python: the header read "vError: Python not initialized".
+    # The shipped game's page (shell_game.html) has neither.
+    if page.query_selector("#engineVersion") is None:
+        return True, "no version header on this page (the game shell)"
+    want = "v" + rp(page, "import mcrfpy; print(mcrfpy.__version__)").strip()
+    got = page.text_content("#engineVersion")
+    dot = page.get_attribute("#interpreterStatus", "title")
+    return _expect(got == want and dot != "Python not initialized",
+                   f"header -> {got!r}, expected {want!r}; status dot -> {dot!r}")
+
+
 # #731 B6: a game that quits (mcrfpy.exit(): the main loop stops, then GameEngine::cleanup()
 # destroys the window's render surface and closes the window) does so without an error. The
 # SDL3 device used to move its GL context to a hidden SDL window of its own there; on the web
@@ -1424,6 +1437,7 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
         # First, before any test runs Python of its own: until it ends, what the page
         # prints is the default game's output and nothing else.
         tests = ([("default_game_boot", t_default_game_boot(console_errors)),
+                  ("page_header", t_page_header),
                   ("cookbook_launcher", t_cookbook_launcher)] + TESTS
                  + ([("version", t_version(expect_version))] if expect_version else [])
                  + [("quit", t_quit(console_errors))])   # last: it ends the main loop

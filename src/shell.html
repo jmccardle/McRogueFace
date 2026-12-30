@@ -794,12 +794,16 @@
                     return Module.ccall('get_python_globals_count', 'number', [], []);
                 };
 
-                updateInterpreterStatus();
+                // Emscripten calls this just before main(), in the same task, and main() starts
+                // Python: ask Python anything only in the next task.
+                setTimeout(function() {
+                    updateInterpreterStatus();
 
-                // The version this page's engine reports (#813), read from the engine, never
-                // written by hand: a stale build shows its own version here.
-                document.getElementById('engineVersion').textContent =
-                    'v' + window.runPython('import mcrfpy; print(mcrfpy.__version__)').trim();
+                    // The version this page's engine reports (#813), read from the engine, never
+                    // written by hand: a stale build shows its own version here.
+                    document.getElementById('engineVersion').textContent =
+                        'v' + window.runPython('import mcrfpy; print(mcrfpy.__version__)').trim();
+                }, 0);
 
                 appendToOutput('Python REPL ready. Enter code and click Run (or Ctrl+Enter).', 'success');
                 appendToOutput('Tip: Use Ctrl+Up/Down to navigate command history.', 'input');
