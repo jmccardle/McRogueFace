@@ -2,6 +2,7 @@
 #include "PySoundBuffer.h"
 #include "McRFPy_API.h"
 #include "McRFPy_Doc.h"
+#include "PyWrap.h"
 #include "EngineRandom.h"
 #include <algorithm>
 #include <sstream>
@@ -57,12 +58,35 @@ void PySound::applySettings(mcrf::audio::Voice& v) const
     v.setLoop(loop);
 }
 
+PySound::~PySound()
+{
+    if (serial_number != 0) mcrf::unregister_wrapper(serial_number);
+}
+
+PyObject* PySound::pyobject_for(const std::shared_ptr<PySound>& data)
+{
+    if (!data) Py_RETURN_NONE;
+    return mcrf::cached_wrapper<PySoundObject>(data->serial_number, &mcrfpydef::PySoundType,
+        [&](PySoundObject* o) {
+            new (&o->data) std::shared_ptr<PySound>(data);
+            o->weakreflist = nullptr;
+        });
+}
+
 bool PySound::active() const
 {
     if (device.voice->playing()) return true;
     for (const auto& v : device.varied)
         if (v->playing()) return true;
     return false;
+}
+
+bool PySound::idle() const
+{
+    if (device.voice->state() != mcrf::audio::State::Stopped) return false;
+    for (const auto& v : device.varied)
+        if (v->state() != mcrf::audio::State::Stopped) return false;
+    return true;
 }
 
 void PySound::releaseDevice()
@@ -188,14 +212,15 @@ int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
         return -1;
     }
 
+    std::shared_ptr<PySound> data;
     if (PyUnicode_Check(source_obj)) {
         // String filename path
         const char* filename = PyUnicode_AsUTF8(source_obj);
         if (!filename) return -1;
 
-        self->data = std::make_shared<PySound>(filename);
+        data = std::make_shared<PySound>(filename);
 
-        if (!self->data->loaded) {
+        if (!data->loaded) {
             PyErr_Format(PyExc_RuntimeError, "Failed to load sound file: %s", filename);
             return -1;
         }
@@ -207,9 +232,9 @@ int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
             return -1;
         }
 
-        self->data = std::make_shared<PySound>(sbObj->data);
+        data = std::make_shared<PySound>(sbObj->data);
 
-        if (!self->data->loaded) {
+        if (!data->loaded) {
             PyErr_SetString(PyExc_RuntimeError, "Failed to create sound from SoundBuffer");
             return -1;
         }
@@ -217,6 +242,18 @@ int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
         PyErr_SetString(PyExc_TypeError, "Sound() argument must be a filename string or SoundBuffer");
         return -1;
     }
+
+    // Re-running __init__ swaps the Sound this object wraps; the old one (it may be playing
+    // on) must stop resolving to this object.
+    if (self->data) {
+        mcrf::PyRef old(mcrf::live_wrapper(self->data->serial_number));
+        if (old.get() == (PyObject*)self) {
+            mcrf::unregister_wrapper(self->data->serial_number);
+            self->data->serial_number = 0;
+        }
+    }
+    self->data = std::move(data);
+    if (mcrf::register_wrapper(self->data->serial_number, (PyObject*)self) < 0) return -1;
 
     if (volume_obj && set_volume(self, volume_obj, nullptr) < 0) return -1;
     if (loop_obj && set_loop(self, loop_obj, nullptr) < 0) return -1;
@@ -227,13 +264,17 @@ int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
 PyObject* PySound::pynew(PyTypeObject* type, PyObject* args, PyObject* kwds)
 {
     auto* self = (PySoundObject*)type->tp_alloc(type, 0);
-    if (self) new (&self->data) std::shared_ptr<PySound>();
+    if (self) {
+        new (&self->data) std::shared_ptr<PySound>();
+        self->weakreflist = nullptr;
+    }
     return (PyObject*)self;
 }
 
 void PySound::dealloc(PySoundObject* self)
 {
     // #440: a playing sound is still retained by mcrf::audio and keeps playing.
+    if (self->weakreflist != nullptr) PyObject_ClearWeakRefs((PyObject*)self);
     self->data.~shared_ptr();
     Py_TYPE(self)->tp_free((PyObject*)self);
 }
@@ -440,13 +481,15 @@ PyMethodDef PySound::methods[] = {
          MCRF_SIG("()", "None"),
          MCRF_DESC("Start or resume playing the sound."),
          MCRF_NOTE("The engine keeps a playing sound alive, so Sound(...).play() plays to "
-                   "the end without holding a reference. Does nothing when audio is off "
+                   "the end without holding a reference; mcrfpy.audio.playing finds it and "
+                   "mcrfpy.audio.stop_all() stops it. Does nothing when audio is off "
                    "(--audio-off, or --headless without --audio-on).")
      )},
     {"pause", (PyCFunction)PySound::py_pause, METH_NOARGS,
      MCRF_METHOD(Sound, pause,
          MCRF_SIG("()", "None"),
-         MCRF_DESC("Pause the sound. Use play() to resume from the paused position.")
+         MCRF_DESC("Pause the sound. Use play() to resume from the paused position. "
+                   "Keep a reference: the engine keeps only a playing one alive.")
      )},
     {"stop", (PyCFunction)PySound::py_stop, METH_NOARGS,
      MCRF_METHOD(Sound, stop,

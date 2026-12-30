@@ -143,7 +143,7 @@ const MetricRow ROWS[] = {
      [](GameEngine&) { return PyLong_FromSize_t(mcrf::audio::live_count()); }},
     {"audio_playing",
      MCRF_PROPERTY(audio_playing, "(int, read-only) Live: of audio_sources, those the engine keeps alive because "
-                   "they are playing."),
+                   "they are playing (mcrfpy.audio.playing lists them)."),
      [](GameEngine&) { return PyLong_FromSize_t(mcrf::audio::retained_count()); }},
 };
 constexpr std::size_t ROW_COUNT = std::size(ROWS);

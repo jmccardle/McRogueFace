@@ -168,6 +168,7 @@ TYPE_CLASS = {
     "PyAnimationType": "value", "PyAStarPathType": "value",
     "PyDelayType": "value",  # #797: mcrfpy.delay(seconds), immutable
     "PyMouseType": "value",  # #829: the one singleton, made by PyMouse::create(); no wrapper cache
+    "PyAudioType": "value",  # #725: mcrfpy.audio, the one singleton; no wrapper cache
     "PyVisibilityMaskType": "value", "PyLayerEditType": "value",
     "PyUniformCollectionType": "value", "PyVoxelRegionType": "value",
     "PyBSPNodeType": "value", "PyBSPAdjacencyType": "value",

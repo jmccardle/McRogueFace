@@ -1299,7 +1299,10 @@ underline. Gates: `tests/regression/issue_755_text_no_display_test.py`, the snip
 
 **Audio ownership (#440, #406, #400).** `src/Audio.h` owns playback. A playing `Sound` or
 `Music` is retained by `mcrf::audio` until it stops (swept once per frame), which is what
-makes `Sound(...).play()` work without a held reference. Device resources are backend
+makes `Sound(...).play()` work without a held reference. `mcrfpy.audio` (`src/PyAudio.*`, #725)
+is Python's way to those: `playing` (a tuple of THE wrappers, from `PySound`/`PyMusic::pyobject_for`)
+and `stop_all()` (which also stops paused ones, and sweeps). A paused source is not retained, so
+a paused orphan is freed; nothing stops audio implicitly (a scene change does not). Device resources are backend
 objects (`audio::Buffer`, `Voice`, `Stream`, `src/audio/AudioBackend.h`, #755) made by
 `mcrf::audio::backend()`: the platform backend while `mcrf::audio::enabled()`, otherwise the
 null device (`src/audio/NullAudio.cpp`), whose silent objects behave the same with no device (so
@@ -1313,7 +1316,8 @@ and Streams live in an `mcrf::audio::Source`, so that `shutdown()` (part of the 
 below) can swap them for silent ones and close the device before `exit()`. A Buffer must
 outlive its Voices. Never hold a device object anywhere else (#400). Gates:
 `tests/unit/audio_formats_test.py`, `sound_pitch_live_test.py`, `music_duration_position_test.py`,
-`tests/regression/issue_440_audio_voices_test.py`, `run_wasm_tests.py::audio_decode`.
+`tests/regression/issue_440_audio_voices_test.py`, `tests/unit/audio_playing_test.py`,
+`run_wasm_tests.py::audio_decode`.
 
 **Exit teardown (#468).** Every Python reference the engine holds is released by ONE
 function, `McRFPy_API::release_python_references()`, registered with `atexit` when mcrfpy

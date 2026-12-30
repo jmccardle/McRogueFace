@@ -80,6 +80,7 @@
 #include "Audio.h"
 #include "PyKeyboard.h"
 #include "PyEngineConfig.h"
+#include "PyAudio.h"
 #include "PyMouse.h"
 #include "UIGridPathfinding.h"  // AStarPath and DijkstraMap types
 #include "PyHeightMap.h"  // Procedural generation heightmap (#193)
@@ -1162,6 +1163,8 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         &PySoundType,
         &PySoundBufferType,
         &PyMusicType,
+        /*what is playing (#725, #626): the type of mcrfpy.audio*/
+        &mcrfpydef::PyAudioType,
 
         /*keyboard state (#160)*/
         &PyKeyboardType,
@@ -1442,6 +1445,12 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     // #822: the engine's counters, one live read-only property each
     mcrf::PyRef metrics_instance(PyMetrics::create());
     if (!metrics_instance || PyModule_AddObjectRef(m, "metrics", metrics_instance.get()) < 0) {
+        return NULL;
+    }
+
+    // #725, #626: what is playing, and stopping it
+    mcrf::PyRef audio_instance(PyAudio::create());
+    if (!audio_instance || PyModule_AddObjectRef(m, "audio", audio_instance.get()) < 0) {
         return NULL;
     }
 

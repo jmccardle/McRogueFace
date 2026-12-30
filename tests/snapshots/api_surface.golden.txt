@@ -20,7 +20,8 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (6) ===
+=== MODULE SINGLETONS / CONSTANTS (7) ===
+const audio: Audio
 const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
@@ -269,7 +270,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (46) ===
+=== FROZEN TYPES (47) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -322,6 +323,9 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[Audio]
+  prop playing: Any (ro)
+  meth stop_all :: stop_all() -> int
 [BSP]
   prop adjacency: Any (ro)
   prop bounds: Any (ro)
