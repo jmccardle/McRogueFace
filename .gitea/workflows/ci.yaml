@@ -669,7 +669,8 @@ jobs:
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'valgrind' || github.event.inputs.sanitizer == 'all'))
+    # Manual only, like TSan: it runs for hours.
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.sanitizer == 'valgrind' || github.event.inputs.sanitizer == 'all')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
