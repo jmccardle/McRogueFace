@@ -20,8 +20,10 @@ import tempfile
 failures = []
 
 
-def check(cond, msg):
-    print(("  ok: " if cond else "  FAIL: ") + msg)
+def check(cond, msg, detail=""):
+    # detail (what a child wrote) is shown only on failure: it holds tracebacks the scenario
+    # causes on purpose, and the runner fails any test that prints one.
+    print(("  ok: " if cond else "  FAIL: ") + msg + ("" if cond else detail))
     if not cond:
         failures.append(msg)
 
@@ -97,13 +99,14 @@ def run_child(src, name):
 
 p = run_child(CONSOLE, "console_child.py")
 lines = [ln for ln in p.stdout.splitlines() if ln.startswith("RESULT ")]
-check(p.returncode == 0, f"console child exits 0: rc={p.returncode} stderr tail={p.stderr[-600:]!r}")
+check(p.returncode == 0, f"console child exits 0: rc={p.returncode}", f" stderr tail={p.stderr[-600:]!r}")
 check(bool(lines), "console child reported")
 if lines:
     r = json.loads(lines[0][len("RESULT "):])
     log = r.get("log", "")
     check(r.get("done"), "the scenario ran to its end (the console line did not unwind the frame)")
-    check("ValueError" in log and "on_click went wrong" in log, f"the callback's exception is in the log: {log[-400:]!r}")
+    check("ValueError" in log and "on_click went wrong" in log, "the callback's exception is in the log",
+          f": {log[-400:]!r}")
     check("KeyError" in log and "on_change went wrong" in log and "bad_change" in log,
           "a non-re-raising dispatcher (TextArea.text): the callback's traceback is in the log")
     check(r.get("changed") == 1, f"the rest of that line ran (the setter does not raise): {r.get('changed')}")
@@ -113,7 +116,8 @@ if lines:
 
 q = run_child(TIMER, "timer_child.py")
 check(q.returncode == 1, f"control: the same setter from a Timer callback ends the run with 1: rc={q.returncode}")
-check("STEP RAISED" in q.stdout and "NOT REACHED" not in q.stdout, f"control: step() re-raised it: {q.stdout[-300:]!r}")
+check("STEP RAISED" in q.stdout and "NOT REACHED" not in q.stdout, "control: step() re-raised it",
+      f": {q.stdout[-300:]!r}")
 
 if failures:
     print(f"FAIL: {len(failures)} check(s)")

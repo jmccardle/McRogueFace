@@ -47,13 +47,14 @@ def entry(name):
     return next(e for e in app.entries if e.name == name)
 
 def frames(n=1):
-    for _ in range(n):
+    """Until n more frames are done. A Timer tick is not one: a slow frame catches several up."""
+    end = mcrfpy.get_metrics()["current_frame"] + n
+    while mcrfpy.get_metrics()["current_frame"] < end:
         yield
 
-def until(cond, n, what):
-    for _ in range(n):
-        if cond():
-            return
+def until(cond, what):
+    give_up = time.monotonic() + 300   # ends a hang, never a slow run (tests/README.md)
+    while not cond() and time.monotonic() < give_up:
         yield
     check(cond(), what)
 
@@ -78,7 +79,7 @@ def tick(timer, runtime):
 TRANSPARENT = r'''
 def script():
     w = mcrfpy.window
-    yield from until(lambda: caps.window_transparent, 300, "picom makes window_transparent True")
+    yield from until(lambda: caps.window_transparent, "picom makes window_transparent True")
     before = (tuple(w.resolution), w.transparent, w.borderless)
     check(before == ((1024, 768), False, False), "the launcher's window: %r" % (before,))
     check(app.launch(entry("demo_transparent_window")), "the demo starts: %s" % app.last_error)
