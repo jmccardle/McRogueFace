@@ -18,7 +18,6 @@ the sounds it left playing, its tray icons, its scenes, and the engine settings 
 import gc
 import os
 import sys
-import threading
 import traceback
 
 import mcrfpy
@@ -136,6 +135,15 @@ def _same(obj, others):
     return any(obj is other for other in others)
 
 
+def _live_threads():
+    """The threads running now. A build without threads (the web) has none to report, and no
+    `threading` module either, so it is imported only where there can be one."""
+    if not mcrfpy.capabilities.threads:
+        return []
+    import threading
+    return threading.enumerate()
+
+
 class EngineState:
     """The engine-wide settings an entry may change, captured so they can be put back."""
 
@@ -239,7 +247,7 @@ class Session:
         self.key_handler = None
         self.error = None          # set by a callback that raised; handled on the next tick
         self.quit = False          # set by the entry's own exit call; handled on the next tick
-        self.threads = set(threading.enumerate())
+        self.threads = set(_live_threads())
         self.starting = False      # the "Starting" notice is up
 
 
@@ -639,7 +647,7 @@ class Launcher:
         return (any(not _same(t, session.timers) for t in mcrfpy.timers)
                 or bool(mcrfpy.animations) or bool(mcrfpy.animation_sequences)
                 or any(not _same(t, session.trays) for t in mcrfpy.trays)
-                or any(t not in session.threads for t in threading.enumerate()))
+                or any(t not in session.threads for t in _live_threads()))
 
     def _fail(self, message):
         self.back()

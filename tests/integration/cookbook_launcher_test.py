@@ -482,8 +482,10 @@ with tempfile.TemporaryDirectory() as tmp:
         "a timer": "keep = mcrfpy.Timer('late720', lambda t, r: show(), 5000, once=True)\n",
         "an animation": "box = mcrfpy.Frame(size=(9, 9))\nbox.animate('x', 9.0, 5.0, callback=lambda *a: show())\n",
         "a chain": "box = mcrfpy.Frame(size=(9, 9))\nmcrfpy.AnimationChain((box, 'x', 9.0, 5.0), callback=lambda *a: show()).start()\n",
-        "a thread": ("import threading\ngo = threading.Event()\ndef work():\n    go.wait()\n"
-                     "    with mcrfpy.lock():\n        show()\nthreading.Thread(target=work, daemon=True).start()\n"),
+        "a thread": ("import threading\ngo = threading.Event()\ncancelled = False\n"
+                     "def work():\n    go.wait()\n    if cancelled:\n        return\n"
+                     "    with mcrfpy.lock():\n        show()\n"
+                     "worker = threading.Thread(target=work, daemon=True)\nworker.start()\n"),
     }
     for means, source in LATE.items():
         path = os.path.join(tmp, "late720.py")
@@ -498,10 +500,18 @@ with tempfile.TemporaryDirectory() as tmp:
                   "%s: reported as broken: %r" % (what, app.last_error))
             check("Starting Late720" in app.info_lines[0].text, "%s: the menu says %r" % (what, app.info_lines[0].text))
             go = app.session.namespace.get("go") if app.session else None
+            entry_globals = app.session.namespace if app.session else {}
+            worker = entry_globals.get("worker")
             if cancel:
                 key("escape")
                 steps(2)
                 clean(what + ", cancelled")
+                if worker:
+                    # The launcher cannot stop a thread: let this one end, or it is still
+                    # waiting at exit and all it refers to is never freed.
+                    entry_globals["cancelled"] = True
+                    go.set()
+                    worker.join()
                 continue
             if go:
                 go.set()
