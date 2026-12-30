@@ -2668,6 +2668,15 @@ bool read_index_values(PyObject* obj, const char* what, std::vector<uint32_t>& o
     return true;
 }
 
+// (x, y, z) triples from read_buffer3's flat values. An empty vector's data() may be null, which
+// memcpy may not be given even for 0 bytes (#740).
+static void copy_vec3s(const std::vector<float>& flat, std::vector<vec3>& out)
+{
+    static_assert(sizeof(vec3) == 3 * sizeof(float));
+    out.resize(flat.size() / 3);
+    if (!out.empty()) std::memcpy(out.data(), flat.data(), flat.size() * sizeof(float));
+}
+
 PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"vertices", "faces", "face_colors", "vertex_colors", "uvs",
@@ -2715,8 +2724,7 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     if (buffer_wanted(vertices_obj)) {
         std::vector<float> flat;
         if (!read_buffer3(vertices_obj, "vertices", 'f', flat)) return NULL;
-        in.vertices.resize(flat.size() / 3);
-        std::memcpy(in.vertices.data(), flat.data(), flat.size() * sizeof(float));
+        copy_vec3s(flat, in.vertices);
     } else {
         mcrf::PyRef items(as_items(vertices_obj, "vertices", "a sequence of (x, y, z)"));
         if (!items) return NULL;
@@ -2772,8 +2780,7 @@ PyObject* Model3D::py_from_mesh(PyObject* cls, PyObject* args, PyObject* kwds)
     if (normals_obj != Py_None && buffer_wanted(normals_obj)) {
         std::vector<float> flat;
         if (!read_buffer3(normals_obj, "normals", 'f', flat)) return NULL;
-        in.normals.resize(flat.size() / 3);
-        std::memcpy(in.normals.data(), flat.data(), flat.size() * sizeof(float));
+        copy_vec3s(flat, in.normals);
         if (in.normals.empty() && !in.vertices.empty()) {
             PyErr_Format(PyExc_ValueError, "normals has 0 entries for %zd vertices (one per vertex)",
                          (Py_ssize_t)in.vertices.size());
