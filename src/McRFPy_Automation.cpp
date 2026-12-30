@@ -76,9 +76,12 @@ GameEngine* McRFPy_Automation::getGameEngine() {
     return McRFPy_API::game;
 }
 
-// Sleep helper
+// Sleep helper. The GIL is released meanwhile (#725), so other Python threads run: a caller
+// must hold no borrowed reference across it that they could drop.
 void McRFPy_Automation::sleep_ms(int milliseconds) {
+    Py_BEGIN_ALLOW_THREADS
     std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+    Py_END_ALLOW_THREADS
 }
 
 // Convert a key name to its mcrf::Key

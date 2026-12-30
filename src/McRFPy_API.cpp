@@ -63,6 +63,7 @@
 #include "PySceneObject.h"
 #include "PyFOV.h"
 #include "PyTransition.h"
+#include "PySceneTransition.h"
 #include "PyEasing.h"
 #include "PyAlignment.h"
 #include "PyKey.h"
@@ -80,6 +81,7 @@
 #include "Audio.h"
 #include "PyKeyboard.h"
 #include "PyEngineConfig.h"
+#include "PyAudio.h"
 #include "PyMouse.h"
 #include "UIGridPathfinding.h"  // AStarPath and DijkstraMap types
 #include "PyHeightMap.h"  // Procedural generation heightmap (#193)
@@ -214,6 +216,13 @@ static int mcrfpy_set_current_scene(PyObject* self, PyObject* value, void* closu
     mcrf::PyRef window(PyWindow::instance());
     if (!window) return -1;
     return PyWindow::set_scene((PyWindowObject*)window.get(), value, nullptr);
+}
+
+static PyObject* mcrfpy_get_transition(PyObject* self, void* closure)   // #725
+{
+    mcrf::PyRef window(PyWindow::instance());
+    if (!window) return NULL;
+    return PyWindow::get_transition((PyWindowObject*)window.get(), nullptr);
 }
 
 static PyObject* mcrfpy_get_scenes(PyObject* self, void* closure)
@@ -368,7 +377,13 @@ static PyGetSetDef mcrfpy_module_getset[] = {
     {"current_scene", mcrfpy_get_current_scene, mcrfpy_set_current_scene,
      MCRF_PROPERTY(current_scene,
          "The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. "
-         "Assign a Scene object, or a scene name as a string, to switch scenes."
+         "Assign a Scene object, or a scene name as a string, to switch scenes. During a "
+         "transition it is still the scene being left; mcrfpy.transition.target is the one coming."
+     ), NULL},
+    {"transition", mcrfpy_get_transition, NULL,
+     MCRF_PROPERTY(transition,
+         "The scene transition in progress (SceneTransition | None, read-only): its target scene, "
+         "duration and elapsed seconds, or None. Exactly mcrfpy.window.transition, the main window's."
      ), NULL},
     {"scenes", mcrfpy_get_scenes, NULL,
      MCRF_PROPERTY(scenes,
@@ -1157,11 +1172,15 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*scene class*/
         &PySceneType,
+        /*a scene transition in progress (#725): what mcrfpy.transition returns*/
+        &mcrfpydef::PySceneTransitionType,
 
         /*audio (#66)*/
         &PySoundType,
         &PySoundBufferType,
         &PyMusicType,
+        /*what is playing (#725, #626): the type of mcrfpy.audio*/
+        &mcrfpydef::PyAudioType,
 
         /*keyboard state (#160)*/
         &PyKeyboardType,
@@ -1442,6 +1461,12 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
     // #822: the engine's counters, one live read-only property each
     mcrf::PyRef metrics_instance(PyMetrics::create());
     if (!metrics_instance || PyModule_AddObjectRef(m, "metrics", metrics_instance.get()) < 0) {
+        return NULL;
+    }
+
+    // #725, #626: what is playing, and stopping it
+    mcrf::PyRef audio_instance(PyAudio::create());
+    if (!audio_instance || PyModule_AddObjectRef(m, "audio", audio_instance.get()) < 0) {
         return NULL;
     }
 

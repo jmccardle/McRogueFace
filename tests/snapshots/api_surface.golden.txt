@@ -20,7 +20,8 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (6) ===
+=== MODULE SINGLETONS / CONSTANTS (7) ===
+const audio: Audio
 const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
@@ -28,10 +29,10 @@ const metrics: Metrics
 const mouse: Mouse
 const window: Window
 
-=== MODULE DYNAMIC ATTRIBUTES (14) ===
+=== MODULE DYNAMIC ATTRIBUTES (15) ===
 attr animation_sequences (ro) :: Tuple of the running AnimationChain and AnimationGroup objects, outermost ones only, oldest first (tuple, read-only).
 attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
-attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes.
+attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes. During a transition it is still the scene being left; mcrfpy.transition.target is the one coming.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
 attr default_fov (rw) :: FOV algorithm (FOV) a new Grid or GridData starts with. Built-in default FOV.BASIC. A grid copies it at construction, so changing it does not affect existing grids; set grid.fov to change one.
 attr default_text_baseline (rw) :: TextBaseline a Caption gets when created without baseline= (TextBaseline). Built-in default TOP. A Caption copies it at construction, so changing it does not move existing captions. Set TextBaseline.EM_TOP for the pre-0.3.3 placement.
@@ -42,6 +43,7 @@ attr save_dir (ro) :: Directory used for persistent save data (str, read-only). 
 attr scenes (ro) :: Tuple of all registered Scene objects (tuple, read-only).
 attr theme (ro) :: The global widget theme (Theme, read-only: change its fields, or update() it from another Theme). Every widget without a theme of its own, and the engine's console, read it live.
 attr timers (ro) :: Tuple of all active Timer objects (tuple, read-only).
+attr transition (ro) :: The scene transition in progress (SceneTransition | None, read-only): its target scene, duration and elapsed seconds, or None. Exactly mcrfpy.window.transition, the main window's.
 attr trays (ro) :: Tuple of the open Tray objects, oldest first (tuple, read-only).
 
 === SUBMODULES (2) ===
@@ -269,7 +271,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (46) ===
+=== FROZEN TYPES (48) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -322,6 +324,9 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[Audio]
+  prop playing: Any (ro)
+  meth stop_all :: stop_all() -> int
 [BSP]
   prop adjacency: Any (ro)
   prop bounds: Any (ro)
@@ -1121,6 +1126,10 @@ submodule clipboard
   meth register :: register() -> None
   meth unregister :: unregister() -> None
   meth update :: update(dt: float) -> None
+[SceneTransition]
+  prop duration: float (ro)
+  prop elapsed: float (ro)
+  prop target: Scene (ro)
 [ScrollView]
   prop align: Any (rw)
   prop bounds: tuple (ro)
@@ -1618,6 +1627,7 @@ submodule clipboard
   prop scene: Scene | None (rw)
   prop skip_taskbar: bool (rw)
   prop title: str (rw)
+  prop transition: SceneTransition | None (ro)
   prop transparent: bool (rw)
   prop visible: bool (rw)
   prop vsync: bool (rw)
