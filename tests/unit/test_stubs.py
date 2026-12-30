@@ -176,7 +176,7 @@ STRICT_CLASSES = ("Viewport3D", "Entity3D", "Model3D", "Billboard", "VoxelGrid",
                   "VoxelPoint", "Keyboard",
                   "Theme", "Button", "TextInput", "TextArea", "Panel", "ScrollView",
                   "TreeNode", "TreeNodeChildren", "TreeView",
-                  "Window", "Capabilities", "Audio")
+                  "Window", "Capabilities", "Audio", "SceneTransition")
 
 
 def load_generator():

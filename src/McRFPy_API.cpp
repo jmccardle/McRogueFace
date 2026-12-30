@@ -63,6 +63,7 @@
 #include "PySceneObject.h"
 #include "PyFOV.h"
 #include "PyTransition.h"
+#include "PySceneTransition.h"
 #include "PyEasing.h"
 #include "PyAlignment.h"
 #include "PyKey.h"
@@ -217,6 +218,13 @@ static int mcrfpy_set_current_scene(PyObject* self, PyObject* value, void* closu
     return PyWindow::set_scene((PyWindowObject*)window.get(), value, nullptr);
 }
 
+static PyObject* mcrfpy_get_transition(PyObject* self, void* closure)   // #725
+{
+    mcrf::PyRef window(PyWindow::instance());
+    if (!window) return NULL;
+    return PyWindow::get_transition((PyWindowObject*)window.get(), nullptr);
+}
+
 static PyObject* mcrfpy_get_scenes(PyObject* self, void* closure)
 {
     return McRFPy_API::api_get_scenes();
@@ -369,7 +377,13 @@ static PyGetSetDef mcrfpy_module_getset[] = {
     {"current_scene", mcrfpy_get_current_scene, mcrfpy_set_current_scene,
      MCRF_PROPERTY(current_scene,
          "The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. "
-         "Assign a Scene object, or a scene name as a string, to switch scenes."
+         "Assign a Scene object, or a scene name as a string, to switch scenes. During a "
+         "transition it is still the scene being left; mcrfpy.transition.target is the one coming."
+     ), NULL},
+    {"transition", mcrfpy_get_transition, NULL,
+     MCRF_PROPERTY(transition,
+         "The scene transition in progress (SceneTransition | None, read-only): its target scene, "
+         "duration and elapsed seconds, or None. Exactly mcrfpy.window.transition, the main window's."
      ), NULL},
     {"scenes", mcrfpy_get_scenes, NULL,
      MCRF_PROPERTY(scenes,
@@ -1158,6 +1172,8 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
 
         /*scene class*/
         &PySceneType,
+        /*a scene transition in progress (#725): what mcrfpy.transition returns*/
+        &mcrfpydef::PySceneTransitionType,
 
         /*audio (#66)*/
         &PySoundType,

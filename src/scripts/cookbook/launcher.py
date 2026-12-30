@@ -31,10 +31,8 @@ MENU_SCENE = "cookbook_menu"
 WATCHDOG = "cookbook.watchdog"
 BAR_HEIGHT = 26
 MAX_ROWS = 15
-# A scene change with a transition only shows in mcrfpy.current_scene when it ends, and the
-# engine does not say how long one will take. An entry that has registered no scene of its
-# own after this long cannot be going to show one (error); one that has is shown as
-# "starting" in the menu, for as long as it takes (Esc cancels).
+# An entry that has made no scene current after this long, with no transition to one under
+# way (mcrfpy.transition: that takes as long as it takes, and Esc cancels it), is not going to.
 ACTIVATE_GRACE_MS = 1500
 
 BG = (18, 18, 26)
@@ -244,7 +242,6 @@ class Session:
         self.error = None          # set by a callback that raised; handled on the next tick
         self.quit = False          # set by the entry's own exit call; handled on the next tick
         self.started_ms = None
-        self.warned = False        # the "still starting" notice is up
 
 
 class Launcher:
@@ -626,21 +623,11 @@ class Launcher:
         if session.started_ms is None:
             session.started_ms = runtime
         self._follow_scene()
-        if session.scene is None and runtime - session.started_ms > ACTIVATE_GRACE_MS:
-            if not any(not _same(s, session.scenes) for s in mcrfpy.scenes):
-                message = "%s did not make a scene current" % session.entry.title
-                print(message, file=sys.stderr)
-                self._fail(message)
-            elif not session.warned:
-                # It has a scene of its own that is not current yet: a transition, probably.
-                session.warned = True
-                self.last_error = None
-                self._notice("Starting %s ... (Esc cancels)" % session.entry.title)
-
-    def _notice(self, text):
-        """One line in the menu's info panel, in the accent colour (the menu is showing)."""
-        self.info_lines[0].text = text
-        self.info_lines[0].fill_color = ACCENT
+        if session.scene is None and mcrfpy.transition is None \
+                and runtime - session.started_ms > ACTIVATE_GRACE_MS:
+            message = "%s did not make a scene current" % session.entry.title
+            print(message, file=sys.stderr)
+            self._fail(message)
 
     def _fail(self, message):
         self.back()

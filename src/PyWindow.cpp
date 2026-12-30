@@ -1,4 +1,5 @@
 #include "PyWindow.h"
+#include "PySceneTransition.h"
 #include "PyKey.h"
 #include "Display.h"
 #include "PyWrap.h"
@@ -799,6 +800,14 @@ PyObject* PyWindow::get_scene(PyWindowObject* self, void* closure)
     return PySceneClass::scene_of(*w);
 }
 
+// #725: mcrfpy.transition calls this on the main window.
+PyObject* PyWindow::get_transition(PyWindowObject* self, void* closure)
+{
+    mcrf::EngineWindow* w = windowOf(self);
+    if (!w) return NULL;
+    return PySceneTransition::of(*w);
+}
+
 int PyWindow::set_scene(PyWindowObject* self, PyObject* value, void* closure)
 {
     mcrf::EngineWindow* w = windowOf(self);
@@ -812,7 +821,12 @@ PyGetSetDef PyWindow::getsetters[] = {
      MCRF_PROPERTY(scene, "The scene this window shows (Scene | None). None until a Python Scene "
          "is shown. Assign a Scene object, or a registered scene's name as a string, to switch to it "
          "with the default transition (mcrfpy.default_transition). mcrfpy.current_scene is "
-         "mcrfpy.window.scene, and Scene.activate() shows the scene in this, the main, window."), NULL},
+         "mcrfpy.window.scene, and Scene.activate() shows the scene in this, the main, window. "
+         "During a transition it is still the scene being left; Window.transition has the target."), NULL},
+    {"transition", (getter)get_transition, NULL,
+     MCRF_PROPERTY(transition, "(SceneTransition | None, read-only) This window's scene transition in "
+         "progress: its target scene, duration and elapsed seconds. None when there is none. "
+         "mcrfpy.transition is mcrfpy.window.transition."), NULL},
     {"resolution", (getter)get_resolution, (setter)set_resolution,
      MCRF_PROPERTY(resolution, "The window's size in pixels (tuple[int, int]): (width, height). Setting it resizes the window and keeps its style (a fullscreen window changes its video mode), vsync and framerate_limit."), NULL},
     {"fullscreen", (getter)get_fullscreen, (setter)set_fullscreen,

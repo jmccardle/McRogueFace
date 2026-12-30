@@ -59,6 +59,7 @@ public:
     static PyObject* get_focused(PyWindowObject* self, void* closure);
     // #731 B6: the window's scene (mcrfpy.current_scene is the main window's)
     static PyObject* get_scene(PyWindowObject* self, void* closure);
+    static PyObject* get_transition(PyWindowObject* self, void* closure);   // #725
     static int set_scene(PyWindowObject* self, PyObject* value, void* closure);
     // #591: run `window`'s on_focus (gained) or on_unfocus (lost), if set. Called by
     // GameEngine when the window's focus changes; errors go through

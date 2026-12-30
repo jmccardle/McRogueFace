@@ -664,7 +664,9 @@ takes `window=` (keyword-only; None is the main window; `tests/unit/automation_w
 `mcrfpy.Window` is an identity type (`PyWindow::pyobject_for`, pinned while the engine has the
 window); `Window()` raises RuntimeError (#732). `Window.scene` is the window's scene, and
 `mcrfpy.current_scene` is exactly `mcrfpy.window.scene` (the module property calls the Window
-getter and setter; `PySceneClass::scene_of` / `set_scene_of`). GL windows are kept by
+getter and setter; `PySceneClass::scene_of` / `set_scene_of`). `Window.transition` is its scene
+transition in progress, a `SceneTransition(target, duration, elapsed)` snapshot or None, and
+`mcrfpy.transition` is the main window's in the same way (`PySceneTransition::of`, #725). GL windows are kept by
 `SDL_WindowID`, never by pointer: a window gone before its surface is a `DeviceError`. Gates:
 `tests/unit/window_scene_test.py`, `tests/regression/issue_731_window_gone_before_surface_test.py`.
 **Window styles (#732, guide `docs/windows.md`):** `Window.borderless`, `transparent`,
@@ -806,10 +808,8 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   restores `EngineState` and unregisters the entry's scenes. The directory of the entry is put
   first on `sys.path`, as for a main script (#452), and the modules it imported from there are
   dropped when it ends.
-  **Engine gap (candidate issue):** the engine does not expose a scene
-  transition in progress (target, duration), so an entry that has registered a scene but not
-  made one current is shown as "Starting ... (Esc cancels)" for as long as it takes; only an
-  entry with no scene of its own after 1.5 s is reported as broken.
+  An entry that has made no scene current after 1.5 s, with no transition to one in progress
+  (`mcrfpy.transition`, #725), is reported as broken; a transition may take as long as it takes.
   While an entry runs, `mcrfpy.config.exit_on_exception` is off and `sys.excepthook` is the
   launcher's (a callback that raises is reported in the menu and on stderr, and the entry is
   stopped), and `sys.exit` / `mcrfpy.exit` are replaced so that an entry's own "quit" returns

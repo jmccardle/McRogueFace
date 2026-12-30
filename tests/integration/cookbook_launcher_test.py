@@ -456,8 +456,8 @@ with tempfile.TemporaryDirectory() as tmp:
     steps(130)                          # 2.1 s: past the grace, inside the 3 s fade
     check(app.running is not None and app.last_error is None,
           "a 3 s transition was reported as broken: %r" % app.last_error)
-    check("Starting Slow720" in app.info_lines[0].text or mcrfpy.current_scene is not app.menu,
-          "nothing says the entry is starting: %r" % app.info_lines[0].text)
+    check(mcrfpy.transition is not None and mcrfpy.transition.target.name == "slow720",
+          "the entry's transition is not under way: %r" % (mcrfpy.transition,))
     steps(100)
     check(app.running is not None and app.last_error is None and mcrfpy.current_scene is not app.menu,
           "the 3 s transition did not end in the entry's scene: %r" % app.last_error)
@@ -465,18 +465,16 @@ with tempfile.TemporaryDirectory() as tmp:
     steps(2)
     clean("after the slow transition")
 
-    # A scene that is registered but never made current looks like a transition under way
-    # (the engine does not say): the launcher shows "Starting" and Esc cancels it.
+    # A scene that is registered but never made current, with no transition to it, is a broken
+    # entry and is reported like one that made no scene (#725: mcrfpy.transition tells them apart).
     path = os.path.join(tmp, "never720.py")
     with open(path, "w") as f:
         f.write("import mcrfpy\nscene = mcrfpy.Scene('never720')\n")
     check(app.launch(cookbook.Entry("recipe", "Bad", "Never720", "never720", path=path)), "never720 did not start")
     steps(130)
-    check(app.running is not None and "Starting Never720" in app.info_lines[0].text,
-          "an entry that never activates its scene: %r %r" % (app.running, app.info_lines[0].text))
-    key("escape")
-    steps(2)
-    clean("after cancelling a start that never ends")
+    check(app.running is None and "Never720 did not make a scene current" in (app.last_error or ""),
+          "an entry that never activates its scene: %r %r" % (app.running, app.last_error))
+    clean("after an entry that never activated its scene")
 
 # ---- every engine setting is tracked or explicitly not --------------------------------------
 def writable(owner):
