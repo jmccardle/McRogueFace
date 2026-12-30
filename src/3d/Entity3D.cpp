@@ -1233,17 +1233,20 @@ void Entity3D::samplePose()
 
     const Skeleton& skeleton = model_->getSkeleton();
     const size_t n = skeleton.bones.size();
+    // The bones, then the non-joint nodes above them, which only a clip moves (#801)
+    const size_t slots = skeleton.slotCount();
 
     // Rest pose, then the clip's channels, then the pose layer, component by component
     // (#795, #791). A bone nothing touched keeps its exact rest matrix.
-    std::vector<BoneTRS> trs(n);
-    std::vector<unsigned char> mask(n, 0);
+    std::vector<BoneTRS> trs(slots);
+    std::vector<unsigned char> mask(slots, 0);
     for (size_t i = 0; i < n; i++) {
         const Bone& b = skeleton.bones[i];
         trs[i].t = b.rest_translation;
         trs[i].r = b.rest_rotation;
         trs[i].s = b.rest_scale;
     }
+    for (size_t i = n; i < slots; i++) trs[i] = skeleton.nodes[i - n].rest;
     if (clip) clip->sample(anim_time_, trs, mask);
     for (size_t i = 0; i < n && i < bone_pose_.size(); i++) {
         const BonePose& p = bone_pose_[i];
@@ -1253,9 +1256,10 @@ void Entity3D::samplePose()
         if (p.mask & BONE_S) trs[i].s = p.s;
         mask[i] |= p.mask;
     }
-    std::vector<mat4> local_transforms(n);
-    for (size_t i = 0; i < n; i++) {
-        local_transforms[i] = mask[i] ? trs[i].toMatrix() : skeleton.bones[i].local_transform;
+    const std::vector<mat4>& rest_locals = model_->getDefaultBoneTransforms();   // per slot
+    std::vector<mat4> local_transforms(slots);
+    for (size_t i = 0; i < slots; i++) {
+        local_transforms[i] = mask[i] ? trs[i].toMatrix() : rest_locals[i];
     }
 
     // Compute global transforms

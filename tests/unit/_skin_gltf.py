@@ -13,6 +13,11 @@ write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=None
   joint_order     the skin's "joints" array as bone indices (default: bone order). Bones stay
                   the nodes they are; vertex joints and the inverse bind matrices (still given
                   per bone in `ibm`) are written in this order (#798)
+  non_joints      indices into `bones` written as plain nodes, left out of the skin's "joints"
+                  (Blender's "Armature"). `clips` may target them; `boxes` may not. A
+                  per-bone `ibm` keeps an entry for them, which is not written (#801)
+  mesh_trs        (translation, rotation, scale) of the skinned mesh's own node, which glTF
+                  says is ignored (#801)
 
 The file is a .gltf with its buffer in a data URI; only the standard library is used.
 """
@@ -53,9 +58,10 @@ def trs_matrix(t, r, s):
 
 
 def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=None,
-                       matrix_nodes=False, joint_order=None):
-    order = list(range(len(bones))) if joint_order is None else list(joint_order)
-    assert sorted(order) == list(range(len(bones))), "joint_order must permute the bones"
+                       matrix_nodes=False, joint_order=None, non_joints=(), mesh_trs=None):
+    is_joint = [b for b in range(len(bones)) if b not in non_joints]
+    order = is_joint if joint_order is None else list(joint_order)
+    assert sorted(order) == is_joint, "joint_order must permute the joints"
     pos, nrm, jnt, idx = [], [], [], []
     for center, half, joint in boxes:
         for n, corners in _box(center, half):
@@ -93,6 +99,8 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
 
     # Node 0 is the mesh; bones are nodes 1..len(bones).
     nodes = [{"name": "mesh", "mesh": 0, "skin": 0}]
+    if mesh_trs is not None:
+        nodes[0].update(zip(("translation", "rotation", "scale"), map(list, mesh_trs)))
     for name, parent, t, r, s in bones:
         if matrix_nodes:
             node = {"name": name, "matrix": trs_matrix(t, r, s)}
@@ -107,9 +115,9 @@ def write_skinned_gltf(path, bones, boxes, clips=None, ibm=None, joint_override=
             nodes[1 + parent].setdefault("children", []).append(1 + i)
     skin = {"joints": [1 + b for b in order]}
     if ibm is not None:
-        assert joint_order is None or len(ibm) == len(order), \
+        assert joint_order is None or len(ibm) == len(bones), \
             "ibm must have one matrix per bone when joint_order is given"
-        written = [ibm[b] for b in order] if len(ibm) == len(order) else ibm
+        written = [ibm[b] for b in order] if len(ibm) == len(bones) else ibm
         skin["inverseBindMatrices"] = acc(b"".join(struct.pack("<16f", *m) for m in written),
                                           FLOAT, "MAT4", len(written))
 
