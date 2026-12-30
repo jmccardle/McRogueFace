@@ -1089,8 +1089,11 @@ bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
         if (yields) return false;
     }
     // An animation on the property is replaced, as addAnimation()'s REPLACE does.
+    // Held to the end: dropping it may run Python, once the property has its new owner (#840).
+    std::shared_ptr<Animation> existing;
     if (lockIt != propertyLocks.end()) {
-        if (auto existing = lockIt->second.lock(); existing && !existing->isComplete()) {
+        existing = lockIt->second.lock();
+        if (existing && !existing->isComplete()) {
             if (isUpdating) {
                 existing->stop();
             } else {
@@ -1256,8 +1259,13 @@ void AnimationManager::processQueue() {
 
         if (!anim || anim->isStopped() || !anim->hasValidTarget()) {
             // #800: stopped while queued (a step took the property): it never runs. Or its
-            // target was destroyed.
+            // target was destroyed. Let go of it only once it is out of the queue: a finalizer
+            // of its callback may change the queue (#840), which is then looked at from the top.
+            std::shared_ptr<Animation> dropped = anim;
             animationQueue.erase(animationQueue.begin() + i);
+            const size_t left = animationQueue.size();
+            dropped.reset();
+            if (animationQueue.size() != left) i = 0;
         } else if (!propertyFree) {
             ++i;
         } else if (McRFPy_API::exitPending() && (anim->isInstant() || waitingFor(key, i))) {
@@ -1325,8 +1333,10 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     // #804: one that finished holds nothing either, even while Python keeps it.
     bool hasExisting = (existingIt != propertyLocks.end()) && lockHeld(existingIt->second);
 
+    // Held to the end: dropping it may run Python, once the property has its new owner (#840).
+    std::shared_ptr<Animation> existingAnim;
     if (hasExisting) {
-        auto existingAnim = existingIt->second.lock();
+        existingAnim = existingIt->second.lock();
 
         switch (conflict_mode) {
             case AnimationConflictMode::REPLACE:
@@ -1396,14 +1406,24 @@ void AnimationManager::update(float deltaTime) {
     // Set flag to defer new animations
     isUpdating = true;
 
-    // Remove completed or invalid animations
-    activeAnimations.erase(
-        std::remove_if(activeAnimations.begin(), activeAnimations.end(),
-            [deltaTime](std::shared_ptr<Animation>& anim) {
-                return !anim || !anim->update(deltaTime);
-            }),
-        activeAnimations.end()
-    );
+    // Over a list that stays put (#840): a callback may read it (mcrfpy.animations), and what
+    // it starts is pending. The finished ones leave afterwards.
+    std::vector<size_t> finished;
+    for (size_t i = 0; i < activeAnimations.size(); ++i) {
+        if (!activeAnimations[i] || !activeAnimations[i]->update(deltaTime)) finished.push_back(i);
+    }
+    if (!finished.empty()) {
+        std::vector<std::shared_ptr<Animation>> running;
+        running.reserve(activeAnimations.size() - finished.size());
+        size_t next = 0;
+        for (size_t i = 0; i < activeAnimations.size(); ++i) {
+            if (next < finished.size() && finished[next] == i) ++next;
+            else running.push_back(activeAnimations[i]);
+        }
+        // `running` takes the old list with it: dropping an animation may run Python (a
+        // finalizer of its callback), which must find the list whole.
+        activeAnimations.swap(running);
+    }
 
     // #797: chains and groups, on the same clock. Started during this loop -> pending.
     for (size_t i = 0; i < activeSequences.size(); ++i) {
@@ -1411,14 +1431,15 @@ void AnimationManager::update(float deltaTime) {
         std::shared_ptr<AnimationSequence> seq = activeSequences[i];
         if (seq->isRunning()) seq->frameUpdate(deltaTime);
     }
-    activeSequences.erase(
-        std::remove_if(activeSequences.begin(), activeSequences.end(),
-            [](std::shared_ptr<AnimationSequence>& seq) {
-                if (seq->isRunning()) return false;
-                seq->listed = false;
-                return true;
-            }),
-        activeSequences.end());
+    {
+        // Likewise: the finished ones are dropped, with `running`, once the list is whole.
+        std::vector<std::shared_ptr<AnimationSequence>> running;
+        for (const auto& seq : activeSequences) {
+            if (seq->isRunning()) running.push_back(seq);
+            else seq->listed = false;
+        }
+        if (running.size() != activeSequences.size()) activeSequences.swap(running);
+    }
 
     // Clean up expired property locks (#120)
     cleanupPropertyLocks();
@@ -1501,9 +1522,12 @@ void AnimationManager::clear(bool completeAnimations) {
             }
         }
     }
-    activeAnimations.clear();
-    pendingAnimations.clear();
-    animationQueue.clear();
+    // Everything is out of the manager before any of it is dropped, which may run Python (#840).
+    std::vector<std::shared_ptr<Animation>> active, pending;
+    decltype(animationQueue) queued;
+    active.swap(activeAnimations);
+    pending.swap(pendingAnimations);
+    queued.swap(animationQueue);
     propertyLocks.clear();
 
     // #797: running chains and groups stop (no callback) and the engine lets them go

@@ -188,31 +188,45 @@ PyObject* PyAnimation::repr(PyAnimationObject* self) {
     return PyUnicode_FromString(result);
 }
 
+// #840: an Animation made without __init__ has nothing to read or run.
+static bool ready(const PyAnimationObject* self) {
+    if (self->data) return true;
+    PyErr_SetString(PyExc_RuntimeError, "Animation is not initialized");
+    return false;
+}
+
 PyObject* PyAnimation::get_property(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyUnicode_FromString(self->data->getTargetProperty().c_str());
 }
 
 PyObject* PyAnimation::get_duration(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyFloat_FromDouble(self->data->getDuration());
 }
 
 PyObject* PyAnimation::get_elapsed(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyFloat_FromDouble(self->data->getElapsed());
 }
 
 PyObject* PyAnimation::get_is_complete(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyBool_FromLong(self->data->isComplete());
 }
 
 PyObject* PyAnimation::get_is_delta(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyBool_FromLong(self->data->isDelta());
 }
 
 PyObject* PyAnimation::get_is_looping(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     return PyBool_FromLong(self->data->isLooping());
 }
 
 PyObject* PyAnimation::get_hold(PyAnimationObject* self, void* closure) {
+    if (!ready(self)) return NULL;
     if (!self->data->isHeld()) Py_RETURN_NONE;
     return PyFloat_FromDouble(self->data->getHold());
 }
@@ -234,6 +248,7 @@ static bool parseConflictMode(const char* mode_str, AnimationConflictMode& mode)
 }
 
 PyObject* PyAnimation::start(PyAnimationObject* self, PyObject* args, PyObject* kwds) {
+    if (!ready(self)) return NULL;
     static const char* kwlist[] = {"target", "conflict_mode", nullptr};
     PyObject* target_obj;
     const char* conflict_mode_str = nullptr;
@@ -312,6 +327,7 @@ PyObject* PyAnimation::start(PyAnimationObject* self, PyObject* args, PyObject* 
 }
 
 PyObject* PyAnimation::update(PyAnimationObject* self, PyObject* args) {
+    if (!ready(self)) return NULL;
     float deltaTime;
     if (!PyArg_ParseTuple(args, "f", &deltaTime)) {
         return NULL;
@@ -329,6 +345,7 @@ PyObject* PyAnimation::update(PyAnimationObject* self, PyObject* args) {
 }
 
 PyObject* PyAnimation::get_current_value(PyAnimationObject* self, PyObject* args) {
+    if (!ready(self)) return NULL;
     AnimationValue value = self->data->getCurrentValue();
     
     // Convert AnimationValue back to Python
@@ -366,21 +383,20 @@ PyObject* PyAnimation::get_current_value(PyAnimationObject* self, PyObject* args
 }
 
 PyObject* PyAnimation::complete(PyAnimationObject* self, PyObject* args) {
-    if (self->data) {
-        self->data->complete();
-    }
+    if (!ready(self)) return NULL;
+    self->data->complete();
     Py_RETURN_NONE;
 }
 
 PyObject* PyAnimation::stop(PyAnimationObject* self, PyObject* args) {
-    if (self->data) {
-        self->data->stop();
-    }
+    if (!ready(self)) return NULL;
+    self->data->stop();
     Py_RETURN_NONE;
 }
 
 PyObject* PyAnimation::has_valid_target(PyAnimationObject* self, PyObject* args) {
-    if (self->data && self->data->hasValidTarget()) {
+    if (!ready(self)) return NULL;
+    if (self->data->hasValidTarget()) {
         Py_RETURN_TRUE;
     }
     Py_RETURN_FALSE;
