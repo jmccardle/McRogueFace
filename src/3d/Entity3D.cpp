@@ -2795,7 +2795,7 @@ PyGetSetDef Entity3D::getsetters[] = {
      "The viewport the entity draws in (Viewport3D | None, read-only): the one whose entities hold it, "
      "or for a child its root ancestor's. None while not in one.", NULL},
     {"model", (getter)Entity3D::get_model, (setter)Entity3D::set_model,
-     "3D model (Model3D | None). If None the entity draws nothing itself (its children still draw); use Model3D.cube() for a cube.", NULL},
+     "3D model (Model3D | None). If None the entity draws nothing itself (its children still draw); use Model3D.cube() for a cube. A visible one with no children that is drawn prints a one-time warning on stderr (#794).", NULL},
 
     // Animation properties
     {"anim_clip", (getter)Entity3D::get_anim_clip, (setter)Entity3D::set_anim_clip,
