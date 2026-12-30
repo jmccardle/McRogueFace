@@ -312,6 +312,12 @@ Packaging tools:
   map (`mcrogueface.linkmap`), and `tools/license_notices.py <build> web-build` (run by both
   package-web targets before they zip, and `license_notices_web_test.py` on
   `MCRF_WEB_BUILD_DIR`) requires every input in it but the engine's own objects to match a Web row.
+- A game's `engine-version` in `mcrf.toml` (#718; `src/pylib/mcrf_project/version.py` has the
+  order and the `-dev` rule): "0.7.0" exactly (also selects that install) or ">=0.7.0". `locate()`
+  checks it for every command and target platform, `locate_web()` also against the source tree.
+  An engine's version is read from the engine (`Runtime.version`): the running one's
+  `mcrfpy.__version__`, else the `MCRF_ENGINE_VERSION=` marker in its binary
+  (`src/McRogueFaceVersion.h`), else a release's `docs/manifest.json`; unknown fails a requirement.
 - `tools/version.sh` - prints `MCRFPY_VERSION` from `src/McRogueFaceVersion.h`, the only
   source of truth for the version, `-dev` included (#475). Nothing reads git tags for it.
 

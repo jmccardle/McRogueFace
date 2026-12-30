@@ -99,6 +99,31 @@ directory. Where your game goes depends on how you installed the engine:
   (`mcrogueface` here is the engine binary: the release's `./mcrogueface` or a source build's
   `build/mcrogueface`.)
 
+#### Which engine a project needs
+
+`engine-version` in the project's `mcrf.toml` says which engine the game needs. `init` writes
+the version that made the project, as a minimum:
+
+```toml
+engine-version = ">=0.7.0"   # 0.7.0 or newer
+# engine-version = "0.7.0"   # or: exactly 0.7.0
+```
+
+`run`, `deps`, `dist` and `info` stop before doing any work if the engine they selected does not
+satisfy it. The error names that engine, its version and what selected it. For `dist --platform
+windows` and `--platform web`, the engine checked is the one that ships: the Windows build, or
+the source tree that is compiled. With no `engine-version`, any engine will do.
+
+- **Choosing another engine:** pass `--engine DIR`, set `$MCROGUEFACE`, or run `mcrf_project`
+  with the engine you want, which is the default. An exact version also picks its install, if
+  there is one in `~/.local/share/mcrogueface/<version>/`. `info` shows which engine was
+  selected and why. An engine you choose yourself must satisfy `engine-version` too.
+- **Order:** `0.7.0-dev < 0.7.0-preview.1 < 0.7.0-preview.3 < 0.7.0-rc.1 < 0.7.0`.
+- **Development builds:** `master` says `0.7.0-dev` for the whole 0.7.0 cycle, so that version
+  does not say whether a build is older or newer than `0.7.0-preview.3`. Against
+  `>=0.7.0-preview.3` (or any 0.7.0 pre-release) it is accepted with a warning. It does not
+  satisfy `>=0.7.0`; working on `master`, write `>=0.7.0-dev`, which any 0.7.0 build satisfies.
+
 A first `game.py`:
 
 ```python

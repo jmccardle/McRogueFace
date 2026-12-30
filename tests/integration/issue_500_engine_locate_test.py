@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = tool("init", str(game), cwd=tmp, **xdg)
     check(rc == 0, "init works (%d)" % rc)
     check((game / "mcrf.toml").is_file(), "init writes a commented mcrf.toml")
+    (game / "mcrf.toml").write_text("")   # no engine-version: these fakes have none (#718)
     (game / "scripts" / "game.py").write_text("import sys\nprint('GAME RAN')\nsys.exit(0)\n")
 
     a = fake_engine(tmp / "engine-a")
